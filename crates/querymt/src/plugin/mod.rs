@@ -1,6 +1,9 @@
 use crate::{LLMProvider, error::LLMError};
 use futures::future::BoxFuture;
 
+pub mod account;
+pub use account::{AccountReport, CreditBalance, ProviderAccount, UsageLimit};
+
 #[cfg(feature = "http-client")]
 pub mod adapters;
 
@@ -45,5 +48,21 @@ pub trait LLMProviderFactory: Send + Sync {
     /// Examples: llama_cpp (GGUF files), ollama (pulled models), mrs (local models)
     fn supports_custom_models(&self) -> bool {
         false
+    }
+
+    /// Report plan, usage limits and credits for the credential in `cfg`.
+    ///
+    /// `cfg` is the same resolved configuration [`from_config`](Self::from_config)
+    /// accepts. This is the dispatch point for HTTP factories, whose adapters
+    /// implement it over
+    /// [`HTTPLLMProviderFactory::account_request`](http::HTTPLLMProviderFactory::account_request);
+    /// other factories inherit [`AccountReport::Unsupported`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the classified HTTP error for a non-success account response, or
+    /// the parser's error for a body it cannot read.
+    fn account<'a>(&'a self, _cfg: &str) -> Fut<'a, Result<AccountReport, LLMError>> {
+        Box::pin(async { Ok(AccountReport::Unsupported) })
     }
 }
