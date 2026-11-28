@@ -526,6 +526,9 @@ impl Render for WorkspaceField {
                     // whatever the app theme), not the app theme's.
                     .text_color(p.text)
                     .aria_label("Workspace")
+                    // The clear button is in the app theme's colours: not
+                    // on a host with a look of its own (the quick panel).
+                    .cleanable(self.palette.is_none())
                     .disabled(self.disabled)
                     .flex_1(),
             );

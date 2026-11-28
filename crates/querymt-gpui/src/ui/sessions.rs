@@ -688,7 +688,12 @@ impl QmtApp {
             .rounded(px(10.))
             .bg(p.card)
             .child(kit::icon(IconName::Search, 15., p.dim))
-            .child(Input::new(&self.session_query).appearance(false).flex_1());
+            .child(
+                Input::new(&self.session_query)
+                    .appearance(false)
+                    .cleanable(true)
+                    .flex_1(),
+            );
         let catalog_note = catalog_loading.then(|| {
             h_flex()
                 .ml_auto()

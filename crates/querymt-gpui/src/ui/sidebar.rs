@@ -102,8 +102,12 @@ enum SideItem {
     Empty(&'static str),
     PinnedSection,
     Pinned(usize),
-    /// "Show more pinned", with how many are hidden.
-    MorePinned(usize),
+    /// "Show more pinned", with how many are hidden (0: none), and "Show
+    /// less" when more than the first page is shown.
+    MorePinned {
+        hidden: usize,
+        less: bool,
+    },
     OpenHeader,
     Open(usize),
     /// The rail's tile of `open[ix]` (pinned first there).
@@ -160,7 +164,7 @@ impl VirtualSide {
                     SideItem::Empty(text) => (0u8, text).hash(&mut h),
                     SideItem::PinnedSection => 1u8.hash(&mut h),
                     SideItem::Pinned(ix) => (2u8, tab_key(&rows.pinned[ix])).hash(&mut h),
-                    SideItem::MorePinned(n) => (3u8, n).hash(&mut h),
+                    SideItem::MorePinned { hidden, less } => (3u8, hidden, less).hash(&mut h),
                     SideItem::OpenHeader => 4u8.hash(&mut h),
                     SideItem::Open(ix) => (5u8, tab_key(&rows.open[ix])).hash(&mut h),
                     SideItem::Tile(ix) => (6u8, tab_key(&rows.open[ix])).hash(&mut h),
@@ -397,8 +401,9 @@ impl QmtApp {
                 items.push(SideItem::PinnedSection);
                 items.extend((0..rows.pinned.len()).map(SideItem::Pinned));
                 let hidden = pinned_total.saturating_sub(rows.pinned.len());
-                if hidden > 0 {
-                    items.push(SideItem::MorePinned(hidden));
+                let less = rows.pinned.len() > PINNED_PAGE;
+                if hidden > 0 || less {
+                    items.push(SideItem::MorePinned { hidden, less });
                 }
                 items.push(SideItem::OpenHeader);
             }
@@ -522,21 +527,46 @@ impl QmtApp {
                 .into_any_element(),
             SideItem::PinnedSection => section("Pinned", &p).into_any_element(),
             SideItem::Pinned(i) => self.pinned_row(i, &rows, cx).into_any_element(),
-            SideItem::MorePinned(hidden) => div()
-                .id("sidebar-more-pinned")
-                .px_2()
-                .py_1()
-                .rounded(px(8.))
-                .cursor_pointer()
-                .text_xs()
-                .text_color(p.dim)
-                .hover(move |s| s.bg(p.card_hover).text_color(p.muted))
-                .child(format!("Show more pinned ({hidden})"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.side.pinned_limit += PINNED_PAGE;
-                    cx.notify();
-                }))
-                .into_any_element(),
+            SideItem::MorePinned { hidden, less } => {
+                let button = |id: &'static str, label: String| {
+                    div()
+                        .id(id)
+                        .debug_selector(move || id.into())
+                        .px_2()
+                        .py_1()
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .hover(move |s| s.bg(p.card_hover).text_color(p.muted))
+                        .child(label)
+                };
+                h_flex()
+                    .when(hidden > 0, |row| {
+                        row.child(
+                            button(
+                                "sidebar-more-pinned",
+                                format!("Show more pinned ({hidden})"),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.side.pinned_limit += PINNED_PAGE;
+                                cx.notify();
+                            })),
+                        )
+                    })
+                    // Back to the first page.
+                    .when(less, |row| {
+                        row.child(
+                            button("sidebar-less-pinned", "Show less".into())
+                                .ml_auto()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.side.pinned_limit = PINNED_PAGE;
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .into_any_element()
+            }
             SideItem::OpenHeader => self
                 .open_header(rows.catalog_loading, rows.open_total, &p, cx)
                 .into_any_element(),
@@ -1341,6 +1371,46 @@ mod ui_tests {
                 .map(|s| s.id)
                 .collect()
         })
+    }
+
+    /// "Show more pinned" adds a page; "Show less" goes back to the first.
+    #[gpui_kit::test]
+    fn pinned_list_shows_more_and_less(cx: &mut TestAppContext) {
+        let (handle, app, _rpc, _requests) = app(12, cx);
+        app.update(cx, |app, cx| {
+            app.store.update(cx, |s, _| {
+                s.prefs.show_pinned_sidebar = true;
+                for s in &mut s.runtime_mut_for_test("test-agent").sessions {
+                    s.pinned = true;
+                }
+            })
+        });
+        render(handle, cx);
+        let pinned = |cx: &mut TestAppContext| {
+            app.read_with(cx, |app, cx| app.sidebar_shown(cx).pinned.len())
+        };
+        let click = |id: &'static str, cx: &mut TestAppContext| {
+            let mut vcx = VisualTestContext::from_window(handle, cx);
+            let at = vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+            vcx.simulate_click(at.center(), Modifiers::none());
+            render(handle, cx);
+        };
+        let has = |id: &'static str, cx: &mut TestAppContext| {
+            VisualTestContext::from_window(handle, cx)
+                .debug_bounds(id)
+                .is_some()
+        };
+        assert_eq!(pinned(cx), super::PINNED_PAGE);
+        assert!(!has("sidebar-less-pinned", cx));
+        click("sidebar-more-pinned", cx);
+        assert_eq!(pinned(cx), 2 * super::PINNED_PAGE);
+        click("sidebar-more-pinned", cx);
+        assert_eq!(pinned(cx), 12);
+        // All shown: only "Show less" is left.
+        assert!(!has("sidebar-more-pinned", cx));
+        click("sidebar-less-pinned", cx);
+        assert_eq!(pinned(cx), super::PINNED_PAGE);
+        assert!(!has("sidebar-less-pinned", cx));
     }
 
     fn sent(requests: &async_channel::Receiver<String>) -> Vec<Value> {
