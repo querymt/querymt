@@ -260,6 +260,12 @@ impl History {
         }
     }
 
+    /// New entries take ids from `next` on (when it is past this history's).
+    pub(crate) fn with_next_id(mut self, next: u64) -> Self {
+        self.next_id = self.next_id.max(next);
+        self
+    }
+
     /// The window opened on a session still to be listed: where it lands
     /// takes the first entry's place, as a travel's destination does.
     pub(crate) fn opening(first: Route, first_id: u64) -> Self {
@@ -394,16 +400,19 @@ impl Nav {
     /// `opening`: the window waits for a session to be listed; its URL
     /// stays as it is until then (a reload asks for the session again).
     pub(crate) fn new(first: Route, opening: bool) -> Self {
-        // On the web the browser keeps entries of earlier page loads: start
-        // the ids where no earlier load reached.
-        let first_id = crate::util::now_ms().max(0.) as u64 * 1000;
+        // On the web the browser keeps entries of earlier page loads: new
+        // ids start where no earlier load reached. A reloaded entry keeps
+        // the id it has, so ids stay in the browser's order.
+        let fresh = crate::util::now_ms().max(0.) as u64 * 1000;
+        let first_id = browser::current_id().unwrap_or(fresh);
         browser::start(first_id, (!opening).then_some(&first));
+        let history = if opening {
+            History::opening(first, first_id)
+        } else {
+            History::new(first, first_id)
+        };
         Self {
-            history: if opening {
-                History::opening(first, first_id)
-            } else {
-                History::new(first, first_id)
-            },
+            history: history.with_next_id(fresh),
             refs: HashMap::new(),
             gone: HashSet::new(),
         }
@@ -700,6 +709,12 @@ mod browser {
             )
         }
 
+        /// The id the current entry was tagged with (by an earlier load).
+        pub(in crate::ui::nav) fn current_id() -> Option<u64> {
+            let id = history()?.state().ok()?.as_f64()?;
+            (id.is_finite() && id >= 0.).then_some(id as u64)
+        }
+
         /// Tag the current entry with `id`, leaving its URL as it is.
         pub(in crate::ui::nav) fn tag(id: u64) {
             if let Some(history) = history() {
@@ -770,6 +785,14 @@ mod browser {
         }
         let sep = if path.contains('?') { '&' } else { '?' };
         format!("{path}{sep}{}", kept.join("&"))
+    }
+
+    /// The id the current entry holds from an earlier load of the page.
+    pub(in crate::ui::nav) fn current_id() -> Option<u64> {
+        #[cfg(target_family = "wasm")]
+        return imp::current_id();
+        #[cfg(not(target_family = "wasm"))]
+        None
     }
 
     /// The first entry holds `id`, and its URL becomes `first`'s (a legacy
@@ -1271,6 +1294,36 @@ mod tests {
         assert_eq!(h.current_id(), 7);
         assert_eq!(h.go(true), Some(Route::Start));
         assert_eq!(h.current_id(), 100);
+    }
+
+    /// A → B → C, Back to B, reload: the reloaded page keeps B's id, so
+    /// Forward to C sorts after it, and a new step from B drops C as the
+    /// browser does.
+    #[test]
+    fn a_reload_mid_history_keeps_browser_order() {
+        // First load: A=100, B=101, C=102; the browser is back on B.
+        // Reload on B: it keeps its id; new entries take fresh ones.
+        let mut h = History::new(Route::Inbox, 101).with_next_id(5_000);
+        h.travelled(Some(102), Route::Mesh);
+        assert_eq!(h.record(Route::Mesh), Recorded::Replaced(102));
+        assert_eq!(h.go(false), Some(Route::Inbox));
+        assert_eq!(h.record(Route::Inbox), Recorded::Replaced(101));
+        h.travelled(Some(100), Route::Agents);
+        assert_eq!(h.record(Route::Agents), Recorded::Replaced(100));
+        // A, B, C in the browser's order.
+        assert_eq!(h.go(true), Some(Route::Inbox));
+        h.record(Route::Inbox);
+        assert_eq!(h.go(true), Some(Route::Mesh));
+        h.record(Route::Mesh);
+        assert!(!h.can_go(true));
+        // Back on B, somewhere new: C is dropped, the new entry is fresh.
+        h.travelled(Some(101), Route::Inbox);
+        h.record(Route::Inbox);
+        assert_eq!(h.record(Route::Automations), Recorded::Pushed(5_000));
+        assert!(!h.can_go(true));
+        assert_eq!(h.go(false), Some(Route::Inbox));
+        h.record(Route::Inbox);
+        assert_eq!(h.go(false), Some(Route::Agents));
     }
 
     /// The history never holds more than its limit, even when the browser
