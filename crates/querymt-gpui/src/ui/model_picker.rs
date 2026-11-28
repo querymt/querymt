@@ -403,14 +403,15 @@ impl ModelPicker {
         };
         let scrolled = -f32::from(self.scroll.offset().y);
         let max = f32::from(self.scroll.max_offset().y);
-        let to = if ix == heading.row + 1 {
+        let to = if top + height > scrolled + view {
+            // Below the list (moving down): its bottom at the list's bottom.
+            Some(top + height - view)
+        } else if ix == heading.row + 1 {
             // Its group's first row: show the group's own heading with it.
             (heading_top < scrolled).then_some(heading_top)
         } else if top < scrolled + heading_h {
             // Under (or above) the heading pinned at the top.
             Some(top - heading_h)
-        } else if top + height > scrolled + view {
-            Some(top + height - view)
         } else {
             None
         };
@@ -1662,6 +1663,40 @@ mod tests {
             });
         }
         assert!(scrolled_up > 0, "moving up never scrolled");
+    }
+
+    /// Moving down across a group boundary scrolls the next group's first
+    /// row (and its heading) into view.
+    #[gpui_kit::test]
+    fn moving_down_shows_the_next_groups_first_row(cx: &mut TestAppContext) {
+        let rig = rig(cx, 30, Page::Start, |_| {});
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        };
+        draw(cx);
+        let mut firsts = 0;
+        for _ in 0..12 {
+            keys(cx, &rig, "down");
+            draw(cx);
+            draw(cx);
+            picker(cx, &rig).read_with(cx, |picker, cx| {
+                let pickable = picker.pickable(cx);
+                let ix = pickable[picker.cursor_at(&pickable, cx)].1;
+                let list = picker.scroll.bounds();
+                let row = picker.scroll.bounds_for_item(ix).expect("row laid out");
+                let offset = picker.scroll.offset().y;
+                let (top, bottom) = (row.top() + offset, row.bottom() + offset);
+                if picker.headings.borrow().iter().any(|h| h.row + 1 == ix) {
+                    firsts += 1;
+                }
+                assert!(
+                    top >= list.top() && bottom <= list.bottom(),
+                    "row {ix} ({top:?}..{bottom:?}) not in {list:?}"
+                );
+            });
+        }
+        assert!(firsts >= 3, "crossed {firsts} group boundaries");
     }
 
     #[gpui_kit::test]
