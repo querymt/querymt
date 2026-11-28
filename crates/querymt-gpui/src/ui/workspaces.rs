@@ -252,6 +252,11 @@ impl QmtApp {
         self.new_session(window, cx);
     }
 
+    /// A removal is waiting for confirmation.
+    pub(super) fn workspace_overlay_open(&self) -> bool {
+        self.workspaces.confirm_remove.is_some()
+    }
+
     pub(super) fn close_workspace_overlay(&mut self) -> bool {
         self.workspaces.confirm_remove.take().is_some()
     }

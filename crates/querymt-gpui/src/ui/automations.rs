@@ -229,6 +229,11 @@ impl QmtApp {
 
     /// Close the topmost automation surface: an open menu, then the dialog
     /// (a form that is submitting stays).
+    /// The automation form or a delete confirmation is open.
+    pub(super) fn automation_overlay_open(&self) -> bool {
+        self.automations.confirm_delete.is_some() || self.automations.form.is_some()
+    }
+
     pub(super) fn close_automation_overlay(&mut self, cx: &mut App) -> bool {
         if self.automations.confirm_delete.take().is_some() || self.automations.pills.close() {
             return true;

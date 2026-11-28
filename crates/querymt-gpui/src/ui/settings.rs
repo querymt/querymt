@@ -13,7 +13,7 @@ use super::{QmtApp, kit};
 use crate::store::{ImageSendMode, ProviderAuth, SendShortcut};
 use crate::theme::{Accent, Appearance, Palette, Preset, ThemeId, palette};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
     Appearance,
@@ -1174,7 +1174,39 @@ impl QmtApp {
             SendShortcut::Enter => vec!["Shift", "Enter"],
             _ => vec!["Enter"],
         };
-        let groups: [(&str, Vec<Binding>); 3] = [
+        // The browser keeps its own back, forward and reload keys.
+        let navigation: Vec<Binding> = if cfg!(target_family = "wasm") {
+            vec![
+                (vec!["Backspace"], "Back (outside text fields)"),
+                (vec!["Shift", "Backspace"], "Forward (outside text fields)"),
+                (vec!["Mouse back / forward"], "Back / Forward"),
+            ]
+        } else {
+            vec![
+                (
+                    if mac {
+                        vec!["Cmd", "["]
+                    } else {
+                        vec!["Alt", "←"]
+                    },
+                    "Back",
+                ),
+                (
+                    if mac {
+                        vec!["Cmd", "]"]
+                    } else {
+                        vec!["Alt", "→"]
+                    },
+                    "Forward",
+                ),
+                (vec!["Backspace"], "Back (outside text fields)"),
+                (vec!["Shift", "Backspace"], "Forward (outside text fields)"),
+                (vec!["Mouse back / forward"], "Back / Forward"),
+                (vec!["F5"], "Refresh the page"),
+                (vec![m, "R"], "Refresh the page"),
+            ]
+        };
+        let groups: [(&str, Vec<Binding>); 4] = [
             (
                 "Global",
                 vec![
@@ -1187,6 +1219,7 @@ impl QmtApp {
                     (vec![m, "Q"], "Quit"),
                 ],
             ),
+            ("Navigation", navigation),
             (
                 "Session view",
                 vec![

@@ -2,7 +2,7 @@
 id: gpui-ui
 title: UI shell, pages and the session pane
 description: How the main window is put together (QmtApp, pages, sidebar, modals), how one SessionPane renders a session in both the main window and the quick panel (density, RenderCtx, row cache), and the shared pieces (model picker, keys, palette, fuzzy search).
-tags: ui, gpui, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, palette, search
+tags: ui, gpui, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, palette, search
 knowledge_paths: ["crates/querymt-gpui/src/ui/**", "crates/querymt-gpui/src/search.rs"]
 knowledge_sources: ["crates/querymt-gpui/src/ui/mod.rs", "crates/querymt-gpui/src/ui/session_pane.rs", "crates/querymt-gpui/src/ui/model_picker.rs", "crates/querymt-gpui/src/ui/keys.rs#bind_keys"]
 ---
@@ -22,6 +22,23 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
 - `ui::open_main_window(store, cx)` builds the main window; it is used at start and by the
   quick panel's "open in main window" when the main window is closed.
 - The window frame is GPUI Kit's; the app owns only its header (`src/ui/chrome.rs`).
+- Navigation (`src/ui/nav.rs`): a `Route` (page, Sessions tab, Settings section, or a
+  session's agent and id) and a back/forward `History`. Code keeps changing the page
+  as before (`go`, `open_ref`, tabs); `QmtApp::sync_route`, called at the top of
+  `render`, reads the route back and records it when it changed, so every way of getting
+  somewhere is a history step. Setup and a session still starting are not recorded.
+  Travel (`navigate`, `show_route`) marks the entry as restoring: the route it lands on
+  replaces that entry instead of adding one. Deleted sessions leave the history.
+  Desktop: Alt+Left/Right (Cmd+[ / ] on macOS), mouse back/forward, Backspace /
+  Shift+Backspace outside text fields and overlays; F5 and Ctrl/Cmd+R run the page's
+  refresh (`refresh_page`). Web: the route is the URL, the old web UI's paths (`/`,
+  `/sessions?tab=archived`, `/settings?section=providers`, `/sessions/<agent>/<id>`);
+  each step is `pushState`, browser travel arrives as `popstate` (entry ids in the
+  state). Back/forward, Backspace and the mouse buttons walk the browser's history; F5
+  and Alt+Left are left unbound for the browser. A session URL opens once its agent
+  lists it (`pending_open`); `index.html` has `<base href="/">` so nested paths load
+  the app, and the server must answer unknown paths with `index.html` (`qmtcode
+  --dashboard` does; `miniserve --spa`).
 - Pages are mostly one file each (`start.rs`, `sessions.rs`, `agents.rs`, `settings.rs`,
   `automations.rs`, `mesh.rs`, `workspaces.rs`, `setup.rs`, `inbox.rs`). Dialogs are the
   app's own centred modals. `src/ui/kit.rs` holds small shared presentational helpers.
@@ -219,6 +236,7 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |
 | `../src/ui/model_picker.rs` | Shared model picker with reasoning effort. |
 | `../src/ui/keys.rs` | Key bindings and the command palette. |
+| `../src/ui/nav.rs` | `Route` and its URL paths, back/forward `History`, browser history, F5 refresh. |
 | `../src/ui/kit.rs` | Small shared presentational helpers. |
 | `../src/ui/md.rs` | Transcript Markdown: styling, code and table cards, the Mermaid card, `Kept` (and its find highlights). |
 | `../src/ui/find.rs` | Find in session: matcher, searchable text, `FindIndex`, and the find bar on `SessionPane`. |

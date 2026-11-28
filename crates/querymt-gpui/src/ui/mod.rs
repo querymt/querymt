@@ -18,6 +18,7 @@ pub(crate) use md::view_style;
 mod mermaid;
 mod mesh;
 pub(crate) mod model_picker;
+mod nav;
 mod preview;
 mod profile_select;
 mod session_pane;
@@ -84,13 +85,21 @@ pub enum Page {
     Workspaces,
 }
 
+/// A session to open once its agent has listed it (a deep link, or history
+/// travel to a session not open in this run).
+pub(crate) struct PendingOpen {
+    /// `None`: whichever agent lists it (the older `?session=` links).
+    pub agent: Option<String>,
+    pub session: String,
+}
+
 pub(crate) struct AgentDialog {
     pub editing: Option<String>,
     pub websocket: bool,
     pub error: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionTab {
     Open,
     Resolved,
@@ -322,8 +331,9 @@ pub struct QmtApp {
     launch_task: Option<Task<()>>,
     /// Item key whose text was just copied (shows a check for a moment).
     copied: Option<String>,
-    /// Session id to open once its agent has listed it (deep link).
-    pending_open: Option<String>,
+    pending_open: Option<PendingOpen>,
+    /// Where the window is and has been (back/forward, the web's URL).
+    nav: nav::Nav,
     /// Focus of the app shell: keeps global shortcuts working when no
     /// control is focused.
     app_focus: FocusHandle,
@@ -474,7 +484,42 @@ impl QmtApp {
             },
         ));
 
-        let (page, details) = initial_view(&store, cx);
+        let details = initial_details(&store, cx);
+        let first = nav::initial_route();
+        let page = first.as_ref().map_or(Page::Start, |r| match r {
+            // Shown once its agent lists it.
+            nav::Route::Session { .. } => Page::Start,
+            r => r.page(),
+        });
+        let mut session_filters = SessionFilters::default();
+        let mut settings_tab = SettingsTab::General;
+        let mut pending_open = None;
+        match &first {
+            Some(nav::Route::Sessions(Some(tab))) => session_filters.set_tab(*tab),
+            Some(nav::Route::Settings(tab)) => settings_tab = *tab,
+            Some(nav::Route::Session { agent, session }) => {
+                pending_open = Some(PendingOpen {
+                    agent: (!agent.is_empty()).then(|| nav::agent_of_url(store.read(cx), agent)),
+                    session: session.clone(),
+                })
+            }
+            _ => {}
+        }
+        // A session link without its agent records the session once open.
+        let first = match first {
+            Some(nav::Route::Session { agent, .. }) if agent.is_empty() => nav::Route::Start,
+            Some(route) => route,
+            None => nav::Route::Start,
+        };
+        subs.push(
+            cx.subscribe(&store, |this, _, ev: &crate::store::StoreEvent, _| {
+                if let crate::store::StoreEvent::Deleted(key) = ev {
+                    this.forget_session(key);
+                }
+            }),
+        );
+        #[cfg(target_family = "wasm")]
+        nav::listen(window, cx);
         let workspace = {
             let (store, cwd, scroll) = (store.clone(), cwd.clone(), smooth_scroll.clone());
             cx.new(|cx| workspace_select::WorkspaceField::new(store, cwd, false, scroll, cx))
@@ -507,7 +552,7 @@ impl QmtApp {
             attachments: Vec::new(),
             attach_error: None,
             session_query,
-            session_filters: SessionFilters::default(),
+            session_filters,
             automations: Default::default(),
             delegates: Default::default(),
             setup: Default::default(),
@@ -529,7 +574,7 @@ impl QmtApp {
             invite_qr: false,
             invite_ttl: "24h",
             invite_uses,
-            settings_tab: SettingsTab::General,
+            settings_tab,
             #[cfg(not(target_family = "wasm"))]
             quick_recording: false,
             #[cfg(not(target_family = "wasm"))]
@@ -562,7 +607,8 @@ impl QmtApp {
             launch: LaunchProgress::default(),
             launch_task: None,
             copied: None,
-            pending_open: deep_link_session(),
+            pending_open,
+            nav: nav::Nav::new(first),
             app_focus,
             palette,
             palette_open: false,
@@ -589,19 +635,22 @@ impl QmtApp {
         this
     }
 
-    /// Open the deep-linked session (`?session=` / `QMT_SESSION`) once the
-    /// store knows about it. Driven by store notifications, not by `render`.
+    /// Open the deep-linked session (the URL, `QMT_SESSION`, history
+    /// travel) once the store knows about it. Driven by store
+    /// notifications, not by `render`.
     fn open_pending_session(&mut self, cx: &mut Context<Self>) {
-        let Some(sid) = self.pending_open.as_deref() else {
+        let Some(pending) = self.pending_open.as_ref() else {
             return;
         };
-        let found = self
-            .store
-            .read(cx)
-            .all_sessions()
-            .into_iter()
-            .find(|s| s.id == sid)
-            .cloned();
+        let store = self.store.read(cx);
+        let found = match &pending.agent {
+            Some(agent) => store.session_summary(agent, &pending.session),
+            None => store
+                .all_sessions()
+                .into_iter()
+                .find(|s| s.id == pending.session),
+        }
+        .cloned();
         if let Some(summary) = found {
             self.pending_open = None;
             self.open_summary(&summary, cx);
@@ -618,6 +667,8 @@ impl QmtApp {
     }
 
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        // Going somewhere gives up on a session still to be opened.
+        self.pending_open = None;
         self.page = page;
         self.pane.update(cx, |pane, _| pane.close_panels());
         if page == Page::Automations {
@@ -1218,72 +1269,26 @@ pub fn open_main_window(
     })
 }
 
-/// `?session=<id>` on the web, `QMT_SESSION=<id>` natively.
-fn deep_link_session() -> Option<String> {
-    #[cfg(target_family = "wasm")]
-    {
-        let search = web_sys::window()
-            .and_then(|w| w.location().search().ok())
-            .unwrap_or_default();
-        search
-            .trim_start_matches('?')
-            .split('&')
-            .find_map(|kv| kv.strip_prefix("session="))
-            .map(str::to_owned)
-    }
-    #[cfg(not(target_family = "wasm"))]
-    {
-        std::env::var("QMT_SESSION").ok()
-    }
-}
-
 fn inbox_badge(n: usize, p: &Palette) -> Option<AnyElement> {
     (n > 0).then(|| kit::tone_chip(n.to_string(), p.accent).into_any_element())
 }
 
-/// Deep link for the first view: `?page=agents&details=1` on the web,
-/// `--page agents` / `QMT_PAGE=agents` natively. Handy for testing too.
-fn initial_view(store: &Entity<AgentsStore>, cx: &App) -> (Page, Option<String>) {
+/// The first agent's details dialog open from the start (`?details=1` on
+/// the web, `QMT_DETAILS` natively). Handy for testing. The first page is
+/// [`nav::initial_route`]'s.
+fn initial_details(store: &Entity<AgentsStore>, cx: &App) -> Option<String> {
     #[cfg(target_family = "wasm")]
-    let (page, details) = {
-        let search = web_sys::window()
-            .and_then(|w| w.location().search().ok())
-            .unwrap_or_default();
-        let mut page = None;
-        let mut details = false;
-        for kv in search.trim_start_matches('?').split('&') {
-            match kv.split_once('=') {
-                Some(("page", v)) => page = Some(v.to_string()),
-                Some(("details", _)) => details = true,
-                _ => {}
-            }
-        }
-        (page, details)
-    };
+    let details = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .unwrap_or_default()
+        .trim_start_matches('?')
+        .split('&')
+        .any(|kv| kv.starts_with("details="));
     #[cfg(not(target_family = "wasm"))]
-    let (page, details) = {
-        let args: Vec<String> = std::env::args().collect();
-        let page = args
-            .iter()
-            .position(|a| a == "--page")
-            .and_then(|i| args.get(i + 1).cloned())
-            .or_else(|| std::env::var("QMT_PAGE").ok());
-        (page, std::env::var("QMT_DETAILS").is_ok())
-    };
-    let page = match page.as_deref() {
-        Some("agents") => Page::Agents,
-        Some("sessions") => Page::Sessions,
-        Some("inbox") => Page::Inbox,
-        Some("mesh") => Page::Mesh,
-        Some("automations") => Page::Automations,
-        Some("settings") => Page::Settings,
-
-        _ => Page::Start,
-    };
-    let details = details
+    let details = std::env::var("QMT_DETAILS").is_ok();
+    details
         .then(|| store.read(cx).configs.first().map(|c| c.id.clone()))
-        .flatten();
-    (page, details)
+        .flatten()
 }
 
 impl Render for QmtApp {
@@ -1293,6 +1298,8 @@ impl Render for QmtApp {
         // Sessions that came and went since the last frame take or leave
         // their place in the sidebar.
         self.store.update(cx, |s, _| s.sync_sidebar_order());
+        // Whatever moved the window since the last frame is a history step.
+        self.sync_route(cx);
         self.aim_model_picker(cx);
         if self.side.drop_target.is_some() && !cx.has_active_drag() {
             self.side.drop_target = None;

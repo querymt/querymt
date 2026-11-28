@@ -3,7 +3,7 @@
 #
 #   nix develop -c crates/querymt-gpui/web/build.sh            # debug build (fast)
 #   nix develop -c crates/querymt-gpui/web/build.sh --release  # size-optimized build
-#   nix develop -c miniserve --index index.html crates/querymt-gpui/dist   # serve on :8080
+#   nix develop -c miniserve --spa --index index.html crates/querymt-gpui/dist   # serve on :8080
 set -euo pipefail
 # The crate directory; cargo still builds in the workspace target directory.
 cd "$(dirname "$0")/.."
@@ -38,4 +38,4 @@ cp web/index.html dist/
 
 
 ls -lh dist/*.wasm
-echo "Built crates/querymt-gpui/dist/. Serve with: miniserve --index index.html crates/querymt-gpui/dist"
+echo "Built crates/querymt-gpui/dist/. Serve with: miniserve --spa --index index.html crates/querymt-gpui/dist"
