@@ -18,7 +18,7 @@
 //! for back) and the mouse's back and forward buttons (which the canvas
 //! keeps from the browser) walk the browser's history too.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::*;
 
@@ -58,8 +58,9 @@ pub(crate) fn agent_of_url(store: &crate::store::AgentsStore, agent: &str) -> St
 pub(crate) enum Route {
     Start,
     Inbox,
-    /// `None`: refinements that match no tab.
-    Sessions(Option<SessionTab>),
+    /// A named tab. Filters that match no tab have no route of their own:
+    /// a URL could not bring them back.
+    Sessions(SessionTab),
     Workspaces,
     Agents,
     Mesh,
@@ -101,15 +102,14 @@ impl Route {
     pub(crate) fn path(&self) -> String {
         match self {
             Route::Start => "/".into(),
-            Route::Sessions(Some(SessionTab::Open)) => "/sessions".into(),
-            Route::Sessions(Some(tab)) => {
+            Route::Sessions(SessionTab::Open) => "/sessions".into(),
+            Route::Sessions(tab) => {
                 let name = SESSION_TABS
                     .iter()
                     .find(|(t, _)| t == tab)
                     .map_or("all", |(_, n)| n);
                 format!("/sessions?tab={name}")
             }
-            Route::Sessions(None) => "/sessions?tab=filtered".into(),
             Route::Settings(SettingsTab::General) => "/settings".into(),
             Route::Settings(tab) => {
                 let name = SETTINGS_SECTIONS
@@ -144,16 +144,17 @@ impl Route {
         let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
         Some(match parts.as_slice() {
             [] => Route::Start,
-            ["sessions"] => Route::Sessions(match param("tab").as_deref() {
-                Some("filtered") => None,
-                Some(name) => Some(
-                    SESSION_TABS
-                        .iter()
-                        .find(|(_, n)| *n == name)
-                        .map_or(SessionTab::Open, |(t, _)| *t),
-                ),
-                None => Some(SessionTab::Open),
-            }),
+            // An unknown tab (or an older `tab=filtered`) is the Open tab.
+            ["sessions"] => Route::Sessions(
+                param("tab")
+                    .and_then(|name| {
+                        SESSION_TABS
+                            .iter()
+                            .find(|(_, n)| *n == name)
+                            .map(|(t, _)| *t)
+                    })
+                    .unwrap_or(SessionTab::Open),
+            ),
             ["sessions", agent, session] => Route::Session {
                 agent: decode(agent),
                 session: decode(session),
@@ -259,6 +260,21 @@ impl History {
         }
     }
 
+    /// The window opened on a session still to be listed: where it lands
+    /// takes the first entry's place, as a travel's destination does.
+    pub(crate) fn opening(first: Route, first_id: u64) -> Self {
+        Self {
+            restoring: true,
+            ..Self::new(first, first_id)
+        }
+    }
+
+    /// The destination of a travel (or of the first view) was given up for
+    /// somewhere else: that is a new entry, not the travelled one's.
+    pub(crate) fn cancel_restore(&mut self) {
+        self.restoring = false;
+    }
+
     pub(crate) fn current(&self) -> &Route {
         &self.entries[self.at].1
     }
@@ -310,15 +326,32 @@ impl History {
         Some(self.current().clone())
     }
 
-    /// The browser travelled to its entry `id` (unknown: one of an earlier
-    /// page load), which shows `route`.
+    /// The browser travelled to its entry `id`, which shows `route`. An
+    /// entry this history does not hold (one of an earlier page load, or
+    /// fallen off the back) gets a slot of its own, never another's: ids
+    /// grow with time, so it goes where its id sorts. `None` (an entry
+    /// without one) gets a new id, which the next record writes to it.
     #[cfg_attr(not(target_family = "wasm"), allow(dead_code))] // web only
     pub(crate) fn travelled(&mut self, id: Option<u64>, route: Route) {
-        match id.and_then(|id| self.entries.iter().position(|(i, _)| *i == id)) {
-            Some(at) => self.at = at,
-            None => self.entries[self.at].1 = route,
-        }
         self.restoring = true;
+        if let Some(at) = id.and_then(|id| self.entries.iter().position(|(i, _)| *i == id)) {
+            self.at = at;
+            return;
+        }
+        let id = id.unwrap_or(self.next_id);
+        self.next_id = self.next_id.max(id + 1);
+        let at = self.entries.partition_point(|(i, _)| *i < id);
+        self.entries.insert(at, (id, route));
+        self.at = at;
+        // Over the limit: drop the end farthest from where it now is.
+        if self.entries.len() > HISTORY_LIMIT {
+            if self.at >= self.entries.len() / 2 {
+                self.entries.remove(0);
+                self.at -= 1;
+            } else {
+                self.entries.pop();
+            }
+        }
     }
 
     /// Drop the entries of `key`, a session that no longer exists.
@@ -353,17 +386,26 @@ pub(crate) struct Nav {
     pub(crate) history: History,
     /// How to open the sessions the history holds again.
     refs: HashMap<SessionKey, SessionRef>,
+    /// Sessions deleted in this run: the browser may still travel to them.
+    gone: HashSet<SessionKey>,
 }
 
 impl Nav {
-    pub(crate) fn new(first: Route) -> Self {
+    /// `opening`: the window waits for a session to be listed; its URL
+    /// stays as it is until then (a reload asks for the session again).
+    pub(crate) fn new(first: Route, opening: bool) -> Self {
         // On the web the browser keeps entries of earlier page loads: start
         // the ids where no earlier load reached.
         let first_id = crate::util::now_ms().max(0.) as u64 * 1000;
-        browser::start(first_id, &first);
+        browser::start(first_id, (!opening).then_some(&first));
         Self {
-            history: History::new(first, first_id),
+            history: if opening {
+                History::opening(first, first_id)
+            } else {
+                History::new(first, first_id)
+            },
             refs: HashMap::new(),
+            gone: HashSet::new(),
         }
     }
 }
@@ -439,7 +481,8 @@ impl QmtApp {
         Some(match self.page {
             Page::Start => Route::Start,
             Page::Inbox => Route::Inbox,
-            Page::Sessions => Route::Sessions(self.session_filters.tab()),
+            // Filters matching no tab are not a place of their own.
+            Page::Sessions => Route::Sessions(self.session_filters.tab()?),
             Page::Workspaces => Route::Workspaces,
             Page::Agents => Route::Agents,
             Page::Mesh => Route::Mesh,
@@ -512,12 +555,21 @@ impl QmtApp {
         cx: &mut Context<Self>,
     ) {
         self.close_palette(cx);
+        // This travel replaces a session still waiting from an earlier one.
+        self.pending_open = None;
         match route {
-            Route::Sessions(Some(tab)) => self.session_filters.set_tab(*tab),
+            Route::Sessions(tab) => self.session_filters.set_tab(*tab),
             Route::Settings(tab) => self.settings_tab = *tab,
             Route::Session { agent, session } => {
                 let agent = agent_of_url(self.store.read(cx), agent);
                 let key = SessionKey::new(agent.as_str(), session.as_str());
+                // Deleted (even if the pane still holds it): the session
+                // list instead, in this entry's place.
+                if self.nav.gone.contains(&key) {
+                    self.go(Page::Sessions, cx);
+                    self.restore_focus(window, cx);
+                    return;
+                }
                 if self.main_key(cx).as_ref() != Some(&key) {
                     self.open_route_session(&agent, session, cx);
                     self.restore_focus(window, cx);
@@ -584,11 +636,21 @@ impl QmtApp {
             || self.delegates.open
             || self.workspace_overlay_open()
             || self.automation_overlay_open()
+            || (self.page == Page::Settings && self.method_menu.is_some())
+    }
+
+    /// Give up on a session still to be opened: going elsewhere is a new
+    /// history entry, not the one it was travelled to.
+    pub(super) fn abandon_pending_open(&mut self) {
+        if self.pending_open.take().is_some() {
+            self.nav.history.cancel_restore();
+        }
     }
 
     /// A session was deleted: the history no longer goes there.
     pub(super) fn forget_session(&mut self, key: &SessionKey) {
         self.nav.refs.remove(key);
+        self.nav.gone.insert(key.clone());
         self.nav.history.forget_session(key);
     }
 
@@ -636,6 +698,13 @@ mod browser {
                 location.pathname().unwrap_or_else(|_| "/".into()),
                 location.search().unwrap_or_default(),
             )
+        }
+
+        /// Tag the current entry with `id`, leaving its URL as it is.
+        pub(in crate::ui::nav) fn tag(id: u64) {
+            if let Some(history) = history() {
+                let _ = history.replace_state(&JsValue::from_f64(id as f64), "");
+            }
         }
 
         pub(in crate::ui::nav) fn write(push: bool, id: u64, path: &str) {
@@ -703,9 +772,15 @@ mod browser {
         format!("{path}{sep}{}", kept.join("&"))
     }
 
-    /// The first entry: the URL becomes the first route's (a legacy or
-    /// unknown URL is rewritten), and holds its id.
-    pub(in crate::ui::nav) fn start(id: u64, first: &Route) {
+    /// The first entry holds `id`, and its URL becomes `first`'s (a legacy
+    /// or unknown URL is rewritten). `None`: the URL stays, as a session it
+    /// names is still to be listed; it is rewritten once that opens.
+    pub(in crate::ui::nav) fn start(id: u64, first: Option<&Route>) {
+        let Some(first) = first else {
+            #[cfg(target_family = "wasm")]
+            imp::tag(id);
+            return;
+        };
         replace(id, &first.path());
     }
 
@@ -739,12 +814,11 @@ mod tests {
         let cases = [
             (Route::Start, "/"),
             (Route::Inbox, "/inbox"),
-            (Route::Sessions(Some(SessionTab::Open)), "/sessions"),
+            (Route::Sessions(SessionTab::Open), "/sessions"),
             (
-                Route::Sessions(Some(SessionTab::Archived)),
+                Route::Sessions(SessionTab::Archived),
                 "/sessions?tab=archived",
             ),
-            (Route::Sessions(None), "/sessions?tab=filtered"),
             (Route::Workspaces, "/workspaces"),
             (Route::Agents, "/agents"),
             (Route::Mesh, "/mesh"),
@@ -782,6 +856,44 @@ mod tests {
             Route::parse("/settings", "section=nope"),
             Some(Route::Settings(SettingsTab::General))
         );
+        // An older custom-filter URL is the Open tab.
+        assert_eq!(
+            Route::parse("/sessions", "tab=filtered"),
+            Some(Route::Sessions(SessionTab::Open))
+        );
+    }
+
+    #[test]
+    fn a_window_opening_on_a_session_lands_in_the_first_entry() {
+        // Once the session opens, it takes the first entry's place.
+        let mut h = History::opening(Route::Start, 10);
+        assert_eq!(h.record(session("s1")), Recorded::Replaced(10));
+        assert!(!h.can_go(false));
+        // Given up for somewhere else: a new entry after it.
+        let mut h = History::opening(Route::Start, 10);
+        h.cancel_restore();
+        assert_eq!(h.record(Route::Mesh), Recorded::Pushed(11));
+        assert_eq!(h.go(false), Some(Route::Start));
+    }
+
+    #[test]
+    fn an_unknown_browser_entry_gets_a_slot_of_its_own() {
+        let mut h = History::new(Route::Inbox, 100);
+        h.record(Route::Mesh); // 101
+        // The browser goes back to an entry of an earlier page load.
+        h.travelled(Some(50), Route::Agents);
+        assert_eq!(h.record(Route::Agents), Recorded::Replaced(50));
+        // It sorts before this load's entries, which keep theirs.
+        assert!(!h.can_go(false));
+        assert_eq!(h.go(true), Some(Route::Inbox));
+        assert_eq!(h.record(Route::Inbox), Recorded::Replaced(100));
+        assert_eq!(h.go(true), Some(Route::Mesh));
+        assert_eq!(h.record(Route::Mesh), Recorded::Replaced(101));
+        // An entry without an id gets a new one, after every other.
+        h.travelled(None, Route::Automations);
+        assert_eq!(h.record(Route::Automations), Recorded::Replaced(102));
+        assert!(!h.can_go(true));
+        assert_eq!(h.go(false), Some(Route::Mesh));
     }
 
     #[test]
@@ -930,8 +1042,8 @@ mod tests {
             });
             let expect = [
                 Route::Settings(SettingsTab::Providers),
-                Route::Sessions(Some(SessionTab::Archived)),
-                Route::Sessions(Some(SessionTab::Open)),
+                Route::Sessions(SessionTab::Archived),
+                Route::Sessions(SessionTab::Open),
                 Route::Start,
             ];
             for step in expect {
@@ -943,10 +1055,7 @@ mod tests {
             assert_eq!(route(cx, &rig), Some(Route::Start));
             walk(cx, &rig, true);
             walk(cx, &rig, true);
-            assert_eq!(
-                route(cx, &rig),
-                Some(Route::Sessions(Some(SessionTab::Archived)))
-            );
+            assert_eq!(route(cx, &rig), Some(Route::Sessions(SessionTab::Archived)));
             // Somewhere new drops the steps ahead.
             update(cx, &rig, |app, _, cx| app.go(Page::Mesh, cx));
             walk(cx, &rig, true);
@@ -1025,17 +1134,162 @@ mod tests {
             let sent: Vec<String> = std::iter::from_fn(|| rig.requests.try_recv().ok()).collect();
             assert!(!sent.is_empty(), "F5 sent nothing");
         }
+
+        /// The menus that are not dialogs keep Backspace too: the header's
+        /// agent picker on Automations, a provider's sign-in methods.
+        #[gpui_kit::test]
+        fn backspace_stays_under_open_menus(cx: &mut TestAppContext) {
+            let rig = rig(cx);
+            update(cx, &rig, |app, _, cx| app.go(Page::Inbox, cx));
+            update(cx, &rig, |app, window, cx| {
+                app.go(Page::Automations, cx);
+                app.app_focus.focus(window, cx);
+                app.open_agent_picker_for_test();
+            });
+            keys(cx, &rig, "backspace");
+            assert_eq!(route(cx, &rig), Some(Route::Automations));
+            update(cx, &rig, |app, window, cx| {
+                app.settings_tab = SettingsTab::Providers;
+                app.go(Page::Settings, cx);
+                app.app_focus.focus(window, cx);
+                app.method_menu = Some("codex".into());
+            });
+            keys(cx, &rig, "backspace");
+            assert_eq!(
+                route(cx, &rig),
+                Some(Route::Settings(SettingsTab::Providers))
+            );
+            update(cx, &rig, |app, _, _| app.method_menu = None);
+            keys(cx, &rig, "backspace");
+            assert_eq!(route(cx, &rig), Some(Route::Automations));
+        }
+
+        /// Filters that match no tab have no entry of their own; Back from
+        /// elsewhere returns to the tab they started from.
+        #[gpui_kit::test]
+        fn custom_session_filters_are_not_a_history_step(cx: &mut TestAppContext) {
+            let rig = rig(cx);
+            update(cx, &rig, |app, _, cx| app.go(Page::Sessions, cx));
+            update(cx, &rig, |app, _, cx| {
+                app.session_filters.resolution = super::super::super::ResolutionFilter::Any;
+                cx.notify();
+            });
+            assert_eq!(route(cx, &rig), None);
+            update(cx, &rig, |app, _, cx| app.go(Page::Mesh, cx));
+            walk(cx, &rig, false);
+            assert_eq!(route(cx, &rig), Some(Route::Sessions(SessionTab::Open)));
+            walk(cx, &rig, false);
+            assert_eq!(route(cx, &rig), Some(Route::Start));
+        }
+
+        fn ghost() -> Route {
+            Route::Session {
+                agent: "test-agent".into(),
+                session: "s-ghost".into(),
+            }
+        }
+
+        /// Going elsewhere while Back waits for a session not listed yet
+        /// is a new entry; the session's entry stays for the next Back.
+        #[gpui_kit::test]
+        fn leaving_a_waiting_session_keeps_its_entry(cx: &mut TestAppContext) {
+            let rig = rig(cx);
+            update(cx, &rig, |app, _, cx| {
+                app.open_session("test-agent", "s-ghost", "/w", "Ghost", cx)
+            });
+            update(cx, &rig, |app, _, cx| app.go(Page::Mesh, cx));
+            // Another session in the pane, so going back must open it again.
+            update(cx, &rig, |app, _, cx| {
+                app.open_session("test-agent", "s-42", "/w", "Fix the parser", cx)
+            });
+            update(cx, &rig, |app, _, cx| app.go(Page::Mesh, cx));
+            // Its session is not listed, and nothing remembers how to open it.
+            update(cx, &rig, |app, _, _| app.nav.refs.clear());
+            for _ in 0..3 {
+                walk(cx, &rig, false);
+            }
+            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_some()));
+            update(cx, &rig, |app, _, cx| app.go(Page::Inbox, cx));
+            assert_eq!(route(cx, &rig), Some(Route::Inbox));
+            walk(cx, &rig, false);
+            assert_eq!(
+                rig.app
+                    .read_with(cx, |app, _| app.nav.history.current().clone()),
+                ghost()
+            );
+        }
+
+        /// Opening another session drops one still waiting to be listed,
+        /// so the list arriving later does not switch to it.
+        #[gpui_kit::test]
+        fn opening_a_session_drops_a_waiting_one(cx: &mut TestAppContext) {
+            let rig = rig(cx);
+            update(cx, &rig, |app, window, cx| {
+                app.show_route(&ghost(), window, cx)
+            });
+            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_some()));
+            update(cx, &rig, |app, _, cx| {
+                app.open_session("test-agent", "s-42", "/w", "Fix the parser", cx)
+            });
+            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_none()));
+        }
+
+        /// The browser can still travel to a deleted session's entry: it
+        /// shows the session list instead of waiting for it.
+        #[gpui_kit::test]
+        fn a_deleted_sessions_entry_shows_the_session_list(cx: &mut TestAppContext) {
+            let rig = rig(cx);
+            update(cx, &rig, |app, _, cx| {
+                app.open_session("test-agent", "s-42", "/w", "Fix the parser", cx)
+            });
+            update(cx, &rig, |app, _, cx| app.go(Page::Mesh, cx));
+            update(cx, &rig, |app, _, _| {
+                app.forget_session(&crate::session::open::SessionKey::new("test-agent", "s-42"))
+            });
+            let gone = Route::Session {
+                agent: "test-agent".into(),
+                session: "s-42".into(),
+            };
+            update(cx, &rig, |app, window, cx| {
+                app.show_route(&gone, window, cx)
+            });
+            assert!(rig.app.read_with(cx, |app, _| app.pending_open.is_none()));
+            assert_eq!(route(cx, &rig), Some(Route::Sessions(SessionTab::Open)));
+        }
     }
 
     #[test]
-    fn a_browser_travel_to_an_unknown_entry_takes_the_current_place() {
+    fn a_browser_travel_to_a_known_entry_returns_to_it() {
         let mut h = History::new(Route::Start, 100);
         h.record(Route::Mesh);
         h.travelled(Some(100), Route::Start);
         assert_eq!(h.current(), &Route::Start);
         assert_eq!(h.record(Route::Start), Recorded::Replaced(100));
-        // An entry of an earlier page load.
+        // An entry of an earlier page load is not this one.
         h.travelled(Some(7), Route::Agents);
         assert_eq!(h.current(), &Route::Agents);
+        assert_eq!(h.current_id(), 7);
+        assert_eq!(h.go(true), Some(Route::Start));
+        assert_eq!(h.current_id(), 100);
+    }
+
+    /// The history never holds more than its limit, even when the browser
+    /// travels to entries it does not know.
+    #[test]
+    fn unknown_entries_keep_the_history_bounded() {
+        let mut h = History::new(Route::Start, 1_000);
+        for i in 0..super::HISTORY_LIMIT as u64 {
+            h.travelled(Some(i), Route::Mesh);
+            h.record(Route::Mesh);
+        }
+        while h.go(false).is_some() {
+            h.record(h.current().clone());
+        }
+        let mut len = 1;
+        while h.go(true).is_some() {
+            h.record(h.current().clone());
+            len += 1;
+        }
+        assert_eq!(len, super::HISTORY_LIMIT);
     }
 }

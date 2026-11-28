@@ -495,7 +495,7 @@ impl QmtApp {
         let mut settings_tab = SettingsTab::General;
         let mut pending_open = None;
         match &first {
-            Some(nav::Route::Sessions(Some(tab))) => session_filters.set_tab(*tab),
+            Some(nav::Route::Sessions(tab)) => session_filters.set_tab(*tab),
             Some(nav::Route::Settings(tab)) => settings_tab = *tab,
             Some(nav::Route::Session { agent, session }) => {
                 pending_open = Some(PendingOpen {
@@ -607,8 +607,9 @@ impl QmtApp {
             launch: LaunchProgress::default(),
             launch_task: None,
             copied: None,
+            // A session to open keeps its URL until it does.
+            nav: nav::Nav::new(first, pending_open.is_some()),
             pending_open,
-            nav: nav::Nav::new(first),
             app_focus,
             palette,
             palette_open: false,
@@ -668,7 +669,7 @@ impl QmtApp {
 
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         // Going somewhere gives up on a session still to be opened.
-        self.pending_open = None;
+        self.abandon_pending_open();
         self.page = page;
         self.pane.update(cx, |pane, _| pane.close_panels());
         if page == Page::Automations {

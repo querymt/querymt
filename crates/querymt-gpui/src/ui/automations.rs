@@ -227,13 +227,22 @@ impl QmtApp {
         cx.notify();
     }
 
-    /// Close the topmost automation surface: an open menu, then the dialog
-    /// (a form that is submitting stays).
-    /// The automation form or a delete confirmation is open.
-    pub(super) fn automation_overlay_open(&self) -> bool {
-        self.automations.confirm_delete.is_some() || self.automations.form.is_some()
+    /// Open the header's agent picker.
+    #[cfg(test)]
+    pub(super) fn open_agent_picker_for_test(&mut self) {
+        self.automations.pills.open = Some("automation-agent");
     }
 
+    /// The automation form, a delete confirmation or, on the Automations
+    /// page, a pill menu (the header's agent picker) is open.
+    pub(super) fn automation_overlay_open(&self) -> bool {
+        self.automations.confirm_delete.is_some()
+            || self.automations.form.is_some()
+            || (self.page == Page::Automations && self.automations.pills.open.is_some())
+    }
+
+    /// Close the topmost automation surface: an open menu, then the dialog
+    /// (a form that is submitting stays).
     pub(super) fn close_automation_overlay(&mut self, cx: &mut App) -> bool {
         if self.automations.confirm_delete.take().is_some() || self.automations.pills.close() {
             return true;
