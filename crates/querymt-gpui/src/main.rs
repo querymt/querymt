@@ -342,6 +342,7 @@ web_icons!(
     SquareTerminal,
     Sun,
     Terminal,
+    TextCursor,
     TextWrap,
     Ticket,
     Trash,

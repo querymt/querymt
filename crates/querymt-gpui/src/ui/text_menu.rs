@@ -1,0 +1,149 @@
+//! The transcript's right-click menu: Copy (with a selection) and Select
+//! all on text, and Open link / Copy link on a link.
+//!
+//! It opens on the right button's release: a link only reports itself then
+//! (to [`TextView::on_link_click`]), and the menu needs to know whether it
+//! was pressed on one. At most one is open in the app; the view it belongs
+//! to draws it (see [`menu_for`]).
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::{ElementExt as _, TextSelection};
+use gpui_kit::component::Icon;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::text::TextViewState;
+use gpui_kit::*;
+
+struct OpenMenu {
+    /// The text view it belongs to, by its id in `window`.
+    view: SharedString,
+    window: AnyWindowHandle,
+    at: Point<Pixels>,
+    menu: Entity<PopupMenu>,
+    _dismiss: Subscription,
+}
+
+#[derive(Default)]
+struct TextMenus {
+    open: Option<OpenMenu>,
+}
+
+impl Global for TextMenus {}
+
+/// Open the menu of text view `view` (whose state is `state`) at `at`; `link`
+/// is the link it was opened on.
+pub(crate) fn open(
+    view: SharedString,
+    state: Entity<TextViewState>,
+    at: Point<Pixels>,
+    link: Option<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    // Pressing the menu clears the window's selection: copy what was
+    // selected when it opened.
+    let selected = TextSelection::selected_text(window, cx).trim().to_string();
+    let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
+        if let Some(url) = link {
+            let copy = url.clone();
+            menu = menu
+                .item(
+                    PopupMenuItem::new("Open link")
+                        .icon(Icon::new(IconName::ExternalLink))
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                )
+                .item(
+                    PopupMenuItem::new("Copy link")
+                        .icon(Icon::new(IconName::Link))
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()))
+                        }),
+                )
+                .separator();
+        }
+        if !selected.is_empty() {
+            menu = menu.item(
+                PopupMenuItem::new("Copy")
+                    .icon(Icon::new(IconName::Copy))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(selected.clone()))
+                    }),
+            );
+        }
+        menu.item(
+            PopupMenuItem::new("Select all")
+                .icon(Icon::new(IconName::TextCursor))
+                .on_click(move |_, window, cx| {
+                    TextSelection::clear(window, cx);
+                    state.update(cx, |state, cx| state.select_all(cx));
+                }),
+        )
+    });
+    menu.focus_handle(cx).focus(window, cx);
+    let dismiss = window.subscribe(&menu, cx, |menu, _: &DismissEvent, window, cx| {
+        let menus = cx.default_global::<TextMenus>();
+        // Not a newer menu that replaced it.
+        if menus.open.as_ref().is_some_and(|open| open.menu == menu) {
+            menus.open = None;
+        }
+        window.refresh();
+    });
+    cx.default_global::<TextMenus>().open = Some(OpenMenu {
+        view,
+        window: window.window_handle(),
+        at,
+        menu,
+        _dismiss: dismiss,
+    });
+    window.refresh();
+}
+
+/// The menu text view `view` has open in `window`, to draw over it.
+pub(crate) fn menu_for(view: &str, window: &Window, cx: &App) -> Option<AnyElement> {
+    let open = cx.try_global::<TextMenus>()?.open.as_ref()?;
+    if open.view != view || open.window != window.window_handle() {
+        return None;
+    }
+    Some(
+        deferred(
+            anchored()
+                .position(open.at)
+                .snap_to_window_with_margin(px(8.))
+                .child(
+                    // A press on it keeps the selection it acts on shown.
+                    div()
+                        .debug_selector(|| "text-menu".into())
+                        .child(open.menu.clone())
+                        .keep_text_selection("text-menu-keep"),
+                ),
+        )
+        .with_priority(1)
+        .into_any_element(),
+    )
+}
+
+/// What a click on a link does: the right button opens the menu, the left
+/// and middle ones (and a tap or a key) open the link, as the view does
+/// without a handler.
+pub(crate) fn link_click(
+    view: &SharedString,
+    state: &Entity<TextViewState>,
+    url: &SharedString,
+    event: &ClickEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match event {
+        ClickEvent::Mouse(click) if click.up.button == MouseButton::Right => open(
+            view.clone(),
+            state.clone(),
+            click.up.position,
+            Some(url.clone()),
+            window,
+            cx,
+        ),
+        ClickEvent::Mouse(click)
+            if !matches!(click.up.button, MouseButton::Left | MouseButton::Middle) => {}
+        ClickEvent::Touch(touch) if touch.long_press => {}
+        _ => cx.open_url(url),
+    }
+}

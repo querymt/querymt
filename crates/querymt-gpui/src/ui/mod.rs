@@ -29,6 +29,7 @@ mod sidebar;
 mod slash;
 mod smooth_scroll;
 mod start;
+mod text_menu;
 mod turn_diff;
 #[cfg(not(target_family = "wasm"))]
 mod updates;

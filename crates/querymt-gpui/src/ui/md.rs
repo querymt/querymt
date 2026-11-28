@@ -629,13 +629,27 @@ impl KeptMarkdown {
 }
 
 impl RenderOnce for KeptMarkdown {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = self.kept.state(&self.id, &self.text, cx);
-        let view = styled(TextView::new(&state), self.id, &self.p, self.sources);
-        match self.motion {
+        let menu = super::text_menu::menu_for(&self.id, window, cx);
+        let (id, link_id, link_state) = (self.id.clone(), self.id.clone(), state.clone());
+        let view = styled(TextView::new(&state), self.id, &self.p, self.sources)
+            // The right button on a link opens the text menu with it.
+            .on_link_click(move |url, event, window, cx| {
+                super::text_menu::link_click(&link_id, &link_state, url, event, window, cx)
+            });
+        let view = match self.motion {
             Some(motion) => view.motion(motion),
             None => view,
-        }
+        };
+        // The right button elsewhere on the text opens it without one.
+        div()
+            .child(view)
+            .on_mouse_up(MouseButton::Right, move |ev, window, cx| {
+                cx.stop_propagation();
+                super::text_menu::open(id.clone(), state.clone(), ev.position, None, window, cx);
+            })
+            .children(menu)
     }
 }
 
@@ -1338,6 +1352,89 @@ mod tests {
                 .height
         })
         .unwrap()
+    }
+
+    mod text_menu {
+        use super::{frames, open_doc};
+        use gpui_kit::{
+            AnyWindowHandle, AppContext as _, Modifiers, MouseButton, TestAppContext,
+            VisualTestContext, point, px,
+        };
+
+        fn has(cx: &mut TestAppContext, handle: AnyWindowHandle, selector: &'static str) -> bool {
+            VisualTestContext::from_window(handle, cx)
+                .debug_bounds(selector)
+                .is_some()
+        }
+
+        /// Right-click at `(x, y)` of the document.
+        fn right_click(cx: &mut TestAppContext, handle: AnyWindowHandle, x: f32, y: f32) {
+            let mut vcx = VisualTestContext::from_window(handle, cx);
+            let at = point(px(x), px(y));
+            vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+            vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+            frames(cx, handle);
+        }
+
+        /// Choose the menu's `n`th entry (from 1; separators are skipped)
+        /// with the keyboard: the menu has the focus.
+        fn pick(cx: &mut TestAppContext, handle: AnyWindowHandle, n: usize) {
+            let keys = format!("{} enter", vec!["down"; n].join(" "));
+            VisualTestContext::from_window(handle, cx).simulate_keystrokes(&keys);
+            frames(cx, handle);
+        }
+
+        fn selected(cx: &mut TestAppContext, handle: AnyWindowHandle) -> String {
+            cx.update_window(handle, |_, window, cx| {
+                gpui_kit::base::TextSelection::selected_text(window, cx)
+            })
+            .unwrap()
+        }
+
+        fn clipboard(cx: &mut TestAppContext) -> Option<String> {
+            cx.read_from_clipboard().and_then(|c| c.text())
+        }
+
+        #[gpui_kit::test]
+        fn select_all_then_copy(cx: &mut TestAppContext) {
+            let (handle, _) = open_doc(cx, "Plain words to select.\n\nA second paragraph.");
+            assert!(!has(cx, handle, "text-menu"));
+            right_click(cx, handle, 20., 10.);
+            assert!(has(cx, handle, "text-menu"));
+            // No selection: only "Select all".
+            pick(cx, handle, 1);
+            assert!(!has(cx, handle, "text-menu"));
+            assert_eq!(
+                selected(cx, handle).trim(),
+                "Plain words to select.\nA second paragraph."
+            );
+            // With it: "Copy" first.
+            right_click(cx, handle, 20., 10.);
+            pick(cx, handle, 1);
+            assert_eq!(
+                clipboard(cx).as_deref().map(str::trim),
+                Some("Plain words to select.\nA second paragraph.")
+            );
+            // The selection it copied is still shown.
+            assert!(!selected(cx, handle).is_empty());
+        }
+
+        #[gpui_kit::test]
+        fn copy_link(cx: &mut TestAppContext) {
+            let (handle, _) = open_doc(cx, "[docs](https://example.com/docs)");
+            right_click(cx, handle, 8., 10.);
+            assert!(has(cx, handle, "text-menu"));
+            // Open link, Copy link, a separator, Select all.
+            pick(cx, handle, 2);
+            assert_eq!(clipboard(cx).as_deref(), Some("https://example.com/docs"));
+            assert!(!has(cx, handle, "text-menu"));
+            // The right button did not open it; the left one still does.
+            assert_eq!(cx.opened_url(), None);
+            let mut vcx = VisualTestContext::from_window(handle, cx);
+            vcx.simulate_click(point(px(8.), px(10.)), Modifiers::none());
+            assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/docs"));
+            assert!(!has(cx, handle, "text-menu"));
+        }
     }
 
     fn set_text(cx: &mut gpui_kit::TestAppContext, view: &gpui_kit::Entity<Doc>, text: &str) {
