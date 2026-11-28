@@ -42,6 +42,11 @@ inputs:
 runs:
   using: composite
   steps:
+    # Must run before the first cargo call: llama-cpp-rs' llama.cpp submodule
+    # has paths that exceed MAX_PATH under the default CARGO_HOME on Windows.
+    - name: Enable long paths (Windows)
+      uses: ./.github/actions/windows-longpaths
+
     - name: Read crate version
       id: get-version
       shell: bash

@@ -211,6 +211,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Enable long paths (Windows)
+        uses: ./.github/actions/windows-longpaths
+
       - name: Install Rust toolchain & targets
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -371,6 +374,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Enable long paths (Windows)
+        uses: ./.github/actions/windows-longpaths
 
       - name: Install Rust toolchain & targets
         uses: dtolnay/rust-toolchain@stable
