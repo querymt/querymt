@@ -716,6 +716,7 @@ impl QmtApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (_, hover) = kit::subtle(p);
+        let mono = kit::mono_family(cx);
         let access = peer.sharing.access.as_ref();
         let unsaved = self.sharing.drafts.contains_key(&peer.id);
         // Same wording and arrows as the two blocks of the open panel.
@@ -835,7 +836,7 @@ impl QmtApp {
                             .text_color(p.muted)
                             // The title is the ID when no name is known.
                             .when(peer.name != short_peer(&peer.id), |el| {
-                                el.child(div().font_family(kit::MONO).child(short_peer(&peer.id)))
+                                el.child(div().font_family(mono.clone()).child(short_peer(&peer.id)))
                             })
                             .child(kit::copy_button(
                                 kit::keyed("copy-node", peer.id.clone()),
@@ -1602,6 +1603,7 @@ impl QmtApp {
     ) -> Div {
         use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
         let (divider, _) = kit::subtle(p);
+        let mono_family = kit::mono_family(cx);
         let pid = provider.provider_id.clone();
         let selection = shared(grant, &pid).cloned().unwrap_or(ModelSelection::All);
         let count = provider.models.len();
@@ -1727,7 +1729,7 @@ impl QmtApp {
                 .text_color(color)
                 .map(|el| {
                     if mono {
-                        el.font_family(kit::MONO)
+                        el.font_family(mono_family.clone())
                     } else {
                         el.font_medium()
                     }
@@ -1804,7 +1806,7 @@ impl QmtApp {
                     .gap_2()
                     .text_xs()
                     .child(kit::icon(IconName::TriangleAlert, 12., p.warn))
-                    .child(div().font_family(kit::MONO).child(g))
+                    .child(div().font_family(mono_family.clone()).child(g))
                     .child(div().text_color(p.warn).child(if saving {
                         "not available here now"
                     } else {
@@ -1952,6 +1954,7 @@ impl QmtApp {
                 this.edit_draft(&a_peer, cx, |d| d.set_all_models(&a_pid, !all, &[]));
             }));
         let hover = p.card;
+        let mono = kit::mono_family(cx);
         let rows: Vec<AnyElement> = shown
             .iter()
             .map(|(m, _)| {
@@ -1990,7 +1993,7 @@ impl QmtApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .font_family(kit::MONO)
+                            .font_family(mono.clone())
                             .text_sm()
                             .text_color(if all {
                                 p.muted
