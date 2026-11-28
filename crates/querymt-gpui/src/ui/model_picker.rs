@@ -425,15 +425,23 @@ impl ModelPicker {
                 fields
             },
         );
+        // Grouped by provider and node ID: two nodes whose names (or short
+        // IDs) read the same stay apart. The name is only the heading.
+        // `None`: the Recent group, which no model's key matches.
+        let mut keys: Vec<Option<(String, Option<String>)>> = vec![None; sections.len()];
         for (ix, _) in ranked {
             let m = &models[ix];
-            let label = match &m.node {
-                Some(node) => format!("{} · {node}", m.provider),
-                None => m.provider.clone(),
-            };
-            match sections.iter_mut().find(|(l, _)| *l == label) {
-                Some((_, list)) => list.push(m.clone()),
-                None => sections.push((label, vec![m.clone()])),
+            let key = Some((m.provider.clone(), m.node_id.clone()));
+            match keys.iter().position(|k| *k == key) {
+                Some(at) => sections[at].1.push(m.clone()),
+                None => {
+                    let label = match &m.node {
+                        Some(node) => format!("{} · {node}", m.provider),
+                        None => m.provider.clone(),
+                    };
+                    keys.push(key);
+                    sections.push((label, vec![m.clone()]));
+                }
             }
         }
         sections
@@ -1469,6 +1477,32 @@ mod tests {
         // The full id still finds it.
         search(cx, &rig, peer);
         assert_eq!(listed(cx, &rig), ["codex/gpt-6.2-sol"]);
+    }
+
+    /// Two nodes with the same name keep a group each: the groups follow
+    /// the node ID, the name is only the heading.
+    #[gpui_kit::test]
+    fn nodes_with_the_same_name_stay_apart(cx: &mut TestAppContext) {
+        let (a, b) = (
+            "12D3KooWAbCdEfGhIjKlMnOpQrStUvWxYz1234",
+            "12D3KooWZyXwVuTsRqPoNmLkJiHgFeDcBa9876",
+        );
+        let rig = rig(cx, 0, Page::Start, |store| {
+            crate::store::launch::add_models_for_test(
+                store,
+                json!([
+                    { "id": "codex/gpt-6.2-sol", "label": "gpt-6.2-sol",
+                      "provider": "codex", "node_id": a, "node_label": "peer-twin" },
+                    { "id": "codex/gpt-6.2-luna", "label": "gpt-6.2-luna",
+                      "provider": "codex", "node_id": b, "node_label": "peer-twin" },
+                ]),
+            );
+        });
+        let twins = headings(cx, &rig)
+            .into_iter()
+            .filter(|h| h == "codex · peer-twin")
+            .count();
+        assert_eq!(twins, 2);
     }
 
     #[gpui_kit::test]

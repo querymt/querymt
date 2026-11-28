@@ -40,9 +40,16 @@ pub(crate) fn open(
     cx: &mut App,
 ) {
     // Pressing the menu clears the window's selection: copy what was
-    // selected when it opened.
-    let selected = TextSelection::selected_text(window, cx).trim().to_string();
+    // selected when it opened, exactly as Ctrl+C would.
+    let selected = TextSelection::selected_text(window, cx);
+    // Escape gives the focus back to where it was.
+    let previous = window.focused(cx);
     let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
+        // Restores the focus on dismiss; the items run their own handlers,
+        // so no action is dispatched to it.
+        if let Some(previous) = previous {
+            menu = menu.action_context(previous);
+        }
         if let Some(url) = link {
             let copy = url.clone();
             menu = menu
@@ -60,7 +67,7 @@ pub(crate) fn open(
                 )
                 .separator();
         }
-        if !selected.is_empty() {
+        if !selected.trim().is_empty() {
             menu = menu.item(
                 PopupMenuItem::new("Copy")
                     .icon(Icon::new(IconName::Copy))

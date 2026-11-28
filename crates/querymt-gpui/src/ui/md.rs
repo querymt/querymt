@@ -95,6 +95,7 @@ pub fn markdown(
         id,
         p,
         SourceShown::default(),
+        None,
     )
 }
 
@@ -133,8 +134,18 @@ pub(crate) fn view_style(p: &Palette) -> TextViewStyle {
         .with_dark(p.dark)
 }
 
+/// The text menu a view's links open (see `text_menu`): the view's id and
+/// state. Nested views (tables) open the same menu as their message.
+type LinkMenu = (SharedString, Entity<TextViewState>);
+
 /// Transcript styling and extensions; `id` prefixes the table ids.
-fn styled(view: TextView, id: SharedString, p: &Palette, sources: SourceShown) -> TextView {
+fn styled(
+    view: TextView,
+    id: SharedString,
+    p: &Palette,
+    sources: SourceShown,
+    links: Option<LinkMenu>,
+) -> TextView {
     let table_prefix = id.clone();
     let mermaid_prefix = id;
     let p = *p;
@@ -208,7 +219,7 @@ fn styled(view: TextView, id: SharedString, p: &Palette, sources: SourceShown) -
             };
             let start = node.source_range().map_or(0, |r| r.start);
             let id = format!("{table_prefix}-table-{start}");
-            table_card(&id, source, p).into_any_element()
+            table_card(&id, source, p, links.clone()).into_any_element()
         })
 }
 
@@ -633,7 +644,8 @@ impl RenderOnce for KeptMarkdown {
         let state = self.kept.state(&self.id, &self.text, cx);
         let menu = super::text_menu::menu_for(&self.id, window, cx);
         let (id, link_id, link_state) = (self.id.clone(), self.id.clone(), state.clone());
-        let view = styled(TextView::new(&state), self.id, &self.p, self.sources)
+        let links = Some((self.id.clone(), state.clone()));
+        let view = styled(TextView::new(&state), self.id, &self.p, self.sources, links)
             // The right button on a link opens the text menu with it.
             .on_link_click(move |url, event, window, cx| {
                 super::text_menu::link_click(&link_id, &link_state, url, event, window, cx)
@@ -745,11 +757,12 @@ fn inline_code_style(p: &Palette) -> StyleRefinement {
 /// this module's block hooks so it is not wrapped again) with a copy button
 /// in its corner, like the transcript's message copy buttons. Copies the
 /// table's markdown.
-fn table_card(id: &str, source: &str, p: Palette) -> impl IntoElement {
+fn table_card(id: &str, source: &str, p: Palette, links: Option<LinkMenu>) -> impl IntoElement {
     TableCard {
         id: SharedString::from(id.to_string()),
         source: source.to_string().into(),
         p,
+        links,
     }
 }
 
@@ -778,6 +791,8 @@ struct TableCard {
     id: SharedString,
     source: SharedString,
     p: Palette,
+    /// The message's text menu, for the table's links.
+    links: Option<LinkMenu>,
 }
 
 impl RenderOnce for TableCard {
@@ -799,6 +814,13 @@ impl RenderOnce for TableCard {
         let table = TextView::markdown(self.id.clone(), self.source.clone())
             .style(view_style(&p))
             .inline_code_style(inline_code_style(&p));
+        // Its links open the message's text menu on the right button.
+        let table = match self.links {
+            Some((view, state)) => table.on_link_click(move |url, event, window, cx| {
+                super::text_menu::link_click(&view, &state, url, event, window, cx)
+            }),
+            None => table,
+        };
         let (hover, click, value) = (chrome.clone(), chrome, self.source);
         let button = kit::icon_button(
             SharedString::from(format!("{}-copy", self.id)),
@@ -831,8 +853,10 @@ impl RenderOnce for TableCard {
             })
             .detach();
         });
+        let card_id = SharedString::from(format!("{}-card", self.id));
         div()
-            .id(SharedString::from(format!("{}-card", self.id)))
+            .id(card_id.clone())
+            .debug_selector(move || card_id.to_string())
             .relative()
             .w_full()
             .min_w_0()
@@ -1271,6 +1295,8 @@ mod tests {
         kept: super::Kept,
         text: gpui_kit::SharedString,
         shown: bool,
+        /// Something to hold the focus while a menu is open over it.
+        focus: gpui_kit::FocusHandle,
     }
 
     impl gpui_kit::Render for Doc {
@@ -1279,9 +1305,11 @@ mod tests {
             _: &mut gpui_kit::Window,
             cx: &mut gpui_kit::Context<Self>,
         ) -> impl gpui_kit::IntoElement {
-            use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, div, px};
+            use gpui_kit::{
+                InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div, px,
+            };
             let p = *crate::theme::palette(cx);
-            let column = div().w(px(600.));
+            let column = div().w(px(600.)).track_focus(&self.focus);
             if self.shown {
                 column
                     .child(self.kept.markdown("m", self.text.clone(), &p))
@@ -1306,10 +1334,11 @@ mod tests {
         let text: gpui_kit::SharedString = text.to_string().into();
         let (handle, view) = cx.update(|cx| {
             gpui_kit::open_window(Default::default(), cx, |_, cx| {
-                cx.new(|_| Doc {
+                cx.new(|cx| Doc {
                     kept: super::Kept::default(),
                     text,
                     shown: true,
+                    focus: cx.focus_handle(),
                 })
             })
             .unwrap()
@@ -1408,15 +1437,73 @@ mod tests {
                 selected(cx, handle).trim(),
                 "Plain words to select.\nA second paragraph."
             );
-            // With it: "Copy" first.
+            // With it: "Copy" first, copying the selection exactly.
+            let shown = selected(cx, handle);
             right_click(cx, handle, 20., 10.);
             pick(cx, handle, 1);
-            assert_eq!(
-                clipboard(cx).as_deref().map(str::trim),
-                Some("Plain words to select.\nA second paragraph.")
-            );
+            assert_eq!(clipboard(cx), Some(shown));
             // The selection it copied is still shown.
             assert!(!selected(cx, handle).is_empty());
+        }
+
+        /// A link in a table opens the message's menu with Copy link too.
+        #[gpui_kit::test]
+        fn copy_a_link_in_a_table(cx: &mut TestAppContext) {
+            let (handle, _) = open_doc(
+                cx,
+                "| Where | Link |\n| --- | --- |\n| docs | [guide](https://example.com/guide) |",
+            );
+            let at = VisualTestContext::from_window(handle, cx)
+                .debug_bounds("m-table-0-card")
+                .expect("the table card");
+            // The link is the last cell of the only body row.
+            let (x, y) = (f32::from(at.right()) - 260., f32::from(at.bottom()) - 18.);
+            let mut found = false;
+            for dx in (0..240).step_by(12) {
+                right_click(cx, handle, x + dx as f32, y);
+                if has(cx, handle, "text-menu") {
+                    // Open link, Copy link, a separator, ...: is it the link menu?
+                    pick(cx, handle, 2);
+                    if clipboard(cx).as_deref() == Some("https://example.com/guide") {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            assert!(found, "no Copy link on the table's link");
+        }
+
+        /// Escape closes the menu and gives the focus back.
+        #[gpui_kit::test]
+        fn escape_gives_the_focus_back(cx: &mut TestAppContext) {
+            let (handle, doc) = open_doc(cx, "Some words.");
+            let focus = doc.read_with(cx, |d, _| d.focus.clone());
+            cx.update_window(handle, |_, window, cx| focus.focus(window, cx))
+                .unwrap();
+            frames(cx, handle);
+            let focused = |cx: &mut TestAppContext| {
+                cx.update_window(handle, |_, window, cx| window.focused(cx))
+                    .unwrap()
+            };
+            // The press focuses the text (its selection); the menu opens on
+            // the release, over whatever has the focus then.
+            let mut vcx = VisualTestContext::from_window(handle, cx);
+            let at = point(px(20.), px(10.));
+            vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+            let before = focused(cx);
+            assert!(before.is_some());
+            VisualTestContext::from_window(handle, cx).simulate_mouse_up(
+                at,
+                MouseButton::Right,
+                Modifiers::none(),
+            );
+            frames(cx, handle);
+            assert!(has(cx, handle, "text-menu"));
+            assert_ne!(focused(cx), before, "the menu takes the focus");
+            VisualTestContext::from_window(handle, cx).simulate_keystrokes("escape");
+            frames(cx, handle);
+            assert!(!has(cx, handle, "text-menu"));
+            assert_eq!(focused(cx), before);
         }
 
         #[gpui_kit::test]
