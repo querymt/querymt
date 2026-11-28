@@ -44,6 +44,8 @@ pub(crate) fn open(
     let selected = TextSelection::selected_text(window, cx);
     // Escape gives the focus back to where it was.
     let previous = window.focused(cx);
+    // The open menu does not keep its document alive.
+    let state = state.downgrade();
     let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
         // Restores the focus on dismiss; the items run their own handlers,
         // so no action is dispatched to it.
@@ -81,7 +83,7 @@ pub(crate) fn open(
                 .icon(Icon::new(IconName::TextCursor))
                 .on_click(move |_, window, cx| {
                     TextSelection::clear(window, cx);
-                    state.update(cx, |state, cx| state.select_all(cx));
+                    let _ = state.update(cx, |state, cx| state.select_all(cx));
                 }),
         )
     });
@@ -130,24 +132,29 @@ pub(crate) fn menu_for(view: &str, window: &Window, cx: &App) -> Option<AnyEleme
 
 /// What a click on a link does: the right button opens the menu, the left
 /// and middle ones (and a tap or a key) open the link, as the view does
-/// without a handler.
+/// without a handler. `state` is weak: the view's state stores this
+/// handler, and a document already dropped has no menu to open.
 pub(crate) fn link_click(
     view: &SharedString,
-    state: &Entity<TextViewState>,
+    state: &WeakEntity<TextViewState>,
     url: &SharedString,
     event: &ClickEvent,
     window: &mut Window,
     cx: &mut App,
 ) {
     match event {
-        ClickEvent::Mouse(click) if click.up.button == MouseButton::Right => open(
-            view.clone(),
-            state.clone(),
-            click.up.position,
-            Some(url.clone()),
-            window,
-            cx,
-        ),
+        ClickEvent::Mouse(click) if click.up.button == MouseButton::Right => {
+            if let Some(state) = state.upgrade() {
+                open(
+                    view.clone(),
+                    state,
+                    click.up.position,
+                    Some(url.clone()),
+                    window,
+                    cx,
+                );
+            }
+        }
         ClickEvent::Mouse(click)
             if !matches!(click.up.button, MouseButton::Left | MouseButton::Middle) => {}
         ClickEvent::Touch(touch) if touch.long_press => {}

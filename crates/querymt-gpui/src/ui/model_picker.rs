@@ -123,6 +123,9 @@ pub(crate) struct ModelPicker {
     headings: RefCell<Vec<Heading>>,
     /// Scroll offset of the last render, to re-render the sticky heading.
     seen_offset: Rc<Cell<f32>>,
+    /// The last rows were shown in [`Self::pinned_list`]: a heading is
+    /// pinned over the list's top.
+    pinned: Cell<bool>,
     smooth_scroll: SmoothScroll,
     _subs: Vec<Subscription>,
 }
@@ -191,6 +194,7 @@ impl ModelPicker {
             sheet_cap: Rc::new(Cell::new(None)),
             headings: RefCell::default(),
             seen_offset: Rc::default(),
+            pinned: Cell::new(false),
             smooth_scroll,
             _subs: subs,
         }
@@ -365,9 +369,55 @@ impl ModelPicker {
         };
         self.cursor = Some(to);
         // On the first row show its group's header too.
-        self.scroll
-            .scroll_to_item(if to == 0 { 0 } else { pickable[to].1 });
+        if to == 0 {
+            self.scroll.scroll_to_item(0);
+        } else if !self.reveal_row(pickable[to].1) {
+            self.scroll.scroll_to_item(pickable[to].1);
+        }
         cx.notify();
+        true
+    }
+
+    /// Scroll so row `ix` (a child of the list) is in view below the
+    /// heading pinned over its group, not under it. `false` while the rows
+    /// are not laid out yet (the caller then scrolls to the row's edge).
+    fn reveal_row(&self, ix: usize) -> bool {
+        // Without a pinned heading the row's edge is enough.
+        if !self.pinned.get() {
+            return false;
+        }
+        let headings = self.headings.borrow();
+        let Some(heading) = headings.iter().rfind(|h| h.row < ix) else {
+            return false;
+        };
+        let origin = self.scroll.bounds().top();
+        let view = f32::from(self.scroll.bounds().size.height);
+        let place = |ix: usize| {
+            self.scroll
+                .bounds_for_item(ix)
+                .map(|b| (f32::from(b.top() - origin), f32::from(b.size.height)))
+        };
+        let (Some((top, height)), Some((heading_top, heading_h))) = (place(ix), place(heading.row))
+        else {
+            return false;
+        };
+        let scrolled = -f32::from(self.scroll.offset().y);
+        let max = f32::from(self.scroll.max_offset().y);
+        let to = if ix == heading.row + 1 {
+            // Its group's first row: show the group's own heading with it.
+            (heading_top < scrolled).then_some(heading_top)
+        } else if top < scrolled + heading_h {
+            // Under (or above) the heading pinned at the top.
+            Some(top - heading_h)
+        } else if top + height > scrolled + view {
+            Some(top + height - view)
+        } else {
+            None
+        };
+        if let Some(to) = to {
+            self.scroll
+                .set_offset(point(px(0.), -px(to.clamp(0., max.max(0.)))));
+        }
         true
     }
 
@@ -526,6 +576,8 @@ impl ModelPicker {
         }
         self.sheet_cap.set(sheet_cap);
         *self.headings.borrow_mut() = headings;
+        // Until `pinned_list` frames these rows.
+        self.pinned.set(false);
         if total == 0 {
             rows.push(
                 div()
@@ -729,6 +781,7 @@ impl ModelPicker {
         inset: Pixels,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.pinned.set(true);
         let p = self.colours(cx);
         let handle = &self.scroll;
         let scrolled = -f32::from(handle.offset().y);
@@ -1560,6 +1613,55 @@ mod tests {
                 "row {row:?} at offset {offset:?} not in {list:?}"
             );
         });
+    }
+
+    /// Moving up keeps the row below the pinned heading, not under it.
+    #[gpui_kit::test]
+    fn moving_up_clears_the_pinned_heading(cx: &mut TestAppContext) {
+        let rig = rig(cx, 30, Page::Start, |_| {});
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        };
+        for _ in 0..25 {
+            keys(cx, &rig, "down");
+        }
+        draw(cx);
+        let mut scrolled_up = 0;
+        let mut last = picker(cx, &rig).read_with(cx, |p, _| p.scroll.offset().y);
+        for _ in 0..22 {
+            keys(cx, &rig, "up");
+            draw(cx);
+            draw(cx);
+            picker(cx, &rig).read_with(cx, |picker, cx| {
+                let pickable = picker.pickable(cx);
+                let ix = pickable[picker.cursor_at(&pickable, cx)].1;
+                let list = picker.scroll.bounds();
+                let row = picker.scroll.bounds_for_item(ix).expect("row laid out");
+                let offset = picker.scroll.offset().y;
+                if offset > last {
+                    scrolled_up += 1;
+                }
+                last = offset;
+                let top = row.top() + offset;
+                // The pinned heading covers the top of the list.
+                let covered = picker
+                    .sticky_heading()
+                    .map_or(gpui_kit::px(0.), |(h, push)| {
+                        let height = picker
+                            .scroll
+                            .bounds_for_item(h.row)
+                            .map_or(gpui_kit::px(0.), |b| b.size.height);
+                        height + gpui_kit::px(push)
+                    });
+                assert!(
+                    top >= list.top() + covered,
+                    "row {ix} at {top:?} under the heading (to {:?})",
+                    list.top() + covered
+                );
+            });
+        }
+        assert!(scrolled_up > 0, "moving up never scrolled");
     }
 
     #[gpui_kit::test]

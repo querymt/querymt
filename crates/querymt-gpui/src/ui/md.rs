@@ -135,8 +135,9 @@ pub(crate) fn view_style(p: &Palette) -> TextViewStyle {
 }
 
 /// The text menu a view's links open (see `text_menu`): the view's id and
-/// state. Nested views (tables) open the same menu as their message.
-type LinkMenu = (SharedString, Entity<TextViewState>);
+/// state. Nested views (tables) open the same menu as their message. Weak:
+/// the state stores the link handlers and renderers that hold this.
+type LinkMenu = (SharedString, WeakEntity<TextViewState>);
 
 /// Transcript styling and extensions; `id` prefixes the table ids.
 fn styled(
@@ -643,8 +644,9 @@ impl RenderOnce for KeptMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = self.kept.state(&self.id, &self.text, cx);
         let menu = super::text_menu::menu_for(&self.id, window, cx);
-        let (id, link_id, link_state) = (self.id.clone(), self.id.clone(), state.clone());
-        let links = Some((self.id.clone(), state.clone()));
+        // The state stores the link handler: it holds the state weakly.
+        let (id, link_id, link_state) = (self.id.clone(), self.id.clone(), state.downgrade());
+        let links = Some((self.id.clone(), state.downgrade()));
         let view = styled(TextView::new(&state), self.id, &self.p, self.sources, links)
             // The right button on a link opens the text menu with it.
             .on_link_click(move |url, event, window, cx| {
@@ -1444,6 +1446,24 @@ mod tests {
             assert_eq!(clipboard(cx), Some(shown));
             // The selection it copied is still shown.
             assert!(!selected(cx, handle).is_empty());
+        }
+
+        /// The text menu's link handlers do not keep a cleared document
+        /// alive: its state stores them, so they must not hold it.
+        #[gpui_kit::test]
+        fn a_cleared_document_is_freed(cx: &mut TestAppContext) {
+            let text = "[a](https://example.com)\n\n| A | B |\n| --- | --- |\n| [b](https://example.com/b) | 2 |";
+            let (handle, doc) = open_doc(cx, text);
+            let state = doc.update(cx, |d, cx| d.kept.state("m", &d.text, cx).downgrade());
+            assert!(state.upgrade().is_some());
+            doc.update(cx, |d, cx| {
+                d.kept.clear();
+                d.shown = false;
+                cx.notify();
+            });
+            frames(cx, handle);
+            cx.run_until_parked();
+            assert!(state.upgrade().is_none(), "the document outlived its view");
         }
 
         /// A link in a table opens the message's menu with Copy link too.
