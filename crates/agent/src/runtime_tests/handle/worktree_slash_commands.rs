@@ -238,6 +238,12 @@ async fn worktree_descriptor() {
         .iter()
         .find(|command| command["name"] == "worktree")
         .unwrap_or_else(|| panic!("catalog has no worktree: {value}"));
+    // Its subcommands, as the agent advertises them for the palette.
+    let subcommands: Vec<_> = querymt_agent_runtime::slash_commands::builtin::WORKTREE_SUBCOMMANDS
+        .iter()
+        .map(|s| serde_json::json!({ "name": s.name, "description": s.description }))
+        .collect();
+    assert!(!subcommands.is_empty());
     assert_eq!(
         entry["_meta"]["querymt"],
         serde_json::json!({
@@ -245,6 +251,7 @@ async fn worktree_descriptor() {
             "effect": "action",
             "input": "required",
             "accepts": ["prompt"],
+            "subcommands": subcommands,
         })
     );
     f.handle.shutdown().await;
