@@ -535,7 +535,7 @@ impl SessionPane {
                     let multi = change.hunks.len() > 1;
                     for (hix, d) in change.hunks.iter().enumerate() {
                         let left = cap.saturating_sub(lines);
-                        let (hunk_rows, _, _, shown) = diff_rows(d, left, p);
+                        let (hunk_rows, _, _, shown) = diff_rows(d, left, p, kit::mono_scale(cx));
                         if (multi || d.old_start.is_some()) && left > 0 {
                             rows.push(hunk_marker(d, hix == 0, p));
                         }

@@ -193,6 +193,17 @@ fn hash_of(f: impl FnOnce(&mut std::collections::hash_map::DefaultHasher)) -> u6
     h.finish()
 }
 
+/// What text metrics every row depends on: the rem and the interface and
+/// monospace families. They change wrapping and row heights, not the
+/// entries, so a change re-measures the list instead of starting it over.
+fn text_metrics(rem: Pixels, sans: &SharedString, mono: &SharedString) -> u64 {
+    hash_of(|h| {
+        f32::from(rem).to_bits().hash(h);
+        sans.hash(h);
+        mono.hash(h);
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum GroupLimit {
     First(usize),
@@ -304,6 +315,9 @@ pub(super) struct SessionList {
     rc: Option<Rc<RowCtx>>,
     /// Inputs affecting every row (tab, agent column): a change starts over.
     global: Option<u64>,
+    /// Text metrics ([`text_metrics`]): a change re-measures every row and
+    /// keeps the scroll position.
+    metrics: Option<u64>,
 }
 
 impl Default for SessionList {
@@ -314,6 +328,7 @@ impl Default for SessionList {
             sigs: Vec::new(),
             rc: None,
             global: None,
+            metrics: None,
         }
     }
 }
@@ -321,16 +336,19 @@ impl Default for SessionList {
 impl SessionList {
     /// Replace the entries, invalidating only the ones whose height may have
     /// changed so the list keeps its measurements and scroll position.
-    /// Replace the entries, invalidating only the ones whose height may have
-    /// changed so the list keeps its measurements and scroll position.
-    fn sync(&mut self, entries: Vec<Entry>, rc: RowCtx, global: u64) {
+    /// A `global` change starts over; a `metrics` change re-measures all.
+    fn sync(&mut self, entries: Vec<Entry>, rc: RowCtx, global: u64, metrics: u64) {
         let sigs: Vec<u64> = entries.iter().map(Entry::sig).collect();
         if self.global != Some(global) {
             self.state.reset(sigs.len());
         } else {
+            if self.metrics != Some(metrics) {
+                self.state.remeasure();
+            }
             kit::sync_list_state(&self.state, &self.sigs, &sigs);
         }
         self.global = Some(global);
+        self.metrics = Some(metrics);
         self.sigs = sigs;
         self.entries = Rc::new(entries);
         self.rc = Some(Rc::new(rc));
@@ -344,6 +362,9 @@ pub(super) struct RowCtx {
     show_agent: bool,
     all_tab: bool,
     searching: bool,
+    /// Monospace family of session ids and workspace paths (see
+    /// [`text_metrics`]).
+    mono: SharedString,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -626,6 +647,7 @@ impl QmtApp {
             all_tab: !filters.filters_lifecycle(),
             searching: !query.is_empty(),
             agents,
+            mono: kit::mono_family(cx),
         };
         if !rc.searching {
             self.session_groups.initialize(&groups);
@@ -907,7 +929,9 @@ impl QmtApp {
                 &p,
             )
         } else {
-            self.session_list.sync(entries, rc, global);
+            let rem = gpui_kit::component::Theme::global(cx).font_size;
+            let metrics = text_metrics(rem, &kit::sans_family(cx), &rc.mono);
+            self.session_list.sync(entries, rc, global, metrics);
             list_body = true;
             let render =
                 cx.processor(|this: &mut Self, ix: usize, _, cx| this.render_session_entry(ix, cx));
@@ -1359,7 +1383,7 @@ impl QmtApp {
                         .truncate()
                         .text_xs()
                         .text_color(p.dim)
-                        .font_family(kit::mono_family(cx))
+                        .font_family(rc.mono.clone())
                         .child(key.clone()),
                 )
                 .child({
@@ -1623,7 +1647,7 @@ impl QmtApp {
                 el.child(workspace_name(s.group_cwd())).child("·")
             })
             .when(rc.show_agent, |el| el.child(info.name.clone()).child("·"))
-            .child(div().font_family(kit::mono_family(cx)).child(s.short_id()))
+            .child(div().font_family(rc.mono.clone()).child(s.short_id()))
             .when(s.messages > 0, |el| {
                 el.child("·").child(format!("{} msgs", s.messages))
             })
@@ -1909,11 +1933,62 @@ impl QmtApp {
 mod tests {
     // Not `super::*`: the gpui glob brings a `test` macro that shadows `#[test]`.
     use super::{
-        ArchiveFilter, GROUP_PAGE, GROUP_ROWS, Group, GroupKind, GroupLimit, GroupOpenState,
-        LocationFilter, PINNED_KEY, RECENT_KEY, ResolutionFilter, RuntimeFilter, SessionFilters,
-        SessionSummary, SessionTab, Worktree, in_tab, matches_lifecycle, matches_query,
-        matches_refinements,
+        ArchiveFilter, Entry, GROUP_PAGE, GROUP_ROWS, Group, GroupKind, GroupLimit, GroupOpenState,
+        LocationFilter, PINNED_KEY, RECENT_KEY, ResolutionFilter, RowCtx, RuntimeFilter,
+        SessionFilters, SessionList, SessionSummary, SessionTab, Worktree, in_tab,
+        matches_lifecycle, matches_query, matches_refinements, text_metrics,
     };
+
+    // appearance / Font size, Fonts: text metrics change row heights, so the
+    // rem and each family alone change the key that re-measures the list.
+    #[test]
+    fn text_metrics_follow_the_rem_and_both_families() {
+        use gpui_kit::{SharedString, px};
+        let family = |name: &str| SharedString::from(name.to_string());
+        let (sans, mono) = (family("Inter"), family("IBM Plex Mono"));
+        let base = text_metrics(px(16.), &sans, &mono);
+        assert_eq!(base, text_metrics(px(16.), &sans, &mono));
+        assert_ne!(base, text_metrics(px(18.), &sans, &mono));
+        assert_ne!(base, text_metrics(px(16.), &family("IBM Plex Sans"), &mono));
+        assert_ne!(
+            base,
+            text_metrics(px(16.), &sans, &family("JetBrains Mono"))
+        );
+    }
+
+    // A metrics change re-measures the list where it is; the global inputs
+    // (filters, agents) still start over at the top.
+    #[test]
+    fn a_metrics_change_keeps_the_scroll_position() {
+        use gpui_kit::{ListOffset, px};
+        let entries = || -> Vec<Entry> {
+            (0..8)
+                .map(|i| Entry::More {
+                    key: format!("g{i}"),
+                    shown: 1,
+                    total: 2,
+                })
+                .collect()
+        };
+        let rc = || RowCtx {
+            p: crate::theme::Palette::dark(),
+            agents: Default::default(),
+            show_agent: false,
+            all_tab: true,
+            searching: false,
+            mono: "IBM Plex Mono".into(),
+        };
+        let mut list = SessionList::default();
+        list.sync(entries(), rc(), 1, 1);
+        list.state.scroll_to(ListOffset {
+            item_ix: 5,
+            offset_in_item: px(0.),
+        });
+        list.sync(entries(), rc(), 1, 2);
+        assert_eq!(list.state.logical_scroll_top().item_ix, 5);
+        list.sync(entries(), rc(), 2, 2);
+        assert_eq!(list.state.logical_scroll_top().item_ix, 0);
+    }
 
     fn group(key: &str, kind: GroupKind) -> Group {
         Group {

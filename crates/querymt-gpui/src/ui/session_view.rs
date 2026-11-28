@@ -480,6 +480,9 @@ struct RenderCtx {
     /// The window's rem size: text sizes and the line heights paired with
     /// them scale with it, so a change re-measures every row.
     rem: Pixels,
+    /// Theme interface family ([`kit::sans_family`]), resolved once per frame:
+    /// prose wraps differently per family, so a change re-measures every row.
+    sans: SharedString,
     /// Theme monospace family ([`kit::mono_family`]), resolved once per frame.
     mono: SharedString,
     /// The code size over the design's 13 px ([`kit::mono_scale`]): every
@@ -584,9 +587,10 @@ impl RenderCtx {
         (std::sync::Arc::as_ptr(&self.syntax) as usize).hash(h);
         self.tool_content.hash(h);
         self.developer.hash(h);
-        // Rem and the monospace family change text metrics, hence wrapping
-        // and row heights, without changing any item.
+        // Rem and the interface and monospace families change text metrics,
+        // hence wrapping and row heights, without changing any item.
         f32::from(self.rem).to_bits().hash(h);
+        self.sans.hash(h);
         self.mono.hash(h);
         self.mono_scale.to_bits().hash(h);
     }
@@ -1512,10 +1516,13 @@ fn detail_section(
 /// (edit arguments) show every line; whole-file diffs collapse unchanged runs.
 /// Diff rows of one hunk plus its (added, removed) counts.
 /// Rows of a hunk, at most `cap`; also the lines it adds, removes and has.
+/// `scale` is the code size over the design's ([`kit::mono_scale`]): the
+/// line-number column widens with the text it holds.
 pub(super) fn diff_rows(
     d: &Diff,
     cap: usize,
     p: &Palette,
+    scale: f32,
 ) -> (Vec<AnyElement>, usize, usize, usize) {
     let old = d.old.clone().unwrap_or_default();
     let diff = similar::TextDiff::from_lines(&old, &d.new);
@@ -1536,7 +1543,7 @@ pub(super) fn diff_rows(
     let last = (old_base + old.lines().count())
         .max(new_base + d.new.lines().count())
         .max(1);
-    let gutter_w = px(last.to_string().len().max(2) as f32 * 7.5 + 14.);
+    let gutter_w = px(last.to_string().len().max(2) as f32 * 7.5 * scale + 14.);
     let ellipsis = |p: &Palette| {
         h_flex()
             .px_2()
@@ -1674,7 +1681,7 @@ fn render_diff_file(
     let cap = line_cap(&key, rc.density.diff_lines(), rc);
     let mut hidden = 0;
     for (ix, d) in hunks.iter().enumerate() {
-        let (rows, a, r, lines) = diff_rows(d, cap, p);
+        let (rows, a, r, lines) = diff_rows(d, cap, p, rc.mono_scale);
         hidden += lines.saturating_sub(rc.density.diff_lines());
         adds += a;
         dels += r;
@@ -5924,6 +5931,7 @@ impl SessionPane {
             tool_content: open.supports_tool_content(),
             developer: store.prefs.developer_mode,
             rem: window.rem_size(),
+            sans: kit::sans_family(cx),
             mono: kit::mono_family(cx),
             mono_scale: kit::mono_scale(cx),
         });
@@ -7296,6 +7304,23 @@ mod compact_tests {
         assert_ne!(key(14. / 13.), key(16. / 13.));
     }
 
+    // appearance / Interface font: prose wraps per family, so the family
+    // alone changes the row key.
+    #[gpui_kit::test]
+    fn the_interface_family_is_part_of_the_row_key(cx: &mut gpui_kit::TestAppContext) {
+        use std::hash::{DefaultHasher, Hasher as _};
+        let (_, mut rc) = agent_reply(cx, Density::Comfortable);
+        let mut key = |family: &str| {
+            rc.sans = family.to_string().into();
+            let mut h = DefaultHasher::new();
+            rc.hash_globals(&mut h);
+            h.finish()
+        };
+        let default = key("Inter");
+        assert_eq!(default, key("Inter"));
+        assert_ne!(default, key("IBM Plex Sans"));
+    }
+
     fn expand(
         cx: &mut gpui_kit::TestAppContext,
         handle: gpui_kit::AnyWindowHandle,
@@ -7519,6 +7544,7 @@ mod compact_tests {
             tool_content: false,
             developer: false,
             rem: gpui_kit::px(16.),
+            sans: super::kit::sans_family(cx),
             mono: super::kit::mono_family(cx),
             mono_scale: super::kit::mono_scale(cx),
         });
@@ -7631,7 +7657,7 @@ mod compact_tests {
             new_start: None,
             snippet: false,
         };
-        let (rows, adds, dels, _) = super::diff_rows(&diff, 50, &p);
+        let (rows, adds, dels, _) = super::diff_rows(&diff, 50, &p, 1.);
         assert_eq!((adds, dels), (1, 1));
         assert!(!rows.is_empty());
     }

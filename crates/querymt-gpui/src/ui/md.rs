@@ -234,7 +234,8 @@ fn styled(
         })
 }
 
-/// The header strip of a code or diagram card: 30px, a hairline under it,
+/// The header strip of a code or diagram card: 30px (rem-sized, matching
+/// `CodeHeader`'s reserved slot), a hairline under it,
 /// the label on the left and controls on the right.
 fn header_row(id: impl Into<ElementId>, p: &Palette, cx: &App) -> Stateful<Div> {
     h_flex()
@@ -242,7 +243,7 @@ fn header_row(id: impl Into<ElementId>, p: &Palette, cx: &App) -> Stateful<Div> 
         .id(id)
         .justify_between()
         .gap_3()
-        .h(px(30.))
+        .h(kit::rpx(30.))
         .pl_3()
         .pr_1()
         .border_b_1()
