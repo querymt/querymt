@@ -230,6 +230,13 @@ macro_rules! web_icons {
 web_icons!(
     // Every icon the app names (`IconName::…`; a test keeps this in step).
     Archive,
+    // Mesh sharing.
+    Boxes,
+    CircleOff,
+    Hourglass,
+    ShieldAlert,
+    SquareCheckBig,
+    WifiOff,
     ArchiveRestore,
     ArrowDownLeft,
     ArrowDownToLine,

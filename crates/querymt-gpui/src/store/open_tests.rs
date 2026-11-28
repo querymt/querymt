@@ -422,3 +422,72 @@ fn launch_error_reaches_only_its_caller(cx: &mut TestAppContext) {
         .expect("the other launch is not affected");
     assert_eq!(good.read_with(cx, |o, _| o.key.session.to_string()), "s-a");
 }
+
+/// A mesh host that refuses the prompt for a used-up usage limit: the
+/// session explains which limit, on which machine, instead of the raw error.
+#[gpui_kit::test]
+fn a_used_up_mesh_limit_explains_itself(cx: &mut TestAppContext) {
+    let agent = Agent::new(cx);
+    cx.update(|cx| {
+        agent.store.update(cx, |s, _| {
+            s.runtime_mut_for_test("test-agent").sessions = vec![super::SessionSummary {
+                agent_id: "test-agent".into(),
+                id: "s".into(),
+                remote: Some(super::RemoteOwner {
+                    node_id: "peer-a-id".into(),
+                    label: Some("peer-a".into()),
+                    connected: true,
+                }),
+                ..Default::default()
+            }];
+        })
+    });
+    let session = agent.open(cx, "s");
+    agent.finish_loads(cx);
+    cx.update(|cx| {
+        agent.store.update(cx, |s, cx| {
+            s.send_prompt(&session, "hello".into(), Vec::new(), Delivery::Prompt, cx);
+        })
+    });
+    let prompt = agent
+        .sent(cx)
+        .into_iter()
+        .find(|r| r["method"] == "session/prompt")
+        .expect("a prompt");
+    // The error querymt sends (`quota_denial_identifies_the_relevant_reset_time`).
+    agent.rpc.handle(
+        &json!({ "id": prompt["id"], "error": {
+            "code": -32000, "message": "provider dispatch refused",
+            "data": { "code": "mesh_quota_exhausted", "retryable": false, "limits": [
+                { "scope": { "provider_id": "codex", "model_id": "gpt-6.2-sol" },
+                  "available_tokens": "0" } ] } } })
+        .to_string(),
+    );
+    cx.run_until_parked();
+    session.read_with(cx, |o, _| {
+        let card = o.view.items.iter().find_map(|i| match &i.kind {
+            crate::session::ItemKind::Notice { text, detail, .. } if !detail.is_empty() => {
+                Some((text.clone(), detail.clone()))
+            }
+            _ => None,
+        });
+        let (title, detail) = card.expect("a usage limit card");
+        assert_eq!(title, "Usage limit reached on peer-a");
+        assert_eq!(detail.len(), 1);
+        assert!(
+            detail[0].starts_with("The limit for gpt-6.2-sol (codex) is used up."),
+            "{detail:?}"
+        );
+        // No raw error anywhere in the transcript.
+        let all = o
+            .view
+            .items
+            .iter()
+            .map(|i| format!("{:?}", i.kind))
+            .collect::<String>();
+        assert!(
+            !all.contains("mesh_quota_exhausted") && !all.contains("dispatch refused"),
+            "{all}"
+        );
+    });
+}

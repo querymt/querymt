@@ -16,6 +16,8 @@ pub struct Notice {
     pub key: String,
     pub text: String,
     pub error: bool,
+    /// Explanation lines: the note shows as a card with `text` as its title.
+    pub detail: Vec<String>,
     /// Turn id the note follows; `None`: it was pushed before any turn.
     pub anchor: Option<String>,
 }
@@ -43,11 +45,23 @@ pub struct Overlay {
 impl Overlay {
     /// Add a note after `anchor` (the last turn id, if any).
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool, anchor: Option<String>) {
+        self.push_notice_detail(text.into(), error, Vec::new(), anchor);
+    }
+
+    /// [`Self::push_notice`] with explanation lines.
+    pub fn push_notice_detail(
+        &mut self,
+        text: String,
+        error: bool,
+        detail: Vec<String>,
+        anchor: Option<String>,
+    ) {
         self.notice_counter += 1;
         self.notices.push(Notice {
             key: format!("notice-{}", self.notice_counter),
-            text: text.into(),
+            text,
             error,
+            detail,
             anchor,
         });
     }

@@ -176,7 +176,12 @@ pub(crate) struct Link {
 #[derive(Clone, Debug)]
 pub(crate) enum OpenSessionEvent {
     /// A prompt turn ended; `error` is the failure to log, if any.
-    TurnFinished { error: Option<String> },
+    /// `limits`: a mesh host refused it for a used-up usage limit, with the
+    /// limits that ran out (the store, which knows the host, explains it).
+    TurnFinished {
+        error: Option<String>,
+        limits: Option<Vec<crate::store::mesh_access::LimitingQuota>>,
+    },
     /// A load ended. `skipped_mcp` is the load response's authoritative list
     /// (`None` when the load failed).
     Loaded {
@@ -801,7 +806,7 @@ impl OpenSession {
         self.view.prompt_optimistic(&prompt_id, content);
         self.view.prompting = true;
         self.view.sync_inputs();
-        let turn = rpc.request(
+        let turn = rpc.request_detailed(
             Delivery::Prompt.wire_method(),
             json!({
                 "sessionId": self.key.session.as_str(),
@@ -820,9 +825,22 @@ impl OpenSession {
     fn finish_prompt(
         &mut self,
         client_prompt_id: &str,
-        result: Result<Value, String>,
+        result: Result<Value, crate::rpc::RpcError>,
         cx: &mut Context<Self>,
     ) {
+        // A mesh host refused the model for a used-up usage limit.
+        let limits = result
+            .as_ref()
+            .err()
+            .and_then(|e| e.raw())
+            .and_then(crate::store::mesh_access::quota_exhausted);
+        let result = result.map_err(|e| {
+            if limits.is_some() {
+                "Usage limit reached.".to_string()
+            } else {
+                e.to_string()
+            }
+        });
         let view = &mut self.view;
         view.prompting = false;
         // The outcome goes to the core in order with everything else: the
@@ -840,6 +858,8 @@ impl OpenSession {
         }
         view.sync_inputs();
         match &result {
+            // The store adds the card that explains it.
+            Err(_) if limits.is_some() => {}
             Err(err) => view.push_notice(format!("Prompt failed: {err}"), true),
             Ok(v) => match v.get("stopReason").and_then(Value::as_str) {
                 Some("cancelled") => view.push_notice("Stopped.", false),
@@ -854,6 +874,7 @@ impl OpenSession {
         self.refresh_undo_stack(cx);
         cx.emit(OpenSessionEvent::TurnFinished {
             error: result.err(),
+            limits,
         });
         cx.notify();
     }
