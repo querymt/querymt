@@ -131,6 +131,9 @@ pub(crate) struct McpConnectContext {
     secret_backend: std::sync::Arc<dyn crate::mcp_auth::SecretBackend>,
     /// Approval lists, checked against discovered tools to flag typos.
     permissions: crate::config::Permissions,
+    /// Names of the servers the ACP client supplied. Their connection
+    /// failures are skipped and reported, and they have a time limit.
+    client_servers: std::collections::HashSet<String>,
 }
 
 impl Default for McpConnectContext {
@@ -139,6 +142,7 @@ impl Default for McpConnectContext {
             oauth_servers: Vec::new(),
             secret_backend: std::sync::Arc::new(crate::mcp_auth::KeyringBackend),
             permissions: crate::config::Permissions::default(),
+            client_servers: std::collections::HashSet::new(),
         }
     }
 }
@@ -161,6 +165,18 @@ impl McpConnectContext {
 
     pub(crate) fn permissions(&self) -> &crate::config::Permissions {
         &self.permissions
+    }
+
+    /// Name the servers the ACP client supplied.
+    #[must_use]
+    pub(crate) fn with_client_servers(mut self, names: std::collections::HashSet<String>) -> Self {
+        self.client_servers = names;
+        self
+    }
+
+    /// Whether the ACP client supplied `server`.
+    pub(crate) fn is_client_supplied(&self, server: &str) -> bool {
+        self.client_servers.contains(server)
     }
 
     /// Use a different credential backend (tests).
@@ -247,6 +263,132 @@ impl McpConnectContext {
     }
 }
 
+/// Validate the servers an ACP client supplied, before any server of the
+/// request is connected: unique names (`-32602`), settings that parse
+/// (`McpServerConfig::from_acp`), `validate_mcp_server`, the OAuth
+/// declaration check and header syntax.
+///
+/// Whatever this rejects is a request error naming the server, never a
+/// skipped server. Workspace roots of managed checkouts are checked by the
+/// materializer, which knows the session.
+///
+/// # Errors
+/// The first violated rule, as an invalid-params error.
+pub(crate) fn validate_client_servers(
+    servers: &[McpServer],
+    connect_ctx: &McpConnectContext,
+) -> Result<(), Error> {
+    let mut seen = std::collections::HashSet::new();
+    for server in servers {
+        let name = get_mcp_server_name(server);
+        if !seen.insert(name) {
+            return Err(Error::invalid_params().data(format!(
+                "duplicate MCP server name `{name}` in `mcpServers`"
+            )));
+        }
+    }
+    for server in servers {
+        let invalid = |e: anyhow::Error| Error::invalid_params().data(e.to_string());
+        let config = McpServerConfig::from_acp(server).map_err(invalid)?;
+        validate_mcp_server(&config).map_err(invalid)?;
+        connect_ctx.resolve_oauth(&config).map_err(invalid)?;
+        let name = config.name();
+        let headers = headers_to_map(get_mcp_server_headers(server)).map_err(|mut err| {
+            if let Some(serde_json::Value::Object(data)) = &mut err.data {
+                let message = data.get("message").and_then(|m| m.as_str()).unwrap_or("");
+                let message = format!("MCP server {name}: {message}");
+                data.insert("message".into(), message.into());
+            }
+            err
+        })?;
+        if config.socket_path().is_some() {
+            check_socket_headers(name, &headers)?;
+        }
+    }
+    Ok(())
+}
+
+/// Headers the MCP transport sets itself; over a Unix socket rmcp rejects
+/// them as custom headers (over TCP they are reqwest defaults).
+const SOCKET_MANAGED_HEADERS: [&str; 4] = [
+    "accept",
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "last-event-id",
+];
+
+/// Reject a header of a `socket_path` server that the transport manages.
+pub(crate) fn check_socket_headers(server: &str, headers: &HeaderMap) -> Result<(), Error> {
+    match headers
+        .keys()
+        .find(|name| SOCKET_MANAGED_HEADERS.contains(&name.as_str()))
+    {
+        Some(name) => Err(Error::invalid_params().data(serde_json::json!({
+            "message": format!(
+                "MCP server {server}: header `{name}` is managed by the transport and cannot be set with socket_path"
+            ),
+        }))),
+        None => Ok(()),
+    }
+}
+
+/// Text that replaces a secret in an error message.
+const REDACTED: &str = "[redacted]";
+
+/// Shortest env or header value that is scrubbed from error text. Shorter
+/// values (`1`, `true`) would destroy the message when replaced.
+const MIN_SCRUBBED_SECRET_LEN: usize = 8;
+
+/// Remove the secrets of `server` from the text of a connection error before
+/// it is reported or logged: the URL is replaced by its reduced form, its
+/// query, fragment and credentials are removed wherever they appear, and
+/// environment values and header values (and each whitespace-separated part
+/// of a header value) of 8 characters or more become `[redacted]`.
+pub(crate) fn scrub_mcp_error(text: &str, server: &McpServerConfig) -> String {
+    let mut secrets: Vec<&str> = Vec::new();
+    let mut out = text.to_string();
+    match server {
+        McpServerConfig::Stdio { env, .. } => secrets.extend(env.values().map(String::as_str)),
+        McpServerConfig::Http { url, headers, .. } => {
+            for value in headers.values() {
+                secrets.push(value);
+                secrets.extend(value.split_whitespace());
+            }
+            if let Some(reduced) = querymt_agent_core::config::mcp::reduced_url(url)
+                && let Ok(parsed) = url::Url::parse(url)
+            {
+                // Both spellings: as given and as the HTTP client prints it.
+                out = out.replace(url.as_str(), &reduced);
+                out = out.replace(parsed.as_str(), &reduced);
+                if let Some(query) = parsed.query().filter(|q| !q.is_empty()) {
+                    out = out.replace(&format!("?{query}"), "");
+                    out = out.replace(query, REDACTED);
+                }
+                if let Some(fragment) = parsed.fragment().filter(|f| !f.is_empty()) {
+                    out = out.replace(&format!("#{fragment}"), "");
+                    out = out.replace(fragment, REDACTED);
+                }
+                if !parsed.username().is_empty() || parsed.password().is_some() {
+                    let user = parsed.username();
+                    let password = parsed.password().unwrap_or_default();
+                    out = out.replace(&format!("{user}:{password}@"), "");
+                    out = out.replace(&format!("{user}@"), "");
+                    if !password.is_empty() {
+                        out = out.replace(password, REDACTED);
+                    }
+                }
+            }
+        }
+    }
+    // Longest first, so a value that contains another is replaced whole.
+    secrets.retain(|s| s.len() >= MIN_SCRUBBED_SECRET_LEN);
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    for secret in secrets {
+        out = out.replace(secret, REDACTED);
+    }
+    out
+}
+
 /// Whether a failed MCP tool call needs a new login: the transport reported
 /// that authorization is required (no usable credentials, a rejected refresh
 /// token, or a token the server no longer accepts).
@@ -306,6 +448,7 @@ pub(crate) fn report_auth_required(
             server_name: server.to_string(),
             provider_id: crate::mcp_auth::provider_id(server),
             error: None,
+            kind: querymt_agent_core::events::SkippedMcpKind::AuthRequired,
         },
     );
     Some(auth_required_text(server))
@@ -524,6 +667,50 @@ mod tests {
         ] {
             assert_eq!(context.resolve_oauth(&session).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn scrub_reduces_the_url() {
+        let server = McpServerConfig::http(
+            "docs",
+            "https://user:hunter22@mcp.example.com/mcp?key=abc123#frag456",
+        );
+        let text = "error sending request for url (https://user:hunter22@mcp.example.com/mcp?key=abc123#frag456): \
+                    connection refused; retry ?key=abc123";
+        let scrubbed = scrub_mcp_error(text, &server);
+        assert!(
+            scrubbed.contains("https://mcp.example.com/mcp"),
+            "{scrubbed}"
+        );
+        for secret in ["abc123", "hunter22", "frag456"] {
+            assert!(!scrubbed.contains(secret), "{secret} in {scrubbed}");
+        }
+        assert!(scrubbed.contains("connection refused"));
+    }
+
+    #[test]
+    fn scrub_leaves_short_values() {
+        let server = McpServerConfig::stdio("api", "cmd").with_env(
+            [
+                ("DEBUG".to_string(), "1".to_string()),
+                ("MODE".to_string(), "true".to_string()),
+                ("API_KEY".to_string(), "secret123".to_string()),
+            ]
+            .into(),
+        );
+        let scrubbed = scrub_mcp_error("exit 1 with true and secret123", &server);
+        assert_eq!(scrubbed, "exit 1 with true and [redacted]");
+
+        let http = McpServerConfig::http("docs", "http://h/mcp").with_headers(
+            [(
+                "Authorization".to_string(),
+                "Bearer tok-12345678".to_string(),
+            )]
+            .into(),
+        );
+        // The value and each of its whitespace-separated parts of 8+ chars.
+        let scrubbed = scrub_mcp_error("denied: tok-12345678 / Bearer", &http);
+        assert_eq!(scrubbed, "denied: [redacted] / Bearer");
     }
 
     #[test]

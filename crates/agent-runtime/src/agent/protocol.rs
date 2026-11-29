@@ -6,7 +6,6 @@ pub(crate) use crate::agent::mcp::McpConnectContext;
 use crate::agent::session_mcp::ConnectedMcpPeer;
 use crate::error::AgentError;
 use log::warn;
-use querymt::tool_decorator::CallFunctionTool;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use rmcp::{
     RoleClient,
@@ -20,15 +19,260 @@ use rmcp::{
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// How long a client-supplied MCP server may take to start, handshake and list
+/// its tools before it counts as failed to connect (design D5). Servers that
+/// are not client-supplied have no limit.
+pub(crate) const CLIENT_MCP_CONNECT_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(60);
+
+/// A live connection to one MCP server.
+pub(crate) type McpConnection = crate::agent::mcp_server_set::McpConnection;
+
+/// The result of [`connect_server`].
+pub(crate) enum ServerConnection {
+    /// Connected and listed; nothing is published yet.
+    Connected(Box<ConnectedServer>),
+    /// Left out of the session (the matching event was already emitted). The
+    /// caller records it with [`McpToolState::set_skipped_server`].
+    Skipped(SkippedMcpServer),
+}
+
+/// A connected server whose tools and skills were listed but not published.
+///
+/// While it lives, the server's `tools/list_changed` and
+/// `resources/list_changed` notifications only mark it stale (see
+/// [`McpToolState::begin_connect`]); [`ConnectedServer::publish`] lists again
+/// when that happened.
+pub(crate) struct ConnectedServer {
+    name: String,
+    running: McpConnection,
+    tools: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
+    /// `None`: not eligible or the listing failed; keep the current skills.
+    skills: Option<Vec<Arc<crate::skills::mcp::McpSkill>>>,
+    skill_peer: Option<rmcp::service::Peer<RoleClient>>,
+    oauth: bool,
+    pending: crate::agent::core::PendingConnection,
+    /// End of the connect limit of a client-supplied server, which also
+    /// bounds listing again before publication.
+    deadline: Option<tokio::time::Instant>,
+}
+
+/// How often [`ConnectedServer::publish`] lists a server again because it
+/// announced a change; after that the last listing is published and a later
+/// announcement refreshes the published server as usual.
+const MAX_RELISTS_BEFORE_PUBLISH: usize = 3;
+
+impl ConnectedServer {
+    /// Publish the server to `tool_state` (tools in session order, skills,
+    /// OAuth mark) and hand out its connection, which the caller keeps alive.
+    ///
+    /// When the server announced a changed list since it was listed, the
+    /// list is read again first; a failing second listing publishes the first.
+    pub(crate) async fn publish(mut self, tool_state: &McpToolState) -> (String, McpConnection) {
+        let mut relists = 0;
+        loop {
+            let publication = crate::agent::core::ServerPublication {
+                server: self.name.clone(),
+                tools: self.tools.clone(),
+                skills: self.skills.clone(),
+                skill_peer: self.skill_peer.clone(),
+                oauth: self.oauth,
+            };
+            // A server that keeps announcing changes, or a client-supplied
+            // one past its connect limit, is published as last listed.
+            let out_of_time = self
+                .deadline
+                .is_some_and(|deadline| tokio::time::Instant::now() >= deadline);
+            let pending =
+                (relists < MAX_RELISTS_BEFORE_PUBLISH && !out_of_time).then_some(&self.pending);
+            if tool_state.publish_server(publication, pending) {
+                return (self.name, self.running);
+            }
+            relists += 1;
+            self.pending.clear_stale();
+            let router = self.running.service().router();
+            let listing = list_server(&self.name, self.running.peer(), &router);
+            let listed = match self.deadline {
+                Some(deadline) => tokio::time::timeout_at(deadline, listing)
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(Error::internal_error().data(format!(
+                            "did not finish within {} seconds",
+                            CLIENT_MCP_CONNECT_TIMEOUT.as_secs()
+                        )))
+                    }),
+                None => listing.await,
+            };
+            match listed {
+                Ok((tools, skills)) => {
+                    self.tools = tools;
+                    self.skills = skills;
+                }
+                Err(err) => {
+                    warn!(
+                        "MCP server '{}': listing its tools again before publishing failed: {}; \
+                         publishing the first listing",
+                        self.name, err.message
+                    );
+                    let publication = crate::agent::core::ServerPublication {
+                        server: self.name.clone(),
+                        tools: self.tools.clone(),
+                        skills: self.skills.clone(),
+                        skill_peer: self.skill_peer.clone(),
+                        oauth: self.oauth,
+                    };
+                    tool_state.publish_server(publication, None);
+                    return (self.name, self.running);
+                }
+            }
+        }
+    }
+}
+
+/// The text of an ACP error for reports: its detail when it has one.
+fn error_text(err: &Error) -> String {
+    match &err.data {
+        Some(serde_json::Value::String(detail)) => detail.clone(),
+        Some(serde_json::Value::Object(map)) => map
+            .get("message")
+            .and_then(|m| m.as_str())
+            .map_or_else(|| err.message.clone(), str::to_string),
+        _ => err.message.clone(),
+    }
+}
+
+/// Connect one MCP server, list its tools and skills, and publish nothing.
+///
+/// - An OAuth server without usable credentials, or whose authorization cannot
+///   be checked, is skipped (kinds `auth_required` / `auth_unavailable`).
+/// - A client-supplied server (`connect_ctx.is_client_supplied`) that fails
+///   after validation, or does not finish within
+///   [`CLIENT_MCP_CONNECT_TIMEOUT`], is skipped with kind `connect_failed`
+///   and an error text without its secrets; a started stdio child ends with
+///   the dropped attempt.
+/// - Any other failure is returned, without a time limit.
+///
+/// A skipped server is logged and announced with `McpServerAuthRequired`.
+/// Settings that fail validation are always request errors: callers validate
+/// client servers first (`validate_client_servers`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn connect_server(
+    server: &McpServer,
+    connect_ctx: &McpConnectContext,
+    pending_elicitations: crate::elicitation::PendingElicitationMap,
+    event_sink: Arc<querymt_agent_services::event_sink::EventSink>,
+    session_id: String,
+    client_impl: &Implementation,
+    tool_state: Arc<McpToolState>,
+    cwd: Option<&std::path::Path>,
+) -> Result<ServerConnection, Error> {
+    let server_name = crate::agent::mcp::get_mcp_server_name(server).to_string();
+    let client_supplied = connect_ctx.is_client_supplied(&server_name);
+    let (config, oauth) = prepare_server(server, connect_ctx)?;
+    let pending = tool_state.begin_connect(&server_name);
+    let deadline =
+        client_supplied.then(|| tokio::time::Instant::now() + CLIENT_MCP_CONNECT_TIMEOUT);
+
+    let attempt = async {
+        let (name, running, oauth_applied) = start_prepared(
+            server,
+            &config,
+            oauth,
+            connect_ctx,
+            pending_elicitations,
+            event_sink.clone(),
+            session_id.clone(),
+            client_impl,
+            tool_state.clone(),
+            cwd,
+        )
+        .await?;
+        let router = running.service().router();
+        let (tools, skills) = list_server(&name, running.peer(), &router).await?;
+        let skill_peer = crate::skills::mcp::is_skill_server(&name, running.peer())
+            .then(|| running.peer().clone());
+        Ok::<_, Error>(ConnectedServer {
+            name,
+            running,
+            tools,
+            skills,
+            skill_peer,
+            oauth: oauth_applied,
+            pending,
+            deadline,
+        })
+    };
+    let result = if let Some(deadline) = deadline {
+        match tokio::time::timeout_at(deadline, attempt).await {
+            Ok(result) => result,
+            Err(_) => Err(Error::from(AgentError::McpServerFailed {
+                transport: match server {
+                    McpServer::Stdio(_) => "stdio",
+                    _ => "http",
+                }
+                .to_string(),
+                reason: format!(
+                    "did not finish connecting within {} seconds",
+                    CLIENT_MCP_CONNECT_TIMEOUT.as_secs()
+                ),
+            })),
+        }
+    } else {
+        attempt.await
+    };
+
+    let skipped = match result {
+        Ok(connected) => return Ok(ServerConnection::Connected(Box::new(connected))),
+        Err(err) => {
+            if let Some(name) = crate::error::mcp_auth_required_server(&err) {
+                warn!(
+                    "MCP server '{name}' requires authorization; skipping it \
+                     (log in with provider {})",
+                    crate::mcp_auth::provider_id(name)
+                );
+                SkippedMcpServer::auth_required(name)
+            } else if let Some((name, reason)) = crate::error::mcp_auth_unavailable(&err) {
+                // A client server that overrides an agent OAuth server with
+                // the same URL gets OAuth too; its text is reported as well.
+                let reason = if client_supplied {
+                    crate::agent::mcp::scrub_mcp_error(reason, &config)
+                } else {
+                    reason.to_string()
+                };
+                log::error!("MCP server '{name}' skipped: authorization is unavailable: {reason}");
+                SkippedMcpServer::auth_unavailable(name, &reason)
+            } else if client_supplied {
+                let text = crate::agent::mcp::scrub_mcp_error(&error_text(&err), &config);
+                warn!("Client-supplied MCP server '{server_name}' skipped: {text}");
+                SkippedMcpServer::connect_failed(&server_name, &text)
+            } else {
+                return Err(err);
+            }
+        }
+    };
+    event_sink.emit_ephemeral(
+        &session_id,
+        querymt_agent_core::events::AgentEventKind::McpServerAuthRequired {
+            server_name: skipped.server_name.clone(),
+            provider_id: skipped.provider_id.clone(),
+            error: skipped.error.clone(),
+            kind: skipped.kind,
+        },
+    );
+    Ok(ServerConnection::Skipped(skipped))
+}
+
 /// Builds MCP state by connecting to configured servers.
 ///
-/// Populates `tool_state` with the initial tool list fetched from each server.
-/// Each [`McpClientHandler`][crate::elicitation::McpClientHandler] created here
+/// Fixes the session server order on `tool_state` (the order of `servers`),
+/// then connects each server with [`connect_server`] and publishes it. Each
+/// [`McpClientHandler`][crate::elicitation::McpClientHandler] created here
 /// holds a clone of `tool_state` so it can refresh the maps live when the server
 /// sends a `tools/list_changed` notification.
 ///
-/// `connect_ctx` carries the agent-config OAuth servers; OAuth is applied to a
-/// session server only when it matches one of them.
+/// `connect_ctx` carries the agent-config OAuth servers (OAuth is applied to a
+/// session server only when it matches one of them) and the names of the
+/// client-supplied servers, which are skipped instead of failing the session.
 ///
 /// Returns the `RunningService` map (must be kept alive to maintain connections).
 #[allow(clippy::too_many_arguments)]
@@ -41,16 +285,16 @@ pub(crate) async fn build_mcp_state(
     client_impl: &Implementation,
     tool_state: Arc<McpToolState>,
     cwd: Option<&std::path::Path>,
-) -> Result<HashMap<String, RunningService<RoleClient, crate::elicitation::McpClientHandler>>, Error>
-{
+) -> Result<HashMap<String, McpConnection>, Error> {
     let mut clients = HashMap::new();
-    let mut skipped_servers = Vec::new();
+    let order: Vec<String> = servers
+        .iter()
+        .map(|server| crate::agent::mcp::get_mcp_server_name(server).to_string())
+        .collect();
+    tool_state.set_server_order(&order);
 
     for server in servers {
-        let (server_name, running): (
-            String,
-            RunningService<RoleClient, crate::elicitation::McpClientHandler>,
-        ) = match start_mcp_server(
+        match connect_server(
             server,
             connect_ctx,
             pending_elicitations.clone(),
@@ -60,78 +304,19 @@ pub(crate) async fn build_mcp_state(
             tool_state.clone(),
             cwd,
         )
-        .await
+        .await?
         {
-            Ok(started) => started,
-            // An OAuth server without usable credentials, or whose
-            // authorization cannot be checked, is skipped so the session still
-            // starts; the problem is logged and reported to the client. Every
-            // other failure keeps failing session setup.
-            Err(err) => {
-                let skipped = if let Some(server_name) =
-                    crate::error::mcp_auth_required_server(&err)
-                {
-                    warn!(
-                        "MCP server '{server_name}' requires authorization; skipping it \
-                         (log in with provider {})",
-                        crate::mcp_auth::provider_id(server_name)
-                    );
-                    SkippedMcpServer::auth_required(server_name)
-                } else if let Some((server_name, reason)) = crate::error::mcp_auth_unavailable(&err)
-                {
-                    log::error!(
-                        "MCP server '{server_name}' skipped: authorization is unavailable: {reason}"
-                    );
-                    SkippedMcpServer::auth_unavailable(server_name, reason)
-                } else {
-                    return Err(err);
-                };
-                event_sink.emit_ephemeral(
-                    &session_id,
-                    querymt_agent_core::events::AgentEventKind::McpServerAuthRequired {
-                        server_name: skipped.server_name.clone(),
-                        provider_id: skipped.provider_id.clone(),
-                        error: skipped.error.clone(),
-                    },
-                );
-                skipped_servers.push(skipped);
-                continue;
+            // Skipped servers are also recorded on the state: events emitted
+            // while the session is being created can precede the client's
+            // subscription, so the session responses disclose them too.
+            ServerConnection::Skipped(skipped) => tool_state.set_skipped_server(skipped),
+            ServerConnection::Connected(connected) => {
+                let (name, running) = connected.publish(&tool_state).await;
+                clients.insert(name, running);
             }
-        };
-        let peer = running.peer().clone();
-        let router = running.service().router();
-        let tool_list = list_server_tools(&peer).await?;
-
-        let mut adapters = Vec::with_capacity(tool_list.len());
-        for tool in tool_list {
-            let adapter = querymt::mcp::adapter::McpToolAdapter::try_new(
-                tool,
-                peer.clone(),
-                server_name.clone(),
-            )
-            .map_err(|e| Error::internal_error().data(e.to_string()))?
-            .with_router(router.clone());
-            adapters.push(Arc::new(adapter));
         }
-        // Publish the tools before the (slow) skills discovery, so a tool
-        // refresh pushed meanwhile is not overwritten afterwards.
-        publish_server_tools(&tool_state, &server_name, &peer, &adapters);
-        // Skills: only eligible servers are asked; a failed or timed-out
-        // listing never fails the connection (it is logged inside) and leaves
-        // the server registered so a later refresh can recover.
-        let found = crate::skills::mcp::discover_server_skills(&server_name, &peer).await;
-        tool_state.replace_server(&server_name, None, found.as_deref());
-        clients.insert(server_name, running);
     }
 
-    // Skipped servers are also recorded on the state: events emitted while the
-    // session is being created can precede the client's subscription, so the
-    // session/new and session/load responses disclose them too.
-    tool_state.set_skipped_servers(skipped_servers);
-
-    // Each server's listing was already applied to the shared state as it
-    // arrived, so refreshes pushed by earlier servers while later ones were
-    // connecting are not overwritten.
     crate::agent::mcp::warn_unmatched_permissions(
         connect_ctx.permissions(),
         &tool_state.load(),
@@ -149,10 +334,6 @@ pub(crate) async fn merge_connected_mcp_peers(
     tool_state: Arc<McpToolState>,
     connected_peers: &[ConnectedMcpPeer],
 ) -> Result<(), Error> {
-    if connected_peers.is_empty() {
-        return Ok(());
-    }
-
     for connected in connected_peers {
         let tool_list = list_server_tools(&connected.peer).await?;
         let mut adapters = Vec::with_capacity(tool_list.len());
@@ -165,19 +346,60 @@ pub(crate) async fn merge_connected_mcp_peers(
             .map_err(|e| Error::internal_error().data(e.to_string()))?;
             adapters.push(Arc::new(adapter));
         }
-        publish_server_tools(
-            &tool_state,
-            &connected.server_name,
-            &connected.peer,
-            &adapters,
+        // Publish the tools before the (slow) skills discovery, so a tool
+        // refresh pushed meanwhile is not overwritten afterwards. A failed
+        // or timed-out skills listing never fails the merge (it is logged
+        // inside) and keeps the current skills.
+        let skill_peer =
+            crate::skills::mcp::is_skill_server(&connected.server_name, &connected.peer)
+                .then(|| connected.peer.clone());
+        tool_state.publish_server(
+            crate::agent::core::ServerPublication {
+                server: connected.server_name.clone(),
+                tools: adapters,
+                skills: None,
+                skill_peer,
+                oauth: false,
+            },
+            None,
         );
-        let found =
+        let skills =
             crate::skills::mcp::discover_server_skills(&connected.server_name, &connected.peer)
                 .await;
-        tool_state.replace_server(&connected.server_name, None, found.as_deref());
+        tool_state.replace_server(&connected.server_name, None, skills.as_deref());
     }
 
     Ok(())
+}
+
+/// List one server's tools (as adapters bound to its router) and skills. A
+/// failed or timed-out skills listing never fails the connection (it is
+/// logged inside) and yields `None`, which keeps the server's current skills.
+async fn list_server(
+    server_name: &str,
+    peer: &rmcp::service::Peer<RoleClient>,
+    router: &querymt::mcp::progress::McpNotificationRouter,
+) -> Result<
+    (
+        Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
+        Option<Vec<Arc<crate::skills::mcp::McpSkill>>>,
+    ),
+    Error,
+> {
+    let tool_list = list_server_tools(peer).await?;
+    let mut adapters = Vec::with_capacity(tool_list.len());
+    for tool in tool_list {
+        let adapter = querymt::mcp::adapter::McpToolAdapter::try_new(
+            tool,
+            peer.clone(),
+            server_name.to_string(),
+        )
+        .map_err(|e| Error::internal_error().data(e.to_string()))?
+        .with_router(router.clone());
+        adapters.push(Arc::new(adapter));
+    }
+    let skills = crate::skills::mcp::discover_server_skills(server_name, peer).await;
+    Ok((adapters, skills))
 }
 
 /// List a server's tools, or none when it does not declare the tools
@@ -194,41 +416,6 @@ async fn list_server_tools(
     peer.list_all_tools()
         .await
         .map_err(|e| Error::internal_error().data(e.to_string()))
-}
-
-/// Apply one server's freshly fetched tools to the live state.
-///
-/// All network work is done before this runs; the state is then updated with
-/// a read-modify-write that starts from the latest snapshot, so refreshes of
-/// other servers (or of this one) that landed meanwhile are kept. Skills are
-/// applied separately, after discovery, so that a tool refresh received while
-/// discovery was running is preserved. The peer is registered as a skill
-/// server whenever it is eligible, even if its skills listing later fails, so
-/// refresh-on-miss can retry. A tool name already provided by another server
-/// keeps its first provider.
-fn publish_server_tools(
-    tool_state: &McpToolState,
-    server_name: &str,
-    peer: &rmcp::service::Peer<RoleClient>,
-    adapters: &[Arc<querymt::mcp::adapter::McpToolAdapter>],
-) {
-    {
-        let current = tool_state.load();
-        for adapter in adapters {
-            let name = &adapter.descriptor().function.name;
-            if current
-                .tools
-                .get(name)
-                .is_some_and(|existing| existing.server_name() != server_name)
-            {
-                warn!("Duplicate MCP tool '{}', keeping first instance", name);
-            }
-        }
-    }
-    if crate::skills::mcp::is_skill_server(server_name, peer) {
-        tool_state.register_skill_server(server_name, peer);
-    }
-    tool_state.replace_server(server_name, Some(adapters), None);
 }
 
 /// Starts an MCP server based on its configuration.
@@ -281,6 +468,36 @@ where
     Ok(running)
 }
 
+/// Validate a session server's settings and decide its OAuth (design D2).
+///
+/// ACP-supplied servers bypass the config loader, so they are validated here
+/// as well as up front (`validate_client_servers`). Every error is a request
+/// error (invalid params), never a skipped server.
+fn prepare_server(
+    server: &McpServer,
+    connect_ctx: &McpConnectContext,
+) -> Result<
+    (
+        crate::config::McpServerConfig,
+        Option<crate::config::McpAuth>,
+    ),
+    Error,
+> {
+    let config = crate::config::McpServerConfig::from_acp(server)
+        .map_err(|e| Error::invalid_params().data(e.to_string()))?;
+    crate::agent::mcp::validate_mcp_server(&config)
+        .map_err(|e| Error::invalid_params().data(e.to_string()))?;
+    // D8 scope rules: OAuth applies only to servers matching an agent-config
+    // OAuth server (name + normalised URL), with the config's settings.
+    let oauth = connect_ctx
+        .resolve_oauth(&config)
+        .map_err(|e| Error::invalid_params().data(e.to_string()))?;
+    Ok((config, oauth))
+}
+
+/// Start one MCP server: validate, then connect. Returns the server name, the
+/// connection and whether OAuth was applied.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn start_mcp_server(
     server: &McpServer,
@@ -291,23 +508,39 @@ async fn start_mcp_server(
     client_impl: &Implementation,
     tool_state: Arc<McpToolState>,
     cwd: Option<&std::path::Path>,
-) -> Result<
-    (
-        String,
-        RunningService<RoleClient, crate::elicitation::McpClientHandler>,
-    ),
-    Error,
-> {
-    // ACP-supplied servers bypass the config loader, so validate here.
-    let config = crate::config::McpServerConfig::from_acp(server)
-        .map_err(|e| Error::invalid_params().data(e.to_string()))?;
-    crate::agent::mcp::validate_mcp_server(&config)
-        .map_err(|e| Error::invalid_params().data(e.to_string()))?;
-    // D8 scope rules: OAuth applies only to servers matching an agent-config
-    // OAuth server (name + normalised URL), with the config's settings.
-    let oauth = connect_ctx
-        .resolve_oauth(&config)
-        .map_err(|e| Error::invalid_params().data(e.to_string()))?;
+) -> Result<(String, McpConnection, bool), Error> {
+    let (config, oauth) = prepare_server(server, connect_ctx)?;
+    start_prepared(
+        server,
+        &config,
+        oauth,
+        connect_ctx,
+        pending_elicitations,
+        event_sink,
+        session_id,
+        client_impl,
+        tool_state,
+        cwd,
+    )
+    .await
+}
+
+/// Start a validated server: process or transport, handshake. Returns the
+/// server name, the connection and whether OAuth was really applied (only
+/// then can a 401 later mean "log in").
+#[allow(clippy::too_many_arguments)]
+async fn start_prepared(
+    server: &McpServer,
+    config: &crate::config::McpServerConfig,
+    oauth: Option<crate::config::McpAuth>,
+    connect_ctx: &McpConnectContext,
+    pending_elicitations: crate::elicitation::PendingElicitationMap,
+    event_sink: Arc<querymt_agent_services::event_sink::EventSink>,
+    session_id: String,
+    client_impl: &Implementation,
+    tool_state: Arc<McpToolState>,
+    cwd: Option<&std::path::Path>,
+) -> Result<(String, McpConnection, bool), Error> {
     let handler = |name: &str| {
         crate::elicitation::McpClientHandler::new(
             pending_elicitations.clone(),
@@ -328,7 +561,7 @@ async fn start_mcp_server(
                 .map_err(|e| Error::internal_error().data(e.to_string()))?;
             let running =
                 serve_mcp_client(handler(name), transport, "stdio", config.cache_enabled()).await?;
-            Ok((name.clone(), running))
+            Ok((name.clone(), running, false))
         }
         McpServer::Http(http) => {
             let McpServerHttp {
@@ -337,6 +570,7 @@ async fn start_mcp_server(
             let header_map = headers_to_map(&headers)?;
             let transport_config = StreamableHttpClientTransportConfig::with_uri(url.clone());
             let cache = config.cache_enabled();
+            let mut oauth_applied = false;
             let running = match (oauth, config.socket_path()) {
                 (Some(auth), _) => {
                     let client = reqwest::ClientBuilder::new()
@@ -348,8 +582,7 @@ async fn start_mcp_server(
                             .await?;
                     let running =
                         serve_mcp_client(handler(&name), transport, "http", cache).await?;
-                    // OAuth was really applied: only now can a 401 mean "log in".
-                    tool_state.mark_oauth_server(&name);
+                    oauth_applied = true;
                     running
                 }
                 (None, Some(socket_path)) => {
@@ -372,7 +605,7 @@ async fn start_mcp_server(
                     serve_mcp_client(handler(&name), transport, "http", cache).await?
                 }
             };
-            Ok((name, running))
+            Ok((name, running, oauth_applied))
         }
         _ => Err(Error::invalid_params().data(serde_json::json!({
             "message": "unsupported MCP server configuration",
@@ -478,20 +711,12 @@ fn unix_socket_transport(
     // `custom_headers` holds one value per name and rmcp rejects the names it
     // manages itself, so a header set more than once keeps its last value and
     // a reserved name fails here with the server named (it would be accepted
-    // over TCP, where headers are reqwest defaults).
+    // over TCP, where headers are reqwest defaults). Client-supplied servers
+    // were already checked by `validate_client_servers`.
+    crate::agent::mcp::check_socket_headers(_name, &headers)?;
     let mut custom_headers = std::collections::HashMap::new();
     for (name, value) in headers {
         let Some(name) = name else { continue };
-        if matches!(
-            name.as_str(),
-            "accept" | "mcp-session-id" | "mcp-protocol-version" | "last-event-id"
-        ) {
-            return Err(Error::invalid_params().data(serde_json::json!({
-                "message": format!(
-                    "MCP server {_name}: header `{name}` is managed by the transport and cannot be set with socket_path"
-                ),
-            })));
-        }
         custom_headers.insert(name, value);
     }
     Ok(StreamableHttpClientTransport::with_client(
@@ -691,6 +916,8 @@ pub(crate) mod tests {
         }
     }
 
+    use querymt_agent_core::events::SkippedMcpKind;
+
     #[tokio::test]
     async fn client_supplied_oauth_without_config_match_fails_that_server() {
         use crate::config::{McpAuth, McpServerConfig};
@@ -846,8 +1073,17 @@ pub(crate) mod tests {
             url: &str,
             credentials: StoredCredentials,
         ) {
+            seed_for(backend, "secured", url, credentials).await;
+        }
+
+        pub(crate) async fn seed_for(
+            backend: &Arc<MemoryBackend>,
+            server: &str,
+            url: &str,
+            credentials: StoredCredentials,
+        ) {
             SecretStoreCredentialStore::with_backend(
-                "secured",
+                server,
                 url,
                 crate::mcp_auth::redirect_uri(None),
                 backend.clone(),
@@ -967,7 +1203,8 @@ pub(crate) mod tests {
         }
 
         #[tokio::test]
-        async fn auth_required_server_is_skipped_and_reported() {
+        /// Covers mcp-server-connection / No credentials yet.
+        async fn no_credentials_yet() {
             let mock = Arc::new(Mock::default());
             let url = format!("{}/mcp", serve(mock.clone()).await);
             let backend = Arc::new(MemoryBackend::default());
@@ -1003,6 +1240,9 @@ pub(crate) mod tests {
 
             assert_eq!(clients.keys().collect::<Vec<_>>(), vec!["plain"]);
             assert!(tool_state.load().tools.contains_key("secret"));
+            let skipped = tool_state.skipped_servers();
+            assert_eq!(skipped.len(), 1);
+            assert_eq!(skipped[0].kind, SkippedMcpKind::AuthRequired);
 
             let event = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
                 .await
@@ -1061,13 +1301,20 @@ pub(crate) mod tests {
         }
 
         #[tokio::test]
-        async fn unreachable_authorization_skips_the_server_and_surfaces_the_error() {
+        /// Covers mcp-server-connection / Authorization cannot be checked.
+        async fn authorization_cannot_be_checked() {
             // A server whose authorization check fails is skipped (the
-            // session still starts) and the failure is reported, not hidden.
+            // session still starts with the other server) and the failure is
+            // reported, not hidden.
             let backend = Arc::new(MemoryBackend::default());
             let bad_url = "http://127.0.0.1:1/mcp";
             seed(&backend, bad_url, creds("good-token")).await;
             let secured = oauth_server(bad_url);
+            let mock = Arc::new(Mock::default());
+            let good_url = format!("{}/mcp", serve(mock.clone()).await);
+            let plain = McpServerConfig::http("plain", &good_url).with_headers(
+                [("Authorization".to_string(), "Bearer good-token".to_string())].into(),
+            );
             let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
                 .await
                 .unwrap();
@@ -1080,7 +1327,7 @@ pub(crate) mod tests {
                 .with_secret_backend(backend.clone());
             let tool_state = McpToolState::empty();
             let clients = build_mcp_state(
-                &[secured.to_acp()],
+                &[secured.to_acp(), plain.to_acp()],
                 &ctx,
                 Default::default(),
                 sink.clone(),
@@ -1091,11 +1338,13 @@ pub(crate) mod tests {
             )
             .await
             .expect("an unreachable authorization server must not fail the session");
-            assert!(clients.is_empty());
+            assert_eq!(clients.keys().collect::<Vec<_>>(), vec!["plain"]);
+            assert!(tool_state.load().tools.contains_key("secret"));
 
             let skipped = tool_state.skipped_servers();
             assert_eq!(skipped.len(), 1);
             assert_eq!(skipped[0].server_name, "secured");
+            assert_eq!(skipped[0].kind, SkippedMcpKind::AuthUnavailable);
             assert!(
                 skipped[0].error.as_deref().is_some_and(|e| !e.is_empty()),
                 "{skipped:?}"
@@ -1108,6 +1357,7 @@ pub(crate) mod tests {
                 event.kind(),
                 querymt_agent_core::events::AgentEventKind::McpServerAuthRequired {
                     error: Some(_),
+                    kind: SkippedMcpKind::AuthUnavailable,
                     ..
                 }
             ));
@@ -1127,14 +1377,18 @@ pub(crate) mod tests {
         }
 
         #[tokio::test]
-        async fn broken_non_oauth_server_still_fails_the_session() {
+        /// Covers mcp-server-connection / Other connection failure: a server
+        /// that is not client-supplied keeps failing session setup.
+        async fn other_connection_failure() {
             let backend = Arc::new(MemoryBackend::default());
             // Nothing listens on this port: a plain connection failure.
             let broken = McpServerConfig::http("broken", "http://127.0.0.1:1/mcp");
-            let Err(err) = connect(&broken, &backend, McpToolState::empty()).await else {
+            let tool_state = McpToolState::empty();
+            let Err(err) = connect(&broken, &backend, tool_state.clone()).await else {
                 panic!("a broken non-OAuth server must fail session setup");
             };
             assert!(crate::error::mcp_auth_required_server(&err).is_none());
+            assert!(tool_state.skipped_servers().is_empty());
         }
 
         #[tokio::test]
@@ -1279,6 +1533,344 @@ pub(crate) mod tests {
                 "rotated refresh persisted"
             );
             assert!(!persisted.contains("stale-token"));
+        }
+    }
+
+    /// Client-supplied servers that fail are skipped, with a time limit and
+    /// without secrets in what is reported or logged (design D5, D11). Uses
+    /// the mock HTTP MCP server of `oauth_connect` for the working server.
+    #[cfg(all(feature = "oauth", unix))]
+    mod client_connect {
+        use super::oauth_connect::{Mock, seed_for, serve};
+        use super::*;
+        use crate::config::{McpAuth, McpServerConfig};
+        use crate::mcp_auth::test_support::{MemoryBackend, creds};
+        use crate::session::backend::StorageBackend;
+        use querymt_agent_core::events::AgentEventKind;
+
+        /// Every agent log record of the test process (each nextest test has
+        /// its own process, so this holds only this test's records).
+        static LOGGED: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
+        struct CaptureLogger;
+
+        impl log::Log for CaptureLogger {
+            fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+                true
+            }
+            fn log(&self, record: &log::Record<'_>) {
+                // Only what the agent logs: third-party crates (rmcp, hyper)
+                // log their own errors, which the agent cannot scrub.
+                if record.target().starts_with("querymt_agent") {
+                    LOGGED.lock().push(record.args().to_string());
+                }
+            }
+            fn flush(&self) {}
+        }
+
+        fn capture_logs() {
+            let _ = log::set_logger(&CaptureLogger);
+            log::set_max_level(log::LevelFilter::Debug);
+        }
+
+        /// The skip was logged and captured, so the log checks see it.
+        fn assert_logged(needle: &str) {
+            let logged = LOGGED.lock();
+            assert!(
+                logged.iter().any(|line| line.contains(needle)),
+                "no captured agent log names {needle}: {logged:?}"
+            );
+        }
+
+        async fn sink() -> Arc<querymt_agent_services::event_sink::EventSink> {
+            let storage = crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+                .await
+                .unwrap();
+            Arc::new(querymt_agent_services::event_sink::EventSink::new(
+                storage.event_journal(),
+                Arc::new(querymt_agent_services::event_fanout::EventFanout::new()),
+            ))
+        }
+
+        fn sh(name: &str, script: &str) -> McpServerConfig {
+            McpServerConfig::stdio(name, "sh").with_args(["-c", script])
+        }
+
+        fn plain(url: &str) -> McpServerConfig {
+            McpServerConfig::http("plain", url).with_headers(
+                [("Authorization".to_string(), "Bearer good-token".to_string())].into(),
+            )
+        }
+
+        fn ctx(client: &[&str]) -> McpConnectContext {
+            McpConnectContext::default()
+                .with_client_servers(client.iter().map(|s| s.to_string()).collect())
+        }
+
+        async fn start(
+            servers: &[McpServerConfig],
+            ctx: &McpConnectContext,
+            tool_state: Arc<McpToolState>,
+            sink: Arc<querymt_agent_services::event_sink::EventSink>,
+        ) -> Result<HashMap<String, McpConnection>, Error> {
+            let servers: Vec<McpServer> = servers.iter().map(McpServerConfig::to_acp).collect();
+            build_mcp_state(
+                &servers,
+                ctx,
+                Default::default(),
+                sink,
+                "s1".into(),
+                &crate::agent::mcp::agent_implementation(),
+                tool_state,
+                None,
+            )
+            .await
+        }
+
+        /// The first skipped-server event for `server`.
+        async fn skip_event(
+            events: &mut tokio::sync::broadcast::Receiver<
+                Arc<querymt_agent_core::events::EventEnvelope>,
+            >,
+            server: &str,
+        ) -> (SkippedMcpKind, Option<String>) {
+            loop {
+                let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+                    .await
+                    .expect("a skipped-server event")
+                    .unwrap();
+                if let AgentEventKind::McpServerAuthRequired {
+                    server_name,
+                    kind,
+                    error,
+                    ..
+                } = event.kind()
+                    && server_name == server
+                {
+                    return (*kind, error.clone());
+                }
+            }
+        }
+
+        /// Covers mcp-server-connection / Client-supplied server fails to connect.
+        #[tokio::test]
+        async fn client_supplied_server_fails_to_connect() {
+            let mock = Arc::new(Mock::default());
+            let url = format!("{}/mcp", serve(mock).await);
+            let sink = sink().await;
+            let mut events = sink.fanout().subscribe();
+            let tool_state = McpToolState::empty();
+            let clients = start(
+                &[sh("broken", "exit 1"), plain(&url)],
+                &ctx(&["broken", "plain"]),
+                tool_state.clone(),
+                sink,
+            )
+            .await
+            .expect("the session starts without the failing client server");
+
+            assert_eq!(clients.keys().collect::<Vec<_>>(), vec!["plain"]);
+            assert!(tool_state.load().tools.contains_key("secret"));
+            let skipped = tool_state.skipped_servers();
+            assert_eq!(skipped.len(), 1, "{skipped:?}");
+            assert_eq!(skipped[0].server_name, "broken");
+            assert_eq!(skipped[0].kind, SkippedMcpKind::ConnectFailed);
+            let text = skipped[0].error.clone().expect("the error text is carried");
+            assert!(!text.is_empty());
+            let (kind, error) = skip_event(&mut events, "broken").await;
+            assert_eq!(kind, SkippedMcpKind::ConnectFailed);
+            assert_eq!(error.as_deref(), Some(text.as_str()));
+        }
+
+        /// A started stdio child ends when its server is skipped for the time
+        /// limit. Covers mcp-server-connection / Client-supplied server never
+        /// answers.
+        #[tokio::test(start_paused = true)]
+        async fn client_supplied_server_never_answers() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("pid");
+            let silent = sh(
+                "silent",
+                &format!("echo $$ > '{}'; exec sleep 600", pid_file.display()),
+            );
+            let sink = sink().await;
+            let tool_state = McpToolState::empty();
+            let task = {
+                let tool_state = tool_state.clone();
+                tokio::spawn(
+                    async move { start(&[silent], &ctx(&["silent"]), tool_state, sink).await },
+                )
+            };
+            // Wait, in real time, for the child to be running. The runtime
+            // stays busy meanwhile, so the paused clock does not move.
+            let pid = loop {
+                if let Some(pid) = std::fs::read_to_string(&pid_file)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<u32>().ok())
+                {
+                    break pid;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                tokio::task::yield_now().await;
+            };
+            let alive = |pid: u32| {
+                std::process::Command::new("kill")
+                    .args(["-0", &pid.to_string()])
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success())
+            };
+            assert!(alive(pid), "the silent server is running");
+
+            // Idle now: the paused clock runs to the limit.
+            let started = tokio::time::Instant::now();
+            let clients = task.await.unwrap().expect("the session starts without it");
+            assert!(clients.is_empty());
+            assert!(started.elapsed() >= CLIENT_MCP_CONNECT_TIMEOUT);
+
+            let skipped = tool_state.skipped_servers();
+            assert_eq!(skipped.len(), 1, "{skipped:?}");
+            assert_eq!(skipped[0].kind, SkippedMcpKind::ConnectFailed);
+            let text = skipped[0].error.as_deref().unwrap();
+            assert!(text.contains("60 seconds"), "{text}");
+
+            // The attempt was dropped, which ends the child.
+            for _ in 0..200 {
+                if !alive(pid) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                tokio::task::yield_now().await;
+            }
+            panic!("the silent server process {pid} is still running");
+        }
+
+        /// A server that announces a changed tool list with every listing is
+        /// listed again a bounded number of times and then published, so it
+        /// cannot hold session setup (agent servers have no time limit).
+        #[tokio::test]
+        async fn server_announcing_changes_while_connecting_is_published() {
+            let chatty = sh(
+                "chatty",
+                r#"while read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"chatty","version":"1"}}}\n' "$id" ;;
+    *'"tools/list"'*) printf '{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n'
+      sleep 0.05
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"chat","inputSchema":{"type":"object"}}]}}\n' "$id" ;;
+  esac
+done"#,
+            );
+            let tool_state = McpToolState::empty();
+            let clients = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                start(&[chatty], &ctx(&[]), tool_state.clone(), sink().await),
+            )
+            .await
+            .expect("setup finishes although the server keeps announcing changes")
+            .unwrap();
+            assert_eq!(clients.keys().collect::<Vec<_>>(), vec!["chatty"]);
+            assert!(tool_state.load().tools.contains_key("chat"));
+        }
+
+        /// Covers mcp-server-connection / Kinds of skipped servers.
+        #[tokio::test]
+        async fn kinds_of_skipped_servers() {
+            let backend = Arc::new(MemoryBackend::default());
+            let linear = McpServerConfig::http("linear", "http://127.0.0.1:1/linear")
+                .with_auth(McpAuth::oauth(["read"]));
+            let jira_url = "http://127.0.0.1:1/jira";
+            seed_for(&backend, "jira", jira_url, creds("good-token")).await;
+            let jira = McpServerConfig::http("jira", jira_url).with_auth(McpAuth::oauth(["read"]));
+            let ctx = McpConnectContext::from_config(&[linear.clone(), jira.clone()])
+                .with_secret_backend(backend)
+                .with_client_servers(["broken".to_string()].into());
+            let tool_state = McpToolState::empty();
+            start(
+                &[linear, jira, sh("broken", "exit 1")],
+                &ctx,
+                tool_state.clone(),
+                sink().await,
+            )
+            .await
+            .expect("all three are skipped, the session starts");
+
+            let kinds: Vec<_> = tool_state
+                .skipped_servers()
+                .into_iter()
+                .map(|s| (s.server_name, serde_json::to_value(s.kind).unwrap()))
+                .collect();
+            assert_eq!(
+                kinds,
+                [
+                    ("linear".to_string(), "auth_required".into()),
+                    ("jira".to_string(), "auth_unavailable".into()),
+                    ("broken".to_string(), "connect_failed".into()),
+                ]
+            );
+        }
+
+        /// Covers mcp-server-connection / Failing stdio server with a secret
+        /// environment value.
+        #[tokio::test]
+        async fn failing_stdio_server_with_a_secret_environment_value() {
+            capture_logs();
+            // The server rejects `initialize` with an error naming its key,
+            // which ends up in the failure text; it is only free of the
+            // value because the text was scrubbed.
+            let api = sh(
+                "api",
+                r#"read line; id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/'); printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"invalid key %s"}}\n' "$id" "$API_KEY"; exit 1"#,
+            )
+                .with_env([("API_KEY".to_string(), "secret123".to_string())].into());
+            let sink = sink().await;
+            let mut events = sink.fanout().subscribe();
+            let tool_state = McpToolState::empty();
+            start(&[api], &ctx(&["api"]), tool_state.clone(), sink)
+                .await
+                .unwrap();
+            let skipped = tool_state.skipped_servers();
+            assert_eq!(skipped.len(), 1, "{skipped:?}");
+            assert_logged("'api' skipped");
+            let (_, event_error) = skip_event(&mut events, "api").await;
+            for text in [skipped[0].error.clone(), event_error]
+                .into_iter()
+                .flatten()
+                .chain(LOGGED.lock().iter().cloned())
+            {
+                assert!(!text.contains("secret123"), "{text}");
+            }
+        }
+
+        /// Covers mcp-server-connection / Failing HTTP server with a key in
+        /// the URL.
+        #[tokio::test]
+        async fn failing_http_server_with_a_key_in_the_url() {
+            capture_logs();
+            let docs = McpServerConfig::http("docs", "http://127.0.0.1:1/mcp?key=abc123");
+            let sink = sink().await;
+            let mut events = sink.fanout().subscribe();
+            let tool_state = McpToolState::empty();
+            start(&[docs], &ctx(&["docs"]), tool_state.clone(), sink)
+                .await
+                .unwrap();
+            let skipped = tool_state.skipped_servers();
+            assert_eq!(skipped.len(), 1, "{skipped:?}");
+            let text = skipped[0].error.clone().unwrap();
+            assert!(
+                text.contains("127.0.0.1"),
+                "the error is still useful: {text}"
+            );
+            assert_logged("'docs' skipped");
+            let (_, event_error) = skip_event(&mut events, "docs").await;
+            for text in [Some(text), event_error]
+                .into_iter()
+                .flatten()
+                .chain(LOGGED.lock().iter().cloned())
+            {
+                assert!(!text.contains("abc123"), "{text}");
+            }
         }
     }
 

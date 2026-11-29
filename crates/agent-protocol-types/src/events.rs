@@ -2,7 +2,7 @@ use crate::protocol::{ContentBlock, StopReason};
 use querymt::Usage;
 use querymt::chat::FinishReason;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::PathBuf};
+use std::path::PathBuf;
 use typeshare::typeshare;
 
 use crate::hash::RapidHash;
@@ -110,6 +110,25 @@ pub struct ArchiveMerge {
     /// The source branch that received the commit, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+}
+
+/// Why an MCP server was left out of a session.
+/// A payload without a kind is read as `auth_required`.
+/// Typeshare-annotated: generated for TypeScript and Swift.
+#[typeshare]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkippedMcpKind {
+    /// No usable credentials: the user has to log in.
+    #[default]
+    AuthRequired,
+    /// Authorization could not be checked (for example the authorization
+    /// server is unreachable).
+    AuthUnavailable,
+    /// A client-supplied server failed to connect (or hit the time limit).
+    ConnectFailed,
+    /// Requested for a session hosted on another node.
+    UnsupportedRemote,
 }
 
 /// Where a slash command comes from.
@@ -263,10 +282,13 @@ pub struct SessionLimits {
     pub max_cost_usd: Option<f64>,
 }
 
-/// MCP configuration as emitted in the session event stream.
+/// MCP server description as emitted in the session event stream.
 ///
-/// This flat DTO preserves the serialized `McpServerConfig` shape while avoiding
-/// Typeshare's lack of support for internally tagged enums.
+/// A flat DTO (Typeshare cannot express internally tagged enums) that carries
+/// no secrets: environment variable and header *names* instead of values, no
+/// stdio arguments, and a URL reduced to scheme, host, port and path. Events
+/// stored before this shape still deserialize; their `args`, `env` and
+/// `headers` are ignored.
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct McpServerInfo {
@@ -275,13 +297,13 @@ pub struct McpServerInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub args: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub env: Option<HashMap<String, String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Names (sorted) of the stdio server's environment variables.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub headers: Option<HashMap<String, String>>,
+    pub env_names: Option<Vec<String>>,
+    /// Names (sorted) of the HTTP server's headers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_names: Option<Vec<String>>,
 }
 
 /// A skill that was found and is not offered to the model, with the reason.
@@ -694,6 +716,10 @@ pub enum AgentEventKind {
         /// missing. The server was skipped either way.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// Why the server was skipped. Absent in older payloads: read as
+        /// `auth_required`.
+        #[serde(default)]
+        kind: SkippedMcpKind,
     },
     /// A rewind pruned the journal past the session's last `todowrite`, so
     /// the session's current todo plan is now `entries` (empty: no plan).
@@ -2446,8 +2472,48 @@ mod tests {
             server_name: "linear".into(),
             provider_id: "mcp:linear".into(),
             error: None,
+            kind: SkippedMcpKind::AuthRequired,
         };
         assert_eq!(classify_durability(&kind), Durability::Ephemeral);
+    }
+
+    /// Covers mcp-server-connection / Event stored before this change.
+    #[test]
+    fn event_stored_before_this_change() {
+        let stored = serde_json::json!({
+            "transport": "stdio",
+            "name": "api",
+            "command": "npx",
+            "args": ["--token=abc123"],
+            "env": {"API_KEY": "secret123"},
+            "url": null,
+            "headers": {"Authorization": "Bearer token123"},
+        });
+        let info: McpServerInfo = serde_json::from_value(stored).unwrap();
+        assert_eq!(info.name, "api");
+        assert_eq!(info.command.as_deref(), Some("npx"));
+        let rewritten = serde_json::to_string(&info).unwrap();
+        for secret in ["abc123", "secret123", "token123"] {
+            assert!(!rewritten.contains(secret), "{secret} survived");
+        }
+    }
+
+    #[test]
+    fn payload_without_kind() {
+        let old = serde_json::json!({
+            "type": "mcp_server_auth_required",
+            "data": {"server_name": "linear", "provider_id": "mcp:linear"}
+        });
+        let AgentEventKind::McpServerAuthRequired { kind, .. } =
+            serde_json::from_value(old).unwrap()
+        else {
+            panic!("wrong kind");
+        };
+        assert_eq!(kind, SkippedMcpKind::AuthRequired);
+        assert_eq!(
+            serde_json::to_value(SkippedMcpKind::ConnectFailed).unwrap(),
+            serde_json::json!("connect_failed")
+        );
     }
 
     #[test]

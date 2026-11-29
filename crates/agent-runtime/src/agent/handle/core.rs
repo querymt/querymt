@@ -1370,6 +1370,7 @@ mod skipped_mcp_meta_tests {
         state.set_skipped_servers(vec![
             SkippedMcpServer::auth_required("linear"),
             SkippedMcpServer::auth_unavailable("corp", "idp unreachable"),
+            SkippedMcpServer::connect_failed("broken", "process exited"),
         ]);
         let mut existing = serde_json::Map::new();
         existing.insert("other".into(), serde_json::json!(1));
@@ -1380,6 +1381,10 @@ mod skipped_mcp_meta_tests {
         assert_eq!(skipped[0]["provider_id"], "mcp:linear");
         assert!(skipped[0].get("error").is_none());
         assert_eq!(skipped[1]["error"], "idp unreachable");
+        assert_eq!(skipped[0]["kind"], "auth_required");
+        assert_eq!(skipped[1]["kind"], "auth_unavailable");
+        assert_eq!(skipped[2]["kind"], "connect_failed");
+        assert_eq!(skipped[2]["error"], "process exited");
     }
 }
 

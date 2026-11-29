@@ -14885,6 +14885,7 @@ dependencies = [
  "time",
  "tokio",
  "typeshare",
+ "url",
  "uuid 1.29.3",
  "whatlang",
 ]

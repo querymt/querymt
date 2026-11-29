@@ -24,10 +24,21 @@ pub struct ClientState {
 /// Published atomically via [`McpToolState`]'s `ArcSwap` so readers get a
 /// consistent, lock-free view while writers (rare `tools/list_changed`
 /// notifications) simply swap in a new snapshot.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct McpToolSnapshot {
+    /// The winning adapter of every offered tool name, derived from
+    /// [`servers`](Self::servers): the first server in session order that
+    /// provides a name wins.
     pub tools: HashMap<String, Arc<querymt::mcp::adapter::McpToolAdapter>>,
+    /// Definitions of `tools`, in session server order.
     pub tool_defs: Vec<querymt::chat::Tool>,
+    /// The tools each connected server provides, in session server order,
+    /// including names another server hides.
+    pub servers: Vec<ServerTools>,
+    /// The session's server order (effective server list, then anything else
+    /// such as preconnected peers). Fixes `servers` order and so which server
+    /// wins a duplicate tool name, whatever order the servers connected in.
+    pub server_order: Vec<String>,
     /// Hash of the currently available tool set used for change detection.
     /// `None` signals that the next turn should unconditionally re-emit a
     /// `ToolsAvailable` event.
@@ -39,6 +50,133 @@ pub struct McpToolSnapshot {
     /// Peers of the servers that can publish skills, including those that
     /// currently list none; refresh-on-miss needs them to ask again.
     pub skill_servers: HashMap<String, rmcp::service::Peer<rmcp::RoleClient>>,
+}
+
+/// The tools one MCP server provides (see [`McpToolSnapshot::servers`]).
+#[derive(Clone)]
+pub struct ServerTools {
+    pub name: String,
+    pub tools: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
+}
+
+impl McpToolSnapshot {
+    /// Position of `server` in the session order; unknown servers sort last.
+    fn rank(&self, server: &str) -> usize {
+        self.server_order
+            .iter()
+            .position(|name| name == server)
+            .unwrap_or(usize::MAX)
+    }
+
+    /// Set `server`'s tools: replace its entry in place, or insert it at its
+    /// place in the session order.
+    fn set_server_tools(
+        &mut self,
+        server: &str,
+        tools: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
+    ) {
+        if let Some(entry) = self.servers.iter_mut().find(|entry| entry.name == server) {
+            entry.tools = tools;
+            return;
+        }
+        let rank = self.rank(server);
+        let at = self
+            .servers
+            .iter()
+            .position(|entry| self.rank(&entry.name) > rank)
+            .unwrap_or(self.servers.len());
+        self.servers.insert(
+            at,
+            ServerTools {
+                name: server.to_string(),
+                tools,
+            },
+        );
+    }
+
+    /// Derive `tools` and `tool_defs` from `servers`: the first server in
+    /// order that provides a name wins. The tools hash is reset.
+    fn derive(&mut self) {
+        use querymt::tool_decorator::CallFunctionTool;
+        let mut tools = HashMap::new();
+        let mut tool_defs = Vec::new();
+        for entry in &self.servers {
+            for adapter in &entry.tools {
+                let def = adapter.descriptor();
+                if tools.contains_key(&def.function.name) {
+                    continue;
+                }
+                tools.insert(def.function.name.clone(), Arc::clone(adapter));
+                tool_defs.push(def);
+            }
+        }
+        self.tools = tools;
+        self.tool_defs = tool_defs;
+        self.tools_hash = None;
+    }
+
+    /// The tools `server` provides, including names another server hides.
+    pub fn server_tools(
+        &self,
+        server: &str,
+    ) -> Option<&[Arc<querymt::mcp::adapter::McpToolAdapter>]> {
+        self.servers
+            .iter()
+            .find(|entry| entry.name == server)
+            .map(|entry| entry.tools.as_slice())
+    }
+}
+
+/// A connection that has not been published to a [`McpToolState`] yet.
+///
+/// While it lives, a `tools/list_changed` notification of its server marks it
+/// stale instead of touching the tool state. Dropping it (connection failed
+/// or abandoned) forgets the server.
+pub struct PendingConnection {
+    server: String,
+    stale: Arc<std::sync::atomic::AtomicBool>,
+    registry: PendingRegistry,
+}
+
+type PendingRegistry = Arc<ParkingMutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>;
+
+impl PendingConnection {
+    /// Whether the server announced a changed tool list before publication.
+    pub fn is_stale(&self) -> bool {
+        self.stale.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Clear the stale flag before listing the tools again.
+    pub fn clear_stale(&self) {
+        self.stale.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Drop for PendingConnection {
+    fn drop(&mut self) {
+        let mut registry = self.registry.lock();
+        if registry
+            .get(&self.server)
+            .is_some_and(|flag| Arc::ptr_eq(flag, &self.stale))
+        {
+            registry.remove(&self.server);
+        }
+    }
+}
+
+/// Everything one connected server contributes to the session, applied at
+/// once by [`McpToolState::publish_server`].
+pub struct ServerPublication {
+    pub server: String,
+    pub tools: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
+    /// `None` keeps the server's current skills (discovery failed or the
+    /// server is not eligible).
+    pub skills: Option<Vec<Arc<crate::skills::mcp::McpSkill>>>,
+    /// Set when the server is eligible to publish skills, so refresh-on-miss
+    /// can ask it again.
+    pub skill_peer: Option<rmcp::service::Peer<rmcp::RoleClient>>,
+    /// OAuth was really applied to this connection.
+    pub oauth: bool,
 }
 
 /// Shared, live MCP tool state for a session.
@@ -54,6 +192,8 @@ pub struct McpToolState {
     /// Servers connected with OAuth applied (matched an agent-config OAuth
     /// server). Only these can need a login later.
     oauth_servers: ParkingMutex<HashSet<String>>,
+    /// Connections not published yet, with their stale flag.
+    pending: PendingRegistry,
 }
 
 pub use crate::control::notifications::SkippedMcpServer;
@@ -63,22 +203,174 @@ impl McpToolState {
         tools: HashMap<String, Arc<querymt::mcp::adapter::McpToolAdapter>>,
         tool_defs: Vec<querymt::chat::Tool>,
     ) -> Arc<Self> {
+        // Group the given tools per server, in definition order.
+        let mut servers: Vec<ServerTools> = Vec::new();
+        let mut ordered: Vec<&Arc<querymt::mcp::adapter::McpToolAdapter>> = tool_defs
+            .iter()
+            .filter_map(|def| tools.get(&def.function.name))
+            .collect();
+        let mut rest: Vec<(&String, &Arc<querymt::mcp::adapter::McpToolAdapter>)> = tools
+            .iter()
+            .filter(|(name, _)| !tool_defs.iter().any(|def| &def.function.name == *name))
+            .collect();
+        rest.sort_by(|a, b| a.0.cmp(b.0));
+        ordered.extend(rest.into_iter().map(|(_, adapter)| adapter));
+        for adapter in ordered {
+            let server = adapter.server_name().to_string();
+            match servers.iter_mut().find(|entry| entry.name == server) {
+                Some(entry) => entry.tools.push(Arc::clone(adapter)),
+                None => servers.push(ServerTools {
+                    name: server,
+                    tools: vec![Arc::clone(adapter)],
+                }),
+            }
+        }
+        let server_order = servers.iter().map(|entry| entry.name.clone()).collect();
         Arc::new(Self {
             snapshot: ArcSwap::from_pointee(McpToolSnapshot {
                 tools,
                 tool_defs,
+                servers,
+                server_order,
                 tools_hash: None,
                 skills: Vec::new(),
                 skill_servers: HashMap::new(),
             }),
             skipped: ParkingMutex::new(Vec::new()),
             oauth_servers: ParkingMutex::new(HashSet::new()),
+            pending: Arc::new(ParkingMutex::new(HashMap::new())),
         })
     }
 
     /// Record the servers skipped while connecting.
     pub fn set_skipped_servers(&self, skipped: Vec<SkippedMcpServer>) {
         *self.skipped.lock() = skipped;
+    }
+
+    /// Record that one server is skipped, replacing its earlier entry.
+    pub fn set_skipped_server(&self, skipped: SkippedMcpServer) {
+        let mut list = self.skipped.lock();
+        match list
+            .iter_mut()
+            .find(|s| s.server_name == skipped.server_name)
+        {
+            Some(entry) => *entry = skipped,
+            None => list.push(skipped),
+        }
+    }
+
+    /// Forget that `server` was skipped.
+    pub fn clear_skipped_server(&self, server: &str) {
+        self.skipped.lock().retain(|s| s.server_name != server);
+    }
+
+    /// Start tracking a connection of `server` that is not published yet. A
+    /// `tools/list_changed` of the server then marks it stale (see
+    /// [`Self::mark_stale_if_pending`]) instead of publishing it.
+    pub fn begin_connect(&self, server: &str) -> PendingConnection {
+        let stale = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.pending
+            .lock()
+            .insert(server.to_string(), Arc::clone(&stale));
+        PendingConnection {
+            server: server.to_string(),
+            stale,
+            registry: Arc::clone(&self.pending),
+        }
+    }
+
+    /// Whether `server` has an unpublished connection; if so, it is marked
+    /// stale and the caller must not touch the tool state.
+    pub fn mark_stale_if_pending(&self, server: &str) -> bool {
+        match self.pending.lock().get(server) {
+            Some(flag) => {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Publish a connected server: its tools in session order, its skills and
+    /// skill peer, its OAuth mark, and no skipped entry any more. One
+    /// snapshot swap, so readers see the server whole or not at all.
+    ///
+    /// With a `pending` connection, a stale one is not published and `false`
+    /// is returned: list the tools again (after `clear_stale`) and retry. The
+    /// stale check and the publication are one step against the notification
+    /// handler, so no announced change is lost.
+    pub fn publish_server(
+        &self,
+        publication: ServerPublication,
+        pending: Option<&PendingConnection>,
+    ) -> bool {
+        let mut registry = self.pending.lock();
+        if let Some(pending) = pending {
+            if pending.is_stale() {
+                return false;
+            }
+            if registry
+                .get(&pending.server)
+                .is_some_and(|flag| Arc::ptr_eq(flag, &pending.stale))
+            {
+                registry.remove(&pending.server);
+            }
+        }
+        let ServerPublication {
+            server,
+            tools,
+            skills,
+            skill_peer,
+            oauth,
+        } = publication;
+        if oauth {
+            self.mark_oauth_server(&server);
+        }
+        self.clear_skipped_server(&server);
+        self.rcu(|current| {
+            let mut next = current.clone();
+            next.set_server_tools(&server, tools.clone());
+            next.derive();
+            if let Some(skills) = &skills {
+                next.skills.retain(|s| s.server_name != server);
+                next.skills.extend(skills.iter().cloned());
+            }
+            if let Some(peer) = &skill_peer {
+                next.skill_servers.insert(server.clone(), peer.clone());
+            }
+            next
+        });
+        true
+    }
+
+    /// Drop everything of `server`: its tools, skills, skill peer, OAuth
+    /// mark and skipped entry. A name it hid goes back to the next server
+    /// that provides it.
+    pub fn remove_server(&self, server: &str) {
+        self.oauth_servers.lock().remove(server);
+        self.clear_skipped_server(server);
+        self.rcu(|current| {
+            let mut next = current.clone();
+            next.servers.retain(|entry| entry.name != server);
+            next.skills.retain(|s| s.server_name != server);
+            next.skill_servers.remove(server);
+            next.derive();
+            next
+        });
+    }
+
+    /// Set the session server order and order the published servers by it.
+    /// Servers not named keep their relative order after the named ones.
+    pub fn set_server_order(&self, order: &[String]) {
+        self.rcu(|current| {
+            let mut next = current.clone();
+            next.server_order = order.to_vec();
+            let mut servers = std::mem::take(&mut next.servers);
+            servers.sort_by_key(|entry| next.rank(&entry.name));
+            next.servers = servers;
+            next.derive();
+            next
+        });
     }
 
     /// Servers skipped while connecting this session's MCP servers.
@@ -125,36 +417,15 @@ impl McpToolState {
         tools: Option<&[Arc<querymt::mcp::adapter::McpToolAdapter>]>,
         skills: Option<&[Arc<crate::skills::mcp::McpSkill>]>,
     ) {
-        use querymt::tool_decorator::CallFunctionTool;
         self.rcu(|current| {
-            let (tools_map, tool_defs) = match tools {
-                None => (current.tools.clone(), current.tool_defs.clone()),
+            let mut next = current.clone();
+            match tools {
+                None => next.tools_hash = None,
                 Some(new_tools) => {
-                    let mut map = HashMap::new();
-                    let mut defs = Vec::new();
-                    for def in &current.tool_defs {
-                        if let Some(adapter) = current.tools.get(&def.function.name)
-                            && adapter.server_name() != server
-                        {
-                            defs.push(def.clone());
-                        }
-                    }
-                    for (name, adapter) in &current.tools {
-                        if adapter.server_name() != server {
-                            map.insert(name.clone(), Arc::clone(adapter));
-                        }
-                    }
-                    for adapter in new_tools {
-                        let name = adapter.descriptor().function.name;
-                        if map.contains_key(&name) {
-                            continue;
-                        }
-                        defs.push(adapter.descriptor());
-                        map.insert(name, Arc::clone(adapter));
-                    }
-                    (map, defs)
+                    next.set_server_tools(server, new_tools.to_vec());
+                    next.derive();
                 }
-            };
+            }
             let skills_vec = match skills {
                 None => current.skills.clone(),
                 Some(new_skills) => current
@@ -165,13 +436,8 @@ impl McpToolState {
                     .chain(new_skills.iter().cloned())
                     .collect(),
             };
-            McpToolSnapshot {
-                tools: tools_map,
-                tool_defs,
-                tools_hash: None,
-                skills: skills_vec,
-                skill_servers: current.skill_servers.clone(),
-            }
+            next.skills = skills_vec;
+            next
         });
     }
 
@@ -211,10 +477,10 @@ pub struct TurnSnapshot {
 /// Runtime state for an active session.
 pub struct SessionRuntime {
     pub cwd: Option<std::path::PathBuf>,
-    pub _mcp_services: HashMap<
-        String,
-        rmcp::service::RunningService<rmcp::RoleClient, crate::elicitation::McpClientHandler>,
-    >,
+    /// The session's MCP servers: where they came from (agent side and
+    /// client side) and their live connections. Dropping the runtime ends the
+    /// connections.
+    pub mcp_servers: crate::agent::mcp_server_set::McpServerSet,
     /// Live MCP tool state — refreshed in-place when a server sends
     /// `tools/list_changed`.
     pub mcp_tool_state: Arc<McpToolState>,
@@ -330,7 +596,7 @@ impl SessionRuntime {
     ) -> Arc<Self> {
         Arc::new(Self {
             cwd,
-            _mcp_services: mcp_services,
+            mcp_servers: crate::agent::mcp_server_set::McpServerSet::new(mcp_services),
             mcp_tool_state,
             session_grants: ParkingMutex::new(crate::config::ToolSet::new()),
             skill_grants: Arc::new(ParkingMutex::new(HashSet::new())),

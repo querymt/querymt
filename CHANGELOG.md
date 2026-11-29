@@ -976,6 +976,34 @@
 
 ### Breaking
 
+- **BREAKING: duplicate `mcpServers` names are rejected.** `session/new`,
+  `session/load` and `session/resume` fail with `-32602` naming the duplicate
+  when `mcpServers` holds two servers with the same `name`; the last one used to
+  win silently. Nothing is created, loaded or changed. An invalid
+  client-supplied server (bad `socket_path`, OAuth that the agent configuration
+  does not declare, an invalid header) is likewise rejected before any server
+  of the request connects. Sessions with a runtime MCP attachment source now
+  order attached servers before client-supplied ones (they used to come
+  after), so an attached server wins a tool name it shares with a client
+  server.
+- **BREAKING: a client-supplied MCP server that fails to connect is skipped and
+  reported.** A process that does not start, a failed handshake or tool listing,
+  or no answer within 60 seconds no longer fails `session/new` or
+  `session/load`: the session starts with the other servers and the server is
+  reported in `_meta.querymt.skippedMcpServers` and through
+  `querymt/session/mcpAuthRequired` (also the transient `McpServerAuthRequired`
+  event). Both gain `kind`: `auth_required`, `auth_unavailable`,
+  `connect_failed` or `unsupported_remote`; a payload without it reads as
+  `auth_required`. Connection failures of servers from the agent configuration
+  still fail session setup, with no time limit. The error text of a skipped
+  client-supplied server carries no URL query, fragment or credentials and no
+  environment or header value of 8 characters or more.
+- **BREAKING: `session_configured` no longer carries MCP server secrets.**
+  Each server in `mcp_servers` lists `env_names` / `header_names` instead of
+  `env` / `headers` values, drops `args`, and its `url` is reduced to scheme,
+  host, port and path (typeshare `McpServerInfo` changes shape). Events already
+  stored keep the values they were written with and still load; the old fields
+  are ignored when read.
 - **BREAKING (Rust API): wire types moved to `querymt-agent-protocol-types`.**
   `impl From<McpServerConfig> for McpServerInfo` is replaced by
   `McpServerConfig::server_info()`, and `AccountingSnapshot::from_reducer` /

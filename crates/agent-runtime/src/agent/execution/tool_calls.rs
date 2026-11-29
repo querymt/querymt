@@ -5898,6 +5898,7 @@ mod mcp_tool_tests {
                 tools_hash: None,
                 skills: vec![],
                 skill_servers: Default::default(),
+                ..Default::default()
             });
         let call = mock_tool_call("c1", "missing", "{}");
         let result = execute_tool_call(&f.agent.config, &call, &f.exec, &f.turn)

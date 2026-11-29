@@ -146,14 +146,23 @@ pub struct SessionMaterializer {
 }
 
 /// Resolved MCP server configs and connected peers after consulting
-/// the runtime attachment source and merging with request servers.
+/// the runtime attachment source.
 struct ResolvedSessionMcpInputs {
-    /// The full list of MCP server configs (config + request + attached
-    /// `ServerConfig` attachments).
-    server_configs: Vec<McpServer>,
+    /// The servers that do not come from the client: agent configuration and
+    /// attached `ServerConfig` attachments.
+    base: Vec<McpServer>,
+    /// The `mcpServers` of the request, as received.
+    client: Vec<McpServer>,
     /// Connected MCP peers that should be merged into runtime tool state
     /// after the actor has been spawned.
     connected_peers: Vec<ConnectedMcpPeer>,
+}
+
+impl ResolvedSessionMcpInputs {
+    /// The session's server list: `base` with `client` applied.
+    fn effective(&self) -> Vec<McpServer> {
+        crate::agent::mcp_server_set::effective_servers(&self.base, &self.client)
+    }
 }
 
 impl SessionMaterializer {
@@ -236,30 +245,15 @@ impl SessionMaterializer {
         let (attached_servers, connected_peers) =
             crate::agent::session_mcp::split_attachments(attachments);
 
-        // Build the full server config list: config + request + attached servers.
-        let mut server_configs = self
+        // The base list: agent configuration, then attached servers whose
+        // name the configuration does not use. The request's servers are
+        // applied on top by `effective_servers`.
+        let mut base = self
             .config
             .mcp_servers
             .iter()
             .map(|s| s.to_acp())
             .collect::<Vec<_>>();
-
-        for req_server in request_mcp_servers {
-            let req_name = match req_server {
-                McpServer::Stdio(s) => s.name.as_str(),
-                McpServer::Http(s) => s.name.as_str(),
-                _ => continue,
-            };
-            if let Some(pos) = server_configs.iter().position(|s| match s {
-                McpServer::Stdio(cs) => cs.name == req_name,
-                McpServer::Http(cs) => cs.name == req_name,
-                _ => false,
-            }) {
-                server_configs[pos] = req_server.clone();
-            } else {
-                server_configs.push(req_server.clone());
-            }
-        }
 
         for attached in attached_servers {
             let name = match &attached {
@@ -267,14 +261,20 @@ impl SessionMaterializer {
                 McpServer::Http(s) => s.name.as_str(),
                 _ => continue,
             };
-            if !server_configs.iter().any(|s| match s {
+            if !base.iter().any(|s| match s {
                 McpServer::Stdio(cs) => cs.name == name,
                 McpServer::Http(cs) => cs.name == name,
                 _ => false,
             }) {
-                server_configs.push(attached);
+                base.push(attached);
             }
         }
+        let resolved = ResolvedSessionMcpInputs {
+            base,
+            client: request_mcp_servers.to_vec(),
+            connected_peers,
+        };
+        let server_configs = resolved.effective();
 
         if let Some(service) = self.workspace_service() {
             // Decide from checkout identity, not ownership: an explicitly
@@ -304,14 +304,23 @@ impl SessionMaterializer {
             if in_managed_checkout {
                 self.config
                     .session_mcp_attachment_source
-                    .validate_workspace_roots(&ctx, &server_configs, &connected_peers)
+                    .validate_workspace_roots(&ctx, &server_configs, &resolved.connected_peers)
                     .await?;
             }
         }
-        Ok(ResolvedSessionMcpInputs {
-            server_configs,
-            connected_peers,
-        })
+        Ok(resolved)
+    }
+
+    /// Validate the `mcpServers` of a new, load or resume request before
+    /// anything is created or connected (see
+    /// [`validate_client_servers`](crate::agent::mcp::validate_client_servers)).
+    pub(crate) fn validate_request_mcp_servers(
+        &self,
+        request_mcp_servers: &[McpServer],
+    ) -> Result<(), Error> {
+        let connect_ctx =
+            crate::agent::mcp::McpConnectContext::from_config(&self.config.mcp_servers);
+        crate::agent::mcp::validate_client_servers(request_mcp_servers, &connect_ctx)
     }
 
     /// Managed worktree workspace service, when configured.
@@ -585,6 +594,8 @@ impl SessionMaterializer {
         req: NewSessionRequest,
         preallocated: Option<PreallocatedWorkspace>,
     ) -> Result<PreparedSession, Error> {
+        // Before the session row, a workspace or any connection exists.
+        self.validate_request_mcp_servers(&req.mcp_servers)?;
         let requested_cwd = acp_cwd_to_optional(&req.cwd)?;
 
         let parent_session_id = req
@@ -793,6 +804,9 @@ impl SessionMaterializer {
         // that never reaches a running session must not stay Ready and
         // owned by a dead session: release it as failed (resources retained
         // for explicit recovery/removal).
+        // Set when the MCP inputs (attachments, workspace roots) are
+        // rejected: nothing was connected, so the request creates no session.
+        let mut mcp_inputs_rejected = false;
         let started = async {
             // Resolve MCP inputs (config + request + runtime attachments)
             let resolved = self
@@ -802,7 +816,8 @@ impl SessionMaterializer {
                     SessionMaterializationKind::New,
                     &req.mcp_servers,
                 )
-                .await?;
+                .await
+                .inspect_err(|_| mcp_inputs_rejected = true)?;
 
             // Before the actor can take its first pre-turn snapshot.
             if let Some(binding) = &workspace {
@@ -814,7 +829,7 @@ impl SessionMaterializer {
                 .materialize_session_actor(
                     session_id.clone(),
                     cwd.clone(),
-                    &resolved.server_configs,
+                    &resolved,
                     parent_session_id.is_some(),
                     &SessionMaterializationOptions {
                         attach_mesh_handle: true,
@@ -859,6 +874,17 @@ impl SessionMaterializer {
                 if let Some(binding) = &workspace {
                     self.release_unstarted_workspace(binding, &err).await;
                 }
+                if mcp_inputs_rejected
+                    && let Err(delete_err) = self
+                        .config
+                        .provider
+                        .history_store()
+                        .delete_session(&session_id)
+                        .await
+                {
+                    // Best effort: an isolated row keeps its barrier.
+                    tracing::warn!(session_id, error = %delete_err, "failed to delete rejected session");
+                }
                 return Err(err);
             }
         };
@@ -870,7 +896,7 @@ impl SessionMaterializer {
             session_id,
             actor_ref: materialization.actor_ref,
             runtime: materialization.runtime,
-            mcp_servers: resolved.server_configs,
+            mcp_servers: resolved.effective(),
             cwd,
             register_in_dht: true,
             _single_flight_guard: None,
@@ -1010,6 +1036,7 @@ impl SessionMaterializer {
         peer_request: bool,
     ) -> Result<PreparedSessionResult, Error> {
         let session_id = req.session_id.to_string();
+        self.validate_request_mcp_servers(&req.mcp_servers)?;
 
         let single_flight_guard = self.acquire_session_lock(&session_id).await;
 
@@ -1074,7 +1101,7 @@ impl SessionMaterializer {
             .materialize_session_actor(
                 session_id.clone(),
                 cwd.clone(),
-                &resolved.server_configs,
+                &resolved,
                 false,
                 &SessionMaterializationOptions {
                     attach_mesh_handle: true,
@@ -1097,7 +1124,7 @@ impl SessionMaterializer {
             session_id,
             actor_ref: materialization.actor_ref,
             runtime: materialization.runtime,
-            mcp_servers: resolved.server_configs,
+            mcp_servers: resolved.effective(),
             cwd,
             register_in_dht: true,
             _single_flight_guard: Some(single_flight_guard),
@@ -1120,6 +1147,7 @@ impl SessionMaterializer {
         registry: Option<&Mutex<SessionRegistry>>,
     ) -> Result<PreparedSessionResult, Error> {
         let session_id = req.session_id.to_string();
+        self.validate_request_mcp_servers(&req.mcp_servers)?;
 
         let single_flight_guard = self.acquire_session_lock(&session_id).await;
 
@@ -1178,7 +1206,7 @@ impl SessionMaterializer {
             .materialize_session_actor(
                 session_id.clone(),
                 cwd.clone(),
-                &resolved.server_configs,
+                &resolved,
                 false,
                 &SessionMaterializationOptions {
                     attach_mesh_handle: true,
@@ -1201,7 +1229,7 @@ impl SessionMaterializer {
             session_id,
             actor_ref: materialization.actor_ref,
             runtime: materialization.runtime,
-            mcp_servers: resolved.server_configs,
+            mcp_servers: resolved.effective(),
             cwd: cwd.clone(),
             register_in_dht: true,
             _single_flight_guard: Some(single_flight_guard),
@@ -1880,7 +1908,7 @@ impl SessionMaterializer {
         &self,
         session_id: String,
         cwd: Option<PathBuf>,
-        mcp_servers: &[McpServer],
+        servers: &ResolvedSessionMcpInputs,
         initialize_fork: bool,
         _options: &SessionMaterializationOptions,
         mutation_gate: Option<Arc<crate::worktree::gate::CheckoutMutationGate>>,
@@ -1985,9 +2013,12 @@ impl SessionMaterializer {
         let tool_state = crate::agent::core::McpToolState::empty();
         let connect_ctx =
             crate::agent::mcp::McpConnectContext::from_config(&self.config.mcp_servers)
-                .with_permissions(self.config.permissions.clone());
+                .with_permissions(self.config.permissions.clone())
+                .with_client_servers(crate::agent::mcp_server_set::client_names(&servers.client));
+        let effective_servers =
+            crate::agent::mcp_server_set::effective_servers(&servers.base, &servers.client);
         let mcp_services = crate::agent::protocol::build_mcp_state(
-            mcp_servers,
+            &effective_servers,
             &connect_ctx,
             self.config.pending_elicitations(),
             self.config.event_sink.clone(),
@@ -2074,6 +2105,9 @@ impl SessionMaterializer {
             }
         };
         let runtime = SessionRuntime::new(cwd.clone(), mcp_services, tool_state);
+        runtime
+            .mcp_servers
+            .set_sources(servers.base.clone(), servers.client.clone());
         let _ = runtime.managed_checkout.set(mutation_gate.is_some());
         if let Some(registry) = slash_registry {
             runtime.slash_registry.store(Some(registry));
@@ -2980,6 +3014,82 @@ mod worktree_binding_tests {
         );
     }
 
+    /// Start a session with `servers`, finalize it and return the stored
+    /// `session_configured` event as it is read back from the session store.
+    async fn stored_session_configured(
+        servers: Vec<McpServer>,
+    ) -> (Vec<querymt_agent_core::events::McpServerInfo>, String) {
+        use crate::session::projection::EventJournal;
+        let fx = worktree_fixture(false).await;
+        let prepared = fx
+            .materializer
+            .prepare_new_session(
+                NewSessionRequest::new(fx.repo.path().to_path_buf()).mcp_servers(servers),
+            )
+            .await
+            .expect("session prepares (failing client servers are skipped)");
+        fx.materializer.finalize_session(&prepared).await.unwrap();
+        let stored = fx
+            .storage
+            .load_session_stream(&prepared.session_id, None, None)
+            .await
+            .unwrap()
+            .into_iter()
+            .find_map(|e| match e.kind {
+                querymt_agent_core::events::AgentEventKind::SessionConfigured {
+                    mcp_servers,
+                    ..
+                } => Some(mcp_servers),
+                _ => None,
+            })
+            .expect("a stored session_configured event");
+        let json = serde_json::to_string(&stored).unwrap();
+        (stored, json)
+    }
+
+    /// Covers mcp-server-connection / Stdio server in the session event.
+    #[tokio::test]
+    async fn stdio_server_in_the_session_event() {
+        let api = McpServer::Stdio(
+            crate::acp::protocol::McpServerStdio::new("api", "/bin/false")
+                .args(vec!["--token=abc123".to_string()])
+                .env(vec![crate::acp::protocol::EnvVariable::new(
+                    "API_KEY",
+                    "secret123",
+                )]),
+        );
+        let (stored, json) = stored_session_configured(vec![api]).await;
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].name, "api");
+        assert_eq!(stored[0].env_names, Some(vec!["API_KEY".to_string()]));
+        assert!(
+            !json.contains("abc123") && !json.contains("secret123"),
+            "{json}"
+        );
+    }
+
+    /// Covers mcp-server-connection / HTTP server in the session event.
+    #[tokio::test]
+    async fn http_server_in_the_session_event() {
+        let docs = McpServer::Http(
+            crate::acp::protocol::McpServerHttp::new("docs", "http://localhost:1/mcp?key=abc123")
+                .headers(vec![crate::acp::protocol::HttpHeader::new(
+                    "Authorization",
+                    "Bearer token123",
+                )]),
+        );
+        let (stored, json) = stored_session_configured(vec![docs]).await;
+        assert_eq!(stored[0].url.as_deref(), Some("http://localhost:1/mcp"));
+        assert_eq!(
+            stored[0].header_names,
+            Some(vec!["Authorization".to_string()])
+        );
+        assert!(
+            !json.contains("abc123") && !json.contains("token123"),
+            "{json}"
+        );
+    }
+
     #[tokio::test]
     async fn load_uses_the_persisted_binding_and_rejects_conflicting_cwd() {
         let fx = worktree_fixture(true).await;
@@ -3358,6 +3468,75 @@ mod worktree_binding_tests {
         );
     }
 
+    /// A `session/new` whose `mcpServers` is rejected up front: an invalid
+    /// params error naming `needle`, and no session row.
+    async fn assert_new_session_rejected(servers: Vec<McpServer>, needle: &str) {
+        let fx = worktree_fixture(false).await;
+        let before = fx.storage.list_sessions().await.unwrap().len();
+        let req = NewSessionRequest::new(fx.repo.path().to_path_buf()).mcp_servers(servers);
+        let err = match fx.materializer.prepare_new_session(req).await {
+            Err(err) => err,
+            Ok(_) => panic!("the request must be rejected"),
+        };
+        assert_eq!(err.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+        assert!(format!("{err:?}").contains(needle), "{err:?}");
+        assert_eq!(
+            fx.storage.list_sessions().await.unwrap().len(),
+            before,
+            "a rejected request must not create a session"
+        );
+    }
+
+    /// Covers session-mcp-servers / Duplicate names on new session.
+    #[tokio::test]
+    async fn duplicate_names_on_new_session() {
+        let docs_stdio = McpServer::Stdio(crate::acp::protocol::McpServerStdio::new(
+            "docs",
+            "/bin/false",
+        ));
+        let docs_http = McpServer::Http(crate::acp::protocol::McpServerHttp::new(
+            "docs",
+            "http://127.0.0.1:1/mcp",
+        ));
+        assert_new_session_rejected(vec![docs_stdio, docs_http], "docs").await;
+    }
+
+    /// Covers mcp-server-connection / Invalid client-supplied server.
+    #[tokio::test]
+    async fn invalid_client_supplied_server() {
+        // A working server before the invalid one must not be connected
+        // either: validation runs first.
+        let ok = crate::config::McpServerConfig::stdio("fine", "/bin/false").to_acp();
+        let bad = crate::config::McpServerConfig::http("bad-sock", "http://localhost/mcp")
+            .with_socket_path("")
+            .to_acp();
+        assert_new_session_rejected(vec![ok.clone(), bad], "bad-sock").await;
+        // A header the socket transport manages itself is invalid settings
+        // too, not a connection failure to skip.
+        let reserved = crate::config::McpServerConfig::http("sock-accept", "http://localhost/mcp")
+            .with_socket_path("/tmp/qmt-test.sock")
+            .with_headers([("Accept".to_string(), "text/plain".to_string())].into())
+            .to_acp();
+        assert_new_session_rejected(vec![ok.clone(), reserved], "sock-accept").await;
+        let bad_header = crate::config::McpServerConfig::http("bad-header", "http://localhost/mcp")
+            .with_headers([("X-Key".to_string(), "a\nb".to_string())].into())
+            .to_acp();
+        assert_new_session_rejected(vec![ok, bad_header], "bad-header").await;
+    }
+
+    /// Covers mcp-server-connection / Client-supplied server requests OAuth.
+    #[tokio::test]
+    async fn client_supplied_server_requests_oauth() {
+        let server = crate::config::McpServerConfig::http("other", "https://other.test/mcp")
+            .with_auth(crate::config::McpAuth::oauth(["read"]))
+            .to_acp();
+        assert_new_session_rejected(
+            vec![server],
+            "OAuth MCP servers must be declared in the agent configuration: other",
+        )
+        .await;
+    }
+
     #[tokio::test]
     async fn mcp_root_mismatch_rejects_startup_and_releases_the_workspace() {
         let fx = worktree_fixture(true).await;
@@ -3368,6 +3547,7 @@ mod worktree_binding_tests {
         let req = NewSessionRequest::new(fx.repo.path().to_path_buf())
             .meta(isolation_meta())
             .mcp_servers(vec![pinned]);
+        let sessions_before = fx.storage.list_sessions().await.unwrap().len();
         let err = match fx.materializer.prepare_new_session(req).await {
             Err(err) => err,
             Ok(_) => panic!("a root pinned to another checkout must be rejected"),
@@ -3375,6 +3555,11 @@ mod worktree_binding_tests {
         assert!(
             format!("{err:?}").contains("different checkout"),
             "expected a root-mismatch diagnostic, got: {err:?}"
+        );
+        assert_eq!(
+            fx.storage.list_sessions().await.unwrap().len(),
+            sessions_before,
+            "a rejected MCP server list must not leave a session behind"
         );
 
         let records = fx

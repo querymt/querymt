@@ -871,6 +871,7 @@ async fn forward_stdio_event(
         server_name,
         provider_id,
         error,
+        kind,
     } = event.kind()
     {
         let notification = crate::acp::shared::mcp_auth_required_notification(
@@ -878,6 +879,7 @@ async fn forward_stdio_event(
             server_name,
             provider_id,
             error.as_deref(),
+            *kind,
         );
         match serde_json::value::RawValue::from_string(notification["params"].to_string()) {
             Ok(params) => {

@@ -1,3 +1,4 @@
+use querymt_agent_core::events::SkippedMcpKind;
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
@@ -234,6 +235,10 @@ pub struct SkippedMcpServer {
     /// yet" (e.g. the authorization server is unreachable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Why the server was skipped; whether signing in can help. A payload
+    /// without it is read as `auth_required`.
+    #[serde(default)]
+    pub kind: SkippedMcpKind,
 }
 
 impl SkippedMcpServer {
@@ -243,6 +248,7 @@ impl SkippedMcpServer {
             server_name: server.to_string(),
             provider_id: crate::mcp_auth::provider_id(server),
             error: None,
+            kind: SkippedMcpKind::AuthRequired,
         }
     }
 
@@ -251,6 +257,26 @@ impl SkippedMcpServer {
     pub fn auth_unavailable(server: &str, reason: &str) -> Self {
         Self {
             error: Some(reason.to_string()),
+            kind: SkippedMcpKind::AuthUnavailable,
+            ..Self::auth_required(server)
+        }
+    }
+
+    /// A client-supplied server failed to connect. `reason` must already be
+    /// scrubbed of secrets (`scrub_mcp_error`).
+    pub fn connect_failed(server: &str, reason: &str) -> Self {
+        Self {
+            error: Some(reason.to_string()),
+            kind: SkippedMcpKind::ConnectFailed,
+            ..Self::auth_required(server)
+        }
+    }
+
+    /// Requested for a session hosted on another node.
+    pub fn unsupported_remote(server: &str, reason: &str) -> Self {
+        Self {
+            error: Some(reason.to_string()),
+            kind: SkippedMcpKind::UnsupportedRemote,
             ..Self::auth_required(server)
         }
     }
@@ -268,11 +294,27 @@ pub struct McpAuthRequiredNotification {
     pub provider_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default)]
+    pub kind: SkippedMcpKind,
 }
 
 #[cfg(test)]
 mod mcp_auth_tests {
     use super::*;
+
+    /// Covers mcp-server-connection / Payload without kind.
+    #[test]
+    fn payload_without_kind() {
+        let old = serde_json::json!({"server_name": "linear", "provider_id": "mcp:linear"});
+        let skipped: SkippedMcpServer = serde_json::from_value(old).unwrap();
+        assert_eq!(skipped.kind, SkippedMcpKind::AuthRequired);
+        let old = serde_json::json!({
+            "version": 1, "session_id": "s1",
+            "server_name": "linear", "provider_id": "mcp:linear",
+        });
+        let n: McpAuthRequiredNotification = serde_json::from_value(old).unwrap();
+        assert_eq!(n.kind, SkippedMcpKind::AuthRequired);
+    }
 
     #[test]
     fn auth_required_params_keep_their_wire_format() {
@@ -282,12 +324,14 @@ mod mcp_auth_tests {
             server_name: "linear".into(),
             provider_id: "mcp:linear".into(),
             error: None,
+            kind: SkippedMcpKind::AuthRequired,
         };
         assert_eq!(
             serde_json::to_value(&n).unwrap(),
             serde_json::json!({
                 "version": 1, "session_id": "s1",
                 "server_name": "linear", "provider_id": "mcp:linear",
+                "kind": "auth_required",
             })
         );
         let n = McpAuthRequiredNotification {
@@ -299,7 +343,7 @@ mod mcp_auth_tests {
             serde_json::json!({
                 "version": 1, "session_id": "s1",
                 "server_name": "linear", "provider_id": "mcp:linear",
-                "error": "idp unreachable",
+                "error": "idp unreachable", "kind": "auth_required",
             })
         );
     }
@@ -308,12 +352,15 @@ mod mcp_auth_tests {
     fn skipped_server_wire_format() {
         assert_eq!(
             serde_json::to_value(SkippedMcpServer::auth_required("linear")).unwrap(),
-            serde_json::json!({"server_name": "linear", "provider_id": "mcp:linear"})
+            serde_json::json!({
+                "server_name": "linear", "provider_id": "mcp:linear", "kind": "auth_required"
+            })
         );
         assert_eq!(
             serde_json::to_value(SkippedMcpServer::auth_unavailable("corp", "down")).unwrap(),
             serde_json::json!({
-                "server_name": "corp", "provider_id": "mcp:corp", "error": "down"
+                "server_name": "corp", "provider_id": "mcp:corp", "error": "down",
+                "kind": "auth_unavailable"
             })
         );
     }

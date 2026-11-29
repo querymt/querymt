@@ -871,6 +871,7 @@ pub fn mcp_auth_required_notification(
     server_name: &str,
     provider_id: &str,
     error: Option<&str>,
+    kind: querymt_agent_core::events::SkippedMcpKind,
 ) -> serde_json::Value {
     let params = crate::control::notifications::McpAuthRequiredNotification {
         version: crate::control::notifications::MCP_AUTH_REQUIRED_VERSION,
@@ -878,6 +879,7 @@ pub fn mcp_auth_required_notification(
         server_name: server_name.to_string(),
         provider_id: provider_id.to_string(),
         error: error.map(str::to_string),
+        kind,
     };
     ext_notification(
         QMT_NOTIFICATION_MCP_AUTH_REQUIRED,
@@ -2973,6 +2975,7 @@ impl AcpLiveEventTranslator {
             server_name,
             provider_id,
             error,
+            kind,
         } = event.kind()
         {
             return vec![mcp_auth_required_notification(
@@ -2980,6 +2983,7 @@ impl AcpLiveEventTranslator {
                 server_name,
                 provider_id,
                 error.as_deref(),
+                *kind,
             )];
         }
         if let Some(notification) = input_state_notification(event) {

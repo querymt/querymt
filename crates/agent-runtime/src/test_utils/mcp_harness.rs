@@ -643,6 +643,11 @@ impl McpHarness {
         tool_state.store(crate::agent::core::McpToolSnapshot {
             tool_defs: adapters.values().map(|a| a.descriptor()).collect(),
             tools: adapters.clone(),
+            servers: vec![crate::agent::core::ServerTools {
+                name: options.server_name.to_string(),
+                tools: adapters.values().cloned().collect(),
+            }],
+            server_order: vec![options.server_name.to_string()],
             tools_hash: None,
             skills: skills.unwrap_or_default(),
             skill_servers,
@@ -1464,6 +1469,143 @@ mod tests {
             .filter(|a| a.server_name() == "two")
             .count();
         assert_eq!(tools_two, still_two);
+    }
+
+    /// Publish a harness server's tools, as `ConnectedServer::publish` does.
+    fn publish(state: &McpToolState, h: &McpHarness, name: &str) {
+        let published = state.publish_server(
+            crate::agent::core::ServerPublication {
+                server: name.to_string(),
+                tools: h.adapters.values().cloned().collect(),
+                skills: None,
+                skill_peer: None,
+                oauth: false,
+            },
+            None,
+        );
+        assert!(published);
+    }
+
+    /// Two servers that both provide `echo`; `a` has `echo` and `ping`.
+    async fn duplicate_name_servers() -> (McpHarness, McpHarness) {
+        let a = McpHarness::start(HarnessOptions {
+            tools: vec!["echo", "structured"],
+            server_name: "a",
+            ..Default::default()
+        })
+        .await;
+        let b = McpHarness::start(HarnessOptions {
+            tools: vec!["echo"],
+            server_name: "b",
+            ..Default::default()
+        })
+        .await;
+        (a, b)
+    }
+
+    fn winner(state: &McpToolState, tool: &str) -> String {
+        state.load().tools[tool].server_name().to_string()
+    }
+
+    #[tokio::test]
+    async fn remove_server_drops_everything_of_that_server() {
+        let one = McpHarness::start(HarnessOptions {
+            tools: vec!["echo"],
+            server_name: "one",
+            ..skills_on(vec![ScriptedSkill::new("a", "A")])
+        })
+        .await;
+        let two = McpHarness::start(HarnessOptions {
+            tools: vec!["structured"],
+            server_name: "two",
+            ..skills_on(vec![ScriptedSkill::new("b", "B")])
+        })
+        .await;
+        let state = McpToolState::empty();
+        for (name, h) in [("one", &one), ("two", &two)] {
+            let peer = h.running.peer().clone();
+            let skills = crate::skills::mcp::discover_server_skills(name, &peer)
+                .await
+                .unwrap();
+            state.publish_server(
+                crate::agent::core::ServerPublication {
+                    server: name.into(),
+                    tools: h.adapters.values().cloned().collect(),
+                    skills: Some(skills),
+                    skill_peer: Some(peer),
+                    oauth: true,
+                },
+                None,
+            );
+        }
+        state.set_skipped_server(crate::agent::core::SkippedMcpServer::connect_failed(
+            "one", "gone",
+        ));
+        assert_eq!(skill_names(&state), ["one.a", "two.b"]);
+        assert!(state.is_oauth_server("one"));
+
+        state.remove_server("one");
+
+        let snap = state.load();
+        assert_eq!(snap.tools.keys().collect::<Vec<_>>(), ["structured"]);
+        assert_eq!(snap.tool_defs.len(), 1);
+        assert_eq!(skill_names(&state), ["two.b"]);
+        assert!(!snap.skill_servers.contains_key("one"));
+        assert!(snap.skill_servers.contains_key("two"));
+        assert!(snap.server_tools("one").is_none());
+        assert!(!state.is_oauth_server("one"));
+        assert!(state.is_oauth_server("two"));
+        assert!(state.skipped_servers().is_empty());
+    }
+
+    #[tokio::test]
+    async fn shadowed_name_returns_when_the_winner_leaves() {
+        let (a, b) = duplicate_name_servers().await;
+        let state = McpToolState::empty();
+        state.set_server_order(&["a".to_string(), "b".to_string()]);
+        publish(&state, &b, "b");
+        publish(&state, &a, "a");
+        assert_eq!(winner(&state, "echo"), "a");
+        assert_eq!(state.load().tool_defs.len(), 2, "echo once, structured");
+        // `b`'s copy is hidden but still on record for the inventory.
+        assert_eq!(state.load().server_tools("b").unwrap().len(), 1);
+
+        state.remove_server("a");
+
+        assert_eq!(winner(&state, "echo"), "b");
+        assert_eq!(state.load().tool_defs.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn server_order_decides_duplicate_names() {
+        let (a, b) = duplicate_name_servers().await;
+        let state = McpToolState::empty();
+        state.set_server_order(&["a".to_string(), "b".to_string()]);
+        // Connection order is the reverse of the session order.
+        publish(&state, &b, "b");
+        publish(&state, &a, "a");
+        assert_eq!(winner(&state, "echo"), "a");
+        let order: Vec<_> = state
+            .load()
+            .servers
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        assert_eq!(order, ["a", "b"]);
+
+        state.set_server_order(&["b".to_string(), "a".to_string()]);
+        assert_eq!(winner(&state, "echo"), "b");
+
+        // A server that is not named goes after the named ones.
+        state.set_server_order(&["b".to_string()]);
+        assert_eq!(winner(&state, "echo"), "b");
+        let order: Vec<_> = state
+            .load()
+            .servers
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        assert_eq!(order, ["b", "a"]);
     }
 
     /// A tools refresh and a skills refresh of the same server racing must

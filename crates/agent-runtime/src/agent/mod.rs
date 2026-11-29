@@ -26,6 +26,7 @@ pub mod file_proxy;
 pub mod handle;
 pub(crate) mod load_telemetry;
 pub mod mcp;
+pub mod mcp_server_set;
 pub mod messages;
 pub(crate) mod objective;
 pub mod protocol;

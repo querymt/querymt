@@ -1438,6 +1438,11 @@ impl ClientHandler for McpClientHandler {
     async fn on_tool_list_changed(&self, context: NotificationContext<RoleClient>) -> () {
         use querymt::mcp::adapter::McpToolAdapter;
 
+        // A connection that is not published yet is listed again when it is
+        // published; touching the tool state now would publish it early.
+        if self.tool_state.mark_stale_if_pending(&self.server_name) {
+            return;
+        }
         let peer = context.peer;
         // Fetch first; the snapshot is only touched once the listing is in.
         match peer.list_all_tools().await {
@@ -1489,7 +1494,11 @@ impl ClientHandler for McpClientHandler {
         // Skills ride on resources. Ineligible servers (no skills extension or
         // a dotted name) change nothing. An eligible server is registered even
         // when this listing fails, so refresh-on-miss can retry; a failed
-        // listing keeps the previous skills.
+        // listing keeps the previous skills. A connection that is not
+        // published yet is listed again when it is published.
+        if self.tool_state.mark_stale_if_pending(&self.server_name) {
+            return;
+        }
         if !crate::skills::mcp::is_skill_server(&self.server_name, &context.peer) {
             return;
         }
