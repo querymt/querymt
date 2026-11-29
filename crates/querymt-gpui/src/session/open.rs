@@ -199,6 +199,9 @@ pub(crate) enum OpenSessionEvent {
     McpLeftOut {
         unavailable: Vec<(String, SecretError)>,
     },
+    /// The session stopped running (a turn ended, from this client or
+    /// another): a held MCP change can go out.
+    Idle,
     /// The user stopped the run: its pending requests are moot.
     Cancelled,
 }
@@ -215,6 +218,8 @@ pub(crate) struct OpenSession {
     /// Bumped by every load: a load whose servers were still being built
     /// when a newer one started (a reload, a reconnect) sends nothing.
     load_seq: u64,
+    /// `view.running()` at the last [`Self::note_run_state`].
+    was_running: bool,
 }
 
 impl EventEmitter<OpenSessionEvent> for OpenSession {}
@@ -223,10 +228,21 @@ impl OpenSession {
     pub(crate) fn new(view: SessionView, link: Link, mcp: McpSnapshot) -> Self {
         Self {
             key: SessionKey::new(&view.agent_id, &view.session_id),
+            was_running: view.running(),
             view,
             link,
             mcp,
             load_seq: 0,
+        }
+    }
+
+    /// Tell the store when the session turned idle. Called wherever the
+    /// run state can change: after a flush, a load, a prompt's start and
+    /// end, and a steer or queue answer.
+    fn note_run_state(&mut self, cx: &mut Context<Self>) {
+        let running = self.view.running();
+        if std::mem::replace(&mut self.was_running, running) && !running {
+            cx.emit(OpenSessionEvent::Idle);
         }
     }
 
@@ -284,6 +300,7 @@ impl OpenSession {
             let _ = this.update(cx, |o, cx| {
                 o.view.flush_done();
                 o.view.flush();
+                o.note_run_state(cx);
                 cx.notify();
             });
         })
@@ -433,6 +450,7 @@ impl OpenSession {
             span.record("session.error", err.as_str());
         }
         self.refresh_undo_stack(cx);
+        self.note_run_state(cx);
         cx.emit(OpenSessionEvent::Loaded { skipped_mcp });
         cx.notify();
     }
@@ -783,6 +801,7 @@ impl OpenSession {
                     let _ = this.update(cx, |o, cx| {
                         o.view.apply_runtime(rt);
                         o.view.sync_inputs();
+                        o.note_run_state(cx);
                         cx.notify();
                     });
                 }
@@ -840,6 +859,8 @@ impl OpenSession {
                         }
                     }
                 }
+                // A turn started here: its end must be seen as one.
+                o.note_run_state(cx);
                 cx.notify();
             });
         })
@@ -860,6 +881,7 @@ impl OpenSession {
         self.view.prompt_optimistic(&prompt_id, content);
         self.view.prompting = true;
         self.view.sync_inputs();
+        self.note_run_state(cx);
         let turn = rpc.request_detailed(
             Delivery::Prompt.wire_method(),
             json!({
@@ -926,6 +948,7 @@ impl OpenSession {
         }
         // A finished turn adds an undo target and drops stale redo frames.
         self.refresh_undo_stack(cx);
+        self.note_run_state(cx);
         cx.emit(OpenSessionEvent::TurnFinished {
             error: result.err(),
             limits,

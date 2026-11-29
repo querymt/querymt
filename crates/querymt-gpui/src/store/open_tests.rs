@@ -505,7 +505,7 @@ mod attached_servers {
     use crate::store::mcp_servers::{McpForm, McpKind, McpServers};
     use crate::store::{Persisted, RemoteOwner, SessionSummary};
 
-    fn docs() -> McpForm {
+    pub(super) fn docs() -> McpForm {
         McpForm {
             name: "docs".into(),
             command: "/usr/local/bin/docs-mcp".into(),
@@ -514,7 +514,7 @@ mod attached_servers {
         }
     }
 
-    fn api() -> McpForm {
+    pub(super) fn api() -> McpForm {
         McpForm {
             name: "api".into(),
             kind: McpKind::Url,
@@ -524,12 +524,17 @@ mod attached_servers {
         }
     }
 
-    fn key(session: &str) -> SessionKey {
+    pub(super) fn key(session: &str) -> SessionKey {
         SessionKey::new("test-agent", session)
     }
 
     /// Save `form`, as the dialog does; the id of the saved server.
-    fn save(cx: &mut TestAppContext, agent: &Agent, id: Option<String>, form: McpForm) -> String {
+    pub(super) fn save(
+        cx: &mut TestAppContext,
+        agent: &Agent,
+        id: Option<String>,
+        form: McpForm,
+    ) -> String {
         let task = cx.update(|cx| {
             agent
                 .store
@@ -539,7 +544,7 @@ mod attached_servers {
         futures::executor::block_on(task).expect("saved")
     }
 
-    fn attach(cx: &mut TestAppContext, agent: &Agent, session: &str, ids: &[&String]) {
+    pub(super) fn attach(cx: &mut TestAppContext, agent: &Agent, session: &str, ids: &[&String]) {
         let ids: Vec<String> = ids.iter().map(|id| (*id).clone()).collect();
         cx.update(|cx| {
             agent
@@ -936,5 +941,742 @@ mod attached_servers {
             })
         });
         assert_eq!(caps(cx, &agent, "inventory"), (false, true));
+    }
+}
+
+// ---- the tool inventory of open sessions (attach-session-mcp-servers 6.2) ----
+
+mod inventory {
+    use gpui_kit::{Entity, TestAppContext};
+    use serde_json::{Value, json};
+
+    use super::Agent;
+    use crate::session::open::{OpenSession, SessionKey};
+    use crate::store::mcp_tools::ToolsState;
+
+    /// The agent lists the inventory method and replaces servers.
+    pub(super) fn enable(cx: &mut TestAppContext, agent: &Agent) {
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+                    "methods": ["querymt/session/tools"],
+                    "features": { "session_mcp_replace": true },
+                }));
+            })
+        });
+    }
+
+    pub(super) fn key(session: &str) -> SessionKey {
+        SessionKey::new("test-agent", session)
+    }
+
+    /// An inventory answer with the given server rows.
+    pub(super) fn answer(session: &str, servers: Value) -> Value {
+        json!({ "sessionId": session, "tools": [], "leftOut": [], "servers": servers })
+    }
+
+    pub(super) fn docs_row(tools: u64) -> Value {
+        json!({ "name": "docs", "origin": "client", "status": "connected", "toolCount": tools })
+    }
+
+    pub(super) fn state(cx: &mut TestAppContext, agent: &Agent, session: &str) -> ToolsState {
+        cx.update(|cx| agent.store.read(cx).tools(&key(session)).clone())
+    }
+
+    /// The `querymt/session/tools` requests sent so far, with their session.
+    pub(super) fn tool_requests(agent: &Agent, cx: &mut TestAppContext) -> Vec<(String, Value)> {
+        agent
+            .sent(cx)
+            .into_iter()
+            .filter(|r| r["method"] == "querymt/session/tools")
+            .map(|r| (r["params"]["sessionId"].as_str().unwrap().to_owned(), r))
+            .collect()
+    }
+
+    /// Open `sessions` and answer their loads. Returns the sessions (the
+    /// caller holds them: the store holds them only weakly) and the loads'
+    /// inventory reads, unanswered.
+    pub(super) fn open_all(
+        agent: &Agent,
+        cx: &mut TestAppContext,
+        sessions: &[&str],
+    ) -> (Vec<Entity<OpenSession>>, Vec<(String, Value)>) {
+        let open: Vec<_> = sessions.iter().map(|s| agent.open(cx, s)).collect();
+        let sent = agent.sent(cx);
+        for load in sent.iter().filter(|r| r["method"] == "session/load") {
+            agent.reply(cx, load, json!({}));
+        }
+        (open, tool_requests(agent, cx))
+    }
+
+    #[gpui_kit::test]
+    fn inventory_is_cached_per_session(cx: &mut TestAppContext) {
+        let agent = Agent::new(cx);
+        enable(cx, &agent);
+        // Opening a session reads its inventory (nothing attached to send).
+        let (_open, reads) = open_all(&agent, cx, &["a", "b", "c"]);
+        let mut asked: Vec<&str> = reads.iter().map(|(s, _)| s.as_str()).collect();
+        asked.sort_unstable();
+        assert_eq!(asked, ["a", "b", "c"]);
+        assert!(state(cx, &agent, "a").is_loading());
+
+        let read = |session: &str| &reads.iter().find(|(s, _)| s == session).unwrap().1;
+        agent.reply(cx, read("a"), answer("a", json!([docs_row(3)])));
+        agent.reply(
+            cx,
+            read("b"),
+            answer(
+                "b",
+                json!([{ "name": "api", "origin": "client", "status": "skipped", "toolCount": 0,
+                         "skipKind": "connect_failed", "error": "exited" }]),
+            ),
+        );
+        // The third answers with an error: that session fails, the others stay.
+        agent.rpc.handle(
+            &json!({ "id": read("c")["id"],
+                     "error": { "code": -32002, "message": "session not running" } })
+            .to_string(),
+        );
+        cx.run_until_parked();
+
+        let rows = |cx: &mut TestAppContext, session: &str| {
+            state(cx, &agent, session).inventory().map(|i| {
+                i.servers
+                    .iter()
+                    .map(|s| (s.name.clone(), s.tool_count))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(rows(cx, "a"), Some(vec![("docs".into(), 3)]));
+        assert_eq!(rows(cx, "b"), Some(vec![("api".into(), 0)]));
+        assert_eq!(rows(cx, "c"), None);
+        let failed = state(cx, &agent, "c");
+        assert!(
+            failed
+                .error()
+                .is_some_and(|e| e.contains("session not running"))
+        );
+        // A session nobody asked about has nothing cached.
+        assert_eq!(state(cx, &agent, "never-opened"), ToolsState::Idle);
+    }
+
+    #[gpui_kit::test]
+    fn tools_changed_reloads_the_inventory(cx: &mut TestAppContext) {
+        let agent = Agent::new(cx);
+        enable(cx, &agent);
+        let (open, first) = open_all(&agent, cx, &["a"]);
+        agent.reply(cx, &first[0].1, answer("a", json!([docs_row(1)])));
+
+        // A hint for the open session reads the inventory again, and the
+        // earlier answer is shown while it runs.
+        agent.notify(
+            cx,
+            "querymt/session/toolsChanged",
+            json!({ "session_id": "a" }),
+        );
+        let reads = tool_requests(&agent, cx);
+        assert_eq!(reads.len(), 1, "one read per hint");
+        let loading = state(cx, &agent, "a");
+        assert!(loading.is_loading());
+        assert_eq!(loading.inventory().unwrap().servers[0].tool_count, 1);
+
+        // The hint repeats while that read runs: no second read now, one
+        // more after it (a burst of hints is not a burst of reads).
+        for _ in 0..3 {
+            agent.notify(
+                cx,
+                "querymt/session/toolsChanged",
+                json!({ "session_id": "a" }),
+            );
+        }
+        assert!(
+            tool_requests(&agent, cx).is_empty(),
+            "held while a read runs"
+        );
+        agent.reply(cx, &reads[0].1, answer("a", json!([docs_row(2)])));
+        let again = tool_requests(&agent, cx);
+        assert_eq!(again.len(), 1, "one more read for the held hints");
+        agent.reply(cx, &again[0].1, answer("a", json!([docs_row(3)])));
+        assert!(tool_requests(&agent, cx).is_empty());
+        assert_eq!(
+            state(cx, &agent, "a").inventory().unwrap().servers[0].tool_count,
+            3
+        );
+
+        // Two reads of the same session: the newest wins even when the
+        // older answer arrives last.
+        let k = key("a");
+        cx.update(|cx| {
+            agent.store.update(cx, |s, cx| {
+                s.request_tools(&k, cx).detach();
+                s.request_tools(&k, cx).detach();
+            })
+        });
+        let both = tool_requests(&agent, cx);
+        assert_eq!(both.len(), 2);
+        agent.reply(cx, &both[1].1, answer("a", json!([docs_row(4)])));
+        agent.reply(cx, &both[0].1, answer("a", json!([docs_row(2)])));
+        let loaded = state(cx, &agent, "a");
+        assert_eq!(loaded.inventory().unwrap().servers[0].tool_count, 4);
+        assert!(!loaded.is_loading());
+
+        // A session no surface holds is not read.
+        agent.notify(
+            cx,
+            "querymt/session/toolsChanged",
+            json!({ "session_id": "other" }),
+        );
+        assert!(tool_requests(&agent, cx).is_empty());
+
+        // The session closes while a read runs: its answer is not kept.
+        agent.notify(
+            cx,
+            "querymt/session/toolsChanged",
+            json!({ "session_id": "a" }),
+        );
+        let last = tool_requests(&agent, cx);
+        drop(open);
+        cx.run_until_parked();
+        agent.reply(cx, &last[0].1, answer("a", json!([docs_row(9)])));
+        assert_eq!(state(cx, &agent, "a"), ToolsState::Idle);
+    }
+}
+
+// ---- attaching servers to the open session (attach-session-mcp-servers 6.4) ----
+
+mod attach_changes {
+    use gpui_kit::{Entity, TestAppContext};
+    use serde_json::{Value, json};
+
+    use super::Agent;
+    use super::attached_servers::{api, docs, key, save};
+    use super::inventory::{answer, docs_row, enable};
+    use crate::session::open::OpenSession;
+    use crate::store::mcp_secrets::testing;
+    use crate::store::mcp_servers::McpForm;
+    use crate::store::mcp_session::{ChipState, McpPhase};
+
+    fn search() -> McpForm {
+        McpForm {
+            name: "search".into(),
+            command: "/usr/local/bin/search-mcp".into(),
+            ..McpForm::default()
+        }
+    }
+
+    /// An open, idle session `s` with three saved servers and nothing
+    /// attached; the agent replaces servers and reads inventories.
+    pub(super) struct Rig {
+        pub(super) agent: Agent,
+        pub(super) session: Entity<OpenSession>,
+        pub(super) docs: String,
+        pub(super) search: String,
+        pub(super) api: String,
+    }
+
+    pub(super) fn rig(cx: &mut TestAppContext) -> Rig {
+        rig_reporting(cx, json!([]))
+    }
+
+    /// [`rig`], with the agent reporting `rows` when the open session's
+    /// inventory is first read.
+    pub(super) fn rig_reporting(cx: &mut TestAppContext, rows: Value) -> Rig {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        enable(cx, &agent);
+        let docs_id = save(cx, &agent, None, docs());
+        let search_id = save(cx, &agent, None, search());
+        let api_id = save(cx, &agent, None, api());
+        let session = agent.open(cx, "s");
+        let loads = of(&agent.sent(cx), "session/load");
+        for load in &loads {
+            agent.reply(cx, load, json!({}));
+        }
+        // The load reads the inventory: nothing is attached, so nothing else.
+        for read in of(&agent.sent(cx), "querymt/session/tools") {
+            agent.reply(cx, &read, answer("s", rows.clone()));
+        }
+        Rig {
+            agent,
+            session,
+            docs: docs_id,
+            search: search_id,
+            api: api_id,
+        }
+    }
+
+    pub(super) fn of(requests: &[Value], method: &str) -> Vec<Value> {
+        requests
+            .iter()
+            .filter(|r| r["method"] == method)
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn row(name: &str, status: &str, tools: u64) -> Value {
+        json!({ "name": name, "origin": "client", "status": status, "toolCount": tools })
+    }
+
+    pub(super) fn toggle(rig: &Rig, cx: &mut TestAppContext, id: &str) {
+        cx.update(|cx| {
+            rig.agent
+                .store
+                .update(cx, |s, cx| s.toggle_session_mcp(&key("s"), id, cx))
+        });
+        cx.run_until_parked();
+    }
+
+    pub(super) fn phase(rig: &Rig, cx: &mut TestAppContext) -> McpPhase {
+        cx.update(|cx| rig.agent.store.read(cx).mcp_phase(&key("s")))
+    }
+
+    pub(super) fn chips(rig: &Rig, cx: &mut TestAppContext) -> Vec<(String, ChipState)> {
+        cx.update(|cx| {
+            rig.agent
+                .store
+                .read(cx)
+                .mcp_chips(&key("s"))
+                .into_iter()
+                .map(|c| (c.name, c.state))
+                .collect()
+        })
+    }
+
+    pub(super) fn attached(rig: &Rig, cx: &mut TestAppContext) -> Vec<String> {
+        cx.update(|cx| rig.agent.store.read(cx).mcp.attached(&key("s")).to_vec())
+    }
+
+    /// The turn starts (`model`, `tools`, ...) or ends (`idle`), as the
+    /// agent's `runtimeChanged` says.
+    pub(super) fn set_phase(rig: &Rig, cx: &mut TestAppContext, phase: &str) {
+        rig.agent.notify(
+            cx,
+            "_querymt/session/runtimeChanged",
+            json!({ "session_id": "s", "runtime": {
+                "phase": phase,
+                "active_run_id": (phase != "idle").then_some("run-1"),
+                "steerable": false,
+                "pending_steering_count": 0,
+                "queued_input_count": 0,
+                "run_started_at_ms": null,
+                "observation": { "availability": "live" },
+            } }),
+        );
+        rig.agent.flush(cx);
+        let (running, seen) = rig
+            .session
+            .read_with(cx, |o, _| (o.view.running(), o.view.phase.clone()));
+        assert_eq!(running, phase != "idle", "view phase {seen:?}");
+    }
+
+    pub(super) fn names(resume: &Value) -> Vec<String> {
+        resume["params"]["mcpServers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// The agent answers `resume` and then reports `rows` for the session.
+    pub(super) fn settle(rig: &Rig, cx: &mut TestAppContext, resume: &Value, rows: Value) {
+        rig.agent.reply(cx, resume, json!({}));
+        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        assert_eq!(reads.len(), 1, "the inventory is read after the answer");
+        rig.agent.reply(cx, &reads[0], answer("s", rows));
+    }
+
+    /// Check `id` and let the agent apply it, reporting `rows`.
+    pub(super) fn attach_applied(rig: &Rig, cx: &mut TestAppContext, id: &str, rows: Value) {
+        toggle(rig, cx, id);
+        let sent = rig.agent.sent(cx);
+        let resumes = of(&sent, "session/resume");
+        assert_eq!(resumes.len(), 1, "{sent:?}");
+        settle(rig, cx, &resumes[0], rows);
+    }
+
+    #[gpui_kit::test]
+    fn attach_a_server_to_the_open_session(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        toggle(&rig, cx, &rig.docs);
+
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(resumes.len(), 1);
+        let params = resumes[0]["params"].as_object().unwrap();
+        assert_eq!(params["sessionId"], "s");
+        assert!(!params.contains_key("replayFrom"));
+        let servers = params["mcpServers"].as_array().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0]["name"], "docs");
+        assert_eq!(servers[0]["command"], "/usr/local/bin/docs-mcp");
+        // The secret arguments come from the credential store.
+        assert_eq!(servers[0]["args"], json!(["--stdio"]));
+        // On its way: the chip says connecting and nothing is applied yet.
+        assert_eq!(phase(&rig, cx), McpPhase::Sending);
+        assert_eq!(chips(&rig, cx), [("docs".into(), ChipState::Connecting)]);
+        assert!(attached(&rig, cx).is_empty());
+
+        settle(&rig, cx, &resumes[0], json!([docs_row(4)]));
+        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        assert_eq!(attached(&rig, cx), std::slice::from_ref(&rig.docs));
+        assert_eq!(
+            chips(&rig, cx),
+            [("docs".into(), ChipState::Connected { tools: 4 })]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn detach_a_server(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        attach_applied(&rig, cx, &rig.docs, json!([docs_row(1)]));
+        attach_applied(
+            &rig,
+            cx,
+            &rig.api,
+            json!([docs_row(1), row("api", "connected", 2)]),
+        );
+        assert_eq!(attached(&rig, cx), [rig.docs.clone(), rig.api.clone()]);
+
+        toggle(&rig, cx, &rig.docs);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(names(&resumes[0]), ["api"]);
+        // The remaining server goes with its URL and header value.
+        let api_server = &resumes[0]["params"]["mcpServers"][0];
+        assert_eq!(api_server["url"], "https://mcp.example.com/mcp?key=abc123");
+        assert_eq!(api_server["headers"][0]["value"], "Bearer token123");
+        settle(&rig, cx, &resumes[0], json!([row("api", "connected", 2)]));
+        assert_eq!(attached(&rig, cx), std::slice::from_ref(&rig.api));
+        assert_eq!(
+            chips(&rig, cx),
+            [("api".into(), ChipState::Connected { tools: 2 })]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn attach_during_a_turn(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        set_phase(&rig, cx, "model");
+        toggle(&rig, cx, &rig.docs);
+
+        assert!(of(&rig.agent.sent(cx), "session/resume").is_empty());
+        assert_eq!(phase(&rig, cx), McpPhase::Pending);
+        assert_eq!(chips(&rig, cx), [("docs".into(), ChipState::Pending)]);
+
+        // The turn ends: the held change goes out.
+        set_phase(&rig, cx, "idle");
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(resumes.len(), 1);
+        assert_eq!(names(&resumes[0]), ["docs"]);
+    }
+
+    #[gpui_kit::test]
+    fn several_changes_during_a_turn(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        set_phase(&rig, cx, "model");
+        toggle(&rig, cx, &rig.docs);
+        toggle(&rig, cx, &rig.docs);
+        set_phase(&rig, cx, "idle");
+
+        // Equal to what is applied: nothing to send, nothing left pending.
+        assert!(of(&rig.agent.sent(cx), "session/resume").is_empty());
+        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        assert!(chips(&rig, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_newer_change_waits_for_the_resume_in_flight(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        toggle(&rig, cx, &rig.docs);
+        toggle(&rig, cx, &rig.search);
+        let first = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(first.len(), 1, "one resume per session at a time");
+        assert_eq!(names(&first[0]), ["docs"]);
+
+        // The first settles; the newer selection goes out with both.
+        rig.agent.reply(cx, &first[0], json!({}));
+        let sent = rig.agent.sent(cx);
+        let read = of(&sent, "querymt/session/tools");
+        rig.agent
+            .reply(cx, &read[0], answer("s", json!([docs_row(1)])));
+        let second = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(second.len(), 1);
+        assert_eq!(names(&second[0]), ["docs", "search"]);
+        settle(
+            &rig,
+            cx,
+            &second[0],
+            json!([docs_row(1), row("search", "connected", 3)]),
+        );
+        assert_eq!(attached(&rig, cx), [rig.docs.clone(), rig.search.clone()]);
+    }
+
+    #[gpui_kit::test]
+    fn rejected_change(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        toggle(&rig, cx, &rig.docs);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        rig.agent.rpc.handle(
+            &json!({ "id": resumes[0]["id"], "error": { "code": -32602,
+                "message": "MCP servers can only change while the session is idle" } })
+            .to_string(),
+        );
+        cx.run_until_parked();
+        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        assert_eq!(reads.len(), 1, "an error is followed by a read too");
+        rig.agent.reply(cx, &reads[0], answer("s", json!([])));
+
+        // The agent reports no `docs`: not attached, and the error is shown.
+        assert!(attached(&rig, cx).is_empty());
+        assert!(chips(&rig, cx).is_empty());
+        let error = cx.update(|cx| {
+            rig.agent
+                .store
+                .read(cx)
+                .mcp_error(&key("s"))
+                .map(str::to_owned)
+        });
+        assert!(
+            error.is_some_and(|e| e.contains("only change while the session is idle")),
+            "the agent's error reaches the composer"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_selection_from_before_shows_when_the_inventory_fails(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        attach_applied(&rig, cx, &rig.docs, json!([docs_row(1)]));
+        toggle(&rig, cx, &rig.search);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        rig.agent.reply(cx, &resumes[0], json!({}));
+        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        rig.agent.rpc.handle(
+            &json!({ "id": reads[0]["id"],
+                     "error": { "code": -32002, "message": "session not running" } })
+            .to_string(),
+        );
+        cx.run_until_parked();
+
+        // Nothing to go by: the list from before the change.
+        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        assert_eq!(attached(&rig, cx), std::slice::from_ref(&rig.docs));
+        let shown: Vec<String> = chips(&rig, cx).into_iter().map(|c| c.0).collect();
+        assert_eq!(shown, ["docs"]);
+    }
+
+    #[gpui_kit::test]
+    fn answer_lost_but_change_applied(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        toggle(&rig, cx, &rig.docs);
+        assert_eq!(of(&rig.agent.sent(cx), "session/resume").len(), 1);
+
+        // The connection drops before the answer; whether it applied is not
+        // known, so the chip waits.
+        cx.update(|cx| {
+            rig.agent
+                .store
+                .update(cx, |s, cx| s.disconnect("test-agent", cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(phase(&rig, cx), McpPhase::Reconciling);
+        assert_eq!(chips(&rig, cx), [("docs".into(), ChipState::Connecting)]);
+
+        // The agent is back and reports `docs` connected for the session.
+        let (rpc, requests) = cx.update(|cx| {
+            rig.agent.store.update(cx, |s, cx| {
+                let linked = s.rpc_for_test("test-agent");
+                s.runtime_mut_for_test("test-agent").state = super::ConnState::Connected;
+                s.rebind_sessions("test-agent", true, cx);
+                linked
+            })
+        });
+        cx.run_until_parked();
+        let sent: Vec<Value> = std::iter::from_fn(|| requests.try_recv().ok())
+            .map(|text| serde_json::from_str(&text).unwrap())
+            .collect();
+        let reads = of(&sent, "querymt/session/tools");
+        assert_eq!(reads.len(), 1, "{sent:?}");
+        assert!(
+            of(&sent, "session/resume").is_empty(),
+            "the lost change is not sent again"
+        );
+        rpc.handle(
+            &json!({ "id": reads[0]["id"], "result": answer("s", json!([docs_row(3)])) })
+                .to_string(),
+        );
+        cx.run_until_parked();
+
+        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        assert_eq!(attached(&rig, cx), std::slice::from_ref(&rig.docs));
+        assert_eq!(
+            chips(&rig, cx),
+            [("docs".into(), ChipState::Connected { tools: 3 })]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn retry_a_skipped_server(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        let skipped = json!([{ "name": "docs", "origin": "client", "status": "skipped",
+            "toolCount": 0, "skipKind": "connect_failed", "error": "exited with status 1" }]);
+        attach_applied(&rig, cx, &rig.docs, skipped);
+        let chip = chips(&rig, cx);
+        assert!(matches!(
+            &chip[0].1,
+            ChipState::Skipped { error: Some(e), .. } if e.contains("exited")
+        ));
+
+        // Retry: the list again, unchanged; the agent's new state shows after.
+        cx.update(|cx| {
+            rig.agent
+                .store
+                .update(cx, |s, cx| s.retry_session_mcp(&key("s"), cx))
+        });
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(resumes.len(), 1);
+        assert_eq!(names(&resumes[0]), ["docs"]);
+        assert_eq!(chips(&rig, cx), [("docs".into(), ChipState::Connecting)]);
+        settle(&rig, cx, &resumes[0], json!([docs_row(2)]));
+        assert_eq!(
+            chips(&rig, cx),
+            [("docs".into(), ChipState::Connected { tools: 2 })]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn edit_an_attached_server(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        attach_applied(&rig, cx, &rig.api, json!([row("api", "connected", 2)]));
+
+        let edited = McpForm {
+            headers: vec![("Authorization".into(), "Bearer newtoken456".into())],
+            ..api()
+        };
+        save(cx, &rig.agent, Some(rig.api.clone()), edited);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(resumes.len(), 1, "the list goes out again");
+        assert_eq!(
+            resumes[0]["params"]["mcpServers"][0]["headers"][0]["value"],
+            "Bearer newtoken456"
+        );
+        // Another client has attached `search` meanwhile: the resend would
+        // remove it, so it waits for the user's confirmation (asked by the
+        // edit dialog) instead of going out.
+        settle(
+            &rig,
+            cx,
+            &resumes[0],
+            json!([row("api", "connected", 2), row("search", "connected", 1)]),
+        );
+        let edited_again = McpForm {
+            headers: vec![("Authorization".into(), "Bearer third789".into())],
+            ..api()
+        };
+        save(cx, &rig.agent, Some(rig.api.clone()), edited_again);
+        assert!(of(&rig.agent.sent(cx), "session/resume").is_empty());
+        let waiting = cx.update(|cx| rig.agent.store.read(cx).edit_needs_confirmation(&rig.api));
+        assert_eq!(waiting, [key("s")]);
+        // A saved server nobody has attached sends nothing when edited.
+        let edited_docs = McpForm {
+            args: vec!["--other".into()],
+            ..docs()
+        };
+        save(cx, &rig.agent, Some(rig.docs.clone()), edited_docs);
+        let more = of(&rig.agent.sent(cx), "session/resume");
+        assert!(more.is_empty());
+    }
+}
+
+// ---- after session/load, and servers another client attached (6.5) -------------
+
+mod after_load {
+    use gpui_kit::TestAppContext;
+    use serde_json::json;
+
+    use super::Agent;
+    use super::attach_changes::{chips, of, rig_reporting, row};
+    use super::attached_servers::{attach, docs, key, save};
+    use super::inventory::{answer, enable};
+    use crate::store::mcp_secrets::testing;
+    use crate::store::mcp_session::ChipState;
+
+    #[gpui_kit::test]
+    fn session_was_already_running(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        enable(cx, &agent);
+        let docs_id = save(cx, &agent, None, docs());
+        attach(cx, &agent, "s", &[&docs_id]);
+
+        // The user opens a session that has `docs` attached in this app but
+        // runs on the agent without it.
+        let _session = agent.open(cx, "s");
+        let sent = agent.sent(cx);
+        let loads = of(&sent, "session/load");
+        assert_eq!(loads[0]["params"]["mcpServers"][0]["name"], "docs");
+        assert!(of(&sent, "session/resume").is_empty(), "after the answer");
+        agent.reply(cx, &loads[0], json!({}));
+
+        let sent = agent.sent(cx);
+        let resumes = of(&sent, "session/resume");
+        assert_eq!(resumes.len(), 1, "the same list goes out again: {sent:?}");
+        let params = resumes[0]["params"].as_object().unwrap();
+        assert_eq!(params["mcpServers"][0]["name"], "docs");
+        assert_eq!(
+            params["mcpServers"][0]["command"],
+            "/usr/local/bin/docs-mcp"
+        );
+        assert!(!params.contains_key("replayFrom"));
+        agent.reply(cx, &resumes[0], json!({}));
+        let reads = of(&agent.sent(cx), "querymt/session/tools");
+        agent.reply(
+            cx,
+            &reads[0],
+            answer("s", json!([row("docs", "connected", 5)])),
+        );
+        // What the agent reports.
+        let shown = cx.update(|cx| agent.store.read(cx).mcp_chips(&key("s")));
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].state, ChipState::Connected { tools: 5 });
+    }
+
+    #[gpui_kit::test]
+    fn session_without_attached_servers(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        enable(cx, &agent);
+        let _session = agent.open(cx, "s");
+        let loads = of(&agent.sent(cx), "session/load");
+        agent.reply(cx, &loads[0], json!({}));
+
+        // No resume: the inventory is read, so servers of others can show.
+        let sent = agent.sent(cx);
+        assert!(of(&sent, "session/resume").is_empty(), "{sent:?}");
+        assert_eq!(of(&sent, "querymt/session/tools").len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn server_attached_elsewhere(cx: &mut TestAppContext) {
+        let rig = rig_reporting(cx, json!([row("search", "connected", 2)]));
+        // A read-only chip, and nothing sent to remove it.
+        assert_eq!(chips(&rig, cx), [("search".into(), ChipState::Elsewhere)]);
+        assert!(of(&rig.agent.sent(cx), "session/resume").is_empty());
+        assert!(cx.update(|cx| rig.agent.store.read(cx).mcp.attached(&key("s")).is_empty()));
+        let shown = cx.update(|cx| rig.agent.store.read(cx).mcp_chips(&key("s")));
+        assert!(!shown[0].removable(), "no remove control");
+        // The agent's own servers are not "elsewhere".
+        let agent_row = json!({ "name": "linear", "origin": "agent", "status": "connected",
+                                "toolCount": 1 });
+        rig.agent.notify(
+            cx,
+            "querymt/session/toolsChanged",
+            json!({ "session_id": "s" }),
+        );
+        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        rig.agent.reply(
+            cx,
+            &reads[0],
+            answer("s", json!([agent_row, row("search", "connected", 2)])),
+        );
+        assert_eq!(chips(&rig, cx).len(), 1);
     }
 }

@@ -26,6 +26,7 @@ use super::mesh::panel;
 use crate::session::open::SessionKey;
 use crate::store::AgentsStore;
 use crate::store::mcp_servers::{FormErrors, McpForm, McpKind, SavedMcpServer};
+use crate::store::mcp_session::McpAvailability;
 use crate::theme::{Palette, palette};
 
 /// One row of a list in the form: a name (or the only text, for arguments)
@@ -44,6 +45,8 @@ enum Then {
     Save,
     /// Save, then attach to this open session (the session composer).
     Attach(SessionKey),
+    /// Save, then check it for the next session (the start page).
+    Launch,
 }
 
 /// The dialog's content and state.
@@ -219,27 +222,57 @@ impl McpServerForm {
     /// session. A failure is reported as a notification, because the dialog
     /// is gone and the server is saved either way.
     fn finish(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Then::Attach(key) = self.then.clone() else {
-            return;
+        if self.editing.is_some() {
+            // Open sessions that use the edited server got their list again,
+            // except those with servers another client attached: sending
+            // would remove them, so ask first (Cancel keeps the old settings
+            // on the agent until the session's next change or load).
+            let waiting: Vec<_> = {
+                let store = self.store.read(cx);
+                store
+                    .edit_needs_confirmation(&id)
+                    .into_iter()
+                    .map(|key| {
+                        let selection = store.mcp_selection(&key);
+                        (key, selection)
+                    })
+                    .collect()
+            };
+            for (key, selection) in waiting {
+                request_selection(self.store.clone(), key, selection, true, window, cx);
+            }
+        }
+        let key = match self.then.clone() {
+            Then::Attach(key) => key,
+            Then::Launch => {
+                self.store.update(cx, |s, cx| {
+                    if !s.launch_mcp().contains(&id) {
+                        s.toggle_launch_mcp(&id, cx);
+                    }
+                });
+                return;
+            }
+            Then::Save => return,
         };
-        let attaching = self
-            .store
-            .update(cx, |s, cx| s.attach_mcp_server(key, id, cx));
-        let Some(attaching) = attaching else {
+        let (enabled, mut selection) = {
+            let store = self.store.read(cx);
+            (
+                store.mcp_availability(&key, cx) == McpAvailability::Enabled,
+                store.mcp_selection(&key),
+            )
+        };
+        if !enabled {
             window.push_notification(
                 Notification::error("Saved, but not attached: the session cannot be changed now."),
                 cx,
             );
             return;
-        };
-        cx.spawn_in(window, async move |_, cx| {
-            if let Err(err) = attaching.await {
-                let _ = cx.update(|window, cx| {
-                    window.push_notification(Notification::error(err), cx);
-                });
-            }
-        })
-        .detach();
+        }
+        if !selection.contains(&id) {
+            selection.push(id);
+        }
+        // The agent's answer reaches the composer as chips and an error line.
+        request_selection(self.store.clone(), key, selection, false, window, cx);
     }
 
     fn set_kind(&mut self, kind: McpKind, cx: &mut Context<Self>) {
@@ -254,7 +287,7 @@ impl McpServerForm {
         match (&self.editing, &self.then) {
             (Some(_), _) => "Save",
             (None, Then::Save) => "Add",
-            (None, Then::Attach(_)) => "Add and attach",
+            (None, Then::Attach(_) | Then::Launch) => "Add and attach",
         }
     }
 }
@@ -513,6 +546,86 @@ pub(crate) fn open_add_dialog(
     form
 }
 
+/// Ask the session `key` to have `selection` (saved server ids) attached.
+/// A change replaces the whole list on the agent, so when another client
+/// attached servers that the change removes, the user confirms first and the
+/// dialog names them. A change that sends nothing asks for nothing.
+pub(crate) fn request_selection(
+    store: Entity<AgentsStore>,
+    key: SessionKey,
+    selection: Vec<String>,
+    resend: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (elsewhere, unchanged) = {
+        let store = store.read(cx);
+        (
+            store.mcp_elsewhere(&key),
+            !resend && selection == store.mcp_selection(&key),
+        )
+    };
+    if elsewhere.is_empty() || unchanged {
+        store.update(cx, |s, cx| s.set_session_mcp(&key, selection, resend, cx));
+        return;
+    }
+    let (title, body) = replace_prompt(&elsewhere);
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        use gpui_kit::component::dialog::DialogButtonProps;
+        let (store, key, selection) = (store.clone(), key.clone(), selection.clone());
+        alert
+            .title(title.clone())
+            .description(body.clone())
+            .button_props(
+                DialogButtonProps::default()
+                    .ok_text("Replace")
+                    .cancel_text("Cancel"),
+            )
+            .show_cancel(true)
+            .on_ok(move |_, _, cx| {
+                store.update(cx, |s, cx| {
+                    s.set_session_mcp(&key, selection.clone(), resend, cx)
+                });
+                true
+            })
+    });
+}
+
+/// The confirmation's title and body: it names the servers the change removes.
+fn replace_prompt(names: &[String]) -> (String, String) {
+    let quoted = names
+        .iter()
+        .map(|n| format!("“{n}”"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (
+        "Replace servers from another client?".into(),
+        format!("This change removes {quoted}, which another client attached to this session."),
+    )
+}
+
+/// Open "Add MCP server" from the start page: confirming saves the server
+/// and checks it for the next session.
+pub(crate) fn open_add_dialog_for_launch(
+    store: Entity<AgentsStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<McpServerForm> {
+    let form = cx.new(|cx| {
+        McpServerForm::new(
+            store,
+            None,
+            Then::Launch,
+            McpForm::default(),
+            None,
+            window,
+            cx,
+        )
+    });
+    open_dialog("Add MCP server", form.clone(), window, cx);
+    form
+}
+
 /// Open "Edit MCP server" for saved server `id`, once its stored secrets are
 /// read. Does nothing when the server no longer exists.
 pub(crate) fn open_edit_dialog(
@@ -725,6 +838,10 @@ mod tests {
             crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
         });
         let mut store = crate::store::automations::schedule_ui_fixture();
+        store.runtime_mut_for_test("test-agent").capabilities = Some(serde_json::json!({
+            "methods": ["querymt/session/tools"],
+            "features": { "session_mcp_replace": true },
+        }));
         let (rpc, requests) = store.rpc_for_test("test-agent");
         let (handle, app) = cx.update(|cx| {
             let store = cx.new(|cx| {
@@ -788,9 +905,17 @@ mod tests {
             serde_json::from_str(r#"[{ "name": "TOKEN", "value": "secret123" }]"#).unwrap();
         assert_eq!(servers[0]["env"], env);
 
-        // The agent accepts: the server is saved and attached, and the dialog
-        // is gone.
+        // The agent accepts; what it reports for the session says the server
+        // is attached. The server is saved and the dialog is gone.
         rpc.handle(&serde_json::json!({ "id": resume["id"], "result": {} }).to_string());
+        vcx.run_until_parked();
+        let read = std::iter::from_fn(|| requests.try_recv().ok())
+            .map(|r| serde_json::from_str::<Value>(&r).unwrap())
+            .find(|r| r["method"] == "querymt/session/tools")
+            .expect("the inventory is read after the answer");
+        let inventory = serde_json::json!({ "sessionId": "s", "tools": [], "leftOut": [], "servers": [
+            { "name": "docs", "origin": "client", "status": "connected", "toolCount": 2 } ] });
+        rpc.handle(&serde_json::json!({ "id": read["id"], "result": inventory }).to_string());
         vcx.run_until_parked();
         vcx.update(|window, cx| {
             let store = store.read(cx);
@@ -801,5 +926,110 @@ mod tests {
             assert!(!window.has_active_dialog(cx), "the dialog closed");
         });
         drop(form);
+    }
+
+    /// Spec "Change replaces servers attached elsewhere": checking `docs`
+    /// while the agent reports `search` from another client asks first, and
+    /// after the confirmation the resume carries only `docs`.
+    #[gpui_kit::test]
+    fn change_replaces_servers_attached_elsewhere(cx: &mut gpui_kit::TestAppContext) {
+        use crate::store::mcp_servers::McpForm;
+        testing::install_mock();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.runtime_mut_for_test("test-agent").capabilities = Some(serde_json::json!({
+            "methods": ["querymt/session/tools"],
+            "features": { "session_mcp_replace": true },
+        }));
+        let (rpc, requests) = store.rpc_for_test("test-agent");
+        let (handle, app) = cx.update(|cx| {
+            let store = cx.new(|cx| {
+                let mut store = store;
+                let view = crate::session::SessionView::new("test-agent", "s", "/w", "S");
+                store.install_main_for_test(view, cx);
+                store
+            });
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| QmtApp::new(store, window, cx))
+            })
+            .unwrap()
+        });
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let key = SessionKey::new("test-agent", "s");
+        let requests_now = || -> Vec<Value> {
+            std::iter::from_fn(|| requests.try_recv().ok())
+                .map(|r| serde_json::from_str(&r).unwrap())
+                .collect()
+        };
+
+        let saving = cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.save_mcp_server(
+                    None,
+                    McpForm {
+                        name: "docs".into(),
+                        command: "/usr/local/bin/docs-mcp".into(),
+                        ..McpForm::default()
+                    },
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        let docs_id = futures::executor::block_on(saving).expect("saved");
+
+        // Another client attached `search`: the agent reports it.
+        cx.update(|cx| store.update(cx, |s, cx| s.request_tools(&key, cx).detach()));
+        cx.run_until_parked();
+        let read = requests_now()
+            .into_iter()
+            .find(|r| r["method"] == "querymt/session/tools")
+            .expect("the inventory is read");
+        let inventory = serde_json::json!({ "sessionId": "s", "tools": [], "leftOut": [],
+            "servers": [{ "name": "search", "origin": "client", "status": "connected",
+                         "toolCount": 2 }] });
+        rpc.handle(&serde_json::json!({ "id": read["id"], "result": inventory }).to_string());
+        cx.run_until_parked();
+
+        // The user checks `docs`: asked first, nothing sent yet.
+        cx.update_window(handle, |_, window, cx| {
+            super::request_selection(
+                store.clone(),
+                key.clone(),
+                vec![docs_id.clone()],
+                false,
+                window,
+                cx,
+            )
+        })
+        .unwrap();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        vcx.run_until_parked();
+        assert!(
+            !requests_now()
+                .iter()
+                .any(|r| r["method"] == "session/resume"),
+            "nothing is sent before the confirmation"
+        );
+        vcx.update(|window, cx| assert!(window.has_active_dialog(cx), "asks for confirmation"));
+        assert!(
+            super::replace_prompt(&["search".to_owned()])
+                .1
+                .contains("“search”")
+        );
+
+        // Confirmed: the list goes out with `docs` only.
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        let resume = requests_now()
+            .into_iter()
+            .find(|r| r["method"] == "session/resume")
+            .expect("the resume goes out after the confirmation");
+        let servers = resume["params"]["mcpServers"].as_array().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0]["name"], "docs");
     }
 }

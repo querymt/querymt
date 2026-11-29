@@ -4319,9 +4319,14 @@ impl SessionPane {
             let view = self.view(cx).filter(|v| v.access.is_none())?;
             let (agent, cwd) = (view.agent_id.clone(), view.cwd.clone());
             let skey = SessionKey::new(&view.agent_id, &view.session_id);
+            // A server of the composer's MCP row says its own state there,
+            // unless signing in can help: the chips have no sign-in, so that
+            // notice stays.
+            let chipped: Vec<String> = store.mcp_chips(&skey).into_iter().map(|c| c.name).collect();
             let skipped: Vec<_> = store
                 .skipped_mcp(&skey)
                 .into_iter()
+                .filter(|s| s.offers_sign_in() || !chipped.contains(&s.server))
                 .map(|s| {
                     let signed_in = store.mcp_signed_in(&agent, &s.provider);
                     let busy = store.is_pending(&agent, &format!("oauth:{}", s.provider));
@@ -5589,6 +5594,7 @@ impl SessionPane {
         let options =
             (!compact).then(|| self.options_control(mode.as_ref(), control, &pending, p, cx));
 
+        let mcp_chips = super::mcp_composer::chip_row(self, p, cx).map(|s| s.pt_1p5());
         let attachments = super::preview::attachment_strip(self, p, cx).map(|s| s.pt_1p5());
 
         // Right side: stop / send, like the desktop composer.
@@ -5718,20 +5724,24 @@ impl SessionPane {
                             .children(mode_name)
                             .child(actions),
                     )
+                    .children(mcp_chips)
                     .children(attachments)
                 } else {
-                    el.child(input).children(attachments).child(
-                        h_flex()
-                            .gap_2()
-                            .pt_2()
-                            .border_t_1()
-                            .border_color(p.border.opacity(0.6))
-                            .child(plus)
-                            .children(model_button)
-                            .children(options)
-                            .child(div().flex_1())
-                            .child(actions),
-                    )
+                    el.child(input)
+                        .children(mcp_chips)
+                        .children(attachments)
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(p.border.opacity(0.6))
+                                .child(plus)
+                                .children(model_button)
+                                .children(options)
+                                .child(div().flex_1())
+                                .child(actions),
+                        )
                 }
             })
     }

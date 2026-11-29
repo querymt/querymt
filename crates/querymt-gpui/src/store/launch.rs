@@ -565,6 +565,7 @@ pub(crate) fn websocket_fixture(address: &str) -> AgentsStore {
         prefs: Default::default(),
         launch: Default::default(),
         mcp: Default::default(),
+        mcp_live: Default::default(),
         open_sessions: Default::default(),
         requests: Vec::new(),
         runtime: Default::default(),

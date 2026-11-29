@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::kit::ButtonExt as _;
+use super::mcp_composer::{self, McpHost, McpSection, McpTarget};
 use super::model_picker::Target;
 use super::{Page, QmtApp, kit};
 use crate::store::launch::WorktreeMode;
@@ -207,8 +208,9 @@ impl RenderOnce for AddTrigger {
     }
 }
 
-/// A composer's `+`: a menu of what to add to the message, for now files.
-pub(super) fn add_menu<T: AttachmentHost>(
+/// A composer's `+`: a menu of what to add to the message: files, and the
+/// MCP servers of the session ([`super::mcp_composer`]).
+pub(super) fn add_menu<T: McpHost>(
     id: &'static str,
     base: Stateful<Div>,
     p: &Palette,
@@ -228,15 +230,23 @@ pub(super) fn add_menu<T: AttachmentHost>(
         open: false,
     }
     // The composer is low in the window: the menu opens above the `+`.
-    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-        let host = host.clone();
-        menu.item(
+    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, cx| {
+        // Read when the menu opens: the saved list, the selection and the
+        // agent's capabilities can all have changed since the last time.
+        let section = host
+            .read_with(cx, |host, cx| mcp_composer::menu_section(host, cx))
+            .unwrap_or(McpSection::Hidden);
+        let files = {
+            let host = host.clone();
             PopupMenuItem::new("Attach files")
                 .icon(gpui_kit::component::Icon::new(IconName::Paperclip))
                 .on_click(move |_, _, cx| {
                     let _ = host.update(cx, |host, cx| attach_files(host, cx));
-                }),
-        )
+                })
+        };
+        // Group 7 adds "Show tools" after the MCP entries (the entries of
+        // `mcp_composer::entries` end with "Manage MCP servers…").
+        mcp_composer::add_menu_entries(menu.item(files), &section, &host)
     })
 }
 
@@ -394,6 +404,23 @@ impl AttachmentHost for QmtApp {
 
     fn open_attachment_image(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_composer_image(id, window, cx);
+    }
+}
+
+impl McpHost for QmtApp {
+    fn mcp_store(&self) -> &Entity<crate::store::AgentsStore> {
+        &self.store
+    }
+
+    /// The start page's selection is the next session's, on the agent that
+    /// session starts on.
+    fn mcp_target(&self, cx: &App) -> Option<McpTarget> {
+        self.store.read(cx).primary_agent().map(McpTarget::Launch)
+    }
+
+    fn manage_mcp(&mut self, cx: &mut Context<Self>) {
+        self.settings_tab = super::settings::SettingsTab::Connectors;
+        self.go(Page::Settings, cx);
     }
 }
 
@@ -946,6 +973,7 @@ impl QmtApp {
                 )
             });
 
+        let mcp_chips = mcp_composer::chip_row(self, &p, cx).map(|s| s.pt_1p5());
         let attachments = super::preview::attachment_strip(self, &p, cx).map(|s| s.pt_1p5());
 
         let composer =
@@ -998,6 +1026,7 @@ impl QmtApp {
                                 .on_paste(paste_handler(cx)),
                         ),
                 )
+                .children(mcp_chips)
                 .children(attachments)
                 .when_some(self.attach_error.clone(), |el, err| {
                     el.child(

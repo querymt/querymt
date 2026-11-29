@@ -8,13 +8,11 @@
 //! ([`super::mcp_secrets`]). The session lists hold server ids, so renaming a
 //! saved server keeps its attachments.
 //!
-//! What is here: the list (add, edit, delete, validation), building the ACP
-//! `mcpServers` objects from the list and the secrets, and the minimum path
-//! that attaches a saved server to an open session
-//! ([`AgentsStore::attach_mcp_server`]: `session/resume` with the session's
-//! full list). The pending / sending / reconciling state machine, the chips,
-//! the inventory and the follow-up after `session/load` are group 6 of the
-//! change; [`AgentsStore::attach_mcp_server`] is the one place it replaces.
+//! What is here: the list (add, edit, delete, validation) and building the
+//! ACP `mcpServers` objects from the list and the secrets. Attaching to an
+//! open session (the pending / sending / reconciling machine, the chips and
+//! the follow-up after `session/load`) is [`super::mcp_session`]; the tool
+//! inventory is [`super::mcp_tools`].
 //!
 //! Requests that start or open a session (`session/new`, `session/load`) carry
 //! the session's attached servers. An open session cannot read the store, so
@@ -22,7 +20,7 @@
 //! list and the secrets cache) and keeps it current
 //! ([`AgentsStore::sync_mcp_snapshots`]); the session builds the list from it
 //! on the background executor. Servers the request leaves out are recorded
-//! per session ([`LeftOut`]) for the chips of group 6.6.
+//! per session ([`LeftOut`]) for the chips.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -32,7 +30,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::AgentsStore;
-use super::mcp_notice;
 use super::mcp_secrets::{McpSecret, McpSecrets, SecretError};
 use crate::session::open::SessionKey;
 
@@ -307,7 +304,7 @@ fn acp_server(saved: &SavedMcpServer, secret: &McpSecret) -> Option<Value> {
 
 /// `session/resume` params that replace the session's servers with `servers`
 /// (the full list). No `replayFrom`: the transcript is not replayed.
-fn resume_params(session: &str, cwd: &str, servers: Vec<Value>) -> Value {
+pub(super) fn resume_params(session: &str, cwd: &str, servers: Vec<Value>) -> Value {
     json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers })
 }
 
@@ -460,7 +457,17 @@ impl McpServers {
             .map_or(&[], Vec::as_slice)
     }
 
-    fn set_attached(&mut self, key: &SessionKey, ids: Vec<String>) {
+    /// Attached ids of `key` whose secrets the last request could not read.
+    pub(super) fn unavailable_ids(&self, key: &SessionKey) -> Vec<String> {
+        self.unavailable
+            .get(&(key.agent.to_string(), key.session.to_string()))
+            .into_iter()
+            .flatten()
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    pub(super) fn set_attached(&mut self, key: &SessionKey, ids: Vec<String>) {
         let sessions = self.attached.entry(key.agent.to_string()).or_default();
         if ids.is_empty() {
             sessions.remove(key.session.as_str());
@@ -543,7 +550,6 @@ impl AgentsStore {
     /// The attached servers of `key` that its requests leave out: secrets
     /// that could not be read at the last request, and servers deleted from
     /// the saved list.
-    #[cfg_attr(not(test), allow(dead_code))] // read by the chips of group 6.6
     pub(crate) fn mcp_left_out(&self, key: &SessionKey) -> LeftOut {
         let slot = (key.agent.to_string(), key.session.to_string());
         let attached = self.mcp.attached(key);
@@ -570,7 +576,6 @@ impl AgentsStore {
 
     /// Check or uncheck saved server `id` for the next session started from
     /// the start page.
-    #[cfg_attr(not(test), allow(dead_code))] // the start page's `+` menu (group 6.6)
     pub(crate) fn toggle_launch_mcp(&mut self, id: &str, cx: &mut Context<Self>) {
         match self.launch.mcp.iter().position(|s| s == id) {
             Some(at) => {
@@ -624,6 +629,7 @@ impl AgentsStore {
             Ok(valid) => valid,
             Err(errors) => return Task::ready(Err(errors)),
         };
+        let edited = editing.is_some();
         let id = editing.unwrap_or_else(McpServers::new_id);
         let secrets = self.mcp.secrets().clone();
         cx.spawn(async move |this, cx| {
@@ -646,6 +652,10 @@ impl AgentsStore {
                 }
                 store.save();
                 store.sync_mcp_snapshots(cx);
+                if edited {
+                    // Sessions that have it attached get the new settings.
+                    store.resend_after_edit(&id, cx);
+                }
                 cx.notify();
             })
             .map_err(|_| Box::new(FormErrors::secrets("the app closed".into())))?;
@@ -725,69 +735,6 @@ impl AgentsStore {
                 ),
             })
         })
-    }
-
-    /// Attach saved server `id` to the open session and send the session's
-    /// full list in `session/resume`. `None` when the session cannot be
-    /// changed now (its agent is not connected, or it is not open).
-    ///
-    /// The minimum path of "Add and attach": the selection is recorded at
-    /// once, the request goes out without waiting for an idle session, and a
-    /// failed request puts the selection back. Group 6.4 replaces this with
-    /// the pending / sending / reconciling machine of design D10.
-    pub(crate) fn attach_mcp_server(
-        &mut self,
-        key: SessionKey,
-        id: String,
-        cx: &mut Context<Self>,
-    ) -> Option<Task<Result<(), String>>> {
-        let rpc = self
-            .runtime
-            .get(key.agent.as_str())
-            .filter(|rt| rt.is_connected())?
-            .rpc
-            .clone()?;
-        let cwd = self.with_session(&key, cx, |view| view.cwd.clone())?;
-        let previous = self.mcp.attached(&key).to_vec();
-        let mut selection = previous.clone();
-        if !selection.contains(&id) {
-            selection.push(id);
-        }
-        self.mcp.set_attached(&key, selection.clone());
-        self.save();
-        self.sync_mcp_snapshots(cx);
-        cx.notify();
-
-        let saved = self.mcp.saved().to_vec();
-        let secrets = self.mcp.secrets().clone();
-        Some(cx.spawn(async move |this, cx| {
-            let sent = selection.clone();
-            let built = cx
-                .background_spawn(async move { build_servers(&sent, &saved, &secrets) })
-                .await;
-            let params = resume_params(key.session.as_str(), &cwd, built.servers);
-            let result = rpc.request("session/resume", params).await;
-            let _ = this.update(cx, |store, cx| {
-                match &result {
-                    Ok(response) => {
-                        if let Some(rt) = store.runtime.get_mut(key.agent.as_str()) {
-                            let skipped = mcp_notice::from_response(response);
-                            mcp_notice::record(rt, key.session.as_str(), skipped, false);
-                        }
-                    }
-                    Err(_) if store.mcp.attached(&key) == selection.as_slice() => {
-                        store.mcp.set_attached(&key, previous);
-                        store.save();
-                        store.sync_mcp_snapshots(cx);
-                    }
-                    Err(_) => {}
-                }
-                cx.notify();
-            });
-            result
-                .map(|_| ())
-                .map_err(|err| format!("Could not attach the server: {err}"))
-        }))
     }
 }
 

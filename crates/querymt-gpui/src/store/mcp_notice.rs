@@ -31,7 +31,13 @@ impl SkippedKind {
     /// `connect_failed`: the server is unavailable, and signing in is not
     /// offered for a reason nobody told us about.
     fn parse(v: &Value) -> Self {
-        match v.get("kind").and_then(Value::as_str) {
+        Self::from_name(v.get("kind").and_then(Value::as_str))
+    }
+
+    /// The kind named `name` on the wire (`kind` of a notice, `skipKind` of
+    /// an inventory row); a missing name is `auth_required`.
+    pub(crate) fn from_name(name: Option<&str>) -> Self {
+        match name {
             None | Some("auth_required") => Self::AuthRequired,
             Some("auth_unavailable") => Self::AuthUnavailable,
             Some("unsupported_remote") => Self::UnsupportedRemote,

@@ -14,6 +14,8 @@ pub(crate) mod launch;
 pub(crate) mod mcp_notice;
 pub(crate) mod mcp_secrets;
 pub(crate) mod mcp_servers;
+pub(crate) mod mcp_session;
+pub(crate) mod mcp_tools;
 pub(crate) mod mesh_access;
 mod mesh_live;
 mod pins;
@@ -2047,6 +2049,8 @@ pub struct AgentsStore {
     pub launch: LaunchState,
     /// Saved MCP servers and what is attached to each session.
     pub(crate) mcp: mcp_servers::McpServers,
+    /// The attach flows and cached tool inventories of open sessions.
+    pub(crate) mcp_live: mcp_session::McpLive,
     /// The sessions open in the app (design D1).
     open_sessions: OpenSessions,
     /// Permission and input requests waiting for the user (the Inbox).
@@ -2077,6 +2081,7 @@ impl AgentsStore {
             prefs,
             launch: LaunchState::default(),
             mcp,
+            mcp_live: Default::default(),
             open_sessions: Default::default(),
             requests: Vec::new(),
             runtime: HashMap::new(),
@@ -3492,6 +3497,7 @@ impl AgentsStore {
     /// old connection).
     pub(crate) fn rebind_sessions(&mut self, agent_id: &str, reload: bool, cx: &mut Context<Self>) {
         let link = self.link_for(agent_id);
+        let connected = link.connected;
         self.sync_mcp_snapshots(cx);
         let live: Vec<Entity<OpenSession>> = self
             .open_sessions
@@ -3508,6 +3514,10 @@ impl AgentsStore {
                     o.reload(cx);
                 }
             });
+        }
+        if connected {
+            // A change whose answer was lost with the old connection.
+            self.continue_mcp_agent(agent_id, cx);
         }
     }
 
@@ -3527,6 +3537,8 @@ impl AgentsStore {
         let key = SessionKey::new(&view.agent_id, &view.session_id);
         let link = self.link_for(key.agent.as_str());
         let mcp = self.mcp_snapshot(&key);
+        // An inventory kept from an earlier opening may be stale: read anew.
+        self.mcp_live.tools.forget(&key);
         let session = cx.new(|_| OpenSession::new(view, link, mcp));
         self.open_sessions
             .hub
@@ -3611,12 +3623,19 @@ impl AgentsStore {
                     });
                 }
                 self.schedule_sessions_refresh(agent_id, Duration::from_millis(300), cx);
+                self.pump_mcp(&key, cx);
             }
+            OpenSessionEvent::Idle => self.pump_mcp(&key, cx),
             OpenSessionEvent::Loaded { skipped_mcp } => {
                 if let (Some(servers), Some(rt)) = (skipped_mcp, self.runtime.get_mut(agent_id)) {
                     mcp_notice::record(rt, session_id, servers.clone(), false);
                 }
                 self.refresh_delegates(&key, cx);
+                if skipped_mcp.is_some() {
+                    // The load answered: servers attached here go to the agent,
+                    // else the inventory is read (design D10).
+                    self.after_load_mcp(&key, cx);
+                }
             }
             OpenSessionEvent::McpLeftOut { unavailable } => {
                 self.mcp.set_unavailable(&key, unavailable.clone());
@@ -4342,6 +4361,8 @@ impl AgentsStore {
                     self.on_mesh_membership_changed(id, cx);
                 } else if method.trim_start_matches('_') == mesh_access::CHANGED {
                     self.on_peer_access_changed(id, &params, cx);
+                } else if method.trim_start_matches('_') == "querymt/session/toolsChanged" {
+                    self.on_tools_changed(id, &params, cx);
                 } else if method.trim_start_matches('_') == "querymt/session/mcpAuthRequired" {
                     self.on_mcp_auth_required(id, &params, cx);
                 } else if plugins::is_plugin_update(&method) {
@@ -5420,6 +5441,7 @@ mod tests {
             prefs: Prefs::default(),
             launch: Default::default(),
             mcp: Default::default(),
+            mcp_live: Default::default(),
             open_sessions: Default::default(),
             requests: Vec::new(),
             runtime: HashMap::new(),
