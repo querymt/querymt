@@ -819,6 +819,7 @@ impl QmtApp {
             model: None,
             reasoning: None,
             mode: None,
+            mcp: self.store.read(cx).launch_mcp().to_vec(),
         };
         // The start page shows the new session in this window: the
         // placeholder takes the place of the one it showed.

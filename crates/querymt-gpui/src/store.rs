@@ -1445,6 +1445,13 @@ impl AgentRuntime {
             && self.supports_method("querymt/session/runtimeState")
     }
 
+    /// `session/resume` replaces the client MCP servers of a running session
+    /// (`features.session_mcp_replace`). Without it the app offers no MCP
+    /// attachment, and an older agent would ignore the servers of a resume.
+    pub fn can_replace_session_mcp(&self) -> bool {
+        self.feature("session_mcp_replace")
+    }
+
     pub fn method_count(&self) -> usize {
         self.capabilities
             .as_ref()
@@ -2005,6 +2012,9 @@ pub struct LaunchState {
     pub worktree: launch::WorktreeMode,
     /// Profile on the target peer; `None`: the peer's active profile.
     pub remote_profile: Option<String>,
+    /// Saved MCP servers (ids) checked for the next session, in the order
+    /// they were checked. A launch that sends them clears the choice.
+    pub mcp: Vec<String>,
 }
 
 /// The open sessions. The index is weak: a session lives exactly as long as
@@ -3196,6 +3206,7 @@ impl AgentsStore {
             model,
             reasoning,
             mode,
+            mcp: selection,
         } = request;
         let agent_id = agent_id.as_str();
         let Some(rpc) = self.runtime.get(agent_id).and_then(|r| r.rpc.clone()) else {
@@ -3205,20 +3216,28 @@ impl AgentsStore {
         // A mesh peer creates the session through the agent and owns it; this
         // machine creates it with `session/new`, in a worktree when chosen.
         let target = placement.target.clone();
-        let (method, params) = match &target {
+        let (method, remote_params, local) = match &target {
             Some(node) => (
                 "_querymt/remote/createSession",
-                launch::remote_session_params(node, &cwd, placement.remote_profile.as_deref()),
+                Some(launch::remote_session_params(
+                    node,
+                    &cwd,
+                    placement.remote_profile.as_deref(),
+                )),
+                None,
             ),
             None => (
                 "session/new",
-                launch::new_session_params(
-                    &cwd,
-                    self.launch_profile(agent_id),
+                None,
+                Some((
+                    self.launch_profile(agent_id).to_string(),
                     self.worktree_for(agent_id, &placement),
-                ),
+                )),
             ),
         };
+        // A session on a mesh peer never gets servers from this app. The
+        // credential store is read in the task, off the UI thread.
+        let mcp = self.mcp_snapshot_of(selection.clone(), target.is_some());
         let remote = target.as_ref().map(|node| RemoteOwner {
             node_id: node.clone(),
             label: self
@@ -3230,6 +3249,7 @@ impl AgentsStore {
         });
         // A chosen peer profile may have been removed on the peer since it
         // was listed: check right before creating (desktop `launchSession`).
+        let remote_launch = target.is_some();
         let profile_check = target.zip(placement.remote_profile).filter(|_| {
             self.runtime
                 .get(agent_id)
@@ -3255,6 +3275,20 @@ impl AgentsStore {
                         return Err(LaunchError::PeerProfileGone);
                     }
                 }
+                let mut left_out = Vec::new();
+                let servers = if mcp.needs_build() {
+                    let built = cx.background_spawn(async move { mcp.build() }).await;
+                    left_out = built.unavailable;
+                    built.servers
+                } else {
+                    Vec::new()
+                };
+                let params = match (local, remote_params) {
+                    (Some((profile, worktree)), _) => {
+                        launch::new_session_params(&cwd, &profile, worktree, servers)
+                    }
+                    (None, params) => params.unwrap_or(Value::Null),
+                };
                 let created = rpc
                     .request(method, params)
                     .await
@@ -3266,9 +3300,15 @@ impl AgentsStore {
                     .ok_or_else(|| LaunchError::Create("Agent did not return a session id.".into()))?
                     .to_string();
                 let skipped = mcp_notice::from_response(&created);
-                let _ = this.update(cx, |s, _| {
+                let _ = this.update(cx, |s, cx| {
                     if let Some(rt) = s.runtime.get_mut(&agent_id) {
                         mcp_notice::record(rt, &session_id, skipped, false);
+                    }
+                    // What was checked becomes the session's attached list,
+                    // also the servers the request had to leave out.
+                    if !remote_launch && !selection.is_empty() {
+                        let key = SessionKey::new(&agent_id, &session_id);
+                        s.attach_launched_mcp(&key, selection, left_out, cx);
                     }
                 });
                 // A worktree session runs in its checkout, not the folder.
@@ -3440,6 +3480,8 @@ impl AgentsStore {
                 .all(|m| has(m)),
                 discard_queued: has("querymt/session/discardQueuedInput"),
                 history_window: windowed,
+                mcp_replace: rt.is_some_and(AgentRuntime::can_replace_session_mcp),
+                session_tools: has("querymt/session/tools"),
             },
             agent_line,
         }
@@ -3450,6 +3492,7 @@ impl AgentsStore {
     /// old connection).
     pub(crate) fn rebind_sessions(&mut self, agent_id: &str, reload: bool, cx: &mut Context<Self>) {
         let link = self.link_for(agent_id);
+        self.sync_mcp_snapshots(cx);
         let live: Vec<Entity<OpenSession>> = self
             .open_sessions
             .hub
@@ -3483,7 +3526,8 @@ impl AgentsStore {
     fn adopt(&mut self, view: SessionView, cx: &mut Context<Self>) -> Entity<OpenSession> {
         let key = SessionKey::new(&view.agent_id, &view.session_id);
         let link = self.link_for(key.agent.as_str());
-        let session = cx.new(|_| OpenSession::new(view, link));
+        let mcp = self.mcp_snapshot(&key);
+        let session = cx.new(|_| OpenSession::new(view, link, mcp));
         self.open_sessions
             .hub
             .insert(key.clone(), session.downgrade());
@@ -3573,6 +3617,9 @@ impl AgentsStore {
                     mcp_notice::record(rt, session_id, servers.clone(), false);
                 }
                 self.refresh_delegates(&key, cx);
+            }
+            OpenSessionEvent::McpLeftOut { unavailable } => {
+                self.mcp.set_unavailable(&key, unavailable.clone());
             }
             OpenSessionEvent::Cancelled => self.cancel_session_requests(&key, cx),
         }
@@ -4087,6 +4134,18 @@ impl AgentsStore {
             .iter()
             .chain(rt.children.values().flat_map(|c| c.sessions.iter()))
             .find(|s| s.id == session_id)
+    }
+
+    /// The primary agent lets the user attach MCP servers to sessions
+    /// (`features.session_mcp_replace`); Settings → Connectors shows "Your MCP
+    /// servers" only then. Native builds only: the browser has no credential
+    /// store.
+    pub fn primary_can_attach_mcp(&self) -> bool {
+        !cfg!(target_family = "wasm")
+            && self
+                .primary_agent()
+                .and_then(|id| self.runtime.get(&id))
+                .is_some_and(AgentRuntime::can_replace_session_mcp)
     }
 
     // ---- internals ----------------------------------------------------------
@@ -5288,9 +5347,9 @@ mod tests {
     #[test]
     fn new_session_params_send_only_non_default_profiles() {
         use launch::{WorktreeMode, new_session_params};
-        let plain = new_session_params("/w", DEFAULT_PROFILE, WorktreeMode::Local);
+        let plain = new_session_params("/w", DEFAULT_PROFILE, WorktreeMode::Local, Vec::new());
         assert_eq!(plain, json!({ "cwd": "/w", "mcpServers": [] }));
-        let bound = new_session_params("/w", "review", WorktreeMode::Local);
+        let bound = new_session_params("/w", "review", WorktreeMode::Local, Vec::new());
         assert_eq!(
             bound.pointer("/_meta/querymt/profile_id"),
             Some(&json!("review"))

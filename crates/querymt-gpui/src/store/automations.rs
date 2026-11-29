@@ -377,6 +377,7 @@ async fn create(
                         path,
                         profile,
                         super::launch::WorktreeMode::Local,
+                        Vec::new(),
                     ),
                 )
                 .await

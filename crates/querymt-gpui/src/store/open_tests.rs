@@ -342,6 +342,7 @@ fn launch_request(agent: &str, cwd: &str, prompt: &str) -> super::launch::Launch
         model: None,
         reasoning: None,
         mode: None,
+        mcp: Vec::new(),
     }
 }
 
@@ -490,4 +491,450 @@ fn a_used_up_mesh_limit_explains_itself(cx: &mut TestAppContext) {
             "{all}"
         );
     });
+}
+
+// ---- attached MCP servers in session requests (attach-session-mcp-servers 6.1, 6.3)
+
+mod attached_servers {
+    use gpui_kit::TestAppContext;
+    use serde_json::{Value, json};
+
+    use super::{Agent, launch, launch_request, serve_launches};
+    use crate::session::open::SessionKey;
+    use crate::store::mcp_secrets::{SecretError, testing};
+    use crate::store::mcp_servers::{McpForm, McpKind, McpServers};
+    use crate::store::{Persisted, RemoteOwner, SessionSummary};
+
+    fn docs() -> McpForm {
+        McpForm {
+            name: "docs".into(),
+            command: "/usr/local/bin/docs-mcp".into(),
+            args: vec!["--stdio".into()],
+            ..McpForm::default()
+        }
+    }
+
+    fn api() -> McpForm {
+        McpForm {
+            name: "api".into(),
+            kind: McpKind::Url,
+            url: "https://mcp.example.com/mcp?key=abc123".into(),
+            headers: vec![("Authorization".into(), "Bearer token123".into())],
+            ..McpForm::default()
+        }
+    }
+
+    fn key(session: &str) -> SessionKey {
+        SessionKey::new("test-agent", session)
+    }
+
+    /// Save `form`, as the dialog does; the id of the saved server.
+    fn save(cx: &mut TestAppContext, agent: &Agent, id: Option<String>, form: McpForm) -> String {
+        let task = cx.update(|cx| {
+            agent
+                .store
+                .update(cx, |s, cx| s.save_mcp_server(id, form, cx))
+        });
+        cx.run_until_parked();
+        futures::executor::block_on(task).expect("saved")
+    }
+
+    fn attach(cx: &mut TestAppContext, agent: &Agent, session: &str, ids: &[&String]) {
+        let ids: Vec<String> = ids.iter().map(|id| (*id).clone()).collect();
+        cx.update(|cx| {
+            agent
+                .store
+                .update(cx, |s, cx| s.attach_for_test(&key(session), ids, cx))
+        });
+    }
+
+    /// The `session/load` the agent got, if it got one.
+    fn load_request(agent: &Agent, cx: &mut TestAppContext) -> Value {
+        agent
+            .sent(cx)
+            .into_iter()
+            .find(|r| r["method"] == "session/load")
+            .expect("a session/load request")
+    }
+
+    fn names(request: &Value) -> Vec<String> {
+        request["params"]["mcpServers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn left_out(
+        cx: &mut TestAppContext,
+        agent: &Agent,
+        session: &str,
+    ) -> crate::store::mcp_servers::LeftOut {
+        cx.update(|cx| agent.store.read(cx).mcp_left_out(&key(session)))
+    }
+
+    /// A new app run: the saved list and attachments are read back from the
+    /// state file and the secrets cache is empty.
+    fn restarted(cx: &mut TestAppContext, before: &Agent) -> Agent {
+        let text =
+            cx.update(|cx| serde_json::to_string(&before.store.read(cx).persisted()).unwrap());
+        let reloaded: Persisted = serde_json::from_str(&text).unwrap();
+        let after = Agent::new(cx);
+        cx.update(|cx| {
+            after.store.update(cx, |s, _| {
+                s.mcp = McpServers::new(reloaded.mcp_servers, reloaded.session_mcp);
+            })
+        });
+        after
+    }
+
+    #[gpui_kit::test]
+    fn reopen_after_an_app_restart(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let first = Agent::new(cx);
+        let docs_id = save(cx, &first, None, docs());
+        attach(cx, &first, "s", &[&docs_id]);
+
+        let second = restarted(cx, &first);
+        let _session = second.open(cx, "s");
+        let load = load_request(&second, cx);
+        let servers = load["params"]["mcpServers"].as_array().unwrap();
+        assert_eq!(servers.len(), 1, "{load}");
+        assert_eq!(servers[0]["name"], "docs");
+        assert_eq!(servers[0]["command"], "/usr/local/bin/docs-mcp");
+        assert_eq!(servers[0]["args"], json!(["--stdio"]));
+    }
+
+    #[gpui_kit::test]
+    fn secrets_come_from_the_credential_store_after_a_restart(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let first = Agent::new(cx);
+        let api_id = save(cx, &first, None, api());
+        attach(cx, &first, "s", &[&api_id]);
+
+        let second = restarted(cx, &first);
+        let _session = second.open(cx, "s");
+        let load = load_request(&second, cx);
+        let server = &load["params"]["mcpServers"][0];
+        assert_eq!(server["type"], "http");
+        assert_eq!(server["url"], "https://mcp.example.com/mcp?key=abc123");
+        assert_eq!(server["headers"][0]["value"], "Bearer token123");
+    }
+
+    #[gpui_kit::test]
+    fn fork_keeps_attached_servers(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        let docs_id = save(cx, &agent, None, docs());
+        attach(cx, &agent, "s", &[&docs_id]);
+        let source = SessionSummary {
+            agent_id: "test-agent".into(),
+            id: "s".into(),
+            cwd: "/w".into(),
+            ..Default::default()
+        };
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                let rt = s.runtime_mut_for_test("test-agent");
+                rt.can_fork_sessions = true;
+                rt.sessions = vec![source.clone()];
+            })
+        });
+        let task = cx
+            .update(|cx| {
+                agent
+                    .store
+                    .update(cx, |s, cx| s.fork_session_latest(&source, cx))
+            })
+            .expect("a fork starts");
+        let fork = agent
+            .sent(cx)
+            .into_iter()
+            .find(|r| r["method"] == "session/fork")
+            .expect("session/fork");
+        // The agent does not start the fork: it gets no servers.
+        assert_eq!(fork["params"]["mcpServers"], json!([]));
+        agent.reply(cx, &fork, json!({ "sessionId": "f1" }));
+        assert_eq!(futures::executor::block_on(task), Ok("f1".to_owned()));
+
+        cx.update(|cx| {
+            let store = agent.store.read(cx);
+            assert_eq!(
+                store.mcp.attached(&key("f1")),
+                std::slice::from_ref(&docs_id)
+            );
+            assert_eq!(
+                store.mcp.attached(&key("s")),
+                std::slice::from_ref(&docs_id)
+            );
+        });
+        // The `session/load` that opens the fork carries the server.
+        let _fork = agent.open(cx, "f1");
+        let load = load_request(&agent, cx);
+        assert_eq!(load["params"]["sessionId"], "f1");
+        assert_eq!(names(&load), ["docs"]);
+    }
+
+    #[gpui_kit::test]
+    fn saved_server_deleted(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        let docs_id = save(cx, &agent, None, docs());
+        let api_id = save(cx, &agent, None, api());
+        attach(cx, &agent, "s", &[&docs_id, &api_id]);
+        cx.update(|cx| {
+            agent.store.update(cx, |s, cx| {
+                s.toggle_launch_mcp(&docs_id, cx);
+                s.toggle_launch_mcp(&api_id, cx);
+            })
+        });
+        let task = cx.update(|cx| {
+            agent
+                .store
+                .update(cx, |s, cx| s.delete_mcp_server(docs_id.clone(), cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(futures::executor::block_on(task), Ok(()));
+        // Nor is it checked for the next session any more.
+        cx.update(|cx| {
+            assert_eq!(
+                agent.store.read(cx).launch_mcp(),
+                std::slice::from_ref(&api_id)
+            )
+        });
+
+        let _session = agent.open(cx, "s");
+        let load = load_request(&agent, cx);
+        assert_eq!(names(&load), ["api"], "later requests do not carry docs");
+        let out = left_out(cx, &agent, "s");
+        assert_eq!(out.missing, [docs_id]);
+        assert!(out.unavailable.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn renamed_server_stays_attached(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        let docs_id = save(cx, &agent, None, docs());
+        attach(cx, &agent, "s", &[&docs_id]);
+        // The session is open when the server is renamed: its next load
+        // builds the request from the renamed entry.
+        let _session = agent.open(cx, "s");
+        let first = load_request(&agent, cx);
+        assert_eq!(names(&first), ["docs"]);
+        let renamed = McpForm {
+            name: "handbook".into(),
+            ..docs()
+        };
+        assert_eq!(save(cx, &agent, Some(docs_id.clone()), renamed), docs_id);
+        _session.update(cx, |o, cx| o.reload(cx));
+        let again = load_request(&agent, cx);
+        assert_eq!(names(&again), ["handbook"]);
+        cx.update(|cx| {
+            assert_eq!(agent.store.read(cx).mcp.attached(&key("s")), [docs_id]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn new_session_with_a_server(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        let docs_id = save(cx, &agent, None, docs());
+        let api_id = save(cx, &agent, None, api());
+        cx.update(|cx| {
+            agent.store.update(cx, |s, cx| {
+                s.toggle_launch_mcp(&docs_id, cx);
+                s.toggle_launch_mcp(&api_id, cx);
+                s.toggle_launch_mcp(&api_id, cx); // unchecked again
+                assert_eq!(s.launch_mcp(), std::slice::from_ref(&docs_id));
+            })
+        });
+        let mut request = launch_request("test-agent", "/a", "hi");
+        request.mcp = cx.update(|cx| agent.store.read(cx).launch_mcp().to_vec());
+        let task = launch(cx, &agent, request);
+
+        let new = agent
+            .sent(cx)
+            .into_iter()
+            .find(|r| r["method"] == "session/new");
+        let new = new.expect("session/new");
+        assert_eq!(names(&new), ["docs"]);
+        assert_eq!(
+            new["params"]["mcpServers"][0]["command"],
+            "/usr/local/bin/docs-mcp"
+        );
+        agent.reply(cx, &new, json!({ "sessionId": "s-a" }));
+        serve_launches(cx, &agent);
+        futures::FutureExt::now_or_never(task)
+            .expect("finished")
+            .expect("a session");
+
+        cx.update(|cx| {
+            let store = agent.store.read(cx);
+            assert_eq!(
+                store.mcp.attached(&key("s-a")),
+                std::slice::from_ref(&docs_id)
+            );
+            assert!(store.launch_mcp().is_empty(), "the choice is used up");
+        });
+        // A launch without a choice sends none.
+        let plain = launch(cx, &agent, launch_request("test-agent", "/b", "hi"));
+        let new = agent
+            .sent(cx)
+            .into_iter()
+            .find(|r| r["method"] == "session/new");
+        assert_eq!(new.expect("session/new")["params"]["mcpServers"], json!([]));
+        drop(plain);
+    }
+
+    #[gpui_kit::test]
+    fn secrets_missing_when_a_session_is_reopened(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let first = Agent::new(cx);
+        let docs_id = save(cx, &first, None, docs());
+        let api_id = save(cx, &first, None, api());
+        attach(cx, &first, "s", &[&docs_id, &api_id]);
+
+        let agent = restarted(cx, &first);
+        // The credential store no longer has the entry of `api`.
+        cx.update(|cx| {
+            agent
+                .store
+                .read(cx)
+                .mcp
+                .secrets()
+                .remove(&api_id)
+                .expect("removed")
+        });
+        let _session = agent.open(cx, "s");
+        let load = load_request(&agent, cx);
+        assert_eq!(names(&load), ["docs"], "docs is sent, api is not");
+        let out = left_out(cx, &agent, "s");
+        assert_eq!(out.unavailable, [(api_id.clone(), SecretError::Missing)]);
+        assert!(out.missing.is_empty());
+        // It stays attached, so the chip can offer to try again.
+        cx.update(|cx| {
+            let attached = agent.store.read(cx).mcp.attached(&key("s")).to_vec();
+            assert_eq!(attached, [docs_id, api_id]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn session_on_another_node(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        let docs_id = save(cx, &agent, None, docs());
+        attach(cx, &agent, "s", &[&docs_id]);
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent").sessions = vec![SessionSummary {
+                    agent_id: "test-agent".into(),
+                    id: "s".into(),
+                    remote: Some(RemoteOwner {
+                        node_id: "peer-a-id".into(),
+                        label: Some("peer-a".into()),
+                        connected: true,
+                    }),
+                    ..Default::default()
+                }];
+            })
+        });
+        let _session = agent.open(cx, "s");
+        let load = load_request(&agent, cx);
+        assert_eq!(load["params"]["mcpServers"], json!([]));
+        // Nothing was left out for a reason that could be fixed.
+        assert_eq!(left_out(cx, &agent, "s").unavailable, []);
+    }
+
+    /// A load builds its servers off the UI thread before it sends: a load
+    /// replaced meanwhile (a reload) and a session closed meanwhile send
+    /// nothing.
+    #[gpui_kit::test]
+    fn a_superseded_or_closed_load_sends_nothing(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        let docs_id = save(cx, &agent, None, docs());
+        attach(cx, &agent, "s", &[&docs_id]);
+        attach(cx, &agent, "t", &[&docs_id]);
+
+        let session = agent.open(cx, "s");
+        session.update(cx, |o, cx| o.reload(cx));
+        let loads: Vec<Value> = agent
+            .sent(cx)
+            .into_iter()
+            .filter(|r| r["method"] == "session/load")
+            .collect();
+        assert_eq!(loads.len(), 1, "only the newest load is sent: {loads:?}");
+        assert_eq!(names(&loads[0]), ["docs"]);
+
+        drop(agent.open(cx, "t"));
+        let loads: Vec<Value> = agent
+            .sent(cx)
+            .into_iter()
+            .filter(|r| r["method"] == "session/load")
+            .collect();
+        assert!(
+            loads.is_empty(),
+            "a closed session is not loaded: {loads:?}"
+        );
+    }
+
+    /// The copyable report of a failed load names the servers, never their
+    /// URLs, arguments or values.
+    #[gpui_kit::test]
+    fn a_failed_load_report_has_no_secrets(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        let api_id = save(cx, &agent, None, api());
+        attach(cx, &agent, "s", &[&api_id]);
+        let session = agent.open(cx, "s");
+        let load = load_request(&agent, cx);
+        assert_eq!(
+            load["params"]["mcpServers"][0]["headers"][0]["value"],
+            "Bearer token123"
+        );
+        agent.rpc.handle(
+            &json!({ "id": load["id"], "error": { "code": -32000, "message": "boom" } })
+                .to_string(),
+        );
+        cx.run_until_parked();
+        let report = session.read_with(cx, |o, _| o.view.error_details.clone().expect("a report"));
+        assert!(report.contains("api"), "{report}");
+        assert!(
+            !report.contains("abc123") && !report.contains("token123"),
+            "{report}"
+        );
+    }
+
+    /// 6.1: what the agent's capabilities mean for a session.
+    #[gpui_kit::test]
+    fn caps_read_the_mcp_flags(cx: &mut TestAppContext) {
+        let agent = Agent::new(cx);
+        let caps = |cx: &mut TestAppContext, agent: &Agent, session: &str| {
+            let open = agent.open(cx, session);
+            open.read_with(cx, |o, _| {
+                (o.link().caps.mcp_replace, o.link().caps.session_tools)
+            })
+        };
+        assert_eq!(caps(cx, &agent, "none"), (false, false), "an older agent");
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+                    "features": { "session_mcp_replace": true },
+                    "methods": ["querymt/session/tools"],
+                }));
+            })
+        });
+        assert_eq!(caps(cx, &agent, "both"), (true, true));
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+                    "features": { "session_mcp_replace": false },
+                    "methods": ["querymt/session/tools"],
+                }));
+            })
+        });
+        assert_eq!(caps(cx, &agent, "inventory"), (false, true));
+    }
 }

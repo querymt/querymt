@@ -108,7 +108,8 @@ First-run seeds (`seed_configs`): `--agent host:port` / `QMT_AGENT` adds a WebSo
 | `../src/store/plans.rs` | Plans (todo lists) of listed sessions without opening them. |
 | `../src/store/pins.rs` | Live pin changes from other clients. |
 | `../src/store/mesh_live.rs` | Mesh join/peer-expired handling. |
-| `../src/store/mcp_notice.rs` | MCP servers a session had to skip (missing OAuth). |
+| `../src/store/mcp_notice.rs` | MCP servers a session had to skip, with the agent's `kind` (sign-in missing, connect failed, remote session). |
+| `../src/store/mcp_servers.rs`, `mcp_secrets.rs` | The user's saved MCP servers, their secrets in the OS credential store, and the servers attached to each session. `session/new` and `session/load` carry them: an open session builds its `mcpServers` from an `McpSnapshot` the store keeps current (it never reads the store). Design D10 of `attach-session-mcp-servers`. |
 | `../src/store/plugins.rs` | Provider plugin update progress. |
 | `../src/store/setup.rs` | First-run readiness and onboarding state. |
 | `../src/store/agent_log.rs` | Per-agent log: app notes plus parsed agent stderr. |

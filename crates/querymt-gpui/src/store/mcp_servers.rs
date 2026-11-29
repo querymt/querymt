@@ -15,6 +15,14 @@
 //! full list). The pending / sending / reconciling state machine, the chips,
 //! the inventory and the follow-up after `session/load` are group 6 of the
 //! change; [`AgentsStore::attach_mcp_server`] is the one place it replaces.
+//!
+//! Requests that start or open a session (`session/new`, `session/load`) carry
+//! the session's attached servers. An open session cannot read the store, so
+//! the store hands each one an [`McpSnapshot`] (the attached ids, the saved
+//! list and the secrets cache) and keeps it current
+//! ([`AgentsStore::sync_mcp_snapshots`]); the session builds the list from it
+//! on the background executor. Servers the request leaves out are recorded
+//! per session ([`LeftOut`]) for the chips of group 6.6.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -303,6 +311,44 @@ fn resume_params(session: &str, cwd: &str, servers: Vec<Value>) -> Value {
     json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers })
 }
 
+/// What a request for one session needs to build its `mcpServers`: the
+/// session's attached ids, the saved list and the secrets cache. No `Debug`
+/// derive worth having: nothing in it prints a value.
+#[derive(Clone, Default)]
+pub(crate) struct McpSnapshot {
+    attached: Vec<String>,
+    saved: Vec<SavedMcpServer>,
+    secrets: McpSecrets,
+    /// The session is hosted on another node: it never gets servers.
+    remote: bool,
+}
+
+impl McpSnapshot {
+    /// Building does more than return an empty list: it reads the credential
+    /// store. False when the result is known to be empty.
+    pub(crate) fn needs_build(&self) -> bool {
+        !self.remote && !self.attached.is_empty()
+    }
+
+    /// The `mcpServers` of a request, `[]` for a session on another node.
+    /// Blocks on the credential store: call it on the background executor.
+    pub(crate) fn build(&self) -> BuiltServers {
+        if self.remote {
+            return BuiltServers::default();
+        }
+        build_servers(&self.attached, &self.saved, &self.secrets)
+    }
+}
+
+/// Attached servers a session's requests leave out, for the chips.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LeftOut {
+    /// Saved servers whose secrets are missing or unreadable.
+    pub(crate) unavailable: Vec<(String, SecretError)>,
+    /// Attached ids that no saved server has any more (deleted).
+    pub(crate) missing: Vec<String>,
+}
+
 /// The servers a request can carry, and the attached ones it leaves out.
 /// No `Debug`: the objects carry secret values.
 #[derive(Default)]
@@ -353,6 +399,9 @@ pub(crate) struct McpServers {
     /// agent id → session id → saved server ids.
     attached: HashMap<String, HashMap<String, Vec<String>>>,
     secrets: McpSecrets,
+    /// (agent id, session id) → attached ids whose secrets the last request
+    /// of the session could not read. Not persisted.
+    unavailable: HashMap<(String, String), Vec<(String, SecretError)>>,
 }
 
 impl McpServers {
@@ -364,6 +413,30 @@ impl McpServers {
             saved,
             attached,
             secrets: McpSecrets::default(),
+            unavailable: HashMap::new(),
+        }
+    }
+
+    /// Remember which attached servers the last request of `key` left out
+    /// because their secrets could not be read.
+    pub(crate) fn set_unavailable(
+        &mut self,
+        key: &SessionKey,
+        unavailable: Vec<(String, SecretError)>,
+    ) {
+        let slot = (key.agent.to_string(), key.session.to_string());
+        if unavailable.is_empty() {
+            self.unavailable.remove(&slot);
+        } else {
+            self.unavailable.insert(slot, unavailable);
+        }
+    }
+
+    /// Give `to` the servers attached to `from` (a fork starts with them).
+    fn copy_attached(&mut self, from: &SessionKey, to: &SessionKey) {
+        let ids = self.attached(from).to_vec();
+        if !ids.is_empty() {
+            self.set_attached(to, ids);
         }
     }
 
@@ -412,6 +485,132 @@ impl AgentsStore {
         self.mcp.saved()
     }
 
+    /// What `key`'s requests build their `mcpServers` from. A session hosted
+    /// on another node gets none.
+    pub(crate) fn mcp_snapshot(&self, key: &SessionKey) -> McpSnapshot {
+        let remote = self
+            .session_summary(key.agent.as_str(), key.session.as_str())
+            .is_some_and(|s| s.remote.is_some());
+        self.mcp_snapshot_of(self.mcp.attached(key).to_vec(), remote)
+    }
+
+    /// A snapshot of the servers `attached` (ids), for a session that is
+    /// being started or opened.
+    pub(super) fn mcp_snapshot_of(&self, attached: Vec<String>, remote: bool) -> McpSnapshot {
+        McpSnapshot {
+            attached,
+            saved: self.mcp.saved().to_vec(),
+            secrets: self.mcp.secrets().clone(),
+            remote,
+        }
+    }
+
+    /// `session/new` answered for a launch that checked `ids` on the start
+    /// page: they become the new session's attached servers, `unavailable`
+    /// ones included (the request left those out), and the start page's
+    /// choice is used up.
+    pub(super) fn attach_launched_mcp(
+        &mut self,
+        key: &SessionKey,
+        ids: Vec<String>,
+        unavailable: Vec<(String, SecretError)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.mcp.set_attached(key, ids);
+        self.mcp.set_unavailable(key, unavailable);
+        self.launch.mcp.clear();
+        self.save();
+        self.sync_mcp_snapshots(cx);
+    }
+
+    /// Give every open session a current [`McpSnapshot`]: call it after the
+    /// saved list or an attached list changed, since a reload builds its
+    /// request from the snapshot.
+    pub(crate) fn sync_mcp_snapshots(&mut self, cx: &mut Context<Self>) {
+        let live: Vec<_> = self
+            .open_sessions
+            .hub
+            .values()
+            .filter_map(WeakEntity::upgrade)
+            .collect();
+        for session in live {
+            let key = session.read(cx).key.clone();
+            let snapshot = self.mcp_snapshot(&key);
+            session.update(cx, |o, _| o.set_mcp(snapshot));
+        }
+    }
+
+    /// The attached servers of `key` that its requests leave out: secrets
+    /// that could not be read at the last request, and servers deleted from
+    /// the saved list.
+    #[cfg_attr(not(test), allow(dead_code))] // read by the chips of group 6.6
+    pub(crate) fn mcp_left_out(&self, key: &SessionKey) -> LeftOut {
+        let slot = (key.agent.to_string(), key.session.to_string());
+        let attached = self.mcp.attached(key);
+        let saved = |id: &str| self.mcp.saved().iter().any(|s| s.id == id);
+        LeftOut {
+            unavailable: self
+                .mcp
+                .unavailable
+                .get(&slot)
+                .into_iter()
+                .flatten()
+                .filter(|(id, _)| attached.contains(id) && saved(id))
+                .cloned()
+                .collect(),
+            missing: attached.iter().filter(|id| !saved(id)).cloned().collect(),
+        }
+    }
+
+    /// Saved servers checked on the start page for the next session, in the
+    /// order they were checked.
+    pub(crate) fn launch_mcp(&self) -> &[String] {
+        &self.launch.mcp
+    }
+
+    /// Check or uncheck saved server `id` for the next session started from
+    /// the start page.
+    #[cfg_attr(not(test), allow(dead_code))] // the start page's `+` menu (group 6.6)
+    pub(crate) fn toggle_launch_mcp(&mut self, id: &str, cx: &mut Context<Self>) {
+        match self.launch.mcp.iter().position(|s| s == id) {
+            Some(at) => {
+                self.launch.mcp.remove(at);
+            }
+            None => self.launch.mcp.push(id.to_owned()),
+        }
+        cx.notify();
+    }
+
+    /// Attach saved servers `ids` to `key` without any request, as a session
+    /// the app remembered from an earlier run.
+    #[cfg(test)]
+    pub(crate) fn attach_for_test(
+        &mut self,
+        key: &SessionKey,
+        ids: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.mcp.set_attached(key, ids);
+        self.sync_mcp_snapshots(cx);
+    }
+
+    /// A fork starts with the servers attached to its source. Called when
+    /// `session/fork` answers; the `session/load` that opens the fork carries
+    /// them.
+    pub(super) fn copy_attached_mcp(
+        &mut self,
+        from: &SessionKey,
+        to: &SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.mcp.attached(to).to_vec();
+        self.mcp.copy_attached(from, to);
+        if self.mcp.attached(to) != before.as_slice() {
+            self.save();
+            self.sync_mcp_snapshots(cx);
+        }
+    }
+
     /// Validate `form` and save it as a new server, or as the edit of
     /// `editing`. The secrets go to the credential store first: when it
     /// refuses them nothing is saved. Resolves to the server's id.
@@ -446,6 +645,7 @@ impl AgentsStore {
                     None => store.mcp.saved.push(saved),
                 }
                 store.save();
+                store.sync_mcp_snapshots(cx);
                 cx.notify();
             })
             .map_err(|_| Box::new(FormErrors::secrets("the app closed".into())))?;
@@ -472,7 +672,10 @@ impl AgentsStore {
                 .map_err(|e| format!("The stored secrets could not be deleted: {e}"))?;
             let _ = this.update(cx, |store, cx| {
                 store.mcp.saved.retain(|s| s.id != id);
+                // Not checked for the next session any more either.
+                store.launch.mcp.retain(|s| *s != id);
                 store.save();
+                store.sync_mcp_snapshots(cx);
                 cx.notify();
             });
             Ok(())
@@ -484,6 +687,8 @@ impl AgentsStore {
     /// delete stays orphaned, which is harmless: ids are never reused.
     pub(crate) fn forget_mcp_servers(&mut self, cx: &mut Context<Self>) {
         let old = std::mem::take(&mut self.mcp);
+        self.launch.mcp.clear();
+        self.sync_mcp_snapshots(cx);
         let ids: Vec<String> = old.saved.into_iter().map(|s| s.id).collect();
         if ids.is_empty() {
             return;
@@ -550,6 +755,7 @@ impl AgentsStore {
         }
         self.mcp.set_attached(&key, selection.clone());
         self.save();
+        self.sync_mcp_snapshots(cx);
         cx.notify();
 
         let saved = self.mcp.saved().to_vec();
@@ -572,6 +778,7 @@ impl AgentsStore {
                     Err(_) if store.mcp.attached(&key) == selection.as_slice() => {
                         store.mcp.set_attached(&key, previous);
                         store.save();
+                        store.sync_mcp_snapshots(cx);
                     }
                     Err(_) => {}
                 }

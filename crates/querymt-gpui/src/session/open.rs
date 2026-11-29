@@ -21,6 +21,8 @@ use tracing::Instrument as _;
 use super::{ContentFetch, PendingInput, SessionView, UndoFrame};
 use crate::rpc::RpcClient;
 use crate::store::mcp_notice::{self, SkippedMcp};
+use crate::store::mcp_secrets::SecretError;
+use crate::store::mcp_servers::McpSnapshot;
 use crate::store::{
     Attachment, HYDRATE_BYTES, ImageSendMode, Model, SESSION_FLUSH_MS, json_size,
     load_error_report, prompt_content,
@@ -156,6 +158,11 @@ pub(crate) struct SessionCaps {
     pub(crate) discard_queued: bool,
     /// `session/load` accepts a history window.
     pub(crate) history_window: bool,
+    /// `features.session_mcp_replace`: `session/resume` replaces the client
+    /// MCP servers of a running session (attaching servers works).
+    pub(crate) mcp_replace: bool,
+    /// `querymt/session/tools`: the session's tool inventory can be read.
+    pub(crate) session_tools: bool,
 }
 
 /// The connection an open session talks through. The store hands it over
@@ -187,6 +194,11 @@ pub(crate) enum OpenSessionEvent {
     Loaded {
         skipped_mcp: Option<Vec<SkippedMcp>>,
     },
+    /// The `session/load` request left out attached servers whose secrets
+    /// could not be read (the list may be empty: all were readable).
+    McpLeftOut {
+        unavailable: Vec<(String, SecretError)>,
+    },
     /// The user stopped the run: its pending requests are moot.
     Cancelled,
 }
@@ -197,17 +209,30 @@ pub(crate) struct OpenSession {
     pub(crate) key: SessionKey,
     pub(crate) view: SessionView,
     link: Link,
+    /// What `session/load` builds its `mcpServers` from; the store keeps it
+    /// current (an open session never reads the store).
+    mcp: McpSnapshot,
+    /// Bumped by every load: a load whose servers were still being built
+    /// when a newer one started (a reload, a reconnect) sends nothing.
+    load_seq: u64,
 }
 
 impl EventEmitter<OpenSessionEvent> for OpenSession {}
 
 impl OpenSession {
-    pub(crate) fn new(view: SessionView, link: Link) -> Self {
+    pub(crate) fn new(view: SessionView, link: Link, mcp: McpSnapshot) -> Self {
         Self {
             key: SessionKey::new(&view.agent_id, &view.session_id),
             view,
             link,
+            mcp,
+            load_seq: 0,
         }
+    }
+
+    /// The attached servers and saved list the next load sends.
+    pub(crate) fn set_mcp(&mut self, mcp: McpSnapshot) {
+        self.mcp = mcp;
     }
 
     pub(crate) fn link(&self) -> &Link {
@@ -287,7 +312,9 @@ impl OpenSession {
         if windowed {
             params["_meta"] = json!({ "querymt": { "loadWindow": { "maxTurns": 20, "maxBytes": 1048576, "truncateBytes": 32768 } } });
         }
-        let request_params = params.clone();
+        let mcp = self.mcp.clone();
+        self.load_seq += 1;
+        let load_seq = self.load_seq;
         let agent_line = self.link.agent_line.clone();
         let load_span = tracing::info_span!(
             "session.open",
@@ -297,6 +324,33 @@ impl OpenSession {
             session.error = tracing::field::Empty,
         );
         cx.spawn(async move |this, cx| {
+            // The attached servers, read from the credential store off the UI
+            // thread. Nothing to read: the request goes out at once.
+            let mut request_params = params.clone();
+            if mcp.needs_build() {
+                let built = cx
+                    .background_executor()
+                    .spawn(async move { mcp.build() })
+                    .await;
+                let names: Vec<_> = built.servers.iter().map(|s| s["name"].clone()).collect();
+                // The copyable report of a failed load names the servers, never
+                // their settings.
+                request_params["mcpServers"] = names.into();
+                params["mcpServers"] = built.servers.into();
+                let unavailable = built.unavailable;
+                // The session closed, or a newer load replaced this one, while
+                // the servers were built: send nothing, record nothing.
+                let current = this.update(cx, |o, cx| {
+                    let current = o.load_seq == load_seq;
+                    if current {
+                        cx.emit(OpenSessionEvent::McpLeftOut { unavailable });
+                    }
+                    current
+                });
+                if !matches!(current, Ok(true)) {
+                    return;
+                }
+            }
             let started = now_ms();
             let result = rpc
                 .request_detailed("session/load", params)

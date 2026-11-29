@@ -89,12 +89,11 @@ pub(super) fn oauth_flow_box(
 }
 
 impl QmtApp {
-    /// The tab is shown on native builds (the user's own MCP servers live
-    /// there; group 6 of `attach-session-mcp-servers` gates it on the agent's
-    /// `session_mcp_replace` flag) and, in the browser, when the primary agent
-    /// has MCP servers to sign in to.
+    /// The tab is shown when the primary agent reports
+    /// `features.session_mcp_replace` on a native build (the user's own MCP
+    /// servers live there) or when it has MCP servers to sign in to.
     pub(super) fn has_connectors(&self, cx: &App) -> bool {
-        !cfg!(target_family = "wasm") || self.has_oauth_connectors(cx)
+        self.store.read(cx).primary_can_attach_mcp() || self.has_oauth_connectors(cx)
     }
 
     /// The primary agent has MCP servers to sign in to.
@@ -110,11 +109,17 @@ impl QmtApp {
         if cfg!(target_family = "wasm") {
             return self.oauth_connectors(p, cx);
         }
-        let saved = super::mcp_servers::saved_servers_section(
-            &self.store,
-            self.store.read(cx).saved_mcp_servers(),
-            p,
-        );
+        let saved = self.store.read(cx).primary_can_attach_mcp().then(|| {
+            super::mcp_servers::saved_servers_section(
+                &self.store,
+                self.store.read(cx).saved_mcp_servers(),
+                p,
+            )
+        });
+        if saved.is_none() && !self.has_oauth_connectors(cx) {
+            // Neither section applies to this agent: say so, as the browser does.
+            return self.oauth_connectors(p, cx);
+        }
         let sign_in = self.has_oauth_connectors(cx).then(|| {
             v_flex()
                 .gap_3()
@@ -128,7 +133,7 @@ impl QmtApp {
         });
         v_flex()
             .gap(px(24.))
-            .child(saved)
+            .children(saved)
             .children(sign_in)
             .into_any_element()
     }
@@ -461,6 +466,56 @@ mod tests {
             .find(|r| r["method"] == "_querymt/auth/start")
             .expect("sign-in started");
         assert_eq!(start["params"], json!({ "provider": "mcp:linear" }));
+    }
+
+    /// "Your MCP servers" (and the tab, when the agent has no OAuth
+    /// connectors) follows the primary agent's `session_mcp_replace` flag.
+    #[gpui_kit::test]
+    fn the_saved_servers_section_needs_session_mcp_replace(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::settings::SettingsTab;
+        use super::super::{Page, QmtApp};
+        use gpui_kit::AppContext as _;
+        use gpui_kit::test::TestWindowExt as _;
+        use serde_json::json;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let store = cx.new(|_| crate::store::automations::schedule_ui_fixture());
+        let (handle, app) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| QmtApp::new(store.clone(), window, cx))
+            })
+            .unwrap()
+        });
+        let render = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(handle, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.go(Page::Settings, cx);
+                    app.settings_tab = SettingsTab::Connectors;
+                });
+                window.render_frame(cx);
+            })
+            .unwrap();
+        };
+        // An agent without the flag and without OAuth servers: no tab section.
+        render(cx);
+        cx.update(|cx| {
+            assert!(!store.read(cx).primary_can_attach_mcp());
+            assert!(!app.read(cx).has_connectors(cx));
+        });
+        // With the flag the tab is there on a native build.
+        cx.update(|cx| {
+            store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent").capabilities =
+                    Some(json!({ "features": { "session_mcp_replace": true } }));
+            })
+        });
+        render(cx);
+        cx.update(|cx| {
+            assert!(store.read(cx).primary_can_attach_mcp());
+            assert!(app.read(cx).has_connectors(cx));
+        });
     }
 
     fn server(id: &str, status: &str) -> ProviderAuth {

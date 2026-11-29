@@ -4369,7 +4369,7 @@ impl SessionPane {
                                 })),
                         )
                     })
-                    .when(!signed_in, |el| {
+                    .when(!signed_in && server.offers_sign_in(), |el| {
                         let enabled = signing.is_none() && oauth.is_none() && !busy;
                         let (agent, provider) = (agent.clone(), server.provider.clone());
                         let selector = format!("mcp-notice-signin-{}", server.server);
