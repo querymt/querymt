@@ -44,11 +44,53 @@ struct QuotaEdit {
     window: QuotaWindow,
     /// Unit of the amount field.
     unit: TokenUnit,
-    /// The saved limit when the editor opened.
+    /// The saved limit the owner is changing: when the editor opened, or as
+    /// last shown after it changed elsewhere.
     existing: Option<QuotaLimit>,
 }
 
+/// A limit's usage when a reset or change was refused because a request
+/// was using it.
+#[derive(Clone, Debug, PartialEq)]
+struct Hold {
+    used: u64,
+    window: Option<String>,
+    reserved: u64,
+}
+
+impl Hold {
+    fn of(q: &PeerQuota) -> Self {
+        Self {
+            used: q.usage.used(),
+            window: q.usage.window_started_at.clone(),
+            reserved: q.usage.reserved_tokens.unwrap_or(0),
+        }
+    }
+
+    /// The request that held the limit is over: the tokens it reserved are
+    /// released (or the window moved on). Without a reservation to watch,
+    /// the settled usage changing is the sign.
+    fn over(&self, now: &Hold) -> bool {
+        if now.window != self.window {
+            return true;
+        }
+        if self.reserved > 0 {
+            now.reserved == 0
+        } else {
+            now.used != self.used
+        }
+    }
+}
+
 pub(super) struct SharingPage {
+    /// The agent the state below belongs to; another one starts afresh.
+    agent: Option<String>,
+    /// Bumped when the agent changes: writes started before then are
+    /// another agent's and must not touch this state.
+    epoch: u64,
+    /// The limit editor was drawn this frame (else it closes: its peer was
+    /// closed, or its limit is not shown any more).
+    edit_drawn: std::cell::Cell<bool>,
     /// The expanded peer.
     open: Option<String>,
     drafts: HashMap<String, GrantDraft>,
@@ -57,9 +99,9 @@ pub(super) struct SharingPage {
     /// Refused as stale: the outgoing state the write was based on, until
     /// the re-read shows what changed instead.
     stale: HashMap<(String, Op), Outgoing>,
-    /// Refused while a request was using the limit: its settled usage then.
-    /// Once that changes the request is over and the notice goes.
-    busy_refusals: HashMap<(String, Op), (u64, Option<String>)>,
+    /// Refused while a request was using the limit: its usage then. Once
+    /// that request is over the notice goes.
+    busy_refusals: HashMap<(String, Op), Hold>,
     edit: Option<QuotaEdit>,
     amount: Entity<InputState>,
     /// The model picker that is open: `(peer, provider)`.
@@ -72,6 +114,9 @@ impl SharingPage {
         let amount = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 2.5"));
         let models_query = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
         Self {
+            agent: None,
+            epoch: 0,
+            edit_drawn: std::cell::Cell::new(false),
             open: None,
             drafts: HashMap::new(),
             busy: HashSet::new(),
@@ -113,7 +158,6 @@ impl SharingPage {
         ]
     }
 
-    /// Escape: close the model picker, else the limit editor.
     /// Mark a peer's models dialog open, without drawing it (no data).
     #[cfg(test)]
     pub(super) fn open_models_modal_for_test(&mut self, peer: &str, provider: &str) {
@@ -125,13 +169,30 @@ impl SharingPage {
         self.models_modal.is_some() || self.edit.is_some()
     }
 
+    /// Escape: close the model picker, else the limit editor.
     pub(super) fn close_editor(&mut self) -> bool {
         self.models_modal.take().is_some() || self.edit.take().is_some()
     }
 
-    /// Follow what the agent now has saved: drafts rebase or show a change
-    /// made elsewhere; stale writes say what changed.
-    fn sync(&mut self, sharing: &HashMap<String, PeerSharing>) {
+    /// Follow what `agent` now has saved: drafts rebase or show a change
+    /// made elsewhere; stale writes say what changed. Another agent than
+    /// before starts afresh: drafts, editors and notices were for the
+    /// previous one's peers.
+    fn sync(&mut self, agent: &str, sharing: &HashMap<String, PeerSharing>) {
+        if self.agent.as_deref() != Some(agent) {
+            // The first agent shown inherits nothing to drop.
+            if self.agent.replace(agent.to_string()).is_some() {
+                self.epoch += 1;
+                self.open = None;
+                self.drafts.clear();
+                self.busy.clear();
+                self.errors.clear();
+                self.stale.clear();
+                self.busy_refusals.clear();
+                self.edit = None;
+                self.models_modal = None;
+            }
+        }
         for (peer, draft) in &mut self.drafts {
             if let Some(a) = sharing.get(peer).and_then(|s| s.access.as_ref()) {
                 draft.follow(&a.outgoing);
@@ -161,18 +222,18 @@ impl SharingPage {
         for key in done {
             self.stale.remove(&key);
         }
-        let settled = |peer: &str, op: &Op| {
+        let now = |peer: &str, op: &Op| {
             let scope = match op {
                 Op::Quota(s) | Op::Reset(s) => s,
                 _ => return None,
             };
             let q = sharing.get(peer)?.access.as_ref()?.outgoing.quota(scope)?;
-            Some((q.usage.used(), q.usage.window_started_at.clone()))
+            Some(Hold::of(q))
         };
         let over: Vec<(String, Op)> = self
             .busy_refusals
             .iter()
-            .filter(|((peer, op), then)| settled(peer, op).is_some_and(|now| &now != *then))
+            .filter(|((peer, op), then)| now(peer, op).is_some_and(|now| then.over(&now)))
             .map(|(k, _)| k.clone())
             .collect();
         for key in over {
@@ -207,6 +268,28 @@ fn shared<'a>(grant: &'a PeerGrant, provider: &str) -> Option<&'a ModelSelection
             .find(|p| p.provider_id == provider)
             .map(|p| &p.models),
         _ => None,
+    }
+}
+
+/// Where a limit is managed: in its provider's block when that block can
+/// draw it (the provider is shared and offered here, and so is the model),
+/// else under Saved limits. Each limit is in exactly one of the two.
+fn in_provider_row(catalog: &[ShareableProvider], grant: &PeerGrant, scope: &QuotaScope) -> bool {
+    let Some(selection) = shared(grant, &scope.provider_id) else {
+        return false;
+    };
+    let Some(provider) = catalog.iter().find(|c| c.provider_id == scope.provider_id) else {
+        return false;
+    };
+    match &scope.model_id {
+        None => true,
+        Some(model) => {
+            provider.models.iter().any(|m| &m.model_id == model)
+                && match selection {
+                    ModelSelection::All => true,
+                    ModelSelection::Selected { model_ids } => model_ids.contains(model),
+                }
+        }
     }
 }
 
@@ -257,13 +340,28 @@ fn subtle_text(p: &Palette) -> Div {
 }
 
 impl QmtApp {
-    /// Write `write` for `peer`; `op` owns the progress and the error.
+    /// Write `write` for `peer` against the latest saved state; `op` owns
+    /// the progress and the error.
     fn sharing_write(
         &mut self,
         agent: &str,
         peer: &str,
         op: Op,
         write: Write,
+        cx: &mut Context<Self>,
+    ) {
+        self.sharing_write_at(agent, peer, op, write, None, cx);
+    }
+
+    /// [`Self::sharing_write`] made from the saved state at revision
+    /// `expected` (`None`: the latest known).
+    fn sharing_write_at(
+        &mut self,
+        agent: &str,
+        peer: &str,
+        op: Op,
+        write: Write,
+        expected: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let key = (peer.to_string(), op.clone());
@@ -279,13 +377,18 @@ impl QmtApp {
         self.sharing.busy.insert(key.clone());
         self.sharing.errors.remove(&key);
         self.sharing.busy_refusals.remove(&key);
-        let task = self
-            .store
-            .update(cx, |s, cx| s.write_peer_sharing(agent, peer, write, cx));
+        let task = self.store.update(cx, |s, cx| {
+            s.write_peer_sharing(agent, peer, write, expected, cx)
+        });
+        let (epoch, agent) = (self.sharing.epoch, agent.to_string());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                // Started for another agent: its drafts and editors are gone.
+                if this.sharing.epoch != epoch {
+                    return;
+                }
                 this.sharing.busy.remove(&key);
                 match result {
                     Ok(()) => match &key.1 {
@@ -313,22 +416,18 @@ impl QmtApp {
                         }
                     }
                     Err(err @ AccessError::InFlight(_)) => {
-                        let usage = before.as_ref().and_then(|o| match &key.1 {
-                            Op::Quota(s) | Op::Reset(s) => o
-                                .quota(s)
-                                .map(|q| (q.usage.used(), q.usage.window_started_at.clone())),
+                        let hold = before.as_ref().and_then(|o| match &key.1 {
+                            Op::Quota(s) | Op::Reset(s) => o.quota(s).map(Hold::of),
                             _ => None,
                         });
-                        if let Some(usage) = usage {
-                            this.sharing.busy_refusals.insert(key.clone(), usage);
+                        if let Some(hold) = hold {
+                            this.sharing.busy_refusals.insert(key.clone(), hold);
                         }
                         this.sharing.errors.insert(key.clone(), err.message());
                         // Show the reservation that is holding it.
-                        if let Some(agent) = this.store.read(cx).primary_agent() {
-                            let peer = key.0.clone();
-                            this.store
-                                .update(cx, |s, cx| s.load_peer_sharing(&agent, &peer, cx));
-                        }
+                        let peer = key.0.clone();
+                        this.store
+                            .update(cx, |s, cx| s.load_peer_sharing(&agent, &peer, cx));
                     }
                     Err(err) => {
                         this.sharing.errors.insert(key, err.message());
@@ -367,6 +466,44 @@ impl QmtApp {
         cx.notify();
     }
 
+    /// Stop sharing: No access now. The draft goes once that is saved; a
+    /// refusal keeps it.
+    fn stop_sharing(&mut self, agent: &str, peer: &str, cx: &mut Context<Self>) {
+        self.sharing_write(agent, peer, Op::Stop, Write::Grant(PeerGrant::None), cx);
+    }
+
+    /// Save `peer`'s draft. It first follows what is saved now (as the next
+    /// frame would): a change elsewhere blocks the save for the owner to
+    /// decide, and the write names the revision the draft was made from, so
+    /// a change the app has not seen yet is refused rather than overwritten.
+    fn save_grant(&mut self, agent: &str, peer: &str, cx: &mut Context<Self>) {
+        let saved = self
+            .store
+            .read(cx)
+            .peer_sharing(agent, peer)
+            .and_then(|s| s.access.as_ref())
+            .map(|a| a.outgoing.clone());
+        let Some(draft) = self.sharing.drafts.get_mut(peer) else {
+            return;
+        };
+        if let Some(saved) = &saved {
+            draft.follow(saved);
+        }
+        if !draft.can_save() {
+            cx.notify();
+            return;
+        }
+        let (grant, revision) = (draft.grant.clone(), draft.base_revision.clone());
+        self.sharing_write_at(
+            agent,
+            peer,
+            Op::Grant,
+            Write::Grant(grant),
+            Some(revision),
+            cx,
+        );
+    }
+
     fn save_quota(&mut self, cx: &mut Context<Self>) {
         let Some(edit) = self.sharing.edit.as_ref() else {
             return;
@@ -384,6 +521,38 @@ impl QmtApp {
                 return;
             }
         };
+        // Changed elsewhere since the owner looked: show what it is now and
+        // let them decide again, rather than changing (or restarting) a
+        // limit they have not seen.
+        let saved = self
+            .store
+            .read(cx)
+            .peer_sharing(&agent, &peer)
+            .and_then(|s| s.access.as_ref())
+            .and_then(|a| a.outgoing.quota(&scope))
+            .map(|q| q.limit.clone())
+            .filter(|l| *l != QuotaLimit::Unlimited);
+        let seen = edit
+            .existing
+            .clone()
+            .filter(|l| *l != QuotaLimit::Unlimited);
+        if saved != seen {
+            let now = saved
+                .as_ref()
+                .map_or_else(|| "no limit".to_string(), QuotaLimit::label);
+            self.sharing.errors.insert(
+                key,
+                format!(
+                    "Not saved: this limit changed elsewhere and is now {now}. \
+                     Check it and save again."
+                ),
+            );
+            if let Some(edit) = self.sharing.edit.as_mut() {
+                edit.existing = saved;
+            }
+            cx.notify();
+            return;
+        }
         let limit = QuotaLimit::Finite {
             limit_tokens: tokens,
             window: edit.window,
@@ -471,9 +640,12 @@ impl QmtApp {
         let show_remote = store.prefs.show_remote_sessions;
         let remote_peers = store.prefs.remote_session_peers.clone();
         let sharing_map = rt.sharing.clone();
-        self.sharing.sync(&sharing_map);
+        self.sharing.sync(agent, &sharing_map);
+        // Set again if the rows below draw the limit editor.
+        self.sharing.edit_drawn.set(false);
 
         if peers.is_empty() {
+            self.sharing.edit = None;
             return kit::card(&p)
                 .p_4()
                 .text_sm()
@@ -498,6 +670,11 @@ impl QmtApp {
             }
         }
         let _ = count;
+        // The limit editor's peer was closed, or its limit is not shown any
+        // more: it is gone from the page, so it is no longer open.
+        if !self.sharing.edit_drawn.get() {
+            self.sharing.edit = None;
+        }
         kit::card(&p)
             .children(rows)
             .child(kit::card_mask(&p))
@@ -747,10 +924,41 @@ impl QmtApp {
                     .child("Checking what you share…"),
             });
         };
+        // A refresh failed: what shows is the last read, maybe out of date.
+        let stale = peer.sharing.error.clone().map(|err| {
+            let (a, id) = (agent.to_string(), peer.id.clone());
+            h_flex()
+                .debug_selector(|| "sharing-refresh-error".into())
+                .gap_2()
+                .text_xs()
+                .text_color(p.warn)
+                .child(kit::icon(IconName::TriangleAlert, 13., p.warn))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(format!("Could not refresh, this may be out of date: {err}")),
+                )
+                .child(
+                    kit::flat_btn(
+                        kit::keyed("sharing-refresh", peer.id.clone()),
+                        true,
+                        true,
+                        p,
+                    )
+                    .child("Try again")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.store
+                            .update(cx, |s, cx| s.load_peer_sharing(&a, &id, cx))
+                    })),
+                )
+        });
         // Two separate blocks, one per direction, so a banner or a usage
         // counter can only be read as part of its own direction.
         panel
             .gap_3()
+            .children(stale)
             .child(
                 direction_block(p)
                     .child(self.outgoing_editor(agent, peer, &access, hostname, p, window, cx)),
@@ -837,10 +1045,9 @@ impl QmtApp {
                         .build(window, cx)
                     })
                     .when(!stopping, |el| {
-                        el.on_click(cx.listener(move |this, _, _, cx| {
-                            this.sharing.drafts.remove(&id);
-                            this.sharing_write(&a, &id, Op::Stop, Write::Grant(PeerGrant::None), cx)
-                        }))
+                        el.on_click(
+                            cx.listener(move |this, _, _, cx| this.stop_sharing(&a, &id, cx)),
+                        )
                     }),
                 )
             });
@@ -990,7 +1197,6 @@ impl QmtApp {
             let full = d.grant == PeerGrant::Full;
             let (discard, save) = (peer.id.clone(), peer.id.clone());
             let a = agent.to_string();
-            let grant = d.grant.clone();
             h_flex()
                 .gap_2()
                 .child(
@@ -1036,15 +1242,9 @@ impl QmtApp {
                         (false, false) => "Save changes",
                     })
                     .when(can_save, |el| {
-                        el.on_click(cx.listener(move |this, _, _, cx| {
-                            this.sharing_write(
-                                &a,
-                                &save,
-                                Op::Grant,
-                                Write::Grant(grant.clone()),
-                                cx,
-                            )
-                        }))
+                        el.on_click(
+                            cx.listener(move |this, _, _, cx| this.save_grant(&a, &save, cx)),
+                        )
                     }),
                 )
         });
@@ -1329,18 +1529,23 @@ impl QmtApp {
                         .child(
                             kit::flat_btn(
                                 kit::keyed("drop-provider", format!("{pid}-{id}")),
-                                true,
+                                !saving,
                                 true,
                                 p,
                             )
+                            .debug_selector({
+                                let id = id.clone();
+                                move || format!("drop-provider-{id}")
+                            })
                             .child("Stop sharing it")
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
+                            // Not while a save runs: it would not include this.
+                            .when(!saving, |el| {
+                                el.on_click(cx.listener(move |this, _, _, cx| {
                                     this.edit_draft(&pid, cx, |d| {
                                         d.set_provider(&id, false, &order)
                                     });
-                                },
-                            )),
+                                }))
+                            }),
                         )
                         .into_any_element(),
                 );
@@ -1529,29 +1734,29 @@ impl QmtApp {
             ),
         ];
 
-        // Single-model limits: only the models that have one (or whose
-        // limit is being set now).
+        // Single-model limits: only the models the peer may use that have
+        // one (or whose limit is being set now). The others' limits are
+        // under Saved limits.
         let editing_model = self.sharing.edit.as_ref().and_then(|e| {
             (e.peer == peer.id && e.scope.provider_id == pid)
                 .then(|| e.scope.model_id.clone())
                 .flatten()
         });
+        let catalog = access.shareable_catalog.as_deref().unwrap_or_default();
         for m in &provider.models {
-            if !limited(&m.model_id) && editing_model.as_deref() != Some(m.model_id.as_str()) {
+            let scope = QuotaScope::model(&pid, &m.model_id);
+            if !in_provider_row(catalog, grant, &scope)
+                || (!limited(&m.model_id) && editing_model.as_deref() != Some(m.model_id.as_str()))
+            {
                 continue;
             }
-            let color = if picked.contains(&m.model_id) {
-                p.text
-            } else {
-                p.muted
-            };
             lines.push(self.quota_line(
                 agent,
                 peer,
                 &access.outgoing,
-                QuotaScope::model(&pid, &m.model_id),
+                scope,
                 m.finite_quota_supported,
-                scope_label(m.model_id.clone(), true, color),
+                scope_label(m.model_id.clone(), true, p.text),
                 p,
                 window,
                 cx,
@@ -1575,17 +1780,20 @@ impl QmtApp {
                     .min_h(px(28.))
                     .gap_2()
                     .text_xs()
-                    .cursor_pointer()
                     .child(kit::icon(IconName::TriangleAlert, 12., p.warn))
                     .child(div().font_family(kit::MONO).child(g))
-                    .child(
-                        div()
-                            .text_color(p.warn)
-                            .child("not available here now · click to drop"),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit_draft(&t_peer, cx, |d| d.toggle_model(&t_pid, &t_model));
+                    .child(div().text_color(p.warn).child(if saving {
+                        "not available here now"
+                    } else {
+                        "not available here now · click to drop"
                     }))
+                    // Not while a save runs: it would not include this.
+                    .when(!saving, |el| {
+                        el.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_draft(&t_peer, cx, |d| d.toggle_model(&t_pid, &t_model));
+                            }))
+                    })
                     .into_any_element(),
             );
         }
@@ -1632,8 +1840,15 @@ impl QmtApp {
         let (peer_id, pid) = self.sharing.models_modal.clone()?;
         let p = *palette(cx);
         let store = self.store.read(cx);
-        let agent = store.primary_agent()?;
-        let access = store.peer_sharing(&agent, &peer_id)?.access.clone()?;
+        // Without its agent or the peer's access there is nothing to pick
+        // from: the dialog is closed, not just hidden.
+        let Some((agent, access)) = store.primary_agent().and_then(|agent| {
+            let access = store.peer_sharing(&agent, &peer_id)?.access.clone()?;
+            Some((agent, access))
+        }) else {
+            self.sharing.models_modal = None;
+            return None;
+        };
         let peer_name = store
             .runtime(&agent)
             .map(|rt| rt.peer_name(&peer_id))
@@ -2111,6 +2326,7 @@ impl QmtApp {
         let Some(edit) = self.sharing.edit.as_ref() else {
             return div();
         };
+        self.sharing.edit_drawn.set(true);
         let key = format!("{}-{}", peer.id, scope.key());
         let text = self.sharing.amount.read(cx).value().to_string();
         let parsed = access::parse_amount(&text, edit.unit);
@@ -2250,25 +2466,20 @@ impl QmtApp {
         if !matches!(grant, PeerGrant::Custom { .. }) {
             return None;
         }
-        let shown = |q: &PeerQuota| match &q.scope.model_id {
-            None => shared(grant, &q.scope.provider_id).is_some(),
-            Some(model) => match shared(grant, &q.scope.provider_id) {
-                Some(ModelSelection::All) => true,
-                Some(ModelSelection::Selected { model_ids }) => model_ids.contains(model),
-                None => false,
-            },
-        };
+        let catalog = access.shareable_catalog.as_deref().unwrap_or_default();
         let idle: Vec<PeerQuota> = access
             .outgoing
             .quotas
             .iter()
-            .filter(|q| q.limit != QuotaLimit::Unlimited && !shown(q))
+            .filter(|q| {
+                q.limit != QuotaLimit::Unlimited && !in_provider_row(catalog, grant, &q.scope)
+            })
             .cloned()
             .collect();
         if idle.is_empty() {
             return None;
         }
-        let why = "They apply once you share these providers or models.";
+        let why = "Limits of providers or models that are not shared, or not available here now.";
         let mut rows = Vec::new();
         for q in idle {
             let label = div()
@@ -2744,5 +2955,367 @@ mod tests {
                 "Sessions, files, shell"
             );
         });
+    }
+
+    use super::{Hold, in_provider_row};
+    use crate::store::mesh_access::{
+        GrantDraft, ModelSelection, PeerQuota, ProviderGrant, QuotaScope, ShareableProvider,
+    };
+
+    /// The saved state moves on before the next frame (`peer-a`, a read
+    /// replying `access`), so the draft has not followed it yet.
+    fn moved_on(h: &Harness, access: Value, cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| {
+                    s.load_peer_sharing("test-agent", "peer-a-id", cx)
+                })
+            })
+        });
+        cx.run_until_parked();
+        let read = h.next();
+        h.reply(&read, access, cx);
+    }
+
+    /// Off the Mesh page: no frame lets the draft follow a change before
+    /// Save does (the moment between a change arriving and the next frame).
+    fn no_frames(h: &Harness, cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| h.app.update(cx, |app, _| app.page = Page::Inbox));
+    }
+
+    fn custom_draft(h: &Harness, cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.edit_draft("peer-a-id", cx, |d| d.set_mode("custom"));
+                app.edit_draft("peer-a-id", cx, |d| d.set_sessions(true));
+            })
+        });
+    }
+
+    fn save_grant(h: &Harness, cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            h.app
+                .update(cx, |app, cx| app.save_grant("test-agent", "peer-a-id", cx))
+        });
+        cx.run_until_parked();
+    }
+
+    /// Save names the revision the draft was made from. A newer one with
+    /// the same grant (a limit changed) is followed; a newer grant is not
+    /// overwritten.
+    #[gpui_kit::test]
+    fn save_names_the_revision_the_draft_follows(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        custom_draft(&h, cx);
+        no_frames(&h, cx);
+        moved_on(&h, access("r2", json!({ "mode": "none" })), cx);
+        save_grant(&h, cx);
+        let write = h.next();
+        assert_eq!(write["method"], "_querymt/mesh/setPeerAccess");
+        assert_eq!(write["params"]["expected_revision"], "r2");
+    }
+
+    #[gpui_kit::test]
+    fn save_does_not_overwrite_a_grant_it_has_not_shown(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        custom_draft(&h, cx);
+        no_frames(&h, cx);
+        moved_on(&h, access("r2", json!({ "mode": "full" })), cx);
+        save_grant(&h, cx);
+        assert!(h.requests.try_recv().is_err(), "nothing written");
+        cx.update(|cx| {
+            let draft = &h.app.read(cx).sharing.drafts["peer-a-id"];
+            assert!(!draft.changed_elsewhere.is_empty());
+            assert!(!draft.can_save());
+        });
+    }
+
+    fn sol() -> QuotaScope {
+        QuotaScope::model("codex", "gpt-6.2-sol")
+    }
+
+    /// Custom: codex with gpt-6.2-sol, so its limit line is on the page.
+    fn codex_shared() -> Value {
+        json!({ "mode": "custom", "sessions": false, "filesystem": false, "shell": false,
+                "providers": [{ "provider_id": "codex",
+                    "models": { "mode": "selected", "model_ids": ["gpt-6.2-sol"] } }] })
+    }
+
+    /// Open the limit editor for `sol` with nothing set, and type 5 (M).
+    fn edit_limit(h: &Harness, cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.update_window(h.handle, |_, window, cx| {
+            h.app.update(cx, |app, cx| {
+                app.open_quota_editor("peer-a-id", sol(), None, window, cx);
+                app.sharing
+                    .amount
+                    .update(cx, |s, cx| s.set_value("5", window, cx));
+            })
+        })
+        .unwrap();
+    }
+
+    /// The limit changed elsewhere while its editor was open: nothing is
+    /// saved until the owner has seen it, then the change is based on it.
+    #[gpui_kit::test]
+    fn a_limit_changed_while_editing_is_shown_first(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        moved_on(&h, access("r1b", codex_shared()), cx);
+        edit_limit(&h, cx);
+        let mut theirs = access("r2", codex_shared());
+        theirs["outgoing"]["quotas"] = json!([{
+            "scope": { "provider_id": "codex", "model_id": "gpt-6.2-sol" },
+            "limit": { "kind": "finite", "limit_tokens": "2000000", "window": "daily" },
+            "active": true,
+            "usage": { "known_tokens": "1500000", "estimated_tokens": "0",
+                       "has_unknown_usage": false }
+        }]);
+        moved_on(&h, theirs, cx);
+        cx.update(|cx| h.app.update(cx, |app, cx| app.save_quota(cx)));
+        cx.run_until_parked();
+        assert!(h.requests.try_recv().is_err(), "nothing written");
+        cx.update(|cx| {
+            let app = h.app.read(cx);
+            let error = &app.sharing.errors[&("peer-a-id".to_string(), Op::Quota(sol()))];
+            assert!(
+                error.contains("changed elsewhere and is now 2M tokens a day"),
+                "{error}"
+            );
+        });
+        // Saved again: an update of that limit, which keeps its usage.
+        cx.update(|cx| h.app.update(cx, |app, cx| app.save_quota(cx)));
+        cx.run_until_parked();
+        let write = h.next();
+        assert_eq!(write["method"], "_querymt/mesh/setPeerQuota");
+        assert_eq!(write["params"]["operation"], "update");
+    }
+
+    /// Another agent's page starts afresh, and a write started for the
+    /// previous one does not touch it.
+    #[gpui_kit::test]
+    fn another_agent_starts_afresh(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        custom_draft(&h, cx);
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.stop_sharing("test-agent", "peer-a-id", cx)
+            })
+        });
+        cx.run_until_parked();
+        let write = h.next();
+        let base = crate::store::mesh_access::Outgoing {
+            source: None,
+            revision: "o1".into(),
+            grant: PeerGrant::None,
+            quotas: Vec::new(),
+        };
+        cx.update(|cx| {
+            h.app.update(cx, |app, _| {
+                // Off the Mesh page, so no frame switches back meanwhile.
+                app.page = Page::Inbox;
+                app.sharing.sync("other-agent", &Default::default());
+                assert!(app.sharing.drafts.is_empty());
+                assert!(app.sharing.busy.is_empty());
+                // The other agent's draft for a peer with the same ID.
+                let mut draft = GrantDraft::new(&base);
+                draft.set_mode("full");
+                app.sharing.drafts.insert("peer-a-id".into(), draft);
+            })
+        });
+        h.reply(
+            &write,
+            json!({ "version": 1, "peer_id": "peer-a-id", "outgoing": {
+                "revision": "r2", "grant": { "mode": "none" }, "quotas": [] } }),
+            cx,
+        );
+        cx.update(|cx| {
+            let app = h.app.read(cx);
+            assert!(app.sharing.drafts.contains_key("peer-a-id"), "untouched");
+        });
+    }
+
+    /// Stop sharing refused: the owner's draft is still there.
+    #[gpui_kit::test]
+    fn a_refused_stop_keeps_the_draft(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        custom_draft(&h, cx);
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.stop_sharing("test-agent", "peer-a-id", cx)
+            })
+        });
+        cx.run_until_parked();
+        let write = h.next();
+        h.reply(
+            &write,
+            json!({ "code": -32000, "message": "mesh access store unavailable",
+                    "data": { "code": "mesh_access_unavailable" } }),
+            cx,
+        );
+        cx.update(|cx| {
+            let app = h.app.read(cx);
+            assert!(app.sharing.drafts.contains_key("peer-a-id"));
+            assert!(
+                app.sharing
+                    .errors
+                    .contains_key(&("peer-a-id".to_string(), Op::Stop))
+            );
+        });
+    }
+
+    /// A provider no longer offered here cannot be dropped while a save
+    /// runs: that save would not include it.
+    #[gpui_kit::test]
+    fn an_unavailable_provider_waits_for_the_save(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        moved_on(
+            &h,
+            access(
+                "r2",
+                json!({ "mode": "custom", "sessions": false, "filesystem": false,
+                        "shell": false, "providers": [
+                            { "provider_id": "gone", "models": { "mode": "all" } } ] }),
+            ),
+            cx,
+        );
+        custom_draft(&h, cx);
+        save_grant(&h, cx);
+        let _write = h.next();
+        h.render(cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(h.handle, cx);
+        let at = vcx
+            .debug_bounds("drop-provider-gone")
+            .expect("the unavailable provider")
+            .center();
+        vcx.simulate_click(at, gpui_kit::Modifiers::none());
+        cx.update(|cx| {
+            let draft = &h.app.read(cx).sharing.drafts["peer-a-id"];
+            assert!(matches!(&draft.grant, PeerGrant::Custom { providers, .. }
+                if providers.iter().any(|p| p.provider_id == "gone")));
+        });
+    }
+
+    /// A refresh failed: the last read stays, with a note and a retry.
+    #[gpui_kit::test]
+    fn a_failed_refresh_says_so(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| {
+                    s.load_peer_sharing("test-agent", "peer-a-id", cx)
+                })
+            })
+        });
+        cx.run_until_parked();
+        let read = h.next();
+        h.reply(
+            &read,
+            json!({ "code": -32000, "message": "mesh access store unavailable",
+                    "data": { "code": "mesh_access_unavailable" } }),
+            cx,
+        );
+        h.render(cx);
+        let shown = gpui_kit::VisualTestContext::from_window(h.handle, cx)
+            .debug_bounds("sharing-refresh-error")
+            .is_some();
+        assert!(shown);
+    }
+
+    /// Editors close with what they belong to: the limit editor with its
+    /// peer, the models dialog without the peer's access.
+    #[gpui_kit::test]
+    fn editors_close_when_their_content_goes(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        moved_on(&h, access("r1b", codex_shared()), cx);
+        edit_limit(&h, cx);
+        h.render(cx);
+        assert!(cx.update(|cx| h.app.read(cx).sharing.edit.is_some()));
+        cx.update(|cx| h.app.update(cx, |app, _| app.sharing.open = None));
+        h.render(cx);
+        assert!(cx.update(|cx| h.app.read(cx).sharing.edit.is_none()));
+        cx.update(|cx| {
+            h.app.update(cx, |app, _| {
+                app.sharing.models_modal = Some(("peer-unknown".into(), "codex".into()));
+            })
+        });
+        h.render(cx);
+        assert!(cx.update(|cx| !h.app.read(cx).sharing.editor_open()));
+    }
+
+    /// Each finite limit is in one place: its provider's block when that can
+    /// draw it, else Saved limits.
+    #[test]
+    fn each_limit_has_one_place() {
+        let catalog: Vec<ShareableProvider> = serde_json::from_value(json!([
+            { "provider_id": "codex", "models": [
+                { "model_id": "gpt-6.2-sol", "finite_quota_supported": true },
+                { "model_id": "gpt-6.2-luna", "finite_quota_supported": true } ] }
+        ]))
+        .unwrap();
+        let grant = |models: ModelSelection| PeerGrant::Custom {
+            sessions: false,
+            filesystem: false,
+            shell: false,
+            providers: vec![
+                ProviderGrant {
+                    provider_id: "codex".into(),
+                    models,
+                },
+                ProviderGrant {
+                    provider_id: "gone".into(),
+                    models: ModelSelection::All,
+                },
+            ],
+        };
+        let picked = grant(ModelSelection::Selected {
+            model_ids: vec!["gpt-6.2-sol".into(), "gpt-6.2-retired".into()],
+        });
+        let here = |scope: QuotaScope| in_provider_row(&catalog, &picked, &scope);
+        assert!(here(QuotaScope::provider("codex")));
+        assert!(here(QuotaScope::model("codex", "gpt-6.2-sol")));
+        // Not picked, not offered here, or its provider not offered here.
+        assert!(!here(QuotaScope::model("codex", "gpt-6.2-luna")));
+        assert!(!here(QuotaScope::model("codex", "gpt-6.2-retired")));
+        assert!(!here(QuotaScope::provider("gone")));
+        assert!(!here(QuotaScope::provider("openai")));
+        let all = grant(ModelSelection::All);
+        assert!(in_provider_row(
+            &catalog,
+            &all,
+            &QuotaScope::model("codex", "gpt-6.2-luna")
+        ));
+        assert!(!in_provider_row(
+            &catalog,
+            &PeerGrant::Full,
+            &QuotaScope::provider("codex")
+        ));
+    }
+
+    /// The busy notice lasts while the refused request holds tokens.
+    #[test]
+    fn the_busy_notice_follows_the_held_tokens() {
+        let quota = |used: u64, reserved: u64, window: &str| -> PeerQuota {
+            serde_json::from_value(json!({
+                "scope": { "provider_id": "codex" },
+                "limit": { "kind": "finite", "limit_tokens": "1000", "window": "daily" },
+                "active": true,
+                "usage": { "known_tokens": used.to_string(), "estimated_tokens": "0",
+                           "has_unknown_usage": false,
+                           "reserved_tokens": reserved.to_string(),
+                           "window_started_at": window }
+            }))
+            .unwrap()
+        };
+        let then = Hold::of(&quota(10, 50, "d1"));
+        // Settled, but tokens still held: not over.
+        assert!(!then.over(&Hold::of(&quota(20, 30, "d1"))));
+        // Released without settling anything: over.
+        assert!(then.over(&Hold::of(&quota(10, 0, "d1"))));
+        // A new window: over.
+        assert!(then.over(&Hold::of(&quota(10, 50, "d2"))));
+        // Nothing held when refused: settled usage is the sign.
+        let unheld = Hold::of(&quota(10, 0, "d1"));
+        assert!(!unheld.over(&Hold::of(&quota(10, 0, "d1"))));
+        assert!(unheld.over(&Hold::of(&quota(15, 0, "d1"))));
     }
 }

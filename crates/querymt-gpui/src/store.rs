@@ -1282,6 +1282,18 @@ impl AgentRuntime {
             .unwrap_or_else(|| crate::util::short_peer(id))
     }
 
+    /// Keep the names the mesh list gives its nodes, for when they go
+    /// offline. A blank label is no name.
+    fn remember_peer_labels(&mut self) {
+        for n in self
+            .mesh_nodes
+            .iter()
+            .filter(|n| !n.label.trim().is_empty())
+        {
+            self.peer_labels.insert(n.id.clone(), n.label.clone());
+        }
+    }
+
     /// Models served by a mesh node without a `node_label` take the node's
     /// name from the mesh list.
     fn name_model_nodes(&mut self) {
@@ -2896,6 +2908,7 @@ impl AgentsStore {
             rpc.close();
         }
         rt.tasks.clear();
+        mesh_access::connection_replaced(&mut rt.sharing);
         rt.generation += 1;
         // Actions in flight belonged to the old connection.
         rt.pending.clear();
@@ -3061,6 +3074,7 @@ impl AgentsStore {
                 rpc.close();
             }
             rt.tasks.clear();
+            mesh_access::connection_replaced(&mut rt.sharing);
             rt.state = ConnState::Idle;
             rt.pid = None;
             rt.exit = None;
@@ -4993,9 +5007,7 @@ async fn load_extras(
                         })
                         .collect();
                     rt.mesh_nodes.sort_by_key(|a| a.label.to_lowercase());
-                    for n in rt.mesh_nodes.iter().filter(|n| !n.label.is_empty()) {
-                        rt.peer_labels.insert(n.id.clone(), n.label.clone());
-                    }
+                    rt.remember_peer_labels();
                     rt.name_model_nodes();
                     rt.managed_peers = mesh_access::managed_peers(&v);
                 }
@@ -5077,9 +5089,18 @@ mod tests {
             Some("peer-b"),
             "the catalog's label wins"
         );
-        // A peer that went offline keeps the name it had.
-        rt.peer_labels.insert(PEER_A.into(), "peer-a".into());
+        // A peer that went offline keeps the name it had; a blank label is
+        // not remembered as one.
+        rt.mesh_nodes.push(MeshNode {
+            id: "12D3KooWExamplePeerIdForTests000000000000000000003".into(),
+            label: "  ".into(),
+            active_sessions: 0,
+            capabilities: Vec::new(),
+            transport: String::new(),
+        });
+        rt.remember_peer_labels();
         rt.mesh_nodes.clear();
+        assert_eq!(rt.peer_labels.len(), 1);
         assert_eq!(rt.peer_name(PEER_A), "peer-a");
         assert_eq!(
             rt.peer_name("12D3KooWExamplePeerIdForTests000000000000000000002"),

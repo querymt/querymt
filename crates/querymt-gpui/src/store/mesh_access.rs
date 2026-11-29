@@ -1248,7 +1248,9 @@ impl GrantDraft {
             return;
         }
         if server.grant == self.base {
+            // Back to what the draft started from: nothing to decide.
             self.base_revision = server.revision.clone();
+            self.changed_elsewhere.clear();
             return;
         }
         self.changed_elsewhere = grant_changes(&self.base, &server.grant);
@@ -1281,6 +1283,17 @@ pub struct PeerSharing {
     /// Completed writes: a read that started before one is outdated.
     writes: u64,
     refresh_scheduled: bool,
+}
+
+/// The connection was replaced (or closed): its reads and scheduled
+/// refreshes will not complete, so nothing may wait on them. What was read
+/// stays shown until the new connection reads it again.
+pub(super) fn connection_replaced(sharing: &mut SharingMap) {
+    for s in sharing.values_mut() {
+        s.loading = false;
+        s.reread = false;
+        s.refresh_scheduled = false;
+    }
 }
 
 impl PeerSharing {
@@ -1416,14 +1429,16 @@ impl AgentsStore {
         rt.tasks.retain(|t| !t.is_ready());
     }
 
-    /// Write `write` against the latest known revision. The confirmed state
-    /// replaces `outgoing`; a refusal leaves it and a conflict re-reads the
-    /// peer. The task tells the caller how it went.
+    /// Write `write` against `expected`, the revision it was made from, or
+    /// else the latest known one. The confirmed state replaces `outgoing`;
+    /// a refusal leaves it and a conflict re-reads the peer. The task tells
+    /// the caller how it went.
     pub fn write_peer_sharing(
         &mut self,
         id: &str,
         peer: &str,
         write: Write,
+        expected: Option<String>,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), AccessError>> {
         let Some(rt) = self.runtime.get_mut(id) else {
@@ -1436,12 +1451,12 @@ impl AgentsStore {
                 "The agent is not connected.".into(),
             )));
         };
-        let Some(revision) = rt
-            .sharing
-            .get(peer)
-            .and_then(|s| s.access.as_ref())
-            .map(|a| a.outgoing.revision.clone())
-        else {
+        let Some(revision) = expected.or_else(|| {
+            rt.sharing
+                .get(peer)
+                .and_then(|s| s.access.as_ref())
+                .map(|a| a.outgoing.revision.clone())
+        }) else {
             return Task::ready(Err(AccessError::Other(
                 "This peer's sharing has not loaded yet.".into(),
             )));
@@ -1921,6 +1936,20 @@ mod tests {
         assert_eq!(draft.base_revision, "r3");
     }
 
+    /// The saved grant changes elsewhere, then back to what the draft
+    /// started from: there is nothing left to decide.
+    #[test]
+    fn a_change_elsewhere_undone_clears_the_conflict() {
+        let mut draft = GrantDraft::new(&outgoing("r1", PeerGrant::None));
+        draft.set_mode("full");
+        draft.follow(&outgoing("r2", PeerGrant::Full));
+        assert!(!draft.can_save());
+        draft.follow(&outgoing("r3", PeerGrant::None));
+        assert!(draft.changed_elsewhere.is_empty());
+        assert_eq!(draft.base_revision, "r3");
+        assert!(draft.can_save());
+    }
+
     #[test]
     fn draft_rules() {
         let mut draft = GrantDraft::new(&outgoing("r", PeerGrant::None));
@@ -2166,6 +2195,37 @@ mod tests {
         }
     }
 
+    /// A read the old connection never answered does not keep the new one
+    /// from reading.
+    #[gpui_kit::test]
+    fn a_read_cut_off_by_a_reconnect_does_not_block_the_next(cx: &mut gpui_kit::TestAppContext) {
+        let h = Harness::new(cx);
+        h.load(cx);
+        h.store.update(cx, |s, cx| {
+            s.load_peer_sharing("test-agent", "12D3KooWPeer", cx)
+        });
+        cx.run_until_parked();
+        let _lost = h.next();
+        assert!(h.sharing(cx).loading);
+        let requests = h.store.update(cx, |s, cx| {
+            s.disconnect("test-agent", cx);
+            let (_rpc, requests) = s.rpc_for_test("test-agent");
+            s.runtime_mut_for_test("test-agent").state = crate::store::ConnState::Connected;
+            requests
+        });
+        assert!(
+            !h.sharing(cx).loading,
+            "nothing waits on the old connection"
+        );
+        assert!(h.sharing(cx).access.is_some(), "the last read stays shown");
+        h.store.update(cx, |s, cx| {
+            s.load_peer_sharing("test-agent", "12D3KooWPeer", cx)
+        });
+        cx.run_until_parked();
+        let read: Value = serde_json::from_str(&requests.try_recv().expect("a new read")).unwrap();
+        assert_eq!(read["method"], "_querymt/mesh/getPeerAccess");
+    }
+
     #[gpui_kit::test]
     fn a_change_hint_re_reads_the_peer_once(cx: &mut gpui_kit::TestAppContext) {
         let h = Harness::new(cx);
@@ -2211,6 +2271,7 @@ mod tests {
                 "test-agent",
                 "12D3KooWPeer",
                 Write::Grant(PeerGrant::None),
+                None,
                 cx,
             )
         });
@@ -2244,6 +2305,7 @@ mod tests {
                 "test-agent",
                 "12D3KooWPeer",
                 Write::Reset(QuotaScope::model("codex", "gpt-6.2-sol")),
+                None,
                 cx,
             )
         });
@@ -2288,6 +2350,7 @@ mod tests {
                 "test-agent",
                 "12D3KooWPeer",
                 Write::Grant(PeerGrant::None),
+                None,
                 cx,
             )
         });

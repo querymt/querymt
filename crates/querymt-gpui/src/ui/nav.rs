@@ -1143,16 +1143,19 @@ mod tests {
             let rig = rig(cx);
             update(cx, &rig, |app, _, cx| app.go(Page::Inbox, cx));
             update(cx, &rig, |app, _, cx| app.go(Page::Mesh, cx));
-            update(cx, &rig, |app, window, cx| {
-                app.app_focus.focus(window, cx);
+            update(cx, &rig, |app, window, cx| app.app_focus.focus(window, cx));
+            // An open sharing dialog is an overlay (checked before a frame:
+            // this fixture has no sharing data, so a frame closes it).
+            let covered = rig.app.update(cx, |app, cx| {
                 app.sharing.open_models_modal_for_test("peer-a", "codex");
+                app.overlay_open(cx)
             });
-            keys(cx, &rig, "backspace");
-            assert_eq!(route(cx, &rig), Some(Route::Mesh));
+            assert!(covered);
             // Closed, Backspace goes back again.
             update(cx, &rig, |app, _, _| {
                 app.sharing.close_editor();
             });
+            assert!(!rig.app.update(cx, |app, cx| app.overlay_open(cx)));
             keys(cx, &rig, "backspace");
             assert_eq!(route(cx, &rig), Some(Route::Inbox));
         }
