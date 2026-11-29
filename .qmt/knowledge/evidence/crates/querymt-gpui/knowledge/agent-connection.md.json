@@ -39,7 +39,7 @@
     },
     "row:crates/querymt-gpui/src/store/launch.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:bc7c3a4942b94dd8c1fa89111cc04a95c8ee6d6649da9cc551e18ff36bb8c2be"
+        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:f94cdbdd83935cdc6c1aff7eef3630c9bf2a965c16832fcbe4e58fb7b71c1557"
       },
       "text": "sha256-v1:e35df6dd6512ffe89eb69bea9e115564473b9a179d862d2a5aae6f473eaa41c8"
     },
@@ -94,9 +94,9 @@
     "section:[\"Agent connections, RPC routing and the store\",\"Connecting\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:8d4fde80b80320ad3d6bf6b5804a67737293bacf7c5466cf34b14f6a88fdd7e1",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:331fb74ca98d600a",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:6beef48341116271",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:1333c746b3aa8b78",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:d5fb9993c882a914",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:b5a23e8ac604c2813081834b0390d5bcd656d98a56fa893b15113feb878186ed"
       },
       "text": "sha256-v1:c767aad5c809d01d1ba50f3cb7c2af4b993def642a7002a25bffc640f0ab9d4c"
@@ -104,9 +104,9 @@
     "section:[\"Agent connections, RPC routing and the store\",\"Extension calls\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:8d4fde80b80320ad3d6bf6b5804a67737293bacf7c5466cf34b14f6a88fdd7e1",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:331fb74ca98d600a",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:6beef48341116271",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:1333c746b3aa8b78",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:d5fb9993c882a914",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:b5a23e8ac604c2813081834b0390d5bcd656d98a56fa893b15113feb878186ed"
       },
       "text": "sha256-v1:7b188a734d773a15281d9fb05c1f73d7062aa507fbcd44e778470bcd6c220f2e"
@@ -114,9 +114,9 @@
     "section:[\"Agent connections, RPC routing and the store\",\"Failure and reconnect\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:8d4fde80b80320ad3d6bf6b5804a67737293bacf7c5466cf34b14f6a88fdd7e1",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:331fb74ca98d600a",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:6beef48341116271",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:1333c746b3aa8b78",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:d5fb9993c882a914",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:b5a23e8ac604c2813081834b0390d5bcd656d98a56fa893b15113feb878186ed"
       },
       "text": "sha256-v1:eebd8ba66f3dac9ac9e620535c22241d88e8a950f5fe5bf8574864ddca4f5870"
@@ -124,9 +124,9 @@
     "section:[\"Agent connections, RPC routing and the store\",\"Files\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:8d4fde80b80320ad3d6bf6b5804a67737293bacf7c5466cf34b14f6a88fdd7e1",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:331fb74ca98d600a",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:6beef48341116271",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:1333c746b3aa8b78",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:d5fb9993c882a914",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:b5a23e8ac604c2813081834b0390d5bcd656d98a56fa893b15113feb878186ed"
       },
       "text": "sha256-v1:ea5f2b4fa61a783c9f04562e80c7e5d2cd1179da380b9d498c6a3e71d0f54099"
@@ -134,9 +134,9 @@
     "section:[\"Agent connections, RPC routing and the store\",\"Generations\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:8d4fde80b80320ad3d6bf6b5804a67737293bacf7c5466cf34b14f6a88fdd7e1",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:331fb74ca98d600a",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:6beef48341116271",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:1333c746b3aa8b78",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:d5fb9993c882a914",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:b5a23e8ac604c2813081834b0390d5bcd656d98a56fa893b15113feb878186ed"
       },
       "text": "sha256-v1:2fd29fe94002535678f13380411e7ecba7ea26f9c47e5ea38b89a5e94d70a327"
@@ -144,9 +144,9 @@
     "section:[\"Agent connections, RPC routing and the store\",\"Inbound routing (`on_incoming`)\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:8d4fde80b80320ad3d6bf6b5804a67737293bacf7c5466cf34b14f6a88fdd7e1",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:331fb74ca98d600a",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:6beef48341116271",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:1333c746b3aa8b78",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:d5fb9993c882a914",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:b5a23e8ac604c2813081834b0390d5bcd656d98a56fa893b15113feb878186ed"
       },
       "text": "sha256-v1:6e0728990dff66e16157ced4d9c02b714f33b13e7fbb93cbb858206a67c3b794"
@@ -154,9 +154,9 @@
     "section:[\"Agent connections, RPC routing and the store\",\"Persistence\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:8d4fde80b80320ad3d6bf6b5804a67737293bacf7c5466cf34b14f6a88fdd7e1",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:331fb74ca98d600a",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:6beef48341116271",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:1333c746b3aa8b78",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:d5fb9993c882a914",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:b5a23e8ac604c2813081834b0390d5bcd656d98a56fa893b15113feb878186ed"
       },
       "text": "sha256-v1:658756aecfa08c28520b06e067036e8212cc2e4dc2940cda2fbeee270f591c93"
@@ -164,9 +164,9 @@
     "section:[\"Agent connections, RPC routing and the store\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:8d4fde80b80320ad3d6bf6b5804a67737293bacf7c5466cf34b14f6a88fdd7e1",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:331fb74ca98d600a",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:6beef48341116271",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:1333c746b3aa8b78",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:d5fb9993c882a914",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:b5a23e8ac604c2813081834b0390d5bcd656d98a56fa893b15113feb878186ed"
       },
       "text": "sha256-v1:22da13ae3861bfb2c3624c2192ca4ecf2b0454136823d35deebd5ff9ac90b36a"
