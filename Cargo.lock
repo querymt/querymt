@@ -15274,6 +15274,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-keyring-store"
+version = "0.6.0"
+dependencies = [
+ "apple-native-keyring-store",
+ "async-io",
+ "base64 0.23.1",
+ "dirs 7.0.0",
+ "futures-lite",
+ "getrandom 0.4.3",
+ "keyring-core",
+ "libc",
+ "linux-keyutils-keyring-store",
+ "log",
+ "rustix",
+ "secret-service",
+ "serde_json",
+ "sha2 0.11.1",
+ "socket2 0.6.5",
+ "tempfile",
+ "windows-native-keyring-store",
+ "zbus",
+]
+
+[[package]]
 name = "querymt-mobile-ffi"
 version = "0.6.0"
 dependencies = [
@@ -15387,17 +15411,12 @@ version = "0.6.0"
 dependencies = [
  "anthropic-auth",
  "anyhow",
- "apple-native-keyring-store",
- "async-io",
  "async-trait",
  "base64 0.23.1",
  "dirs 7.0.0",
- "futures-lite",
  "getrandom 0.4.3",
  "keyring-core",
  "kimi-auth",
- "libc",
- "linux-keyutils-keyring-store",
  "log",
  "oauth2",
  "openai-auth",
@@ -15406,14 +15425,12 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry-semantic-conventions",
  "opentelemetry_sdk",
+ "querymt-keyring-store",
  "querymt-workspace-hack",
  "reqwest 0.13.5",
- "rustix",
- "secret-service",
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "socket2 0.6.5",
  "tempfile",
  "tokio",
  "tonic",
@@ -15422,8 +15439,6 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
- "windows-native-keyring-store",
- "zbus",
 ]
 
 [[package]]

@@ -15,6 +15,7 @@ members = [
     "crates/cli",
     "crates/provider-common",
     "crates/querymt-utils",
+    "crates/keyring-store",
     "crates/service-client",
     "crates/qmacp",
     "crates/qmcp",
@@ -131,6 +132,12 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # always bump these two together.
 pyo3 = { version = "0.30", features = ["abi3-py310"] }
 pyo3-async-runtimes = { version = "0.30", features = ["attributes", "tokio-runtime"] }
+# keyring-core and the platform credential stores (versions as in Cargo.lock).
+keyring-core = "1.1.0"
+apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
+windows-native-keyring-store = "1.1.0"
+linux-keyutils-keyring-store = "1.0.0"
+secret-service = { version = "5.2.0", features = ["crypto-rust"] }
 
 [profile.dev]
 debug = "line-tables-only"
