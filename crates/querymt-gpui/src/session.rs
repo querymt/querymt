@@ -532,6 +532,9 @@ pub enum ItemKind {
     Notice {
         text: String,
         error: bool,
+        /// Explanation lines: shown as a card with `text` as its title
+        /// (e.g. which usage limit was reached and when it resets).
+        detail: Vec<String>,
     },
     /// Context-compaction boundary (desktop `SessionCompactionDivider`).
     Compaction(Box<Compaction>),

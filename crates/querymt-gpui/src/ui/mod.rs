@@ -17,6 +17,7 @@ mod md;
 pub(crate) use md::view_style;
 mod mermaid;
 mod mesh;
+mod mesh_sharing;
 pub(crate) mod model_picker;
 mod nav;
 mod preview;
@@ -277,6 +278,8 @@ pub struct QmtApp {
     invite_qr: bool,
     invite_ttl: &'static str,
     invite_uses: Entity<InputState>,
+    /// Mesh page: peer sharing editor (open peer, drafts, limit editor).
+    sharing: mesh_sharing::SharingPage,
     settings_tab: SettingsTab,
     /// Settings is recording the quick panel's shortcut: the next key
     /// combination becomes it.
@@ -529,6 +532,8 @@ impl QmtApp {
         subs.push(workspaces.subscribe(window, cx));
         let (log_view, log_sub) = log_view::LogView::new(window, cx);
         subs.push(log_sub);
+        let sharing = mesh_sharing::SharingPage::new(window, cx);
+        subs.extend(sharing.subscribe(window, cx));
         let pane = {
             let (store, scroll) = (store.clone(), smooth_scroll.clone());
             cx.new(|cx| session_pane::SessionPane::new(store, scroll, window, cx))
@@ -574,6 +579,7 @@ impl QmtApp {
             invite_qr: false,
             invite_ttl: "24h",
             invite_uses,
+            sharing,
             settings_tab,
             #[cfg(not(target_family = "wasm"))]
             quick_recording: false,
@@ -762,6 +768,7 @@ impl QmtApp {
             || std::mem::take(&mut self.invite_form)
             || self.details.take().is_some()
             || self.close_workspace_overlay()
+            || (self.page == Page::Mesh && self.sharing.close_editor())
         {
             return true;
         }
@@ -1309,7 +1316,7 @@ impl Render for QmtApp {
             Page::Start => self.render_start(cx).into_any_element(),
             Page::Sessions => self.render_sessions(cx).into_any_element(),
             Page::Agents => self.render_agents(cx).into_any_element(),
-            Page::Mesh => self.render_mesh(cx).into_any_element(),
+            Page::Mesh => self.render_mesh(window, cx).into_any_element(),
             Page::Automations => self.render_automations(cx).into_any_element(),
             Page::Settings => self.render_settings(cx).into_any_element(),
             Page::Inbox => self.render_inbox(window, cx).into_any_element(),
@@ -1343,6 +1350,11 @@ impl Render for QmtApp {
             .or_else(|| {
                 self.model_picker
                     .update(cx, |picker, cx| picker.render_modal(radii, cx))
+            })
+            .or_else(|| {
+                (self.page == Page::Mesh)
+                    .then(|| self.render_share_models_modal(radii, cx))
+                    .flatten()
             })
             .or_else(|| self.render_automation_overlay(radii, cx))
             .or_else(|| self.render_workspace_overlay(radii, cx))

@@ -646,6 +646,7 @@ impl QmtApp {
             || self.workspace_overlay_open()
             || self.automation_overlay_open()
             || (self.page == Page::Settings && self.method_menu.is_some())
+            || (self.page == Page::Mesh && self.sharing.editor_open())
     }
 
     /// Give up on a session still to be opened: going elsewhere is a new
@@ -1134,6 +1135,29 @@ mod tests {
             });
             keys(cx, &rig, "backspace");
             assert_eq!(route(cx, &rig), Some(Route::Start));
+        }
+
+        /// A sharing dialog on the Mesh page keeps Backspace from leaving it.
+        #[gpui_kit::test]
+        fn backspace_stays_under_a_sharing_dialog(cx: &mut TestAppContext) {
+            let rig = rig(cx);
+            update(cx, &rig, |app, _, cx| app.go(Page::Inbox, cx));
+            update(cx, &rig, |app, _, cx| app.go(Page::Mesh, cx));
+            update(cx, &rig, |app, window, cx| app.app_focus.focus(window, cx));
+            // An open sharing dialog is an overlay (checked before a frame:
+            // this fixture has no sharing data, so a frame closes it).
+            let covered = rig.app.update(cx, |app, cx| {
+                app.sharing.open_models_modal_for_test("peer-a", "codex");
+                app.overlay_open(cx)
+            });
+            assert!(covered);
+            // Closed, Backspace goes back again.
+            update(cx, &rig, |app, _, _| {
+                app.sharing.close_editor();
+            });
+            assert!(!rig.app.update(cx, |app, cx| app.overlay_open(cx)));
+            keys(cx, &rig, "backspace");
+            assert_eq!(route(cx, &rig), Some(Route::Inbox));
         }
 
         #[gpui_kit::test]

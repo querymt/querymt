@@ -114,7 +114,7 @@ fn parse_zone_tab(tab: &str) -> Vec<String> {
 /// A mesh peer id shortened for display: `12D3KooWAbCd…WxYz1234`.
 pub fn short_peer(id: &str) -> String {
     let chars: Vec<char> = id.chars().collect();
-    if chars.len() <= 24 {
+    if chars.len() <= 21 {
         return id.to_string();
     }
     let head: String = chars[..12].iter().collect();

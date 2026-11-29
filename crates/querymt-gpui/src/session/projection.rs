@@ -434,8 +434,19 @@ impl Projection {
 
     /// Add a client note after the last turn.
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool) {
+        self.push_notice_with(text.into(), error, Vec::new());
+    }
+
+    /// A notice card after the last turn: a title and the lines explaining
+    /// it (e.g. which usage limit was reached and when it resets).
+    pub fn push_notice_card(&mut self, title: impl Into<String>, detail: Vec<String>) {
+        self.push_notice_with(title.into(), true, detail);
+    }
+
+    fn push_notice_with(&mut self, text: String, error: bool, detail: Vec<String>) {
         let anchor = self.slices.last().map(|s| s.id.clone());
-        self.overlay.push_notice(text, error, anchor.clone());
+        self.overlay
+            .push_notice_detail(text, error, detail, anchor.clone());
         match anchor {
             Some(id) => {
                 self.rebuilt_turns = 0;
@@ -477,6 +488,7 @@ fn notice_item(notice: &Notice) -> Item {
         kind: ItemKind::Notice {
             text: notice.text.clone(),
             error: notice.error,
+            detail: notice.detail.clone(),
         },
     }
 }
@@ -607,6 +619,7 @@ fn project_turn(
                                 .clone()
                                 .unwrap_or_else(|| "Failed to send the prompt.".into()),
                             error: true,
+                            detail: Vec::new(),
                         },
                     });
                 }
