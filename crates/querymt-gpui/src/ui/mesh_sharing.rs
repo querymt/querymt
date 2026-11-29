@@ -474,6 +474,13 @@ impl QmtApp {
 
     /// Edit `peer`'s draft (created from the saved grant on first edit).
     fn edit_draft(&mut self, peer: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut GrantDraft)) {
+        // A grant write running (Save or Stop sharing) would drop the edit.
+        let writing = [Op::Grant, Op::Stop]
+            .into_iter()
+            .any(|op| self.sharing.busy.contains(&(peer.to_string(), op)));
+        if writing {
+            return;
+        }
         if let Some(draft) = self.sharing_draft(peer, cx) {
             f(draft);
         }
@@ -997,9 +1004,10 @@ impl QmtApp {
         let grant = draft.as_ref().map_or(&saved.grant, |d| &d.grant).clone();
         let mode = mode_of(&grant);
         let grant_key = (peer.id.clone(), Op::Grant);
-        let saving = self.sharing.busy.contains(&grant_key);
         let stop_key = (peer.id.clone(), Op::Stop);
         let stopping = self.sharing.busy.contains(&stop_key);
+        // Stop sharing writes the grant too: no edits while either runs.
+        let saving = self.sharing.busy.contains(&grant_key) || stopping;
         let name = peer.name.clone();
 
         // ---- header: which direction this is, and the quick way out
@@ -3146,6 +3154,20 @@ mod tests {
         cx.update(|cx| {
             let app = h.app.read(cx);
             assert!(app.sharing.drafts.contains_key("peer-a-id"), "untouched");
+        });
+    }
+
+    /// No edits while Stop sharing runs: its success would drop them.
+    #[gpui_kit::test]
+    fn no_edits_while_stopping(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        moved_on(&h, access("r2", codex_shared()), cx);
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.stop_sharing("test-agent", "peer-a-id", cx);
+                app.edit_draft("peer-a-id", cx, |d| d.set_mode("full"));
+                assert!(!app.sharing.drafts.contains_key("peer-a-id"));
+            })
         });
     }
 
