@@ -745,6 +745,11 @@ pub enum AgentEventKind {
         #[typeshare(serialized_as = "any")]
         commands: serde_json::Value,
     },
+    /// The tools the session offers may have changed (a server change, a
+    /// server's own tool list change, or a turn that offers another set).
+    /// A hint to read the tool inventory again, and it may repeat for one
+    /// change. Live-only: the inventory is authoritative.
+    ToolsChanged,
     HookNotice {
         event_name: String,
         message: String,
@@ -1302,6 +1307,7 @@ impl AgentEventKind {
             Self::TodoPlanRestored { .. } => "todo_plan_restored",
             Self::SkillProblemsChanged { .. } => "skill_problems_changed",
             Self::SlashCommandsChanged { .. } => "slash_commands_changed",
+            Self::ToolsChanged => "tools_changed",
             Self::HookNotice { .. } => "hook_notice",
             Self::SnapshotStart { .. } => "snapshot_start",
             Self::SnapshotEnd { .. } => "snapshot_end",
@@ -1623,6 +1629,10 @@ pub fn classify_durability(kind: &AgentEventKind) -> Durability {
         // durable kind older journal loaders do not know would make stored
         // sessions unreadable there.
         AgentEventKind::SlashCommandsChanged { .. } => Durability::Ephemeral,
+        // Rationale: a hint to read the inventory again, which is
+        // authoritative; a durable kind would make stored sessions unreadable
+        // for older loaders.
+        AgentEventKind::ToolsChanged => Durability::Ephemeral,
 
         // ── Durable: accounting ledger ──────────────────────────────
         // Rationale: the start must survive a crash to expose unresolved
@@ -2685,6 +2695,16 @@ mod tests {
                 "data": {"commands": [{"name": "compact"}]}
             })
         );
+    }
+
+    #[test]
+    fn tools_changed_is_ephemeral() {
+        let kind = AgentEventKind::ToolsChanged;
+        assert_eq!(classify_durability(&kind), Durability::Ephemeral);
+        let wire = serde_json::to_value(&kind).unwrap();
+        assert_eq!(wire, serde_json::json!({"type": "tools_changed"}));
+        let back: AgentEventKind = serde_json::from_value(wire).unwrap();
+        assert!(matches!(back, AgentEventKind::ToolsChanged));
     }
 
     // ── StopType -> StopReason conversion ──────────────────────────────────

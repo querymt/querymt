@@ -782,6 +782,7 @@ pub const QMT_NOTIFICATION_SCHEDULES_CHANGED: &str = "querymt/schedules/changed"
 pub const QMT_NOTIFICATION_DELEGATION_UPDATE: &str = "querymt/session/delegationUpdate";
 pub const QMT_NOTIFICATION_DELEGATE_MODELS_CHANGED: &str = "querymt/session/delegateModelsChanged";
 pub const QMT_NOTIFICATION_MCP_AUTH_REQUIRED: &str = "querymt/session/mcpAuthRequired";
+pub const QMT_NOTIFICATION_TOOLS_CHANGED: &str = "querymt/session/toolsChanged";
 pub const QMT_NOTIFICATION_INPUT_STATE: &str = "querymt/session/inputState";
 pub const QMT_NOTIFICATION_RUNTIME_CHANGED: &str = "querymt/session/runtimeChanged";
 pub const QMT_NOTIFICATION_AGENTS_CHANGED: &str = "querymt/agents/changed";
@@ -884,6 +885,17 @@ pub fn mcp_auth_required_notification(
     ext_notification(
         QMT_NOTIFICATION_MCP_AUTH_REQUIRED,
         serde_json::to_value(params).expect("serialize mcp auth required notification"),
+    )
+}
+
+/// `querymt/session/toolsChanged`: a hint to read `querymt/session/tools` again.
+pub fn tools_changed_notification(session_id: &str) -> serde_json::Value {
+    ext_notification(
+        QMT_NOTIFICATION_TOOLS_CHANGED,
+        serde_json::to_value(crate::control::tool_inventory::ToolsChangedNotification {
+            session_id: session_id.to_string(),
+        })
+        .expect("serialize tools changed notification"),
     )
 }
 
@@ -1089,7 +1101,8 @@ fn querymt_session_id_from_request(method: &str, params: &serde_json::Value) -> 
         | "querymt/session/steer"
         | "querymt/session/queue"
         | "querymt/session/discardQueuedInput"
-        | "querymt/session/runtimeState" => params
+        | "querymt/session/runtimeState"
+        | "querymt/session/tools" => params
             .get("session_id")
             .or_else(|| params.get("sessionId"))
             .and_then(serde_json::Value::as_str)
@@ -2986,6 +2999,9 @@ impl AcpLiveEventTranslator {
                 *kind,
             )];
         }
+        if let AgentEventKind::ToolsChanged = event.kind() {
+            return vec![tools_changed_notification(event.session_id())];
+        }
         if let Some(notification) = input_state_notification(event) {
             return vec![notification];
         }
@@ -4808,6 +4824,7 @@ mod tests {
             "_querymt/session/queue",
             "querymt/session/discardQueuedInput",
             "querymt/session/runtimeState",
+            "querymt/session/tools",
         ] {
             assert_eq!(
                 querymt_session_id_from_request(

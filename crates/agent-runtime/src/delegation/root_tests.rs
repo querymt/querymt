@@ -364,6 +364,43 @@ async fn agent_whose_tools_exclude_delegate_cannot_delegate() {
     root.shutdown().await;
 }
 
+/// Covers session-tool-inventory / The inventory covers every session running
+/// on the agent, for a session run by a member: its actor is in the member's
+/// registry, not the root's.
+#[tokio::test]
+async fn tool_inventory_of_a_member_hosted_session() {
+    use crate::send_agent::SendAgent;
+    let (root, dir) = root_with_member(&[]).await;
+    let helper = root
+        .config
+        .roster()
+        .expect("roster")
+        .local_member("helper")
+        .expect("helper builds");
+    let (session_id, _) = helper
+        .create_delegation_session(
+            Some(dir.path().display().to_string()),
+            "parent-session".into(),
+        )
+        .await
+        .expect("member session");
+    assert!(root.registry.lock().await.get(&session_id).is_none());
+
+    let params = serde_json::json!({ "sessionId": session_id });
+    let response = root
+        .ext_method(crate::acp::protocol::ExtRequest::new(
+            "querymt/session/tools",
+            Arc::from(serde_json::value::RawValue::from_string(params.to_string()).unwrap()),
+        ))
+        .await
+        .expect("the inventory of the member's session");
+    let inventory: crate::control::tool_inventory::ToolInventoryResponse =
+        serde_json::from_str(response.0.get()).unwrap();
+    assert_eq!(inventory.session_id, session_id);
+    assert!(!inventory.tools.is_empty());
+    root.shutdown().await;
+}
+
 #[cfg(feature = "remote")]
 mod remote_members {
     use super::*;

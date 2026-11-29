@@ -1140,6 +1140,25 @@ impl SessionActorRef {
         }
     }
 
+    /// The tool inventory of a local session actor. A remote actor has none
+    /// here.
+    pub async fn tool_inventory(
+        &self,
+    ) -> Result<crate::control::tool_inventory::ToolInventoryResponse, AgentError> {
+        match self {
+            Self::Local(actor_ref) => actor_ref
+                .ask(messages::GetToolInventory)
+                .await
+                .map(|reply| reply.0)
+                .map_err(|e| AgentError::RemoteActor(e.to_string())),
+
+            #[cfg(feature = "remote")]
+            Self::Remote { .. } => Err(AgentError::Internal(
+                "the tools of a session hosted on another node cannot be read".into(),
+            )),
+        }
+    }
+
     /// Shutdown this session actor gracefully (local only for now).
     pub async fn shutdown(&self) -> Result<(), AgentError> {
         match self {

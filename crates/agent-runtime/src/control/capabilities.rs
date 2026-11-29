@@ -113,6 +113,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         "querymt/session/queue".to_string(),
         "querymt/session/discardQueuedInput".to_string(),
         "querymt/session/runtimeState".to_string(),
+        "querymt/session/tools".to_string(),
         "querymt/session/undo".to_string(),
         "querymt/session/redo".to_string(),
         "querymt/session/undoStack".to_string(),
@@ -196,6 +197,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         crate::acp::shared::QMT_NOTIFICATION_RUNTIME_CHANGED.to_string(),
         crate::acp::shared::QMT_NOTIFICATION_SESSION_PLANS_CHANGED.to_string(),
         crate::acp::shared::QMT_NOTIFICATION_MCP_AUTH_REQUIRED.to_string(),
+        crate::acp::shared::QMT_NOTIFICATION_TOOLS_CHANGED.to_string(),
         crate::control::elicitation_recovery::ELICITATION_RECOVERY_AUTHORITY_NOTIFICATION
             .to_string(),
         crate::control::elicitation_recovery::ELICITATION_RECOVERY_VALIDATION_FAILED_NOTIFICATION
@@ -274,5 +276,34 @@ mod tests {
             .remove("session_mcp_replace");
         let parsed: super::CapabilitiesInfo = serde_json::from_value(old).expect("old payload");
         assert!(!parsed.features.session_mcp_replace);
+    }
+
+    /// Covers session-tool-inventory / Inventory is advertised, through the
+    /// extension method a client calls.
+    #[tokio::test]
+    async fn inventory_is_advertised() {
+        use crate::send_agent::SendAgent;
+        let agent = crate::test_utils::TestAgent::new().await;
+        let response = agent
+            .handle
+            .ext_method(crate::acp::protocol::ExtRequest::new(
+                "querymt/capabilities",
+                std::sync::Arc::from(
+                    serde_json::value::RawValue::from_string("{}".into()).unwrap(),
+                ),
+            ))
+            .await
+            .expect("capabilities");
+        let wire: serde_json::Value = serde_json::from_str(response.0.get()).unwrap();
+
+        let has = |list: &str, name: &str| {
+            wire[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry == name)
+        };
+        assert!(has("methods", "querymt/session/tools"));
+        assert!(has("notifications", "querymt/session/toolsChanged"));
     }
 }

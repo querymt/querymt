@@ -239,6 +239,42 @@ impl LocalAgentHandle {
         ext_json_response(&state)
     }
 
+    /// `querymt/session/tools`: the tools a local turn of a running session
+    /// would offer now, what is left out and the session's MCP servers. A
+    /// session that is not running here (or runs on another node) is
+    /// `-32002`; nothing is loaded or started.
+    pub(super) async fn handle_ext_session_tools(
+        &self,
+        req: ExtRequest,
+    ) -> Result<ExtResponse, Error> {
+        #[derive(Debug, serde::Deserialize)]
+        struct ToolsRequest {
+            #[serde(alias = "sessionId")]
+            session_id: String,
+        }
+        let parsed: ToolsRequest = parse_session_op_request(&req)?;
+        let not_found = |message: String| {
+            Error::new(-32002, message.clone()).data(serde_json::json!({
+                "code": "session_not_found",
+                "message": message,
+                "sessionId": parsed.session_id,
+            }))
+        };
+        let Some(session) = self.running_session_ref(&parsed.session_id).await else {
+            return Err(not_found(format!(
+                "session {} is not running",
+                parsed.session_id
+            )));
+        };
+        if session.is_remote() {
+            return Err(not_found(
+                "the tools of sessions hosted on another node cannot be read".to_string(),
+            ));
+        }
+        let inventory = session.tool_inventory().await.map_err(Error::from)?;
+        ext_json_response(&inventory)
+    }
+
     #[doc(hidden)]
     pub async fn session_delivery_barrier(
         &self,

@@ -242,6 +242,18 @@ pub(super) async fn transition_before_llm_call(
         );
     }
 
+    // Clients read the inventory again when this turn offers another set than
+    // the previous one (design D7, item 3). The first turn of a runtime has no
+    // previous set and sends nothing; a server change or refresh that was
+    // announced already and left the same set sends nothing either.
+    let previous = env.runtime.last_offered_tools.lock().replace(new_hash);
+    if previous.is_some_and(|previous| previous != new_hash) {
+        config.emit_event(
+            &env.session_id,
+            querymt_agent_core::events::AgentEventKind::ToolsChanged,
+        );
+    }
+
     // The request's tool list and history. For a provider that declares
     // `tool_updates` this stores a baseline or a tool change when due, and the
     // list is the most recent baseline's; otherwise it is the tools offered now

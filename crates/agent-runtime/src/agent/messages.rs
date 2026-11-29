@@ -359,6 +359,16 @@ pub struct GetRuntime;
 #[derive(kameo::Reply)]
 pub struct SessionRuntimeReply(pub std::sync::Arc<crate::agent::core::SessionRuntime>);
 
+/// Get this session's tool inventory: the tools a local turn would offer now,
+/// the ones left out and why, and the MCP servers (`querymt/session/tools`).
+///
+/// NOT serializable — local actors only.
+pub struct GetToolInventory;
+
+/// Reply of [`GetToolInventory`].
+#[derive(kameo::Reply)]
+pub struct ToolInventoryReply(pub crate::control::tool_inventory::ToolInventoryResponse);
+
 // ══════════════════════════════════════════════════════════════════════════
 //  Remote-ready messages (new for kameo mesh support)
 // ══════════════════════════════════════════════════════════════════════════

@@ -121,10 +121,15 @@ pub(crate) fn idle_only_error(session_id: &str) -> Error {
 }
 
 /// The one place where a committed server change is announced to the
-/// session's clients. Group 4 (task 4.4) emits `AgentEventKind::ToolsChanged`
-/// here (design D7, item 1).
-fn announce_servers_changed(_config: &AgentConfig, session_id: &str) {
+/// session's clients: the ephemeral `AgentEventKind::ToolsChanged` (design D7,
+/// item 1), which reaches every client of the session as
+/// `querymt/session/toolsChanged`.
+fn announce_servers_changed(config: &AgentConfig, session_id: &str) {
     log::debug!("session={session_id}: MCP servers changed");
+    config.emit_event(
+        session_id,
+        querymt_agent_core::events::AgentEventKind::ToolsChanged,
+    );
 }
 
 /// Apply `plan` to `runtime`, whose client-supplied servers become

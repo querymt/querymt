@@ -90,6 +90,7 @@ fn ext_method_handler(method: &str) -> Option<ExtHandler> {
         "querymt/session/runtimeState" => {
             |h, req| Box::pin(h.handle_ext_session_runtime_state(req))
         }
+        "querymt/session/tools" => |h, req| Box::pin(h.handle_ext_session_tools(req)),
         "querymt/session/history" => |h, req| Box::pin(h.handle_ext_session_history(req)),
         "querymt/session/toolContent" => |h, req| Box::pin(h.handle_ext_session_tool_content(req)),
         "querymt/session/undo" => |h, req| Box::pin(h.handle_ext_session_undo(req)),

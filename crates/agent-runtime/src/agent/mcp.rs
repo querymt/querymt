@@ -339,6 +339,16 @@ const REDACTED: &str = "[redacted]";
 /// values (`1`, `true`) would destroy the message when replaced.
 const MIN_SCRUBBED_SECRET_LEN: usize = 8;
 
+/// The error text of a connected server for a log line: scrubbed with
+/// [`scrub_mcp_error`] when `scrub` holds the settings of a client-supplied
+/// server, unchanged for agent-provided servers (`None`).
+pub(crate) fn loggable_mcp_error(text: &str, scrub: Option<&McpServerConfig>) -> String {
+    match scrub {
+        Some(server) => scrub_mcp_error(text, server),
+        None => text.to_string(),
+    }
+}
+
 /// Remove the secrets of `server` from the text of a connection error before
 /// it is reported or logged: the URL is replaced by its reduced form, its
 /// query, fragment and credentials are removed wherever they appear, and

@@ -55,6 +55,23 @@ pub(crate) struct ConnectedServer {
     /// End of the connect limit of a client-supplied server, which also
     /// bounds listing again before publication.
     deadline: Option<tokio::time::Instant>,
+    /// The settings of a client-supplied server, whose error text is scrubbed
+    /// of its secrets before it is logged (`scrub_mcp_error`).
+    scrub: Option<crate::config::McpServerConfig>,
+}
+
+/// The warning for a failed second listing before publication. The error
+/// text of a client-supplied server (`scrub`) is scrubbed of its secrets.
+fn relist_warning(
+    name: &str,
+    message: &str,
+    scrub: Option<&crate::config::McpServerConfig>,
+) -> String {
+    let message = crate::agent::mcp::loggable_mcp_error(message, scrub);
+    format!(
+        "MCP server '{name}': listing its tools again before publishing failed: {message}; \
+         publishing the first listing"
+    )
 }
 
 /// How often [`ConnectedServer::publish`] lists a server again because it
@@ -119,9 +136,8 @@ impl ConnectedServer {
             }
             Err(err) => {
                 warn!(
-                    "MCP server '{}': listing its tools again before publishing failed: {}; \
-                     publishing the first listing",
-                    self.name, err.message
+                    "{}",
+                    relist_warning(&self.name, &err.message, self.scrub.as_ref())
                 );
                 self.pending.accept_stale();
             }
@@ -241,6 +257,7 @@ pub(crate) async fn connect_server(
             oauth: oauth_applied,
             pending,
             deadline,
+            scrub: client_supplied.then(|| config.clone()),
         })
     };
     let result = if let Some(deadline) = deadline {
@@ -595,7 +612,8 @@ async fn start_prepared(
             tool_state.clone(),
         )
         .with_tasks(config.tasks_enabled())
-        .with_permissions(connect_ctx.permissions().clone());
+        .with_permissions(connect_ctx.permissions().clone())
+        .with_scrub(connect_ctx.is_client_supplied(name).then(|| config.clone()));
         match generation {
             Some(generation) => handler.with_generation(generation),
             None => handler,
@@ -965,6 +983,20 @@ pub(crate) mod tests {
     }
 
     use querymt_agent_core::events::SkippedMcpKind;
+
+    /// The warning for a failed second listing hides a client-supplied
+    /// server's secrets; other servers' text is unchanged.
+    #[test]
+    fn relisting_warning_is_scrubbed_for_client_supplied_servers() {
+        let config = crate::config::McpServerConfig::stdio("docs", "cmd")
+            .with_env([("API_KEY".to_string(), "secret123".to_string())].into());
+        let message = "JSON-RPC error: invalid key secret123";
+
+        let scrubbed = relist_warning("docs", message, Some(&config));
+        assert!(!scrubbed.contains("secret123"), "{scrubbed}");
+        assert!(scrubbed.contains("invalid key [redacted]"), "{scrubbed}");
+        assert!(relist_warning("docs", message, None).contains("secret123"));
+    }
 
     #[tokio::test]
     async fn client_supplied_oauth_without_config_match_fails_that_server() {

@@ -1247,6 +1247,9 @@ pub struct McpClientHandler {
     /// Refreshes of a replaced or removed connection are dropped. `None`:
     /// not tracked (preconnected peers, tests).
     generation: Option<u64>,
+    /// The settings of a client-supplied server, whose error text is scrubbed
+    /// of its secrets before it is logged (`scrub_mcp_error`).
+    scrub: Option<crate::config::McpServerConfig>,
 }
 
 impl McpClientHandler {
@@ -1269,7 +1272,15 @@ impl McpClientHandler {
             tasks: false,
             permissions: Default::default(),
             generation: None,
+            scrub: None,
         }
+    }
+
+    /// Scrub the error text of this (client-supplied) server before logging.
+    #[must_use]
+    pub fn with_scrub(mut self, scrub: Option<crate::config::McpServerConfig>) -> Self {
+        self.scrub = scrub;
+        self
     }
 
     /// Tie this handler to a connection attempt, so it only refreshes the
@@ -1507,6 +1518,12 @@ impl ClientHandler for McpClientHandler {
                     &self.tool_state.load(),
                     Some(&self.server_name),
                 );
+                // Tell the session's clients without waiting for a prompt
+                // (design D7, item 2).
+                self.event_sink.emit_ephemeral(
+                    &self.session_id,
+                    querymt_agent_core::events::AgentEventKind::ToolsChanged,
+                );
 
                 log::info!(
                     "session={} server='{}': MCP tool list refreshed",
@@ -1519,7 +1536,7 @@ impl ClientHandler for McpClientHandler {
                     "session={} server='{}': failed to refresh tool list: {}",
                     self.session_id,
                     self.server_name,
-                    e,
+                    crate::agent::mcp::loggable_mcp_error(&e.to_string(), self.scrub.as_ref()),
                 );
             }
         }

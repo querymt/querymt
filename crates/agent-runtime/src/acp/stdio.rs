@@ -892,6 +892,19 @@ async fn forward_stdio_event(
             }
             Err(error) => Err(acp::Error::into_internal_error(error)),
         }
+    } else if let querymt_agent_core::events::AgentEventKind::ToolsChanged = event.kind() {
+        let notification = crate::acp::shared::tools_changed_notification(event.session_id());
+        match serde_json::value::RawValue::from_string(notification["params"].to_string()) {
+            Ok(params) => {
+                bridge
+                    .notify_ext(crate::acp::protocol::ExtNotification::new(
+                        crate::acp::shared::QMT_NOTIFICATION_TOOLS_CHANGED,
+                        Arc::from(params),
+                    ))
+                    .await
+            }
+            Err(error) => Err(acp::Error::into_internal_error(error)),
+        }
     } else if let Some(update) = input_state {
         let params = serde_json::value::RawValue::from_string(
             serde_json::to_string(&update).unwrap_or_else(|_| "null".to_string()),

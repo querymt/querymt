@@ -190,6 +190,31 @@ while IFS= read -r line; do
 done
 "#;
 
+/// Like [`STDIO_SERVER`], and it announces `notifications/tools/list_changed`
+/// once `$TRIGGER` exists; from then on `tools/list` answers with the tool
+/// named in `$TOOL_FILE`.
+const ANNOUNCING_SERVER: &str = r#"
+echo $$ >> "$PIDFILE"
+( while [ ! -e "$TRIGGER" ]; do sleep 0.05; done
+  printf '{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n' ) &
+poller=$!
+trap 'kill $poller 2>/dev/null' EXIT
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      version=$(printf '%s' "$line" | sed -n 's/.*"protocolVersion":"\([^"]*\)".*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"fixture","version":"0"}}}\n' "$id" "$version"
+      ;;
+    *'"method":"tools/list"'*)
+      tool="$TOOL"
+      if [ -e "$TRIGGER" ]; then tool=$(cat "$TOOL_FILE"); fi
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"%s","description":"fixture","inputSchema":{"type":"object"}}]}}\n' "$id" "$tool"
+      ;;
+  esac
+done
+"#;
+
 fn pid_file(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}.pids"))
 }
@@ -446,6 +471,40 @@ impl Rig {
         self.prompt(session, "which tools?").await;
         self.provider.last_tools()
     }
+}
+
+/// The `querymt/session/toolsChanged` notifications of `session` that the
+/// connection of `events` would send, among the events received so far.
+fn tools_changed_for(
+    events: &mut tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events::EventEnvelope>>,
+    session: &str,
+) -> Vec<serde_json::Value> {
+    let mut translator = crate::acp::shared::AcpLiveEventTranslator::new();
+    let mut notifications = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if event.session_id() == session && matches!(event.kind(), AgentEventKind::ToolsChanged) {
+            notifications.extend(translator.translate_notifications(&event));
+        }
+    }
+    notifications
+}
+
+/// Wait until a `ToolsChanged` of `session` arrives.
+async fn next_tools_changed(
+    events: &mut tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events::EventEnvelope>>,
+    session: &str,
+) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let event = events.recv().await.expect("the event stream is open");
+            if event.session_id() == session && matches!(event.kind(), AgentEventKind::ToolsChanged)
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("a ToolsChanged event arrives");
 }
 
 fn has(tools: &[String], name: &str) -> bool {
@@ -1067,15 +1126,16 @@ async fn prompt_during_a_server_change() {
     assert!(has(&rig.provider.last_tools(), "docs_tool"));
 }
 
-/// Second client replaces the list: one list per session. (The
-/// `querymt/session/toolsChanged` notification to the first client belongs
-/// to task 4.4.)
+/// Second client replaces the list: one list per session, and client A (a
+/// subscriber of the session's events, mapped as its connection does)
+/// receives `querymt/session/toolsChanged`.
 #[tokio::test]
 async fn second_client_replaces_the_list() {
     let rig = Rig::new(&[]).await;
     let session = rig
         .new_session(vec![stdio(rig.dir(), "docs", "docs_tool")])
         .await;
+    let mut client_a = rig.config.subscribe_events();
 
     rig.resume(&session, vec![stdio(rig.dir(), "search", "search_tool")])
         .await
@@ -1083,6 +1143,10 @@ async fn second_client_replaces_the_list() {
 
     let tools = rig.offered(&session).await;
     assert!(has(&tools, "search_tool") && !has(&tools, "docs_tool"));
+    let notifications = tools_changed_for(&mut client_a, &session);
+    assert!(!notifications.is_empty(), "client A is told");
+    assert_eq!(notifications[0]["method"], "querymt/session/toolsChanged");
+    assert_eq!(notifications[0]["params"]["session_id"], session.as_str());
 }
 
 /// Invalid server on resume: an HTTP server with an empty socket path.
@@ -1242,6 +1306,301 @@ async fn reload_after_the_session_was_unloaded() {
     assert!(has(&rig.offered(&session).await, "docs_tool"));
 }
 
+// ── querymt/session/tools lookup ────────────────────────────────────────
+
+/// `querymt/session/tools` through the handle's extension entry point.
+async fn tools_request(
+    handle: &LocalAgentHandle,
+    session: &str,
+) -> Result<crate::control::tool_inventory::ToolInventoryResponse, Error> {
+    let params = serde_json::json!({ "sessionId": session });
+    let response = handle
+        .ext_method(crate::acp::protocol::ExtRequest::new(
+            "querymt/session/tools",
+            Arc::from(serde_json::value::RawValue::from_string(params.to_string()).unwrap()),
+        ))
+        .await?;
+    Ok(serde_json::from_str(response.0.get()).expect("an inventory"))
+}
+
+mod access {
+    use super::*;
+    use crate::profile_host::{
+        ProfileMetadata, ProfileRuntimeHost, ProfileRuntimeView, ProfileSource,
+        SessionProfileBinding,
+    };
+
+    /// Session not loaded: a stored session that is not running is `-32002`
+    /// and the request does not start it.
+    #[tokio::test]
+    async fn session_not_loaded() {
+        let rig = Rig::new(&[]).await;
+        let session = rig
+            .new_session(vec![stdio(rig.dir(), "docs", "docs_tool")])
+            .await;
+        assert!(
+            !rig.handle.unload_session_if_idle(&session).await.unwrap(),
+            "the idle session is unloaded"
+        );
+
+        let error = tools_request(&rig.handle, &session)
+            .await
+            .expect_err("a session that is not running has no inventory");
+
+        assert_eq!(i32::from(error.code), -32002);
+        assert!(
+            crate::agent::session_registry::live_session(&rig.handle.registry, &session)
+                .await
+                .is_none(),
+            "the session stays unloaded"
+        );
+        assert_eq!(
+            pids(rig.dir(), "docs").len(),
+            1,
+            "no server was started again"
+        );
+    }
+
+    /// A profile host that has one runtime (`alpha`, run by `handle`) and
+    /// binds every session to it. `builds` counts `runtime_for_profile`
+    /// calls, which build a runtime in the real host.
+    struct OneProfile {
+        view: Arc<ProfileRuntimeView>,
+        builds: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    fn binding(view: &ProfileRuntimeView) -> SessionProfileBinding {
+        view.metadata.session_binding()
+    }
+
+    #[async_trait]
+    impl ProfileRuntimeHost for OneProfile {
+        async fn list_profiles(&self) -> anyhow::Result<Vec<ProfileMetadata>> {
+            Ok(vec![self.view.metadata.clone()])
+        }
+        async fn active_profile_id(&self) -> String {
+            self.view.metadata.id.clone()
+        }
+        async fn set_active_profile(&self, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn active_runtime(&self) -> anyhow::Result<Arc<ProfileRuntimeView>> {
+            Ok(self.view.clone())
+        }
+        async fn runtime_for_profile(&self, _: &str) -> anyhow::Result<Arc<ProfileRuntimeView>> {
+            self.builds
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(self.view.clone())
+        }
+        async fn bind_session_to_runtime(
+            &self,
+            _: &str,
+            runtime: &ProfileRuntimeView,
+        ) -> anyhow::Result<SessionProfileBinding> {
+            Ok(binding(runtime))
+        }
+        async fn set_session_binding(
+            &self,
+            _: &str,
+            _: SessionProfileBinding,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn session_binding(&self, _: &str) -> Option<SessionProfileBinding> {
+            Some(binding(&self.view))
+        }
+        async fn adopt_unbound_session(
+            &self,
+            _: &str,
+        ) -> anyhow::Result<Option<SessionProfileBinding>> {
+            Ok(None)
+        }
+        async fn materialized_runtimes(&self) -> Vec<Arc<ProfileRuntimeView>> {
+            vec![self.view.clone()]
+        }
+        async fn mcp_servers(&self) -> Vec<(String, McpServerConfig)> {
+            Vec::new()
+        }
+        async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
+            Vec::new()
+        }
+        #[cfg(feature = "remote")]
+        fn set_mesh_handle(&self, _: crate::agent::remote::MeshHandle) {}
+        #[cfg(feature = "remote")]
+        async fn set_mesh(&self, _: crate::agent::remote::MeshHandle) {}
+        async fn forget_session_binding(&self, _: &str) -> Option<SessionProfileBinding> {
+            None
+        }
+        async fn shutdown(&self) {}
+    }
+
+    /// Session of a profile: the session runs in the profile's runtime, not in
+    /// the connection's own registry. The lookup only observes built runtimes
+    /// and never asks the host for one (which would build it).
+    #[tokio::test]
+    async fn session_of_a_profile() {
+        let connection = Rig::new(&[]).await;
+        let profile = Rig::new(&[]).await;
+        let view = Arc::new(ProfileRuntimeView {
+            metadata: ProfileMetadata {
+                id: "alpha".into(),
+                name: "alpha".into(),
+                description: None,
+                tags: Vec::new(),
+                source: ProfileSource::Embedded {
+                    key: "alpha".into(),
+                },
+                config_kind: None,
+                fingerprint: None,
+            },
+            handle: profile.handle.clone(),
+            provider_lock: None,
+        });
+        let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let host: crate::agent::handle::ProfileRuntime = Arc::new(OneProfile {
+            view,
+            builds: builds.clone(),
+        });
+        connection.handle.profiles.store(Arc::new(Some(host)));
+        let session = profile
+            .new_session(vec![stdio(profile.dir(), "docs", "docs_tool")])
+            .await;
+        assert!(
+            crate::agent::session_registry::live_session(&connection.handle.registry, &session)
+                .await
+                .is_none(),
+            "the connection does not run the session itself"
+        );
+
+        let listed = tools_request(&connection.handle, &session)
+            .await
+            .expect("the inventory of the profile's session");
+
+        assert!(listed.tools.iter().any(|tool| tool.name == "docs_tool"));
+        assert!(listed.servers.iter().any(|server| server.name == "docs"));
+        assert_eq!(
+            builds.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "no profile runtime was built"
+        );
+    }
+}
+
+// ── toolsChanged ────────────────────────────────────────────────────────
+
+mod tools_changed {
+    use super::*;
+
+    /// Server tool list changed during a session: the server announces a new
+    /// tool while the session is idle; clients hear of it without a prompt.
+    #[tokio::test]
+    async fn server_tool_list_changed_during_a_session() {
+        let rig = Rig::new(&[]).await;
+        let trigger = rig.dir().join("trigger");
+        let tool_file = rig.dir().join("tool");
+        std::fs::write(&tool_file, "new_tool").unwrap();
+        let mut env = stdio_env(rig.dir(), "docs", "old_tool", "");
+        env.push(EnvVariable::new("TRIGGER", trigger.display().to_string()));
+        env.push(EnvVariable::new(
+            "TOOL_FILE",
+            tool_file.display().to_string(),
+        ));
+        let docs = McpServer::Stdio(
+            McpServerStdio::new("docs", "sh")
+                .args(vec!["-c".to_string(), ANNOUNCING_SERVER.to_string()])
+                .env(env),
+        );
+        let session = rig.new_session(vec![docs]).await;
+        let mut client = rig.config.subscribe_events();
+        let runtime = rig.runtime(&session).await;
+        assert!(runtime.mcp_tool_state.load().tools.contains_key("old_tool"));
+
+        std::fs::write(&trigger, "").unwrap();
+
+        next_tools_changed(&mut client, &session).await;
+        assert_eq!(rig.provider.requests(), 0, "no prompt was sent");
+        let tools = runtime.mcp_tool_state.load();
+        assert!(tools.tools.contains_key("new_tool") && !tools.tools.contains_key("old_tool"));
+    }
+
+    /// Servers replaced through resume.
+    #[tokio::test]
+    async fn servers_replaced_through_resume() {
+        let rig = Rig::new(&[]).await;
+        let session = rig.new_session(vec![]).await;
+        let mut client = rig.config.subscribe_events();
+
+        rig.resume(&session, vec![stdio(rig.dir(), "docs", "docs_tool")])
+            .await
+            .expect("resume");
+
+        let notifications = tools_changed_for(&mut client, &session);
+        assert_eq!(notifications.len(), 1, "{notifications:?}");
+        assert_eq!(notifications[0]["method"], "querymt/session/toolsChanged");
+        assert_eq!(notifications[0]["params"]["session_id"], session.as_str());
+    }
+
+    /// Resume without a server change: nothing is reconnected, nothing is sent.
+    #[tokio::test]
+    async fn resume_without_a_server_change() {
+        let rig = Rig::new(&[]).await;
+        let session = rig
+            .new_session(vec![stdio(rig.dir(), "docs", "docs_tool")])
+            .await;
+        let mut client = rig.config.subscribe_events();
+
+        rig.resume(&session, vec![stdio(rig.dir(), "docs", "docs_tool")])
+            .await
+            .expect("resume");
+
+        assert_eq!(pids(rig.dir(), "docs").len(), 1, "nothing was reconnected");
+        assert!(tools_changed_for(&mut client, &session).is_empty());
+    }
+
+    /// Tool settings changed between turns: the deny list changes so the
+    /// second turn offers fewer tools.
+    #[tokio::test]
+    async fn tool_settings_changed_between_turns() {
+        let rig = Rig::new(&[]).await;
+        let session = rig.new_session(vec![]).await;
+        let mut client = rig.config.subscribe_events();
+        rig.prompt(&session, "first").await;
+        assert!(
+            tools_changed_for(&mut client, &session).is_empty(),
+            "the first turn has no previous set"
+        );
+        let SessionActorRef::Local(actor) = rig.session_ref(&session).await else {
+            panic!("a local session");
+        };
+        actor
+            .ask(crate::agent::messages::SetDeniedTools {
+                tools: vec!["shell".parse().unwrap()],
+            })
+            .await
+            .expect("set the deny list");
+
+        rig.prompt(&session, "second").await;
+
+        assert_eq!(tools_changed_for(&mut client, &session).len(), 1);
+        assert!(!has(&rig.provider.last_tools(), "shell"));
+    }
+
+    /// No change, no notification: two consecutive turns offer the same tools.
+    #[tokio::test]
+    async fn no_change_no_notification() {
+        let rig = Rig::new(&[]).await;
+        let session = rig
+            .new_session(vec![stdio(rig.dir(), "docs", "docs_tool")])
+            .await;
+        let mut client = rig.config.subscribe_events();
+
+        rig.prompt(&session, "first").await;
+        rig.prompt(&session, "second").await;
+
+        assert!(tools_changed_for(&mut client, &session).is_empty());
+    }
+}
+
 // ── Sessions hosted on another node (design D4) ─────────────────────────
 
 #[cfg(feature = "remote")]
@@ -1348,6 +1707,33 @@ mod remote_hosted {
 
         assert!(skipped(&response).is_empty());
     }
+
+    /// Session hosted on another node: `-32002`, and the viewer starts nothing.
+    #[tokio::test]
+    async fn session_hosted_on_another_node() {
+        let (viewer, _owner, session) = attached_remote_session().await;
+
+        let error = tools_request(&viewer.handle, &session)
+            .await
+            .expect_err("the tools of a remote session cannot be read");
+
+        assert_eq!(i32::from(error.code), -32002);
+        assert!(
+            format!("{error:?}").contains("another node"),
+            "the error says why: {error:?}"
+        );
+        assert!(
+            viewer
+                .config
+                .provider
+                .history_store()
+                .get_session(&session)
+                .await
+                .unwrap()
+                .is_none(),
+            "the session was not started locally"
+        );
+    }
 }
 
 /// The error text of the first reported skipped server.
@@ -1357,4 +1743,171 @@ fn skipped_error(response: &ResumeSessionResponse) -> String {
         .as_str()
         .unwrap_or_default()
         .to_string()
+}
+
+// ── session-tool-inventory scenarios ────────────────────────────────────
+
+mod inventory {
+    use super::*;
+    use crate::control::tool_inventory::{
+        ServerOrigin, ServerStatus, ToolInventoryResponse, ToolSource,
+    };
+    use querymt_agent_core::events::SkippedMcpKind;
+
+    async fn inventory(rig: &Rig, session: &str) -> ToolInventoryResponse {
+        rig.session_ref(session)
+            .await
+            .tool_inventory()
+            .await
+            .expect("inventory")
+    }
+
+    fn server<'a>(
+        inventory: &'a ToolInventoryResponse,
+        name: &str,
+    ) -> &'a crate::control::tool_inventory::InventoryServer {
+        inventory
+            .servers
+            .iter()
+            .find(|server| server.name == name)
+            .unwrap_or_else(|| panic!("server `{name}` is listed"))
+    }
+
+    /// Inventory matches the next turn: the names the inventory lists are
+    /// the `tools` of the next model request.
+    #[tokio::test]
+    async fn inventory_matches_the_next_turn() {
+        let rig = Rig::new(&[]).await;
+        let session = rig
+            .new_session(vec![stdio(rig.dir(), "docs", "docs_tool")])
+            .await;
+
+        let listed = inventory(&rig, &session).await;
+        let mut names: Vec<_> = listed.tools.iter().map(|tool| tool.name.clone()).collect();
+        names.sort();
+        let offered = rig.offered(&session).await;
+
+        assert_eq!(names, offered);
+        assert!(has(&names, "docs_tool") && has(&names, "shell"));
+        let docs_tool = listed
+            .tools
+            .iter()
+            .find(|tool| tool.name == "docs_tool")
+            .unwrap();
+        assert_eq!(docs_tool.source, ToolSource::mcp("docs"));
+        assert_eq!(docs_tool.description, "fixture");
+    }
+
+    /// Connected and skipped servers: an agent-provided server, a connected
+    /// client server, a client server that failed to start and an agent
+    /// server that needs a login.
+    #[tokio::test]
+    async fn connected_and_skipped_servers() {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = Rig::new(&[
+            stdio(dir.path(), "fs", "fs_tool"),
+            stdio(dir.path(), "linear", "linear_tool"),
+        ])
+        .await;
+        let broken = McpServer::Stdio(McpServerStdio::new("broken", "/nonexistent/qmt-command"));
+        let session = rig
+            .new_session(vec![stdio(dir.path(), "docs", "docs_tool"), broken])
+            .await;
+        // `linear` needs a login: the session left it out.
+        let runtime = rig.runtime(&session).await;
+        runtime.mcp_tool_state.remove_server("linear");
+        runtime.mcp_tool_state.set_skipped_server(
+            crate::control::notifications::SkippedMcpServer::auth_required("linear"),
+        );
+
+        let listed = inventory(&rig, &session).await;
+
+        let names: Vec<_> = listed.servers.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["fs", "linear", "docs", "broken"], "session order");
+        let fs = server(&listed, "fs");
+        assert_eq!(
+            (fs.origin, fs.status, fs.tool_count),
+            (ServerOrigin::Agent, ServerStatus::Connected, 1)
+        );
+        let linear = server(&listed, "linear");
+        assert_eq!(
+            (linear.origin, linear.status, linear.skip_kind),
+            (
+                ServerOrigin::Agent,
+                ServerStatus::Skipped,
+                Some(SkippedMcpKind::AuthRequired)
+            )
+        );
+        assert_eq!(linear.tool_count, 0);
+        let docs = server(&listed, "docs");
+        assert_eq!(
+            (docs.origin, docs.status, docs.tool_count),
+            (ServerOrigin::Client, ServerStatus::Connected, 1)
+        );
+        let broken = server(&listed, "broken");
+        assert_eq!(
+            (broken.origin, broken.status, broken.skip_kind),
+            (
+                ServerOrigin::Client,
+                ServerStatus::Skipped,
+                Some(SkippedMcpKind::ConnectFailed)
+            )
+        );
+        assert!(broken.error.is_some());
+    }
+
+    /// Disconnected server: the process of a connected stdio server exits.
+    #[tokio::test]
+    async fn disconnected_server() {
+        let rig = Rig::new(&[]).await;
+        let session = rig
+            .new_session(vec![stdio(rig.dir(), "docs", "docs_tool")])
+            .await;
+        let runtime = rig.runtime(&session).await;
+        assert_eq!(
+            server(&inventory(&rig, &session).await, "docs").status,
+            ServerStatus::Connected
+        );
+        std::process::Command::new("kill")
+            .arg(pids(rig.dir(), "docs")[0].to_string())
+            .status()
+            .unwrap();
+        eventually("the connection to end", || {
+            runtime.mcp_servers.is_closed("docs") == Some(true)
+        })
+        .await;
+
+        let listed = inventory(&rig, &session).await;
+
+        assert_eq!(server(&listed, "docs").status, ServerStatus::Disconnected);
+    }
+
+    /// Secrets are not reported: an argument and an environment value of a
+    /// client-supplied stdio server.
+    #[tokio::test]
+    async fn secrets_are_not_reported() {
+        let rig = Rig::new(&[]).await;
+        let mut env = stdio_env(rig.dir(), "docs", "docs_tool", "");
+        env.push(EnvVariable::new("API_KEY", "secret123"));
+        let docs = McpServer::Stdio(
+            McpServerStdio::new("docs", "sh")
+                .args(vec![
+                    "-c".to_string(),
+                    STDIO_SERVER.to_string(),
+                    "docs".to_string(),
+                    "--token=abc123".to_string(),
+                ])
+                .env(env),
+        );
+        let session = rig.new_session(vec![docs]).await;
+
+        let listed = inventory(&rig, &session).await;
+
+        assert_eq!(server(&listed, "docs").status, ServerStatus::Connected);
+        let wire = serde_json::to_string(&listed).unwrap();
+        assert!(
+            !wire.contains("abc123") && !wire.contains("secret123"),
+            "{wire}"
+        );
+    }
 }

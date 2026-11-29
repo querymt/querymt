@@ -731,6 +731,10 @@ pub struct SessionRuntime {
     /// ("Allow for this session" on a skill approval). Never held across
     /// `.await`, never shared with other sessions.
     pub skill_grants: Arc<ParkingMutex<HashSet<String>>>,
+    /// Hash of the tools the session's previous turn offered; `None` before
+    /// its first turn. A turn that offers another set sends
+    /// `AgentEventKind::ToolsChanged`. Never held across `.await`.
+    pub(crate) last_offered_tools: ParkingMutex<Option<querymt_agent_core::hash::RapidHash>>,
     /// Fingerprint of the skill problem list last announced to this session's
     /// clients; `None` when none was announced or the last one was empty.
     /// Never held across `.await`.
@@ -840,6 +844,7 @@ impl SessionRuntime {
             mcp_tool_state,
             session_grants: ParkingMutex::new(crate::config::ToolSet::new()),
             skill_grants: Arc::new(ParkingMutex::new(HashSet::new())),
+            last_offered_tools: ParkingMutex::new(None),
             announced_skill_problems: ParkingMutex::new(None),
             tool_validator_cache: ParkingMutex::new(HashMap::new()),
             workspace_handle: Arc::new(OnceCell::new()),

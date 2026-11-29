@@ -2386,6 +2386,42 @@ impl Message<PeerInteraction<ResolveInteraction>> for SessionActor {
     }
 }
 
+impl Message<GetToolInventory> for SessionActor {
+    type Reply = DelegatedReply<ToolInventoryReply>;
+
+    async fn handle(
+        &mut self,
+        _msg: GetToolInventory,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        // The tool settings are read now, as a turn started now would. The
+        // provider is resolved off the mailbox: building it can take long
+        // (cold start), and `Cancel` and the run's own messages must not wait
+        // behind it.
+        let config = Arc::clone(&self.config);
+        let runtime = Arc::clone(&self.runtime);
+        let tool_config = self.tool_config.clone();
+        let session_id = self.session_id.clone();
+        ctx.spawn(async move {
+            // The provider a turn would use; one that cannot be built has no
+            // provider tools (the turn would fail before offering anything).
+            let model = match config.provider.with_session(&session_id).await {
+                Ok(handle) => handle.resolve_model().await.ok(),
+                Err(_) => None,
+            };
+            ToolInventoryReply(
+                crate::agent::session_tool_inventory::session_tool_inventory(
+                    &config,
+                    &runtime,
+                    &tool_config,
+                    &session_id,
+                    model.as_ref().map(|model| model.provider.as_ref()),
+                ),
+            )
+        })
+    }
+}
+
 impl Message<GetRuntime> for SessionActor {
     type Reply = SessionRuntimeReply;
 

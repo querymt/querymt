@@ -4,6 +4,23 @@
 
 ### Added
 
+- **Session tool inventory: `querymt/session/tools` and
+  `querymt/session/toolsChanged`.** `querymt/session/tools` (`{ "sessionId" }`)
+  returns the tools a running session offers the model with their source
+  (`builtin`, `provider`, or `mcp` with the server), the tools left out with
+  their reason (`denied`, or `shadowed` by an earlier source), and the session's
+  MCP servers with origin (`agent` / `client`), status (`connected`, `skipped`,
+  `disconnected`), tool count and, for a skipped server, the kind and error. It
+  never reports arguments, URLs, environment or header values. A session that is
+  not running or is hosted on another node fails with `-32002`; nothing is
+  loaded. MCP servers claim tool names in session order (agent-provided first),
+  whatever order they connected in. `querymt/session/toolsChanged`
+  (`{ "session_id" }`, from the new ephemeral `AgentEventKind::ToolsChanged`) is
+  a hint, which may repeat, to read the inventory again: it is sent after a
+  resume changed the servers, when a server announced a new tool list and when a
+  turn offers another tool set than the previous one. Both are listed in
+  `querymt/capabilities`. Additive; the payload types are `control::tool_inventory`
+  (typeshare).
 - **Subcommands in the slash-command catalog.** An `available_commands_update`
   entry may carry `_meta.querymt.subcommands`, a list of `{ "name",
   "description" }` objects next to `source`, `effect`, `input` and `accepts`;
