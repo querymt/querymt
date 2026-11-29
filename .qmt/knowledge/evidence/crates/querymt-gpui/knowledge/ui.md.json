@@ -194,11 +194,12 @@
     "section:[\"UI shell, pages and the session pane\",\"Typography\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/theme/fonts.rs": "sha256-v1:c29d18a9650f9e87ab7631053c9e261a264796e49c6904a20565579be46ecefa",
-        "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fbcf66d58af98ad83d1f47f259fbaaddd99a4426f3f04541d2499dc3176e2610",
-        "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:1f0118a671c6a9e7",
-        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:d3c9417b52a594df48039735868586008faa720ed5177c9afa525fc8c3354568",
-        "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:ab4c3a91e83f3eeb94ce657e84ca9b9d7dbdc027b5fdcecd02a11da339f976af",
-        "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:41912bade1f7fb01c505a59cbcb351c9030f7bd9c65b8e6313268fd96e0401fd"
+        "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:a9ccfb433376595a43d89a458d8539a79d496eb03ac20712f815e1e96c582fcc",
+        "crates/querymt-gpui/src/ui/keys.rs#bind_keys": "symbol-v1:66c8c391863314c8",
+        "crates/querymt-gpui/src/ui/mod.rs": "sha256-v1:3b74174eb6f5dc6c3ce6bbe36d734543a389cd2cd8480bb37d18184da51f7eef",
+        "crates/querymt-gpui/src/ui/model_picker.rs": "sha256-v1:1dc1fa17151948f7747f48f657d70d75f146034bcbe75fbea7ec57cf3f4cf989",
+        "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:f76f22dad898f3439c11207587a74cf3869b9587b0f04f28930a88376a9d17d9",
+        "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
       },
       "text": "sha256-v1:d222a717a01f95bf5ab63a870a93c5549f91d2c6f090328b6fbb1a0bc269d500"
     },

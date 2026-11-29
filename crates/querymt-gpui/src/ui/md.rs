@@ -970,7 +970,7 @@ impl MermaidCard {
                 as_source == source,
                 &p,
             )
-            .h(px(20.))
+            .h(kit::rpx(20.))
             .label(name)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
@@ -986,7 +986,7 @@ impl MermaidCard {
             })
         };
         kit::segment_bar(&p)
-            .h(px(24.))
+            .h(kit::rpx(24.))
             .child(option("diagram", "Diagram", false))
             .child(option("source", "Source", true))
     }

@@ -6205,7 +6205,7 @@ impl SessionPane {
         let halo_pill = |el: Stateful<Div>| {
             let el = el
                 .flex_none()
-                .h(px(32.))
+                .h(kit::rpx(DOCK_ROW_H))
                 .rounded(px(8.))
                 .text_color(p.muted);
             if glass {
