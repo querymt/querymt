@@ -12,6 +12,8 @@ mod early_commands;
 pub(crate) mod fork;
 pub(crate) mod launch;
 pub(crate) mod mcp_notice;
+pub(crate) mod mcp_secrets;
+pub(crate) mod mcp_servers;
 pub(crate) mod mesh_access;
 mod mesh_live;
 mod pins;
@@ -1789,6 +1791,13 @@ struct Persisted {
     configs: Vec<AgentConfig>,
     #[serde(default)]
     prefs: Prefs,
+    /// Saved MCP servers: names, transport, command, URL host and the names of
+    /// variables and headers. Never a secret value (see `mcp_secrets`).
+    #[serde(default)]
+    mcp_servers: Vec<mcp_servers::SavedMcpServer>,
+    /// agent id → session id → ids of the saved servers attached to it.
+    #[serde(default)]
+    session_mcp: HashMap<String, HashMap<String, Vec<String>>>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -2026,6 +2035,8 @@ pub struct AgentsStore {
     pub configs: Vec<AgentConfig>,
     pub prefs: Prefs,
     pub launch: LaunchState,
+    /// Saved MCP servers and what is attached to each session.
+    pub(crate) mcp: mcp_servers::McpServers,
     /// The sessions open in the app (design D1).
     open_sessions: OpenSessions,
     /// Permission and input requests waiting for the user (the Inbox).
@@ -2046,11 +2057,16 @@ pub struct AgentsStore {
 
 impl AgentsStore {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (configs, prefs, first_run) = startup_state(load_persisted(), seed_configs());
+        let loaded = load_persisted();
+        let mcp = loaded.as_ref().map_or_else(Default::default, |p| {
+            mcp_servers::McpServers::new(p.mcp_servers.clone(), p.session_mcp.clone())
+        });
+        let (configs, prefs, first_run) = startup_state(loaded, seed_configs());
         let mut this = Self {
             configs,
             prefs,
             launch: LaunchState::default(),
+            mcp,
             open_sessions: Default::default(),
             requests: Vec::new(),
             runtime: HashMap::new(),
@@ -2076,10 +2092,17 @@ impl AgentsStore {
     }
 
     pub fn save(&self) {
-        save_persisted(&Persisted {
+        save_persisted(&self.persisted());
+    }
+
+    /// What `state.json` holds.
+    fn persisted(&self) -> Persisted {
+        Persisted {
             configs: self.configs.clone(),
             prefs: self.prefs.clone(),
-        });
+            mcp_servers: self.mcp.saved().to_vec(),
+            session_mcp: self.mcp.attached_map().clone(),
+        }
     }
 
     // ---- queries ------------------------------------------------------------
@@ -2594,8 +2617,8 @@ impl AgentsStore {
         cx.notify();
     }
 
-    /// Forget everything this app stores (agent configurations and
-    /// preferences) and start over like a fresh install. Sessions on the
+    /// Forget everything this app stores (agent configurations, saved MCP
+    /// servers with their secrets, and preferences) and start over like a fresh install. Sessions on the
     /// agents, provider sign-ins and project files are not touched.
     pub fn reset_app_data(&mut self, cx: &mut Context<Self>) {
         self.reset_with_seeds(seed_configs(), cx);
@@ -2618,6 +2641,7 @@ impl AgentsStore {
         #[cfg(not(target_family = "wasm"))]
         self.updates.invalidate();
         self.configs = seeds;
+        self.forget_mcp_servers(cx);
         // Starts over like a fresh install, setup included.
         self.first_run = true;
         self.save();
@@ -5336,6 +5360,7 @@ mod tests {
             configs: Vec::new(),
             prefs: Prefs::default(),
             launch: Default::default(),
+            mcp: Default::default(),
             open_sessions: Default::default(),
             requests: Vec::new(),
             runtime: HashMap::new(),
@@ -5731,6 +5756,7 @@ mod seed_tests {
         let saved = Persisted {
             configs: vec![ws_seed()],
             prefs: Prefs::default(),
+            ..Default::default()
         };
         let (configs, prefs, first_run) = startup_state(Some(saved), vec![local_seed()]);
         assert_eq!(ids(&configs), ["local-qmtcode", "ws-host:1234"]);
@@ -5757,6 +5783,7 @@ mod seed_tests {
         let text = serde_json::to_string(&Persisted {
             configs: Vec::new(),
             prefs: prefs.clone(),
+            ..Default::default()
         })
         .expect("state saves");
         startup_state(Some(load(&text)), Vec::new()).1
@@ -5921,6 +5948,7 @@ mod seed_tests {
             Persisted {
                 configs: s.configs.clone(),
                 prefs: s.prefs.clone(),
+                ..Default::default()
             }
         });
         assert_eq!(saved.prefs.dismissed_seeds, ["local-qmtcode"]);
@@ -5966,6 +5994,7 @@ mod seed_tests {
             Persisted {
                 configs: s.configs.clone(),
                 prefs: s.prefs.clone(),
+                ..Default::default()
             }
         });
         assert!(saved.prefs.dismissed_seeds.is_empty(), "not dismissible");

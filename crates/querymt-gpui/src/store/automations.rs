@@ -465,6 +465,7 @@ pub(crate) fn schedule_ui_fixture() -> AgentsStore {
         configs: vec![config],
         prefs: Default::default(),
         launch: Default::default(),
+        mcp: Default::default(),
         open_sessions: Default::default(),
         requests: Vec::new(),
         runtime: HashMap::from([(id, runtime)]),

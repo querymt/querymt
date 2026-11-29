@@ -12,6 +12,7 @@ mod inbox;
 pub(crate) mod keys;
 pub(crate) mod kit;
 mod log_view;
+mod mcp_servers;
 mod md;
 #[cfg(test)]
 pub(crate) use md::view_style;

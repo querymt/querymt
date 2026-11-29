@@ -89,8 +89,16 @@ pub(super) fn oauth_flow_box(
 }
 
 impl QmtApp {
-    /// The primary agent has MCP servers to sign in to: the tab is shown.
+    /// The tab is shown on native builds (the user's own MCP servers live
+    /// there; group 6 of `attach-session-mcp-servers` gates it on the agent's
+    /// `session_mcp_replace` flag) and, in the browser, when the primary agent
+    /// has MCP servers to sign in to.
     pub(super) fn has_connectors(&self, cx: &App) -> bool {
+        !cfg!(target_family = "wasm") || self.has_oauth_connectors(cx)
+    }
+
+    /// The primary agent has MCP servers to sign in to.
+    fn has_oauth_connectors(&self, cx: &App) -> bool {
         let store = self.store.read(cx);
         store
             .primary_agent()
@@ -99,6 +107,34 @@ impl QmtApp {
     }
 
     pub(super) fn settings_connectors(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if cfg!(target_family = "wasm") {
+            return self.oauth_connectors(p, cx);
+        }
+        let saved = super::mcp_servers::saved_servers_section(
+            &self.store,
+            self.store.read(cx).saved_mcp_servers(),
+            p,
+        );
+        let sign_in = self.has_oauth_connectors(cx).then(|| {
+            v_flex()
+                .gap_3()
+                .child(kit::section_header(
+                    "Agent connectors",
+                    "Sign in to the OAuth-protected servers the agent is set up with. Tools become available in sessions started after signing in.",
+                    None,
+                    p,
+                ))
+                .child(self.oauth_connectors(p, cx))
+        });
+        v_flex()
+            .gap(px(24.))
+            .child(saved)
+            .children(sign_in)
+            .into_any_element()
+    }
+
+    /// The agent's OAuth-protected MCP servers, to sign in to.
+    fn oauth_connectors(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let note = |text: &'static str, p: &Palette| {
             panel(p)

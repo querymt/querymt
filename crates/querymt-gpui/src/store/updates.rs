@@ -905,6 +905,7 @@ mod tests {
             Persisted {
                 configs: s.configs.clone(),
                 prefs: s.prefs.clone(),
+                ..Default::default()
             }
         });
         // What the next start reads back.
