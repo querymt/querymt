@@ -97,7 +97,6 @@ pub fn markdown(
         SourceShown::default(),
         None,
         1.,
-        px(kit::REM_BASE_PX),
     )
 }
 
@@ -155,13 +154,12 @@ fn styled(
     sources: SourceShown,
     links: Option<LinkMenu>,
     mono_scale: f32,
-    rem: Pixels,
 ) -> TextView {
     let table_prefix = id.clone();
     let mermaid_prefix = id;
     let p = *p;
     view.style(view_style_scaled(&p, mono_scale))
-        .inline_code_style(inline_code_style(&p, mono_scale, rem))
+        .inline_code_style(inline_code_style(&p))
         .code_block_actions(move |block, _, cx| {
             let lang = block.lang();
             let row = header_row("code-header", &p, cx)
@@ -665,7 +663,6 @@ impl RenderOnce for KeptMarkdown {
             self.sources,
             links,
             kit::mono_scale(cx),
-            window.rem_size(),
         )
         // The right button on a link opens the text menu with it.
         .on_link_click(move |url, event, window, cx| {
@@ -761,16 +758,12 @@ impl Element for CodeHeader {
     }
 }
 
-/// The size of inline code in the transcript at the default code size:
-/// the library sets it to 0.875 of the 14 px body text.
-const INLINE_CODE_PX: f32 = 14. * 0.875;
-
-/// Desktop `.markdown-body code`: rounded, faint fill, padded. With the
-/// default sizes (code 13 px, `rem` 16 px) it keeps the library's size (0.875
-/// of the surrounding text), so nothing changes. Otherwise the span gets an
-/// explicit size, the default's 12.25 px times the code size: like the other
-/// code text it follows the Code size setting only, not the interface size.
-fn inline_code_style(p: &Palette, mono_scale: f32, rem: Pixels) -> StyleRefinement {
+/// Desktop `.markdown-body code`: rounded, faint fill, padded. It sets no
+/// size: the library sizes inline code at 0.875 of the text around it, so it
+/// keeps its proportion to that text whatever the interface size (or the
+/// HUD's fixed prose size) is. Unlike code blocks it does not follow the
+/// Code size setting.
+fn inline_code_style(p: &Palette) -> StyleRefinement {
     let (bg, fg) = if p.dark {
         (rgba(0xffffff13), rgb(0xe5e5e5))
     } else {
@@ -778,16 +771,11 @@ fn inline_code_style(p: &Palette, mono_scale: f32, rem: Pixels) -> StyleRefineme
     };
     // The desktop greys belong to the built-in themes; others keep their text.
     let builtin = p.theme == crate::theme::ThemeId::of_builtin(p.dark);
-    let style = StyleRefinement::default()
+    StyleRefinement::default()
         .bg(Hsla::from(bg))
         .text_color(if builtin { Hsla::from(fg) } else { p.text })
         .rounded(px(6.))
-        .px(px(5.));
-    if mono_scale == 1. && rem == px(kit::REM_BASE_PX) {
-        style
-    } else {
-        style.text_size(kit::mono_px_at(mono_scale, INLINE_CODE_PX))
-    }
+        .px(px(5.))
 }
 
 /// A markdown table (rendered by a nested view of its own source, without
@@ -850,11 +838,7 @@ impl RenderOnce for TableCard {
 
         let table = TextView::markdown(self.id.clone(), self.source.clone())
             .style(view_style(&p))
-            .inline_code_style(inline_code_style(
-                &p,
-                kit::mono_scale(cx),
-                window.rem_size(),
-            ));
+            .inline_code_style(inline_code_style(&p));
         // Its links open the message's text menu on the right button.
         let table = match self.links {
             Some((view, state)) => table.on_link_click(move |url, event, window, cx| {
@@ -1306,9 +1290,9 @@ mod tests {
         }
     }
 
-    // appearance / Code size: code blocks and inline code follow the code
-    // size, in absolute px (not the interface size); at the default they are
-    // exactly what they were.
+    // appearance / Code size: code blocks follow the code size, in absolute
+    // px (not the interface size); at the default they are exactly what they
+    // were. Inline code sets no size: it stays 0.875 of its surrounding text.
     #[test]
     fn code_text_follows_the_code_size() {
         use crate::theme::Palette;
@@ -1325,15 +1309,9 @@ mod tests {
         assert_eq!(block(1.), super::view_style(&p).code_block().text.font_size);
         assert_eq!(block(16. / 13.), at(16.));
         assert_eq!(block(8. / 13.), at(8.));
-        // Inline code keeps the library's size (0.875 of the text around it)
-        // at the default sizes, and gets an absolute size of its own off
-        // them: the code size's, whatever the interface size.
-        let inline =
-            |scale: f32, rem: f32| super::inline_code_style(&p, scale, px(rem)).text.font_size;
-        assert_eq!(inline(1., 16.), None);
-        assert_eq!(inline(2., 16.), at(super::INLINE_CODE_PX * 2.));
-        assert_eq!(inline(1., 20.), at(super::INLINE_CODE_PX));
-        assert_eq!(inline(2., 20.), inline(2., 16.));
+        // Inline code never gets a size of its own: the library keeps it at
+        // 0.875 of the text around it, so it scales with that text.
+        assert_eq!(super::inline_code_style(&p).text.font_size, None);
     }
 
     /// Every colour of a text view comes from the palette it is given, whatever

@@ -836,7 +836,9 @@ impl QmtApp {
                             .text_color(p.muted)
                             // The title is the ID when no name is known.
                             .when(peer.name != short_peer(&peer.id), |el| {
-                                el.child(div().font_family(mono.clone()).child(short_peer(&peer.id)))
+                                el.child(
+                                    div().font_family(mono.clone()).child(short_peer(&peer.id)),
+                                )
                             })
                             .child(kit::copy_button(
                                 kit::keyed("copy-node", peer.id.clone()),

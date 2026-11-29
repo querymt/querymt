@@ -270,11 +270,13 @@ Settings > Appearance (font pickers, size inputs, presets).
 - **Interface size vs code size.** The interface size is the window rem (`Root` sets it
   from `Theme::font_size`). Code text is sized with `kit::mono_px(cx, px)`: the design px
   times `kit::mono_scale` (code size / 13), in absolute pixels. Code blocks, diffs, tool
-  output, their scroll blocks and inline code follow the code size only, not the interface
-  size, like an editor's buffer font ("Code size 14" is 14 px code at any interface size).
-  Padding around code stays rem-based (`kit::rpx`). Inline code keeps the library's
-  relative size only at the default sizes (rem 16, code 13). Mono text that only names the
-  family and inherits its size (ids, labels) follows the interface size.
+  output and their scroll blocks follow the code size only, not the interface size, like an
+  editor's buffer font ("Code size 14" is 14 px code at any interface size). Padding around
+  code stays rem-based (`kit::rpx`). Inline code is the exception: it sets no size, so the
+  library keeps it at 0.875 of the surrounding text and it scales with that text (the
+  interface size in the main view, the fixed prose size in the HUD), not with the code size.
+  Mono text that only names the family and inherits its size (ids, labels) follows the
+  interface size.
 - `RenderCtx` carries the scale and the rem and hashes both, so a size change invalidates
   the row cache. Compact density keeps the system font (`kit::SYSTEM_UI`).
 

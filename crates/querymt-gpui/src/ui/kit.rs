@@ -55,7 +55,8 @@ pub fn mono_scale(cx: &App) -> f32 {
 /// font size: the code size is the px the user sets, whatever the interface
 /// size (the rem) is, so "Code size 14" is 14 px code. Every site that sets
 /// [`mono_family`] and a size takes the size from here, so the Code size
-/// setting reaches code blocks, diffs, tool output and inline code alike.
+/// setting reaches code blocks, diffs and tool output alike. (Markdown inline
+/// code is not one of them: it stays 0.875 of its surrounding text.)
 /// Padding and other geometry around code stay rem-based ([`rpx`]).
 pub fn mono_px(cx: &App, design: f32) -> Pixels {
     mono_px_at(mono_scale(cx), design)
