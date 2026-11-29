@@ -401,9 +401,21 @@ impl UndoTestFixture {
         hooks: Option<crate::hooks::Hooks>,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
     ) -> Result<Self> {
+        Self::with_factory_configured(factory, hooks, middleware, |builder| builder).await
+    }
+
+    /// [`Self::with_factory`] with `configure` applied to the agent's builder
+    /// (for example the `with_context_window_override` test seam, or
+    /// repository knowledge).
+    pub(crate) async fn with_factory_configured(
+        factory: Arc<dyn querymt::plugin::LLMProviderFactory>,
+        hooks: Option<crate::hooks::Hooks>,
+        middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
+        configure: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
+    ) -> Result<Self> {
         let config_dir = TempDir::new()?;
         let registry = mock_plugin_registry_for(config_dir.path(), factory)?;
-        Self::with_registry(registry, config_dir, hooks, middleware).await
+        Self::build(registry, config_dir, hooks, middleware, None, configure).await
     }
 
     /// Like [`Self::with_provider`], with `hooks` installed on the agent.
@@ -424,7 +436,15 @@ impl UndoTestFixture {
     ) -> Result<Self> {
         let (registry, config_dir) =
             mock_plugin_registry(Arc::new(TestProviderFactory::new(provider)))?;
-        Self::build(registry, config_dir, None, Vec::new(), Some(commands)).await
+        Self::build(
+            registry,
+            config_dir,
+            None,
+            Vec::new(),
+            Some(commands),
+            |builder| builder,
+        )
+        .await
     }
 
     async fn with_registry(
@@ -433,7 +453,10 @@ impl UndoTestFixture {
         hooks: Option<crate::hooks::Hooks>,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
     ) -> Result<Self> {
-        Self::build(registry, config_dir, hooks, middleware, None).await
+        Self::build(registry, config_dir, hooks, middleware, None, |builder| {
+            builder
+        })
+        .await
     }
 
     async fn build(
@@ -442,6 +465,7 @@ impl UndoTestFixture {
         hooks: Option<crate::hooks::Hooks>,
         middleware: Vec<Arc<dyn crate::middleware::Middleware>>,
         slash_commands: Option<crate::slash_commands::SlashCommandRegistry>,
+        configure: impl FnOnce(AgentConfigBuilder) -> AgentConfigBuilder,
     ) -> Result<Self> {
         let worktree = TempDir::new()?;
         let snapshot_base = TempDir::new()?;
@@ -467,6 +491,7 @@ impl UndoTestFixture {
         if let Some(commands) = slash_commands {
             builder = builder.with_slash_command_registry(commands);
         }
+        builder = configure(builder);
 
         let config = Arc::new(builder.build());
         let handle = AgentHandle::from_config(config);

@@ -4,7 +4,9 @@ use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::model::MessagePart;
 
 use crate::session::domain::{Delegation, DelegationStatus};
-use crate::test_utils::delegation::{DelegateBehavior, TestHarness};
+use crate::test_utils::delegation::{
+    DELEGATE_CONTEXT_WINDOW_TOKENS, DelegateBehavior, TestHarness,
+};
 use crate::test_utils::{
     MockChatResponse, MockLlmProvider, SharedLlmProvider, TestProviderFactory,
     mock_querymt_tool_call,
@@ -2546,6 +2548,148 @@ async fn test_delegation_compaction_success_continues() {
     let outcome = harness.run().await;
 
     assert_eq!(outcome, CycleOutcome::Completed);
+}
+
+/// Runs a delegation whose delegate's model refuses assistant prefill and
+/// whose first request leads to an automatic compaction (`behavior` decides
+/// how), and checks the outcome: the delegation completes, no
+/// `delegation_failed` is emitted, and the delegate's stored history holds the
+/// `compaction` notice after the summary.
+async fn assert_delegate_continues_after_compaction(behavior: DelegateBehavior, objective: &str) {
+    use querymt_agent_core::model::NoticeSource;
+
+    let mut harness = TestHarness::new(vec![], behavior).await;
+    let delegate_call = mock_querymt_tool_call(
+        "call-1",
+        "delegate",
+        &serde_json::json!({"target_agent_id": "agent", "objective": objective}).to_string(),
+    );
+    let mut seq = Sequence::new();
+    harness
+        .provider_mut()
+        .await
+        .expect_chat()
+        .times(1)
+        .in_sequence(&mut seq)
+        .returning(move |_| {
+            Ok(MockChatResponse::with_tools("Delegating task", vec![delegate_call.clone()]).into())
+        });
+    harness
+        .provider_mut()
+        .await
+        .expect_chat()
+        .times(1)
+        .in_sequence(&mut seq)
+        .returning(|messages| {
+            let last_msg = messages.last().unwrap();
+            assert!(
+                last_msg.text().contains("Delegation completed"),
+                "Expected 'Delegation completed', got: {}",
+                last_msg.text()
+            );
+            Ok(MockChatResponse::text_only("The delegate completed.").into())
+        });
+    harness
+        .provider_mut()
+        .await
+        .expect_call_tool()
+        .returning(|_, _| {
+            Ok(vec![querymt::chat::ToolResultPart::Text {
+                text: "ok".to_string(),
+            }])
+        })
+        .times(1);
+    harness
+        .provider_mut()
+        .await
+        .expect_tools()
+        .return_const(None)
+        .times(0..);
+    let mut events = harness.config.subscribe_events();
+
+    let outcome = harness.run().await;
+
+    assert_eq!(outcome, CycleOutcome::Completed);
+    let mut failed = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let AgentEventKind::DelegationFailed { error, .. } = event.kind() {
+            failed.push(error.clone());
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "delegation_failed was emitted: {failed:?}"
+    );
+
+    // The delegate's stored history holds the continuation notice after the
+    // summary.
+    let children = harness.child_sessions().await;
+    assert_eq!(children.len(), 1);
+    let stored = harness
+        .config
+        .provider
+        .history_store()
+        .get_history(&children[0])
+        .await
+        .unwrap();
+    let effective = querymt_agent_core::history::filter_to_effective_history(stored);
+    let summary_at = effective
+        .iter()
+        .position(|message| {
+            message
+                .parts
+                .iter()
+                .any(|part| matches!(part, MessagePart::Compaction { .. }))
+        })
+        .expect("the delegate stored a compaction summary");
+    assert!(
+        effective[summary_at + 1..]
+            .iter()
+            .flat_map(|message| &message.parts)
+            .any(|part| matches!(
+                part,
+                MessagePart::Notice {
+                    source: NoticeSource::Compaction,
+                    ..
+                }
+            )),
+        "the compaction notice follows the summary: {effective:?}"
+    );
+}
+
+/// run-history-consistency / Request after a provider that refuses prefill
+/// (trigger A, the step-start threshold).
+///
+/// The delegate's model rejects a request that ends on an assistant message.
+/// After the automatic compaction the next request must end with the stored
+/// `compaction` continuation notice, so the delegation completes instead of
+/// failing one second after a good summary was stored.
+#[tokio::test]
+async fn request_after_a_provider_that_refuses_prefill() {
+    assert_delegate_continues_after_compaction(
+        DelegateBehavior::ContextThresholdCompactionRefusesPrefill,
+        "task",
+    )
+    .await;
+}
+
+/// run-history-consistency / Request after a provider that refuses prefill
+/// (trigger B, the prepared request is over the context window).
+///
+/// No middleware asks for the compaction: the delegate's objective is longer
+/// than its context window (the `AgentConfig::context_window_override` test
+/// seam), so `transition_before_llm_call` stops with `ContextThreshold`
+/// before the first request goes out.
+#[tokio::test]
+async fn request_after_a_provider_that_refuses_prefill_over_the_window() {
+    // About twice the window, at four bytes a token (five bytes a word).
+    // Compaction keeps a capped excerpt of the task, which fits the window.
+    let objective = "word ".repeat(DELEGATE_CONTEXT_WINDOW_TOKENS as usize * 2 * 4 / 5);
+    assert_delegate_continues_after_compaction(
+        DelegateBehavior::RequestOverTheWindowRefusesPrefill,
+        &objective,
+    )
+    .await;
 }
 
 /// When a delegate hits the context threshold and auto-compaction **fails**

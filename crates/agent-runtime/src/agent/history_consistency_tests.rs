@@ -24,8 +24,9 @@ use querymt::chat::{
 use querymt::error::LLMError;
 use querymt::plugin::{Fut, LLMProviderFactory};
 use querymt::{LLMProvider, Usage};
-use querymt_agent_core::model::MessagePart;
-use querymt_agent_core::projection::{RequestTarget, project_request};
+use querymt_agent_core::history::filter_to_effective_history;
+use querymt_agent_core::model::{AgentMessage, MessagePart, NoticeSource};
+use querymt_agent_core::projection::{FollowKind, RequestTarget, project_request, request_follows};
 use querymt_agent_core::session::backend::StorageBackend;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -293,9 +294,13 @@ fn write_call(index: usize, used: u32) -> ChatOutput {
 }
 
 fn done(used: u32) -> ChatOutput {
+    done_saying("done", used)
+}
+
+fn done_saying(text: &str, used: u32) -> ChatOutput {
     ChatOutput::from_projections(
         None,
-        Some("done".into()),
+        Some(text.into()),
         None,
         Some(usage(used)),
         Some(FinishReason::Stop),
@@ -337,6 +342,8 @@ struct Run {
     fixture: UndoTestFixture,
     provider: ScriptedProvider,
     session: String,
+    /// Keeps the repository-knowledge cache alive for the run.
+    _knowledge_cache: Option<tempfile::TempDir>,
 }
 
 #[derive(Default)]
@@ -344,17 +351,73 @@ struct Setup {
     hooks: Option<Hooks>,
     middleware: Vec<Arc<dyn Middleware>>,
     mcp: Option<Arc<McpToolState>>,
+    /// Test seam: the context window the loop checks each prepared request
+    /// against (`AgentConfig::context_window_override`). `None`: the model
+    /// catalog's, which has no entry for the mock model, so no request is
+    /// ever over it.
+    context_window: Option<u32>,
+    /// Turn repository knowledge delivery on for the session's checkout,
+    /// which holds the files of [`write_repository`].
+    repository: Option<crate::config::RepositoryKnowledgeSettings>,
+}
+
+/// A repository for repository knowledge: a checkout with a source file, the
+/// architecture notes and a knowledge configuration.
+fn write_repository(root: &std::path::Path) {
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    for (path, body) in [
+        (
+            ".qmt/knowledge.toml",
+            "version = 1\n[documents]\ninclude = [\"docs/**/*.md\", \"src/**/AGENTS.md\"]\n[code]\ninclude = [\"src/**/*.rs\"]\n",
+        ),
+        ("src/queue.rs", "pub fn push_task() {}\n"),
+        (
+            "src/AGENTS.md",
+            "# Source\n\n| File | Purpose |\n|---|---|\n| `queue.rs` | Priority queue. |\n",
+        ),
+        (
+            "docs/arch.md",
+            "# Architecture\n## Scheduling\nThe scheduler dispatches queued tasks to workers using a priority queue.\n",
+        ),
+    ] {
+        let target = root.join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, body).unwrap();
+    }
 }
 
 impl Run {
     async fn new(provider: ScriptedProvider, setup: Setup) -> Self {
-        let fixture = UndoTestFixture::with_factory(
+        let knowledge_cache = setup
+            .repository
+            .as_ref()
+            .map(|_| tempfile::tempdir().expect("knowledge cache"));
+        let knowledge = setup.repository.as_ref().and_then(|settings| {
+            crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+                settings,
+                knowledge_cache.as_ref().unwrap().path().join("config"),
+            )
+        });
+        let context_window = setup.context_window;
+        let fixture = UndoTestFixture::with_factory_configured(
             Arc::new(ScriptedFactory(provider.clone())),
             setup.hooks,
             setup.middleware,
+            move |mut builder| {
+                if let Some(window) = context_window {
+                    builder = builder.with_context_window_override(window);
+                }
+                if knowledge.is_some() {
+                    builder = builder.with_repository_knowledge(knowledge);
+                }
+                builder
+            },
         )
         .await
         .expect("fixture");
+        if setup.repository.is_some() {
+            write_repository(fixture.worktree.path());
+        }
         let store = fixture.storage.session_store();
         let cwd = fixture.worktree.path().to_path_buf();
         let session = store
@@ -391,6 +454,7 @@ impl Run {
             fixture,
             provider,
             session,
+            _knowledge_cache: knowledge_cache,
         }
     }
 
@@ -815,23 +879,28 @@ async fn request_after_a_stored_notice_matches_a_reload() {
     run.assert_matches_a_reload(2);
 }
 
+/// A `pre_compaction` hook that supplies the summary.
+fn summary_hook_group(summary: &str) -> Vec<MatcherGroupConfig> {
+    vec![MatcherGroupConfig {
+        matcher: None,
+        hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
+            command: format!(
+                "printf '%s' '{}'",
+                serde_json::json!({"hook_specific_output": {
+                    "hook_event_name": "pre_compaction",
+                    "compaction": {"summary": summary}
+                }})
+            ),
+            timeout_sec: Some(5),
+            ..HookCommandConfig::default()
+        })],
+    }]
+}
+
 fn custom_summary_hooks(summary: &str) -> Hooks {
     Hooks::new(HooksConfig {
         enabled: true,
-        pre_compaction: vec![MatcherGroupConfig {
-            matcher: None,
-            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
-                command: format!(
-                    "printf '%s' '{}'",
-                    serde_json::json!({"hook_specific_output": {
-                        "hook_event_name": "pre_compaction",
-                        "compaction": {"summary": summary}
-                    }})
-                ),
-                timeout_sec: Some(5),
-                ..HookCommandConfig::default()
-            })],
-        }],
+        pre_compaction: summary_hook_group(summary),
         ..HooksConfig::default()
     })
     .unwrap()
@@ -869,6 +938,492 @@ async fn request_after_a_mid_run_compaction_matches_a_reload() {
     assert!(
         text_of(&run.provider.seen()[1].messages).contains("what happened so far"),
         "the request after the compaction starts from the summary"
+    );
+    // The request after the compaction ends with the continuation notice, and
+    // the stored history it follows ends on notices.
+    let effective = filter_to_effective_history(run.stored().await);
+    assert_eq!(
+        request_follows(history_at_the_continuation(&effective)).last,
+        FollowKind::Notices
+    );
+    assert_ends_with_the_continuation(&run.provider.seen()[1].messages);
+    run.assert_matches_a_reload(2);
+}
+
+/// The stored history up to and including the message that holds the
+/// `compaction` continuation notice: what the request after the compaction
+/// follows.
+fn history_at_the_continuation(effective: &[AgentMessage]) -> &[AgentMessage] {
+    let at = effective
+        .iter()
+        .position(|message| {
+            message.parts.iter().any(|part| {
+                matches!(
+                    part,
+                    MessagePart::Notice {
+                        source: NoticeSource::Compaction,
+                        ..
+                    }
+                )
+            })
+        })
+        .expect("the continuation notice is stored");
+    &effective[..=at]
+}
+
+/// The request's last message is a user message carrying the continuation.
+fn assert_ends_with_the_continuation(request: &[ChatMessage]) {
+    let last = request.last().expect("a request has messages");
+    assert_eq!(last.role, ChatRole::User, "the request ends on a user turn");
+    assert!(
+        last.text()
+            .contains(crate::agent::execution::COMPACTION_CONTINUATION_NOTICE),
+        "the request ends with the continuation notice: {}",
+        last.text()
+    );
+}
+
+/// The messages stored after the compaction summary, in an effective history.
+fn after_the_summary(effective: &[AgentMessage]) -> &[AgentMessage] {
+    let at = effective
+        .iter()
+        .position(|message| {
+            message
+                .parts
+                .iter()
+                .any(|part| matches!(part, MessagePart::Compaction { .. }))
+        })
+        .expect("the history holds a compaction summary");
+    &effective[at + 1..]
+}
+
+fn notice_sources(message: &AgentMessage) -> Vec<NoticeSource> {
+    message
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            MessagePart::Notice { source, .. } => Some(*source),
+            _ => None,
+        })
+        .collect()
+}
+
+/// run-history-consistency / Continuation notice after automatic compaction.
+#[tokio::test]
+async fn continuation_notice_after_automatic_compaction() {
+    let provider = ScriptedProvider::new(false, |index| match index {
+        0 => write_call(0, 900),
+        _ => done(10),
+    });
+    let run = Run::new(provider, compacting_run_setup(Vec::new())).await;
+
+    run.prompt("run 0").await;
+
+    let stored = run.stored().await;
+    assert_eq!(
+        count_parts(&stored, |part| matches!(
+            part,
+            MessagePart::Notice {
+                source: NoticeSource::Compaction,
+                ..
+            }
+        )),
+        1,
+        "one continuation notice is stored"
+    );
+    // Loading the session shows the notice after the compaction.
+    let reloaded = run
+        .fixture
+        .handle
+        .config
+        .provider
+        .with_session(&run.session)
+        .await
+        .expect("session loads")
+        .get_effective_agent_history()
+        .await
+        .expect("history loads");
+    let after = after_the_summary(&reloaded);
+    assert!(
+        after
+            .iter()
+            .any(|message| notice_sources(message) == [NoticeSource::Compaction]),
+        "the continuation notice follows the summary: {after:?}"
+    );
+    run.assert_matches_a_reload(2);
+}
+
+/// run-history-consistency / Continuation and mode reminder share one message.
+#[tokio::test]
+async fn continuation_and_mode_reminder_share_one_message() {
+    use crate::agent::core::AgentMode;
+
+    let provider = ScriptedProvider::new(false, |index| match index {
+        0 => write_call(0, 900),
+        _ => done(10),
+    });
+    let mut reminders = std::collections::HashMap::new();
+    reminders.insert(AgentMode::Plan, "plan reminder".to_string());
+    let run = Run::new(
+        provider,
+        compacting_run_setup(vec![Arc::new(AgentModeMiddleware::with_reminders(
+            reminders,
+        ))]),
+    )
+    .await;
+    run.fixture
+        .handle
+        .session_ref_for_agent_session(&run.session)
+        .await
+        .expect("session actor")
+        .set_mode(AgentMode::Plan)
+        .await
+        .expect("set mode");
+
+    run.prompt("run 0").await;
+
+    let effective = filter_to_effective_history(run.stored().await);
+    let notice_messages: Vec<_> = after_the_summary(&effective)
+        .iter()
+        .filter(|message| !notice_sources(message).is_empty())
+        .collect();
+    assert_eq!(
+        notice_messages.len(),
+        1,
+        "one message after the summary holds the notices: {notice_messages:?}"
+    );
+    let mut sources = notice_sources(notice_messages[0]);
+    sources.sort_by_key(|source| format!("{source:?}"));
+    assert_eq!(sources, [NoticeSource::AgentMode, NoticeSource::Compaction]);
+    run.assert_matches_a_reload(2);
+}
+
+/// A Stop hook that asks for one more step with a reason, and a
+/// `pre_compaction` hook that supplies the summary.
+fn summary_and_stop_hooks(summary: &str, marker: &std::path::Path) -> Hooks {
+    let stop = serde_json::json!({
+        "decision": "block",
+        "reason": "budget remains",
+    });
+    let summary_hook = serde_json::json!({"hook_specific_output": {
+        "hook_event_name": "pre_compaction",
+        "compaction": {"summary": summary}
+    }});
+    let config = HooksConfig {
+        enabled: true,
+        pre_compaction: vec![MatcherGroupConfig {
+            matcher: None,
+            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
+                command: format!("printf '%s' '{summary_hook}'"),
+                timeout_sec: Some(5),
+                ..HookCommandConfig::default()
+            })],
+        }],
+        stop: vec![MatcherGroupConfig {
+            matcher: None,
+            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
+                // Asks once: the marker file tells the second call to pass.
+                command: format!(
+                    "cat >/dev/null; if [ -e '{marker}' ]; then printf '{{}}'; else touch '{marker}'; printf '%s' '{stop}'; fi",
+                    marker = marker.display()
+                ),
+                timeout_sec: Some(5),
+                ..HookCommandConfig::default()
+            })],
+        }],
+        ..HooksConfig::default()
+    };
+    Hooks::new(config).unwrap()
+}
+
+/// run-history-consistency / Stop-hook continuation survives a compaction
+/// before notices are stored (the step-start threshold, with the notice
+/// still queued).
+#[tokio::test]
+async fn stop_hook_continuation_survives_a_compaction_before_notices_are_stored() {
+    let marker_dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(false, |index| match index {
+        0 => done(900),
+        _ => done(10),
+    });
+    let run = Run::new(
+        provider,
+        Setup {
+            hooks: Some(summary_and_stop_hooks(
+                "what happened so far",
+                &marker_dir.path().join("asked"),
+            )),
+            middleware: vec![Arc::new(ContextMiddleware::new(
+                ContextConfig::with_manual_limit(1000),
+            ))],
+            ..Setup::default()
+        },
+    )
+    .await;
+
+    run.prompt("run 0").await;
+
+    let stored = run.stored().await;
+    let stop_hook_notices = |part: &MessagePart| {
+        matches!(
+            part,
+            MessagePart::Notice {
+                source: NoticeSource::StopHook,
+                content,
+            } if content.contains("budget remains")
+        )
+    };
+    assert_eq!(count_parts(&stored, stop_hook_notices), 1, "stored once");
+    let effective = filter_to_effective_history(stored);
+    assert!(
+        after_the_summary(&effective)
+            .iter()
+            .flat_map(|message| &message.parts)
+            .any(stop_hook_notices),
+        "the Stop hook's reason is stored after the summary"
+    );
+    assert!(text_of(&run.provider.seen()[1].messages).contains("budget remains"));
+    assert_ends_with_the_continuation(&run.provider.seen()[1].messages);
+    run.assert_matches_a_reload(2);
+}
+
+/// run-history-consistency / Stop-hook continuation survives a compaction
+/// after notices are stored (trigger B: the prepared request is over the
+/// context window).
+///
+/// The first reply is long and the Stop hook asks for one more step with a
+/// reason. The reason is stored, and the request that would follow is over
+/// the context window (the `AgentConfig::context_window_override` seam), so
+/// the loop compacts instead of sending it. The reason is stored again after
+/// the summary, verbatim, and the request that goes out carries it.
+#[tokio::test]
+async fn stop_hook_continuation_survives_a_compaction_after_notices_are_stored() {
+    let marker_dir = tempfile::tempdir().unwrap();
+    // About 20,000 tokens of reply, against a window of 10,000. The tool
+    // definitions alone take about 7,500.
+    let long_reply = "word ".repeat(16_000);
+    let provider = ScriptedProvider::new(false, move |index| match index {
+        0 => done_saying(&long_reply, 10),
+        _ => done(10),
+    });
+    let run = Run::new(
+        provider,
+        Setup {
+            hooks: Some(summary_and_stop_hooks(
+                "what happened so far",
+                &marker_dir.path().join("asked"),
+            )),
+            context_window: Some(10_000),
+            ..Setup::default()
+        },
+    )
+    .await;
+
+    run.prompt("run 0").await;
+
+    let stored = run.stored().await;
+    let stop_hook_reasons = |messages: &[AgentMessage]| -> Vec<String> {
+        messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .filter_map(|part| match part {
+                MessagePart::Notice {
+                    source: NoticeSource::StopHook,
+                    content,
+                } => Some(content.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let before_the_summary = stop_hook_reasons(&stored);
+    assert_eq!(
+        before_the_summary.len(),
+        2,
+        "stored before the compaction and again after it: {before_the_summary:?}"
+    );
+    assert!(before_the_summary[0].contains("budget remains"));
+    assert_eq!(
+        before_the_summary[0], before_the_summary[1],
+        "the reason is stored again verbatim"
+    );
+    let effective = filter_to_effective_history(stored);
+    assert_eq!(
+        stop_hook_reasons(after_the_summary(&effective)),
+        vec![before_the_summary[0].clone()],
+        "the reason is stored after the summary"
+    );
+    let seen = run.provider.seen();
+    assert_eq!(seen.len(), 2, "the request over the window was not sent");
+    assert!(text_of(&seen[1].messages).contains("budget remains"));
+    assert_ends_with_the_continuation(&seen[1].messages);
+    assert!(
+        !text_of(&seen[1].messages).contains("word word"),
+        "the request after the compaction starts from the summary"
+    );
+    run.assert_matches_a_reload(2);
+}
+
+/// run-history-consistency / Restored cards survive a run that ends before
+/// its next request.
+///
+/// Repository knowledge delivery is on. The run reads a file, the usage
+/// threshold compacts the history, and the restored cards are committed with
+/// the summary. The run is cancelled right after `compaction_end`: a context
+/// hook holds the next request until the cancellation has been delivered, so
+/// no model request follows. The cards are stored after the summary, and the
+/// next run's first request includes them.
+#[tokio::test]
+async fn restored_cards_survive_a_run_that_ends_before_its_next_request() {
+    use querymt_agent_core::events::AgentEventKind;
+
+    let gate_dir = tempfile::tempdir().unwrap();
+    let gate = gate_dir.path().join("cancelled");
+    let provider = ScriptedProvider::new(false, |index| match index {
+        0 => ChatOutput::from_projections(
+            None,
+            Some("reading".into()),
+            Some(vec![mock_querymt_tool_call(
+                "index-0",
+                "index",
+                &serde_json::json!({"path": "src/queue.rs"}).to_string(),
+            )]),
+            Some(usage(900)),
+            Some(FinishReason::ToolCalls),
+        ),
+        _ => done(10),
+    });
+    let mut hooks = HooksConfig {
+        enabled: true,
+        context: vec![MatcherGroupConfig {
+            matcher: None,
+            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
+                // Holds every request that carries the summary until the
+                // run has been cancelled.
+                command: format!(
+                    "cat > '{dir}/context.json'; if grep -q 'what happened so far' '{dir}/context.json'; then while [ ! -e '{gate}' ]; do sleep 0.02; done; fi; printf '{{}}'",
+                    dir = gate_dir.path().display(),
+                    gate = gate.display()
+                ),
+                timeout_sec: Some(20),
+                ..HookCommandConfig::default()
+            })],
+        }],
+        ..HooksConfig::default()
+    };
+    hooks.pre_compaction = summary_hook_group("what happened so far");
+    let run = Run::new(
+        provider,
+        Setup {
+            hooks: Some(Hooks::new(hooks).unwrap()),
+            middleware: vec![Arc::new(ContextMiddleware::new(
+                ContextConfig::with_manual_limit(1000),
+            ))],
+            repository: Some(crate::config::RepositoryKnowledgeSettings {
+                delivery: crate::config::RepositoryKnowledgeDeliverySettings {
+                    orientation: true,
+                    index_context: true,
+                    ..Default::default()
+                },
+                ..crate::config::RepositoryKnowledgeSettings::enabled()
+            }),
+            ..Setup::default()
+        },
+    )
+    .await;
+
+    // Cancel the run as soon as the compaction has ended.
+    let mut events = run.fixture.handle.config.subscribe_events();
+    let session = run.session.clone();
+    let cancel_after_compaction = async {
+        loop {
+            let envelope = events.recv().await.expect("events");
+            if envelope.session_id() == session
+                && matches!(envelope.kind(), AgentEventKind::CompactionEnd { .. })
+            {
+                run.fixture.cancel(&session).await.expect("cancel");
+                std::fs::write(&gate, "").unwrap();
+                return;
+            }
+        }
+    };
+    // A missed `compaction_end` must fail the test, not leave the listener
+    // waiting forever (the context hook gives up after its own timeout).
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        tokio::join!(
+            run.prompt("the scheduler dispatches queued tasks to workers"),
+            cancel_after_compaction
+        )
+    })
+    .await
+    .expect("the run is cancelled after compaction_end within 60s");
+
+    assert_eq!(
+        run.provider.seen().len(),
+        1,
+        "the run ended before its next model request"
+    );
+    let effective = filter_to_effective_history(run.stored().await);
+    let cards: Vec<String> = after_the_summary(&effective)
+        .iter()
+        .flat_map(|message| &message.parts)
+        .filter_map(|part| match part {
+            MessagePart::HookContext { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(!cards.is_empty(), "the restored cards follow the summary");
+    assert!(
+        cards.iter().all(|card| card.contains("epoch=1")),
+        "{cards:?}"
+    );
+
+    run.prompt("run 1").await;
+
+    let seen = run.provider.seen();
+    assert_eq!(seen.len(), 2);
+    let first_request = text_of(&seen[1].messages);
+    assert!(first_request.contains("what happened so far"));
+    for card in &cards {
+        let id = card
+            .split("card=")
+            .nth(1)
+            .and_then(|rest| rest.split(']').next())
+            .expect("a card names itself");
+        assert!(
+            first_request.contains(id),
+            "the next run's first request includes the card {id}: {first_request}"
+        );
+    }
+    run.assert_matches_a_reload(2);
+}
+
+/// run-history-consistency / Request after automatic compaction ends with a
+/// user turn. The incident shape: no mode reminder, no repository knowledge, no
+/// run objective, and a provider with `tool_updates`, which stores a tool
+/// baseline after the summary.
+#[tokio::test]
+async fn request_after_automatic_compaction_ends_with_a_user_turn() {
+    let provider = ScriptedProvider::new(true, |index| match index {
+        0 => write_call(0, 900),
+        _ => done(10),
+    });
+    let run = Run::new(provider, compacting_run_setup(Vec::new())).await;
+
+    run.prompt("run 0").await;
+
+    // A tool baseline is stored after the summary. It has role User but is
+    // never sent, so the role of the last stored message says nothing.
+    let effective = filter_to_effective_history(run.stored().await);
+    let after = after_the_summary(&effective);
+    assert!(
+        after.iter().any(|message| message.is_tool_record()),
+        "a tool baseline follows the summary"
+    );
+    let request = &run.provider.seen()[1].messages;
+    assert_ends_with_the_continuation(request);
+    assert_eq!(
+        request_follows(history_at_the_continuation(&effective)).last,
+        FollowKind::Notices
     );
     run.assert_matches_a_reload(2);
 }

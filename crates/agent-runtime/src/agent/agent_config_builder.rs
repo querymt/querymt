@@ -75,6 +75,8 @@ pub struct AgentConfigBuilder {
     hooks: Hooks,
     workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
     repository_knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    #[cfg(test)]
+    context_window_override: Option<u32>,
 }
 
 impl AgentConfigBuilder {
@@ -136,6 +138,8 @@ impl AgentConfigBuilder {
             hooks: Hooks::disabled(),
             workspace_service: None,
             repository_knowledge: None,
+            #[cfg(test)]
+            context_window_override: None,
         }
     }
 
@@ -191,6 +195,8 @@ impl AgentConfigBuilder {
             hooks: Hooks::disabled(),
             workspace_service: None,
             repository_knowledge: None,
+            #[cfg(test)]
+            context_window_override: None,
         }
     }
 
@@ -202,6 +208,15 @@ impl AgentConfigBuilder {
         servers: crate::agent::mcp::SharedOAuthServers,
     ) -> Self {
         self.shared_oauth_servers = servers;
+        self
+    }
+
+    /// Test seam: check prepared requests against `window` tokens instead of
+    /// the model catalog's context window (see
+    /// `AgentConfig::context_window_override`).
+    #[cfg(test)]
+    pub(crate) fn with_context_window_override(mut self, window: u32) -> Self {
+        self.context_window_override = Some(window);
         self
     }
 
@@ -256,6 +271,8 @@ impl AgentConfigBuilder {
             hooks: self.hooks,
             workspace_service: self.workspace_service,
             repository_knowledge: self.repository_knowledge,
+            #[cfg(test)]
+            context_window_override: self.context_window_override,
         }
     }
 

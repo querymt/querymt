@@ -195,9 +195,31 @@ pub struct AgentConfig {
     /// the feature; no root is resolved until a session uses it.
     pub repository_knowledge:
         Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    /// Test seam: the context window `transition_before_llm_call` checks the
+    /// prepared request against, in place of the model catalog's figure. The
+    /// mock models of run-level tests are not in the catalog, so without it
+    /// the prepared request can never be over the window. The field does not
+    /// exist outside `cfg(test)`.
+    #[cfg(test)]
+    pub(crate) context_window_override: Option<u32>,
 }
 
 impl AgentConfig {
+    /// The context window a prepared request is checked against: the model
+    /// catalog's figure, or `u32::MAX` for a model it does not know. (Kept
+    /// here, not in the transitions, so no `cfg(test)` line hides the
+    /// transitions' dispatch sites from `dispatch_coverage_tests`.)
+    pub(crate) fn context_window(&self, provider: &str, model: &str) -> u32 {
+        #[cfg(test)]
+        if let Some(window) = self.context_window_override {
+            return window;
+        }
+        querymt_agent_services::model_info::get_model_info(provider, model)
+            .and_then(|info| info.limits.context)
+            .unwrap_or(u32::MAX as u64)
+            .min(u32::MAX as u64) as u32
+    }
+
     /// Create a copy with `middleware_drivers` replaced.
     ///
     /// Used by `AgentBuilder::build()` to swap in the final middleware chain

@@ -298,11 +298,7 @@ pub(super) async fn transition_before_llm_call(
 
     // The context hook sees durable history only (stored notices included).
     let mut messages = projected.messages;
-    let context_window =
-        querymt_agent_services::model_info::get_model_info(env.provider_name(), env.model_name())
-            .and_then(|info| info.limits.context)
-            .unwrap_or(u32::MAX as u64)
-            .min(u32::MAX as u64) as u32;
+    let context_window = config.context_window(env.provider_name(), env.model_name());
     let hook_span = info_span!(
         "agent.hooks.context",
         trigger,
@@ -3247,6 +3243,17 @@ mod tests {
                         .await
                         .unwrap(),
                 );
+                // An automatic compaction queues the continuation notice, which
+                // the next request stores after the summary.
+                if mode != "empty" {
+                    turn.queue_notice(
+                        querymt_agent_core::model::NoticeSource::Compaction,
+                        crate::agent::execution::COMPACTION_CONTINUATION_NOTICE.to_string(),
+                    );
+                    crate::agent::execution::store_pending_notices(&exec, &mut turn)
+                        .await
+                        .unwrap();
+                }
                 let mut messages = querymt_agent_core::projection::project_request(
                     turn.history.as_slice(),
                     &querymt_agent_core::projection::RequestTarget {
@@ -3257,6 +3264,25 @@ mod tests {
                 )
                 .unwrap()
                 .messages;
+                if mode == "retained" {
+                    // The request follows notices, not the summary, and ends with
+                    // the continuation notice. The role of the last stored message
+                    // is not asserted: a tool baseline can follow the notice.
+                    assert_eq!(
+                        querymt_agent_core::projection::request_follows(turn.history.as_slice())
+                            .last,
+                        querymt_agent_core::projection::FollowKind::Notices
+                    );
+                    let last = messages.last().unwrap();
+                    assert_eq!(last.role, ChatRole::User);
+                    assert_eq!(
+                        last.text(),
+                        crate::agent::execution::COMPACTION_CONTINUATION_NOTICE
+                    );
+                }
+                // The summary is the assistant message; the continuation notice
+                // follows it.
+                let summary_at = messages.iter().rposition(|m| m.role == ChatRole::Assistant);
                 if mode == "reload_removed" {
                     assert!(
                         turn.history
@@ -3304,14 +3330,14 @@ mod tests {
                 match mode {
                     "cached" => messages = apply_cache_breakpoints(&messages, None),
                     "removed" => {
-                        messages.pop();
+                        messages.remove(summary_at.unwrap());
                     }
                     "modified" => {
-                        *messages.last_mut().unwrap() =
+                        messages[summary_at.unwrap()] =
                             ChatMessage::assistant().text("SECRET_ARGUMENT").build();
                     }
                     "role_changed" => {
-                        messages.last_mut().unwrap().role = ChatRole::User;
+                        messages[summary_at.unwrap()].role = ChatRole::User;
                     }
                     _ => {}
                 }

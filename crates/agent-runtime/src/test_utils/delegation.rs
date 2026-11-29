@@ -102,6 +102,103 @@ pub enum DelegateBehavior {
     /// fails. The state machine falls through to `Stopped(MaxTokens)`, which
     /// the delegation orchestrator must treat as a failure.
     ContextThresholdCompactionFails,
+    /// Delegate hits ContextThreshold and auto-compaction succeeds, on a
+    /// provider that declares `tool_updates` (a tool baseline is stored after
+    /// the summary) and refuses assistant prefill: every request after the
+    /// summary that ends on an assistant message fails with a non-retryable
+    /// `InvalidRequest`. A request that ends with the `compaction` continuation
+    /// notice completes the delegate. The incident of the delegation that
+    /// failed one second after a good summary.
+    ContextThresholdCompactionRefusesPrefill,
+    /// [`Self::ContextThresholdCompactionRefusesPrefill`] reached the other
+    /// way: no middleware fires, the delegate's prepared request is over its
+    /// context window (`DELEGATE_CONTEXT_WINDOW_TOKENS`, through the
+    /// `AgentConfig::context_window_override` test seam) because its objective
+    /// is long, so `transition_before_llm_call` asks for the compaction. The
+    /// compacted request is far smaller than the window.
+    RequestOverTheWindowRefusesPrefill,
+}
+
+/// The context window of a delegate in [`DelegateBehavior::RequestOverTheWindowRefusesPrefill`].
+///
+/// Above what compaction keeps of the original task (a capped excerpt, about
+/// 4,200 tokens), so the compacted request fits.
+pub const DELEGATE_CONTEXT_WINDOW_TOKENS: u32 = 8_000;
+
+/// A [`SharedLlmProvider`] that declares `tool_updates`, as Anthropic does.
+struct ToolUpdatesProvider(SharedLlmProvider);
+
+#[async_trait::async_trait]
+impl querymt::chat::ChatProvider for ToolUpdatesProvider {
+    fn capabilities(&self) -> querymt::chat::ChatCapabilities {
+        querymt::chat::ChatCapabilities::NONE.with_tool_updates(true)
+    }
+
+    async fn chat(
+        &self,
+        call: &querymt::chat::ChatCall<'_>,
+    ) -> Result<querymt::chat::ChatOutput, querymt::error::LLMError> {
+        self.0.chat(call).await
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::completion::CompletionProvider for ToolUpdatesProvider {
+    async fn complete(
+        &self,
+        req: &querymt::completion::CompletionRequest,
+    ) -> Result<querymt::completion::CompletionResponse, querymt::error::LLMError> {
+        self.0.complete(req).await
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::embedding::EmbeddingProvider for ToolUpdatesProvider {
+    async fn embed(&self, input: Vec<String>) -> Result<Vec<Vec<f32>>, querymt::error::LLMError> {
+        self.0.embed(input).await
+    }
+}
+
+#[async_trait::async_trait]
+impl querymt::LLMProvider for ToolUpdatesProvider {
+    fn tools(&self) -> Option<&[querymt::chat::Tool]> {
+        self.0.tools()
+    }
+
+    async fn call_tool(
+        &self,
+        name: &str,
+        args: serde_json::Value,
+    ) -> Result<Vec<querymt::chat::ToolResultPart>, querymt::error::LLMError> {
+        self.0.call_tool(name, args).await
+    }
+}
+
+/// Builds [`ToolUpdatesProvider`]s over one shared mock.
+struct ToolUpdatesFactory(SharedLlmProvider);
+
+impl querymt::plugin::LLMProviderFactory for ToolUpdatesFactory {
+    fn name(&self) -> &str {
+        "mock"
+    }
+
+    fn config_schema(&self) -> String {
+        "{}".to_string()
+    }
+
+    fn from_config(
+        &self,
+        _cfg: &str,
+    ) -> Result<Box<dyn querymt::LLMProvider>, querymt::error::LLMError> {
+        Ok(Box::new(ToolUpdatesProvider(self.0.clone())))
+    }
+
+    fn list_models<'a>(
+        &'a self,
+        _cfg: &str,
+    ) -> querymt::plugin::Fut<'a, Result<Vec<String>, querymt::error::LLMError>> {
+        Box::pin(async { Ok(vec!["mock-model".to_string()]) })
+    }
 }
 
 /// One member of a workspace harness: id, behaviour and an optional MCP
@@ -595,6 +692,37 @@ pub async fn build_delegate_handle_in(
                     .in_sequence(&mut seq)
                     .returning(|_| Ok(MockChatResponse::text_only("Task complete").into()));
             }
+            DelegateBehavior::ContextThresholdCompactionRefusesPrefill
+            | DelegateBehavior::RequestOverTheWindowRefusesPrefill => {
+                // The first chat call is the compaction summary. Every later
+                // one is a request of the delegate: a model that refuses
+                // prefill rejects one that ends on an assistant message, and
+                // the delegate completes when it ends with the continuation.
+                let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                mock.expect_chat().times(0..).returning(move |messages| {
+                    if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                        return Ok(MockChatResponse::text_only(
+                            "Summary of previous conversation context.",
+                        )
+                        .into());
+                    }
+                    let last = messages.last().expect("a request has messages");
+                    if last.role == querymt::chat::ChatRole::Assistant {
+                        return Err(querymt::error::LLMError::InvalidRequest(
+                            "This model does not support assistant message prefill. \
+                             The conversation must end with a user message."
+                                .to_string(),
+                        ));
+                    }
+                    assert!(
+                        last.text()
+                            .contains(crate::agent::execution::COMPACTION_CONTINUATION_NOTICE),
+                        "the request ends with the compaction continuation notice, got: {}",
+                        last.text()
+                    );
+                    Ok(MockChatResponse::text_only("Task complete").into())
+                });
+            }
             DelegateBehavior::ContextThresholdCompactionFails => {
                 // ContextThresholdOnceMiddleware fires ContextThreshold. The state
                 // machine calls run_ai_compaction which calls provider.chat() — this
@@ -614,12 +742,24 @@ pub async fn build_delegate_handle_in(
         inner: delegate_provider,
         tools: Vec::new().into_boxed_slice(),
     };
-    let delegate_factory = Arc::new(TestProviderFactory::new(delegate_shared));
-
     let delegate_temp_dir = TempDir::new().expect("temp dir");
     let delegate_plugin_registry = Arc::new(
-        mock_plugin_registry_in(delegate_temp_dir.path(), delegate_factory)
-            .expect("plugin registry"),
+        if matches!(
+            behavior,
+            DelegateBehavior::ContextThresholdCompactionRefusesPrefill
+                | DelegateBehavior::RequestOverTheWindowRefusesPrefill
+        ) {
+            crate::test_utils::helpers::mock_plugin_registry_for(
+                delegate_temp_dir.path(),
+                Arc::new(ToolUpdatesFactory(delegate_shared)),
+            )
+        } else {
+            mock_plugin_registry_in(
+                delegate_temp_dir.path(),
+                Arc::new(TestProviderFactory::new(delegate_shared)),
+            )
+        }
+        .expect("plugin registry"),
     );
 
     let mut delegate_params = LLMParams::new().provider("mock").model("mock-model");
@@ -693,9 +833,19 @@ pub async fn build_delegate_handle_in(
         behavior,
         DelegateBehavior::ContextThresholdCompactionSucceeds
             | DelegateBehavior::ContextThresholdCompactionFails
+            | DelegateBehavior::ContextThresholdCompactionRefusesPrefill
+            | DelegateBehavior::RequestOverTheWindowRefusesPrefill
     ) {
-        // Install middleware that triggers ContextThreshold once, then passes through.
-        builder = builder.with_middleware(context_threshold_once());
+        if matches!(
+            behavior,
+            DelegateBehavior::RequestOverTheWindowRefusesPrefill
+        ) {
+            // No middleware: the prepared request itself is over the window.
+            builder = builder.with_context_window_override(DELEGATE_CONTEXT_WINDOW_TOKENS);
+        } else {
+            // Install middleware that triggers ContextThreshold once, then passes through.
+            builder = builder.with_middleware(context_threshold_once());
+        }
 
         // Enable auto-compaction with zero retries so the test doesn't sleep.
         builder = builder.with_compaction_config(crate::config::CompactionConfig {
