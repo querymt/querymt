@@ -45,6 +45,8 @@ pub(crate) use error::TurnError;
 pub(crate) mod llm_retry;
 mod maintenance;
 pub(crate) mod prefix;
+#[cfg(test)]
+pub(crate) use maintenance::COMPACTION_CONTINUATION_NOTICE;
 pub(crate) use maintenance::{CompactionOutcome, TRIGGER_MANUAL, compact_history_with};
 mod progress_sink;
 pub(crate) mod stage;

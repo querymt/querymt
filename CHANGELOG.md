@@ -1330,6 +1330,18 @@
 
 ### Fixed
 
+- **Runs continue after automatic compaction on models that reject assistant
+  prefill.** The request after an automatic compaction ended on the summary
+  (an assistant message), so Anthropic models refused it with a non-retryable
+  `invalid_request` and the run or delegation failed right after a good summary
+  was stored. An automatic compaction now stores a continuation notice (new
+  notice source `compaction`) before its next request, in the same user message
+  as any other notice queued for it, so the request ends with a user turn for
+  every provider. Notices stored for a request that was never sent (a Stop-hook
+  reason, for example) are stored again after the summary instead of being
+  folded into it. Manual `/compact` stores no continuation notice. Older builds
+  load the new source as `unknown` and still send its text.
+
 - **Stopping a delegate's session finds it in config-file runs.** The root's
   idle-unload and busy check looked only in its own registry and the profile
   runtimes, so a delegate's actor living in its member's registry was reported
