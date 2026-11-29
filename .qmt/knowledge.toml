@@ -61,6 +61,15 @@ include = [
   "crates/querymt-gpui/src/ui/model_picker.rs",
   "crates/querymt-gpui/src/ui/keys.rs",
   "crates/querymt-gpui/src/search.rs",
+  # Theme, palette and typography (the Theme and Typography parts of the UI note).
+  "crates/querymt-gpui/src/theme/*.rs",
+  "crates/querymt-gpui/src/ui/text_settings.rs",
+  # Self-update (the self-update note).
+  "crates/querymt-gpui/src/update/*.rs",
+  "crates/querymt-gpui/src/update/install/*.rs",
+  "crates/querymt-gpui/src/store/updates.rs",
+  "crates/querymt-gpui/src/ui/updates.rs",
+  "crates/querymt-gpui/src/local_agent.rs",
   # The film harness and its scene files (the "Filming demo clips" note).
   "crates/querymt-gpui/src/film/*.rs",
   "crates/querymt-gpui/film/scenes/*.toml",
@@ -80,6 +89,8 @@ exclude = [
   "crates/querymt-gpui/src/session/golden.rs",
   "crates/querymt-gpui/src/session/view_tests.rs",
   "crates/querymt-gpui/src/quick/tests.rs",
+  "crates/querymt-gpui/src/theme/tests.rs",
+  "crates/querymt-gpui/src/update/test_stub.rs",
 ]
 
 [orientation]

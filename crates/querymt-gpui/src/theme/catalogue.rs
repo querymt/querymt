@@ -10,7 +10,8 @@ use gpui_kit::{Hsla, Rgba, SharedString};
 use super::{Palette, Preset, ThemeFonts};
 
 /// The bundled theme files: the vendored kit files (`assets/themes/kit/NOTICE.md`)
-/// and the three converted from Zed (`assets/themes/extra/NOTICE.md`, design D11).
+/// and six themes in three files converted from Zed (`assets/themes/extra/NOTICE.md`,
+/// design D11).
 pub(super) const FILES: [&str; 24] = [
     include_str!("../../assets/themes/kit/adventure.json"),
     include_str!("../../assets/themes/kit/alduin.json"),

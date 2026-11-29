@@ -1,8 +1,8 @@
 ---
 id: gpui-repository-map
 title: querymt-gpui repository map
-description: What the app is, how its layers stack (transport, RPC, store, open sessions, UI, quick panel) and which note explains each.
-tags: architecture, map, overview, layers, modules
+description: What the app is, how its layers stack (transport, RPC, store, open sessions, UI, quick panel, self-update) and which note explains each, plus which OpenSpec change a "design Dn" citation means.
+tags: architecture, map, overview, layers, modules, design decisions, openspec, citations
 knowledge_paths: ["crates/querymt-gpui/src/main.rs", "crates/querymt-gpui/src/ui/mod.rs"]
 knowledge_sources: ["crates/querymt-gpui/src/main.rs"]
 ---
@@ -39,7 +39,10 @@ read the store and hold open sessions.
 6. **Quick panel** (`src/quick/`, native only): floating HUD chat summoned by a global
    shortcut, tray icon, single-instance socket. See [quick-panel.md](quick-panel.md).
 
-Build, test and CI conventions are in [development.md](development.md).
+Beside the stack: **theme and typography** (`src/theme/`, see [ui.md](ui.md)), and
+**self-update** (`src/update/`, `src/store/updates.rs`, `src/ui/updates.rs`, native only;
+see [updates.md](updates.md)). Build, test and CI conventions, and the offscreen film
+harness (`src/film/`, test-only), are in [development.md](development.md).
 
 ## Top-level files
 
@@ -52,6 +55,10 @@ Build, test and CI conventions are in [development.md](development.md).
 | `../src/store.rs` | `AgentsStore`: configs, prefs, connections, catalog, requests, open-session hub. |
 | `../src/session.rs` | The `SessionView` struct, transcript display types (`Item`, `ToolCall`, …) and the session module root. |
 | `../src/search.rs` | One fuzzy matcher (frizbee) behind every search box. |
+| `../src/theme/mod.rs` | Theme module root: QueryMT design tokens applied to the kit theme, the `Palette` global, `apply`/`apply_with`. |
+| `../src/local_agent.rs` | Which `qmtcode` a process agent runs: the bundled copy first, then PATH (native only). |
+| `../src/update/mod.rs` | Self-update policy as pure functions: channel, version comparison, skip rule (native only). |
+| `../src/film/mod.rs` | Test-only offscreen film harness for demo clips. |
 | `../src/highlight.rs` | Standalone syntect highlighting for tool output and Markdown fences. |
 | `../src/usage.rs` | Token, cost and active-time model for the session usage popover. |
 | `../src/telemetry.rs` | Opt-in OpenTelemetry export (only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set). |
@@ -76,8 +83,20 @@ Which change a citation means, by topic:
   launch D5, `SessionPane` densities D6, quick panel D7–D18. Cited from
   `src/session/open.rs` (D2–D4), `src/store.rs` (D1, D18), `src/store/launch.rs`,
   `src/ui/session_pane.rs`, `src/ui/session_view.rs` (D6, D15), `src/ui/model_picker.rs`,
-  `src/ui/mod.rs`, `src/theme.rs`, `src/ui/workspace_select.rs`, `src/ui/slash.rs` (D17)
-  and everything in `src/quick/`.
+  `src/ui/mod.rs`, `src/theme/mod.rs`, `src/ui/workspace_select.rs`, `src/ui/slash.rs`
+  (D17) and everything in `src/quick/`.
+- **Desktop themes** (archived, `openspec/changes/archive/2026-11-27-desktop-themes/design.md`;
+  accepted spec `openspec/specs/desktop-themes/spec.md`): vendored kit themes and the
+  catalogue D1, kit theme to `Palette` D4, kit theme to `HighlightTheme` D5, accent presets
+  D6, `apply` takes an `Appearance` D7, the themes converted from Zed
+  (`assets/themes/extra/`) D11. Cited from
+  `src/theme/catalogue.rs`, `src/theme/accent.rs` and `src/theme/mod.rs` (D4, D7; its D17
+  is the quick panel's).
+- **`bundle-qmtcode-and-self-update`**
+  (`openspec/changes/bundle-qmtcode-and-self-update/design.md`): bare `qmtcode`
+  resolution D4, build channel D6, signed manifest D7, update state machine D8, install
+  kinds D9, macOS/AppImage install D10, Windows install D11, UI D12. Cited from
+  `src/update/install/*.rs`; see [updates.md](updates.md).
 - **Slash commands and picker search** (archived,
   `openspec/changes/archive/2026-11-24-add-slash-commands-and-picker-search/design.md`):
   early commands D3, commands from the projection D4, palette entries D5, composer command
@@ -86,9 +105,13 @@ Which change a citation means, by topic:
   `src/store/open_tests.rs` (D3), `src/ui/slash.rs` (D4, D6), `src/ui/keys.rs` (D5) and
   `src/session/view.rs` (**D9**).
 
-Other in-flight changes have their own D1…: `quick-panel-status-and-keys`,
-`quick-picker-progress`, `slash-command-actions`, `slash-subcommands`. When a citation
-does not fit the decision you find, check the change whose topic matches. New citations
+Other changes with their own D1…: in flight (`openspec/changes/`) `add-session-find`
+(cited from `src/ui/find.rs`), `add-slash-command-replies`, `gpui-session-family-navigation`,
+`quick-panel-status-and-keys` and `quick-picker-progress`; archived
+(`openspec/changes/archive/<date>-<name>/`) `slash-command-actions`,
+`slash-command-transcript` and `add-palette-subcommands`. When a citation does not fit
+the decision you find, check the change whose topic matches; a change that is not in
+`openspec/changes/` has been archived under a dated name. New citations
 should name the change when it is not the file's usual one ("design D6 of
 `use-agent-session-core`").
 
