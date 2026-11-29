@@ -45,8 +45,19 @@ struct Tones {
 }
 
 fn tones(p: &Palette) -> Tones {
-    let ink = if p.dark { white() } else { p.text };
-    let neutral = if p.dark { white() } else { p.muted };
+    // White overlays are the built-in dark theme's; others tint with their text.
+    let ink = if p.dark && p.builtin() {
+        white()
+    } else {
+        p.text
+    };
+    let neutral = if p.dark && p.builtin() {
+        white()
+    } else if p.dark {
+        p.text
+    } else {
+        p.muted
+    };
     Tones {
         pill: neutral.opacity(if p.dark { 0.045 } else { 0.07 }),
         pill_hover: neutral.opacity(if p.dark { 0.09 } else { 0.13 }),

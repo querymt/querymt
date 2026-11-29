@@ -2575,8 +2575,8 @@ mod tests {
         open_themes(cx, &rig);
         let all = groups(cx, &rig);
         assert_eq!(group_labels(&all), ["Dark themes", "Light themes"]);
-        assert_eq!(entry_labels(&all, "Dark themes").len(), 29);
-        assert_eq!(entry_labels(&all, "Light themes").len(), 15);
+        assert_eq!(entry_labels(&all, "Dark themes").len(), 33);
+        assert_eq!(entry_labels(&all, "Light themes").len(), 17);
         let checked: Vec<String> = all
             .iter()
             .flat_map(|g| &g.entries)

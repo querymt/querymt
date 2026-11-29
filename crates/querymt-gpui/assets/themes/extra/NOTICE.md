@@ -1,23 +1,14 @@
 # Themes converted from Zed
 
-These files are not copied from gpui-kit. They are converted from the
-themes built into the Zed editor into the gpui-kit theme format by
-`convert_zed.py` in this folder (openspec change `desktop-themes`, design D11),
-and the output is committed. The script is not part of the build.
+Converted to the gpui-kit format by `convert_zed.py` (design D11); the output
+is committed and the script is not part of the build.
 
-- Source: https://github.com/zed-industries/zed/tree/150c2aaeca8778c2759bba92b19247b0901d536f/assets/themes
-- Commit: `150c2aaeca8778c2759bba92b19247b0901d536f`
-- Licences: recorded in Zed's `assets/themes/LICENSES` at that commit. Ayu,
-  Gruvbox and One are each listed there under the MIT licence.
-
-Zed's colour names are mapped to the kit's by the table in design D11; the
-colours themselves are Zed's values, not adjusted.
-
-| File | Themes | Upstream project | Upstream licence |
+| File | Themes | Source | Licence |
 |---|---|---|---|
-| `ayu-mirage.json` | Ayu Mirage | https://github.com/dempfi/ayu | MIT, copyright (c) 2016 Ike Ku (per Zed's `LICENSES`) |
-| `gruvbox-variants.json` | Gruvbox Dark Soft, Gruvbox Light Hard, Gruvbox Light Soft | https://github.com/morhetz/gruvbox | MIT per Zed's `LICENSES`; the copyright line there is the unfilled template (`<YEAR> <COPYRIGHT HOLDER>`), so the holder is not confirmed |
-| `one.json` | One Dark, One Light | https://github.com/atom/atom (`one-dark-ui`, `one-light-ui`) | MIT, copyright (c) 2014 GitHub Inc. (per Zed's `LICENSES`) |
+| `ayu-mirage.json` | Ayu Mirage | Zed `150c2aae`, from https://github.com/dempfi/ayu | MIT, (c) 2016 Ike Ku |
+| `gruvbox-variants.json` | Gruvbox Dark Soft, Light Hard, Light Soft | Zed `150c2aae`, from https://github.com/morhetz/gruvbox | MIT (holder not named in Zed's `LICENSES`) |
+| `one.json` | One Dark, One Light | Zed `150c2aae`, from https://github.com/atom/atom | MIT, (c) 2014 GitHub Inc. |
+| `kanagawa.json` | Kanagawa Wave, Dragon, Lotus | https://github.com/ethangilmore/zed-kanagawa `e844633f` and https://github.com/rebelot/kanagawa.nvim `bb85e4bf` | MIT, (c) 2024 Ethan Gilmore; MIT, (c) 2021 Tommaso Laurenzi |
+| `rose-pine.json` | Rosé Pine, Moon, Dawn | https://github.com/rose-pine/zed `1446d31a` | MIT, (c) Rosé Pine |
 
-Zed's Gruvbox Dark and Gruvbox Dark Hard are not converted: the kit's Gruvbox
-Dark (`../kit/gruvbox.json`) already uses gruvbox's hard background `#1d2021`.
+Zed: https://github.com/zed-industries/zed/tree/150c2aaeca8778c2759bba92b19247b0901d536f/assets/themes
