@@ -15,7 +15,7 @@
 //! middle of a run equals one built from a fresh load of the session.
 
 use crate::model::{AgentMessage, MessagePart, OutputTarget, PromptContentError};
-use querymt::chat::{ChatMessage, Tool};
+use querymt::chat::{ChatMessage, ChatRole, Tool};
 use std::borrow::Cow;
 
 /// What a projection is built for.
@@ -63,6 +63,104 @@ pub fn tool_baseline(history: &[AgentMessage]) -> Option<ToolBaselineRef<'_>> {
             _ => None,
         })
     })
+}
+
+/// What a stored message is, for the question "what does the next request
+/// follow".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowKind {
+    /// A user prompt (or any user message that is not one of the kinds below).
+    Prompt,
+    /// A user message holding tool results.
+    ToolResults,
+    /// A harness-only user message: it holds only notices and hook context.
+    /// Never the kind of [`RequestFollows::answered`].
+    Notices,
+    /// The assistant message of a compaction.
+    CompactionSummary,
+    /// An assistant reply; `calls` is whether it holds tool calls.
+    AssistantReply { calls: bool },
+    /// No message, besides tool records (and, for `answered`, notices).
+    Empty,
+}
+
+/// The message a request answers, in two views. See [`request_follows`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestFollows {
+    /// The newest message that is not a tool record.
+    pub last: FollowKind,
+    /// The newest message that is neither a tool record nor harness-only.
+    /// Never [`FollowKind::Notices`].
+    pub answered: FollowKind,
+}
+
+/// What the next request follows in `history`.
+///
+/// Scans backwards and skips tool records (a baseline or a tool change is a
+/// stored user message that is never sent as one, so its role says nothing
+/// about the request). `last` is the newest remaining message; `answered`
+/// also skips harness-only user messages (notices and hook context only), so
+/// it names the prompt, tool results or summary the request is an answer to.
+///
+/// `history` must be a run's history or an effective history. Both never hold
+/// undo/redo snapshot records; a raw stored history does and must not be
+/// passed.
+pub fn request_follows(history: &[AgentMessage]) -> RequestFollows {
+    let mut last = None;
+    for message in history.iter().rev() {
+        if message.is_tool_record() {
+            continue;
+        }
+        let kind = follow_kind(message);
+        let last = *last.get_or_insert(kind);
+        if kind != FollowKind::Notices {
+            return RequestFollows {
+                last,
+                answered: kind,
+            };
+        }
+    }
+    RequestFollows {
+        last: last.unwrap_or(FollowKind::Empty),
+        answered: FollowKind::Empty,
+    }
+}
+
+fn follow_kind(message: &AgentMessage) -> FollowKind {
+    if message.role == ChatRole::Assistant {
+        // Calls win over a summary part, so a pending call is never hidden
+        // (compaction stores the summary alone, so this is defensive).
+        let calls = !message.function_calls().is_empty();
+        return if !calls
+            && message
+                .parts
+                .iter()
+                .any(|part| matches!(part, MessagePart::Compaction { .. }))
+        {
+            FollowKind::CompactionSummary
+        } else {
+            FollowKind::AssistantReply { calls }
+        };
+    }
+    if message
+        .parts
+        .iter()
+        .any(|part| matches!(part, MessagePart::ToolResult { .. }))
+    {
+        return FollowKind::ToolResults;
+    }
+    let harness_only = !message.parts.is_empty()
+        && message.parts.iter().all(|part| {
+            matches!(
+                part,
+                MessagePart::Notice { .. } | MessagePart::HookContext { .. }
+            ) || part.is_tool_record()
+        });
+    if harness_only {
+        FollowKind::Notices
+    } else {
+        FollowKind::Prompt
+    }
 }
 
 /// Project `history` for `target`.
@@ -169,6 +267,193 @@ mod tests {
             max_prompt_bytes: None,
             tool_changes,
         }
+    }
+
+    fn notice(text: &str) -> AgentMessage {
+        stored(
+            ChatRole::User,
+            vec![MessagePart::Notice {
+                source: NoticeSource::AgentMode,
+                content: text.into(),
+            }],
+        )
+    }
+
+    fn hook_context(text: &str) -> AgentMessage {
+        stored(
+            ChatRole::User,
+            vec![MessagePart::HookContext {
+                event_name: "e".into(),
+                handler_id: "h".into(),
+                tool_use_id: None,
+                content: text.into(),
+            }],
+        )
+    }
+
+    fn assistant(parts: Vec<MessagePart>) -> AgentMessage {
+        stored(ChatRole::Assistant, parts)
+    }
+
+    fn assistant_with_call() -> AgentMessage {
+        assistant(vec![MessagePart::ToolUse(querymt::ToolCall {
+            id: "c1".into(),
+            call_type: "function".into(),
+            function: querymt::FunctionCall {
+                name: "read".into(),
+                arguments: "{}".into(),
+            },
+        })])
+    }
+
+    fn tool_results() -> AgentMessage {
+        stored(
+            ChatRole::User,
+            vec![MessagePart::ToolResult {
+                call_id: "c1".into(),
+                content: Vec::new(),
+                is_error: false,
+                tool_name: None,
+                tool_arguments: None,
+                compacted_at: None,
+            }],
+        )
+    }
+
+    fn compaction_pair() -> Vec<AgentMessage> {
+        vec![
+            stored(
+                ChatRole::User,
+                vec![MessagePart::CompactionRequest {
+                    original_token_count: 1,
+                }],
+            ),
+            assistant(vec![MessagePart::Compaction {
+                summary: "sum".into(),
+                original_token_count: 1,
+            }]),
+        ]
+    }
+
+    fn follows(history: &[AgentMessage]) -> (FollowKind, FollowKind) {
+        let follows = request_follows(history);
+        (follows.last, follows.answered)
+    }
+
+    #[test]
+    fn request_follows_skips_tool_records() {
+        let history = vec![user("go"), baseline(&["a"]), change(&["b"])];
+        assert_eq!(follows(&history), (FollowKind::Prompt, FollowKind::Prompt));
+    }
+
+    #[test]
+    fn request_follows_skips_notices_for_answered() {
+        let history = vec![user("go"), notice("n"), hook_context("ctx")];
+        assert_eq!(follows(&history), (FollowKind::Notices, FollowKind::Prompt));
+        // Only harness messages: nothing is answered.
+        assert_eq!(
+            follows(&[notice("n")]),
+            (FollowKind::Notices, FollowKind::Empty)
+        );
+        // A prompt that also carries a notice is a prompt, not harness-only.
+        let mut mixed = user("go");
+        mixed.parts.extend(notice("n").parts);
+        assert_eq!(follows(&[mixed]), (FollowKind::Prompt, FollowKind::Prompt));
+    }
+
+    #[test]
+    fn request_follows_compaction_summary() {
+        let history = compaction_pair();
+        assert_eq!(
+            follows(&history),
+            (FollowKind::CompactionSummary, FollowKind::CompactionSummary)
+        );
+        // The compaction request alone is a user turn the summary answers.
+        assert_eq!(
+            follows(&history[..1]),
+            (FollowKind::Prompt, FollowKind::Prompt)
+        );
+    }
+
+    #[test]
+    fn request_follows_compaction_summary_before_a_tool_baseline() {
+        let mut history = compaction_pair();
+        history.push(baseline(&["a"]));
+        assert_eq!(history.last().unwrap().role, ChatRole::User);
+        assert_eq!(
+            follows(&history),
+            (FollowKind::CompactionSummary, FollowKind::CompactionSummary)
+        );
+    }
+
+    #[test]
+    fn request_follows_cards_then_notices() {
+        let mut history = compaction_pair();
+        history.push(hook_context("cards"));
+        history.push(notice("continue"));
+        assert_eq!(
+            follows(&history),
+            (FollowKind::Notices, FollowKind::CompactionSummary)
+        );
+    }
+
+    #[test]
+    fn request_follows_tool_results_with_notice() {
+        let history = vec![
+            user("go"),
+            assistant_with_call(),
+            tool_results(),
+            notice("n"),
+        ];
+        assert_eq!(
+            follows(&history),
+            (FollowKind::Notices, FollowKind::ToolResults)
+        );
+        // Results and a notice in one message are results.
+        let mut combined = tool_results();
+        combined.parts.extend(notice("n").parts);
+        assert_eq!(
+            follows(&[combined]),
+            (FollowKind::ToolResults, FollowKind::ToolResults)
+        );
+    }
+
+    #[test]
+    fn request_follows_assistant_with_calls() {
+        let history = vec![user("go"), assistant_with_call()];
+        assert_eq!(
+            follows(&history),
+            (
+                FollowKind::AssistantReply { calls: true },
+                FollowKind::AssistantReply { calls: true }
+            )
+        );
+        let reply = vec![
+            user("go"),
+            assistant(vec![MessagePart::Text {
+                content: "done".into(),
+            }]),
+        ];
+        assert_eq!(
+            follows(&reply).0,
+            FollowKind::AssistantReply { calls: false }
+        );
+        // A call next to a summary part is still a pending call.
+        let mut summary_with_call = compaction_pair().pop().unwrap();
+        summary_with_call.parts.extend(assistant_with_call().parts);
+        assert_eq!(
+            follows(&[summary_with_call]).0,
+            FollowKind::AssistantReply { calls: true }
+        );
+    }
+
+    #[test]
+    fn request_follows_empty_history() {
+        assert_eq!(follows(&[]), (FollowKind::Empty, FollowKind::Empty));
+        assert_eq!(
+            follows(&[baseline(&["a"])]),
+            (FollowKind::Empty, FollowKind::Empty)
+        );
     }
 
     #[test]

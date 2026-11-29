@@ -503,9 +503,10 @@ mod label_tests {
         assert_eq!(
             [
                 label(ContextTrigger::AfterToolBatch),
+                label(ContextTrigger::AfterCompaction),
                 label(ContextTrigger::UserPrompt)
             ],
-            ["after_tool_batch", "user_prompt"]
+            ["after_tool_batch", "after_compaction", "user_prompt"]
         );
         assert_eq!(
             [

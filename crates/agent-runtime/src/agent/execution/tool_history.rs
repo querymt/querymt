@@ -22,7 +22,7 @@ use crate::agent::execution::TurnError;
 use crate::agent::execution::turn::{Turn, TurnEnv};
 use querymt::chat::{Tool, ToolChange};
 use querymt_agent_core::model::{AgentMessage, MessagePart};
-use querymt_agent_core::projection::tool_baseline;
+use querymt_agent_core::projection::{FollowKind, request_follows, tool_baseline};
 use std::collections::BTreeMap;
 
 /// The origin tag of a baseline for the session's provider and model.
@@ -123,18 +123,17 @@ pub(crate) async fn resolve(
     // call, which would then be the record. A call without a result is an
     // upstream fault that is answered elsewhere, so the request is built like
     // one for a provider without `tool_updates` and nothing is stored yet.
-    let last_real = turn
-        .history
-        .as_slice()
-        .iter()
-        .rfind(|message| !message.is_tool_record());
-    if last_real.is_some_and(|message| !message.function_calls().is_empty()) {
+    let last = request_follows(turn.history.as_slice()).last;
+    if matches!(last, FollowKind::AssistantReply { calls: true }) {
         return Ok(false);
     }
     // The API accepts a tool change only directly after a user message, so one
-    // waits for a request that follows a user message (a prompt or results).
-    let change_allowed =
-        last_real.is_some_and(|message| message.role == querymt::chat::ChatRole::User);
+    // waits for a request that follows a user message (a prompt, results or
+    // notices).
+    let change_allowed = matches!(
+        last,
+        FollowKind::Prompt | FollowKind::ToolResults | FollowKind::Notices
+    );
 
     if !turn
         .history

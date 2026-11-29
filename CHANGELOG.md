@@ -315,6 +315,12 @@
   scheduling (execution class, declared file access) follow the tool that runs.
   `ToolsAvailable` is no longer repeated after a server change that left the
   offered tools the same.
+- **BREAKING (hooks): context hook `trigger` is `after_compaction` for the first
+  request after a compaction (was `user_prompt`).** The `trigger` values are now
+  `user_prompt`, `after_tool_batch` and `after_compaction`, read from the newest
+  stored message that is neither a tool record nor a notice-only message. Hooks
+  that match `trigger` exhaustively must handle the new value. See
+  `docs/docs/agent/hooks.md`.
 - **Isolated delegation starts faster, and its startup is traceable.** The
   time between the `delegate` tool and the delegate's first prompt (3.4 s on a
   1,934-file checkout in one trace, none of it visible) is cut and attributed:

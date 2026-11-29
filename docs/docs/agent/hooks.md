@@ -276,6 +276,16 @@ The `tool_response` input remains available as flattened text. The new `tool_res
 
 A `context` hook receives the durable history only: the stored messages of the session, including stored notices such as mode reminders and Stop-hook continuation messages. It does not receive the run objective or other hooks' `additional_context`, which are added to the request after the hook runs. `additional_context` from a `context` hook is sent in the trailing request message described above and is not stored; the hook must return it on every request it should apply to.
 
+The input's `trigger` names what the request follows. QueryMT reads it from the newest stored message that is not a tool record and not a notice-only message (notices and hook context), so notices and tool records stored after that message do not change it:
+
+| `trigger` | The request follows |
+|-----------|---------------------|
+| `user_prompt` | A user prompt, including the first prompt after a `/compact`, or any other message that is not one of the two below |
+| `after_tool_batch` | The results of a tool batch |
+| `after_compaction` | A compaction summary: the first request of a run after an automatic compaction |
+
+Hooks that match `trigger` exhaustively must handle `after_compaction`; before it existed the first request after a compaction reported `user_prompt`.
+
 On a provider that supports tool changes inside the conversation (see [Tools that change during a session](configuration.md#tools-that-change-during-a-session)), the messages a `context` hook receives can include tool-change messages: user messages whose only content is the tool definitions added or redefined and the tool names removed. A replacement must keep every one of them, unchanged and in the same order; a replacement that drops, edits or reorders one is ignored with a notice, because a tool change is stored once and a request without it would keep offering the old tools. Tool baselines are not sent as messages and never appear.
 
 A `context` replacement affects one logical request only. QueryMT rejects malformed projections, unmatched tool calls/results, changes to existing tool-call identities, or changes to tool-change messages, then recomputes cache hints after transformation. Provider retries reuse the prepared projection and do not rerun the hook.

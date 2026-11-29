@@ -37,6 +37,7 @@ use querymt_agent_core::events::{
     reasoning_summary_part_id,
 };
 use querymt_agent_core::model::{AgentMessage, MessagePart};
+use querymt_agent_core::projection::{FollowKind, request_follows};
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -45,25 +46,16 @@ use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug_span, info_span, instrument};
 use uuid::Uuid;
 
-/// Whether the request follows a tool batch or a user prompt, for the context hook.
+/// Whether the request follows a tool batch, a compaction or a user prompt,
+/// for the context hook.
 ///
-/// Read before the request's notices are stored, so a notice stored after a
-/// tool batch does not make the request a user-prompt request. Tool records
-/// stored after the tool results do not change what the request follows.
+/// Reads [`request_follows`]`.answered`: notices and tool records stored after
+/// the tool results or the summary do not change what the request follows.
 pub(super) fn context_hook_trigger(history: &[AgentMessage]) -> ContextTrigger {
-    if history
-        .iter()
-        .rfind(|message| !message.is_tool_record())
-        .is_some_and(|message| {
-            message
-                .parts
-                .iter()
-                .any(|part| matches!(part, MessagePart::ToolResult { .. }))
-        })
-    {
-        ContextTrigger::AfterToolBatch
-    } else {
-        ContextTrigger::UserPrompt
+    match request_follows(history).answered {
+        FollowKind::ToolResults => ContextTrigger::AfterToolBatch,
+        FollowKind::CompactionSummary => ContextTrigger::AfterCompaction,
+        _ => ContextTrigger::UserPrompt,
     }
 }
 
@@ -73,6 +65,8 @@ pub(super) fn context_hook_trigger(history: &[AgentMessage]) -> ContextTrigger {
 pub(super) enum ContextTrigger {
     /// The request follows the results of a tool batch.
     AfterToolBatch,
+    /// The request follows a compaction summary.
+    AfterCompaction,
     /// The request follows a user prompt.
     UserPrompt,
 }
@@ -4310,6 +4304,117 @@ mod tests {
 
             assert_durable_prefix(&before, false, &after);
             assert_eq!(after.last().unwrap().text(), "plan reminder");
+        }
+
+        /// The `trigger` the context hook receives for a request prepared from
+        /// `history` (stored messages) with one notice queued.
+        async fn context_trigger_for(history: Vec<AgentMessage>) -> Option<Value> {
+            use querymt_agent_core::model::NoticeSource;
+            let (fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            let (exec, mut turn) = fixture.turn().await;
+            turn.history.replace(history);
+            turn.queue_notice(NoticeSource::DuplicateToolCall, "same".into());
+            let (_, spans) = capture(async {
+                let _ = crate::agent::execution::prepare_model_request(
+                    &fixture.config,
+                    &exec,
+                    &mut turn,
+                )
+                .await
+                .expect("prepare request");
+            })
+            .await;
+            let hook = spans
+                .iter()
+                .find(|span| span.name == "agent.hooks.context")
+                .expect("context hook span");
+            attr(hook, "trigger").cloned()
+        }
+
+        fn stored_message(role: ChatRole, parts: Vec<MessagePart>) -> AgentMessage {
+            let mut message = AgentMessage::new("s".into(), role);
+            message.parts = parts;
+            message
+        }
+
+        fn stored_text(role: ChatRole, text: &str) -> AgentMessage {
+            stored_message(
+                role,
+                vec![MessagePart::Text {
+                    content: text.into(),
+                }],
+            )
+        }
+
+        /// `[compaction request, summary]`, as a compaction commits them.
+        fn compaction_boundary() -> Vec<AgentMessage> {
+            vec![
+                stored_message(
+                    ChatRole::User,
+                    vec![MessagePart::CompactionRequest {
+                        original_token_count: 1,
+                    }],
+                ),
+                stored_message(
+                    ChatRole::Assistant,
+                    vec![MessagePart::Compaction {
+                        summary: "summary".into(),
+                        original_token_count: 1,
+                    }],
+                ),
+            ]
+        }
+
+        /// The first request of a run compacted automatically follows the
+        /// summary, whatever is stored or queued after it (here a tool baseline
+        /// and a queued notice).
+        #[tokio::test]
+        async fn first_request_after_automatic_compaction() {
+            let mut history = compaction_boundary();
+            history.push(stored_message(
+                ChatRole::User,
+                vec![MessagePart::ToolBaseline {
+                    tools: Vec::new(),
+                    origin: "p/m".into(),
+                }],
+            ));
+            assert_eq!(
+                context_trigger_for(history).await,
+                Some(Value::from("after_compaction"))
+            );
+        }
+
+        /// A notice stored after the results of a tool batch does not hide them.
+        #[tokio::test]
+        async fn request_after_tool_results() {
+            let mut history = vec![stored_text(ChatRole::User, "fix the build")];
+            history.extend(
+                tool_step("call-1")
+                    .iter()
+                    .map(|message| stored_of("s", message)),
+            );
+            history.push(stored_message(
+                ChatRole::User,
+                vec![MessagePart::Notice {
+                    source: querymt_agent_core::model::NoticeSource::DuplicateToolCall,
+                    content: "same".into(),
+                }],
+            ));
+            assert_eq!(
+                context_trigger_for(history).await,
+                Some(Value::from("after_tool_batch"))
+            );
+        }
+
+        /// A prompt after a `/compact` answers the prompt, not the summary.
+        #[tokio::test]
+        async fn request_after_a_prompt_following_a_compaction() {
+            let mut history = compaction_boundary();
+            history.push(stored_text(ChatRole::User, "now the tests"));
+            assert_eq!(
+                context_trigger_for(history).await,
+                Some(Value::from("user_prompt"))
+            );
         }
 
         /// A notice stored after a tool batch does not turn the request into a
