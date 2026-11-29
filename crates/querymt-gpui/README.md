@@ -142,12 +142,15 @@ which may appear behind a fullscreen application.
 
 ```bash
 nix develop -c crates/querymt-gpui/web/build.sh --release
-nix develop -c miniserve --index index.html crates/querymt-gpui/dist   # http://localhost:8080
+nix develop -c miniserve --spa --index index.html crates/querymt-gpui/dist   # http://localhost:8080
 ```
 
 - Served by qmtcode itself: `qmtcode --dashboard` embeds this build (the `dashboard` feature of
   `querymt-agent` compiles it); the page connects to its own origin `/acp/ws` automatically.
-- `?agent=host:port` points the page at another server. `?page=agents&details=1` deep-links.
+- `?agent=host:port` points the page at another server. Pages have URLs (`/sessions`,
+  `/settings?section=providers`, `/sessions/<agent>/<id>`; the old web UI's), so reload and the
+  browser's back and forward work; the server must answer unknown paths with `index.html`
+  (`--spa`). `?details=1` opens the first agent's details.
 - qmtcode rejects WebSocket upgrades from a different Origin (HTTP 403). Cross-origin testing needs
   the page served from the same origin as qmtcode, or a proxy such as
   `websocat -B 4000000 ws-l:127.0.0.1:8100 ws://127.0.0.1:42069/acp/ws`.

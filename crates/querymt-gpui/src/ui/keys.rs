@@ -40,6 +40,11 @@ gpui_kit::actions!(
         ChooseFolder,
         ToggleSessionList,
         FindInSession,
+        NavigateBack,
+        NavigateForward,
+        BackspaceBack,
+        BackspaceForward,
+        RefreshPage,
     ]
 );
 
@@ -79,7 +84,22 @@ pub fn bind_keys(cx: &mut App) {
         // Find in the open session (main window only). A composer input is
         // not searchable, so its own `cmd-f` binding propagates to this one.
         KeyBinding::new(k("cmd-f", "ctrl-f"), FindInSession, None),
+        // As browsers once did: outside a text field (whose own Backspace
+        // binding is deeper, so it wins there). Browsers no longer do, so
+        // the web build binds it too.
+        KeyBinding::new("backspace", BackspaceBack, None),
+        KeyBinding::new("shift-backspace", BackspaceForward, None),
     ];
+    // The browser has its own back/forward and reload keys: unbound, they
+    // reach it (the web canvas only keeps keys the app handles).
+    if !cfg!(target_family = "wasm") {
+        bindings.extend([
+            KeyBinding::new(k("cmd-[", "alt-left"), NavigateBack, None),
+            KeyBinding::new(k("cmd-]", "alt-right"), NavigateForward, None),
+            KeyBinding::new("f5", RefreshPage, None),
+            KeyBinding::new(k("cmd-r", "ctrl-r"), RefreshPage, None),
+        ]);
+    }
     let digits = if mac { DIGITS_CMD } else { DIGITS_CTRL };
     bindings.extend(
         digits
@@ -324,6 +344,44 @@ impl QmtApp {
                 this.pane.update(cx, |pane, cx| pane.open_find(window, cx));
             }
         }))
+        .on_action(
+            cx.listener(|this, _: &NavigateBack, window, cx| this.navigate(false, window, cx)),
+        )
+        .on_action(
+            cx.listener(|this, _: &NavigateForward, window, cx| this.navigate(true, window, cx)),
+        )
+        .on_action(cx.listener(|this, _: &BackspaceBack, window, cx| {
+            this.backspace_navigate(false, window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &BackspaceForward, window, cx| {
+            this.backspace_navigate(true, window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &RefreshPage, _, cx| this.refresh_page(cx)))
+        // The mouse's back and forward buttons. In the browser too: the web
+        // canvas cancels pointer events, which keeps the browser from
+        // handling these buttons itself.
+        .on_mouse_down(
+            MouseButton::Navigate(NavigationDirection::Back),
+            cx.listener(|this, _, window, cx| this.navigate(false, window, cx)),
+        )
+        .on_mouse_down(
+            MouseButton::Navigate(NavigationDirection::Forward),
+            cx.listener(|this, _, window, cx| this.navigate(true, window, cx)),
+        )
+    }
+
+    /// Backspace / Shift+Backspace walk the history only where nothing
+    /// takes text and no dialog, popover or menu is open.
+    fn backspace_navigate(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let typing = window
+            .context_stack()
+            .iter()
+            .any(|c| c.contains("Input") || c.contains("PopupMenu"));
+        if typing || self.overlay_open(cx) {
+            cx.propagate();
+            return;
+        }
+        self.navigate(forward, window, cx);
     }
 
     /// Ctrl/Cmd+T: next reasoning effort, for the open session or new sessions.

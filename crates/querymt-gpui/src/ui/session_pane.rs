@@ -638,6 +638,9 @@ impl QmtApp {
 
     /// Show `target` in the main window's pane.
     pub(super) fn open_ref(&mut self, target: SessionRef, cx: &mut Context<Self>) {
+        // A session still waiting from a link or history travel must not
+        // replace this one when it is listed later.
+        self.abandon_pending_open();
         self.pane.update(cx, |pane, cx| pane.open(target, cx));
         self.page = Page::Session;
         cx.notify();
