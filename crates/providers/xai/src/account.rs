@@ -141,8 +141,17 @@ pub(crate) fn parse_account(resp: &Response<Vec<u8>>) -> Result<ProviderAccount,
         limit
     };
 
-    if let Some(percent) = config.credit_usage_percent {
-        account.push_limit(with_period(UsageLimit::new("weekly", percent)));
+    let weekly = period.kind.as_deref() == Some("USAGE_PERIOD_TYPE_WEEKLY");
+    // At the start of a weekly period Grok omits both usage fields until first use.
+    let unused_week = weekly
+        && window.is_some_and(|seconds| seconds > 0)
+        && config.product_usage.as_ref().is_none_or(Vec::is_empty);
+    if let Some(percent) = config.credit_usage_percent.or(unused_week.then_some(0.0)) {
+        let mut limit = with_period(UsageLimit::new("weekly", percent));
+        if weekly {
+            limit = limit.with_label("Weekly Premium Limit");
+        }
+        account.push_limit(limit);
     }
     for usage in config.product_usage.into_iter().flatten() {
         let (Some(product), Some(percent)) = (usage.product, usage.usage_percent) else {
@@ -238,7 +247,7 @@ mod tests {
         assert_eq!(
             account.limits,
             [
-                period(UsageLimit::new("weekly", 22.0)),
+                period(UsageLimit::new("weekly", 22.0)).with_label("Weekly Premium Limit"),
                 period(UsageLimit::new("weekly:Api", 15.0).with_scope("Api")),
                 period(UsageLimit::new("weekly:GrokChat", 7.0).with_scope("GrokChat")),
             ]
@@ -252,6 +261,29 @@ mod tests {
             )
         );
         assert_eq!(account.plan, None);
+    }
+
+    #[test]
+    fn new_week_without_usage_keeps_the_reset() {
+        let body = br#"{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY",
+            "start":"2026-11-29T16:16:02.926+00:00","end":"2026-12-06T16:16:02.926+00:00"},
+            "prepaidBalance":{"val":0}}}"#;
+        let account = parse_account(&Response::new(body.to_vec())).unwrap();
+        assert_eq!(
+            account.limits,
+            [UsageLimit::new("weekly", 0.0)
+                .with_label("Weekly Premium Limit")
+                .with_window_seconds(604_800)
+                .with_resets_at(parse_rfc3339_utc("2026-12-06T16:16:02Z").unwrap())]
+        );
+    }
+
+    #[test]
+    fn balance_alone_is_not_a_weekly_limit() {
+        let body = br#"{"config":{"prepaidBalance":{"val":0}}}"#;
+        let account = parse_account(&Response::new(body.to_vec())).unwrap();
+        assert!(account.limits.is_empty());
+        assert!(account.credits.is_some());
     }
 
     #[test]
