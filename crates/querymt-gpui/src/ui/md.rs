@@ -96,6 +96,7 @@ pub fn markdown(
         p,
         SourceShown::default(),
         None,
+        1.,
     )
 }
 
@@ -109,6 +110,11 @@ pub fn markdown(
 /// highlighter installed with the theme (`highlight::install`), one `Arc` for
 /// every frame, which is what keeps fences from being re-highlighted.
 pub(crate) fn view_style(p: &Palette) -> TextViewStyle {
+    view_style_scaled(p, 1.)
+}
+
+/// [`view_style`] with code blocks sized by `mono_scale` ([`kit::mono_scale`]).
+pub(crate) fn view_style_scaled(p: &Palette, mono_scale: f32) -> TextViewStyle {
     let radius = px(8.);
     TextViewStyle::default()
         .with_foreground(p.text)
@@ -120,9 +126,10 @@ pub(crate) fn view_style(p: &Palette) -> TextViewStyle {
         .with_code_block(
             StyleRefinement::default()
                 .rounded(radius)
-                .pt(px(42.))
+                // Room for the header row ([`CodeHeader`], rem-sized).
+                .pt(kit::rpx(42.))
                 .pb_3()
-                .text_size(px(13.)),
+                .text_size(kit::mono_px_at(mono_scale, 13.)),
         )
         .with_table(StyleRefinement::default().rounded(radius))
         .with_table_head(StyleRefinement::default().bg(p.card).text_color(p.muted))
@@ -146,11 +153,12 @@ fn styled(
     p: &Palette,
     sources: SourceShown,
     links: Option<LinkMenu>,
+    mono_scale: f32,
 ) -> TextView {
     let table_prefix = id.clone();
     let mermaid_prefix = id;
     let p = *p;
-    view.style(view_style(&p))
+    view.style(view_style_scaled(&p, mono_scale))
         .inline_code_style(inline_code_style(&p))
         .code_block_actions(move |block, _, cx| {
             let lang = block.lang();
@@ -224,7 +232,8 @@ fn styled(
         })
 }
 
-/// The header strip of a code or diagram card: 30px, a hairline under it,
+/// The header strip of a code or diagram card: 30px (rem-sized, matching
+/// `CodeHeader`'s reserved slot), a hairline under it,
 /// the label on the left and controls on the right.
 fn header_row(id: impl Into<ElementId>, p: &Palette, cx: &App) -> Stateful<Div> {
     h_flex()
@@ -232,7 +241,7 @@ fn header_row(id: impl Into<ElementId>, p: &Palette, cx: &App) -> Stateful<Div> 
         .id(id)
         .justify_between()
         .gap_3()
-        .h(px(30.))
+        .h(kit::rpx(30.))
         .pl_3()
         .pr_1()
         .border_b_1()
@@ -647,11 +656,18 @@ impl RenderOnce for KeptMarkdown {
         // The state stores the link handler: it holds the state weakly.
         let (id, link_id, link_state) = (self.id.clone(), self.id.clone(), state.downgrade());
         let links = Some((self.id.clone(), state.downgrade()));
-        let view = styled(TextView::new(&state), self.id, &self.p, self.sources, links)
-            // The right button on a link opens the text menu with it.
-            .on_link_click(move |url, event, window, cx| {
-                super::text_menu::link_click(&link_id, &link_state, url, event, window, cx)
-            });
+        let view = styled(
+            TextView::new(&state),
+            self.id,
+            &self.p,
+            self.sources,
+            links,
+            kit::mono_scale(cx),
+        )
+        // The right button on a link opens the text menu with it.
+        .on_link_click(move |url, event, window, cx| {
+            super::text_menu::link_click(&link_id, &link_state, url, event, window, cx)
+        });
         let view = match self.motion {
             Some(motion) => view.motion(motion),
             None => view,
@@ -694,13 +710,16 @@ impl Element for CodeHeader {
         window: &mut Window,
         _: &mut App,
     ) -> (LayoutId, ()) {
-        let layout = window.request_measured_layout(Style::default(), |known, available, _, _| {
-            let width = known.width.unwrap_or(match available.width {
-                AvailableSpace::Definite(width) => width,
-                _ => px(0.),
+        // As tall as the row painted into it (rem-sized, see `prepaint`).
+        let height = kit::rpx(30.).to_pixels(window.rem_size());
+        let layout =
+            window.request_measured_layout(Style::default(), move |known, available, _, _| {
+                let width = known.width.unwrap_or(match available.width {
+                    AvailableSpace::Definite(width) => width,
+                    _ => px(0.),
+                });
+                size(width, height)
             });
-            size(width, px(30.))
-        });
         (layout, ())
     }
 
@@ -718,7 +737,7 @@ impl Element for CodeHeader {
             bounds.origin - point(px(0.), inset),
             size(
                 AvailableSpace::Definite(bounds.size.width + inset),
-                AvailableSpace::Definite(px(30.)),
+                AvailableSpace::Definite(kit::rpx(30.).to_pixels(window.rem_size())),
             ),
             window,
             cx,
@@ -739,7 +758,11 @@ impl Element for CodeHeader {
     }
 }
 
-/// Desktop `.markdown-body code`: rounded, faint fill, padded.
+/// Desktop `.markdown-body code`: rounded, faint fill, padded. It sets no
+/// size: the library sizes inline code at 0.875 of the text around it, so it
+/// keeps its proportion to that text whatever the interface size (or the
+/// HUD's fixed prose size) is. Unlike code blocks it does not follow the
+/// Code size setting.
 fn inline_code_style(p: &Palette) -> StyleRefinement {
     let (bg, fg) = if p.dark {
         (rgba(0xffffff13), rgb(0xe5e5e5))
@@ -931,7 +954,7 @@ impl MermaidCard {
                 as_source == source,
                 &p,
             )
-            .h(px(20.))
+            .h(kit::rpx(20.))
             .label(name)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
@@ -947,7 +970,7 @@ impl MermaidCard {
             })
         };
         kit::segment_bar(&p)
-            .h(px(24.))
+            .h(kit::rpx(24.))
             .child(option("diagram", "Diagram", false))
             .child(option("source", "Source", true))
     }
@@ -1039,13 +1062,13 @@ impl MermaidCard {
 }
 
 /// The Mermaid source as plain monospace lines, as a code block shows it.
-fn source_lines(source: &str, p: &Palette) -> Div {
+fn source_lines(source: &str, p: &Palette, cx: &App) -> Div {
     v_flex()
         .w_full()
         .px_3()
         .py_3()
-        .font_family(kit::MONO)
-        .text_size(px(13.))
+        .font_family(kit::mono_family(cx))
+        .text_size(kit::mono_px(cx, 13.))
         .line_height(relative(1.6))
         .text_color(p.text)
         .children(source.lines().map(|line| {
@@ -1080,7 +1103,7 @@ impl RenderOnce for MermaidCard {
             );
         let body = match (&layout, as_source) {
             (Ok(scene), false) => self.diagram(scene),
-            _ => source_lines(&self.source, &p).into_any_element(),
+            _ => source_lines(&self.source, &p, cx).into_any_element(),
         };
         let note = layout.as_ref().err().map(|why| {
             div()
@@ -1265,6 +1288,30 @@ mod tests {
                 "{key}"
             );
         }
+    }
+
+    // appearance / Code size: code blocks follow the code size, in absolute
+    // px (not the interface size); at the default they are exactly what they
+    // were. Inline code sets no size: it stays 0.875 of its surrounding text.
+    #[test]
+    fn code_text_follows_the_code_size() {
+        use crate::theme::Palette;
+        use gpui_kit::{AbsoluteLength, px};
+        let p = Palette::dark();
+        let block = |scale: f32| {
+            super::view_style_scaled(&p, scale)
+                .code_block()
+                .text
+                .font_size
+        };
+        let at = |v: f32| Some(AbsoluteLength::from(px(v)));
+        assert_eq!(block(1.), at(13.));
+        assert_eq!(block(1.), super::view_style(&p).code_block().text.font_size);
+        assert_eq!(block(16. / 13.), at(16.));
+        assert_eq!(block(8. / 13.), at(8.));
+        // Inline code never gets a size of its own: the library keeps it at
+        // 0.875 of the text around it, so it scales with that text.
+        assert_eq!(super::inline_code_style(&p).text.font_size, None);
     }
 
     /// Every colour of a text view comes from the palette it is given, whatever

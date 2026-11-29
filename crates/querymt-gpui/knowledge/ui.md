@@ -1,10 +1,10 @@
 ---
 id: gpui-ui
 title: UI shell, pages and the session pane
-description: How the main window is put together (QmtApp, pages, sidebar, modals), how one SessionPane renders a session in both the main window and the quick panel (density, RenderCtx, row cache), and the shared pieces (model picker, keys, palette, fuzzy search).
-tags: ui, gpui, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, palette, search
-knowledge_paths: ["crates/querymt-gpui/src/ui/**", "crates/querymt-gpui/src/search.rs"]
-knowledge_sources: ["crates/querymt-gpui/src/ui/mod.rs", "crates/querymt-gpui/src/ui/session_pane.rs", "crates/querymt-gpui/src/ui/model_picker.rs", "crates/querymt-gpui/src/ui/keys.rs#bind_keys"]
+description: How the main window is put together (QmtApp, pages, sidebar, modals), how one SessionPane renders a session in both the main window and the quick panel (density, RenderCtx, row cache), and the shared pieces (model picker, keys, themes, palette, accents, typography and font settings, fuzzy search).
+tags: ui, gpui, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, themes, palette, accent, appearance, typography, fonts, font size, code size, text settings, search
+knowledge_paths: ["crates/querymt-gpui/src/ui/**", "crates/querymt-gpui/src/theme/**", "crates/querymt-gpui/src/search.rs"]
+knowledge_sources: ["crates/querymt-gpui/src/ui/mod.rs", "crates/querymt-gpui/src/ui/session_pane.rs", "crates/querymt-gpui/src/ui/model_picker.rs", "crates/querymt-gpui/src/ui/keys.rs#bind_keys", "crates/querymt-gpui/src/theme/mod.rs", "crates/querymt-gpui/src/theme/fonts.rs", "crates/querymt-gpui/src/ui/text_settings.rs"]
 ---
 
 # UI shell, pages and the session pane
@@ -224,11 +224,72 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   (provider, path, description) counts half (`rank_tiered`).
 - **Smooth scroll** (`src/ui/smooth_scroll.rs`): window-wide easing of mouse-wheel notches.
 
+## Theme and palette
+
+Design: the archived `desktop-themes` change
+(`openspec/changes/archive/2026-11-27-desktop-themes/design.md`); accepted behaviour:
+`openspec/specs/desktop-themes/spec.md`.
+
+- `src/theme/mod.rs` applies QueryMT design tokens to the gpui-component theme and keeps a
+  `Palette` global for app colours the component theme has no slot for (status tones,
+  accent tints). `Palette` carries its `ThemeId`, so syntax colours come with it. The
+  transcript reads the palette once per frame and passes it down, so the quick panel can
+  substitute its HUD palette (`src/quick/hud.rs`).
+- `src/theme/catalogue.rs`: `ThemeId` indexes the offered themes, the two built-in
+  QueryMT themes plus the bundled kit theme files (`assets/themes/kit/`, and six themes
+  in three files converted from Zed in `assets/themes/extra/`), each resolved once into
+  a `Palette`, a
+  `HighlightTheme` (`ThemeId::syntax`) and `ThemeFonts` (`ThemeId::fonts`).
+- `src/theme/accent.rs`: `Appearance { theme, accent }` is what `apply` takes. `Accent` is
+  the theme's own (`Accent::Theme`, saved as an empty `prefs.accent`) or a `Preset` (the
+  Svelte app's set); `Accent::apply_to` lays a preset over the theme's palette and keeps the
+  label on it readable (WCAG `contrast` against `MIN_LABEL_CONTRAST`, else black or white).
+  `ThemeId::resolve` falls back to the built-in theme when the saved key is empty, unknown
+  or of the other appearance.
+- `src/theme/tests.rs` holds the theme and typography tests (excluded from the knowledge
+  index for size).
+
+## Typography
+
+`src/theme/fonts.rs` resolves, `src/ui/text_settings.rs` is the Text card in
+Settings > Appearance (font pickers, size inputs, presets).
+
+- **Precedence.** Four fields, each the user's setting
+  (`Prefs::ui_font_family/ui_font_size/mono_font_family/mono_font_size`), else the theme
+  file's (`font.*`, `mono_font.*`, kept on the catalogue entry as `ThemeId::fonts()`), else
+  the default (IBM Plex Sans 16, IBM Plex Mono 13).
+  `theme::apply_with(appearance, &FontPrefs, cx)` resolves them and writes the kit theme;
+  `theme::apply` is the same with no user choices.
+- **Limits.** Sizes are clamped by `clamp_size` (`UI_SIZE_RANGE` 10-32,
+  `MONO_SIZE_RANGE` 8-32); non-finite values are ignored.
+- **Installed families only.** GPUI panics when it lays out text in a family that is not
+  installed, so a non-bundled family is checked against `FontCatalog` (installed families,
+  listed once with `all_font_names`; monospace ones found in the background by comparing
+  the advance of `i` and `W`) and skipped, with a `warn!`, on a miss. On wasm only the
+  bundled families are offered.
+- **Interface size vs code size.** The interface size is the window rem (`Root` sets it
+  from `Theme::font_size`). Code text is sized with `kit::mono_px(cx, px)`: the design px
+  times `kit::mono_scale` (code size / 13), in absolute pixels. Code blocks, diffs, tool
+  output and their scroll blocks follow the code size only, not the interface size, like an
+  editor's buffer font ("Code size 14" is 14 px code at any interface size). Padding around
+  code stays rem-based (`kit::rpx`). Inline code is the exception: it sets no size, so the
+  library keeps it at 0.875 of the surrounding text and it scales with that text (the
+  interface size in the main view, the fixed prose size in the HUD), not with the code size.
+  Mono text that only names the family and inherits its size (ids, labels) follows the
+  interface size.
+- `RenderCtx` carries the scale and the rem and hashes both, so a size change invalidates
+  the row cache. Compact density keeps the system font (`kit::SYSTEM_UI`).
+
 ## Files
 
 | File | Purpose |
 |------|---------|
 | `../src/ui/mod.rs` | `QmtApp` root view, `Page`, modals, `open_main_window`. |
+| `../src/ui/text_settings.rs` | Settings > Appearance > Text: font pickers, size inputs, presets. |
+| `../src/theme/mod.rs` | Design tokens on the kit theme, the `Palette` global, `apply`/`apply_with`. |
+| `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
+| `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
+| `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density. |
 | `../src/ui/session_view.rs` | Session page, transcript row renderers, composer, `Density`. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |

@@ -51,11 +51,19 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   `Command::Quick` (`--quick`) or `Command::Show` and exits.
 - `src/quick/tray.rs`: Open QueryMT, Quick panel, Quit (ksni on Linux, no GTK). With the
   panel enabled the app uses `QuitMode::Explicit`, so closing the main window does not quit.
+  On Linux a tray activation token is passed to `xdg_activation_v1` so the compositor
+  lets the window take focus.
+- `src/quick/wayland.rs`: Wayland requests GPUI does not make, sent on the `wl_surface` GPUI
+  lends through raw window handles. `offset(window, dy)` sends `wl_surface.offset` with the
+  next resize commit: a toplevel has no position of its own, so this is how the panel
+  says which way it grows (Mutter applies it in `finish_move_resize`). Used by
+  `chrome/linux.rs`.
 
 ## Look and motion
 
-- `src/quick/hud.rs`: a fixed dark HUD palette, whatever the app theme; replaces the
-  `Palette` global inside the pane.
+- `src/quick/hud.rs`: the panel's own HUD palette (`hud_palette(user, glass)`): the app's
+  light or dark appearance in tokens of its own, with the user's accent and syntax theme;
+  see-through over a material. Replaces the `Palette` global inside the pane.
 - `src/quick/chrome/`: the desktop's own material behind GPUI's view: AppKit
   visual-effect or Liquid Glass on macOS (a sibling view below GPUI's, never a subview),
   Mica/blur on Windows, compositor blur on KDE Wayland, opaque elsewhere. `Chrome`
@@ -125,11 +133,16 @@ hand-off to the main window, using GPUI's test context and clock (`advance_clock
 | `../src/quick/hotkey.rs` | Global shortcut backends and shortcut recording. |
 | `../src/quick/instance.rs` | Single instance socket and `--quick` forwarding. |
 | `../src/quick/tray.rs` | Tray icon menu. |
-| `../src/quick/hud.rs` | The panel's fixed dark palette. |
+| `../src/quick/hud.rs` | The panel's own HUD palette, light or dark like the app. |
 | `../src/quick/activity.rs` | Session activity tracker for the edge light. |
 | `../src/quick/edge.rs` | Edge light motion model, outline and renderer trait. |
 | `../src/quick/edge_plan.rs` | Keyframe plan for renderers that animate by themselves. |
 | `../src/quick/chrome/mod.rs` | Platform material install and the `Chrome` flag. |
+| `../src/quick/chrome/macos.rs` | AppKit material view placed below GPUI's view; a no-op when the view tree is unexpected. |
+| `../src/quick/chrome/windows.rs` | Mica where the system has it, else acrylic-style blur. |
+| `../src/quick/chrome/linux.rs` | Compositor blur on KDE Plasma Wayland (the only desktop reported as `glass`), else opaque. |
+| `../src/quick/chrome/rim.rs` | macOS edge light as Core Animation layers, driven by an `edge_plan` `Plan`. |
+| `../src/quick/wayland.rs` | Raw `wl_surface` requests GPUI does not make (`wl_surface.offset`). |
 
 Related: [ui.md](ui.md) for `SessionPane` and density, [sessions.md](sessions.md) for
 session lifetime.

@@ -1,0 +1,133 @@
+---
+id: gpui-updates
+title: Self-update and the bundled qmtcode
+description: How QueryMT Desktop updates itself (build channel, schedule, signed release.json, install kinds, download, per-platform installers, restart) and which qmtcode a bare `qmtcode` process agent runs.
+tags: update, self-update, updater, release, nightly, stable, channel, manifest, release.json, minisign, signature, verify, download, install, appimage, nsis, macos bundle, translocation, restart, skip version, bundled qmtcode, local agent
+knowledge_paths: ["crates/querymt-gpui/src/update/**", "crates/querymt-gpui/src/store/updates.rs", "crates/querymt-gpui/src/ui/updates.rs", "crates/querymt-gpui/src/local_agent.rs"]
+knowledge_sources: ["crates/querymt-gpui/src/update/mod.rs", "crates/querymt-gpui/src/update/verify.rs", "crates/querymt-gpui/src/update/install_kind.rs", "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates", "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update"]
+---
+
+# Self-update and the bundled qmtcode
+
+Design: `openspec/changes/bundle-qmtcode-and-self-update/design.md` (bare `qmtcode`
+resolution D4, build channel D6, signed manifest D7, update state machine D8, install kinds
+D9, macOS/AppImage install D10, Windows install D11, UI D12). Everything below is native
+only; the web build has no updater, only the preference types (`UpdatePrefs`, `Channel` in
+`src/update/prefs.rs`) so saved preferences load the same everywhere.
+
+## Layers
+
+- **Policy** (`src/update/`): pure functions with unit tests, no GPUI. Which channel a
+  build follows, whether a release is worth offering, whether a manifest is trusted, how
+  the app was installed, when to check.
+- **Store** (`src/store/updates.rs`): `impl AgentsStore` wiring the policy to the network,
+  the file system and the UI; holds the `UpdateState` the UI shows.
+- **UI** (`src/ui/updates.rs`): the Updates card in Settings > General and the sidebar's
+  "Update available" item. Builds that cannot update themselves show one line, no controls.
+
+## Channels and versions
+
+- `build.rs` includes `src/update/channel.rs` by path and emits `QMT_UPDATE_CHANNEL` from
+  `QMT_VERSION` (set by CI); `build_channel()` reads it back. `BuildChannel::Dev` (no
+  release version: local, development or Nix builds) **makes no update request** and starts
+  no scheduler, whatever was saved.
+- `selected_channel(saved, build)`: the user's `Channel` choice, else the build's.
+- `evaluate(running, release)` offers a release only when its semver is strictly greater.
+  A nightly (`X.Y.Z-nightly.<ts>`) sorts above the stable it follows and below the next
+  one, so switching from nightly to stable never downgrades.
+- `is_suppressed`: an automatic check does not announce `UpdatePrefs::skipped_version`; a
+  manual check shows everything.
+
+## Checking
+
+- `schedule.rs`: `Scheduler` holds no timers; it answers "is a check due?" for a time since
+  start (`FIRST_CHECK_DELAY` 30 s, `CHECK_INTERVAL` 6 h, when `auto_check` is on). One
+  check at a time; a manual check delays the next automatic one.
+- `AgentsStore::check_updates(manual)` runs `check::run_check` on the background executor:
+  fetch, verify, evaluate. `check::after_check` maps the result to an `UpdateState`: a
+  failed **automatic** check changes nothing visible and is only logged; a failed
+  **manual** one shows why. A check that ends after a channel switch or app-data reset is
+  dropped (the store's update generation).
+- `fetch.rs` (`Feed`, base `RELEASES_URL`, injectable for tests): stable reads
+  `latest/download/release.json` (GitHub's `latest` skips pre-releases), nightly reads the
+  rolling `download/nightly/release.json`; the signature is the same URL plus `.minisig`.
+  Manifest and signature sizes are capped. Downloads run on a dedicated `std::thread`
+  (15 min timeout) and report `Progress` over a channel.
+
+## Trust
+
+`verify.rs` accepts a `release.json` only when its minisign signature verifies over the
+exact downloaded bytes with the key built into the app (`packaging/update-key.pub`,
+`EMBEDDED_PUBLIC_KEY`), the signature's trusted comment (`version:<v> channel:<c>`) names
+the version and channel the manifest claims, and that channel is the selected one. Only a
+`Verified` value is passed on. An installer is accepted only when its size and SHA-256
+equal the verified manifest's entry for `platform_key()` (`darwin-aarch64`,
+`linux-x86_64`, ...). CI writes and signs the manifest
+(`scripts/release/write-release-json.sh`, `sign-release-json.sh` in the repository root,
+secret `QMT_UPDATE_SIGNING_KEY`; `.github/workflows/nightly.yml`, `release.yml`).
+
+## Installing
+
+- `install_kind.rs`: `detect_install_kind(&InstallProbe)` is a pure function of facts read
+  once from the system, so every platform's rule is tested on any host.
+  `InstallKind::{MacApp, Nsis, AppImage, NotifyOnly(reason)}`; `NotifyReason::Translocated`
+  (macOS App Translocation: move the app to Applications), `ReadOnly` (parent directory not
+  writable), `Unmanaged` (deb, Nix, a bare binary, a Windows build not installed by the
+  setup). Notify-only installs show the version and a release-page link only.
+- **No download without consent**: nothing is downloaded before `install_update`. Any
+  failure ends in `UpdateState::Failed` with the installed version untouched.
+- Local process agents are stopped first (`AgentsStore::stop_local_agents` waits for each
+  child, off the UI thread, `STOP_TIMEOUT` 20 s): a running `qmtcode` holds its executable
+  open. An agent still running after the timeout stops the install. The stopped agents are
+  reconnected when the install fails and when it ends in `ReadyToRestart` (the user keeps
+  working until they restart); `restart_to_update` stops them again before relaunching.
+- `install/macos.rs`: the `self_update` crate swaps the `.app` bundle (stash, rename,
+  roll back); our hooks check size/SHA-256 and refuse archives that write outside the
+  bundle, then check the staged bundle is complete and signed. `install/appimage.rs`:
+  the download lands next to `$APPIMAGE` and is renamed over it (atomic; the running image
+  stays mounted). Both end in `ReadyToRestart`; `restart_to_update` starts the new version.
+- `install/windows.rs`: the running exe and `qmtcode.exe` are locked, so the downloaded
+  NSIS setup does the replacing (`/UPDATE`: waits for the app to exit, installs silently,
+  starts the new app). The offer says the app will close (`OfferAction::Install {
+  closes_app: true }`).
+- `install/restart.rs`: frees the single-instance socket **before** starting the new
+  process (else the new process hands its request to the old one and exits, leaving
+  nothing running), then quits. The effects are injected so the order is tested.
+
+## Bundled qmtcode
+
+`src/local_agent.rs` (design D4): a bare `qmtcode` command line runs the copy shipped with
+the app (next to the executable, or in `../lib/querymt-gpui/`) first, then the first one on
+PATH; a program given with a path, or any other program, is started as written. Functions
+take the executable path, PATH value and suffix as inputs, so tests never touch the
+process environment.
+
+## Testing
+
+Policy is unit-tested per module. `src/update/test_stub.rs` is a local HTTP server for the
+fetch, check and store tests (fixed responses, request counts, a response replaced
+mid-download). The store tests in `src/store/updates.rs` cover the schedule, consent,
+channel switches, skipped versions and stopping local agents; `src/ui/updates.rs` tests the
+card and the sidebar item.
+
+## Files
+
+| File | Purpose |
+|------|---------|
+| `../src/update/mod.rs` | Channel selection, version comparison, skip rule, platform key. |
+| `../src/update/prefs.rs` | `UpdatePrefs` and `Channel` (in every build). |
+| `../src/update/channel.rs` | Build channel from `QMT_VERSION`; included by `build.rs`. |
+| `../src/update/schedule.rs` | When automatic checks are due. |
+| `../src/update/check.rs` | One check and the `UpdateState` it leads to. |
+| `../src/update/fetch.rs` | Release feed URLs, manifest fetch, installer download. |
+| `../src/update/verify.rs` | Manifest signature and installer checks. |
+| `../src/update/install_kind.rs` | How the app was installed; self-replace or notify only. |
+| `../src/update/install/mod.rs` | Installers per install kind. |
+| `../src/update/install/restart.rs` | Free the instance socket, start the new version, quit. |
+| `../src/store/updates.rs` | Update state, scheduler, check/install/restart on `AgentsStore`. |
+| `../src/ui/updates.rs` | Settings Updates card and sidebar item. |
+| `../src/local_agent.rs` | Which `qmtcode` a process agent runs. |
+
+Related: [agent-connection.md](agent-connection.md) for process agents and the store,
+[quick-panel.md](quick-panel.md) for the single-instance socket,
+[development.md](development.md) for releases and packaging.

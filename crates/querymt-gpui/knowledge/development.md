@@ -131,7 +131,8 @@ gpui-kit builds, and the Dioxus CLI version in `scripts/hot-patch.sh` must equal
 `gpui-pre`'s `subsecond`. When gpui-kit is bumped, run
 `cargo check -p querymt-gpui --features hot-patch`; a version conflict means both pins move.
 CI does not build with this feature. If gpui-kit gains its own `hot-reload` feature, use it
-instead of the direct dependency. Background: the OpenSpec change `add-gpui-hot-patch`.
+instead of the direct dependency. Background: the archived OpenSpec change
+`openspec/changes/archive/2026-11-26-add-gpui-hot-patch/`.
 
 ## Fonts
 
@@ -155,7 +156,8 @@ pin to bump: a change to the core or to `querymt-agent-protocol-types` must keep
 
 ## Filming demo clips
 
-`src/film/` (test-only, OpenSpec changes `spike-gpui-demo-film` and `add-gpui-film-scenes`)
+`src/film/` (test-only; archived OpenSpec changes `2026-11-26-spike-gpui-demo-film` and
+`2026-11-26-add-gpui-film-scenes` under `openspec/changes/archive/`)
 renders the real `QmtApp` offscreen, frame by frame, on GPUI's `HeadlessAppContext` with a
 stepped fake clock, and pipes the frames to `ffmpeg`. A clip is a **scene file** (TOML) read
 at run time, so editing one needs no recompile. The film tests are `#[ignore]`d, so
@@ -320,7 +322,10 @@ The app ships with the main QueryMT release and nightly (`.github/workflows/buil
 The version is the workspace version; CI passes the exact release or nightly version as
 `QMT_VERSION`, which the app reports instead of `CARGO_PKG_VERSION` (`util::app_version`).
 Native release builds use the `release-gpui` profile (size-optimized, fat LTO, abort on
-panic) and are packaged by `scripts/package/{macos,windows,linux}.sh`.
+panic) and are packaged by `scripts/package/{macos,windows,linux}.sh`, which also put the
+bundled `qmtcode` beside the app. The release and nightly workflows write and sign the
+`release.json` the app updates itself from (`scripts/release/write-release-json.sh`,
+`sign-release-json.sh` in the repository root); the app side is in [updates.md](updates.md).
 
 The web build is also the `qmtcode --dashboard` UI: the `dashboard` feature of
 `querymt-agent` embeds it. `crates/agent/build.rs` (`build_support/gpui_web.rs`) builds

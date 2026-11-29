@@ -180,7 +180,8 @@ pub fn run(app: Application, panel_only: bool) {
             )
         });
         let appearance = store.read(cx).prefs.appearance(dark);
-        theme::apply(appearance, cx);
+        let fonts = store.read(cx).prefs.fonts();
+        theme::apply_with(appearance, &fonts, cx);
 
         cx.on_action(|_: &Quit, cx| cx.quit());
         #[cfg(not(target_family = "wasm"))]
@@ -229,6 +230,8 @@ macro_rules! web_icons {
 
 web_icons!(
     // Every icon the app names (`IconName::…`; a test keeps this in step).
+    // Text and fonts settings.
+    ALargeSmall,
     Archive,
     // Mesh sharing.
     Boxes,

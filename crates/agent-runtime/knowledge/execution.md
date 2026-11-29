@@ -186,8 +186,11 @@ Each call is prepared, then executed (`crates/agent-runtime/src/agent/execution/
    replace the input or block the call, then the arguments are validated against the
    tool schema.
 3. Execution emits the start event, optionally snapshots the workspace, checks the
-   permission against the session tool configuration, runs the tool, runs post-tool
+   permission (a pre-tool hook's `allow` needs no approval, its `ask` always does,
+   otherwise the session's permission lists decide), runs the tool, runs post-tool
    hooks on the complete output, and only then truncates the model-visible output.
+   Every `ToolCallStart` gets exactly one end event, also when the run is cancelled
+   mid-call.
 4. Hook context contributions travel with the `ToolResult` and are stored after all
    result blocks, so call/result adjacency in the provider protocol is preserved.
 
@@ -204,15 +207,21 @@ conflicting calls the earlier one in model order lands in the earlier wave.
 
 ## Retry
 
-Two retry paths, non-streaming `call_with_retry` and stream recreation, share one
+Two retry paths, non-streaming request retry and stream recreation, share one
 attempt budget, one backoff calculation and one set of events. Both live in
 `crates/agent-runtime/src/agent/execution/llm_retry.rs`. Which errors are transient is decided by
 `LLMError::is_retryable()` in the `querymt` crate; read it there rather than from this
 note.
 
-- **Non-streaming calls** go through `call_with_retry`. The configured `max_retries`
-  (read through `max_attempts()`, at least 1) counts the first request, so the default of
-  3 means three requests in total.
+- **Non-streaming calls** share one loop with three entry points. `call_chat_with_retry`
+  is the model request (`transitions.rs`): every attempt is also reported on the
+  request's span (`RequestAttempts`). `call_chat_with_retry_if` lets the caller narrow
+  which errors are retried and mark a returned reply as a rejected output (reported, never
+  retried here); compaction uses it to never resend after a request timeout
+  (`session/compaction.rs`). `call_with_retry` is for work that is not a request attempt,
+  such as `provider_init` (`stage.rs`). The configured `max_retries` (read through
+  `max_attempts()`, at least 1) counts the first request, so the default of 3 means three
+  requests in total.
 - **Streaming calls** rebuild the stream on failure (`handle_stream_failure`, a
   `StreamRetryBudget`). A recreation spends both `max_stream_retries` (default 2) and one
   of the shared `max_attempts`. If output was already emitted the retry still happens and
@@ -232,10 +241,16 @@ note.
 
 ## Compaction
 
-After a turn, `crates/agent-runtime/src/agent/execution/maintenance.rs` runs pruning, and AI compaction when
-the context threshold is reached. Automatic compaction is allowed once between two main
-model requests; a second attempt without progress fails with an explicit message instead
-of looping. Post-compaction hooks may add context for the new window.
+`crates/agent-runtime/src/agent/execution/maintenance.rs` holds both history maintenance
+steps; the stages call them at different points (`stage.rs`). **Pruning**
+(`run_pruning`) runs when a run completes in `Ending`, when `pruning.enabled` and the run
+is not a restricted mesh turn; a failure is only logged. **AI compaction**
+(`run_ai_compaction`) runs in `Stopping` for a `StopType::ContextThreshold` stop when
+`compaction.auto` is on (again not on a restricted mesh turn); success continues the run
+at `BeforeRequest`, and a failure falls through to stop recovery. Automatic compaction is
+allowed once between two main model requests (`TurnBudgets::mark_automatic_compaction`);
+a second attempt without progress fails the run with an explicit message instead of
+looping. Post-compaction hooks may add context for the new window.
 
 The compaction request goes where `[execution.compaction]` `provider` / `model` say, resolved by
 `SessionHandle::resolve_compaction_model` (`session/provider.rs`): neither set is the session's own provider;

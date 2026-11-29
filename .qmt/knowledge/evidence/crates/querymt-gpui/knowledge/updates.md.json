@@ -1,0 +1,174 @@
+{
+  "document": "crates/querymt-gpui/knowledge/updates.md",
+  "entries": {
+    "row:crates/querymt-gpui/src/local_agent.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/local_agent.rs": "sha256-v1:954843bf0fc5217130791437e7058c72b2e1897850f8e93041254991759957b4"
+      },
+      "text": "sha256-v1:bf2b793a5cf5f116d2cdcbbad8bb3a170095cb7f939e68ea93cbbc9e3abab826"
+    },
+    "row:crates/querymt-gpui/src/store/updates.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/updates.rs": "sha256-v1:975bd53dc744926feb6a9b157e99f38c1b5e4c197332cc4f45132b7f869f6c83"
+      },
+      "text": "sha256-v1:5769733c3c8bdd407163e5d34cb7a4048259ede7022230b79159e31b32138636"
+    },
+    "row:crates/querymt-gpui/src/ui/updates.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/ui/updates.rs": "sha256-v1:5b1ff5a0487c9ae6073b37be8b4fb856b9a342f6b38ee7ffacdaa4d479bb6ba6"
+      },
+      "text": "sha256-v1:60dfda072ed70e002b765356f024d21e42fe716c0948f8930b2b4bf8f322d740"
+    },
+    "row:crates/querymt-gpui/src/update/channel.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/update/channel.rs": "sha256-v1:ad8235d25db973936e50c2a44ff23a02282226e11c8127aedd0d8c0f19942b01"
+      },
+      "text": "sha256-v1:63446016d30935d618bca55258b05a3693a355454ef020ac71e7329a8c48f566"
+    },
+    "row:crates/querymt-gpui/src/update/check.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/update/check.rs": "sha256-v1:ee555cf17d0b7fce03ea3e2a809684c0100ada5f2bf65d6afd639ba5dba3c935"
+      },
+      "text": "sha256-v1:ed4181a88f8024f3ac15f90560ef85c543df340df574d0f2a0fe926f8019d72e"
+    },
+    "row:crates/querymt-gpui/src/update/fetch.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/update/fetch.rs": "sha256-v1:da6e01afbc27944829ab3ebb674e026b361b648a87303f554cac1082003ea29a"
+      },
+      "text": "sha256-v1:f648dc9087874b0ce1178c061d1367be1e5f9d9c5275fb8abec0acb3c5726e39"
+    },
+    "row:crates/querymt-gpui/src/update/install/mod.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/update/install/mod.rs": "sha256-v1:cb9f352b844d739156c44fdb72e0de870e2cbfbe75570509c9ef1fcf09ac699b"
+      },
+      "text": "sha256-v1:5ddfe408b1eadb193139ffb385675017b5fa4acaf47b98ce57cf759c2d440c77"
+    },
+    "row:crates/querymt-gpui/src/update/install/restart.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/update/install/restart.rs": "sha256-v1:013940fc3d59d6ead2da0933a604552f94c7140cf7537f8c1c413f8f3bd8078a"
+      },
+      "text": "sha256-v1:ca04c7b0e9f56460a6dd5e1aae3606803b3e5ec9c0951b2afcbdca2ff7746633"
+    },
+    "row:crates/querymt-gpui/src/update/install_kind.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/update/install_kind.rs": "sha256-v1:3e2f0933ddfd183ef52b1767f3c7a39c40df9be4b234951c40c27adc3bcce12c"
+      },
+      "text": "sha256-v1:b2a094a6f532aec6a1e661ee0efdd230fd067df960cfb6c73b4aae923c3a7158"
+    },
+    "row:crates/querymt-gpui/src/update/mod.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e"
+      },
+      "text": "sha256-v1:346bb23ef4687031b7237f553d0748fd9ad02921558b5007564a63a9942fe855"
+    },
+    "row:crates/querymt-gpui/src/update/prefs.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/update/prefs.rs": "sha256-v1:db04092ff1598b3ad121932f253e823636b23fdef28fce0592739a2fb58ecf8d"
+      },
+      "text": "sha256-v1:9650f7fddb07f6ff21b192422beb6558aa5e38246cf7942335a45be4bd4c550a"
+    },
+    "row:crates/querymt-gpui/src/update/schedule.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/update/schedule.rs": "sha256-v1:3682b11d1531ca1eef02ee58fdbcacfbdc576ee4a6d72501767e891bed32c926"
+      },
+      "text": "sha256-v1:26a57e95659d9e2c3de8f29a17ae087aa81d2cfa0668a5d4d4e807be3c541b03"
+    },
+    "row:crates/querymt-gpui/src/update/verify.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
+      },
+      "text": "sha256-v1:0ff8c1eac1259317c2823da79b1f7f051a4f1948b10d0b98618012e3db871a64"
+    },
+    "section:[\"Self-update and the bundled qmtcode\",\"Bundled qmtcode\"]": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates": "symbol-v1:75f814cccea10325",
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update": "symbol-v1:e8c5598db7f61fed",
+        "crates/querymt-gpui/src/update/install_kind.rs": "sha256-v1:3e2f0933ddfd183ef52b1767f3c7a39c40df9be4b234951c40c27adc3bcce12c",
+        "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e",
+        "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
+      },
+      "text": "sha256-v1:79491868824c50d50274f8acda4351a2edbbdb45e0fcf83c8de7583c9cf5c567"
+    },
+    "section:[\"Self-update and the bundled qmtcode\",\"Channels and versions\"]": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates": "symbol-v1:75f814cccea10325",
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update": "symbol-v1:e8c5598db7f61fed",
+        "crates/querymt-gpui/src/update/install_kind.rs": "sha256-v1:3e2f0933ddfd183ef52b1767f3c7a39c40df9be4b234951c40c27adc3bcce12c",
+        "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e",
+        "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
+      },
+      "text": "sha256-v1:d353d4061d1414110aba7290ca513d45d92493a0e028f0589ad1dee5f18b503c"
+    },
+    "section:[\"Self-update and the bundled qmtcode\",\"Checking\"]": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates": "symbol-v1:75f814cccea10325",
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update": "symbol-v1:e8c5598db7f61fed",
+        "crates/querymt-gpui/src/update/install_kind.rs": "sha256-v1:3e2f0933ddfd183ef52b1767f3c7a39c40df9be4b234951c40c27adc3bcce12c",
+        "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e",
+        "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
+      },
+      "text": "sha256-v1:69c68409421aa74b2705ae062fe955abc0d066476aad947d6ebff1333fdfad0f"
+    },
+    "section:[\"Self-update and the bundled qmtcode\",\"Files\"]": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates": "symbol-v1:75f814cccea10325",
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update": "symbol-v1:e8c5598db7f61fed",
+        "crates/querymt-gpui/src/update/install_kind.rs": "sha256-v1:3e2f0933ddfd183ef52b1767f3c7a39c40df9be4b234951c40c27adc3bcce12c",
+        "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e",
+        "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
+      },
+      "text": "sha256-v1:791dd522fffa6fc77bb6fa9f564a0e8cc13715f0dcce62b4e9c10003b956eae1"
+    },
+    "section:[\"Self-update and the bundled qmtcode\",\"Installing\"]": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates": "symbol-v1:75f814cccea10325",
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update": "symbol-v1:e8c5598db7f61fed",
+        "crates/querymt-gpui/src/update/install_kind.rs": "sha256-v1:3e2f0933ddfd183ef52b1767f3c7a39c40df9be4b234951c40c27adc3bcce12c",
+        "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e",
+        "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
+      },
+      "text": "sha256-v1:25b84b40e852c43b11498a809c711f42edeb256f774d4b437f47b305e64810a4"
+    },
+    "section:[\"Self-update and the bundled qmtcode\",\"Layers\"]": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates": "symbol-v1:75f814cccea10325",
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update": "symbol-v1:e8c5598db7f61fed",
+        "crates/querymt-gpui/src/update/install_kind.rs": "sha256-v1:3e2f0933ddfd183ef52b1767f3c7a39c40df9be4b234951c40c27adc3bcce12c",
+        "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e",
+        "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
+      },
+      "text": "sha256-v1:d38063d75fffc9291f732d89f825753073b497a9deea3afdbd74b2775d8eb4c7"
+    },
+    "section:[\"Self-update and the bundled qmtcode\",\"Testing\"]": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates": "symbol-v1:75f814cccea10325",
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update": "symbol-v1:e8c5598db7f61fed",
+        "crates/querymt-gpui/src/update/install_kind.rs": "sha256-v1:3e2f0933ddfd183ef52b1767f3c7a39c40df9be4b234951c40c27adc3bcce12c",
+        "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e",
+        "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
+      },
+      "text": "sha256-v1:cc616b18ba534d7438ab39e195336f085499e18e46a9d1312146bfcb50d1a202"
+    },
+    "section:[\"Self-update and the bundled qmtcode\",\"Trust\"]": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates": "symbol-v1:75f814cccea10325",
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update": "symbol-v1:e8c5598db7f61fed",
+        "crates/querymt-gpui/src/update/install_kind.rs": "sha256-v1:3e2f0933ddfd183ef52b1767f3c7a39c40df9be4b234951c40c27adc3bcce12c",
+        "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e",
+        "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
+      },
+      "text": "sha256-v1:330b32b36ae7b66315451780c5f35809ede755b2a998c27b5c976f55d865d89d"
+    },
+    "section:[\"Self-update and the bundled qmtcode\"]": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates": "symbol-v1:75f814cccea10325",
+        "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update": "symbol-v1:e8c5598db7f61fed",
+        "crates/querymt-gpui/src/update/install_kind.rs": "sha256-v1:3e2f0933ddfd183ef52b1767f3c7a39c40df9be4b234951c40c27adc3bcce12c",
+        "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e",
+        "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
+      },
+      "text": "sha256-v1:ef3a809f8fa26285d6afd966f6ded7aeabaf6f0a4be4458bc01c123d441e8859"
+    }
+  },
+  "version": 1
+}
