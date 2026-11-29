@@ -63,66 +63,106 @@ pub(crate) struct ConnectedServer {
 const MAX_RELISTS_BEFORE_PUBLISH: usize = 3;
 
 impl ConnectedServer {
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// What this server contributes to the tool state.
+    pub(crate) fn publication(&self) -> crate::agent::core::ServerPublication {
+        crate::agent::core::ServerPublication {
+            server: self.name.clone(),
+            tools: self.tools.clone(),
+            skills: self.skills.clone(),
+            skill_peer: self.skill_peer.clone(),
+            oauth: self.oauth,
+        }
+    }
+
+    /// The unpublished connection attempt (its generation, stale flag).
+    pub(crate) fn pending(&self) -> &crate::agent::core::PendingConnection {
+        &self.pending
+    }
+
+    /// The connection, which the caller keeps alive.
+    pub(crate) fn into_connection(self) -> McpConnection {
+        self.running
+    }
+
+    /// Whether a client-supplied server is past its connect limit.
+    pub(crate) fn out_of_time(&self) -> bool {
+        self.deadline
+            .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+    }
+
+    /// List the tools and skills again after the server announced a change.
+    /// A failing listing keeps the first one and stops waiting for a quiet
+    /// server.
+    pub(crate) async fn relist(&mut self) {
+        self.pending.clear_stale();
+        let router = self.running.service().router();
+        let listing = list_server(&self.name, self.running.peer(), &router);
+        let listed = match self.deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, listing)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(Error::internal_error().data(format!(
+                        "did not finish within {} seconds",
+                        CLIENT_MCP_CONNECT_TIMEOUT.as_secs()
+                    )))
+                }),
+            None => listing.await,
+        };
+        match listed {
+            Ok((tools, skills)) => {
+                self.tools = tools;
+                self.skills = skills;
+            }
+            Err(err) => {
+                warn!(
+                    "MCP server '{}': listing its tools again before publishing failed: {}; \
+                     publishing the first listing",
+                    self.name, err.message
+                );
+                self.pending.accept_stale();
+            }
+        }
+    }
+
+    /// Whether this server may no longer be waited for: it announced changes
+    /// `relists` times, or a client-supplied one is past its connect limit.
+    pub(crate) fn give_up_waiting(&self, relists: usize) {
+        if relists >= MAX_RELISTS_BEFORE_PUBLISH || self.out_of_time() {
+            self.pending.accept_stale();
+        }
+    }
+
     /// Publish the server to `tool_state` (tools in session order, skills,
     /// OAuth mark) and hand out its connection, which the caller keeps alive.
     ///
     /// When the server announced a changed list since it was listed, the
-    /// list is read again first; a failing second listing publishes the first.
-    pub(crate) async fn publish(mut self, tool_state: &McpToolState) -> (String, McpConnection) {
+    /// list is read again first; a failing second listing publishes the
+    /// first. `None`: another attempt for the same server superseded this
+    /// one, nothing was published and the connection is dropped.
+    pub(crate) async fn publish(
+        mut self,
+        tool_state: &McpToolState,
+    ) -> Option<(String, McpConnection)> {
+        use crate::agent::core::PublishOutcome;
         let mut relists = 0;
         loop {
-            let publication = crate::agent::core::ServerPublication {
-                server: self.name.clone(),
-                tools: self.tools.clone(),
-                skills: self.skills.clone(),
-                skill_peer: self.skill_peer.clone(),
-                oauth: self.oauth,
-            };
-            // A server that keeps announcing changes, or a client-supplied
-            // one past its connect limit, is published as last listed.
-            let out_of_time = self
-                .deadline
-                .is_some_and(|deadline| tokio::time::Instant::now() >= deadline);
-            let pending =
-                (relists < MAX_RELISTS_BEFORE_PUBLISH && !out_of_time).then_some(&self.pending);
-            if tool_state.publish_server(publication, pending) {
-                return (self.name, self.running);
-            }
-            relists += 1;
-            self.pending.clear_stale();
-            let router = self.running.service().router();
-            let listing = list_server(&self.name, self.running.peer(), &router);
-            let listed = match self.deadline {
-                Some(deadline) => tokio::time::timeout_at(deadline, listing)
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(Error::internal_error().data(format!(
-                            "did not finish within {} seconds",
-                            CLIENT_MCP_CONNECT_TIMEOUT.as_secs()
-                        )))
-                    }),
-                None => listing.await,
-            };
-            match listed {
-                Ok((tools, skills)) => {
-                    self.tools = tools;
-                    self.skills = skills;
-                }
-                Err(err) => {
+            self.give_up_waiting(relists);
+            match tool_state.publish_server(self.publication(), Some(&self.pending)) {
+                PublishOutcome::Published => return Some((self.name, self.running)),
+                PublishOutcome::Superseded => {
                     warn!(
-                        "MCP server '{}': listing its tools again before publishing failed: {}; \
-                         publishing the first listing",
-                        self.name, err.message
+                        "MCP server '{}': a newer connection attempt superseded this one; dropping it",
+                        self.name
                     );
-                    let publication = crate::agent::core::ServerPublication {
-                        server: self.name.clone(),
-                        tools: self.tools.clone(),
-                        skills: self.skills.clone(),
-                        skill_peer: self.skill_peer.clone(),
-                        oauth: self.oauth,
-                    };
-                    tool_state.publish_server(publication, None);
-                    return (self.name, self.running);
+                    return None;
+                }
+                PublishOutcome::Stale => {
+                    relists += 1;
+                    self.relist().await;
                 }
             }
         }
@@ -184,6 +224,7 @@ pub(crate) async fn connect_server(
             session_id.clone(),
             client_impl,
             tool_state.clone(),
+            Some(pending.generation()),
             cwd,
         )
         .await?;
@@ -311,8 +352,9 @@ pub(crate) async fn build_mcp_state(
             // subscription, so the session responses disclose them too.
             ServerConnection::Skipped(skipped) => tool_state.set_skipped_server(skipped),
             ServerConnection::Connected(connected) => {
-                let (name, running) = connected.publish(&tool_state).await;
-                clients.insert(name, running);
+                if let Some((name, running)) = connected.publish(&tool_state).await {
+                    clients.insert(name, running);
+                }
             }
         }
     }
@@ -520,6 +562,7 @@ async fn start_mcp_server(
         session_id,
         client_impl,
         tool_state,
+        None,
         cwd,
     )
     .await
@@ -539,10 +582,11 @@ async fn start_prepared(
     session_id: String,
     client_impl: &Implementation,
     tool_state: Arc<McpToolState>,
+    generation: Option<u64>,
     cwd: Option<&std::path::Path>,
 ) -> Result<(String, McpConnection, bool), Error> {
     let handler = |name: &str| {
-        crate::elicitation::McpClientHandler::new(
+        let handler = crate::elicitation::McpClientHandler::new(
             pending_elicitations.clone(),
             event_sink.clone(),
             name.to_string(),
@@ -551,7 +595,11 @@ async fn start_prepared(
             tool_state.clone(),
         )
         .with_tasks(config.tasks_enabled())
-        .with_permissions(connect_ctx.permissions().clone())
+        .with_permissions(connect_ctx.permissions().clone());
+        match generation {
+            Some(generation) => handler.with_generation(generation),
+            None => handler,
+        }
     };
     match server {
         McpServer::Stdio(stdio) => {

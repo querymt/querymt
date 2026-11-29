@@ -1122,6 +1122,24 @@ impl SessionActorRef {
         }
     }
 
+    /// The runtime of a local session actor. A remote actor has none here.
+    pub async fn runtime(
+        &self,
+    ) -> Result<std::sync::Arc<crate::agent::core::SessionRuntime>, AgentError> {
+        match self {
+            Self::Local(actor_ref) => actor_ref
+                .ask(messages::GetRuntime)
+                .await
+                .map(|reply| reply.0)
+                .map_err(|e| AgentError::RemoteActor(e.to_string())),
+
+            #[cfg(feature = "remote")]
+            Self::Remote { .. } => Err(AgentError::Internal(
+                "the runtime of a session hosted on another node is not available".into(),
+            )),
+        }
+    }
+
     /// Shutdown this session actor gracefully (local only for now).
     pub async fn shutdown(&self) -> Result<(), AgentError> {
         match self {

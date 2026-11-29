@@ -2386,6 +2386,18 @@ impl Message<PeerInteraction<ResolveInteraction>> for SessionActor {
     }
 }
 
+impl Message<GetRuntime> for SessionActor {
+    type Reply = SessionRuntimeReply;
+
+    async fn handle(
+        &mut self,
+        _msg: GetRuntime,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        SessionRuntimeReply(self.runtime.clone())
+    }
+}
+
 impl Message<Shutdown> for SessionActor {
     type Reply = ();
 

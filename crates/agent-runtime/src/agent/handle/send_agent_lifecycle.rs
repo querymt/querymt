@@ -176,13 +176,30 @@ impl LocalAgentHandle {
         // as load does. A second runtime would own a competing event counter.
         #[cfg(feature = "remote")]
         if let Some(bookmark) = self.remote_owner_bookmark(&session_id).await? {
-            return self
+            // Client servers are not applied to a session another node owns:
+            // the resume goes on as without them and each requested server is
+            // reported as unsupported (design D4).
+            let skipped: Vec<_> = req
+                .mcp_servers
+                .iter()
+                .map(|server| {
+                    crate::control::notifications::SkippedMcpServer::unsupported_remote(
+                        crate::agent::mcp::get_mcp_server_name(server),
+                        "MCP servers cannot be attached to sessions hosted on another node",
+                    )
+                })
+                .collect();
+            let mut response = self
                 .resume_bookmarked_remote_session(&session_id, bookmark)
-                .await;
+                .await?;
+            if let Some(meta) = super::core::with_skipped_list(response.meta.take(), &skipped) {
+                response = response.meta(meta);
+            }
+            return Ok(response);
         }
 
         self.adopt_unbound_session_binding(&session_id).await?;
-        let session_ref =
+        let (session_ref, skipped) =
             if let Some((owner, binding)) = self.bound_session_handle(&session_id).await? {
                 let owner = owner
                     .as_any()
@@ -216,26 +233,46 @@ impl LocalAgentHandle {
         let config_options = self
             .session_config_options(Some(&session_id), current_mode, reasoning_effort)
             .await?;
-        Ok(ResumeSessionResponse::new()
+        let mut response = ResumeSessionResponse::new()
             .modes(crate::agent::session_registry::mode_state(current_mode))
-            .config_options(config_options))
+            .config_options(config_options);
+        // Every resume of a local session reports what it skips (cold start,
+        // change and shortcut alike): a client replaces its list from the
+        // response, so a missing entry would clear a server that is still
+        // skipped.
+        if let Some(meta) = super::core::with_skipped_list(response.meta.take(), &skipped) {
+            response = response.meta(meta);
+        }
+        Ok(response)
     }
 
+    /// Resume `req`'s session in this runtime. Also returns the servers the
+    /// session skips, read while the session's guard is still held, so a
+    /// concurrent resume cannot change what this answer reports.
     async fn resume_session_in_runtime(
         &self,
         req: ResumeSessionRequest,
-    ) -> Result<SessionActorRef, Error> {
+    ) -> Result<(SessionActorRef, Vec<crate::agent::core::SkippedMcpServer>), Error> {
         let session_id = req.session_id.to_string();
+        // The per-session guard is held from before the live-session check to
+        // the answer: a concurrent load, resume or delete of this session
+        // waits, whether the session is started or its servers are changed.
+        let guard = self.session_materializer.lock_session(&session_id).await;
+        self.session_materializer
+            .validate_request_mcp_servers(&req.mcp_servers)?;
         if let Some(session_ref) =
             crate::agent::session_registry::live_session(&self.registry, &session_id).await
         {
-            return Ok(session_ref);
+            self.replace_client_mcp_servers(&session_id, &session_ref, req.mcp_servers)
+                .await?;
+            let skipped = skipped_servers_of(&session_ref).await;
+            return Ok((session_ref, skipped));
         }
         // Keep the owning materializer's single-flight guard through registration
         // and finalization, including concurrent load/resume requests.
         match self
             .session_materializer
-            .prepare_resume_session(req, Some(&self.registry))
+            .prepare_resume_session_locked(req, Some(&self.registry), guard)
             .await?
         {
             PreparedSessionResult::Prepared(prepared) => {
@@ -247,10 +284,68 @@ impl LocalAgentHandle {
                 self.session_materializer
                     .finalize_session(&prepared)
                     .await?;
-                Ok(session_ref)
+                let skipped = skipped_servers_of(&session_ref).await;
+                Ok((session_ref, skipped))
             }
-            PreparedSessionResult::AlreadyRegistered(session_ref) => Ok(session_ref),
+            PreparedSessionResult::AlreadyRegistered(session_ref) => {
+                let skipped = skipped_servers_of(&session_ref).await;
+                Ok((session_ref, skipped))
+            }
         }
+    }
+
+    /// Replace the client-supplied MCP servers of a running session with
+    /// `requested` (design D1). The caller holds the session's single-flight
+    /// guard and validated `requested`.
+    ///
+    /// An empty plan is the shortcut: nothing is connected or disconnected.
+    /// Otherwise the session must be idle: the execution permit is taken
+    /// without waiting (a run holds it) and kept until the change is done, so
+    /// a prompt that arrives meanwhile starts afterwards with the new tools.
+    async fn replace_client_mcp_servers(
+        &self,
+        session_id: &str,
+        session_ref: &SessionActorRef,
+        requested: Vec<crate::acp::protocol::McpServer>,
+    ) -> Result<(), Error> {
+        use crate::agent::mcp_server_change::{
+            apply_server_change, idle_only_error, plan_for_runtime,
+        };
+        // A session hosted on another node is not changed from here.
+        if session_ref.is_remote() {
+            return Ok(());
+        }
+        let runtime = session_ref.runtime().await.map_err(Error::from)?;
+        let plan = plan_for_runtime(&runtime, &requested);
+        if plan.is_empty() {
+            return Ok(());
+        }
+        if runtime.managed_checkout.get() == Some(&true) {
+            let effective = crate::agent::mcp_server_set::effective_servers(
+                &runtime.mcp_servers.base(),
+                &requested,
+            );
+            // Peers were validated when the session started; they are not
+            // kept, and the default source fails closed on any peer.
+            self.config
+                .session_mcp_attachment_source
+                .validate_workspace_roots(
+                    &crate::agent::session_mcp::SessionMcpAttachmentContext {
+                        session_id: session_id.to_string(),
+                        cwd: runtime.cwd.clone(),
+                        kind: crate::agent::session_mcp::SessionMaterializationKind::Resume,
+                    },
+                    &effective,
+                    &[],
+                )
+                .await?;
+        }
+        let _permit = runtime
+            .execution_permit
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| idle_only_error(session_id))?;
+        apply_server_change(&self.config, session_id, &runtime, requested, plan).await
     }
 
     async fn run_session_end_hook(&self, session_id: &str, reason: &str) -> Result<(), Error> {
@@ -415,5 +510,15 @@ impl LocalAgentHandle {
                 .modes(crate::agent::session_registry::mode_state(mode))
                 .config_options(Self::remote_config_options(state)))
         })
+    }
+}
+
+/// The servers a local session currently skips; none for a remote session.
+async fn skipped_servers_of(
+    session_ref: &SessionActorRef,
+) -> Vec<crate::agent::core::SkippedMcpServer> {
+    match session_ref.runtime().await {
+        Ok(runtime) => runtime.mcp_tool_state.skipped_servers(),
+        Err(_) => Vec::new(),
     }
 }

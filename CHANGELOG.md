@@ -1004,6 +1004,29 @@
   host, port and path (typeshare `McpServerInfo` changes shape). Events already
   stored keep the values they were written with and still load; the old fields
   are ignored when read.
+- **BREAKING (ACP behaviour): `session/resume` replaces the client-supplied MCP
+  servers of an idle running session in place.** A resume used to ignore
+  `mcpServers` for a session that was already running. Now the list replaces the
+  session's client-supplied servers: added and changed servers (compared by name
+  and settings; the order of servers, environment variables and headers does not
+  matter, the order of arguments does) are connected, dropped ones are closed,
+  unchanged connected ones are left alone, and a client-supplied server that is
+  skipped or whose connection the agent saw end (a stdio process exited; a dead
+  HTTP server may go unnoticed) is tried again. Servers from the agent
+  configuration, `.agents/mcp.json` and runtime attachments stay (an empty list
+  removes only client-supplied servers, and removing one that overrode an agent
+  server connects the agent's again; if that fails the resume fails and nothing
+  changes). The session is not restarted: approvals, mode, model and history stay
+  and no session start or end hook runs. While a turn runs a changed list is
+  rejected ("MCP servers can only change while the session is idle"); a prompt
+  that arrives during a change waits for it. The list is one per session for all
+  clients. `session/load` of a running session still ignores `mcpServers`.
+  Every `session/resume` response of a local session now lists the servers the
+  session skips in `_meta.querymt.skippedMcpServers` (left out when none);
+  resuming a session hosted on another node
+  reports each requested server with kind `unsupported_remote` and does not apply
+  it. `querymt/capabilities` reports `features.session_mcp_replace: true`
+  (`ControlFeatureInfo` gains the field; it defaults to `false` when absent).
 - **BREAKING (Rust API): wire types moved to `querymt-agent-protocol-types`.**
   `impl From<McpServerConfig> for McpServerInfo` is replaced by
   `McpServerConfig::server_info()`, and `AccountingSnapshot::from_reducer` /

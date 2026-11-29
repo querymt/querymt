@@ -335,12 +335,13 @@ impl SkillTool {
     /// List `server`'s skills again and apply the result to the session
     /// snapshot (refresh-on-miss). A failed listing keeps the old skills.
     async fn refresh_server_skills(&self, server: &str) {
-        let peer = self.mcp_state.load().skill_servers.get(server).cloned();
-        let Some(peer) = peer else {
+        let Some((peer, generation)) = self.mcp_state.skill_server(server) else {
             return;
         };
         if let Some(skills) = crate::skills::mcp::discover_server_skills(server, &peer).await {
-            self.mcp_state.replace_server(server, None, Some(&skills));
+            // Dropped when the connection was replaced or removed meanwhile.
+            self.mcp_state
+                .replace_server_if_current(server, generation, None, Some(&skills));
         }
     }
 

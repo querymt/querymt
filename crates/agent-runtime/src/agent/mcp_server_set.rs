@@ -84,12 +84,26 @@ impl McpServerSet {
     }
 
     /// Whether the connection of `server` ended; `None` without a connection.
+    ///
+    /// `RunningService::is_closed` only reports a cancelled or closed
+    /// service: rmcp does not cancel it when the transport ends (a stdio
+    /// child that exited), so the peer's transport is asked as well.
     pub fn is_closed(&self, server: &str) -> Option<bool> {
         self.inner
             .lock()
             .connections
             .get(server)
-            .map(RunningService::is_closed)
+            .map(|connection| connection.is_closed() || connection.peer().is_transport_closed())
+    }
+
+    /// The peer of `server`'s connection, to observe it from a test.
+    #[cfg(test)]
+    pub fn peer(&self, server: &str) -> Option<rmcp::service::Peer<RoleClient>> {
+        self.inner
+            .lock()
+            .connections
+            .get(server)
+            .map(|connection| connection.peer().clone())
     }
 
     /// Store the connection of `server`, returning the one it replaces (the

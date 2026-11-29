@@ -1146,10 +1146,22 @@ impl SessionMaterializer {
         req: ResumeSessionRequest,
         registry: Option<&Mutex<SessionRegistry>>,
     ) -> Result<PreparedSessionResult, Error> {
-        let session_id = req.session_id.to_string();
         self.validate_request_mcp_servers(&req.mcp_servers)?;
+        let single_flight_guard = self.acquire_session_lock(req.session_id.0.as_ref()).await;
+        self.prepare_resume_session_locked(req, registry, single_flight_guard)
+            .await
+    }
 
-        let single_flight_guard = self.acquire_session_lock(&session_id).await;
+    /// [`Self::prepare_resume_session`] for a caller that already holds the
+    /// session's single-flight guard (from [`Self::lock_session`]) and
+    /// validated the request's servers.
+    pub(crate) async fn prepare_resume_session_locked(
+        &self,
+        req: ResumeSessionRequest,
+        registry: Option<&Mutex<SessionRegistry>>,
+        single_flight_guard: SessionSingleFlightGuard,
+    ) -> Result<PreparedSessionResult, Error> {
+        let session_id = req.session_id.to_string();
 
         if let Some(reg) = registry
             && let Some(existing) =

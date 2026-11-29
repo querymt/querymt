@@ -101,6 +101,39 @@ When an MCP server declares the MCP Skills extension (`io.modelcontextprotocol/s
 
 See [Skills Configuration](agent/configuration.md#skills-configuration) for permissions, visibility rules and the `file` argument.
 
+## Changing MCP servers of a session
+
+An ACP client supplies MCP servers in `mcpServers` of `session/new`, `session/load` and `session/resume`. A running session's client-supplied servers are replaced through `session/resume`, without restarting the session:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as Agent
+    participant S as MCP servers
+    C->>A: session/resume (mcpServers)
+    A->>A: validate the list, compare with the session's servers
+    alt nothing changed
+        A-->>C: response (nothing connected or closed; skipped servers, if any)
+    else a turn is running
+        A-->>C: error: MCP servers can only change while the session is idle
+    else idle
+        A->>S: connect added and changed servers
+        A->>A: commit: new tool set in one update
+        A->>S: close replaced and dropped servers
+        A-->>C: response (skipped servers, if any)
+    end
+```
+
+*   **What counts as a change.** Servers are compared by name and settings. The order of servers, of a server's environment variables and of its headers does not matter; the order of its arguments does. Only added, changed and removed servers are touched; a connected server with the same settings keeps its connection (and its stdio process).
+*   **Idle only.** A changed list is rejected while a turn of the session runs, with the error "MCP servers can only change while the session is idle"; send it again when the turn is over. A prompt that arrives while a change is applied waits for it and is offered the new tools.
+*   **What stays untouched.** The session itself: its history, mode, model and the approvals given "for this session" stay, and no session start or end hook runs. Servers from the agent configuration, from `.agents/mcp.json` and from runtime attachments stay too; an empty `mcpServers` removes only the client-supplied ones. Removing a client-supplied server that overrode a configured one of the same name connects the configured one again; if that fails the resume fails and the session keeps what it had.
+*   **Sending the same list again retries.** A client-supplied server that was skipped, or whose connection the agent saw end, is connected again when the list is sent again. The end of a stdio server's process is noticed; a dead HTTP server may not be, and then sending the same list does not reconnect it (its tool calls fail; send the list without it and then with it again to reconnect it). A server that fails is skipped and reported in `_meta.querymt.skippedMcpServers` of the response with its `kind` (`connect_failed` for a connection failure, with the error text), and the resume still succeeds. Every `session/resume` response of a local session lists the servers the session currently skips; the entry is left out when there are none.
+*   **One list per session.** The client-supplied servers are shared by all clients attached to the session: a resume from any client replaces the list for all of them.
+*   **`session/load` does not change servers.** For a session that is already running, `session/load` keeps its current client-supplied servers whatever `mcpServers` it carries. For a session that is not running, load and resume start it with the request's servers.
+*   **Sessions on another node.** Client-supplied servers are not applied to a session hosted on another mesh node. The resume succeeds as without servers, and each requested server is reported with kind `unsupported_remote`.
+
+An agent that supports this reports `features.session_mcp_replace: true` in its `querymt/capabilities` response.
+
 ## Benefits of MCP Integration
 
 *   **Decoupling:** Keep complex tool logic or integrations with external systems separate from your main LLM application code, managed within dedicated MCP servers.

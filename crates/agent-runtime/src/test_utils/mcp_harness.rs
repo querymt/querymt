@@ -502,6 +502,11 @@ pub struct HarnessOptions {
     /// Serve skills without declaring the tools capability (skills mode
     /// only); `tools/list` fails and no adapters are built.
     pub no_tools: bool,
+    /// Connect the way `connect_server` does: the handler carries the
+    /// generation of a `begin_connect` attempt, and the tools are published
+    /// through `publish_server`, so removing or replacing the server stops
+    /// the handler from writing.
+    pub tracked: bool,
 }
 
 impl Default for HarnessOptions {
@@ -511,6 +516,7 @@ impl Default for HarnessOptions {
             server_name: "harness",
             fail_list: false,
             no_tools: false,
+            tracked: false,
             tasks: false,
             cache: true,
             ttl_ms: 0,
@@ -568,7 +574,10 @@ impl McpHarness {
         };
 
         let tool_state = McpToolState::empty();
-        let handler = McpClientHandler::new(
+        let pending = options
+            .tracked
+            .then(|| tool_state.begin_connect(options.server_name));
+        let mut handler = McpClientHandler::new(
             Default::default(),
             event_sink,
             options.server_name.into(),
@@ -577,6 +586,9 @@ impl McpHarness {
             tool_state.clone(),
         )
         .with_tasks(options.tasks);
+        if let Some(pending) = &pending {
+            handler = handler.with_generation(pending.generation());
+        }
         let router = handler.router();
 
         let (server_io, client_io) = tokio::io::duplex(64 * 1024);
@@ -640,18 +652,32 @@ impl McpHarness {
         if skills.is_some() {
             skill_servers.insert(options.server_name.to_string(), peer.clone());
         }
-        tool_state.store(crate::agent::core::McpToolSnapshot {
-            tool_defs: adapters.values().map(|a| a.descriptor()).collect(),
-            tools: adapters.clone(),
-            servers: vec![crate::agent::core::ServerTools {
-                name: options.server_name.to_string(),
-                tools: adapters.values().cloned().collect(),
-            }],
-            server_order: vec![options.server_name.to_string()],
-            tools_hash: None,
-            skills: skills.unwrap_or_default(),
-            skill_servers,
-        });
+        if let Some(pending) = &pending {
+            let outcome = tool_state.publish_server(
+                crate::agent::core::ServerPublication {
+                    server: options.server_name.to_string(),
+                    tools: adapters.values().cloned().collect(),
+                    skills,
+                    skill_peer: skill_servers.remove(options.server_name),
+                    oauth: false,
+                },
+                Some(pending),
+            );
+            assert_eq!(outcome, crate::agent::core::PublishOutcome::Published);
+        } else {
+            tool_state.store(crate::agent::core::McpToolSnapshot {
+                tool_defs: adapters.values().map(|a| a.descriptor()).collect(),
+                tools: adapters.clone(),
+                servers: vec![crate::agent::core::ServerTools {
+                    name: options.server_name.to_string(),
+                    tools: adapters.values().cloned().collect(),
+                }],
+                server_order: vec![options.server_name.to_string()],
+                tools_hash: None,
+                skills: skills.unwrap_or_default(),
+                skill_servers,
+            });
+        }
         Self {
             running,
             server_peer: server_running.peer().clone(),
@@ -1483,7 +1509,7 @@ mod tests {
             },
             None,
         );
-        assert!(published);
+        assert_eq!(published, crate::agent::core::PublishOutcome::Published);
     }
 
     /// Two servers that both provide `echo`; `a` has `echo` and `ping`.
@@ -1632,5 +1658,136 @@ mod tests {
             assert_eq!(snap.tools.len(), tools.len(), "tools refresh lost");
             assert_eq!(snap.tool_defs.len(), tools.len());
         }
+    }
+
+    async fn eventually(what: &str, mut ok: impl FnMut() -> bool) {
+        for _ in 0..100 {
+            if ok() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("timed out waiting for: {what}");
+    }
+
+    fn tool_names(state: &McpToolState) -> Vec<String> {
+        let mut names: Vec<String> = state.load().tools.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    /// A late `tools/list_changed` of a connection that was removed or
+    /// replaced must not write its server back; the live connection's
+    /// refresh still works.
+    #[tokio::test]
+    async fn late_list_changed_of_a_replaced_or_removed_connection_is_dropped() {
+        let old = McpHarness::start(HarnessOptions {
+            tools: vec!["echo"],
+            tracked: true,
+            ..Default::default()
+        })
+        .await;
+        let state = old.tool_state.clone();
+
+        // The published connection refreshes its server.
+        old.set_tools(&["echo", "structured"]);
+        old.server_peer.notify_tool_list_changed().await.unwrap();
+        eventually("refresh of the live connection", || {
+            tool_names(&state) == ["echo", "structured"]
+        })
+        .await;
+
+        // Removed: its late refresh is dropped.
+        state.remove_server("harness");
+        assert!(tool_names(&state).is_empty());
+        old.set_tools(&["echo", "structured", "slow"]);
+        old.server_peer.notify_tool_list_changed().await.unwrap();
+        old.running.peer().list_all_tools().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            tool_names(&state).is_empty(),
+            "a removed connection wrote its tools back: {:?}",
+            tool_names(&state)
+        );
+        assert!(state.load().servers.is_empty());
+
+        // Replaced: a newer connection of the same server is published; the
+        // old one's refresh is dropped and the new one's applies.
+        let pending = state.begin_connect("harness");
+        let new_generation = pending.generation();
+        let adapters: Vec<_> = old.adapters.values().take(1).cloned().collect();
+        let names: Vec<String> = adapters
+            .iter()
+            .map(|a| a.descriptor().function.name)
+            .collect();
+        assert_eq!(
+            state.publish_server(
+                crate::agent::core::ServerPublication {
+                    server: "harness".into(),
+                    tools: adapters,
+                    skills: None,
+                    skill_peer: None,
+                    oauth: false,
+                },
+                Some(&pending),
+            ),
+            crate::agent::core::PublishOutcome::Published
+        );
+        old.server_peer.notify_tool_list_changed().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(tool_names(&state), names, "the replaced connection wrote");
+        assert_eq!(
+            state.classify_list_change("harness", Some(new_generation)),
+            crate::agent::core::ListChange::Current
+        );
+    }
+
+    /// Of two overlapping attempts for one name only the latest can be
+    /// published, whichever finishes first.
+    #[tokio::test]
+    async fn overlapping_attempts_for_one_name_publish_the_latest_only() {
+        use crate::agent::core::{ListChange, PublishOutcome, ServerPublication};
+        let h = McpHarness::start(HarnessOptions::default()).await;
+        let state = McpToolState::empty();
+        let publication = || ServerPublication {
+            server: "s".into(),
+            tools: h.adapters.values().take(1).cloned().collect(),
+            skills: None,
+            skill_peer: None,
+            oauth: false,
+        };
+        let first = state.begin_connect("s");
+        let second = state.begin_connect("s");
+        // The first one's notification is not the pending attempt's.
+        assert_eq!(
+            state.classify_list_change("s", Some(first.generation())),
+            ListChange::Obsolete
+        );
+        assert_eq!(
+            state.classify_list_change("s", Some(second.generation())),
+            ListChange::Pending
+        );
+        assert!(second.is_stale());
+        assert_eq!(
+            state.publish_server(publication(), Some(&first)),
+            PublishOutcome::Superseded
+        );
+        assert!(state.load().servers.is_empty());
+        second.clear_stale();
+        assert_eq!(
+            state.publish_server(publication(), Some(&second)),
+            PublishOutcome::Published
+        );
+        // Late again: the superseded attempt cannot replace the published one.
+        assert_eq!(
+            state.publish_server(publication(), Some(&first)),
+            PublishOutcome::Superseded
+        );
+        assert_eq!(
+            state.classify_list_change("s", Some(second.generation())),
+            ListChange::Current
+        );
+        assert!(!state.replace_server_if_current("s", Some(first.generation()), Some(&[]), None));
+        assert_eq!(state.load().servers.len(), 1);
     }
 }

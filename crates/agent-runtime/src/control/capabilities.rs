@@ -41,6 +41,10 @@ pub struct ControlFeatureInfo {
     /// `querymt/session/toolContent` returns complete tool results / arguments.
     #[serde(default)]
     pub session_tool_content: bool,
+    /// `session/resume` replaces the client-supplied MCP servers of a running idle session in
+    /// place.
+    #[serde(default)]
+    pub session_mcp_replace: bool,
     pub schedules: bool,
     pub remote_schedules: bool,
     pub profiles: bool,
@@ -235,6 +239,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
             session_source_listing: true,
             session_history_window: true,
             session_tool_content: true,
+            session_mcp_replace: true,
             schedules: true,
             remote_schedules: cfg!(feature = "remote") && mesh_enabled,
             profiles: agent.profiles().is_some(),
@@ -248,5 +253,26 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         elicitation_recovery: Some(
             crate::control::elicitation_recovery::ElicitationRecoveryCapability::default(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Covers session-mcp-servers / Capability is advertised.
+    #[tokio::test]
+    async fn capability_is_advertised() {
+        let agent = crate::test_utils::TestAgent::new().await;
+        let capabilities = super::get_capabilities(&agent.handle);
+        let wire = serde_json::to_value(&capabilities).expect("serializes");
+        assert_eq!(wire["features"]["session_mcp_replace"], true);
+
+        // An older agent does not send the flag; clients read it as absent.
+        let mut old = wire;
+        old["features"]
+            .as_object_mut()
+            .expect("features")
+            .remove("session_mcp_replace");
+        let parsed: super::CapabilitiesInfo = serde_json::from_value(old).expect("old payload");
+        assert!(!parsed.features.session_mcp_replace);
     }
 }

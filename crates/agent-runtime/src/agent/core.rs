@@ -127,20 +127,51 @@ impl McpToolSnapshot {
     }
 }
 
+/// Which connection of each server may write to a [`McpToolState`].
+///
+/// Every connection attempt takes a generation from `begin_connect`; the
+/// generation of the connection that was published is the `live` one of its
+/// server. Notification handlers carry the generation of their connection
+/// and write only while it is the live (or the pending) one, so a late
+/// `tools/list_changed` of a replaced or removed connection is dropped, and of
+/// two overlapping attempts for one name only the latest can be published.
+#[derive(Default)]
+struct Connections {
+    next_generation: u64,
+    /// Attempts that are not published yet, one per server (the latest).
+    pending: HashMap<String, PendingEntry>,
+    /// The generation published for each server.
+    live: HashMap<String, u64>,
+}
+
+struct PendingEntry {
+    generation: u64,
+    stale: Arc<std::sync::atomic::AtomicBool>,
+}
+
+type ConnectionRegistry = Arc<ParkingMutex<Connections>>;
+
 /// A connection that has not been published to a [`McpToolState`] yet.
 ///
 /// While it lives, a `tools/list_changed` notification of its server marks it
 /// stale instead of touching the tool state. Dropping it (connection failed
-/// or abandoned) forgets the server.
+/// or abandoned) forgets the attempt. Starting another attempt for the same
+/// server supersedes it: it can no longer be published.
 pub struct PendingConnection {
     server: String,
+    generation: u64,
     stale: Arc<std::sync::atomic::AtomicBool>,
-    registry: PendingRegistry,
+    /// Publish as listed even when the server announced a change.
+    accept_stale: std::sync::atomic::AtomicBool,
+    registry: ConnectionRegistry,
 }
 
-type PendingRegistry = Arc<ParkingMutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>;
-
 impl PendingConnection {
+    /// The generation of this attempt; give it to the connection's handler.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Whether the server announced a changed tool list before publication.
     pub fn is_stale(&self) -> bool {
         self.stale.load(std::sync::atomic::Ordering::SeqCst)
@@ -150,18 +181,53 @@ impl PendingConnection {
     pub fn clear_stale(&self) {
         self.stale.store(false, std::sync::atomic::Ordering::SeqCst);
     }
+
+    /// Stop waiting for a quiet server: publish what was listed last.
+    pub fn accept_stale(&self) {
+        self.accept_stale
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn blocks_publication(&self) -> bool {
+        self.is_stale() && !self.accept_stale.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 impl Drop for PendingConnection {
     fn drop(&mut self) {
         let mut registry = self.registry.lock();
         if registry
+            .pending
             .get(&self.server)
-            .is_some_and(|flag| Arc::ptr_eq(flag, &self.stale))
+            .is_some_and(|entry| entry.generation == self.generation)
         {
-            registry.remove(&self.server);
+            registry.pending.remove(&self.server);
         }
     }
+}
+
+/// What a connection's handler must do with a list-changed notification
+/// (see [`McpToolState::classify_list_change`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListChange {
+    /// The connection is not published yet and was marked stale; it is
+    /// listed again when it is published. Do nothing.
+    Pending,
+    /// The connection is the server's published one: refresh it.
+    Current,
+    /// The connection was replaced or removed. Do nothing.
+    Obsolete,
+}
+
+/// The result of [`McpToolState::publish_server`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishOutcome {
+    Published,
+    /// The server announced a change since it was listed; list it again.
+    Stale,
+    /// Another attempt for the server started (or the attempt ended): nothing
+    /// was published.
+    Superseded,
 }
 
 /// Everything one connected server contributes to the session, applied at
@@ -192,8 +258,32 @@ pub struct McpToolState {
     /// Servers connected with OAuth applied (matched an agent-config OAuth
     /// server). Only these can need a login later.
     oauth_servers: ParkingMutex<HashSet<String>>,
-    /// Connections not published yet, with their stale flag.
-    pending: PendingRegistry,
+    /// Pending and published connection generations (see [`Connections`]).
+    /// Also serializes every write that a connection's handler may make.
+    connections: ConnectionRegistry,
+}
+
+/// A change of the session's MCP servers, applied by
+/// [`McpToolState::commit_servers`] as one update.
+#[derive(Default)]
+pub struct ServerCommit<'a> {
+    /// The new session server order; `None` keeps the current one.
+    pub order: Option<Vec<String>>,
+    /// Servers that leave the session (tools, skills, skill peer, OAuth mark,
+    /// skipped entry).
+    pub remove: Vec<String>,
+    /// Servers that are published, with their connection attempt. An attempt
+    /// that is not the latest of its server is not published.
+    pub publish: Vec<(ServerPublication, Option<&'a PendingConnection>)>,
+    /// Servers left out of the session; each replaces its earlier entry.
+    pub skipped: Vec<SkippedMcpServer>,
+}
+
+/// What [`McpToolState::commit_servers`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CommitOutcome {
+    /// Servers whose attempt was superseded and therefore not published.
+    pub superseded: Vec<String>,
 }
 
 pub use crate::control::notifications::SkippedMcpServer;
@@ -238,7 +328,7 @@ impl McpToolState {
             }),
             skipped: ParkingMutex::new(Vec::new()),
             oauth_servers: ParkingMutex::new(HashSet::new()),
-            pending: Arc::new(ParkingMutex::new(HashMap::new())),
+            connections: Arc::new(ParkingMutex::new(Connections::default())),
         })
     }
 
@@ -264,30 +354,56 @@ impl McpToolState {
         self.skipped.lock().retain(|s| s.server_name != server);
     }
 
-    /// Start tracking a connection of `server` that is not published yet. A
-    /// `tools/list_changed` of the server then marks it stale (see
-    /// [`Self::mark_stale_if_pending`]) instead of publishing it.
+    /// Start tracking a connection attempt of `server` that is not published
+    /// yet. The attempt takes a new generation (give it to the connection's
+    /// handler) and supersedes an earlier unpublished attempt of the same
+    /// server. A `tools/list_changed` of the server then marks it stale (see
+    /// [`Self::classify_list_change`]) instead of publishing it.
     pub fn begin_connect(&self, server: &str) -> PendingConnection {
         let stale = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.pending
-            .lock()
-            .insert(server.to_string(), Arc::clone(&stale));
+        let mut connections = self.connections.lock();
+        connections.next_generation += 1;
+        let generation = connections.next_generation;
+        connections.pending.insert(
+            server.to_string(),
+            PendingEntry {
+                generation,
+                stale: Arc::clone(&stale),
+            },
+        );
+        drop(connections);
         PendingConnection {
             server: server.to_string(),
+            generation,
             stale,
-            registry: Arc::clone(&self.pending),
+            accept_stale: std::sync::atomic::AtomicBool::new(false),
+            registry: Arc::clone(&self.connections),
         }
     }
 
-    /// Whether `server` has an unpublished connection; if so, it is marked
-    /// stale and the caller must not touch the tool state.
-    pub fn mark_stale_if_pending(&self, server: &str) -> bool {
-        match self.pending.lock().get(server) {
-            Some(flag) => {
-                flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                true
+    /// What the handler of a connection with `generation` does with a
+    /// list-changed notification of `server`. A connection that is not
+    /// published yet is marked stale. `None` is a connection without a
+    /// generation (preconnected peers, test harnesses): never obsolete.
+    pub fn classify_list_change(&self, server: &str, generation: Option<u64>) -> ListChange {
+        let connections = self.connections.lock();
+        match (connections.pending.get(server), generation) {
+            (Some(entry), Some(g)) if entry.generation == g => {
+                entry.stale.store(true, std::sync::atomic::Ordering::SeqCst);
+                ListChange::Pending
             }
-            None => false,
+            (Some(entry), None) => {
+                entry.stale.store(true, std::sync::atomic::Ordering::SeqCst);
+                ListChange::Pending
+            }
+            (_, Some(g)) => {
+                if connections.live.get(server) == Some(&g) {
+                    ListChange::Current
+                } else {
+                    ListChange::Obsolete
+                }
+            }
+            (None, None) => ListChange::Current,
         }
     }
 
@@ -295,81 +411,158 @@ impl McpToolState {
     /// skill peer, its OAuth mark, and no skipped entry any more. One
     /// snapshot swap, so readers see the server whole or not at all.
     ///
-    /// With a `pending` connection, a stale one is not published and `false`
-    /// is returned: list the tools again (after `clear_stale`) and retry. The
-    /// stale check and the publication are one step against the notification
+    /// With a `pending` connection, a stale one is not published
+    /// ([`PublishOutcome::Stale`]): list the tools again (after
+    /// `clear_stale`) and retry. A superseded one is not published either.
+    /// The checks and the publication are one step against the notification
     /// handler, so no announced change is lost.
     pub fn publish_server(
         &self,
         publication: ServerPublication,
         pending: Option<&PendingConnection>,
-    ) -> bool {
-        let mut registry = self.pending.lock();
-        if let Some(pending) = pending {
-            if pending.is_stale() {
-                return false;
-            }
-            if registry
+    ) -> PublishOutcome {
+        match self.commit_servers(ServerCommit {
+            publish: vec![(publication, pending)],
+            ..ServerCommit::default()
+        }) {
+            Err(_) => PublishOutcome::Stale,
+            Ok(outcome) if !outcome.superseded.is_empty() => PublishOutcome::Superseded,
+            Ok(_) => PublishOutcome::Published,
+        }
+    }
+
+    /// Apply a change of the session's servers as one update: readers see the
+    /// old server set or the new one, never a mix. Nothing changes and the
+    /// names of the stale servers are returned when a publication is stale
+    /// (the caller lists them again and retries). Removal happens before
+    /// publication, and `skipped` is recorded last.
+    ///
+    /// This is the one place a server leaves or enters the tool state on
+    /// purpose; a connection that was replaced or removed loses the right to
+    /// write (see [`Connections`]).
+    pub fn commit_servers(&self, commit: ServerCommit<'_>) -> Result<CommitOutcome, Vec<String>> {
+        let ServerCommit {
+            order,
+            remove,
+            publish,
+            skipped,
+        } = commit;
+        let mut connections = self.connections.lock();
+
+        let mut stale = Vec::new();
+        let mut superseded = Vec::new();
+        let mut accepted = Vec::new();
+        for (publication, pending) in publish {
+            let Some(pending) = pending else {
+                accepted.push((publication, None));
+                continue;
+            };
+            let current = connections
+                .pending
                 .get(&pending.server)
-                .is_some_and(|flag| Arc::ptr_eq(flag, &pending.stale))
-            {
-                registry.remove(&pending.server);
+                .is_some_and(|entry| entry.generation == pending.generation);
+            if !current {
+                superseded.push(publication.server.clone());
+            } else if pending.blocks_publication() {
+                stale.push(publication.server.clone());
+            } else {
+                accepted.push((publication, Some(pending.generation)));
             }
         }
-        let ServerPublication {
-            server,
-            tools,
-            skills,
-            skill_peer,
-            oauth,
-        } = publication;
-        if oauth {
-            self.mark_oauth_server(&server);
+        if !stale.is_empty() {
+            return Err(stale);
         }
-        self.clear_skipped_server(&server);
+
+        // Servers whose published connection is replaced by another one.
+        let mut replaced = Vec::new();
+        for server in &remove {
+            connections.live.remove(server);
+            connections.pending.remove(server);
+        }
+        for (publication, generation) in &accepted {
+            connections.pending.remove(&publication.server);
+            let previous = match generation {
+                Some(generation) => connections
+                    .live
+                    .insert(publication.server.clone(), *generation),
+                None => connections.live.remove(&publication.server),
+            };
+            if previous.is_some() && previous != *generation {
+                replaced.push(publication.server.clone());
+            }
+        }
+        {
+            let mut oauth = self.oauth_servers.lock();
+            for server in &remove {
+                oauth.remove(server);
+            }
+            for (publication, _) in &accepted {
+                if publication.oauth {
+                    oauth.insert(publication.server.clone());
+                } else {
+                    oauth.remove(&publication.server);
+                }
+            }
+        }
+        {
+            let mut list = self.skipped.lock();
+            list.retain(|entry| {
+                !remove.contains(&entry.server_name)
+                    && !accepted.iter().any(|(p, _)| p.server == entry.server_name)
+            });
+        }
+        for entry in skipped {
+            self.set_skipped_server(entry);
+        }
+
         self.rcu(|current| {
             let mut next = current.clone();
-            next.set_server_tools(&server, tools.clone());
+            if let Some(order) = &order {
+                next.server_order.clone_from(order);
+            }
+            for server in remove.iter().chain(replaced.iter()) {
+                next.servers.retain(|entry| &entry.name != server);
+                next.skills.retain(|s| &s.server_name != server);
+                next.skill_servers.remove(server);
+            }
+            for (publication, _) in &accepted {
+                next.set_server_tools(&publication.server, publication.tools.clone());
+                if let Some(skills) = &publication.skills {
+                    next.skills.retain(|s| s.server_name != publication.server);
+                    next.skills.extend(skills.iter().cloned());
+                }
+                if let Some(peer) = &publication.skill_peer {
+                    next.skill_servers
+                        .insert(publication.server.clone(), peer.clone());
+                }
+            }
+            if order.is_some() {
+                let mut servers = std::mem::take(&mut next.servers);
+                servers.sort_by_key(|entry| next.rank(&entry.name));
+                next.servers = servers;
+            }
             next.derive();
-            if let Some(skills) = &skills {
-                next.skills.retain(|s| s.server_name != server);
-                next.skills.extend(skills.iter().cloned());
-            }
-            if let Some(peer) = &skill_peer {
-                next.skill_servers.insert(server.clone(), peer.clone());
-            }
             next
         });
-        true
+        Ok(CommitOutcome { superseded })
     }
 
     /// Drop everything of `server`: its tools, skills, skill peer, OAuth
-    /// mark and skipped entry. A name it hid goes back to the next server
-    /// that provides it.
+    /// mark and skipped entry, and the right of its connection to write. A
+    /// name it hid goes back to the next server that provides it.
     pub fn remove_server(&self, server: &str) {
-        self.oauth_servers.lock().remove(server);
-        self.clear_skipped_server(server);
-        self.rcu(|current| {
-            let mut next = current.clone();
-            next.servers.retain(|entry| entry.name != server);
-            next.skills.retain(|s| s.server_name != server);
-            next.skill_servers.remove(server);
-            next.derive();
-            next
+        let _ = self.commit_servers(ServerCommit {
+            remove: vec![server.to_string()],
+            ..ServerCommit::default()
         });
     }
 
     /// Set the session server order and order the published servers by it.
     /// Servers not named keep their relative order after the named ones.
     pub fn set_server_order(&self, order: &[String]) {
-        self.rcu(|current| {
-            let mut next = current.clone();
-            next.server_order = order.to_vec();
-            let mut servers = std::mem::take(&mut next.servers);
-            servers.sort_by_key(|entry| next.rank(&entry.name));
-            next.servers = servers;
-            next.derive();
-            next
+        let _ = self.commit_servers(ServerCommit {
+            order: Some(order.to_vec()),
+            ..ServerCommit::default()
         });
     }
 
@@ -441,6 +634,25 @@ impl McpToolState {
         });
     }
 
+    /// [`Self::replace_server`] for a connection's handler: applied only
+    /// while the connection with `generation` is the server's published one
+    /// (a replaced or removed connection must not write its server back).
+    /// Returns whether it was applied. `None` is never refused.
+    pub fn replace_server_if_current(
+        &self,
+        server: &str,
+        generation: Option<u64>,
+        tools: Option<&[Arc<querymt::mcp::adapter::McpToolAdapter>]>,
+        skills: Option<&[Arc<crate::skills::mcp::McpSkill>]>,
+    ) -> bool {
+        let connections = self.connections.lock();
+        if generation.is_some_and(|g| connections.live.get(server) != Some(&g)) {
+            return false;
+        }
+        self.replace_server(server, tools, skills);
+        true
+    }
+
     /// Remember that `server` can publish skills (see
     /// [`McpToolSnapshot::skill_servers`]).
     pub fn register_skill_server(
@@ -453,6 +665,34 @@ impl McpToolState {
             next.skill_servers.insert(server.to_string(), peer.clone());
             next
         });
+    }
+
+    /// [`Self::register_skill_server`] for a connection's handler, guarded
+    /// like [`Self::replace_server_if_current`].
+    pub fn register_skill_server_if_current(
+        &self,
+        server: &str,
+        generation: Option<u64>,
+        peer: &rmcp::service::Peer<rmcp::RoleClient>,
+    ) -> bool {
+        let connections = self.connections.lock();
+        if generation.is_some_and(|g| connections.live.get(server) != Some(&g)) {
+            return false;
+        }
+        self.register_skill_server(server, peer);
+        true
+    }
+
+    /// The skill peer of `server` with the generation of the connection it
+    /// belongs to (for refresh-on-miss, which then writes with
+    /// [`Self::replace_server_if_current`]).
+    pub fn skill_server(
+        &self,
+        server: &str,
+    ) -> Option<(rmcp::service::Peer<rmcp::RoleClient>, Option<u64>)> {
+        let connections = self.connections.lock();
+        let peer = self.snapshot.load().skill_servers.get(server).cloned()?;
+        Some((peer, connections.live.get(server).copied()))
     }
 
     /// Read-modify-write the snapshot via a closure.
