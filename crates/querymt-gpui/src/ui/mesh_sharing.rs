@@ -67,12 +67,18 @@ impl Hold {
         }
     }
 
-    /// The request that held the limit is over: the tokens it reserved are
-    /// released (or the window moved on). Without a reservation to watch,
-    /// the settled usage changing is the sign.
-    fn over(&self, now: &Hold) -> bool {
+    /// Follow the limit's usage; true once the request that held it is
+    /// over: the tokens it reserved are released (or the window moved on).
+    /// A reservation first seen after the refusal (the state at the time
+    /// showed none) is the one to watch. Without a reservation, the settled
+    /// usage changing is the sign.
+    fn follow(&mut self, now: &Hold) -> bool {
         if now.window != self.window {
             return true;
+        }
+        if self.reserved == 0 && now.reserved > 0 && now.used == self.used {
+            self.reserved = now.reserved;
+            return false;
         }
         if self.reserved > 0 {
             now.reserved == 0
@@ -232,9 +238,12 @@ impl SharingPage {
         };
         let over: Vec<(String, Op)> = self
             .busy_refusals
-            .iter()
-            .filter(|((peer, op), then)| now(peer, op).is_some_and(|now| then.over(&now)))
-            .map(|(k, _)| k.clone())
+            .iter_mut()
+            .filter_map(|((peer, op), then)| {
+                now(peer, op)
+                    .is_some_and(|now| then.follow(&now))
+                    .then(|| (peer.clone(), op.clone()))
+            })
             .collect();
         for key in over {
             self.busy_refusals.remove(&key);
@@ -3308,14 +3317,20 @@ mod tests {
         };
         let then = Hold::of(&quota(10, 50, "d1"));
         // Settled, but tokens still held: not over.
-        assert!(!then.over(&Hold::of(&quota(20, 30, "d1"))));
+        assert!(!then.clone().follow(&Hold::of(&quota(20, 30, "d1"))));
         // Released without settling anything: over.
-        assert!(then.over(&Hold::of(&quota(10, 0, "d1"))));
+        assert!(then.clone().follow(&Hold::of(&quota(10, 0, "d1"))));
         // A new window: over.
-        assert!(then.over(&Hold::of(&quota(10, 50, "d2"))));
+        assert!(then.clone().follow(&Hold::of(&quota(10, 50, "d2"))));
         // Nothing held when refused: settled usage is the sign.
         let unheld = Hold::of(&quota(10, 0, "d1"));
-        assert!(!unheld.over(&Hold::of(&quota(10, 0, "d1"))));
-        assert!(unheld.over(&Hold::of(&quota(15, 0, "d1"))));
+        assert!(!unheld.clone().follow(&Hold::of(&quota(10, 0, "d1"))));
+        assert!(unheld.clone().follow(&Hold::of(&quota(15, 0, "d1"))));
+        // The state at the refusal showed nothing held, the re-read after it
+        // shows the reservation: that is watched, and its release ends it.
+        let mut late = Hold::of(&quota(10, 0, "d1"));
+        assert!(!late.follow(&Hold::of(&quota(10, 40, "d1"))));
+        assert!(!late.follow(&Hold::of(&quota(10, 40, "d1"))));
+        assert!(late.follow(&Hold::of(&quota(10, 0, "d1"))));
     }
 }

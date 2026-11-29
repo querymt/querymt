@@ -1287,12 +1287,16 @@ pub struct PeerSharing {
 
 /// The connection was replaced (or closed): its reads and scheduled
 /// refreshes will not complete, so nothing may wait on them. What was read
-/// stays shown until the new connection reads it again.
+/// stays shown, marked as possibly out of date until a read on the new
+/// connection succeeds.
 pub(super) fn connection_replaced(sharing: &mut SharingMap) {
     for s in sharing.values_mut() {
         s.loading = false;
         s.reread = false;
         s.refresh_scheduled = false;
+        if s.access.is_some() {
+            s.error = Some("the connection to the agent was replaced.".into());
+        }
     }
 }
 
@@ -2207,23 +2211,28 @@ mod tests {
         cx.run_until_parked();
         let _lost = h.next();
         assert!(h.sharing(cx).loading);
-        let requests = h.store.update(cx, |s, cx| {
+        let (rpc, requests) = h.store.update(cx, |s, cx| {
             s.disconnect("test-agent", cx);
-            let (_rpc, requests) = s.rpc_for_test("test-agent");
+            let (rpc, requests) = s.rpc_for_test("test-agent");
             s.runtime_mut_for_test("test-agent").state = crate::store::ConnState::Connected;
-            requests
+            (rpc, requests)
         });
         assert!(
             !h.sharing(cx).loading,
             "nothing waits on the old connection"
         );
         assert!(h.sharing(cx).access.is_some(), "the last read stays shown");
+        assert!(h.sharing(cx).error.is_some(), "marked as maybe out of date");
         h.store.update(cx, |s, cx| {
             s.load_peer_sharing("test-agent", "12D3KooWPeer", cx)
         });
         cx.run_until_parked();
         let read: Value = serde_json::from_str(&requests.try_recv().expect("a new read")).unwrap();
         assert_eq!(read["method"], "_querymt/mesh/getPeerAccess");
+        // Read on the new connection: current again.
+        rpc.handle(&json!({ "id": read["id"], "result": reply() }).to_string());
+        cx.run_until_parked();
+        assert!(h.sharing(cx).error.is_none());
     }
 
     #[gpui_kit::test]
