@@ -134,6 +134,112 @@ pub(super) trait AttachmentHost: Sized + 'static {
     fn open_attachment_image(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>);
 }
 
+/// The trigger of a composer's add menu: `base` (the round toolbar button)
+/// with a `+` that turns into a `×` while the menu is open, as the old web
+/// UI's did.
+#[derive(IntoElement)]
+pub(super) struct AddTrigger {
+    id: SharedString,
+    base: Stateful<Div>,
+    colour: Hsla,
+    open: bool,
+}
+
+impl AddTrigger {
+    /// How long the `+` takes to turn.
+    const TURN: std::time::Duration = std::time::Duration::from_millis(200);
+}
+
+impl gpui_kit::component::Selectable for AddTrigger {
+    fn selected(mut self, selected: bool) -> Self {
+        self.open = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.open
+    }
+}
+
+impl Styled for AddTrigger {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl InteractiveElement for AddTrigger {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.base.interactivity()
+    }
+}
+
+impl gpui_kit::component::menu::DropdownMenu for AddTrigger {}
+
+impl RenderOnce for AddTrigger {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Count the menu's openings and closings: the `+` turns on each, and
+        // stands still when first drawn closed.
+        let turns = window.use_keyed_state(
+            SharedString::from(format!("{}-turns", self.id)),
+            cx,
+            |_, _| (self.open, 0u32),
+        );
+        let (was, mut generation) = *turns.read(cx);
+        if was != self.open {
+            generation += 1;
+            turns.update(cx, |t, _| *t = (self.open, generation));
+        }
+        let quarter = std::f32::consts::FRAC_PI_4;
+        let open = self.open;
+        let icon = kit::icon(IconName::Plus, 17., self.colour);
+        let icon: AnyElement = if generation == 0 || cx.reduce_motion() {
+            icon.rotate(radians(if open { quarter } else { 0. }))
+                .into_any_element()
+        } else {
+            icon.with_animation(
+                SharedString::from(format!("{}-turn-{generation}", self.id)),
+                Animation::new(Self::TURN).with_easing(ease_in_out),
+                move |icon, t| icon.rotate(radians(quarter * if open { t } else { 1. - t })),
+            )
+            .into_any_element()
+        };
+        self.base.child(icon)
+    }
+}
+
+/// A composer's `+`: a menu of what to add to the message, for now files.
+pub(super) fn add_menu<T: AttachmentHost>(
+    id: &'static str,
+    base: Stateful<Div>,
+    p: &Palette,
+    cx: &mut Context<T>,
+) -> impl IntoElement + use<T> {
+    use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+    let host = cx.entity().downgrade();
+    AddTrigger {
+        id: id.into(),
+        base: base
+            .w(px(32.))
+            .px_0()
+            .justify_center()
+            .rounded_full()
+            .tooltip(|window, cx| kit::wrap_tip("Add").build(window, cx)),
+        colour: p.muted,
+        open: false,
+    }
+    // The composer is low in the window: the menu opens above the `+`.
+    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+        let host = host.clone();
+        menu.item(
+            PopupMenuItem::new("Attach files")
+                .icon(gpui_kit::component::Icon::new(IconName::Paperclip))
+                .on_click(move |_, _, cx| {
+                    let _ = host.update(cx, |host, cx| attach_files(host, cx));
+                }),
+        )
+    })
+}
+
 /// Open the file picker for the host's composer.
 pub(super) fn attach_files<T: AttachmentHost>(host: &mut T, cx: &mut Context<T>) {
     if cfg!(target_family = "wasm") {
@@ -782,14 +888,7 @@ impl QmtApp {
         });
 
         // ---- toolbar
-        let plus = toolbar_button("attach", &p)
-            .w(px(32.))
-            .px_0()
-            .justify_center()
-            .rounded_full()
-            .tooltip(|window, cx| kit::wrap_tip("Attach files").build(window, cx))
-            .child(kit::icon(IconName::Plus, 17., p.muted))
-            .on_click(cx.listener(|this, _, _, cx| attach_files(this, cx)));
+        let plus = add_menu("attach", toolbar_button("attach", &p), &p, cx);
 
         let model_button = self.model_picker_button(&p, cx);
 

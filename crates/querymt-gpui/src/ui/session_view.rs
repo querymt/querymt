@@ -5473,15 +5473,12 @@ impl SessionPane {
         let pending = view.pending_options.clone();
         let mode = view.mode_option();
 
-        let plus = toolbar_button("s-attach", p)
-            .debug_selector(|| "composer-attach".into())
-            .w(px(32.))
-            .px_0()
-            .justify_center()
-            .rounded_full()
-            .tooltip(|window, cx| kit::wrap_tip("Attach files").build(window, cx))
-            .child(kit::icon(IconName::Plus, 17., p.muted))
-            .on_click(cx.listener(|this, _, _, cx| super::start::attach_files(this, cx)));
+        let plus = super::start::add_menu(
+            "s-attach",
+            toolbar_button("s-attach", p).debug_selector(|| "composer-attach".into()),
+            p,
+            cx,
+        );
 
         // A compact composer is one line at rest: no options panel.
         let compact = self.density.is_compact();
