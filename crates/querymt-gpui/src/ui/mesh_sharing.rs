@@ -49,41 +49,46 @@ struct QuotaEdit {
     existing: Option<QuotaLimit>,
 }
 
-/// A limit's usage when a reset or change was refused because a request
-/// was using it.
+/// A limit a reset or change was refused for because a request was using
+/// it. Only reads that started after the refusal tell when that is over:
+/// the state the app had then may be old.
 #[derive(Clone, Debug, PartialEq)]
 struct Hold {
-    used: u64,
-    window: Option<String>,
-    reserved: u64,
+    /// Reads numbered from this one started after the refusal.
+    fresh_from: u64,
+    /// What the first of them showed: the window, and the tokens still
+    /// reserved, to watch until released.
+    seen: Option<(Option<String>, u64)>,
 }
 
 impl Hold {
-    fn of(q: &PeerQuota) -> Self {
+    fn new(fresh_from: u64) -> Self {
         Self {
-            used: q.usage.used(),
-            window: q.usage.window_started_at.clone(),
-            reserved: q.usage.reserved_tokens.unwrap_or(0),
+            fresh_from,
+            seen: None,
         }
     }
 
-    /// Follow the limit's usage; true once the request that held it is
-    /// over: the tokens it reserved are released (or the window moved on).
-    /// A reservation first seen after the refusal (the state at the time
-    /// showed none) is the one to watch. Without a reservation, the settled
-    /// usage changing is the sign.
-    fn follow(&mut self, now: &Hold) -> bool {
-        if now.window != self.window {
-            return true;
-        }
-        if self.reserved == 0 && now.reserved > 0 && now.used == self.used {
-            self.reserved = now.reserved;
+    /// Follow the limit as read by read number `read` (`None`: no such
+    /// limit now). True once the request that held it is over: nothing is
+    /// reserved any more, the window moved on, or the limit is gone.
+    fn follow(&mut self, quota: Option<&PeerQuota>, read: u64) -> bool {
+        if read < self.fresh_from {
             return false;
         }
-        if self.reserved > 0 {
-            now.reserved == 0
-        } else {
-            now.used != self.used
+        let Some(q) = quota else {
+            return true;
+        };
+        let window = q.usage.window_started_at.clone();
+        let reserved = q.usage.reserved_tokens.unwrap_or(0);
+        match &self.seen {
+            None if reserved > 0 => {
+                self.seen = Some((window, reserved));
+                false
+            }
+            // Released before the first fresh read.
+            None => true,
+            Some((then, _)) => *then != window || reserved == 0,
         }
     }
 }
@@ -228,20 +233,16 @@ impl SharingPage {
         for key in done {
             self.stale.remove(&key);
         }
-        let now = |peer: &str, op: &Op| {
-            let scope = match op {
-                Op::Quota(s) | Op::Reset(s) => s,
-                _ => return None,
-            };
-            let q = sharing.get(peer)?.access.as_ref()?.outgoing.quota(scope)?;
-            Some(Hold::of(q))
-        };
         let over: Vec<(String, Op)> = self
             .busy_refusals
             .iter_mut()
-            .filter_map(|((peer, op), then)| {
-                now(peer, op)
-                    .is_some_and(|now| then.follow(&now))
+            .filter_map(|((peer, op), hold)| {
+                let (Op::Quota(scope) | Op::Reset(scope)) = op else {
+                    return None;
+                };
+                let s = sharing.get(peer)?;
+                let access = s.access.as_ref()?;
+                hold.follow(access.outgoing.quota(scope), s.read_from())
                     .then(|| (peer.clone(), op.clone()))
             })
             .collect();
@@ -425,16 +426,21 @@ impl QmtApp {
                         }
                     }
                     Err(err @ AccessError::InFlight(_)) => {
-                        let hold = before.as_ref().and_then(|o| match &key.1 {
-                            Op::Quota(s) | Op::Reset(s) => o.quota(s).map(Hold::of),
-                            _ => None,
-                        });
-                        if let Some(hold) = hold {
-                            this.sharing.busy_refusals.insert(key.clone(), hold);
+                        let peer = key.0.clone();
+                        // Reads from the next one on started after the
+                        // refusal: they tell when it is over.
+                        let fresh_from = this
+                            .store
+                            .read(cx)
+                            .peer_sharing(&agent, &peer)
+                            .map_or(1, |s| s.next_read());
+                        if matches!(key.1, Op::Quota(_) | Op::Reset(_)) {
+                            this.sharing
+                                .busy_refusals
+                                .insert(key.clone(), Hold::new(fresh_from));
                         }
                         this.sharing.errors.insert(key.clone(), err.message());
                         // Show the reservation that is holding it.
-                        let peer = key.0.clone();
                         this.store
                             .update(cx, |s, cx| s.load_peer_sharing(&agent, &peer, cx));
                     }
@@ -3300,6 +3306,90 @@ mod tests {
         ));
     }
 
+    /// `codex_shared` with a daily limit on gpt-6.2-sol holding `reserved`.
+    fn with_limit(revision: &str, reserved: u64) -> Value {
+        let mut a = access(revision, codex_shared());
+        a["outgoing"]["quotas"] = json!([{
+            "scope": { "provider_id": "codex", "model_id": "gpt-6.2-sol" },
+            "limit": { "kind": "finite", "limit_tokens": "2000000", "window": "daily" },
+            "active": true,
+            "usage": { "known_tokens": "100", "estimated_tokens": "0",
+                       "has_unknown_usage": false, "reserved_tokens": reserved.to_string(),
+                       "window_started_at": "2026-11-29T00:00:00Z" }
+        }]);
+        a
+    }
+
+    /// A reset refused while a request used the limit: the notice ends when
+    /// a read after the refusal shows nothing held, even when the state the
+    /// app had already showed nothing held.
+    #[gpui_kit::test]
+    fn the_busy_notice_ends_on_a_fresh_read(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        moved_on(&h, with_limit("r2", 0), cx);
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.sharing_write(
+                    "test-agent",
+                    "peer-a-id",
+                    Op::Reset(sol()),
+                    Write::Reset(sol()),
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        let reset = h.next();
+        h.reply(
+            &reset,
+            json!({ "code": -32000, "message": "quota in use", "data": {
+                "code": "mesh_quota_in_flight",
+                "scope": { "provider_id": "codex", "model_id": "gpt-6.2-sol" } } }),
+            cx,
+        );
+        let key = ("peer-a-id".to_string(), Op::Reset(sol()));
+        h.render(cx);
+        assert!(cx.update(|cx| h.app.read(cx).sharing.busy_refusals.contains_key(&key)));
+        // The read after the refusal: still held.
+        let read = h.next();
+        h.reply(&read, with_limit("r2", 4000), cx);
+        h.render(cx);
+        assert!(cx.update(|cx| h.app.read(cx).sharing.errors.contains_key(&key)));
+        // Released without settling anything: the notice goes.
+        moved_on(&h, with_limit("r2", 0), cx);
+        h.render(cx);
+        cx.update(|cx| {
+            let app = h.app.read(cx);
+            assert!(!app.sharing.busy_refusals.contains_key(&key));
+            assert!(!app.sharing.errors.contains_key(&key));
+        });
+        // Released before the first read after another refusal: that read
+        // already ends it.
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.sharing_write(
+                    "test-agent",
+                    "peer-a-id",
+                    Op::Reset(sol()),
+                    Write::Reset(sol()),
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        let reset = h.next();
+        h.reply(
+            &reset,
+            json!({ "code": -32000, "message": "quota in use", "data": {
+                "code": "mesh_quota_in_flight" } }),
+            cx,
+        );
+        let read = h.next();
+        h.reply(&read, with_limit("r2", 0), cx);
+        h.render(cx);
+        assert!(cx.update(|cx| !h.app.read(cx).sharing.errors.contains_key(&key)));
+    }
+
     /// The busy notice lasts while the refused request holds tokens.
     #[test]
     fn the_busy_notice_follows_the_held_tokens() {
@@ -3315,22 +3405,22 @@ mod tests {
             }))
             .unwrap()
         };
-        let then = Hold::of(&quota(10, 50, "d1"));
-        // Settled, but tokens still held: not over.
-        assert!(!then.clone().follow(&Hold::of(&quota(20, 30, "d1"))));
+        // Refused when reads up to 1 were done: read 1 is the old state.
+        let mut hold = Hold::new(2);
+        assert!(!hold.follow(Some(&quota(10, 0, "d1")), 1), "not fresh");
+        // The first fresh read shows the reservation: it is watched.
+        assert!(!hold.follow(Some(&quota(10, 50, "d1")), 2));
+        // Settled in part, tokens still held: not over.
+        assert!(!hold.follow(Some(&quota(20, 30, "d1")), 3));
         // Released without settling anything: over.
-        assert!(then.clone().follow(&Hold::of(&quota(10, 0, "d1"))));
-        // A new window: over.
-        assert!(then.clone().follow(&Hold::of(&quota(10, 50, "d2"))));
-        // Nothing held when refused: settled usage is the sign.
-        let unheld = Hold::of(&quota(10, 0, "d1"));
-        assert!(!unheld.clone().follow(&Hold::of(&quota(10, 0, "d1"))));
-        assert!(unheld.clone().follow(&Hold::of(&quota(15, 0, "d1"))));
-        // The state at the refusal showed nothing held, the re-read after it
-        // shows the reservation: that is watched, and its release ends it.
-        let mut late = Hold::of(&quota(10, 0, "d1"));
-        assert!(!late.follow(&Hold::of(&quota(10, 40, "d1"))));
-        assert!(!late.follow(&Hold::of(&quota(10, 40, "d1"))));
-        assert!(late.follow(&Hold::of(&quota(10, 0, "d1"))));
+        assert!(hold.clone().follow(Some(&quota(20, 0, "d1")), 4));
+        // A new window, or the limit gone: over.
+        assert!(hold.clone().follow(Some(&quota(20, 30, "d2")), 4));
+        assert!(hold.clone().follow(None, 4));
+        // Released before the first fresh read (the old state showed nothing
+        // held either): that read ends it.
+        let mut early = Hold::new(2);
+        assert!(!early.follow(Some(&quota(10, 0, "d1")), 1));
+        assert!(early.follow(Some(&quota(10, 0, "d1")), 2));
     }
 }

@@ -1282,6 +1282,10 @@ pub struct PeerSharing {
     reread: bool,
     /// Completed writes: a read that started before one is outdated.
     writes: u64,
+    /// Reads started so far; each is numbered by this when it starts.
+    started: u64,
+    /// The number of the read `access` came from (0: none yet).
+    read_from: u64,
     refresh_scheduled: bool,
 }
 
@@ -1301,6 +1305,17 @@ pub(super) fn connection_replaced(sharing: &mut SharingMap) {
 }
 
 impl PeerSharing {
+    /// The number the next read will get: `access` came from a read that
+    /// started after now once [`Self::read_from`] reaches it.
+    pub fn next_read(&self) -> u64 {
+        self.started + 1
+    }
+
+    /// The number of the read `access` came from (0: none yet).
+    pub fn read_from(&self) -> u64 {
+        self.read_from
+    }
+
     /// An applied finite quota has no capacity left.
     pub fn limit_reached(&self) -> bool {
         self.access
@@ -1399,6 +1414,8 @@ impl AgentsStore {
         }
         sharing.loading = true;
         let writes = sharing.writes;
+        sharing.started += 1;
+        let number = sharing.started;
         cx.notify();
         let request = rpc.request_detailed(&ext(GET), get_params(peer));
         let (id, peer) = (id.to_string(), peer.to_string());
@@ -1416,6 +1433,7 @@ impl AgentsStore {
                     .and_then(parse_access)
                 {
                     Ok(access) if !outdated => {
+                        sharing.read_from = number;
                         sharing.access = Some(access);
                         sharing.error = None;
                     }
