@@ -10,9 +10,9 @@ use gpui_kit::{Hsla, Rgba, SharedString};
 use super::{Palette, Preset, ThemeFonts};
 
 /// The bundled theme files: the vendored kit files (`assets/themes/kit/NOTICE.md`)
-/// and six themes in three files converted from Zed (`assets/themes/extra/NOTICE.md`,
+/// and twelve themes in five files converted from Zed themes (`assets/themes/extra/NOTICE.md`,
 /// design D11).
-pub(super) const FILES: [&str; 24] = [
+pub(super) const FILES: [&str; 26] = [
     include_str!("../../assets/themes/kit/adventure.json"),
     include_str!("../../assets/themes/kit/alduin.json"),
     include_str!("../../assets/themes/kit/asciinema.json"),
@@ -36,7 +36,9 @@ pub(super) const FILES: [&str; 24] = [
     include_str!("../../assets/themes/kit/twilight.json"),
     include_str!("../../assets/themes/extra/ayu-mirage.json"),
     include_str!("../../assets/themes/extra/gruvbox-variants.json"),
+    include_str!("../../assets/themes/extra/kanagawa.json"),
     include_str!("../../assets/themes/extra/one.json"),
+    include_str!("../../assets/themes/extra/rose-pine.json"),
 ];
 
 /// A theme of the catalogue. An index into a per-process list: valid for the
@@ -216,7 +218,16 @@ pub(super) fn parse_files() -> Vec<ThemeConfig> {
 
 pub(super) fn kebab(name: &str) -> String {
     let mut key = String::new();
-    for c in name.chars() {
+    // "Rosé Pine" is `rose-pine`: accented Latin letters keep their base.
+    let fold = |c: char| match c {
+        'à'..='å' | 'À'..='Å' => 'a',
+        'è'..='ë' | 'È'..='Ë' => 'e',
+        'ì'..='ï' | 'Ì'..='Ï' => 'i',
+        'ò'..='ö' | 'Ò'..='Ö' => 'o',
+        'ù'..='ü' | 'Ù'..='Ü' => 'u',
+        c => c,
+    };
+    for c in name.chars().map(fold) {
         if c.is_ascii_alphanumeric() {
             key.push(c.to_ascii_lowercase());
         } else if !key.ends_with('-') && !key.is_empty() {
@@ -291,6 +302,16 @@ fn opaque(fg: Hsla, bg: Hsla) -> Hsla {
     .into()
 }
 
+/// Two opaque colours no eye tells apart: every channel within 3 of 255.
+pub(super) fn same(a: Hsla, b: Hsla) -> bool {
+    let (a, b) = (Rgba::from(a), Rgba::from(b));
+    let d = (a.r - b.r)
+        .abs()
+        .max((a.g - b.g).abs())
+        .max((a.b - b.b).abs());
+    d <= 3.5 / 255.
+}
+
 /// The per-channel sRGB average of two opaque colours.
 pub fn midpoint(a: Hsla, b: Hsla) -> Hsla {
     let (a, b) = (Rgba::from(a), Rgba::from(b));
@@ -315,16 +336,32 @@ pub(super) fn palette_of(config: &Rc<ThemeConfig>, id: ThemeId) -> Palette {
     let dim = o(kit.muted_foreground);
     let mid = midpoint(text, dim);
     let accent = o(kit.primary);
+    let (surface, border) = (o(kit.sidebar), o(kit.border));
+    // Buttons and chips are cards, and the composer and panels are the
+    // surface. Zed themes paint elements and surfaces alike (their buttons are
+    // ghosts), which would leave a composer's buttons invisible until hovered:
+    // there the card is the theme's own hover colour, one step up, or, if
+    // that is no different either, halfway to the border; its hover goes
+    // halfway on to the border.
+    let (mut card, mut card_hover) = (o(kit.secondary), o(kit.secondary_hover));
+    if same(card, surface) {
+        card = if same(card_hover, surface) {
+            midpoint(card_hover, border)
+        } else {
+            card_hover
+        };
+        card_hover = midpoint(card, border);
+    }
     Palette {
         theme: id,
         dark,
         bg,
-        surface: o(kit.sidebar),
+        surface,
         popover: o(kit.popover),
-        card: o(kit.secondary),
-        card_hover: o(kit.secondary_hover),
+        card,
+        card_hover,
         selected: o(kit.accent),
-        border: o(kit.border),
+        border,
         border_strong: o(kit.input),
         text,
         muted: mid,

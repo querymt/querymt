@@ -18,10 +18,13 @@
 - **Colour themes in QueryMT Desktop.** Settings -> Appearance has a Dark theme
   and a Light theme select next to the System / Light / Dark cards; System
   switches between the two with the desktop. QueryMT Dark and Light stay the
-  defaults and look as before. 42 themes (36 from gpui-kit: Catppuccin, Tokyo
+  defaults and look as before. 48 themes (36 from gpui-kit: Catppuccin, Tokyo
   Night, Gruvbox, Solarized, Flexoki, Everforest and others; six converted from
   Zed: Ayu Mirage, One Dark, One Light, Gruvbox Dark Soft, Gruvbox Light Hard
-  and Light Soft) are bundled and recolour the whole window, including code.
+  and Light Soft; Kanagawa Wave, Dragon and Lotus converted from the Zed
+  extension `kanagawa-themes`, with kanagawa.nvim's own surface and border
+  shades; Rosé Pine, Moon and Dawn converted from Rosé Pine's Zed extension)
+  are bundled and recolour the whole window, including code.
   The command palette (Ctrl/Cmd+P) has Select theme…: it previews each theme
   as you move through the list, Enter keeps it (a theme of the other
   appearance also switches the mode to Dark or Light; System stays System for

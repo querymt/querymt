@@ -7,10 +7,10 @@ use gpui_kit::{Hsla, Rgba, TestAppContext, px, rgb};
 use serde_json::Value;
 
 use super::accent::{MIN_LABEL_CONTRAST, contrast};
-use super::catalogue::{FILES, kebab, parse_files, prepare};
+use super::catalogue::{FILES, kebab, parse_files, prepare, same};
 use super::*;
 
-const DARK: [&str; 29] = [
+const DARK: [&str; 33] = [
     "QueryMT Dark",
     "Adventure",
     "Adventure Time",
@@ -29,11 +29,15 @@ const DARK: [&str; 29] = [
     "Harper",
     "Hybrid Dark",
     "Jellybeans",
+    "Kanagawa Dragon",
+    "Kanagawa Wave",
     "Kibble",
     "macOS Classic Dark",
     "Mellifluous Dark",
     "Molokai Dark",
     "One Dark",
+    "Rosé Pine",
+    "Rosé Pine Moon",
     "Solarized Dark",
     "Spaceduck",
     "Tokyo Moon",
@@ -42,7 +46,7 @@ const DARK: [&str; 29] = [
     "Twilight",
 ];
 
-const LIGHT: [&str; 15] = [
+const LIGHT: [&str; 17] = [
     "QueryMT Light",
     "Aurora Light",
     "Ayu Light",
@@ -53,10 +57,12 @@ const LIGHT: [&str; 15] = [
     "Gruvbox Light Hard",
     "Gruvbox Light Soft",
     "Hybrid Light",
+    "Kanagawa Lotus",
     "macOS Classic Light",
     "Mellifluous Light",
     "Molokai Light",
     "One Light",
+    "Rosé Pine Dawn",
     "Solarized Light",
 ];
 
@@ -151,7 +157,7 @@ fn keys_are_unique_and_kebab_case() {
         .flat_map(ThemeId::of_appearance)
         .map(|id| id.key().to_string())
         .collect();
-    assert_eq!(keys.len(), 44);
+    assert_eq!(keys.len(), 50);
     for key in &keys {
         assert!(
             !key.is_empty()
@@ -166,9 +172,10 @@ fn keys_are_unique_and_kebab_case() {
     }
     assert_eq!(theme("qmt-dark"), ThemeId::QMT_DARK);
     assert_eq!(theme("macos-classic-dark").label(), "macOS Classic Dark");
+    assert_eq!(theme("rose-pine-moon").label(), "Rosé Pine Moon");
     keys.sort();
     keys.dedup();
-    assert_eq!(keys.len(), 44);
+    assert_eq!(keys.len(), 50);
 }
 
 #[test]
@@ -195,8 +202,8 @@ fn resolve_falls_back_to_the_built_in_theme() {
 #[test]
 fn bundled_configs_carry_no_highlight_block() {
     let files = parse_files();
-    assert_eq!(files.len(), 42);
-    assert_eq!(bundled().len(), 42);
+    assert_eq!(files.len(), 48);
+    assert_eq!(bundled().len(), 48);
     for id in bundled() {
         let config = id.config().expect("bundled");
         assert!(config.highlight.is_none(), "{}", id.label());
@@ -318,7 +325,17 @@ fn comment_colour_is_the_themes_own() {
 
 /// What a converted theme must show: values of the theme of the same name in
 /// Zed, copied from `assets/themes/{ayu,gruvbox,one}` at commit
-/// `150c2aaeca8778c2759bba92b19247b0901d536f` (design D11).
+/// `150c2aaeca8778c2759bba92b19247b0901d536f`, and in the Zed extension
+/// `kanagawa-themes` (`themes/Kanagawa.json` at commit
+/// `e844633f3e64d208459d65f246190491ad0a61df`) (design D11). Kanagawa's
+/// sidebar, popover, card, selected row and border are kanagawa.nvim's own
+/// `ui` shades instead (`lua/kanagawa/themes.lua` at commit
+/// `bb85e4bfc8d89b0e62c8fa53ccdd13d12e2f77b3`; `KANAGAWA_UI` in
+/// `convert_zed.py`): the port's do not layer like Zed's. Rosé Pine's are
+/// from rose-pine/zed at commit `1446d31a2eec6bee627883d523ec63ef5c78ec9b`;
+/// Dawn's card is its hovered element (`REMAP` in `convert_zed.py`). Where a
+/// theme's element background is its surface's, `card` is its hovered
+/// element (`palette_of`), so the composer's buttons show.
 struct Zed {
     page: u32,
     sidebar: u32,
@@ -335,14 +352,49 @@ struct Zed {
 }
 
 #[rustfmt::skip]
-const ZED: [(&str, Zed); 6] = [
-    ("ayu-mirage", Zed { page: 0x242835, sidebar: 0x353944, popover: 0x353944, card: 0x353944, selected: 0x53565d, border: 0x53565d, text: 0xcccac2, dim: 0x9a9a98, accent: 0x72cffe, comment: 0x5c6773, keyword: 0xffad65, string: 0xd4fe7f }),
-    ("gruvbox-dark-soft", Zed { page: 0x32302f, sidebar: 0x3b3735, popover: 0x3b3735, card: 0x3b3735, selected: 0x5b524c, border: 0x5b534d, text: 0xfbf1c7, dim: 0xc5b597, accent: 0x83a598, comment: 0xa89984, keyword: 0xfb4833, string: 0xb8bb25 }),
-    ("gruvbox-light-hard", Zed { page: 0xf9f5d7, sidebar: 0xecddb5, popover: 0xecddb5, card: 0xecddb5, selected: 0xc8b899, border: 0xc8b899, text: 0x282828, dim: 0x5f5650, accent: 0x0b6678, comment: 0x7c6f64, keyword: 0x9d0006, string: 0x79740e }),
-    ("gruvbox-light-soft", Zed { page: 0xf2e5bc, sidebar: 0xecdcb3, popover: 0xecdcb3, card: 0xecdcb3, selected: 0xc8b899, border: 0xc8b899, text: 0x282828, dim: 0x5f5650, accent: 0x0b6678, comment: 0x7c6f64, keyword: 0x9d0006, string: 0x79740e }),
-    ("one-dark", Zed { page: 0x282c33, sidebar: 0x2f343e, popover: 0x2f343e, card: 0x2e343e, selected: 0x454a56, border: 0x464b57, text: 0xdce0e5, dim: 0xa9afbc, accent: 0x74ade8, comment: 0x5d636f, keyword: 0xb477cf, string: 0xa1c181 }),
-    ("one-light", Zed { page: 0xfafafa, sidebar: 0xebebec, popover: 0xebebec, card: 0xebebec, selected: 0xcacaca, border: 0xc9c9ca, text: 0x242529, dim: 0x58585a, accent: 0x5c78e2, comment: 0xa2a3a7, keyword: 0xa449ab, string: 0x649f57 }),
+const ZED: [(&str, Zed); 12] = [
+    ("ayu-mirage", Zed { page: 0x242835, sidebar: 0x353944, popover: 0x353944, card: 0x43464f, selected: 0x53565d, border: 0x53565d, text: 0xcccac2, dim: 0x9a9a98, accent: 0x72cffe, comment: 0x5c6773, keyword: 0xffad65, string: 0xd4fe7f }),
+    ("gruvbox-dark-soft", Zed { page: 0x32302f, sidebar: 0x3b3735, popover: 0x3b3735, card: 0x494340, selected: 0x5b524c, border: 0x5b534d, text: 0xfbf1c7, dim: 0xc5b597, accent: 0x83a598, comment: 0xa89984, keyword: 0xfb4833, string: 0xb8bb25 }),
+    ("gruvbox-light-hard", Zed { page: 0xf9f5d7, sidebar: 0xecddb5, popover: 0xecddb5, card: 0xddcca7, selected: 0xc8b899, border: 0xc8b899, text: 0x282828, dim: 0x5f5650, accent: 0x0b6678, comment: 0x7c6f64, keyword: 0x9d0006, string: 0x79740e }),
+    ("gruvbox-light-soft", Zed { page: 0xf2e5bc, sidebar: 0xecdcb3, popover: 0xecdcb3, card: 0xddcca7, selected: 0xc8b899, border: 0xc8b899, text: 0x282828, dim: 0x5f5650, accent: 0x0b6678, comment: 0x7c6f64, keyword: 0x9d0006, string: 0x79740e }),
+    ("one-dark", Zed { page: 0x282c33, sidebar: 0x2f343e, popover: 0x2f343e, card: 0x363c46, selected: 0x454a56, border: 0x464b57, text: 0xdce0e5, dim: 0xa9afbc, accent: 0x74ade8, comment: 0x5d636f, keyword: 0xb477cf, string: 0xa1c181 }),
+    ("one-light", Zed { page: 0xfafafa, sidebar: 0xebebec, popover: 0xebebec, card: 0xdfdfe0, selected: 0xcacaca, border: 0xc9c9ca, text: 0x242529, dim: 0x58585a, accent: 0x5c78e2, comment: 0xa2a3a7, keyword: 0xa449ab, string: 0x649f57 }),
+    ("kanagawa-wave", Zed { page: 0x1f1f28, sidebar: 0x181820, popover: 0x16161d, card: 0x2a2a37, selected: 0x223249, border: 0x363646, text: 0xdcd7ba, dim: 0x727169, accent: 0x9cabca, comment: 0x727169, keyword: 0x957fb8, string: 0x98bb6c }),
+    ("kanagawa-dragon", Zed { page: 0x181616, sidebar: 0x12120f, popover: 0x0d0c0c, card: 0x282727, selected: 0x223249, border: 0x393836, text: 0xc5c9c5, dim: 0x7a8382, accent: 0x8992a7, comment: 0x7a8382, keyword: 0xe46876, string: 0x8a9a7b }),
+    ("kanagawa-lotus", Zed { page: 0xf2ecbc, sidebar: 0xe5ddb0, popover: 0xd5cea3, card: 0xdcd5ac, selected: 0xc9cbd1, border: 0xd5cea3, text: 0x545464, dim: 0x8a8980, accent: 0x766b90, comment: 0x8a8980, keyword: 0x766b90, string: 0x6f894e }),
+    ("rose-pine", Zed { page: 0x191724, sidebar: 0x1f1d2e, popover: 0x1f1d2e, card: 0x26233a, selected: 0x524f67, border: 0x403d52, text: 0xe0def4, dim: 0x908caa, accent: 0x9ccfd8, comment: 0x6e6a86, keyword: 0x31748f, string: 0xf6c177 }),
+    ("rose-pine-moon", Zed { page: 0x232136, sidebar: 0x2a273f, popover: 0x2a273f, card: 0x393552, selected: 0x56526e, border: 0x44415a, text: 0xe0def4, dim: 0x908caa, accent: 0x9ccfd8, comment: 0x6e6a86, keyword: 0x3e8fb0, string: 0xf6c177 }),
+    ("rose-pine-dawn", Zed { page: 0xfaf4ed, sidebar: 0xfffaf3, popover: 0xfffaf3, card: 0xf2e9e1, selected: 0xcecacd, border: 0xdfdad9, text: 0x575279, dim: 0x797593, accent: 0x56949f, comment: 0x9893a5, keyword: 0x286983, string: 0xea9d34 }),
 ];
+
+/// Every bundled theme layers as the app draws it: cards and buttons stand out
+/// from the page the way the built-ins' do (lighter on dark, darker on light),
+/// the sidebar and composer are not the page itself, and the strong border
+/// (input borders, switch tracks, the selected segment) is a border, not the
+/// accent.
+#[test]
+fn bundled_themes_layer_like_the_built_ins() {
+    for dark in [true, false] {
+        for id in ThemeId::of_appearance(dark) {
+            let p = id.palette();
+            let key = id.key();
+            if dark {
+                assert!(p.card.l > p.bg.l, "{key}: card below the page");
+            } else {
+                assert!(p.card.l < p.bg.l, "{key}: card above the page");
+            }
+            assert_ne!(p.surface, p.bg, "{key}: sidebar is the page");
+            assert!(
+                !same(p.card, p.surface),
+                "{key}: composer buttons are the composer"
+            );
+            assert_ne!(
+                p.border_strong, p.accent,
+                "{key}: strong border is the accent"
+            );
+        }
+    }
+}
 
 #[test]
 fn added_themes_follow_their_zed_originals() {
@@ -393,6 +445,12 @@ fn added_themes_follow_their_zed_originals() {
         "Gruvbox Light Soft page",
     );
     assert!(theme("one-dark").dark() && !theme("one-light").dark());
+    assert_close(
+        theme("kanagawa-wave").palette().bg,
+        hex(0x1f1f28),
+        "Kanagawa Wave page",
+    );
+    assert!(theme("kanagawa-dragon").dark() && !theme("kanagawa-lotus").dark());
 }
 
 #[test]
@@ -693,10 +751,20 @@ fn bundled_highlight_is_the_themes_own_and_shows() {
         let p = id.palette();
         // The file's `accent.background` (the converted themes set it from
         // Zed's selected element), composited over the page.
-        let file = raw_color(&key, "accent.background");
+        let (file, page) = (
+            Rgba::from(raw_color(&key, "accent.background")),
+            Rgba::from(p.bg),
+        );
+        let over = |f: f32, b: f32| f * file.a + b * (1. - file.a);
+        let composited = Rgba {
+            r: over(file.r, page.r),
+            g: over(file.g, page.g),
+            b: over(file.b, page.b),
+            a: 1.,
+        };
         assert_close(
             p.selected,
-            Hsla { a: 1., ..file },
+            composited.into(),
             &format!("{key} highlighted row"),
         );
         // It must not equal what the menu and palette are painted on.

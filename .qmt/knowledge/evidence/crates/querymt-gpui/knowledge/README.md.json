@@ -75,7 +75,7 @@
     },
     "row:crates/querymt-gpui/src/theme/mod.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:a9ccfb433376595a43d89a458d8539a79d496eb03ac20712f815e1e96c582fcc"
+        "crates/querymt-gpui/src/theme/mod.rs": "sha256-v1:fe61c135f8f669417591e53245ac09b968ae4d79743f4ddd99941e2d4d74acb8"
       },
       "text": "sha256-v1:469fab0a9df5e46c91d62efa25df569a6fd15ed8cc2f8629441502acee2c81de"
     },

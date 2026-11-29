@@ -446,7 +446,9 @@ pub fn flat_menu_btn(
 /// Border of a focused dialog field (desktop `--subtle-border-strong`):
 /// faint, never a coloured ring.
 pub fn field_focus_border(p: &Palette) -> Hsla {
-    if p.dark {
+    if !p.builtin() {
+        p.border_strong
+    } else if p.dark {
         hsla(0., 0., 1., 0.13)
     } else {
         Hsla::from(rgb(0x241f31)).opacity(0.14)
@@ -472,7 +474,14 @@ pub fn field_shell(focused: bool, p: &Palette) -> Div {
 
 /// Rest and hover fills of [`flat_btn`].
 pub fn flat_fill(p: &Palette) -> (Hsla, Hsla) {
-    if p.dark {
+    if !p.builtin() {
+        // On the page exactly the theme's card and card hover, as the
+        // Sessions search field and buttons are; over a card, a step above it.
+        (
+            Palette::lift(p.bg, p.card),
+            Palette::lift(p.bg, p.card_hover),
+        )
+    } else if p.dark {
         (hsla(0., 0., 1., 0.07), hsla(0., 0., 1., 0.12))
     } else {
         (p.muted.opacity(0.07), p.muted.opacity(0.13))
@@ -815,7 +824,11 @@ pub fn page(content: impl IntoIterator<Item = AnyElement>) -> Div {
 
 /// Desktop `--subtle-border` / `--subtle-surface`.
 pub fn subtle(p: &Palette) -> (Hsla, Hsla) {
-    if p.dark {
+    if !p.builtin() {
+        // Other themes: their own border, and a surface halfway between the
+        // page and a card (lighter than a card on dark, darker on light).
+        (p.border, crate::theme::midpoint(p.bg, p.card))
+    } else if p.dark {
         // Desktop's `#222222` sits halfway between the built-in dark `bg`
         // (#1b1b1b) and `card` (#292929); deriving it keeps other themes'
         // tiles and row hovers in their own hue instead of neutral grey.
@@ -1044,7 +1057,12 @@ pub fn row_icon_button(
     p: &Palette,
     cx: &App,
 ) -> Button {
-    let (hover, active) = if p.dark {
+    let (hover, active) = if !p.builtin() {
+        (
+            Palette::lift(p.bg, p.card_hover),
+            Palette::lift(p.bg, p.border),
+        )
+    } else if p.dark {
         (hsla(0., 0., 1., 0.1), hsla(0., 0., 1., 0.14))
     } else {
         (p.muted.opacity(0.14), p.muted.opacity(0.2))
@@ -1969,6 +1987,77 @@ mod tests {
         );
         assert_eq!(count(&text("brand/boot-mark-logo.svg"), "<polygon "), 7);
         assert!(super::boot_mark_asset("brand/boot-mark-nope.svg").is_none());
+    }
+
+    /// `fg` composited over opaque `bg`.
+    fn over(fg: gpui_kit::Hsla, bg: gpui_kit::Hsla) -> gpui_kit::Rgba {
+        let (f, b) = (gpui_kit::Rgba::from(fg), gpui_kit::Rgba::from(bg));
+        let m = |f: f32, b: f32| f * fg.a + b * (1. - fg.a);
+        gpui_kit::Rgba {
+            r: m(f.r, b.r),
+            g: m(f.g, b.g),
+            b: m(f.b, b.b),
+            a: 1.,
+        }
+    }
+
+    fn close(a: gpui_kit::Rgba, b: gpui_kit::Hsla, what: &str) {
+        let b = gpui_kit::Rgba::from(b);
+        let d = (a.r - b.r)
+            .abs()
+            .max((a.g - b.g).abs())
+            .max((a.b - b.b).abs());
+        assert!(d < 0.01, "{what}: {a:?} vs {b:?}");
+    }
+
+    /// Fields, flat buttons, row hovers and dividers paint with the shown
+    /// theme's own colours: on the page a flat fill is exactly the theme's
+    /// card (as the Sessions search field is), not a white or grey overlay.
+    /// The built-in themes keep the desktop's values.
+    #[test]
+    fn flat_fills_and_subtle_surfaces_follow_the_theme() {
+        use crate::theme::{Accent, Appearance, ThemeId};
+        for dark in [true, false] {
+            for theme in ThemeId::of_appearance(dark) {
+                let p = Appearance {
+                    theme,
+                    accent: Accent::Theme,
+                }
+                .palette();
+                let key = theme.key();
+                if p.builtin() {
+                    continue;
+                }
+                let (rest, hover) = super::flat_fill(&p);
+                close(over(rest, p.bg), p.card, &format!("{key} flat fill"));
+                close(
+                    over(hover, p.bg),
+                    p.card_hover,
+                    &format!("{key} flat hover"),
+                );
+                let (border, surface) = super::subtle(&p);
+                assert_eq!(border, p.border, "{key} subtle border");
+                assert_eq!(
+                    surface,
+                    crate::theme::midpoint(p.bg, p.card),
+                    "{key} subtle surface"
+                );
+                assert_eq!(
+                    super::field_focus_border(&p),
+                    p.border_strong,
+                    "{key} focus border"
+                );
+            }
+        }
+        let (dark, light) = (
+            crate::theme::Palette::dark(),
+            crate::theme::Palette::light(),
+        );
+        assert!(dark.builtin() && light.builtin());
+        let white = |a: f32| gpui_kit::hsla(0., 0., 1., a);
+        assert_eq!(super::flat_fill(&dark).0, white(0.07));
+        assert_eq!(super::subtle(&light).1, white(0.72));
+        assert_eq!(super::field_focus_border(&dark), white(0.13));
     }
 
     #[test]

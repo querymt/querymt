@@ -2681,7 +2681,7 @@ mod tests {
         click(cx, handle, &format!("theme-select-{which}"));
         let shown = ThemeId::of_appearance(dark);
         let hidden = ThemeId::of_appearance(!dark);
-        assert_eq!(shown.len(), if dark { 29 } else { 15 });
+        assert_eq!(shown.len(), if dark { 33 } else { 17 });
         for id in shown {
             assert!(
                 bounds(cx, handle, &format!("theme-option-{}", id.key())).is_some(),

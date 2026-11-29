@@ -236,10 +236,17 @@ Design: the archived `desktop-themes` change
   transcript reads the palette once per frame and passes it down, so the quick panel can
   substitute its HUD palette (`src/quick/hud.rs`).
 - `src/theme/catalogue.rs`: `ThemeId` indexes the offered themes, the two built-in
-  QueryMT themes plus the bundled kit theme files (`assets/themes/kit/`, and six themes
-  in three files converted from Zed in `assets/themes/extra/`), each resolved once into
-  a `Palette`, a
-  `HighlightTheme` (`ThemeId::syntax`) and `ThemeFonts` (`ThemeId::fonts`).
+  QueryMT themes plus the bundled kit theme files (`assets/themes/kit/`, and twelve themes
+  in five files converted from Zed themes in `assets/themes/extra/` by `convert_zed.py`:
+  Zed's built-ins, Kanagawa and Rosé Pine), each resolved once into a `Palette`, a
+  `HighlightTheme` (`ThemeId::syntax`) and `ThemeFonts` (`ThemeId::fonts`). Where a
+  theme's card equals its surface (Zed themes draw buttons as ghosts), `palette_of` steps
+  the card up to the theme's hover colour so the composer's buttons show.
+- Fixed desktop greys and white overlays belong to the built-in themes only
+  (`Palette::builtin`). For other themes the `kit` helpers (`subtle`, `flat_fill`,
+  `field_focus_border`, `row_icon_button`) and the Inbox tones use the theme's own colours;
+  `Palette::lift` gives a translucent fill that paints exactly a token over the page and
+  the same step over a card.
 - `src/theme/accent.rs`: `Appearance { theme, accent }` is what `apply` takes. `Accent` is
   the theme's own (`Accent::Theme`, saved as an empty `prefs.accent`) or a `Preset` (the
   Svelte app's set); `Accent::apply_to` lays a preset over the theme's palette and keeps the

@@ -10,21 +10,21 @@ keeps those choices across restarts.
 ## Requirements
 
 ### Requirement: Dark theme catalogue
-The dark list SHALL offer QueryMT Dark, then: Adventure, Adventure Time, Alduin, Asciinema, Ayu Dark, Ayu Mirage, Catppuccin Frappe, Catppuccin Macchiato, Catppuccin Mocha, Everforest Dark, Fahrenheit, Flexoki Dark, Gruvbox Dark, Gruvbox Dark Soft, Harper, Hybrid Dark, Jellybeans, Kibble, macOS Classic Dark, Mellifluous Dark, Molokai Dark, One Dark, Solarized Dark, Spaceduck, Tokyo Moon, Tokyo Night, Tokyo Storm, Twilight.
+The dark list SHALL offer QueryMT Dark, then: Adventure, Adventure Time, Alduin, Asciinema, Ayu Dark, Ayu Mirage, Catppuccin Frappe, Catppuccin Macchiato, Catppuccin Mocha, Everforest Dark, Fahrenheit, Flexoki Dark, Gruvbox Dark, Gruvbox Dark Soft, Harper, Hybrid Dark, Jellybeans, Kanagawa Dragon, Kanagawa Wave, Kibble, macOS Classic Dark, Mellifluous Dark, Molokai Dark, One Dark, Rosé Pine, Rosé Pine Moon, Solarized Dark, Spaceduck, Tokyo Moon, Tokyo Night, Tokyo Storm, Twilight.
 
 #### Scenario: Dark list
 - **WHEN** the user opens the Dark theme select in Settings -> Appearance
-- **THEN** it lists QueryMT Dark first, then the 28 dark themes above by name, and no light theme
+- **THEN** it lists QueryMT Dark first, then the 32 dark themes above by name, and no light theme
 
 ### Requirement: Light theme catalogue
-The light list SHALL offer QueryMT Light, then: Aurora Light, Ayu Light, Catppuccin Latte, Everforest Light, Flexoki Light, Gruvbox Light, Gruvbox Light Hard, Gruvbox Light Soft, Hybrid Light, macOS Classic Light, Mellifluous Light, Molokai Light, One Light, Solarized Light.
+The light list SHALL offer QueryMT Light, then: Aurora Light, Ayu Light, Catppuccin Latte, Everforest Light, Flexoki Light, Gruvbox Light, Gruvbox Light Hard, Gruvbox Light Soft, Hybrid Light, Kanagawa Lotus, macOS Classic Light, Mellifluous Light, Molokai Light, One Light, Rosé Pine Dawn, Solarized Light.
 
 #### Scenario: Light list
 - **WHEN** the user opens the Light theme select
-- **THEN** it lists QueryMT Light first, then the 14 light themes above by name, and no dark theme
+- **THEN** it lists QueryMT Light first, then the 16 light themes above by name, and no dark theme
 
 ### Requirement: Added themes follow their Zed originals
-Ayu Mirage, Gruvbox Dark Soft, Gruvbox Light Hard, Gruvbox Light Soft, One Dark and One Light SHALL use the colours of the theme of the same name built into Zed: the page is Zed's editor background, the sidebar its surface background, menus its elevated surface background, cards its element background, the highlighted row its selected element background, borders its border, main and faint text its text and muted text, the accent its accent text colour, and code its syntax colours.
+Ayu Mirage, Gruvbox Dark Soft, Gruvbox Light Hard, Gruvbox Light Soft, One Dark and One Light SHALL use the colours of the theme of the same name built into Zed: the page is Zed's editor background, the sidebar its surface background, menus its elevated surface background, cards and buttons its element background (its hovered element where the element background is the surface's, so buttons on the composer and panels show), the highlighted row its selected element background, borders its border, main and faint text its text and muted text, the accent its accent text colour, and code its syntax colours.
 
 #### Scenario: One Dark
 - **WHEN** the shown theme is One Dark
@@ -33,6 +33,29 @@ Ayu Mirage, Gruvbox Dark Soft, Gruvbox Light Hard, Gruvbox Light Soft, One Dark 
 #### Scenario: Gruvbox Light Soft
 - **WHEN** the shown theme is Gruvbox Light Soft
 - **THEN** the page background is `#f2e5bc`, where Gruvbox Light Hard's is `#f9f5d7`
+
+### Requirement: Kanagawa themes follow their Zed port
+Kanagawa Wave, Kanagawa Dragon and Kanagawa Lotus SHALL use the text, accent, status and code colours of the theme of the same name in the Zed extension `kanagawa-themes` (ethangilmore/zed-kanagawa, a port of rebelot/kanagawa.nvim), mapped as for the themes built into Zed above. Their surfaces and borders SHALL be kanagawa.nvim's own `ui` shades of that variant, because the port's do not layer like Zed's (its input border is the accent and its elements are darker than the page): the sidebar is `bg_dim` (Lotus: `bg_m1`), menus `float.bg`, cards `bg_p1` and their hover `bg_p2` (Lotus: `bg_m2`, `bg_m3`), the highlighted row `bg_visual`, borders `bg_p2` (Lotus: `bg_m3`) and strong borders `nontext`.
+
+#### Scenario: Kanagawa Wave
+- **WHEN** the shown theme is Kanagawa Wave
+- **THEN** the page background is `#1f1f28`, main text `#dcd7ba`, the accent `#9cabca`, and a Rust `// comment` is `#727169`
+- **AND** cards and buttons are `#2a2a37`, lighter than the page, and input borders are `#54546d`, not the accent
+
+#### Scenario: Kanagawa Lotus
+- **WHEN** the user opens the Light theme select
+- **THEN** Kanagawa Lotus is listed, with the page background `#f2ecbc`, and Kanagawa Wave and Dragon are not
+
+### Requirement: Rosé Pine themes follow their Zed extension
+Rosé Pine, Rosé Pine Moon and Rosé Pine Dawn SHALL use the colours of the theme of the same name in Rosé Pine's Zed extension (rose-pine/zed), mapped as for the themes built into Zed above. Dawn's cards and their hover SHALL be its hovered element and ghost hover, because its element background is lighter than its page.
+
+#### Scenario: Rosé Pine
+- **WHEN** the shown theme is Rosé Pine
+- **THEN** the page background is `#191724`, main text `#e0def4` and the accent `#9ccfd8`
+
+#### Scenario: Rosé Pine Dawn
+- **WHEN** the shown theme is Rosé Pine Dawn
+- **THEN** the page background is `#faf4ed` and cards are `#f2e9e1`, darker than the page
 
 ### Requirement: A dark and a light theme are chosen separately
 The user SHALL pick one dark theme and one light theme. The existing System / Light / Dark mode SHALL decide which is shown: Dark shows the dark theme, Light the light theme, System the one matching the desktop appearance, switching when the desktop switches. Picking a theme SHALL apply at once when it is the one shown.

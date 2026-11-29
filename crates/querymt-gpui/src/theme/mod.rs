@@ -7,7 +7,7 @@ mod catalogue;
 mod fonts;
 
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
-use gpui_kit::{App, Global, Hsla, px, rgb, rgba};
+use gpui_kit::{App, Global, Hsla, Rgba, px, rgb, rgba};
 
 pub use accent::{Accent, Appearance, Preset};
 pub use catalogue::{ThemeId, midpoint, syntax};
@@ -61,6 +61,27 @@ fn hexa(v: u32) -> Hsla {
 }
 
 impl Palette {
+    /// QueryMT Dark or Light. Their fixed desktop greys and white overlays
+    /// belong to these two; other themes take their own colours instead.
+    pub fn builtin(&self) -> bool {
+        self.theme == ThemeId::of_builtin(self.dark)
+    }
+
+    /// A translucent fill that paints exactly `target` over `under` and, over
+    /// any other fill, still shows the same step in the theme's own hue (a
+    /// neutral white overlay would grey a tinted theme).
+    pub fn lift(under: Hsla, target: Hsla) -> Hsla {
+        let (u, t) = (Rgba::from(under), Rgba::from(target));
+        let c = |u: f32, t: f32| (2. * t - u).clamp(0., 1.);
+        Rgba {
+            r: c(u.r, t.r),
+            g: c(u.g, t.g),
+            b: c(u.b, t.b),
+            a: 0.5,
+        }
+        .into()
+    }
+
     /// Overlays (menus, pickers) cast a shadow. Not over the quick panel's
     /// material: the overlay is part of the panel's surface there, and a
     /// shadow on a see-through card would show as a dark smear (design D17).
