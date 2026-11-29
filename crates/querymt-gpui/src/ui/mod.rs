@@ -300,7 +300,6 @@ pub struct QmtApp {
     theme_menu: Option<bool>,
     /// Appearance > Text: open family menu, its search, the size inputs.
     text: text_settings::TextUi,
-    maintenance_open: bool,
     failed_plugins_open: bool,
     /// General settings: Advanced / Danger zone disclosures and the reset confirmation.
     general_advanced_open: bool,
@@ -596,7 +595,6 @@ impl QmtApp {
             method_menu: None,
             theme_menu: None,
             text: text_settings::TextUi::new(window, cx),
-            maintenance_open: false,
             failed_plugins_open: false,
             general_advanced_open: false,
             general_danger_open: false,
@@ -692,7 +690,13 @@ impl QmtApp {
         if matches!(page, Page::Mesh | Page::Settings)
             && let Some(agent) = self.store.read(cx).primary_agent()
         {
-            self.store.update(cx, |s, cx| s.refresh_extras(&agent, cx));
+            self.store.update(cx, |s, cx| {
+                s.refresh_extras(&agent, cx);
+                // Provider usage in Settings > Providers; kept a minute.
+                if page == Page::Settings && self.settings_tab == SettingsTab::Providers {
+                    s.load_accounts(&agent, false, cx);
+                }
+            });
         }
         cx.notify();
     }

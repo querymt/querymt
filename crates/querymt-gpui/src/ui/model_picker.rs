@@ -139,6 +139,9 @@ struct Heading {
     /// Provider whose icon it shows; `None`: the Recent group.
     provider: Option<String>,
     count: usize,
+    /// The provider's account, when it reported one and the group lists the
+    /// agent's own models (a mesh peer's run on the peer's account).
+    account: Option<querymt::plugin::ProviderAccount>,
 }
 
 /// One provider group as the list shows it.
@@ -245,6 +248,9 @@ impl ModelPicker {
 
     /// Open the picker on `target` with an empty search.
     pub(crate) fn open(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        let agent = target.agent(cx);
+        self.store
+            .update(cx, |s, cx| s.load_accounts(&agent, false, cx));
         self.target = Some(target);
         self.open = true;
         self.cursor = None;
@@ -541,11 +547,24 @@ impl ModelPicker {
             hidden,
         } in groups
         {
+            let provider = (label != RECENT).then(|| models[0].provider.clone());
+            let account = provider
+                .as_ref()
+                .filter(|_| models[0].node_id.is_none())
+                .and_then(|provider| {
+                    self.store
+                        .read(cx)
+                        .runtime(&agent)?
+                        .accounts
+                        .account(provider)
+                        .cloned()
+                });
             let heading = Heading {
                 row: rows.len(),
                 label: label.clone(),
-                provider: (label != RECENT).then(|| models[0].provider.clone()),
+                provider,
                 count: models.len() + hidden,
+                account,
             };
             rows.push(Self::heading(&heading, &p).into_any_element());
             headings.push(heading);
@@ -742,6 +761,50 @@ impl ModelPicker {
             .child(icon)
             .child(h.label.clone())
             .child(div().text_color(p.border_strong).child(h.count.to_string()))
+            .children(
+                h.account
+                    .as_ref()
+                    .and_then(|account| Self::usage_indicator(h.provider.as_deref()?, account, p)),
+            )
+    }
+
+    /// The provider's busiest limit at the heading's end, coloured as it
+    /// nears or reaches its cap; the whole snapshot in its tooltip.
+    fn usage_indicator(
+        provider: &str,
+        account: &querymt::plugin::ProviderAccount,
+        p: &Palette,
+    ) -> Option<AnyElement> {
+        use crate::store::accounts::{
+            UsageLevel, headline_limit, now_secs, percent_label, summary_lines,
+        };
+        let limit = headline_limit(account)?;
+        let level = UsageLevel::of(limit);
+        let color = kit::usage_color(level, p);
+        let tip = summary_lines(account, now_secs()).join("\n");
+        Some(
+            h_flex()
+                .id(kit::keyed("model-usage", provider.to_string()))
+                .ml_auto()
+                .gap_1p5()
+                .font_normal()
+                .child(
+                    div()
+                        .w(px(40.))
+                        .child(kit::usage_bar(limit.used_percent, color, p)),
+                )
+                .child(
+                    div()
+                        .text_color(if level == UsageLevel::Normal {
+                            p.dim
+                        } else {
+                            color
+                        })
+                        .child(percent_label(limit.used_percent)),
+                )
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+                .into_any_element(),
+        )
     }
 
     /// The heading of the group under the list's top edge once its own has
