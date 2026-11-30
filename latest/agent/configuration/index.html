@@ -3305,7 +3305,23 @@ dynamic client registration unless <code>client_id</code> is set, automatic refr
 <li><strong>Without a login:</strong> the server is skipped, the session starts with the
   remaining servers, and clients receive a <code>querymt/session/mcpAuthRequired</code>
   notification (also the transient <code>McpServerAuthRequired</code> event) naming the
-  provider id. Other connection failures still fail session setup.</li>
+  provider id. The same entry is in <code>_meta.querymt.skippedMcpServers</code> of the
+  session response and carries a <code>kind</code>: <code>auth_required</code> (no usable
+  credentials), <code>auth_unavailable</code> (authorization could not be checked, with
+  the error) or, for a server a client supplied, <code>connect_failed</code>. A payload
+  without <code>kind</code> means <code>auth_required</code>.</li>
+<li><strong>Connection failures:</strong> a server a client supplied in <code>mcpServers</code> that
+  passes validation but fails to connect (process does not start, handshake or
+  tool listing fails) is skipped the same way with kind <code>connect_failed</code> and
+  the error text, instead of failing session setup. It must finish connecting
+  and listing its tools within 60 seconds (fixed, not configurable); after
+  that the attempt is stopped, including a started stdio process, and the
+  server is skipped with an error naming the limit. The error text has no URL
+  query, fragment or credentials and no environment or header value of 8
+  characters or more. A server from the agent configuration keeps failing
+  session setup on any other connection failure, with no time limit. Invalid
+  client-supplied servers (duplicate names, bad <code>socket_path</code>, undeclared
+  OAuth) fail the request instead.</li>
 <li><strong>Availability:</strong> a completed login applies to sessions that connect their
   MCP servers afterwards (new, loaded, resumed, forked), without restarting the
   agent. Sessions that are already running keep their current connections. If a
