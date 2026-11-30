@@ -293,6 +293,119 @@ pub(crate) mod fixtures {
             );
         }
     }
+    /// Each remote model is read once while its answer is fresh; an answer is
+    /// kept only for the peer, provider and model it was asked about; an agent
+    /// without the method is never asked.
+    #[gpui_kit::test]
+    fn host_usage_is_read_once_and_kept_only_for_its_binding(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        const PEER: &str = "12D3KooWPeer";
+        let mut store = super::super::automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test("test-agent");
+        store.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+            "mesh_access_version": 1,
+            "methods": [super::super::mesh_access::GET, super::METHOD],
+        }));
+        super::super::launch::add_models_for_test(
+            &mut store,
+            json!(
+                ["a", "b", "c"].map(|m| json!({"id": format!("p/{m}"), "provider": "p",
+                "model": m, "node_id": PEER}))
+            ),
+        );
+        let store = cx.new(|_| store);
+        let remote = |s: &AgentsStore| -> Vec<Model> {
+            let on_peer = |m: &&Model| m.node_id.as_deref() == Some(PEER);
+            s.models("test-agent")
+                .iter()
+                .filter(on_peer)
+                .cloned()
+                .collect()
+        };
+        let models =
+            |cx: &mut gpui_kit::TestAppContext| store.read_with(cx, |s, _| remote(s)[..2].to_vec());
+        let drain = || {
+            std::iter::from_fn(|| requests.try_recv().ok())
+                .map(|r| serde_json::from_str::<serde_json::Value>(&r).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let reply = |request: &serde_json::Value, result: serde_json::Value| {
+            rpc.handle(&json!({ "id": request["id"], "result": result }).to_string());
+        };
+
+        let first = models(cx);
+        store.update(cx, |s, cx| s.load_remote_usage("test-agent", &first, cx));
+        cx.run_until_parked();
+        let sent = drain();
+        let reads: Vec<_> = sent
+            .iter()
+            .filter(|r| r["method"] == format!("_{}", super::METHOD))
+            .collect();
+        assert_eq!(
+            reads
+                .iter()
+                .map(|r| r["params"].clone())
+                .collect::<Vec<_>>(),
+            ["a", "b"].map(|m| json!({"node_id": PEER, "provider_id": "p", "model_id": m}))
+        );
+        let access = sent
+            .iter()
+            .find(|r| r["method"] == "_querymt/mesh/getPeerAccess")
+            .expect("the grant is read alongside");
+        reply(
+            access,
+            json!({"version": 1, "peer_id": PEER,
+            "outgoing": {"revision": "0", "grant": {"mode": "none"}, "quotas": []},
+            "incoming": {"status": "granted", "effective": {"mode": "custom",
+                "filesystem": false, "shell": false, "sessions": false,
+                "providers": [{"provider_id": "p", "models": {"mode": "all"}}]}, "quotas": []}}),
+        );
+        let now = crate::store::accounts::now_secs();
+        let usage = json!({"fetched_at": now, "plan": "Pro",
+            "limits": [{"id": "weekly", "used_percent": 40.0, "resets_at": now + 3600, "reached": false}]});
+        reply(
+            reads[0],
+            json!({"node_id": PEER, "provider_id": "p", "model_id": "a", "usage": usage}),
+        );
+        // Answered for another model: not filed under `b`.
+        reply(
+            reads[1],
+            json!({"node_id": PEER, "provider_id": "p", "model_id": "a", "usage": usage}),
+        );
+        cx.run_until_parked();
+
+        store.read_with(cx, |s, _| {
+            let shown = s.remote_usage("test-agent", &first[0]).expect("host usage");
+            let (source, limit) = shown.headline.expect("a headline");
+            assert_eq!(
+                (source.as_str(), limit.used_percent),
+                ("Host account", 40.0)
+            );
+            assert!(shown.details.contains(&"Host account · Pro".to_string()));
+            assert!(s.remote_usage("test-agent", &first[1]).is_none());
+        });
+
+        // Fresh answers and the fresh grant are reused.
+        store.update(cx, |s, cx| s.load_remote_usage("test-agent", &first, cx));
+        cx.run_until_parked();
+        assert!(drain().is_empty());
+
+        // An agent without the method: a new model is not read.
+        store.update(cx, |s, cx| {
+            s.runtime_mut_for_test("test-agent").capabilities = Some(
+                json!({"mesh_access_version": 1, "methods": [super::super::mesh_access::GET]}),
+            );
+            let third = remote(s)[2..].to_vec();
+            s.load_remote_usage("test-agent", &third, cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            drain()
+                .iter()
+                .all(|r| r["method"] != format!("_{}", super::METHOD))
+        );
+    }
+
     #[test]
     fn each_source_expires_independently_but_denial_hides_both() {
         let mut store = super::super::automations::schedule_ui_fixture();

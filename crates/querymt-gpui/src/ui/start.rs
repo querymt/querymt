@@ -729,15 +729,25 @@ impl QmtApp {
         if self.page == Page::Session {
             if self.delegates.picking.is_some() {
                 // The route is reported, not applied to the session.
-                let owner = self.main_key(cx)?.agent.to_string();
-                return Some(Target::Launch { agent: owner });
+                // The delegate runs where the owning session runs.
+                let key = self.main_key(cx)?;
+                let local = self
+                    .store
+                    .read(cx)
+                    .session_summary(key.agent.as_str(), key.session.as_str())
+                    .is_some_and(|s| s.remote.is_none());
+                return Some(Target::Launch {
+                    agent: key.agent.to_string(),
+                    local,
+                });
             }
             return self.pane.read(cx).session().cloned().map(Target::Session);
         }
-        self.store
-            .read(cx)
+        let store = self.store.read(cx);
+        let local = store.placement().target.is_none();
+        store
             .primary_agent()
-            .map(|agent| Target::Launch { agent })
+            .map(|agent| Target::Launch { agent, local })
     }
 
     /// Agent whose models the picker lists.

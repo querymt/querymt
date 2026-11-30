@@ -39,8 +39,9 @@ pub(crate) enum Target {
     /// The model of this session: the picker sets it.
     Session(Entity<OpenSession>),
     /// The model of a session about to start on `agent`: the picker only
-    /// reports the choice.
-    Launch { agent: String },
+    /// reports the choice. `local` when that session runs on `agent`'s own
+    /// node, so its accounts and mesh grants pay for the model.
+    Launch { agent: String, local: bool },
 }
 
 impl Target {
@@ -48,7 +49,7 @@ impl Target {
     pub(crate) fn agent(&self, cx: &App) -> String {
         match self {
             Self::Session(session) => session.read(cx).key.agent.to_string(),
-            Self::Launch { agent } => agent.clone(),
+            Self::Launch { agent, .. } => agent.clone(),
         }
     }
 }
@@ -248,7 +249,7 @@ impl ModelPicker {
 
     fn direct_payer(target: &Target, store: &AgentsStore, cx: &App) -> bool {
         match target {
-            Target::Launch { .. } => store.placement().target.is_none(),
+            Target::Launch { local, .. } => *local,
             Target::Session(session) => {
                 let v = &session.read(cx).view;
                 store
@@ -735,9 +736,12 @@ impl ModelPicker {
                                         &p,
                                     );
                                     let tip = details.join("\n");
+                                    let state = if limit.reached { "blocked" } else { "meter" };
+                                    let selector = format!("remote-usage:{}:{state}", m.id);
                                     el.child(
                                         h_flex()
                                             .id(kit::keyed("remote-usage", row_key.clone()))
+                                            .debug_selector(move || selector.clone())
                                             .gap_1()
                                             .whitespace_nowrap()
                                             .when(limit.reached, |el| {
@@ -1639,6 +1643,49 @@ mod tests {
         }
         assert_eq!(seen.len(), total);
         assert!(!seen.contains("bulk/m44"));
+    }
+
+    /// Each remote row shows its busiest source, and a blocking limit reads
+    /// as blocked. Launching on another node: that node pays, so no row shows
+    /// this machine's grants or host accounts.
+    #[gpui_kit::test]
+    fn remote_rows_show_usage_only_when_this_machine_pays(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |s| {
+            crate::store::remote_usage::fixtures::seed(s, "test-agent", crate::util::now_ms())
+        });
+        const SHOWN: [&str; 4] = [
+            "remote-usage:provider/model-0:meter",
+            "remote-usage:provider/model-1:meter",
+            "remote-usage:provider/model-2:meter",
+            "remote-usage:provider/model-3:blocked",
+        ];
+        let shown = |cx: &mut TestAppContext, selector: &'static str| {
+            VisualTestContext::from_window(rig.handle, cx)
+                .debug_bounds(selector)
+                .is_some()
+        };
+        search(cx, &rig, "provider/model");
+        for selector in SHOWN {
+            assert!(shown(cx, selector), "{selector}");
+        }
+        // Blocked is never also drawn as a low percentage.
+        assert!(!shown(cx, "remote-usage:provider/model-3:meter"));
+
+        cx.update_window(rig.handle, |_, window, cx| {
+            rig.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| {
+                    s.set_launch_target("test-agent", Some("thor-id".into()), cx)
+                });
+                app.open_model_picker(window, cx);
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        search(cx, &rig, "provider/model");
+        assert_eq!(listed(cx, &rig).len(), 4, "the rows are still listed");
+        for selector in SHOWN {
+            assert!(!shown(cx, selector), "{selector} while another node pays");
+        }
     }
 
     #[gpui_kit::test]

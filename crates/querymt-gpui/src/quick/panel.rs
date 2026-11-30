@@ -783,7 +783,10 @@ impl QuickPanel {
         let target = match self.pane.read(cx).session().cloned() {
             Some(session) => Target::Session(session),
             None => match self.store.read(cx).primary_agent() {
-                Some(agent) => Target::Launch { agent },
+                Some(agent) => Target::Launch {
+                    agent,
+                    local: self.store.read(cx).placement().target.is_none(),
+                },
                 None => {
                     self.error = Some(LaunchError::NotConnected.to_string());
                     cx.notify();

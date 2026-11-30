@@ -2448,4 +2448,54 @@ mod tests {
         };
         assert_eq!(peer_ids(&rt), vec![("a".into(), true), ("b".into(), false)]);
     }
+
+    /// A reply about another peer is never filed under the one asked about,
+    /// and is not treated as a current grant.
+    #[gpui_kit::test]
+    fn a_reply_about_another_peer_is_rejected(cx: &mut gpui_kit::TestAppContext) {
+        let h = Harness::new(cx);
+        h.store.update(cx, |s, cx| {
+            s.load_peer_sharing("test-agent", "12D3KooWPeer", cx)
+        });
+        cx.run_until_parked();
+        let read = h.next();
+        let mut other = reply();
+        other["peer_id"] = json!("12D3KooWOther");
+        h.reply(&read, other, cx);
+        let sharing = h.sharing(cx);
+        assert!(sharing.access.is_none());
+        assert!(sharing.verified_at_ms.is_none());
+        assert!(sharing.error.is_some());
+    }
+
+    /// An incoming change makes the grant unverified until it is read again.
+    /// Only a policy change can alter what the host shares; a quota change
+    /// keeps the host's account usage.
+    #[gpui_kit::test]
+    fn incoming_hints_invalidate_the_grant_and_policy_hints_the_host_usage(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let h = Harness::new(cx);
+        h.load(cx);
+        assert!(h.sharing(cx).verified_at_ms.is_some());
+        let key = ("openai".to_string(), "gpt".to_string());
+        h.store.update(cx, |s, _| {
+            s.runtime_mut_for_test("test-agent")
+                .sharing
+                .get_mut("12D3KooWPeer")
+                .unwrap()
+                .host_usage
+                .insert(key.clone(), Default::default());
+        });
+        let hint = |reason: &str| {
+            json!({ "version": 1, "peer_id": "12D3KooWPeer",
+                    "direction": "incoming", "reason": reason })
+        };
+        h.notify(hint("quota"), cx);
+        let sharing = h.sharing(cx);
+        assert!(sharing.verified_at_ms.is_none());
+        assert!(sharing.host_usage.contains_key(&key));
+        h.notify(hint("policy"), cx);
+        assert!(h.sharing(cx).host_usage.is_empty());
+    }
 }
