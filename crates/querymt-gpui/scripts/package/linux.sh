@@ -42,10 +42,20 @@ WORK="$TARGET_ROOT/$TARGET/package-linux"
 rm -rf "$WORK" "$OUT/appimage" "$OUT/deb"
 mkdir -p "$WORK" "$OUT/appimage" "$OUT/deb"
 
+# The app icon at each hicolor size, so desktops do not shrink the 256 px one
+# (up to 32 px the packaged icons use the small tilted-cell artwork).
+install_icons() {
+  for size in 16 24 32 48; do
+    install -Dm644 "packaging/icons/${size}x${size}.png" \
+      "$1/usr/share/icons/hicolor/${size}x${size}/apps/querymt-gpui.png"
+  done
+  install -Dm644 packaging/icons/128x128@2x.png \
+    "$1/usr/share/icons/hicolor/256x256/apps/querymt-gpui.png"
+}
+
 # --- AppImage ----------------------------------------------------------------
 APPDIR="$WORK/QueryMT.AppDir"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" \
-  "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications"
 cp "$BINARY" "$APPDIR/usr/bin/querymt-gpui"
 if [ -n "$QMTCODE" ]; then
   mkdir -p "$APPDIR/usr/lib/querymt-gpui"
@@ -54,7 +64,7 @@ fi
 cp packaging/linux/querymt-gpui.desktop "$APPDIR/querymt-gpui.desktop"
 cp packaging/linux/querymt-gpui.desktop "$APPDIR/usr/share/applications/"
 cp packaging/icons/icon.png "$APPDIR/querymt-gpui.png"
-cp packaging/icons/128x128@2x.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/querymt-gpui.png"
+install_icons "$APPDIR"
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -78,8 +88,7 @@ APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" ${APPIMAGE_ARGS[@]+"${APPIMAGE_ARGS[@
 NFPM="${NFPM:-$(command -v nfpm || true)}"
 [ -n "$NFPM" ] || { echo "nfpm not found" >&2; exit 1; }
 PKGROOT="$WORK/pkgroot"
-mkdir -p "$PKGROOT/usr/bin" "$PKGROOT/usr/share/applications" \
-  "$PKGROOT/usr/share/icons/hicolor/256x256/apps"
+mkdir -p "$PKGROOT/usr/bin" "$PKGROOT/usr/share/applications"
 cp "$BINARY" "$PKGROOT/usr/bin/querymt-gpui"
 chmod 755 "$PKGROOT/usr/bin/querymt-gpui"
 if [ -n "$QMTCODE" ]; then
@@ -87,7 +96,7 @@ if [ -n "$QMTCODE" ]; then
   install -m 755 "$QMTCODE" "$PKGROOT/usr/lib/querymt-gpui/qmtcode"
 fi
 cp packaging/linux/querymt-gpui.desktop "$PKGROOT/usr/share/applications/"
-cp packaging/icons/128x128@2x.png "$PKGROOT/usr/share/icons/hicolor/256x256/apps/querymt-gpui.png"
+install_icons "$PKGROOT"
 PKGROOT="$PKGROOT" PKG_ARCH="$PKG_ARCH" PKG_VERSION="$VERSION" "$NFPM" pkg \
   -f packaging/nfpm.yaml -p deb -t "$OUT/deb/QueryMT-Desktop-$VERSION-linux-$ARCH.deb"
 

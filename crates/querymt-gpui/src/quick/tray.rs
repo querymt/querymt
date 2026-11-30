@@ -7,8 +7,8 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use super::Signal;
 
-/// The app icon, 256 px, as the tray shows it.
-const ICON_PNG: &[u8] = include_bytes!("../../packaging/icons/128x128@2x.png");
+/// The small tilted-cell artwork rendered directly at 16 px.
+const ICON_PNG: &[u8] = include_bytes!("../../packaging/icons/tray.png");
 
 /// The icon in the system tray. It goes away when this is dropped.
 pub(crate) struct Tray {
@@ -136,6 +136,9 @@ mod wayland {
 mod tests {
     #[test]
     fn the_embedded_icon_decodes() {
+        let decoder = png::Decoder::new(std::io::Cursor::new(super::ICON_PNG));
+        let reader = decoder.read_info().unwrap();
+        assert_eq!(reader.info().size(), (16, 16));
         assert!(super::icon().is_ok());
     }
 }
