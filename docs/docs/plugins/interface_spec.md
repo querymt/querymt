@@ -71,7 +71,7 @@ HTTP providers (Wasm or statically linked) implement these methods:
 -   `list_models_request(&Value) -> Result<Request<Vec<u8>>, LLMError>`: Constructs an `http::Request` to fetch the list of available models.
 -   `parse_list_models(Response<Vec<u8>>) -> Result<Vec<String>, Box<dyn Error>>`: Parses the `http::Response` from the models list request into a vector of model names.
 -   `api_key_name() -> Option<String>`: (Optional) Returns the name of an environment variable for an API key.
--   `account_request(&str) -> Result<Option<Request<Vec<u8>>>, LLMError>`, `parse_account(Response<Vec<u8>>) -> Result<ProviderAccount, LLMError>` and `account_hosts() -> Vec<String>`: (Optional) Report plan, usage limits and credits for the credential in the configuration. See [Account snapshots](#account-snapshots).
+-   `account_request(&str) -> Result<Option<Request<Vec<u8>>>, LLMError>`, `parse_account(Response<Vec<u8>>) -> Result<ProviderAccount, LLMError>` and `account_hosts() -> Vec<String>`: (Optional) Report plan, usage limits and credits for the credential in the configuration. See [Account snapshots](#3-account-snapshots).
 
 Your provider struct created in `from_config` will then need to implement `HTTPChatProvider`, `HTTPEmbeddingProvider`, and `HTTPCompletionProvider`. See the [Development Guide](development.md#http-providers-wasm-or-statically-linked) for a full example.
 
