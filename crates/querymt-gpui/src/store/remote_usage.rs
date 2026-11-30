@@ -1,4 +1,9 @@
-//! Usage for one explicitly routed model. Never consult local provider accounts.
+//! Usage for models served by a mesh peer. Never consult local provider accounts.
+//!
+//! A peer's budget has two levels. The host's provider account and the
+//! grant's provider-wide quotas apply to every model of that provider, so the
+//! picker shows them once, on the provider's heading. A quota the grant sets
+//! on one model belongs to that model's row alone.
 use super::accounts::{STALE_AFTER_MS, UsageLevel, limit_label, percent_label, resets_label};
 use super::mesh_access::{
     AccessMode, Incoming, ModelSelection, PeerSharing, QuotaLimit, QuotaWindow, usage_fraction,
@@ -19,13 +24,16 @@ pub(super) struct HostUsage {
     limits: Vec<UsageLimit>,
     plan: Option<String>,
 }
+/// The host's account usage for one provider, read through one of its models.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CachedHost {
     requested: f64,
     value: Option<HostUsage>,
 }
-pub(super) type HostCache = HashMap<(String, String), CachedHost>;
+/// Provider -> the host's account usage for it.
+pub(super) type HostCache = HashMap<String, CachedHost>;
 
+#[derive(Clone, Debug)]
 pub(crate) struct RemoteUsage {
     pub headline: Option<(String, UsageLimit)>,
     pub details: Vec<String>,
@@ -47,24 +55,47 @@ impl RemoteUsage {
     }
 }
 
+/// Which part of a remote budget to collect.
+#[derive(Clone, Copy)]
+enum Part<'a> {
+    /// Shared by every model of the provider: the host's account and the
+    /// grant's provider-wide quotas.
+    Provider,
+    /// Only the quotas the grant sets on this model.
+    Model(&'a str),
+    /// Both: the whole budget of the model a session uses.
+    All(&'a str),
+}
+
 fn fresh(at: f64, now: f64) -> bool {
     (0.0..STALE_AFTER_MS).contains(&(now - at))
 }
-fn select(state: &PeerSharing, model: &Model, now: f64) -> Option<RemoteUsage> {
+fn select(
+    state: &PeerSharing,
+    peer: &str,
+    provider: &str,
+    part: Part,
+    now: f64,
+) -> Option<RemoteUsage> {
     let access = state.access.as_ref()?;
-    if model.node_id.as_deref() != Some(&access.peer_id) {
+    if access.peer_id != peer {
         return None;
     }
     let Incoming::Granted { effective, quotas } = access.incoming.as_ref()? else {
         return None;
     };
+    let model = match part {
+        Part::Provider => None,
+        Part::Model(m) | Part::All(m) => Some(m).filter(|m| *m != "*"),
+    };
+    let provider_level = !matches!(part, Part::Model(_));
     if effective.mode == AccessMode::Custom
         && !effective.providers.iter().any(|p| {
-            p.provider_id == model.provider
-                && match &p.models {
-                    ModelSelection::All => true,
-                    ModelSelection::Selected { model_ids } => {
-                        model.model != "*" && model_ids.contains(&model.model)
+            p.provider_id == provider
+                && match (&p.models, part) {
+                    (ModelSelection::All, _) | (_, Part::Provider) => true,
+                    (ModelSelection::Selected { model_ids }, _) => {
+                        model.is_some_and(|m| model_ids.iter().any(|id| id == m))
                     }
                 }
         })
@@ -80,11 +111,11 @@ fn select(state: &PeerSharing, model: &Model, now: f64) -> Option<RemoteUsage> {
             && state.verified_at_ms.is_some_and(|at| fresh(at, now))
             && effective.mode == AccessMode::Custom
             && q.active
-            && q.scope.provider_id == model.provider
-            && q.scope
-                .model_id
-                .as_ref()
-                .is_none_or(|m| model.model != "*" && m == &model.model)
+            && q.scope.provider_id == provider
+            && match q.scope.model_id.as_deref() {
+                None => provider_level,
+                Some(m) => model == Some(m),
+            }
     }) {
         let QuotaLimit::Finite { window, .. } = q.limit else {
             continue;
@@ -112,7 +143,8 @@ fn select(state: &PeerSharing, model: &Model, now: f64) -> Option<RemoteUsage> {
     }
     if let Some(host) = state
         .host_usage
-        .get(&(model.provider.clone(), model.model.clone()))
+        .get(provider)
+        .filter(|_| provider_level)
         .and_then(|c| c.value.as_ref())
         .filter(|s| fresh(s.fetched_at as f64 * 1000., now))
     {
@@ -139,15 +171,36 @@ fn select(state: &PeerSharing, model: &Model, now: f64) -> Option<RemoteUsage> {
     (!out.details.is_empty()).then_some(out)
 }
 impl AgentsStore {
-    pub(crate) fn remote_usage(&self, agent: &str, m: &Model) -> Option<RemoteUsage> {
+    fn remote(&self, agent: &str, peer: &str, provider: &str, part: Part) -> Option<RemoteUsage> {
         if !self.runtime(agent)?.is_connected() {
             return None;
         }
         select(
-            self.peer_sharing(agent, m.node_id.as_deref()?)?,
-            m,
+            self.peer_sharing(agent, peer)?,
+            peer,
+            provider,
+            part,
             now_ms(),
         )
+    }
+    /// The whole budget of a remote model: what a session using it spends.
+    pub(crate) fn remote_usage(&self, agent: &str, m: &Model) -> Option<RemoteUsage> {
+        let peer = m.node_id.as_deref()?;
+        self.remote(agent, peer, &m.provider, Part::All(&m.model))
+    }
+    /// What every model of `provider` on `peer` shares.
+    pub(crate) fn remote_provider_usage(
+        &self,
+        agent: &str,
+        peer: &str,
+        provider: &str,
+    ) -> Option<RemoteUsage> {
+        self.remote(agent, peer, provider, Part::Provider)
+    }
+    /// Only what the grant sets on this one model.
+    pub(crate) fn remote_model_usage(&self, agent: &str, m: &Model) -> Option<RemoteUsage> {
+        let peer = m.node_id.as_deref()?;
+        self.remote(agent, peer, &m.provider, Part::Model(&m.model))
     }
     pub(crate) fn load_remote_usage(&mut self, id: &str, models: &[Model], cx: &mut Context<Self>) {
         let now = now_ms();
@@ -195,8 +248,9 @@ impl AgentsStore {
                 continue;
             };
             let host = &mut rt.sharing.entry(peer.into()).or_default().host_usage;
+            // One read per provider: its account is the same for every model.
             let key = (m.provider.clone(), m.model.clone());
-            if host.get(&key).is_some_and(|c| {
+            if host.get(&key.0).is_some_and(|c| {
                 now - c.requested < 3000.
                     || c.value.as_ref().map_or_else(
                         || fresh(c.requested, now),
@@ -214,7 +268,7 @@ impl AgentsStore {
                 continue;
             }
             host.insert(
-                key.clone(),
+                key.0.clone(),
                 CachedHost {
                     requested: now,
                     value: None,
@@ -233,7 +287,7 @@ impl AgentsStore {
                     let Some(entry) = store
                         .live(&id, generation)
                         .and_then(|rt| rt.sharing.get_mut(&peer))
-                        .and_then(|s| s.host_usage.get_mut(&key))
+                        .and_then(|s| s.host_usage.get_mut(&key.0))
                         .filter(|e| e.requested == now)
                     else {
                         return;
@@ -257,73 +311,179 @@ impl AgentsStore {
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
-    // All four rows are on one synthetic peer; no network requests or credentials.
-    // One local row is listed first so both layouts can be compared in one picker.
+
+    pub(crate) const PEER: &str = "fixture-peer";
+
+    fn quota(model: Option<&str>, known: u64) -> serde_json::Value {
+        let mut scope = json!({ "provider_id": "provider" });
+        if let Some(model) = model {
+            scope["model_id"] = json!(model);
+        }
+        json!({
+            "scope": scope,
+            "active": true,
+            "limit": { "kind": "finite", "limit_tokens": "100", "window": "manual" },
+            "usage": {
+                "known_tokens": known.to_string(), "estimated_tokens": "1",
+                "reserved_tokens": "2", "available_tokens": 97u64.saturating_sub(known).to_string(),
+                "has_unknown_usage": false
+            }
+        })
+    }
+
+    /// One local model, and three models of one provider on a synthetic peer.
+    /// The provider shares a host account (42%) and a provider-wide grant
+    /// quota (33%); `model-0` has its own quota (24%), `model-1` none and
+    /// `model-2` a used-up one. No network requests or credentials.
     pub(crate) fn seed(store: &mut AgentsStore, id: &str, now: f64) {
         super::super::launch::add_models_for_test(
             store,
             json!([{"id":"local/reference","label":"Local reference","provider":"local","model":"reference"}]),
         );
-        let models = ["Grant only", "Host only", "Both sources", "Blocked"];
-        let rows: Vec<_> = models.iter().enumerate().map(|(i,name)|json!({"id":format!("provider/model-{i}"),"label":name,"provider":"provider","model":format!("model-{i}"),"node_id":"fixture-peer","node_label":"inference-gpu-worker-07.eu-central-1.research.example.test"})).collect();
+        let rows: Vec<_> = ["Own quota", "Provider limits only", "Own quota used up"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                json!({"id": format!("provider/model-{i}"), "label": name, "provider": "provider",
+                    "model": format!("model-{i}"), "node_id": PEER,
+                    "node_label": "inference-gpu-worker-07.eu-central-1.research.example.test"})
+            })
+            .collect();
         super::super::launch::add_models_for_test(store, json!(rows));
         let s = store
             .runtime_mut_for_test(id)
             .sharing
-            .entry("fixture-peer".into())
+            .entry(PEER.into())
             .or_default();
-        let quotas:Vec<_>=[(0,21),(2,35),(3,52)].into_iter().map(|(i,n)|json!({"scope":{"provider_id":"provider","model_id":format!("model-{i}")},"active":true,"limit":{"kind":"finite","limit_tokens":"100","window":"manual"},"usage":{"known_tokens":n.to_string(),"estimated_tokens":"1","reserved_tokens":"2","available_tokens":(97-n).to_string(),"has_unknown_usage":false}})).collect();
-        s.access=Some(serde_json::from_value(json!({"version":1,"peer_id":"fixture-peer","outgoing":{"revision":"0","grant":{"mode":"none"},"quotas":[]},"incoming":{"status":"granted","effective":{"mode":"custom","filesystem":false,"shell":false,"sessions":false,"providers":[{"provider_id":"provider","models":{"mode":"all"}}]},"quotas":quotas}})).unwrap());
+        let quotas = [
+            quota(None, 30),
+            quota(Some("model-0"), 21),
+            quota(Some("model-2"), 97),
+        ];
+        s.access = Some(
+            serde_json::from_value(json!({"version": 1, "peer_id": PEER,
+                "outgoing": {"revision": "0", "grant": {"mode": "none"}, "quotas": []},
+                "incoming": {"status": "granted", "effective": {"mode": "custom",
+                    "filesystem": false, "shell": false, "sessions": false,
+                    "providers": [{"provider_id": "provider", "models": {"mode": "all"}}]},
+                    "quotas": quotas}}))
+            .unwrap(),
+        );
         s.verified_at_ms = Some(now);
-        for (i, v) in [(1, 42.), (2, 86.), (3, 12.)] {
-            s.host_usage.insert(
-                ("provider".into(), format!("model-{i}")),
-                CachedHost {
-                    requested: now,
-                    value: Some(HostUsage {
-                        plan: Some("Pro".into()),
-                        fetched_at: (now / 1000.) as i64,
-                        limits: vec![
-                            UsageLimit::new("weekly", v)
-                                .with_reached(i == 3)
-                                .with_resets_at((now / 1000.) as i64 + 7200),
-                        ],
-                    }),
-                },
-            );
+        s.host_usage.insert(
+            "provider".into(),
+            CachedHost {
+                requested: now,
+                value: Some(HostUsage {
+                    plan: Some("Pro".into()),
+                    fetched_at: (now / 1000.) as i64,
+                    limits: vec![
+                        UsageLimit::new("weekly", 42.).with_resets_at((now / 1000.) as i64 + 7200),
+                    ],
+                }),
+            },
+        );
+    }
+
+    /// Host account and provider-wide quotas belong to the provider, not to
+    /// each model; a model's row has only what the grant sets on it. A
+    /// session's model still counts both.
+    #[test]
+    fn provider_and_model_budgets_stay_apart() {
+        let mut store = super::super::automations::schedule_ui_fixture();
+        let now = 1_000_000.;
+        seed(&mut store, "test-agent", now);
+        let s = store.peer_sharing("test-agent", PEER).unwrap();
+        let headline = |u: Option<RemoteUsage>| {
+            let (source, limit) = u.expect("usage").headline.expect("a headline");
+            (source, limit.used_percent.round(), limit.reached)
+        };
+
+        let provider = select(s, PEER, "provider", Part::Provider, now);
+        let details = provider.clone().unwrap().details;
+        assert_eq!(headline(provider), ("Host account".into(), 42., false));
+        assert!(
+            details
+                .iter()
+                .any(|l| l.starts_with("Mesh grant · all provider models"))
+        );
+        assert!(!details.iter().any(|l| l.contains("model-0")));
+
+        let own = |m: &str| select(s, PEER, "provider", Part::Model(m), now);
+        assert_eq!(headline(own("model-0")), ("Mesh grant".into(), 24., false));
+        assert!(own("model-1").is_none(), "no quota of its own");
+        assert_eq!(headline(own("model-2")), ("Mesh grant".into(), 100., true));
+        assert!(
+            !own("model-0")
+                .unwrap()
+                .details
+                .iter()
+                .any(|l| l.starts_with("Host"))
+        );
+
+        let all = |m: &str| select(s, PEER, "provider", Part::All(m), now);
+        assert_eq!(
+            headline(all("model-1")),
+            ("Host account".into(), 42., false)
+        );
+        assert_eq!(headline(all("model-2")), ("Mesh grant".into(), 100., true));
+
+        // Another peer, another provider, or stale: nothing.
+        assert!(select(s, "other", "provider", Part::Provider, now).is_none());
+        assert!(select(s, PEER, "other", Part::Provider, now).is_none());
+        assert!(select(s, PEER, "provider", Part::Provider, now + STALE_AFTER_MS).is_none());
+    }
+
+    #[test]
+    fn each_source_expires_independently_but_denial_hides_both() {
+        let mut store = super::super::automations::schedule_ui_fixture();
+        let now = 1_000_000.;
+        seed(&mut store, "test-agent", now);
+        let mut s = store.peer_sharing("test-agent", PEER).unwrap().clone();
+        let source = |s: &PeerSharing| {
+            let usage = select(s, PEER, "provider", Part::Provider, now)?;
+            Some(usage.headline?.0)
+        };
+        s.verified_at_ms = Some(now - STALE_AFTER_MS);
+        assert_eq!(source(&s).as_deref(), Some("Host account"));
+        s.verified_at_ms = Some(now);
+        let host = s.host_usage.get_mut("provider").unwrap();
+        host.value.as_mut().unwrap().fetched_at -= 60;
+        assert_eq!(source(&s).as_deref(), Some("Mesh grant"));
+        for incoming in [
+            Incoming::Denied,
+            Incoming::Legacy,
+            Incoming::Incompatible,
+            Incoming::Unavailable,
+        ] {
+            s.access.as_mut().unwrap().incoming = Some(incoming);
+            assert!(source(&s).is_none());
         }
     }
-    /// Each remote model is read once while its answer is fresh; an answer is
-    /// kept only for the peer, provider and model it was asked about; an agent
-    /// without the method is never asked.
+
+    /// The host's account is read once per provider, whichever of its models
+    /// asks; an answer is kept only when it names the peer, provider and
+    /// model asked about; an agent without the method is never asked.
     #[gpui_kit::test]
-    fn host_usage_is_read_once_and_kept_only_for_its_binding(cx: &mut gpui_kit::TestAppContext) {
+    fn host_usage_is_read_once_per_provider(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
-        const PEER: &str = "12D3KooWPeer";
+        const HOST: &str = "12D3KooWPeer";
         let mut store = super::super::automations::schedule_ui_fixture();
         let (rpc, requests) = store.rpc_for_test("test-agent");
         store.runtime_mut_for_test("test-agent").capabilities = Some(json!({
             "mesh_access_version": 1,
             "methods": [super::super::mesh_access::GET, super::METHOD],
         }));
-        super::super::launch::add_models_for_test(
-            &mut store,
-            json!(
-                ["a", "b", "c"].map(|m| json!({"id": format!("p/{m}"), "provider": "p",
-                "model": m, "node_id": PEER}))
-            ),
+        let rows = [("p", "a"), ("p", "b"), ("q", "c"), ("r", "d")].map(
+            |(p, m)| json!({"id": format!("{p}/{m}"), "provider": p, "model": m, "node_id": HOST}),
         );
+        super::super::launch::add_models_for_test(&mut store, json!(rows));
         let store = cx.new(|_| store);
         let remote = |s: &AgentsStore| -> Vec<Model> {
-            let on_peer = |m: &&Model| m.node_id.as_deref() == Some(PEER);
-            s.models("test-agent")
-                .iter()
-                .filter(on_peer)
-                .cloned()
-                .collect()
+            let on_peer = |m: &&Model| m.node_id.as_deref() == Some(HOST);
+            let models = s.models("test-agent").iter().filter(on_peer);
+            models.cloned().collect()
         };
-        let models =
-            |cx: &mut gpui_kit::TestAppContext| store.read_with(cx, |s, _| remote(s)[..2].to_vec());
         let drain = || {
             std::iter::from_fn(|| requests.try_recv().ok())
                 .map(|r| serde_json::from_str::<serde_json::Value>(&r).unwrap())
@@ -333,7 +493,7 @@ pub(crate) mod fixtures {
             rpc.handle(&json!({ "id": request["id"], "result": result }).to_string());
         };
 
-        let first = models(cx);
+        let first = store.read_with(cx, |s, _| remote(s)[..3].to_vec());
         store.update(cx, |s, cx| s.load_remote_usage("test-agent", &first, cx));
         cx.run_until_parked();
         let sent = drain();
@@ -341,12 +501,11 @@ pub(crate) mod fixtures {
             .iter()
             .filter(|r| r["method"] == format!("_{}", super::METHOD))
             .collect();
+        let asked: Vec<_> = reads.iter().map(|r| r["params"].clone()).collect();
         assert_eq!(
-            reads
-                .iter()
-                .map(|r| r["params"].clone())
-                .collect::<Vec<_>>(),
-            ["a", "b"].map(|m| json!({"node_id": PEER, "provider_id": "p", "model_id": m}))
+            asked,
+            [("p", "a"), ("q", "c")]
+                .map(|(p, m)| json!({"node_id": HOST, "provider_id": p, "model_id": m}))
         );
         let access = sent
             .iter()
@@ -354,35 +513,40 @@ pub(crate) mod fixtures {
             .expect("the grant is read alongside");
         reply(
             access,
-            json!({"version": 1, "peer_id": PEER,
-            "outgoing": {"revision": "0", "grant": {"mode": "none"}, "quotas": []},
-            "incoming": {"status": "granted", "effective": {"mode": "custom",
-                "filesystem": false, "shell": false, "sessions": false,
-                "providers": [{"provider_id": "p", "models": {"mode": "all"}}]}, "quotas": []}}),
+            json!({"version": 1, "peer_id": HOST,
+                "outgoing": {"revision": "0", "grant": {"mode": "none"}, "quotas": []},
+                "incoming": {"status": "granted", "effective": {"mode": "full", "filesystem": false,
+                    "shell": false, "sessions": false, "providers": []}, "quotas": []}}),
         );
         let now = crate::store::accounts::now_secs();
         let usage = json!({"fetched_at": now, "plan": "Pro",
             "limits": [{"id": "weekly", "used_percent": 40.0, "resets_at": now + 3600, "reached": false}]});
         reply(
             reads[0],
-            json!({"node_id": PEER, "provider_id": "p", "model_id": "a", "usage": usage}),
+            json!({"node_id": HOST, "provider_id": "p", "model_id": "a", "usage": usage}),
         );
-        // Answered for another model: not filed under `b`.
+        // Answered for another model than asked: not kept.
         reply(
             reads[1],
-            json!({"node_id": PEER, "provider_id": "p", "model_id": "a", "usage": usage}),
+            json!({"node_id": HOST, "provider_id": "q", "model_id": "a", "usage": usage}),
         );
         cx.run_until_parked();
 
         store.read_with(cx, |s, _| {
-            let shown = s.remote_usage("test-agent", &first[0]).expect("host usage");
+            let shown = s
+                .remote_provider_usage("test-agent", HOST, "p")
+                .expect("host usage");
             let (source, limit) = shown.headline.expect("a headline");
             assert_eq!(
                 (source.as_str(), limit.used_percent),
                 ("Host account", 40.0)
             );
             assert!(shown.details.contains(&"Host account · Pro".to_string()));
-            assert!(s.remote_usage("test-agent", &first[1]).is_none());
+            assert!(s.remote_provider_usage("test-agent", HOST, "q").is_none());
+            // The account is the provider's: no model row repeats it.
+            assert!(s.remote_model_usage("test-agent", &first[1]).is_none());
+            // A session on `p/b` still spends it.
+            assert!(s.remote_usage("test-agent", &first[1]).is_some());
         });
 
         // Fresh answers and the fresh grant are reused.
@@ -390,97 +554,16 @@ pub(crate) mod fixtures {
         cx.run_until_parked();
         assert!(drain().is_empty());
 
-        // An agent without the method: a new model is not read.
+        // An agent without the method: another provider is not read.
         store.update(cx, |s, cx| {
             s.runtime_mut_for_test("test-agent").capabilities = Some(
                 json!({"mesh_access_version": 1, "methods": [super::super::mesh_access::GET]}),
             );
-            let third = remote(s)[2..].to_vec();
-            s.load_remote_usage("test-agent", &third, cx);
+            let last = remote(s)[3..].to_vec();
+            s.load_remote_usage("test-agent", &last, cx);
         });
         cx.run_until_parked();
-        assert!(
-            drain()
-                .iter()
-                .all(|r| r["method"] != format!("_{}", super::METHOD))
-        );
-    }
-
-    #[test]
-    fn each_source_expires_independently_but_denial_hides_both() {
-        let mut store = super::super::automations::schedule_ui_fixture();
-        let now = 1_000_000.;
-        seed(&mut store, "test-agent", now);
-        let model = store
-            .models("test-agent")
-            .iter()
-            .find(|m| m.model == "model-2")
-            .unwrap();
-        let mut s = store
-            .peer_sharing("test-agent", "fixture-peer")
-            .unwrap()
-            .clone();
-        s.verified_at_ms = Some(now - STALE_AFTER_MS);
-        let selected = select(&s, model, now).unwrap();
-        assert_eq!(selected.headline.unwrap().0, "Host account");
-        assert!(!selected.details.iter().any(|l| l.starts_with("Mesh grant")));
-        s.verified_at_ms = Some(now);
-        let entry = s
-            .host_usage
-            .values_mut()
-            .find(|c| {
-                c.value
-                    .as_ref()
-                    .is_some_and(|v| v.limits[0].used_percent == 86.)
-            })
-            .unwrap();
-        entry.value.as_mut().unwrap().fetched_at -= 60;
-        assert_eq!(
-            select(&s, model, now).unwrap().headline.unwrap().0,
-            "Mesh grant"
-        );
-        for incoming in [
-            Incoming::Denied,
-            Incoming::Legacy,
-            Incoming::Incompatible,
-            Incoming::Unavailable,
-        ] {
-            s.access.as_mut().unwrap().incoming = Some(incoming);
-            assert!(select(&s, model, now).is_none());
-        }
-    }
-
-    #[test]
-    fn source_and_reset_follow_model_and_peer_not_provider_name() {
-        let mut store = super::super::automations::schedule_ui_fixture();
-        let id = "test-agent";
-        let now = 1_000_000.;
-        seed(&mut store, id, now);
-        let s = store.peer_sharing(id, "fixture-peer").unwrap();
-        for (i, (source, pct, blocked)) in [
-            ("Mesh grant", 24., false),
-            ("Host account", 42., false),
-            ("Host account", 86., false),
-            ("Host account", 12., true),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let model = store
-                .models(id)
-                .iter()
-                .find(|m| m.model == format!("model-{i}"))
-                .unwrap();
-            let result = select(s, model, now).unwrap();
-            let (label, limit) = result.headline.unwrap();
-            assert_eq!(label, source);
-            assert!((limit.used_percent - pct).abs() < 0.001);
-            assert_eq!(limit.reached, blocked);
-            assert_eq!(limit.resets_at.is_some(), i != 0);
-            assert!(select(s, model, now + STALE_AFTER_MS).is_none());
-            let mut other = model.clone();
-            other.node_id = Some("other".into());
-            assert!(select(s, &other, now).is_none());
-        }
+        let methods: Vec<_> = drain().into_iter().map(|r| r["method"].clone()).collect();
+        assert!(!methods.contains(&json!(format!("_{}", super::METHOD))));
     }
 }

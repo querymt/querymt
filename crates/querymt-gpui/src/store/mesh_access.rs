@@ -2478,7 +2478,7 @@ mod tests {
         let h = Harness::new(cx);
         h.load(cx);
         assert!(h.sharing(cx).verified_at_ms.is_some());
-        let key = ("openai".to_string(), "gpt".to_string());
+        let key = "openai".to_string();
         h.store.update(cx, |s, _| {
             s.runtime_mut_for_test("test-agent")
                 .sharing

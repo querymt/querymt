@@ -143,6 +143,8 @@ struct Heading {
     /// The provider's account, when it reported one and the group lists the
     /// agent's own models (a mesh peer's run on the peer's account).
     account: Option<querymt::plugin::ProviderAccount>,
+    /// A mesh peer's group, when this machine pays: what all its models share.
+    remote: Option<crate::store::remote_usage::RemoteUsage>,
 }
 
 /// One provider group as the list shows it.
@@ -538,11 +540,11 @@ impl ModelPicker {
         let Some(agent) = self.agent(cx) else {
             return Vec::new();
         };
-        if self
+        let direct = self
             .target
             .as_ref()
-            .is_some_and(|t| Self::direct_payer(t, self.store.read(cx), cx))
-        {
+            .is_some_and(|t| Self::direct_payer(t, self.store.read(cx), cx));
+        if direct {
             let remote: Vec<_> = groups
                 .iter()
                 .flat_map(|g| &g.shown)
@@ -588,12 +590,22 @@ impl ModelPicker {
                         .account(provider)
                         .cloned()
                 });
+            let remote = provider
+                .as_ref()
+                .filter(|_| direct)
+                .zip(models[0].node_id.as_deref())
+                .and_then(|(provider, peer)| {
+                    self.store
+                        .read(cx)
+                        .remote_provider_usage(&agent, peer, provider)
+                });
             let heading = Heading {
                 row: rows.len(),
                 label: label.clone(),
                 provider,
                 count: models.len() + hidden,
                 account,
+                remote,
             };
             rows.push(Self::heading(&heading, &p).into_any_element());
             headings.push(heading);
@@ -674,7 +686,7 @@ impl ModelPicker {
             .target
             .as_ref()
             .filter(|t| Self::direct_payer(t, self.store.read(cx), cx))
-            .and_then(|t| self.store.read(cx).remote_usage(&t.agent(cx), m));
+            .and_then(|t| self.store.read(cx).remote_model_usage(&t.agent(cx), m));
         let detail_color = if is_selected { p.muted } else { p.dim };
         let p = *p;
         h_flex()
@@ -728,48 +740,11 @@ impl ModelPicker {
                     .child(
                         h_flex()
                             .gap_2p5()
-                            .when_some(
-                                remote.and_then(|u| Some((u.headline?.1, u.details))),
-                                |el, (limit, details)| {
-                                    let color = kit::usage_color(
-                                        crate::store::accounts::UsageLevel::of(&limit),
-                                        &p,
-                                    );
-                                    let tip = details.join("\n");
-                                    let state = if limit.reached { "blocked" } else { "meter" };
-                                    let selector = format!("remote-usage:{}:{state}", m.id);
-                                    el.child(
-                                        h_flex()
-                                            .id(kit::keyed("remote-usage", row_key.clone()))
-                                            .debug_selector(move || selector.clone())
-                                            .gap_1()
-                                            .whitespace_nowrap()
-                                            .when(limit.reached, |el| {
-                                                let reset = crate::store::accounts::reset_countdown(
-                                                    limit.resets_at,
-                                                    crate::store::accounts::now_secs(),
-                                                );
-                                                el.font_semibold()
-                                                    .text_color(color)
-                                                    .child("Blocked")
-                                                    .children(reset)
-                                            })
-                                            .when(!limit.reached, |el| {
-                                                el.child(div().w(px(24.)).child(kit::usage_bar(
-                                                    limit.used_percent,
-                                                    color,
-                                                    &p,
-                                                )))
-                                                .child(crate::store::accounts::percent_label(
-                                                    limit.used_percent,
-                                                ))
-                                            })
-                                            .tooltip(move |w, cx| {
-                                                kit::wrap_tip(tip.clone()).build(w, cx)
-                                            }),
-                                    )
-                                },
-                            )
+                            .children(remote.and_then(|usage| {
+                                let id = kit::keyed("remote-usage", row_key.clone());
+                                let selector = format!("remote-usage:{}", m.id);
+                                Self::remote_meter(usage, id, selector, 24., &p)
+                            }))
                             .when_some(m.node.clone(), |el, node| {
                                 el.child(
                                     h_flex()
@@ -846,6 +821,61 @@ impl ModelPicker {
                     .as_ref()
                     .and_then(|account| Self::usage_indicator(h.provider.as_deref()?, account, p)),
             )
+            .children(h.remote.clone().and_then(|usage| {
+                let id = kit::keyed("remote-heading-usage", h.label.clone());
+                let selector = format!("remote-heading-usage:{}", h.label);
+                Some(
+                    Self::remote_meter(usage, id, selector, 40., p)?
+                        .ml_auto()
+                        .font_normal(),
+                )
+            }))
+    }
+
+    /// A remote budget's busiest limit: a short bar and its percentage, or an
+    /// alert icon once a limit blocks. Sources, limits and resets are in the
+    /// tooltip.
+    fn remote_meter(
+        usage: crate::store::remote_usage::RemoteUsage,
+        id: ElementId,
+        selector: String,
+        bar: f32,
+        p: &Palette,
+    ) -> Option<Stateful<Div>> {
+        use crate::store::accounts::{UsageLevel, percent_label};
+        let (_, limit) = usage.headline?;
+        let level = UsageLevel::of(&limit);
+        let color = kit::usage_color(level, p);
+        let tip = usage.details.join("\n");
+        let state = if limit.reached { "blocked" } else { "meter" };
+        let selector = format!("{selector}:{state}");
+        Some(
+            h_flex()
+                .id(id)
+                .debug_selector(move || selector.clone())
+                .gap_1p5()
+                .whitespace_nowrap()
+                .when(limit.reached, |el| {
+                    el.child(kit::icon(IconName::CircleAlert, 13., color))
+                })
+                .when(!limit.reached, |el| {
+                    el.child(
+                        div()
+                            .w(px(bar))
+                            .child(kit::usage_bar(limit.used_percent, color, p)),
+                    )
+                    .child(
+                        div()
+                            .text_color(if level == UsageLevel::Normal {
+                                p.dim
+                            } else {
+                                color
+                            })
+                            .child(percent_label(limit.used_percent)),
+                    )
+                })
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx)),
+        )
     }
 
     /// The provider's busiest limit at the heading's end, coloured as it
@@ -1645,20 +1675,27 @@ mod tests {
         assert!(!seen.contains("bulk/m44"));
     }
 
-    /// Each remote row shows its busiest source, and a blocking limit reads
-    /// as blocked. Launching on another node: that node pays, so no row shows
-    /// this machine's grants or host accounts.
+    /// A mesh peer's provider shares its host account and provider-wide
+    /// quotas on the heading, once; a row shows only a quota set on that
+    /// model, and an alert icon once it blocks. Launching on another node:
+    /// that node pays, so neither shows this machine's budget.
     #[gpui_kit::test]
-    fn remote_rows_show_usage_only_when_this_machine_pays(cx: &mut TestAppContext) {
+    fn remote_usage_sits_on_the_provider_unless_set_per_model(cx: &mut TestAppContext) {
+        const HEADING: &str = "remote-heading-usage:provider \u{b7} \
+            inference-gpu-worker-07.eu-central-1.research.example.test:meter";
+        const SHOWN: [&str; 3] = [
+            HEADING,
+            "remote-usage:provider/model-0:meter",
+            "remote-usage:provider/model-2:blocked",
+        ];
+        const HIDDEN: [&str; 3] = [
+            "remote-usage:provider/model-1:meter",
+            "remote-usage:provider/model-1:blocked",
+            "remote-usage:provider/model-2:meter",
+        ];
         let rig = rig(cx, 0, Page::Start, |s| {
             crate::store::remote_usage::fixtures::seed(s, "test-agent", crate::util::now_ms())
         });
-        const SHOWN: [&str; 4] = [
-            "remote-usage:provider/model-0:meter",
-            "remote-usage:provider/model-1:meter",
-            "remote-usage:provider/model-2:meter",
-            "remote-usage:provider/model-3:blocked",
-        ];
         let shown = |cx: &mut TestAppContext, selector: &'static str| {
             VisualTestContext::from_window(rig.handle, cx)
                 .debug_bounds(selector)
@@ -1668,8 +1705,9 @@ mod tests {
         for selector in SHOWN {
             assert!(shown(cx, selector), "{selector}");
         }
-        // Blocked is never also drawn as a low percentage.
-        assert!(!shown(cx, "remote-usage:provider/model-3:meter"));
+        for selector in HIDDEN {
+            assert!(!shown(cx, selector), "{selector}");
+        }
 
         cx.update_window(rig.handle, |_, window, cx| {
             rig.app.update(cx, |app, cx| {
@@ -1682,7 +1720,7 @@ mod tests {
         })
         .unwrap();
         search(cx, &rig, "provider/model");
-        assert_eq!(listed(cx, &rig).len(), 4, "the rows are still listed");
+        assert_eq!(listed(cx, &rig).len(), 3, "the rows are still listed");
         for selector in SHOWN {
             assert!(!shown(cx, selector), "{selector} while another node pays");
         }

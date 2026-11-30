@@ -92,11 +92,15 @@ The consuming agent SHALL advertise `querymt/mesh/providerAccountUsage` when it 
 
 ### Requirement: Remote model budget display
 
-Remote rows and composers SHALL show fresh verified incoming provider and model caps as Mesh grant and applicable account limits as Host account. Each source SHALL retain its own window and reset. Grant details SHALL distinguish used, reserved and remaining amounts. A known blocking limit SHALL rank first; otherwise the highest utilization wins. The client SHALL omit stale, unknown, mismatched or different-payer data. Settings provider rows SHALL remain local-only.
+The picker SHALL show a peer provider's applicable account limits (Host account) and provider-wide incoming caps (Mesh grant) once on that provider's heading; a model row SHALL show only incoming caps set on that model. Composers SHALL show the selected model's combined budget. Each source SHALL keep its own reset and details. A known blocking limit SHALL rank first, otherwise the highest utilization. Stale, unknown, mismatched or different-payer data SHALL be omitted. Settings stays local-only.
 
 #### Scenario: Sources disagree about capacity
 - **WHEN** a host account limit blocks but the verified grant has capacity
 - **THEN** the host limit is the headline and each source has its own details
+
+#### Scenario: Provider limits are not repeated per model
+- **WHEN** a peer's provider has a host account limit and no quota is set on one of its models
+- **THEN** the limit shows on the provider heading and that model's row shows no usage
 
 #### Scenario: A different peer pays
 - **WHEN** a model pass charges a different identity
