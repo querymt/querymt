@@ -283,9 +283,32 @@ async fn prepare_tool_call_inner(
             Some(schema),
         )
     } else {
-        let tool = env.tool_set().find(name);
-        let target = ToolTarget::resolve(tool.clone(), env, name);
-        let schema = resolve_tool_schema(env, name).await;
+        // A name no source of the session's tool policy provides was never
+        // offered: it does not run, whatever another source calls a tool.
+        // A provider that lists its tools runs only those, so a name it does
+        // not list is not available either (under every policy alike).
+        let resolved = match ToolTarget::resolve(env, name) {
+            Some(target) => resolve_tool_schema(env, &target, name)
+                .await
+                .ok()
+                .map(|schema| (target, schema)),
+            None => None,
+        };
+        let Some((target, schema)) = resolved else {
+            Span::current().set_attribute("querymt.tool.execution", "blocked");
+            genai::error("tool_unavailable");
+            return Ok(reject(
+                args,
+                Vec::new(),
+                format!("Error: tool '{name}' is not available"),
+                "blocked",
+                Vec::new(),
+            ));
+        };
+        let tool = match &target {
+            ToolTarget::Builtin(tool) => Some(Arc::clone(tool)),
+            _ => None,
+        };
         (tool, target, schema)
     };
     let mut repairs: Vec<Repair> = Vec::new();
@@ -740,37 +763,33 @@ async fn execute_prepared_inner(
     Ok(tool_result)
 }
 
-/// Parameter schema of a tool: builtin registry, then MCP tool state, then
-/// provider tools. `None` when the tool is unknown (nothing to validate).
-async fn resolve_tool_schema(env: &TurnEnv, tool_name: &str) -> Option<serde_json::Value> {
-    let schema = env
-        .tool_set()
-        .definition(tool_name)
-        .map(|tool| tool.function.parameters)
-        .or_else(|| {
-            env.runtime
-                .mcp_tool_state
-                .load()
-                .tool_defs
-                .iter()
-                .find(|tool| tool.function.name == tool_name)
-                .map(|tool| tool.function.parameters.clone())
-        });
-    match schema {
-        Some(schema) => Some(schema),
-        None => env
-            .session_handle
-            .provider()
-            .await
-            .ok()
-            .and_then(|provider| {
-                provider.tools().and_then(|tools| {
-                    tools
-                        .iter()
-                        .find(|tool| tool.function.name == tool_name)
-                        .map(|tool| tool.function.parameters.clone())
-                })
-            }),
+/// Parameter schema of the tool a call resolved to (the definition that was
+/// offered for its name); `Ok(None)` when there is nothing to validate
+/// against. `Err(())` when the call resolved to a provider that lists its
+/// tools and `tool_name` is not among them: the provider would refuse it,
+/// so it is unavailable like a name no source provides.
+async fn resolve_tool_schema(
+    env: &TurnEnv,
+    target: &ToolTarget,
+    tool_name: &str,
+) -> Result<Option<serde_json::Value>, ()> {
+    use querymt::tool_decorator::CallFunctionTool;
+    match target {
+        ToolTarget::Builtin(tool) => Ok(Some(tool.definition().function.parameters)),
+        ToolTarget::Mcp(adapter) => Ok(Some(adapter.descriptor().function.parameters)),
+        ToolTarget::Provider => {
+            let Ok(provider) = env.session_handle.provider().await else {
+                return Ok(None);
+            };
+            match provider.tools() {
+                Some(tools) => tools
+                    .iter()
+                    .find(|tool| tool.function.name == tool_name)
+                    .map(|tool| Some(tool.function.parameters.clone()))
+                    .ok_or(()),
+                None => Ok(None),
+            }
+        }
     }
 }
 
@@ -881,8 +900,8 @@ async fn truncate_model_tool_output(
     result
 }
 
-/// What a call resolves to, decided once during preparation in dispatch
-/// order: built-in registry, then the MCP snapshot, then the provider.
+/// What a call resolves to, decided once during preparation (see
+/// [`ToolTarget::resolve`]).
 pub(super) enum ToolTarget {
     Builtin(Arc<dyn Tool>),
     Mcp(Arc<McpToolAdapter>),
@@ -890,22 +909,67 @@ pub(super) enum ToolTarget {
 }
 
 /// Whether a call to `name` can leave workspace files untouched, using the same
-/// target resolution (built-in, then MCP, then provider) as snapshot
-/// preparation, so both agree on what counts as read-only.
+/// target resolution as snapshot preparation, so both agree on what counts as
+/// read-only. A call that resolves to nothing never runs.
 pub(super) fn call_is_read_only(env: &TurnEnv, name: &str) -> bool {
-    ToolTarget::resolve(env.tool_set().find(name), env, name).is_read_only()
+    ToolTarget::resolve(env, name).is_none_or(|target| target.is_read_only())
+}
+
+/// Scheduling class of a call to `name`, from the tool it resolves to: a
+/// built-in declares its own; MCP and provider tools, and names that resolve
+/// to nothing, are `ParallelSafe`.
+pub(super) fn call_execution_class(env: &TurnEnv, name: &str) -> crate::tools::ToolExecutionClass {
+    match ToolTarget::resolve(env, name) {
+        Some(ToolTarget::Builtin(tool)) => tool.execution_class(),
+        _ => crate::tools::ToolExecutionClass::ParallelSafe,
+    }
 }
 
 impl ToolTarget {
-    fn resolve(builtin: Option<Arc<dyn Tool>>, env: &TurnEnv, name: &str) -> Self {
-        if let Some(tool) = builtin {
-            return Self::Builtin(tool);
+    /// The tool a call to `name` runs: the one that claims the name in
+    /// [`AgentConfig::tool_inventory`], so the tool that runs is the one that
+    /// was offered. Sources are tried in its order (built-in, MCP servers in
+    /// session order, provider), and a source the tool policy excludes
+    /// claims no name. `None` when no included source provides `name`.
+    ///
+    /// Allow and deny lists are not applied here: a denied tool still claims
+    /// its name, and dispatch rejects the call.
+    pub(super) fn resolve(env: &TurnEnv, name: &str) -> Option<Self> {
+        use querymt::tool_decorator::CallFunctionTool;
+        let config = &env.tool_config;
+        if config.includes_builtin()
+            && let Some(tool) = env.tool_set().find(name)
+        {
+            return Some(Self::Builtin(tool));
         }
         let snapshot = env.runtime.mcp_tool_state.load();
-        match snapshot.tools.get(name) {
-            Some(adapter) => Self::Mcp(Arc::clone(adapter)),
-            None => Self::Provider,
+        if let Some(winner) = snapshot.tools.get(name) {
+            // The first server in session order that provides `name`; when
+            // the policy excludes it, the first included one after it.
+            if config.includes_mcp_server(winner.server_name()) {
+                return Some(Self::Mcp(Arc::clone(winner)));
+            }
+            let included = snapshot
+                .servers
+                .iter()
+                .filter(|server| config.includes_mcp_server(&server.name))
+                .find_map(|server| {
+                    server
+                        .tools
+                        .iter()
+                        .find(|adapter| adapter.descriptor().function.name == name)
+                });
+            if let Some(adapter) = included {
+                return Some(Self::Mcp(Arc::clone(adapter)));
+            }
         }
+        config.includes_provider().then_some(Self::Provider)
+    }
+
+    /// Whether the call runs a built-in tool, the only kind that declares
+    /// its file access.
+    pub(super) fn is_builtin(&self) -> bool {
+        matches!(self, Self::Builtin(_))
     }
 
     /// MCP server serving the tool, if it is an MCP tool.
@@ -1139,7 +1203,7 @@ pub(super) fn restricted_mesh_tool(
     env: &TurnEnv,
     name: &str,
 ) -> Option<(Arc<dyn Tool>, querymt::chat::Tool)> {
-    if env.tool_config.policy == crate::agent::core::ToolPolicy::ProviderOnly {
+    if !env.tool_config.includes_builtin() {
         return None;
     }
     let builtin = env.tool_set().find(name)?;
@@ -5893,9 +5957,7 @@ mod mcp_tool_tests {
             .runtime
             .mcp_tool_state
             .store(crate::agent::core::McpToolSnapshot {
-                tool_defs: vec![],
                 tools: [("missing".to_string(), Arc::new(adapter))].into(),
-                tools_hash: None,
                 skills: vec![],
                 skill_servers: Default::default(),
                 ..Default::default()

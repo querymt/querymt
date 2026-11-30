@@ -272,9 +272,49 @@
   `SnapshotBackend::link_object_source(worktree, objects_dir, baseline_commit)`
   is a no-op by default; `GitSnapshotBackend` implements it. `CapturedWorkingState`
   gains no fields and no existing signature changes.
+- **OAuth MCP servers of any profile can be attached by a client; `mcp_url` in
+  the auth status.** The auth status entry of an `mcp:<server>` login now
+  carries `mcp_url` (the declared URL; omitted for providers and by older
+  agents). A client-supplied HTTP server that asks for OAuth
+  (`_meta.querymt.auth`) is accepted when the agent configuration or any profile
+  declares it with that name and URL; the OAuth settings still come from the
+  declaration. Declarations of one name that disagree are not accepted.
+  `McpConnectContext::for_agent` and `AgentConfigBuilder::with_shared_oauth_servers`
+  are new. The entry also carries `mcp_profiles` (ids of the profiles that
+  declare the server) and `mcp_agent_config: true` when the agent configuration
+  declares it; both are left out otherwise. QueryMT Desktop uses them to mark a
+  connector of the launch profile "From profile" on the start page. The profile
+  runtime manager reads every profile's declarations once before it builds its
+  first runtime, so a session can be resumed with another profile's connector
+  before any client asked for the auth status; a profile that cannot be read
+  keeps the declarations last read from it.
+- **`strict_tools` in `[agent]`.** Keeps MCP servers a client attaches under the
+  `tools` allow-list and the tool policy (see Behavior changes). Default
+  `false`. `AgentBuilder::strict_tools` and
+  `AgentConfigBuilder::with_strict_mcp_tools` set it from code.
 
 ### Behavior changes
 
+- **MCP servers a client attaches are no longer hidden by the agent's `tools`
+  allow-list.** A client-supplied server whose name no agent-provided server
+  uses has its tools and skills offered although `tools` does not list them
+  and although the policy is built-in only; before, they were all left out as
+  `denied`. The deny list still applies, and a client server with the name of
+  one of the agent's own servers keeps the agent's rules. Set
+  `strict_tools = true` in `[agent]` for the old behavior. `ToolConfig` gains
+  the fields `attached` and `strict_mcp`.
+- **A tool call runs the tool that was offered for its name.** Dispatch applies
+  the tool policy the way the offered list does: under a built-in-only policy,
+  a tool an attached server offers runs on that server even when an agent
+  server provides the same name, and under a provider-only policy an MCP tool
+  named like a built-in runs instead of the built-in. A call of a name no
+  included source provides (also one an older `tool_updates` list still
+  offers), or that a provider listing its tools does not list, gets the error
+  result "tool 'x' is not available" and does not run; before, it could run a
+  tool the policy excluded or go to the provider. Parameter validation and
+  scheduling (execution class, declared file access) follow the tool that runs.
+  `ToolsAvailable` is no longer repeated after a server change that left the
+  offered tools the same.
 - **Isolated delegation starts faster, and its startup is traceable.** The
   time between the `delegate` tool and the delegate's first prompt (3.4 s on a
   1,934-file checkout in one trace, none of it visible) is cut and attributed:
@@ -993,6 +1033,13 @@
 
 ### Breaking
 
+- **BREAKING: `SessionRegistry::resume_session`, `materialize_session_actor` and
+  `merged_mcp_servers` are removed.** Every resume goes through
+  `SessionMaterializer`, which records which servers the client supplied; the
+  removed path did not, so attached servers lost their tools under an allow-list.
+  `McpToolState::new` takes the adapters (`Vec<Arc<McpToolAdapter>>`), and
+  `McpToolSnapshot` loses `tool_defs` (read the adapters of `tools` or
+  `servers`) and `tools_hash`.
 - **BREAKING: duplicate `mcpServers` names are rejected.** `session/new`,
   `session/load` and `session/resume` fail with `-32602` naming the duplicate
   when `mcpServers` holds two servers with the same `name`; the last one used to

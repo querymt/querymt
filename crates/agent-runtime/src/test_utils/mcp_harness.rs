@@ -666,14 +666,12 @@ impl McpHarness {
             assert_eq!(outcome, crate::agent::core::PublishOutcome::Published);
         } else {
             tool_state.store(crate::agent::core::McpToolSnapshot {
-                tool_defs: adapters.values().map(|a| a.descriptor()).collect(),
                 tools: adapters.clone(),
                 servers: vec![crate::agent::core::ServerTools {
                     name: options.server_name.to_string(),
                     tools: adapters.values().cloned().collect(),
                 }],
                 server_order: vec![options.server_name.to_string()],
-                tools_hash: None,
                 skills: skills.unwrap_or_default(),
                 skill_servers,
             });
@@ -1429,7 +1427,6 @@ mod tests {
             tools_before, tools_after,
             "tools untouched by a skills refresh"
         );
-        assert!(h.tool_state.load().tools_hash.is_none());
     }
 
     #[tokio::test]
@@ -1574,7 +1571,7 @@ mod tests {
 
         let snap = state.load();
         assert_eq!(snap.tools.keys().collect::<Vec<_>>(), ["structured"]);
-        assert_eq!(snap.tool_defs.len(), 1);
+        assert_eq!(snap.tools.len(), 1);
         assert_eq!(skill_names(&state), ["two.b"]);
         assert!(!snap.skill_servers.contains_key("one"));
         assert!(snap.skill_servers.contains_key("two"));
@@ -1592,14 +1589,14 @@ mod tests {
         publish(&state, &b, "b");
         publish(&state, &a, "a");
         assert_eq!(winner(&state, "echo"), "a");
-        assert_eq!(state.load().tool_defs.len(), 2, "echo once, structured");
+        assert_eq!(state.load().tools.len(), 2, "echo once, structured");
         // `b`'s copy is hidden but still on record for the inventory.
         assert_eq!(state.load().server_tools("b").unwrap().len(), 1);
 
         state.remove_server("a");
 
         assert_eq!(winner(&state, "echo"), "b");
-        assert_eq!(state.load().tool_defs.len(), 1);
+        assert_eq!(state.load().tools.len(), 1);
     }
 
     #[tokio::test]
@@ -1656,7 +1653,6 @@ mod tests {
             let snap = state.load();
             assert_eq!(snap.skills.len(), 1, "skills refresh lost");
             assert_eq!(snap.tools.len(), tools.len(), "tools refresh lost");
-            assert_eq!(snap.tool_defs.len(), tools.len());
         }
     }
 

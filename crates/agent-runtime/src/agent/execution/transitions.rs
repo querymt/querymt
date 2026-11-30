@@ -222,17 +222,12 @@ pub(super) async fn transition_before_llm_call(
         (tools, tools_json, new_hash)
     };
 
-    let current_hash = env.runtime.mcp_tool_state.load().tools_hash;
-    let changed = current_hash.is_none_or(|h| h != new_hash);
-    if changed {
-        env.runtime.mcp_tool_state.rcu(|snap| {
-            let mut s = snap.clone();
-            s.tools_hash = Some(new_hash);
-            s
-        });
-    }
-
-    if changed {
+    // Clients read the inventory again when this turn offers another set than
+    // the previous one (design D7, item 3). The first turn of a runtime has no
+    // previous set: it announces its tools, but no change; a server change or
+    // refresh that left the same set announces nothing.
+    let previous = env.runtime.last_offered_tools.lock().replace(new_hash);
+    if previous != Some(new_hash) {
         config.emit_event(
             &env.session_id,
             querymt_agent_core::events::AgentEventKind::ToolsAvailable {
@@ -242,11 +237,6 @@ pub(super) async fn transition_before_llm_call(
         );
     }
 
-    // Clients read the inventory again when this turn offers another set than
-    // the previous one (design D7, item 3). The first turn of a runtime has no
-    // previous set and sends nothing; a server change or refresh that was
-    // announced already and left the same set sends nothing either.
-    let previous = env.runtime.last_offered_tools.lock().replace(new_hash);
     if previous.is_some_and(|previous| previous != new_hash) {
         config.emit_event(
             &env.session_id,
@@ -2172,7 +2162,7 @@ pub(super) async fn transition_processing_tool_calls(
     // completed, so later hooks observe its effects.
     let classes: Vec<crate::tools::ToolExecutionClass> = remaining_calls
         .iter()
-        .map(|call| env.tool_set().execution_class(&call.function.name))
+        .map(|call| super::tool_calls::call_execution_class(env, &call.function.name))
         .collect();
     let segments = split_segments(&classes);
     debug!(
@@ -2460,18 +2450,30 @@ async fn prepare_segment(
         }
     }
 
-    // File access is declared once, for the final effective arguments.
+    // File access is declared once, for the final effective arguments, by
+    // the built-in tool a call resolved to; an MCP or provider tool declares
+    // none, also when a built-in of the same name exists.
     let cwd = env.cwd().map(|path| path.to_path_buf());
-    let accesses = env
+    let builtin: Vec<usize> = (0..prepared.len())
+        .filter(|&at| prepared[at].1.target.is_builtin())
+        .collect();
+    let declared = env
         .tool_set()
         .file_access_batch(
-            prepared
+            builtin
                 .iter()
-                .map(|(index, call)| (calls[*index].function.name.clone(), call.args.clone()))
+                .map(|&at| {
+                    let (index, call) = &prepared[at];
+                    (calls[*index].function.name.clone(), call.args.clone())
+                })
                 .collect(),
             cwd.clone(),
         )
         .await;
+    let mut accesses = vec![crate::tools::FileAccess::None; prepared.len()];
+    for (at, access) in builtin.into_iter().zip(declared) {
+        accesses[at] = access;
+    }
 
     let verdicts = {
         let views: Vec<PreparedToolCall<'_>> = prepared
@@ -3980,18 +3982,6 @@ mod tests {
             );
         }
 
-        fn mcp_tool(name: &str, description: &str) -> querymt::chat::Tool {
-            querymt::chat::Tool {
-                tool_type: "function".into(),
-                function: querymt::chat::FunctionTool {
-                    name: name.into(),
-                    description: description.into(),
-                    parameters: serde_json::json!({"type": "object"}),
-                    strict: None,
-                },
-            }
-        }
-
         async fn declared_run(
             tool_updates: bool,
         ) -> (
@@ -4007,10 +3997,15 @@ mod tests {
                 .provider
                 .tool_updates
                 .store(tool_updates, std::sync::atomic::Ordering::Relaxed);
-            let state = crate::agent::core::McpToolState::new(
-                Default::default(),
-                vec![mcp_tool("alpha", "A")],
-            );
+            use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness};
+            // Only the tools' definitions are used: no call reaches the server.
+            let harness = McpHarness::start(HarnessOptions {
+                tools: vec!["alpha", "beta"],
+                ..HarnessOptions::default()
+            })
+            .await;
+            let (alpha, beta) = (harness.adapter("alpha"), harness.adapter("beta"));
+            let state = crate::agent::core::McpToolState::new(vec![alpha.clone()]);
             let (exec, mut turn) = fixture.turn_with_mcp(state).await;
             hold(
                 &mut turn,
@@ -4030,11 +4025,9 @@ mod tests {
                 .lock()
                 .commit(std::time::Instant::now());
             // An MCP server adds a tool between the two requests.
-            exec.runtime.mcp_tool_state.rcu(|snapshot| {
-                let mut next = snapshot.clone();
-                next.tool_defs.push(mcp_tool("beta", "B"));
-                next
-            });
+            exec.runtime
+                .mcp_tool_state
+                .replace_server("harness", Some(&[alpha, beta]), None);
             let Step::Continue(Stage::CallModel(second)) =
                 transition_before_llm_call_in_test(&fixture.config, &exec, &mut turn)
                     .await

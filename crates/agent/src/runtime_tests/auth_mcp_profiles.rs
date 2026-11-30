@@ -83,6 +83,99 @@ async fn profile_only_oauth_server_is_listed_and_startable() {
     assert!(started.authorization_url.contains("scope=mcp.read"));
 }
 
+/// Design D13: the OAuth servers every profile declares reach the runtimes
+/// the manager builds, so a session of one profile accepts a connector of
+/// another, also before any auth status was asked for; the auth status keeps
+/// them current, and a profile that cannot be read keeps what was read last.
+#[tokio::test]
+async fn runtimes_share_the_oauth_servers_of_every_profile() {
+    use crate::profiles::{LocalProfileCatalog, ProfileCatalog, ProfileRuntimeManager};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("alpha.toml"), profile_toml("")).unwrap();
+    std::fs::write(
+        dir.path().join("beta.toml"),
+        profile_toml(&oauth_entry("jira", "https://jira.example/mcp", "\"read\"")),
+    )
+    .unwrap();
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let catalog: Arc<dyn ProfileCatalog> = Arc::new(
+        LocalProfileCatalog::builder()
+            .include_embedded_default(false)
+            .local_dir(dir.path())
+            .build(),
+    );
+    let manager = Arc::new(ProfileRuntimeManager::with_infra_boxed(
+        catalog,
+        "alpha",
+        crate::api::AgentInfra {
+            plugin_registry: fixture.config.provider.plugin_registry(),
+            storage: None,
+            session_mcp_attachment_source: None,
+            event_fanout: None,
+        },
+    ));
+    assert!(manager.shared_oauth_servers().load().is_empty());
+
+    let alpha = manager.runtime_for_profile("alpha").await.unwrap();
+    let shared = &alpha.agent().handle().config.shared_oauth_servers;
+    let names = |list: &[crate::config::McpServerConfig]| {
+        list.iter()
+            .map(|s| s.name().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&shared.load()),
+        ["jira"],
+        "alpha's runtime knows beta's connector from the start"
+    );
+
+    // A profile edited later is picked up by the next read of the status.
+    std::fs::write(
+        dir.path().join("beta.toml"),
+        profile_toml(&oauth_entry(
+            "linear",
+            "https://linear.example/mcp",
+            "\"read\"",
+        )),
+    )
+    .unwrap();
+    manager.mcp_servers().await;
+    assert_eq!(names(&shared.load()), ["linear"]);
+
+    // A file that cannot be read does not take the connectors away.
+    std::fs::write(dir.path().join("gamma.toml"), "not [ toml").unwrap();
+    manager.mcp_servers().await;
+    assert_eq!(names(&shared.load()), ["linear"]);
+    manager.shutdown().await;
+}
+
+/// The auth status says which profiles declare a connector, so a client
+/// knows which sessions have it already (design D13).
+#[tokio::test]
+async fn auth_status_names_the_declaring_profiles() {
+    let backend = Arc::new(MemoryBackend::default());
+    let entry = oauth_entry("shared", "https://mcp.example/mcp", "\"read\"");
+    let (svc, _dir) = profile_service(
+        &backend,
+        &[
+            ("alpha.toml", profile_toml(&entry)),
+            ("beta.toml", profile_toml("")),
+            ("gamma.toml", profile_toml(&entry)),
+        ],
+    )
+    .await;
+    let statuses = svc.mcp_auth_status(None).await;
+    let shared = statuses
+        .iter()
+        .find(|s| s.provider == "mcp:shared")
+        .expect("listed");
+    assert_eq!(shared.mcp_profiles, ["alpha", "gamma"]);
+    assert!(!shared.mcp_agent_config);
+    let wire = serde_json::to_value(shared).unwrap();
+    assert_eq!(wire["mcp_profiles"], serde_json::json!(["alpha", "gamma"]));
+    assert!(wire.get("mcp_agent_config").is_none(), "false is left out");
+}
+
 #[tokio::test]
 async fn identical_declarations_across_profiles_are_merged() {
     let backend = Arc::new(MemoryBackend::default());

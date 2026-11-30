@@ -101,6 +101,21 @@ pub struct DeclaredServer {
 /// Label of servers declared by the agent configuration itself.
 const AGENT_CONFIG_SOURCE: &str = "agent configuration";
 
+/// Ids of the profiles among `sources` ([`mcp_auth::profile_source`]
+/// labels), each once, in order.
+fn declaring_profiles(sources: &[String]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for id in sources
+        .iter()
+        .filter_map(|s| mcp_auth::profile_of_source(s))
+    {
+        if !ids.iter().any(|seen| seen == id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
 /// Span status, `error.type` and the login counter of MCP auth operations.
 mod telemetry {
     use super::AuthFlowError;
@@ -226,7 +241,10 @@ impl OAuthService {
     #[doc(hidden)]
     pub async fn mcp_auth_status(&self, filter: Option<&str>) -> Vec<AuthProviderStatus> {
         let mut out = Vec::new();
-        for DeclaredServer { server, .. } in self.oauth_servers().await {
+        for DeclaredServer {
+            server, sources, ..
+        } in self.oauth_servers().await
+        {
             let provider = mcp_auth::provider_id(&server.name);
             if filter.is_some_and(|f| f != provider) {
                 continue;
@@ -248,6 +266,9 @@ impl OAuthService {
                 env_var_name: None,
                 supports_oauth: true,
                 preferred_method: None,
+                mcp_url: Some(server.url.clone()),
+                mcp_profiles: declaring_profiles(&sources),
+                mcp_agent_config: sources.iter().any(|s| s == AGENT_CONFIG_SOURCE),
             });
         }
         out
@@ -835,6 +856,31 @@ pub mod tests {
             Some(OAuthStatus::NotAuthenticated)
         );
         assert!(svc.mcp_auth_status(Some("mcp:plain")).await.is_empty());
+    }
+
+    /// Spec mcp-server-connection / Connector URL: an `mcp:` entry carries the
+    /// declared URL, so a client can attach the server; provider entries do
+    /// not.
+    #[tokio::test]
+    async fn connector_url_in_the_auth_status() {
+        let auth = serve_auth_server().await;
+        let backend = Arc::new(MemoryBackend::default());
+        let (svc, url) = service(&auth, &backend, free_port()).await;
+        let all = svc.mcp_auth_status(None).await;
+        assert_eq!(all[0].mcp_url.as_deref(), Some(url.as_str()));
+        let wire = serde_json::to_value(&all[0]).unwrap();
+        assert_eq!(wire["mcp_url"], serde_json::json!(url));
+        let provider = AuthProviderStatus {
+            mcp_url: None,
+            ..all[0].clone()
+        };
+        assert!(
+            serde_json::to_value(&provider)
+                .unwrap()
+                .get("mcp_url")
+                .is_none(),
+            "left out for model providers"
+        );
     }
 
     #[tokio::test]

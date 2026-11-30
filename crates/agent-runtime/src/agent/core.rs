@@ -20,7 +20,8 @@ pub struct ClientState {
 
 /// Immutable snapshot of MCP tool state.
 ///
-/// Contains the tool adapter map, tool definitions, and a change-detection hash.
+/// Contains the tools of each server, the winning adapter per name, and a
+/// change-detection hash.
 /// Published atomically via [`McpToolState`]'s `ArcSwap` so readers get a
 /// consistent, lock-free view while writers (rare `tools/list_changed`
 /// notifications) simply swap in a new snapshot.
@@ -30,8 +31,6 @@ pub struct McpToolSnapshot {
     /// [`servers`](Self::servers): the first server in session order that
     /// provides a name wins.
     pub tools: HashMap<String, Arc<querymt::mcp::adapter::McpToolAdapter>>,
-    /// Definitions of `tools`, in session server order.
-    pub tool_defs: Vec<querymt::chat::Tool>,
     /// The tools each connected server provides, in session server order,
     /// including names another server hides.
     pub servers: Vec<ServerTools>,
@@ -39,10 +38,6 @@ pub struct McpToolSnapshot {
     /// such as preconnected peers). Fixes `servers` order and so which server
     /// wins a duplicate tool name, whatever order the servers connected in.
     pub server_order: Vec<String>,
-    /// Hash of the currently available tool set used for change detection.
-    /// `None` signals that the next turn should unconditionally re-emit a
-    /// `ToolsAvailable` event.
-    pub tools_hash: Option<querymt_agent_core::hash::RapidHash>,
     /// Skills published by this session's eligible MCP servers (MCP Skills
     /// extension). Updated together with the tools so one snapshot is always
     /// consistent.
@@ -94,25 +89,19 @@ impl McpToolSnapshot {
         );
     }
 
-    /// Derive `tools` and `tool_defs` from `servers`: the first server in
-    /// order that provides a name wins. The tools hash is reset.
+    /// Derive `tools` from `servers`: the first server in order that
+    /// provides a name wins.
     fn derive(&mut self) {
         use querymt::tool_decorator::CallFunctionTool;
         let mut tools = HashMap::new();
-        let mut tool_defs = Vec::new();
         for entry in &self.servers {
             for adapter in &entry.tools {
-                let def = adapter.descriptor();
-                if tools.contains_key(&def.function.name) {
-                    continue;
-                }
-                tools.insert(def.function.name.clone(), Arc::clone(adapter));
-                tool_defs.push(def);
+                tools
+                    .entry(adapter.descriptor().function.name)
+                    .or_insert_with(|| Arc::clone(adapter));
             }
         }
         self.tools = tools;
-        self.tool_defs = tool_defs;
-        self.tools_hash = None;
     }
 
     /// The tools `server` provides, including names another server hides.
@@ -289,43 +278,29 @@ pub struct CommitOutcome {
 pub use crate::control::notifications::SkippedMcpServer;
 
 impl McpToolState {
-    pub fn new(
-        tools: HashMap<String, Arc<querymt::mcp::adapter::McpToolAdapter>>,
-        tool_defs: Vec<querymt::chat::Tool>,
-    ) -> Arc<Self> {
-        // Group the given tools per server, in definition order.
+    /// A state with `adapters`, grouped per server in the order given (the
+    /// session order is the order each server first appears).
+    pub fn new(adapters: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>) -> Arc<Self> {
         let mut servers: Vec<ServerTools> = Vec::new();
-        let mut ordered: Vec<&Arc<querymt::mcp::adapter::McpToolAdapter>> = tool_defs
-            .iter()
-            .filter_map(|def| tools.get(&def.function.name))
-            .collect();
-        let mut rest: Vec<(&String, &Arc<querymt::mcp::adapter::McpToolAdapter>)> = tools
-            .iter()
-            .filter(|(name, _)| !tool_defs.iter().any(|def| &def.function.name == *name))
-            .collect();
-        rest.sort_by(|a, b| a.0.cmp(b.0));
-        ordered.extend(rest.into_iter().map(|(_, adapter)| adapter));
-        for adapter in ordered {
+        for adapter in adapters {
             let server = adapter.server_name().to_string();
             match servers.iter_mut().find(|entry| entry.name == server) {
-                Some(entry) => entry.tools.push(Arc::clone(adapter)),
+                Some(entry) => entry.tools.push(adapter),
                 None => servers.push(ServerTools {
                     name: server,
-                    tools: vec![Arc::clone(adapter)],
+                    tools: vec![adapter],
                 }),
             }
         }
         let server_order = servers.iter().map(|entry| entry.name.clone()).collect();
+        let mut snapshot = McpToolSnapshot {
+            servers,
+            server_order,
+            ..McpToolSnapshot::default()
+        };
+        snapshot.derive();
         Arc::new(Self {
-            snapshot: ArcSwap::from_pointee(McpToolSnapshot {
-                tools,
-                tool_defs,
-                servers,
-                server_order,
-                tools_hash: None,
-                skills: Vec::new(),
-                skill_servers: HashMap::new(),
-            }),
+            snapshot: ArcSwap::from_pointee(snapshot),
             skipped: ParkingMutex::new(Vec::new()),
             oauth_servers: ParkingMutex::new(HashSet::new()),
             connections: Arc::new(ParkingMutex::new(Connections::default())),
@@ -584,7 +559,7 @@ impl McpToolState {
     }
 
     pub fn empty() -> Arc<Self> {
-        Self::new(HashMap::new(), Vec::new())
+        Self::new(Vec::new())
     }
 
     /// Load a snapshot reference for lock-free reading.
@@ -603,7 +578,7 @@ impl McpToolState {
     /// this only after the network fetch finished: the closure handed to
     /// `ArcSwap::rcu` is cheap and side-effect free (it may run more than
     /// once on contention), so a concurrent tools refresh and skills refresh
-    /// cannot lose each other's update. The tools hash is always reset.
+    /// cannot lose each other's update.
     pub fn replace_server(
         &self,
         server: &str,
@@ -612,12 +587,9 @@ impl McpToolState {
     ) {
         self.rcu(|current| {
             let mut next = current.clone();
-            match tools {
-                None => next.tools_hash = None,
-                Some(new_tools) => {
-                    next.set_server_tools(server, new_tools.to_vec());
-                    next.derive();
-                }
+            if let Some(new_tools) = tools {
+                next.set_server_tools(server, new_tools.to_vec());
+                next.derive();
             }
             let skills_vec = match skills {
                 None => current.skills.clone(),
@@ -733,7 +705,8 @@ pub struct SessionRuntime {
     pub skill_grants: Arc<ParkingMutex<HashSet<String>>>,
     /// Hash of the tools the session's previous turn offered; `None` before
     /// its first turn. A turn that offers another set sends
-    /// `AgentEventKind::ToolsChanged`. Never held across `.await`.
+    /// `AgentEventKind::ToolsAvailable` (the first turn too) and, after the
+    /// first turn, `AgentEventKind::ToolsChanged`. Never held across `.await`.
     pub(crate) last_offered_tools: ParkingMutex<Option<querymt_agent_core::hash::RapidHash>>,
     /// Fingerprint of the skill problem list last announced to this session's
     /// clients; `None` when none was announced or the last one was empty.
@@ -881,6 +854,13 @@ pub struct ToolConfig {
     pub allow: Option<crate::config::ToolSet>,
     /// Tools matched by this set are never available.
     pub deny: crate::config::ToolSet,
+    /// Client-supplied MCP servers whose tools the allow list and the policy
+    /// do not hide (design D14). Never configured: it is derived from the
+    /// session's server list for each turn by [`ToolConfig::with_attached`].
+    pub attached: std::collections::HashSet<String>,
+    /// Keep client-supplied servers under the allow list and the policy like
+    /// agent-provided ones (`strict_tools`).
+    pub strict_mcp: bool,
 }
 
 impl ToolConfig {
@@ -888,9 +868,67 @@ impl ToolConfig {
     ///
     /// One matching rule for both lists: a bare selector matches only non-MCP
     /// tools, `server.tool` that tool of that server, `server.*` every tool of
-    /// the server. Deny wins over allow.
+    /// the server. Deny wins over allow. A tool of an `attached` server is
+    /// admitted past the allow list (never past the deny list).
     pub fn allows(&self, tool: crate::config::ToolRef<'_>) -> bool {
-        !self.deny.contains(tool) && self.allow.as_ref().is_none_or(|allow| allow.contains(tool))
+        !self.deny.contains(tool)
+            && (self.allow.as_ref().is_none_or(|allow| allow.contains(tool))
+                || self.admits_attached(tool.server))
+    }
+
+    /// Whether `server` is an attached server this configuration admits.
+    pub(crate) fn admits_attached(&self, server: Option<&str>) -> bool {
+        server.is_some_and(|server| self.attached.contains(server))
+    }
+
+    /// Whether the policy includes built-in tools. A tool of a source the
+    /// policy excludes claims no name: neither offered nor run.
+    pub(crate) fn includes_builtin(&self) -> bool {
+        matches!(
+            self.policy,
+            ToolPolicy::BuiltInOnly | ToolPolicy::BuiltInAndProvider
+        )
+    }
+
+    /// Whether the policy includes provider tools.
+    pub(crate) fn includes_provider(&self) -> bool {
+        matches!(
+            self.policy,
+            ToolPolicy::ProviderOnly | ToolPolicy::BuiltInAndProvider
+        )
+    }
+
+    /// Whether the policy includes the tools of MCP server `server`: under
+    /// any policy that includes provider tools, and an attached server under
+    /// every policy (D14).
+    pub(crate) fn includes_mcp_server(&self, server: &str) -> bool {
+        self.includes_provider() || self.admits_attached(Some(server))
+    }
+
+    /// This configuration for a session whose servers are `servers`: the
+    /// client-supplied servers that no agent-provided server shares a name
+    /// with are admitted, unless `strict_mcp` is set. A same-named server
+    /// overrides an agent-provided one and keeps the agent's rules.
+    pub(crate) fn with_attached(
+        &self,
+        servers: &crate::agent::mcp_server_set::McpServerSet,
+    ) -> Self {
+        let mut config = self.clone();
+        config.attached = if self.strict_mcp {
+            Default::default()
+        } else {
+            let base: std::collections::HashSet<String> = servers
+                .base()
+                .iter()
+                .map(|server| crate::agent::mcp::get_mcp_server_name(server).to_string())
+                .collect();
+            servers
+                .client_names()
+                .into_iter()
+                .filter(|name| !base.contains(name))
+                .collect()
+        };
+        config
     }
 }
 

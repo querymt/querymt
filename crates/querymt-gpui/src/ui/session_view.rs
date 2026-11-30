@@ -4322,15 +4322,24 @@ impl SessionPane {
             // A server of the composer's MCP row says its own state there,
             // unless signing in can help: the chips have no sign-in, so that
             // notice stays.
-            let chipped: Vec<String> = store.mcp_chips(&skey).into_iter().map(|c| c.name).collect();
+            let chips = store.mcp_chips(&skey);
+            let chipped: Vec<&str> = chips.iter().map(|c| c.name.as_str()).collect();
+            // Servers this app attached (a connector, D13): after signing in,
+            // sending the list again brings them in; no new session needed.
+            let ours: Vec<&str> = chips
+                .iter()
+                .filter(|c| c.id.is_some())
+                .map(|c| c.name.as_str())
+                .collect();
             let skipped: Vec<_> = store
                 .skipped_mcp(&skey)
                 .into_iter()
-                .filter(|s| s.offers_sign_in() || !chipped.contains(&s.server))
+                .filter(|s| s.offers_sign_in() || !chipped.contains(&s.server.as_str()))
                 .map(|s| {
                     let signed_in = store.mcp_signed_in(&agent, &s.provider);
                     let busy = store.is_pending(&agent, &format!("oauth:{}", s.provider));
-                    (s, signed_in, busy)
+                    let attached = ours.contains(&s.server.as_str());
+                    (s, signed_in, busy, attached)
                 })
                 .collect();
             let oauth = store.runtime(&agent).and_then(|rt| rt.oauth.clone());
@@ -4341,11 +4350,13 @@ impl SessionPane {
         }
         let rows: Vec<AnyElement> = skipped
             .iter()
-            .map(|(server, signed_in, busy)| {
-                let (signed_in, busy) = (*signed_in, *busy);
+            .map(|(server, signed_in, busy, attached)| {
+                let (signed_in, busy, attached) = (*signed_in, *busy, *attached);
                 let key: SharedString = server.server.clone().into();
                 let signing = oauth.as_ref().filter(|f| f.provider == server.provider);
-                let text = if signed_in {
+                let text = if signed_in && attached {
+                    format!("Signed in to \"{}\".", server.server)
+                } else if signed_in {
                     format!(
                         "Signed in to \"{}\". Start a new session to use its tools.",
                         server.server
@@ -4361,7 +4372,28 @@ impl SessionPane {
                 let actions = h_flex()
                     .flex_none()
                     .gap_1p5()
-                    .when(signed_in, |el| {
+                    .when(signed_in && attached, |el| {
+                        let skey = skey.clone();
+                        let selector = format!("mcp-notice-use-{}", server.server);
+                        el.child(
+                            accent_btn(kit::keyed("mcp-notice-use", key.clone()), true, true, p)
+                                .debug_selector(move || selector)
+                                .child("Use in this session")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let store = this.store.clone();
+                                    let selection = store.read(cx).mcp_selection(&skey);
+                                    super::mcp_servers::request_selection(
+                                        store,
+                                        skey.clone(),
+                                        selection,
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                    })
+                    .when(signed_in && !attached, |el| {
                         let (agent, cwd) = (agent.clone(), cwd.clone());
                         el.child(
                             accent_btn(kit::keyed("mcp-notice-new", key.clone()), true, true, p)

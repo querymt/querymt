@@ -25,6 +25,7 @@ mod nav;
 mod preview;
 mod profile_select;
 mod session_pane;
+mod session_tools;
 mod session_view;
 mod sessions;
 mod settings;
@@ -811,6 +812,7 @@ impl QmtApp {
             creating_on: self.store.read(cx).creating_on(&agent, &placement),
             ..Default::default()
         };
+        let mcp = self.store.read(cx).launch_mcp(&agent);
         let request = LaunchRequest {
             agent_id: agent,
             cwd,
@@ -820,7 +822,7 @@ impl QmtApp {
             model: None,
             reasoning: None,
             mode: None,
-            mcp: self.store.read(cx).launch_mcp().to_vec(),
+            mcp,
         };
         // The start page shows the new session in this window: the
         // placeholder takes the place of the one it showed.

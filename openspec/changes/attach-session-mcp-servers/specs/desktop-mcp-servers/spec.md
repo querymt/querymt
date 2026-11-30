@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how QueryMT Desktop keeps a list of the user's own MCP servers, stores their secrets, and attaches them to new and open sessions from the composer, including how attached servers are shown, applied and restored.
+Defines how QueryMT Desktop keeps a list of the user's own MCP servers, stores their secrets, offers them together with the agent's OAuth MCP servers (connectors), and attaches them to new and open sessions from the composer, including how attached servers are shown, applied and restored.
 
 ## ADDED Requirements
 
@@ -44,6 +44,54 @@ The URL, arguments, environment variable values and header values of saved serve
 - **WHEN** the credential store cannot be used while saving a server
 - **THEN** the server is not saved and the form shows that its secrets could not be stored
 
+### Requirement: Connectors are offered like saved servers
+The agent's OAuth MCP servers whose auth status carries a URL (connectors) SHALL be offered in the "Add MCP server…" picker and in Settings → Connectors, in one list with the saved servers ordered by name, without a separate group. They SHALL NOT be listed in the `+` menu (review of 6.7: the picker is the way to find one). Attaching a connector SHALL send it as an HTTP server with its URL, no headers and the OAuth marker `_meta.querymt.auth`.
+
+#### Scenario: Connector in the picker
+- **WHEN** the agent's auth status lists `mcp:linear` with a URL and `docs` is saved
+- **THEN** the "Add MCP server…" picker lists `docs` and `linear`, and the `+` menu lists `docs` and not `linear`
+
+#### Scenario: Attach a connector to a running session
+- **WHEN** the open session is idle and the user chooses `linear` in the picker
+- **THEN** the app sends `session/resume` with `mcpServers` containing an HTTP server `linear` with the connector's URL and `_meta.querymt.auth`
+
+### Requirement: Connectors that cannot be attached say why
+An attached connector the agent no longer lists SHALL be shown as missing, like a deleted saved server. A connector that the session's own profile provides (reported by the agent as an agent-provided server of the session) SHALL be shown in the picker as already attached, marked as coming from the profile, and choosing it SHALL change nothing.
+
+#### Scenario: Connector no longer listed
+- **WHEN** `linear` is attached to a session and the agent's auth status no longer lists `mcp:linear`
+- **THEN** later requests for that session do not carry `linear`, and the session shows `linear` as missing
+
+#### Scenario: Connector of the session's profile
+- **WHEN** the agent reports `linear` as an agent-provided server of the open session
+- **THEN** the picker shows `linear` as attached, marked as coming from the profile, and choosing it sends no request
+
+
+### Requirement: Connectors of the launch profile come from the profile
+On the start page, a connector that the launch profile declares (the agent's active profile when none is chosen), as the auth status reports, SHALL be shown in the picker as already attached and marked as coming from the profile, and choosing it SHALL select nothing. For an agent without profiles, the same SHALL hold for a connector that its configuration declares.
+
+#### Scenario: Connector of the launch profile
+- **WHEN** the start page launches on profile `work` and the auth status reports that `work` declares `linear`
+- **THEN** the start page's picker shows `linear` as attached, marked as coming from the profile, and choosing it selects nothing
+
+### Requirement: Signing in to an attached connector applies it to the session
+WHEN a connector attached by this app was skipped because it needs sign-in and the user then signs in, THEN the session's notice SHALL offer to use it in this session, which sends the session's list again, instead of starting a new session.
+
+#### Scenario: Sign in after attaching
+- **WHEN** `linear` is attached to the open session, the agent skipped it for a missing login, and the user signs in from the notice
+- **THEN** the notice offers "Use in this session", and choosing it sends `session/resume` with the session's list
+
+### Requirement: A server whose tools the agent leaves out says so
+WHEN an attached server is connected and the agent's inventory lists tools of it as left out and offers none of them, THEN its chip SHALL say that the agent's tool settings leave its tools out, instead of showing a plain tool count.
+
+#### Scenario: Tools hidden by the agent's settings
+- **WHEN** `docs` is attached and connected, and the inventory lists all 4 of its tools as left out with reason `denied`
+- **THEN** the `docs` chip says that the agent's tool settings leave its tools out
+
+#### Scenario: Tools offered
+- **WHEN** `docs` is connected and the inventory offers its tools
+- **THEN** the chip shows the tool count as before
+
 ### Requirement: A server whose secrets cannot be read is not sent
 WHEN the stored secrets of an attached server are missing or cannot be read, THEN the app SHALL leave that server out of the request, SHALL send the session's other attached servers, and SHALL show the server as attached with its secrets unavailable, with a way to try again and to edit it.
 
@@ -52,7 +100,11 @@ WHEN the stored secrets of an attached server are missing or cannot be read, THE
 - **THEN** the `session/load` request carries `docs` and not `api`, and the `api` chip shows that its secrets are unavailable
 
 ### Requirement: The composer's add menu attaches saved servers to the open session
-The `+` menu of the session composer SHALL list every saved server as a checkable item, checked when attached to the open session, plus "Add MCP server…" and "Manage MCP servers…". Checking or unchecking an item SHALL change the session's attached servers and send the session's full attached list to the agent.
+The `+` menu of the session composer SHALL list, directly after "Attach files" and without a separator or group label, every saved server (not the connectors) as a checkable item, checked when attached to the open session, plus "Add MCP server…". The menu SHALL NOT have a "Manage MCP servers…" item; the saved servers are managed in Settings → Connectors. Checking or unchecking an item SHALL change the session's attached servers and send the session's full attached list to the agent.
+
+#### Scenario: Menu items follow "Attach files"
+- **WHEN** the user opens the `+` menu of a session whose agent can replace servers and `docs` is saved
+- **THEN** the items are "Attach files", `docs` and "Add MCP server…", with no separator, no "MCP servers" label and no "Manage MCP servers…" item
 
 #### Scenario: Attach a server to the open session
 - **WHEN** the open session is idle and the user checks `docs` in the `+` menu
@@ -62,8 +114,19 @@ The `+` menu of the session composer SHALL list every saved server as a checkabl
 - **WHEN** `docs` and `search` are attached to the idle open session and the user unchecks `search`
 - **THEN** the app sends `session/resume` with `mcpServers` containing only `docs`
 
+### Requirement: "Add MCP server…" offers the saved servers
+"Add MCP server…" SHALL open a picker of the saved servers and connectors with a search field, each server shown with its name and its command or URL host and marked when already attached, and a "New server…" action that opens the form for a new server. Choosing a server SHALL attach it the same way as checking it in the menu. When there are no saved servers and no connectors, "Add MCP server…" SHALL open the form directly.
+
+#### Scenario: Attach a saved server from the picker
+- **WHEN** `docs` and `search` are saved, neither is attached to the idle open session, and the user opens "Add MCP server…" and chooses `search`
+- **THEN** the app sends `session/resume` with `mcpServers` containing `search`
+
+#### Scenario: Find a saved server by name
+- **WHEN** `docs` and `search` are saved and the user types `sea` into the picker's search field
+- **THEN** the picker shows `search` and not `docs`
+
 #### Scenario: Add and attach from the dialog
-- **WHEN** the user opens "Add MCP server…" from the session composer, fills in a valid server and confirms with "Add and attach"
+- **WHEN** the user opens "Add MCP server…" from the session composer, chooses "New server…" (or has no saved servers), fills in a valid server and confirms with "Add and attach"
 - **THEN** the server is saved and attached to the open session
 
 ### Requirement: Changes during a turn are applied when the session is idle
@@ -152,7 +215,7 @@ WHEN the user saves a change to the settings of a saved server that is attached 
 - **THEN** the app sends `session/resume` for that session with `api` carrying the new header value
 
 ### Requirement: The start page attaches servers to the new session
-The start page composer's `+` menu SHALL offer the same saved servers. The servers checked there SHALL be sent in `mcpServers` of `session/new` and SHALL become the new session's attached servers.
+The start page composer's `+` menu SHALL offer the same saved servers and the same "Add MCP server…" picker (which also lists the connectors), where choosing a server selects it for the next session. The servers checked there SHALL be sent in `mcpServers` of `session/new` and SHALL become the new session's attached servers.
 
 #### Scenario: New session with a server
 - **WHEN** the user checks `docs` on the start page and sends the first prompt

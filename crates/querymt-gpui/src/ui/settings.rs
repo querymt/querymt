@@ -58,7 +58,7 @@ const TABS: [(SettingsTab, IconName, &str, &str); 6] = [
         SettingsTab::Connectors,
         IconName::Plug,
         "Connectors",
-        "Your MCP servers, and sign-in to the connectors the agent needs.",
+        "MCP servers to attach to sessions, and sign-in to the ones that need it.",
     ),
 ];
 

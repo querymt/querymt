@@ -4,7 +4,7 @@
 //! protected by a mutex (acceptable: only accessed for routing, not during execution).
 
 use crate::acp::protocol::{
-    Error, ListSessionsRequest, ListSessionsResponse, McpServer, SessionConfigOption,
+    Error, ListSessionsRequest, ListSessionsResponse, SessionConfigOption,
     SessionConfigOptionCategory, SessionConfigSelectOption, SessionInfo, SessionMode,
     SessionModeState,
 };
@@ -18,11 +18,12 @@ use crate::agent::remote::scope::{MeshScopeId, scoped_event_relay, scoped_sessio
 use crate::agent::session_actor::SessionActor;
 use crate::error::AgentError;
 use crate::profile_host::ProfileMetadata;
-use kameo::actor::{ActorRef, Spawn};
+use kameo::actor::ActorRef;
+#[cfg(feature = "remote")]
+use kameo::actor::Spawn;
 #[cfg(feature = "remote")]
 use querymt_remote::MeshRuntimeHandle;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(feature = "remote")]
 use tokio::sync::mpsc;
@@ -462,37 +463,6 @@ impl SessionRegistry {
         self.exports.lock().set_mesh(mesh);
     }
 
-    /// Merge MCP servers from the agent config with any client-supplied servers.
-    ///
-    /// Config servers act as defaults; client-supplied servers with the same name
-    /// take precedence (client wins).
-    fn merged_mcp_servers(&self, req_servers: &[McpServer]) -> Vec<McpServer> {
-        // Start with config servers converted to ACP format.
-        let mut merged: Vec<McpServer> =
-            self.config.mcp_servers.iter().map(|s| s.to_acp()).collect();
-
-        // For each client-supplied server, replace any config server with the same
-        // name or append it if not present.
-        for req_server in req_servers {
-            let req_name = match req_server {
-                McpServer::Stdio(s) => s.name.as_str(),
-                McpServer::Http(s) => s.name.as_str(),
-                _ => continue,
-            };
-            if let Some(pos) = merged.iter().position(|s| match s {
-                McpServer::Stdio(cs) => cs.name == req_name,
-                McpServer::Http(cs) => cs.name == req_name,
-                _ => false,
-            }) {
-                merged[pos] = req_server.clone();
-            } else {
-                merged.push(req_server.clone());
-            }
-        }
-
-        merged
-    }
-
     /// Get a reference to the session actor for routing.
     pub fn get(&self, session_id: &str) -> Option<&SessionActorRef> {
         self.sessions.get(session_id)
@@ -582,70 +552,6 @@ impl SessionRegistry {
             self.remove(session_id);
         }
         same
-    }
-
-    pub async fn materialize_session_actor(
-        &mut self,
-        session_id: String,
-        cwd: Option<PathBuf>,
-        mcp_servers: &[McpServer],
-        initialize_fork: bool,
-        options: &mut SessionMaterializationOptions,
-    ) -> Result<SessionMaterialization, Error> {
-        let merged_mcp = self.merged_mcp_servers(mcp_servers);
-        let tool_state = crate::agent::core::McpToolState::empty();
-        let connect_ctx =
-            crate::agent::mcp::McpConnectContext::from_config(&self.config.mcp_servers)
-                .with_permissions(self.config.permissions.clone());
-        let mcp_services = crate::agent::protocol::build_mcp_state(
-            &merged_mcp,
-            &connect_ctx,
-            self.config.pending_elicitations(),
-            self.config.event_sink.clone(),
-            session_id.clone(),
-            &crate::agent::mcp::agent_implementation(),
-            tool_state.clone(),
-            cwd.as_deref(),
-        )
-        .await?;
-
-        if initialize_fork {
-            crate::session::runtime::SessionForkHelper::initialize_fork(
-                self.config.provider.history_store(),
-                &session_id,
-            )
-            .await
-            .map_err(|e| Error::internal_error().data(e.to_string()))?;
-        }
-
-        let runtime = SessionRuntime::new(cwd.clone(), mcp_services, tool_state);
-        #[cfg(feature = "remote")]
-        let actor = SessionActor::new(self.config.clone(), session_id.clone(), runtime.clone())
-            .with_mesh(if options.attach_mesh_handle {
-                self.exports.lock().mesh.clone()
-            } else {
-                None
-            });
-        #[cfg(not(feature = "remote"))]
-        let actor = { SessionActor::new(self.config.clone(), session_id.clone(), runtime.clone()) };
-        let actor_ref = SessionActor::spawn(actor);
-        let session_ref = SessionActorRef::from(actor_ref.clone());
-
-        self.sessions.insert(session_id.clone(), session_ref);
-        self.local_actor_refs
-            .insert(session_id.clone(), actor_ref.clone());
-
-        #[cfg(feature = "remote")]
-        {
-            let mut exports = self.exports.lock();
-            if options.register_in_dht {
-                exports.insert(&session_id, &actor_ref);
-            } else {
-                exports.remove(&session_id);
-            }
-        }
-
-        Ok(SessionMaterialization { actor_ref, runtime })
     }
 
     /// Remove a session actor from the registry.
@@ -828,86 +734,6 @@ impl SessionRegistry {
             matched_scope: registration.matched_scope,
         })
     }
-
-    /// Resume an existing session without history replay.
-    pub async fn resume_session(
-        &mut self,
-        req: crate::acp::protocol::ResumeSessionRequest,
-    ) -> Result<crate::acp::protocol::ResumeSessionResponse, Error> {
-        let session_id = req.session_id.to_string();
-        let _session = self
-            .config
-            .provider
-            .history_store()
-            .get_session(&session_id)
-            .await
-            .map_err(|e| Error::internal_error().data(e.to_string()))?
-            .ok_or_else(|| {
-                Error::invalid_params().data(serde_json::json!({
-                    "message": "session not found",
-                    "session_id": session_id,
-                }))
-            })?;
-
-        let cwd = if req.cwd.as_os_str().is_empty() {
-            None
-        } else {
-            if !req.cwd.is_absolute() {
-                return Err(Error::invalid_params().data(serde_json::json!({
-                    "message": "cwd must be an absolute path",
-                    "cwd": req.cwd.display().to_string(),
-                })));
-            }
-            Some(req.cwd.clone())
-        };
-
-        // If a local actor already exists for this session, reuse it instead
-        // of spawning a duplicate.
-        let already_materialized = self.local_actor_ref(&session_id).is_some();
-
-        if !already_materialized {
-            let _materialization = self
-                .materialize_session_actor(
-                    session_id.clone(),
-                    cwd,
-                    &req.mcp_servers,
-                    false,
-                    &mut SessionMaterializationOptions {
-                        attach_mesh_handle: true,
-                        register_in_dht: true,
-                    },
-                )
-                .await?;
-
-            self.config.emit_event(
-                &session_id,
-                querymt_agent_core::events::AgentEventKind::SessionCreated,
-            );
-        }
-
-        let session_ref = self
-            .sessions
-            .get(&session_id)
-            .ok_or_else(|| Error::internal_error().data("session actor missing after resume"))?
-            .clone();
-        let current_mode = session_ref.get_mode().await.map_err(Error::from)?;
-        let reasoning_effort = match session_ref.get_reasoning_effort().await {
-            Ok(effort) => effort,
-            Err(err) => {
-                tracing::warn!(
-                    session_id,
-                    error = %err,
-                    "failed to get session reasoning effort; using initial config"
-                );
-                self.config.provider.initial_config().reasoning_effort
-            }
-        };
-
-        Ok(crate::acp::protocol::ResumeSessionResponse::new()
-            .modes(mode_state(current_mode))
-            .config_options(config_options(current_mode, reasoning_effort)))
-    }
-
     /// List all sessions (queries the store, not the actors).
     pub async fn list_sessions(
         &self,
@@ -1406,7 +1232,9 @@ mod tests {
         let runtime = MeshRuntimeHandle::from(mesh.clone());
         let prepared = handle
             .session_materializer
-            .prepare_new_session(crate::acp::protocol::NewSessionRequest::new(PathBuf::new()))
+            .prepare_new_session(crate::acp::protocol::NewSessionRequest::new(
+                std::path::PathBuf::new(),
+            ))
             .await
             .unwrap();
         let id = &prepared.session_id;
@@ -1665,104 +1493,6 @@ mod tests {
         let req = ListSessionsRequest::new();
         let resp = f.registry.list_sessions(req).await.expect("list_sessions");
         assert!(resp.sessions.is_empty());
-    }
-
-    // ── merged_mcp_servers tests ─────────────────────────────────────────────
-
-    #[tokio::test]
-    async fn merged_mcp_servers_no_config_no_request() {
-        let f = RegistryFixture::new().await;
-        let merged = f.registry.merged_mcp_servers(&[]);
-        assert!(merged.is_empty());
-    }
-
-    #[tokio::test]
-    async fn merged_mcp_servers_config_only() {
-        let mut f = RegistryFixture::new().await;
-        // Inject an MCP server via config
-        Arc::get_mut(&mut f.registry.config)
-            .expect("single owner")
-            .mcp_servers
-            .push(crate::config::McpServerConfig::http(
-                "config-server",
-                "https://mcp.example.com/mcp",
-            ));
-
-        let merged = f.registry.merged_mcp_servers(&[]);
-        assert_eq!(merged.len(), 1);
-        assert!(matches!(&merged[0], McpServer::Http(s) if s.name == "config-server"));
-    }
-
-    #[tokio::test]
-    async fn merged_mcp_servers_request_only() {
-        let f = RegistryFixture::new().await;
-        let req_server = crate::acp::protocol::McpServerHttp::new(
-            "req-server".to_string(),
-            "https://req.example.com/mcp".to_string(),
-        );
-        let req_servers = vec![McpServer::Http(req_server)];
-
-        let merged = f.registry.merged_mcp_servers(&req_servers);
-        assert_eq!(merged.len(), 1);
-        assert!(matches!(&merged[0], McpServer::Http(s) if s.name == "req-server"));
-    }
-
-    #[tokio::test]
-    async fn merged_mcp_servers_request_overrides_config_by_name() {
-        let mut f = RegistryFixture::new().await;
-        Arc::get_mut(&mut f.registry.config)
-            .expect("single owner")
-            .mcp_servers
-            .push(crate::config::McpServerConfig::http(
-                "shared-name",
-                "https://config.example.com/mcp",
-            ));
-
-        // Request provides a different URL for the same name — should win.
-        let req_server = crate::acp::protocol::McpServerHttp::new(
-            "shared-name".to_string(),
-            "https://override.example.com/mcp".to_string(),
-        );
-        let req_servers = vec![McpServer::Http(req_server)];
-
-        let merged = f.registry.merged_mcp_servers(&req_servers);
-        // Still one entry, not two
-        assert_eq!(merged.len(), 1);
-        assert!(
-            matches!(&merged[0], McpServer::Http(s) if s.url == "https://override.example.com/mcp"),
-            "expected the request server to override the config server"
-        );
-    }
-
-    #[tokio::test]
-    async fn merged_mcp_servers_both_different_names() {
-        let mut f = RegistryFixture::new().await;
-        Arc::get_mut(&mut f.registry.config)
-            .expect("single owner")
-            .mcp_servers
-            .push(crate::config::McpServerConfig::http(
-                "config-server",
-                "https://config.example.com/mcp",
-            ));
-
-        let req_server = crate::acp::protocol::McpServerHttp::new(
-            "req-server".to_string(),
-            "https://req.example.com/mcp".to_string(),
-        );
-        let req_servers = vec![McpServer::Http(req_server)];
-
-        let merged = f.registry.merged_mcp_servers(&req_servers);
-        assert_eq!(merged.len(), 2);
-        let names: Vec<&str> = merged
-            .iter()
-            .map(|s| match s {
-                McpServer::Http(h) => h.name.as_str(),
-                McpServer::Stdio(s) => s.name.as_str(),
-                _ => "unknown",
-            })
-            .collect();
-        assert!(names.contains(&"config-server"));
-        assert!(names.contains(&"req-server"));
     }
 
     #[cfg(feature = "remote")]

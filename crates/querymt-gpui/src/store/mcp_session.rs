@@ -92,6 +92,9 @@ pub(crate) enum ChipState {
     Connected {
         tools: usize,
     },
+    /// Connected, but the agent's tool settings leave every tool of it out
+    /// (D14: a deny list, `strict_tools`, or a policy that excludes it).
+    LeftOut,
     /// The agent left it out; `error` is its reason. Retry sends the list
     /// again.
     Skipped {
@@ -197,16 +200,19 @@ impl AgentsStore {
         let Some(inventory) = self.tools(key).inventory() else {
             return Vec::new();
         };
-        let ours: Vec<&str> = self
+        let ours: Vec<String> = self
             .mcp_selection(key)
             .iter()
             .chain(self.mcp.attached(key))
-            .filter_map(|id| self.mcp.saved().iter().find(|s| &s.id == id))
-            .map(|s| s.name.as_str())
+            .filter_map(|id| {
+                // A connector the agent stopped listing is still this app's.
+                self.mcp_name(key.agent.as_str(), id)
+                    .or_else(|| super::mcp_servers::connector_name(id).map(str::to_owned))
+            })
             .collect();
         inventory
             .client_servers()
-            .filter(|s| !ours.contains(&s.name.as_str()))
+            .filter(|s| !ours.contains(&s.name))
             .map(|s| s.name.clone())
             .collect()
     }
@@ -230,17 +236,23 @@ impl AgentsStore {
 
         let mut chips = Vec::new();
         for id in self.mcp_selection(key) {
-            let Some(server) = self.mcp.saved().iter().find(|s| s.id == id) else {
+            let Some(name) = self.mcp_name(key.agent.as_str(), &id) else {
+                // A connector keeps its name; a deleted saved server has none.
+                let name = super::mcp_servers::connector_name(&id)
+                    .map_or_else(|| "Deleted server".into(), str::to_owned);
                 chips.push(McpChip {
                     id: Some(id),
-                    name: "Deleted server".into(),
+                    name,
                     state: ChipState::Missing,
                 });
                 continue;
             };
-            let row = inventory.and_then(|i| i.server(&server.name));
+            let row = inventory.and_then(|i| i.server(&name));
             let from_agent = || match row {
                 Some(row) => match row.status {
+                    Status::Connected if inventory.is_some_and(|i| i.hides_all(&name)) => {
+                        ChipState::LeftOut
+                    }
                     Status::Connected => ChipState::Connected {
                         tools: row.tool_count,
                     },
@@ -250,7 +262,7 @@ impl AgentsStore {
                     },
                     Status::Disconnected => ChipState::Disconnected,
                 },
-                None => match skipped.iter().find(|s| s.server == server.name) {
+                None => match skipped.iter().find(|s| s.server == name) {
                     Some(s) => ChipState::Skipped {
                         kind: s.kind,
                         error: s.error.clone(),
@@ -283,7 +295,7 @@ impl AgentsStore {
                 };
             chips.push(McpChip {
                 id: Some(id),
-                name: server.name.clone(),
+                name,
                 state: chip_state,
             });
         }
@@ -510,12 +522,15 @@ impl AgentsStore {
         cx.notify();
 
         let saved = self.mcp.saved().to_vec();
+        let connectors = self.mcp_connectors(key.agent.as_str());
         let secrets = self.mcp.secrets().clone();
         let key = key.clone();
         cx.spawn(async move |this, cx| {
             let sent = selection.clone();
             let built = cx
-                .background_spawn(async move { build_servers(&sent, &saved, &secrets) })
+                .background_spawn(
+                    async move { build_servers(&sent, &saved, &connectors, &secrets) },
+                )
                 .await;
             let params = resume_params(key.session.as_str(), &cwd, built.servers);
             let result = rpc.request_detailed("session/resume", params).await;
@@ -603,8 +618,9 @@ impl AgentsStore {
         };
         let applied = match outcome {
             Ok(inventory) => {
+                let name_of = |id: &String| self.mcp_name(key.agent.as_str(), id);
                 let unbuildable = |id: &String| {
-                    self.mcp.saved().iter().all(|s| &s.id != id)
+                    name_of(id).is_none()
                         || self
                             .mcp
                             .unavailable_ids(key)
@@ -612,9 +628,8 @@ impl AgentsStore {
                             .any(|unavailable| unavailable == id)
                 };
                 let reported = |id: &String| {
-                    self.mcp.saved().iter().any(|s| {
-                        &s.id == id && inventory.client_servers().any(|row| row.name == s.name)
-                    })
+                    name_of(id)
+                        .is_some_and(|name| inventory.client_servers().any(|row| row.name == name))
                 };
                 // What the agent reports, in the order of the selection. A
                 // server the app could not send stays attached, as the

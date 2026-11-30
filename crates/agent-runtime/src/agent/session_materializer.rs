@@ -318,8 +318,7 @@ impl SessionMaterializer {
         &self,
         request_mcp_servers: &[McpServer],
     ) -> Result<(), Error> {
-        let connect_ctx =
-            crate::agent::mcp::McpConnectContext::from_config(&self.config.mcp_servers);
+        let connect_ctx = crate::agent::mcp::McpConnectContext::for_agent(&self.config);
         crate::agent::mcp::validate_client_servers(request_mcp_servers, &connect_ctx)
     }
 
@@ -1913,9 +1912,8 @@ impl SessionMaterializer {
         Ok(())
     }
 
-    /// Internal: Materialize a session actor.
-    ///
-    /// This is the core heavy work that was previously in SessionRegistry::materialize_session_actor().
+    /// Internal: Materialize a session actor: connect its MCP servers, record
+    /// where each came from, and spawn the actor.
     async fn materialize_session_actor(
         &self,
         session_id: String,
@@ -2024,11 +2022,8 @@ impl SessionMaterializer {
         }
         let tool_state = crate::agent::core::McpToolState::empty();
         let connect_ctx =
-            crate::agent::mcp::McpConnectContext::from_config(&self.config.mcp_servers)
-                .with_permissions(self.config.permissions.clone())
-                .with_client_servers(crate::agent::mcp_server_set::client_names(&servers.client));
-        let effective_servers =
-            crate::agent::mcp_server_set::effective_servers(&servers.base, &servers.client);
+            crate::agent::mcp::McpConnectContext::for_session(&self.config, &servers.client);
+        let effective_servers = servers.effective();
         let mcp_services = crate::agent::protocol::build_mcp_state(
             &effective_servers,
             &connect_ctx,

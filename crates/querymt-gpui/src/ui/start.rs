@@ -244,9 +244,11 @@ pub(super) fn add_menu<T: McpHost>(
                     let _ = host.update(cx, |host, cx| attach_files(host, cx));
                 })
         };
-        // Group 7 adds "Show tools" after the MCP entries (the entries of
-        // `mcp_composer::entries` end with "Manage MCP servers…").
-        mcp_composer::add_menu_entries(menu.item(files), &section, &host)
+        let menu = mcp_composer::add_menu_entries(menu.item(files), &section, &host);
+        // "Show tools" follows the MCP entries, with no separator either; it
+        // does not depend on the agent replacing servers, only on the
+        // inventory method.
+        super::session_tools::add_menu_entry(menu, &host, cx)
     })
 }
 
@@ -416,11 +418,6 @@ impl McpHost for QmtApp {
     /// session starts on.
     fn mcp_target(&self, cx: &App) -> Option<McpTarget> {
         self.store.read(cx).primary_agent().map(McpTarget::Launch)
-    }
-
-    fn manage_mcp(&mut self, cx: &mut Context<Self>) {
-        self.settings_tab = super::settings::SettingsTab::Connectors;
-        self.go(Page::Settings, cx);
     }
 }
 

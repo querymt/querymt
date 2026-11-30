@@ -3,11 +3,15 @@
 ## MODIFIED Requirements
 
 ### Requirement: OAuth applies only to agent-configured servers
-The system SHALL apply OAuth to a session's MCP server only when the agent configuration declares an OAuth HTTP server with the same name and the same URL, and SHALL take the OAuth settings from the agent configuration. A request carrying a client-supplied server that requests OAuth without such a match SHALL fail with an error naming the server. A client-supplied server that overrides an agent-configured OAuth server with a different URL SHALL connect without OAuth credentials.
+The system SHALL apply OAuth to a session's MCP server only when the session's agent configuration, or else any profile of the agent, declares an OAuth HTTP server with the same name and URL, and SHALL take the OAuth settings from that declaration. A request with a client-supplied server that requests OAuth without such a match SHALL fail with an error naming the server. A client-supplied server overriding an agent-configured OAuth server with another URL SHALL connect without OAuth credentials.
 
 #### Scenario: Client-supplied server requests OAuth
 - **WHEN** an ACP client supplies an HTTP MCP server `other` with OAuth settings that is not declared in the agent configuration
 - **THEN** the request fails with an error stating that OAuth MCP servers must be declared in the agent configuration, naming `other`
+
+#### Scenario: Server declared by another profile
+- **WHEN** profile `work` declares OAuth server `linear` with URL `https://mcp.linear.app/mcp`, a session of profile `default` does not, and an ACP client attaches `linear` with that URL and OAuth to the session
+- **THEN** the server connects with the OAuth settings of `work`'s declaration and the stored `linear` login
 
 #### Scenario: Override with a different URL
 - **WHEN** an ACP client supplies a server named `linear` with a URL different from the agent-configured OAuth server `linear`
@@ -43,6 +47,24 @@ The system SHALL validate MCP server settings both when loading configuration fi
 - **THEN** the request fails with an error naming that server, no session is created, and the agent does not crash
 
 ## ADDED Requirements
+
+### Requirement: Disagreeing OAuth declarations of profiles are not used
+WHEN several profiles of the agent declare an OAuth MCP server of one name with different URLs or OAuth settings, and the session's configuration does not declare it, THEN the system SHALL NOT apply OAuth from any of those declarations.
+
+#### Scenario: Profiles disagree
+- **WHEN** profiles `work` and `home` declare OAuth server `linear` with different URLs and an ACP client attaches `linear` with OAuth to a session whose configuration does not declare it
+- **THEN** the request fails with an error naming `linear`
+
+### Requirement: The auth status reports the URL of OAuth MCP servers
+The auth status entry of an OAuth MCP server (`mcp:<server>`) SHALL carry the URL of its declaration in `mcp_url`, so that a client can attach the server to a session, the ids of the profiles that declare it in `mcp_profiles` (left out when none does), and `mcp_agent_config: true` when the agent configuration declares it (left out otherwise). Entries of model providers SHALL NOT carry these fields.
+
+#### Scenario: Connector URL
+- **WHEN** a client reads `_querymt/auth/status` and a profile declares OAuth server `linear` with URL `https://mcp.linear.app/mcp`
+- **THEN** the `mcp:linear` entry has `mcp_url` `https://mcp.linear.app/mcp`
+
+#### Scenario: Declaring profiles
+- **WHEN** profiles `alpha` and `gamma` declare OAuth server `shared` and profile `beta` does not
+- **THEN** the `mcp:shared` entry has `mcp_profiles` `["alpha", "gamma"]` and no `mcp_agent_config`
 
 ### Requirement: Client-supplied servers that fail to connect are skipped
 WHEN an MCP server supplied by an ACP client passes validation but fails to connect (its process does not start, the connection or handshake fails, or its tool listing fails), THEN the system SHALL skip it, continue the session with the remaining servers, log the failure, and report the server with the error text the same way as servers needing authorization.

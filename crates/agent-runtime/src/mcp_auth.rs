@@ -20,6 +20,47 @@ pub fn provider_id(server: &str) -> String {
     format!("{MCP_PROVIDER_PREFIX}{server}")
 }
 
+/// Layers a profile's MCP servers come from besides its own file: its
+/// `.agents/` layer, and the runtime built from it.
+pub const PROFILE_SOURCE_LAYERS: [&str; 2] = [".agents", "running"];
+
+/// Label of MCP servers that profile `profile_id` declares, for the auth
+/// status and its errors: `profile <id>`, or `profile <id> (<layer>)` for one
+/// of [`PROFILE_SOURCE_LAYERS`]. [`profile_of_source`] reads it back.
+pub fn profile_source(profile_id: &str, layer: Option<&str>) -> String {
+    debug_assert!(layer.is_none_or(|layer| PROFILE_SOURCE_LAYERS.contains(&layer)));
+    match layer {
+        Some(layer) => format!("profile {profile_id} ({layer})"),
+        None => format!("profile {profile_id}"),
+    }
+}
+
+/// The profile id of a [`profile_source`] label; `None` for other sources
+/// (the agent configuration).
+pub fn profile_of_source(source: &str) -> Option<&str> {
+    let rest = source.strip_prefix("profile ")?;
+    Some(
+        PROFILE_SOURCE_LAYERS
+            .iter()
+            .find_map(|layer| rest.strip_suffix(&format!(" ({layer})")))
+            .unwrap_or(rest),
+    )
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn profile_source_reads_back() {
+        for layer in [None, Some(".agents"), Some("running")] {
+            let label = profile_source("work (old)", layer);
+            assert_eq!(profile_of_source(&label), Some("work (old)"), "{label}");
+        }
+        assert_eq!(profile_of_source("agent configuration"), None);
+    }
+}
+
 /// Server name of an `mcp:<server>` provider id.
 pub fn server_of_provider(provider: &str) -> Option<&str> {
     provider.strip_prefix(MCP_PROVIDER_PREFIX)

@@ -158,9 +158,7 @@ pub(crate) async fn apply_server_change(
         .iter()
         .map(|server| get_mcp_server_name(server).to_string())
         .collect();
-    let connect_ctx = crate::agent::mcp::McpConnectContext::from_config(&config.mcp_servers)
-        .with_permissions(config.permissions.clone())
-        .with_client_servers(client_names(&requested_client));
+    let connect_ctx = crate::agent::mcp::McpConnectContext::for_session(config, &requested_client);
     // As at materialization: only managed-checkout sessions run their MCP
     // servers inside the bound workspace.
     let cwd = if runtime.managed_checkout.get() == Some(&true) {

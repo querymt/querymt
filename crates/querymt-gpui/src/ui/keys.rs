@@ -23,6 +23,7 @@ use serde::Deserialize;
 use super::session_pane::Blocked;
 use super::{Page, QmtApp, ToggleSidebar};
 use crate::session::commands::CommandTraits;
+use crate::session::open::SessionKey;
 use crate::store::{LAUNCH_REASONING, SessionSummary};
 use crate::theme::{self, Appearance, ThemeId, palette};
 use crate::util::workspace_name;
@@ -141,6 +142,8 @@ enum PaletteTarget {
     SelectTheme,
     /// A row of the theme list.
     Theme(ThemeId),
+    /// "Show tools": the tools sheet of the open session.
+    ShowTools(SessionKey),
     /// "Text and fonts…": Settings > Appearance, where the Text card is.
     TextSettings,
 }
@@ -618,6 +621,11 @@ impl QmtApp {
                 cx.notify();
                 return;
             }
+            PaletteTarget::ShowTools(key) => {
+                // The sheet takes the focus and gives it back when it closes.
+                super::session_tools::open_tools_sheet(self.store.clone(), key, window, cx);
+                return;
+            }
             PaletteTarget::ToggleSidebar => self.toggle_sidebar(cx),
             PaletteTarget::RunSetup => return self.open_setup(None, cx),
             PaletteTarget::Page(page) => self.go(page, cx),
@@ -992,6 +1000,18 @@ impl QmtApp {
                         .keywords(["automation"]),
                 );
             }
+        }
+        if self.page == Page::Session
+            && let Some(key) = super::session_tools::offered_for(self.pane.read(cx), cx)
+        {
+            actions.push(
+                PaletteEntry::new(
+                    "Show tools",
+                    IconName::Wrench,
+                    PaletteTarget::ShowTools(key),
+                )
+                .keywords(["mcp", "servers", "inventory"]),
+            );
         }
         actions.push(
             PaletteEntry::new(
@@ -1386,6 +1406,53 @@ mod tests {
         assert!(entry_labels(&found, "Slash commands").is_empty());
     }
 
+    fn with_tools_method(store: &mut AgentsStore) {
+        store.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+            "methods": ["querymt/session/tools"],
+        }));
+    }
+
+    /// Spec "Open the tools view" / "Agent without inventory": the palette
+    /// offers "Show tools" for the open session when its agent lists
+    /// `querymt/session/tools`, only on the session page, and picking it
+    /// reads the inventory.
+    #[gpui_kit::test]
+    fn palette_offers_show_tools(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            Page::Session,
+            Some(session_with(two_commands())),
+            with_tools_method,
+        );
+        let all = groups(cx, &rig);
+        assert!(
+            entry_labels(&all, "Actions").contains(&"Show tools".to_string()),
+            "{:?}",
+            entry_labels(&all, "Actions")
+        );
+        let target = target_of(&all, "Show tools");
+        assert!(matches!(&target, PaletteTarget::ShowTools(key) if key.session.as_str() == "s1"));
+        pick(cx, &rig, target);
+        let read: Vec<Value> = sent(&rig)
+            .into_iter()
+            .filter(|r| r["method"] == "querymt/session/tools")
+            .collect();
+        assert_eq!(read.len(), 1, "the inventory of the session is read");
+        assert_eq!(read[0]["params"]["sessionId"], "s1");
+
+        // Not on the start page.
+        let start = self::rig(cx, Page::Start, None, with_tools_method);
+        assert!(!entry_labels(&groups(cx, &start), "Actions").contains(&"Show tools".to_string()));
+        // Not for an agent that does not list the method.
+        let plain = self::rig(
+            cx,
+            Page::Session,
+            Some(session_with(two_commands())),
+            |_| {},
+        );
+        assert!(!entry_labels(&groups(cx, &plain), "Actions").contains(&"Show tools".to_string()));
+    }
+
     /// Regression: with the groups in their built order, `comp` listed the
     /// action `Schedule a prompt…` (its letters are scattered over the label)
     /// above the command `compact`, and Enter ran the weaker match.
@@ -1559,6 +1626,7 @@ mod tests {
                         | PaletteTarget::ToggleSidebar
                         | PaletteTarget::SchedulePrompt
                         | PaletteTarget::ScheduleCurrentSession
+                        | PaletteTarget::ShowTools(_)
                         | PaletteTarget::RunSetup,
                         "Actions",
                     ) => {}

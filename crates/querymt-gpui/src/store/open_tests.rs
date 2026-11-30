@@ -502,7 +502,7 @@ mod attached_servers {
     use super::{Agent, launch, launch_request, serve_launches};
     use crate::session::open::SessionKey;
     use crate::store::mcp_secrets::{SecretError, testing};
-    use crate::store::mcp_servers::{McpForm, McpKind, McpServers};
+    use crate::store::mcp_servers::{McpForm, McpKind, McpServers, connector_id};
     use crate::store::{Persisted, RemoteOwner, SessionSummary};
 
     pub(super) fn docs() -> McpForm {
@@ -704,7 +704,7 @@ mod attached_servers {
         // Nor is it checked for the next session any more.
         cx.update(|cx| {
             assert_eq!(
-                agent.store.read(cx).launch_mcp(),
+                agent.store.read(cx).launch_mcp("test-agent"),
                 std::slice::from_ref(&api_id)
             )
         });
@@ -752,11 +752,14 @@ mod attached_servers {
                 s.toggle_launch_mcp(&docs_id, cx);
                 s.toggle_launch_mcp(&api_id, cx);
                 s.toggle_launch_mcp(&api_id, cx); // unchecked again
-                assert_eq!(s.launch_mcp(), std::slice::from_ref(&docs_id));
+                // A connector this agent does not list is neither shown
+                // nor sent for it.
+                s.toggle_launch_mcp(&connector_id("elsewhere"), cx);
+                assert_eq!(s.launch_mcp("test-agent"), std::slice::from_ref(&docs_id));
             })
         });
         let mut request = launch_request("test-agent", "/a", "hi");
-        request.mcp = cx.update(|cx| agent.store.read(cx).launch_mcp().to_vec());
+        request.mcp = cx.update(|cx| agent.store.read(cx).launch_mcp("test-agent"));
         let task = launch(cx, &agent, request);
 
         let new = agent
@@ -781,7 +784,15 @@ mod attached_servers {
                 store.mcp.attached(&key("s-a")),
                 std::slice::from_ref(&docs_id)
             );
-            assert!(store.launch_mcp().is_empty(), "the choice is used up");
+            assert!(
+                store.launch_mcp("test-agent").is_empty(),
+                "the choice is used up"
+            );
+            assert_eq!(
+                store.launch.mcp,
+                [connector_id("elsewhere")],
+                "another agent's choice stays"
+            );
         });
         // A launch without a choice sends none.
         let plain = launch(cx, &agent, launch_request("test-agent", "/b", "hi"));
@@ -1350,6 +1361,107 @@ mod attach_changes {
             chips(&rig, cx),
             [("api".into(), ChipState::Connected { tools: 2 })]
         );
+    }
+
+    /// The agent lists OAuth server `linear` (a connector, design D13).
+    fn list_connector(rig: &Rig, cx: &mut TestAppContext, signed_in: bool) {
+        cx.update(|cx| {
+            rig.agent.store.update(cx, |s, cx| {
+                s.runtime_mut_for_test("test-agent").mcp_servers =
+                    vec![crate::store::ProviderAuth {
+                        provider: "mcp:linear".into(),
+                        display_name: "MCP: linear".into(),
+                        oauth_status: Some(
+                            if signed_in {
+                                "connected"
+                            } else {
+                                "not_authenticated"
+                            }
+                            .into(),
+                        ),
+                        supports_oauth: true,
+                        mcp_url: Some("https://mcp.linear.app/mcp".into()),
+                        ..Default::default()
+                    }];
+                s.sync_mcp_snapshots(cx);
+            })
+        });
+    }
+
+    /// Spec "Attach a connector to a running session": it goes as an HTTP
+    /// server with its URL and the OAuth marker, no headers, and its chip
+    /// works like a saved server's.
+    #[gpui_kit::test]
+    fn attach_a_connector_to_a_running_session(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        list_connector(&rig, cx, true);
+        let linear = crate::store::mcp_servers::connector_id("linear");
+        let choices: Vec<(String, Option<bool>)> = cx.update(|cx| {
+            rig.agent
+                .store
+                .read(cx)
+                .mcp_choices("test-agent")
+                .into_iter()
+                .map(|c| (c.name, c.connector))
+                .collect()
+        });
+        assert_eq!(
+            choices,
+            [
+                ("api".into(), None),
+                ("docs".into(), None),
+                ("linear".into(), Some(true)),
+                ("search".into(), None),
+            ],
+            "one list by name"
+        );
+
+        toggle(&rig, cx, &linear);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(resumes.len(), 1);
+        assert_eq!(
+            resumes[0]["params"]["mcpServers"],
+            json!([{
+                "type": "http",
+                "name": "linear",
+                "url": "https://mcp.linear.app/mcp",
+                "headers": [],
+                "_meta": { "querymt": { "auth": { "type": "oauth" } } },
+            }])
+        );
+        settle(
+            &rig,
+            cx,
+            &resumes[0],
+            json!([row("linear", "connected", 3)]),
+        );
+        assert_eq!(attached(&rig, cx), std::slice::from_ref(&linear));
+        assert_eq!(
+            chips(&rig, cx),
+            [("linear".into(), ChipState::Connected { tools: 3 })]
+        );
+    }
+
+    /// Spec "Connector no longer listed": an attached connector the agent
+    /// does not list any more is left out of requests and shown missing,
+    /// under its own name.
+    #[gpui_kit::test]
+    fn connector_no_longer_listed(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        list_connector(&rig, cx, true);
+        let linear = crate::store::mcp_servers::connector_id("linear");
+        attach_applied(&rig, cx, &linear, json!([row("linear", "connected", 1)]));
+        cx.update(|cx| {
+            rig.agent.store.update(cx, |s, cx| {
+                s.runtime_mut_for_test("test-agent").mcp_servers.clear();
+                s.sync_mcp_snapshots(cx);
+            })
+        });
+        assert_eq!(chips(&rig, cx), [("linear".into(), ChipState::Missing)]);
+        let snapshot = cx.update(|cx| rig.agent.store.read(cx).mcp_snapshot(&key("s")));
+        let built = snapshot.build();
+        assert!(built.servers.is_empty(), "not sent");
+        assert_eq!(built.missing, [linear]);
     }
 
     #[gpui_kit::test]

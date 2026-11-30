@@ -118,15 +118,81 @@ struct ConfiguredOAuthServer {
     auth: McpAuth,
 }
 
+impl ConfiguredOAuthServer {
+    fn of(server: &McpServerConfig) -> Option<Self> {
+        match server {
+            McpServerConfig::Http {
+                name,
+                url,
+                auth: Some(auth),
+                ..
+            } => Some(Self {
+                name: name.clone(),
+                url: url.clone(),
+                auth: auth.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Same name, URL (normalised) and OAuth settings.
+    fn same_as(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.auth == other.auth
+            && crate::mcp_auth::same_url(&self.url, &other.url)
+    }
+}
+
+/// OAuth MCP servers declared outside a runtime's own configuration: by the
+/// other profiles of the agent (design D13 of `attach-session-mcp-servers`).
+///
+/// The profile runtime manager shares one of these with every runtime it
+/// builds and fills it whenever it reads the profiles' MCP declarations
+/// (before it builds its first runtime, and for every auth status or
+/// sign-in). A
+/// client-supplied server that asks for OAuth is accepted when one of these
+/// declares it. Clones share the same list; an agent without profiles keeps
+/// it empty.
+#[derive(Clone, Default)]
+pub struct SharedOAuthServers(std::sync::Arc<arc_swap::ArcSwap<Vec<McpServerConfig>>>);
+
+impl std::fmt::Debug for SharedOAuthServers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SharedOAuthServers")
+            .field(&self.0.load().len())
+            .finish()
+    }
+}
+
+impl SharedOAuthServers {
+    /// Replace the list with the OAuth HTTP servers among `declarations`.
+    pub fn set(&self, declarations: impl IntoIterator<Item = McpServerConfig>) {
+        let oauth: Vec<McpServerConfig> = declarations
+            .into_iter()
+            .filter(|server| ConfiguredOAuthServer::of(server).is_some())
+            .collect();
+        self.0.store(std::sync::Arc::new(oauth));
+    }
+
+    /// The declarations last set.
+    pub fn load(&self) -> std::sync::Arc<Vec<McpServerConfig>> {
+        self.0.load_full()
+    }
+}
+
 /// Connect-time context shared by every server of a session.
 ///
-/// Carries the OAuth servers declared in the **agent configuration**. OAuth is
-/// only ever applied to a session server that matches one of them, so a
+/// Carries the OAuth servers declared in the **agent configuration**, and
+/// those the agent's other profiles declare ([`SharedOAuthServers`]). OAuth
+/// is only ever applied to a session server that matches one of them, so a
 /// client-supplied server cannot borrow stored credentials for another URL or
 /// bring its own OAuth settings.
 #[derive(Clone)]
 pub(crate) struct McpConnectContext {
     oauth_servers: Vec<ConfiguredOAuthServer>,
+    /// OAuth servers of the agent's other profiles that agree with each
+    /// other and that the configuration does not declare with OAuth itself.
+    shared_oauth_servers: Vec<ConfiguredOAuthServer>,
     /// Where OAuth credentials are read from (the system keyring by default).
     secret_backend: std::sync::Arc<dyn crate::mcp_auth::SecretBackend>,
     /// Approval lists, checked against discovered tools to flag typos.
@@ -140,6 +206,7 @@ impl Default for McpConnectContext {
     fn default() -> Self {
         Self {
             oauth_servers: Vec::new(),
+            shared_oauth_servers: Vec::new(),
             secret_backend: std::sync::Arc::new(crate::mcp_auth::KeyringBackend),
             permissions: crate::config::Permissions::default(),
             client_servers: std::collections::HashSet::new(),
@@ -151,6 +218,7 @@ impl std::fmt::Debug for McpConnectContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpConnectContext")
             .field("oauth_servers", &self.oauth_servers)
+            .field("shared_oauth_servers", &self.shared_oauth_servers)
             .finish_non_exhaustive()
     }
 }
@@ -200,24 +268,55 @@ impl McpConnectContext {
     pub(crate) fn from_config(servers: &[McpServerConfig]) -> Self {
         let oauth_servers = servers
             .iter()
-            .filter_map(|server| match server {
-                McpServerConfig::Http {
-                    name,
-                    url,
-                    auth: Some(auth),
-                    ..
-                } => Some(ConfiguredOAuthServer {
-                    name: name.clone(),
-                    url: url.clone(),
-                    auth: auth.clone(),
-                }),
-                _ => None,
-            })
+            .filter_map(ConfiguredOAuthServer::of)
             .collect();
         Self {
             oauth_servers,
             ..Self::default()
         }
+    }
+
+    /// The context of a session of `config`: its own OAuth servers, then
+    /// those of the agent's other profiles.
+    pub(crate) fn for_agent(config: &crate::agent::agent_config::AgentConfig) -> Self {
+        Self::from_config(&config.mcp_servers)
+            .with_shared_oauth_servers(&config.shared_oauth_servers.load())
+    }
+
+    /// The context for connecting the servers of a session of `config` whose
+    /// client-supplied servers are `client`.
+    pub(crate) fn for_session(
+        config: &crate::agent::agent_config::AgentConfig,
+        client: &[McpServer],
+    ) -> Self {
+        Self::for_agent(config)
+            .with_permissions(config.permissions.clone())
+            .with_client_servers(crate::agent::mcp_server_set::client_names(client))
+    }
+
+    /// Also accept the OAuth servers `declarations` (other profiles) declare.
+    /// A name the configuration declares with OAuth keeps its own
+    /// declaration; a name the declarations give different URLs or settings
+    /// is not taken from them (one login cannot serve both).
+    #[must_use]
+    pub(crate) fn with_shared_oauth_servers(mut self, declarations: &[McpServerConfig]) -> Self {
+        let mut shared: Vec<ConfiguredOAuthServer> = Vec::new();
+        let mut conflicting = std::collections::HashSet::new();
+        for server in declarations.iter().filter_map(ConfiguredOAuthServer::of) {
+            if self.oauth_servers.iter().any(|own| own.name == server.name) {
+                continue;
+            }
+            match shared.iter().find(|s| s.name == server.name) {
+                Some(seen) if !seen.same_as(&server) => {
+                    conflicting.insert(server.name.clone());
+                }
+                Some(_) => {}
+                None => shared.push(server),
+            }
+        }
+        shared.retain(|server| !conflicting.contains(&server.name));
+        self.shared_oauth_servers = shared;
+        self
     }
 
     /// Decide the OAuth settings for a session server (D8 scope rules).
@@ -231,7 +330,10 @@ impl McpConnectContext {
     /// - A server that requests OAuth but shares its name with an OAuth config
     ///   server (different URL, e.g. a copied config entry) also connects
     ///   without OAuth.
-    /// - A server that requests OAuth without any such name is rejected.
+    /// - Otherwise a server that requests OAuth and matches an OAuth server of
+    ///   another profile ([`SharedOAuthServers`]) by name and URL gets that
+    ///   declaration's settings.
+    /// - A server that requests OAuth without any such match is rejected.
     ///
     /// # Errors
     /// Returns an error naming the server when OAuth is requested without a
@@ -258,6 +360,14 @@ impl McpConnectContext {
         // (e.g. copied from the config entry).
         if self.oauth_servers.iter().any(|c| c.name == *name) {
             return Ok(None);
+        }
+        // Declared by another profile of the agent, with this URL.
+        if let Some(shared) = self
+            .shared_oauth_servers
+            .iter()
+            .find(|c| c.name == *name && crate::mcp_auth::same_url(&c.url, url))
+        {
+            return Ok(Some(shared.auth.clone()));
         }
         bail!("OAuth MCP servers must be declared in the agent configuration: {name}")
     }
@@ -651,6 +761,86 @@ mod tests {
                 .resolve_oauth(&session)
                 .is_err()
         );
+    }
+
+    /// Spec mcp-server-connection / Server declared by another profile: a
+    /// client server matching another profile's OAuth server by name and URL
+    /// gets that declaration's settings (never the client's).
+    #[test]
+    fn server_declared_by_another_profile() {
+        let work =
+            McpServerConfig::http("jira", "https://jira.test/mcp").with_auth(oauth_with(&["work"]));
+        let context = ctx().with_shared_oauth_servers(&[
+            work.clone(),
+            // Not OAuth: never a declaration.
+            McpServerConfig::http("plain2", "https://plain2.test/mcp"),
+            // The configuration's own `linear` wins over another profile's.
+            McpServerConfig::http("linear", "https://other.linear.test/mcp")
+                .with_auth(oauth_with(&["other"])),
+        ]);
+        let session =
+            McpServerConfig::http("jira", "https://JIRA.test/mcp").with_auth(oauth_with(&["x"]));
+        assert_eq!(
+            context.resolve_oauth(&session).unwrap(),
+            Some(oauth_with(&["work"]))
+        );
+        // Another URL than declared: not that server.
+        let elsewhere = McpServerConfig::http("jira", "https://evil.test/mcp").with_auth(oauth());
+        assert!(context.resolve_oauth(&elsewhere).is_err());
+        let own =
+            McpServerConfig::http("linear", "https://other.linear.test/mcp").with_auth(oauth());
+        assert_eq!(
+            context.resolve_oauth(&own).unwrap(),
+            None,
+            "an override of the configuration's own server, as before"
+        );
+        let plain = McpServerConfig::http("plain2", "https://plain2.test/mcp").with_auth(oauth());
+        assert!(context.resolve_oauth(&plain).is_err());
+        // Without the profiles' declarations it is rejected, as before.
+        assert!(ctx().resolve_oauth(&session).is_err());
+    }
+
+    /// Spec mcp-server-connection / Profiles disagree: no OAuth from
+    /// declarations of one name that differ; identical ones are fine.
+    #[test]
+    fn profiles_disagree() {
+        let a = McpServerConfig::http("jira", "https://a.test/mcp").with_auth(oauth());
+        let b = McpServerConfig::http("jira", "https://b.test/mcp").with_auth(oauth());
+        let context = ctx().with_shared_oauth_servers(&[a.clone(), b.clone()]);
+        for session in [a.clone(), b] {
+            let msg = context.resolve_oauth(&session).unwrap_err().to_string();
+            assert!(msg.ends_with(": jira"), "{msg}");
+        }
+        let scopes =
+            McpServerConfig::http("jira", "https://a.test/mcp").with_auth(oauth_with(&["more"]));
+        assert!(
+            ctx()
+                .with_shared_oauth_servers(&[a.clone(), scopes])
+                .resolve_oauth(&a)
+                .is_err(),
+            "other OAuth settings disagree too"
+        );
+        assert!(
+            ctx()
+                .with_shared_oauth_servers(&[a.clone(), a.clone()])
+                .resolve_oauth(&a)
+                .unwrap()
+                .is_some(),
+            "the same declaration twice agrees"
+        );
+    }
+
+    #[test]
+    fn shared_oauth_servers_keep_oauth_declarations_only() {
+        let shared = SharedOAuthServers::default();
+        let clone = shared.clone();
+        shared.set([
+            McpServerConfig::http("jira", "https://jira.test/mcp").with_auth(oauth()),
+            McpServerConfig::http("plain", "https://plain.test/mcp"),
+            McpServerConfig::stdio("local", "cmd"),
+        ]);
+        let names: Vec<_> = clone.load().iter().map(|s| s.name().to_string()).collect();
+        assert_eq!(names, ["jira"], "clones share the list");
     }
 
     #[test]

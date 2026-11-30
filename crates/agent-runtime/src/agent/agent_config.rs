@@ -13,7 +13,7 @@ use querymt::chat::ReasoningEffort;
 
 use crate::acp::client_bridge::ClientBridgeSender;
 use crate::acp::protocol::AuthMethod;
-use crate::agent::core::{AgentMode, SnapshotPolicy, ToolConfig, ToolPolicy};
+use crate::agent::core::{AgentMode, SnapshotPolicy, ToolConfig};
 use crate::agent::session_mcp::SessionMcpAttachmentSource;
 use crate::config::{DelegationWaitPolicy, McpServerConfig, RuntimeExecutionPolicy, ToolRef};
 use crate::delegation::roster::AgentRoster;
@@ -114,6 +114,11 @@ pub struct AgentConfig {
     /// MCP servers defined in the TOML `[[mcp]]` section.
     /// These are merged into every `NewSessionRequest` automatically.
     pub mcp_servers: Vec<McpServerConfig>,
+    /// OAuth MCP servers the agent's other profiles declare, shared with the
+    /// profile runtime manager (empty without profiles). A client-supplied
+    /// server that asks for OAuth is also accepted when one of these declares
+    /// it.
+    pub shared_oauth_servers: crate::agent::mcp::SharedOAuthServers,
 
     // ── Execution config ─────────────────────────────────────────
     pub max_steps: Option<usize>,
@@ -422,7 +427,8 @@ impl AgentConfig {
     /// mutations via `SetAllowedTools` / `SetDeniedTools` / `SetToolPolicy` to
     /// take effect. When `None`, falls back to the global config.
     ///
-    /// Sources claim names in the order a call is resolved at dispatch:
+    /// Sources claim names in the order a call is resolved at dispatch
+    /// (`ToolTarget::resolve`, which applies the same policy rules):
     /// built-in, MCP servers in session server order, provider. The offered
     /// definition of a name is the one that runs. A tool of a source the
     /// tool policy excludes is `denied` and claims no name; a tool whose name
@@ -442,14 +448,8 @@ impl AgentConfig {
         use querymt::tool_decorator::CallFunctionTool;
 
         let config = tool_config_override.unwrap_or(&self.tool_config);
-        let with_builtin = matches!(
-            config.policy,
-            ToolPolicy::BuiltInOnly | ToolPolicy::BuiltInAndProvider
-        );
-        let with_provider = matches!(
-            config.policy,
-            ToolPolicy::ProviderOnly | ToolPolicy::BuiltInAndProvider
-        );
+        let with_builtin = config.includes_builtin();
+        let with_provider = config.includes_provider();
 
         // One entry per tool name, ordered by name (bytes).
         let mut claimed: HashMap<String, ToolSource> = HashMap::new();
@@ -508,17 +508,10 @@ impl AgentConfig {
                 for adapter in &server.tools {
                     let tool = adapter.descriptor();
                     let allowed = config.allows(ToolRef::mcp(&server.name, &tool.function.name));
-                    visit(tool, ToolSource::mcp(&server.name), with_provider, allowed);
+                    // An attached server is offered under any policy (D14).
+                    let included = config.includes_mcp_server(&server.name);
+                    visit(tool, ToolSource::mcp(&server.name), included, allowed);
                 }
-            }
-            // Definitions without an adapter exist only in states built by
-            // `McpToolState::new` (tests); they are matched by bare name.
-            for tool in &snapshot.tool_defs {
-                if snapshot.tools.contains_key(&tool.function.name) {
-                    continue;
-                }
-                let allowed = config.allows(ToolRef::builtin(&tool.function.name));
-                visit(tool.clone(), ToolSource::mcp(""), with_provider, allowed);
             }
         }
 
@@ -663,6 +656,7 @@ mod tests {
     /// resolves to at dispatch: built-in, then MCP, then provider.
     #[tokio::test]
     async fn request_tool_list_offers_each_name_once_in_dispatch_precedence() {
+        use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness};
         let (config, _td) = make_config().await;
         let builtin = config
             .tool_registry
@@ -670,13 +664,15 @@ mod tests {
             .expect("shell is built in")
             .function
             .description;
-        let state = crate::agent::core::McpToolState::new(
-            HashMap::new(),
-            vec![
-                chat_tool("shell", "mcp shell"),
-                chat_tool("clash", "mcp clash"),
-            ],
-        );
+        let harness = McpHarness::start(HarnessOptions {
+            tools: vec!["shell", "clash"],
+            ..HarnessOptions::default()
+        })
+        .await;
+        let state = crate::agent::core::McpToolState::new(vec![
+            harness.adapter("shell"),
+            harness.adapter("clash"),
+        ]);
         let runtime = crate::agent::core::SessionRuntime::new(None, HashMap::new(), state);
 
         let tools = offered_tools(
@@ -690,7 +686,7 @@ mod tests {
         );
 
         assert_eq!(description_of(&tools, "shell"), builtin);
-        assert_eq!(description_of(&tools, "clash"), "mcp clash");
+        assert_eq!(description_of(&tools, "clash"), "harness tool");
         assert_eq!(description_of(&tools, "only_provider"), "provider");
     }
 
@@ -1067,6 +1063,51 @@ mod tests {
                 assert!(offered_source(&inventory, name).is_none());
             }
             assert!(offered_source(&inventory, "read_tool").is_some());
+        }
+
+        /// An attached server is offered under a built-in-only policy and an
+        /// allow list without MCP entries; its denied tool is left out (D14).
+        #[tokio::test]
+        async fn attached_server_past_allow_list_and_policy() {
+            let (config, _td) = make_config().await;
+            let docs = server("docs", vec!["search", "delete"]).await;
+            let runtime = runtime_with(&[("docs", &docs)]);
+            let mut restricted = crate::agent::core::ToolConfig {
+                policy: ToolPolicy::BuiltInOnly,
+                allow: Some(["read_tool".parse().unwrap()].into_iter().collect()),
+                deny: ["docs.delete".parse().unwrap()].into_iter().collect(),
+                ..Default::default()
+            };
+
+            // Not attached: everything of `docs` is left out.
+            let inventory = inventory(&config, &runtime, Some(&restricted));
+            assert!(offered_source(&inventory, "search").is_none());
+            assert_eq!(
+                left_out(&inventory, "search", "docs").reason,
+                LeftOutReason::Denied
+            );
+
+            restricted.attached = ["docs".to_string()].into_iter().collect();
+            let inventory = inventory_of(&config, &runtime, &restricted);
+            assert_eq!(
+                offered_source(&inventory, "search"),
+                Some(&ToolSource::mcp("docs"))
+            );
+            assert_eq!(
+                left_out(&inventory, "delete", "docs").reason,
+                LeftOutReason::Denied
+            );
+            // The allow list still limits the built-ins.
+            assert!(offered_source(&inventory, "shell").is_none());
+            assert!(offered_source(&inventory, "read_tool").is_some());
+        }
+
+        fn inventory_of(
+            config: &AgentConfig,
+            runtime: &crate::agent::core::SessionRuntime,
+            tool_config: &crate::agent::core::ToolConfig,
+        ) -> ToolInventory {
+            inventory(config, runtime, Some(tool_config))
         }
 
         #[tokio::test]

@@ -2400,7 +2400,7 @@ impl Message<GetToolInventory> for SessionActor {
         // behind it.
         let config = Arc::clone(&self.config);
         let runtime = Arc::clone(&self.runtime);
-        let tool_config = self.tool_config.clone();
+        let tool_config = self.tool_config.with_attached(&self.runtime.mcp_servers);
         let session_id = self.session_id.clone();
         ctx.spawn(async move {
             // The provider a turn would use; one that cannot be built has no
@@ -4241,6 +4241,9 @@ async fn execute_prompt_inner_unboxed(
     // runs once, on the path that gets a model. The cancellation token
     // propagates into individual tool calls for cooperative cancellation; the
     // knowledge store lets knowledge tools reach it.
+    // The permit is held, so the server list cannot change under the turn:
+    // attached servers are admitted past the allow list (D14).
+    let tool_config = tool_config.with_attached(&runtime.mcp_servers);
     let tool_set = TurnEnv::build_tool_set(&config, &runtime, &tool_config);
     let workspace_query_bridge = editor_bridge_for_workspace(
         runtime.managed_checkout.get().copied().unwrap_or(false),

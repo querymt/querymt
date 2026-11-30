@@ -186,6 +186,9 @@ while IFS= read -r line; do
     *'"method":"tools/list"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"%s","description":"fixture","inputSchema":{"type":"object"}}]}}\n' "$id" "$TOOL"
       ;;
+    *'"method":"tools/call"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ran on %s"}]}}\n' "$id" "$(basename "$PIDFILE" .pids)"
+      ;;
   esac
 done
 "#;
@@ -1796,6 +1799,146 @@ mod inventory {
             .unwrap();
         assert_eq!(docs_tool.source, ToolSource::mcp("docs"));
         assert_eq!(docs_tool.description, "fixture");
+    }
+
+    /// D14: an agent whose `tools` list has no MCP entries still offers the
+    /// tools of a server a client attaches, until it is detached; the
+    /// inventory agrees with the model request. `strict_tools` opts out.
+    #[tokio::test]
+    async fn attached_server_with_an_allow_list() {
+        use crate::agent::core::ToolPolicy;
+        let restricted = |strict: bool| {
+            move |builder: AgentConfigBuilder| {
+                builder
+                    .with_tool_policy(ToolPolicy::BuiltInOnly)
+                    .with_allowed_tools(["read_tool".parse().unwrap()])
+                    .with_strict_mcp_tools(strict)
+            }
+        };
+
+        let rig = Rig::build(&[], restricted(false)).await;
+        let session = rig.new_session(vec![]).await;
+        assert!(!has(&rig.offered(&session).await, "docs_tool"));
+
+        rig.resume(&session, vec![stdio(rig.dir(), "docs", "docs_tool")])
+            .await
+            .expect("attach");
+        let offered = rig.offered(&session).await;
+        assert!(has(&offered, "docs_tool") && has(&offered, "read_tool"));
+        assert!(
+            !has(&offered, "shell"),
+            "the allow list still limits built-ins"
+        );
+        let listed = inventory(&rig, &session).await;
+        let mut names: Vec<_> = listed.tools.iter().map(|tool| tool.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, offered);
+
+        rig.resume(&session, vec![]).await.expect("detach");
+        assert!(!has(&rig.offered(&session).await, "docs_tool"));
+
+        let strict = Rig::build(&[], restricted(true)).await;
+        let session = strict
+            .new_session(vec![stdio(strict.dir(), "docs", "docs_tool")])
+            .await;
+        assert!(!has(&strict.offered(&session).await, "docs_tool"));
+    }
+
+    /// A call runs the tool offered for its name, on the source that claimed
+    /// it: a source the policy excludes claims no name and runs nothing.
+    #[tokio::test]
+    async fn a_call_runs_the_offered_tool() {
+        use crate::agent::core::ToolPolicy;
+        /// `(is_error, text)` of the stored result of a call of `tool` in a
+        /// new turn (a call rejected before it runs emits no tool events).
+        async fn call(rig: &Rig, session: &str, id: &str, tool: &str) -> (bool, String) {
+            use querymt_agent_core::model::MessagePart;
+            rig.provider.call_next(id, tool, serde_json::json!({}));
+            rig.prompt(session, "call it").await;
+            let history = rig
+                .config
+                .provider
+                .history_store()
+                .get_history(session)
+                .await
+                .unwrap();
+            history
+                .iter()
+                .flat_map(|message| message.parts.iter())
+                .find_map(|part| match part {
+                    MessagePart::ToolResult {
+                        call_id,
+                        is_error,
+                        content,
+                        ..
+                    } if call_id == id => Some((
+                        *is_error,
+                        content
+                            .iter()
+                            .filter_map(|part| match part {
+                                querymt::chat::ToolResultPart::Text { text } => Some(text.as_str()),
+                                _ => None,
+                            })
+                            .collect(),
+                    )),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("a result of {id} is stored"))
+        }
+
+        // Built-in tools only: the agent's `fs` is excluded, the attached
+        // `docs` is not, and both provide `search`.
+        let dir = tempfile::tempdir().unwrap();
+        let rig = Rig::build(
+            &[
+                stdio(dir.path(), "fs", "search"),
+                stdio(dir.path(), "wiki", "wiki_tool"),
+            ],
+            |builder| builder.with_tool_policy(ToolPolicy::BuiltInOnly),
+        )
+        .await;
+        let session = rig
+            .new_session(vec![stdio(dir.path(), "docs", "search")])
+            .await;
+        let offered = rig.offered(&session).await;
+        assert!(has(&offered, "search") && !has(&offered, "wiki_tool"));
+        let (is_error, result) = call(&rig, &session, "c1", "search").await;
+        assert!(!is_error && result.contains("ran on docs"), "{result}");
+        let (is_error, result) = call(&rig, &session, "c2", "wiki_tool").await;
+        assert!(is_error && result.contains("not available"), "{result}");
+
+        // Provider tools only: the built-in `read_tool` claims no name, so the
+        // attached server's `read_tool` is offered and runs.
+        let rig = Rig::build(&[], |builder| {
+            builder.with_tool_policy(ToolPolicy::ProviderOnly)
+        })
+        .await;
+        let session = rig
+            .new_session(vec![stdio(rig.dir(), "docs", "read_tool")])
+            .await;
+        let (is_error, result) = call(&rig, &session, "c3", "read_tool").await;
+        assert!(!is_error && result.contains("ran on docs"), "{result}");
+
+        // An MCP tool named like the built-in `question` is scheduled as what
+        // it is: its result is no clarification answer.
+        let session = rig
+            .new_session(vec![stdio(rig.dir(), "ask", "question")])
+            .await;
+        let (is_error, result) = call(&rig, &session, "c4", "question").await;
+        assert!(!is_error && result.contains("ran on ask"), "{result}");
+        let intents = rig
+            .config
+            .provider
+            .history_store()
+            .list_intent_snapshots(&session)
+            .await
+            .unwrap();
+        assert!(
+            intents
+                .iter()
+                .all(|intent| intent.source != "clarification_answer"),
+            "{intents:?}"
+        );
     }
 
     /// Connected and skipped servers: an agent-provided server, a connected

@@ -3720,8 +3720,10 @@ mod repository_delivery {
     async fn a_foreign_tool_named_index_is_rejected() {
         let kb = kb();
         let mut harness = TestHarness::new(vec![], None).await;
-        // No built-in index: the call goes to a provider tool of the same name.
+        // No built-in index: the call goes to a provider tool of the same name
+        // (one the policy includes; under built-in only it would not run).
         harness.with_repository_delivery(&kb, &settings(true, false), Vec::new());
+        harness.env.tool_config.policy = ToolPolicy::BuiltInAndProvider;
         harness
             .provider_mut()
             .await
@@ -3744,6 +3746,31 @@ mod repository_delivery {
         let out = stored(&harness);
         assert_eq!(out.results.len(), 1);
         assert!(out.contexts.is_empty());
+    }
+
+    /// A provider that lists its tools runs only those: a call of another
+    /// name is unavailable, as under a policy without provider tools.
+    #[tokio::test]
+    async fn a_tool_the_provider_does_not_list_is_unavailable() {
+        let listed = querymt::chat::Tool {
+            tool_type: "function".into(),
+            function: querymt::chat::FunctionTool {
+                name: "lookup".into(),
+                description: "listed".into(),
+                parameters: json!({"type": "object"}),
+                strict: None,
+            },
+        };
+        let mut harness = TestHarness::new_with_tools(vec![], None, vec![listed]).await;
+        harness.env.tool_config.policy = ToolPolicy::BuiltInAndProvider;
+        harness.provider_mut().await.expect_call_tool().times(0);
+        let calls = vec![mock_querymt_tool_call("call-1", "unlisted", "{}")];
+        expect_tool_batch_then_done(&harness, calls, true).await;
+        assert_eq!(harness.run().await, CycleOutcome::Completed);
+        let out = stored(&harness);
+        assert_eq!(out.results.len(), 1);
+        let (_, is_error, text) = &out.results[0];
+        assert!(*is_error && text.contains("not available"), "{text}");
     }
 
     #[tokio::test]

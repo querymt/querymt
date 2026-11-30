@@ -23,14 +23,14 @@ fn signed_in(server: &ProviderAuth) -> bool {
 
 /// Servers to sign in to first, then by name (desktop order).
 fn sorted(mut servers: Vec<ProviderAuth>) -> Vec<ProviderAuth> {
-    servers.sort_by(|a, b| {
-        signed_in(a).cmp(&signed_in(b)).then_with(|| {
-            a.mcp_server()
-                .to_lowercase()
-                .cmp(&b.mcp_server().to_lowercase())
-        })
-    });
+    servers.sort_by_cached_key(|s| row_order(!signed_in(s), s.mcp_server()));
     servers
+}
+
+/// Where a row of the "MCP servers" list goes: servers to sign in to first,
+/// then by name, saved servers and connectors alike.
+fn row_order(needs_sign_in: bool, name: &str) -> (bool, String) {
+    (!needs_sign_in, name.to_lowercase())
 }
 
 /// Finish a running OAuth flow of agent `agent` in place: paste the
@@ -109,38 +109,81 @@ impl QmtApp {
         if cfg!(target_family = "wasm") {
             return self.oauth_connectors(p, cx);
         }
-        let saved = self.store.read(cx).primary_can_attach_mcp().then(|| {
-            super::mcp_servers::saved_servers_section(
-                &self.store,
-                self.store.read(cx).saved_mcp_servers(),
-                p,
-            )
-        });
-        if saved.is_none() && !self.has_oauth_connectors(cx) {
-            // Neither section applies to this agent: say so, as the browser does.
+        let saved_on = self.store.read(cx).primary_can_attach_mcp();
+        if !saved_on && !self.has_oauth_connectors(cx) {
+            // Neither kind applies to this agent: say so, as the browser does.
             return self.oauth_connectors(p, cx);
         }
-        let sign_in = self.has_oauth_connectors(cx).then(|| {
+        // One list (design D13): the saved servers and the agent's
+        // connectors, the ones to sign in to first, then by name.
+        let mut rows: Vec<((bool, String), AnyElement)> = Vec::new();
+        if saved_on {
+            let saved = self.store.read(cx).saved_mcp_servers().to_vec();
+            rows.extend(
+                super::mcp_servers::saved_server_rows(&self.store, &saved, p)
+                    .into_iter()
+                    .map(|(name, row)| (row_order(false, &name), row)),
+            );
+        }
+        let (connectors, error) = self.connector_rows(p, cx);
+        rows.extend(
+            connectors
+                .into_iter()
+                .map(|(needs_sign_in, name, row)| (row_order(needs_sign_in, &name), row)),
+        );
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        let checking = {
+            let store = self.store.read(cx);
+            store
+                .primary_agent()
+                .is_some_and(|a| store.is_pending(&a, "extras"))
+        };
+        let (border, _) = subtle(p);
+        let list = if rows.is_empty() {
+            panel(p)
+                .p_4()
+                .text_sm()
+                .text_color(p.muted)
+                .child(if checking {
+                    "Checking connectors…"
+                } else {
+                    "No servers yet."
+                })
+                .into_any_element()
+        } else {
             v_flex()
-                .gap_3()
-                .child(kit::section_header(
-                    "Agent connectors",
-                    "Sign in to the OAuth-protected servers the agent is set up with. Tools become available in sessions started after signing in.",
-                    None,
-                    p,
-                ))
-                .child(self.oauth_connectors(p, cx))
-        });
+                .min_w_0()
+                .rounded(px(12.))
+                .overflow_hidden()
+                .bg(p.card)
+                .children(rows.into_iter().enumerate().map(|(ix, (_, row))| {
+                    div()
+                        .min_w_0()
+                        .when(ix > 0, |el| el.border_t_1().border_color(border))
+                        .child(row)
+                }))
+                .into_any_element()
+        };
         v_flex()
-            .gap(px(24.))
-            .children(saved)
-            .children(sign_in)
+            .gap_3()
+            .child(kit::section_header(
+                "MCP servers",
+                // Without attaching, the + menu has no servers to point to.
+                if saved_on {
+                    "Servers you attach to sessions from the + menu. Servers the agent's profiles set up with a login are signed in to here."
+                } else {
+                    "Servers the agent's profiles set up with a login. Sign in to them here."
+                },
+                saved_on.then(|| super::mcp_servers::add_server_button(&self.store, p)),
+                p,
+            ))
+            .children(error)
+            .child(list)
             .into_any_element()
     }
 
     /// The agent's OAuth-protected MCP servers, to sign in to.
     fn oauth_connectors(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let store = self.store.read(cx);
         let note = |text: &'static str, p: &Palette| {
             panel(p)
                 .p_4()
@@ -149,25 +192,26 @@ impl QmtApp {
                 .child(text)
                 .into_any_element()
         };
-        let Some((agent, rt)) = store
-            .primary_agent()
-            .and_then(|a| store.runtime(&a).map(|rt| (a, rt)))
-        else {
+        let (agent_known, loading) = {
+            let store = self.store.read(cx);
+            (
+                store
+                    .primary_agent()
+                    .and_then(|a| store.runtime(&a))
+                    .is_some(),
+                store
+                    .primary_agent()
+                    .is_some_and(|a| store.is_pending(&a, "extras")),
+            )
+        };
+        if !agent_known {
             return note(
                 "The agent is not running, so connectors cannot be shown. Open Agents to start it or see why it failed.",
                 p,
             );
-        };
-        let servers = sorted(rt.mcp_servers.clone());
-        let oauth = rt.oauth.clone();
-        let error = rt.action_error.clone();
-        let pending: Vec<bool> = servers
-            .iter()
-            .map(|s| store.is_pending(&agent, &format!("oauth:{}", s.provider)))
-            .collect();
-        let loading = store.is_pending(&agent, "extras");
-        let sign_in_locked = oauth.is_some();
-        if servers.is_empty() {
+        }
+        let (rows, error) = self.connector_rows(p, cx);
+        if rows.is_empty() {
             return if loading {
                 note("Checking connectors…", p)
             } else {
@@ -178,7 +222,49 @@ impl QmtApp {
             };
         }
         let (subtle_border, _) = subtle(p);
-        let rows: Vec<AnyElement> = servers
+        v_flex()
+            .gap(px(12.8))
+            .children(error)
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .rounded(px(12.))
+                    .overflow_hidden()
+                    .bg(p.card)
+                    .children(rows.into_iter().enumerate().map(|(ix, (_, _, row))| {
+                        div()
+                            .min_w_0()
+                            .when(ix > 0, |el| el.border_t_1().border_color(subtle_border))
+                            .child(row)
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// The agent's OAuth-protected MCP servers as rows to sign in to:
+    /// (needs sign-in, name, row), in [`sorted`] order, and the agent's
+    /// error for the last sign-in action.
+    fn connector_rows(
+        &self,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> (Vec<(bool, String, AnyElement)>, Option<AnyElement>) {
+        let store = self.store.read(cx);
+        let Some((agent, rt)) = store
+            .primary_agent()
+            .and_then(|a| store.runtime(&a).map(|rt| (a, rt)))
+        else {
+            return (Vec::new(), None);
+        };
+        let servers = sorted(rt.mcp_servers.clone());
+        let oauth = rt.oauth.clone();
+        let error = rt.action_error.clone();
+        let pending: Vec<bool> = servers
+            .iter()
+            .map(|s| store.is_pending(&agent, &format!("oauth:{}", s.provider)))
+            .collect();
+        let sign_in_locked = oauth.is_some();
+        let rows = servers
             .iter()
             .enumerate()
             .map(|(ix, server)| {
@@ -246,10 +332,27 @@ impl QmtApp {
                         .mx(px(12.))
                         .mb(px(12.))
                 });
-                v_flex()
+                // What the line under the name says: the login state, and
+                // the host when the server can be attached.
+                let host = server
+                    .mcp_url
+                    .as_deref()
+                    .and_then(|u| url::Url::parse(u).ok())
+                    .and_then(|u| u.host_str().map(str::to_owned));
+                let state = if connected {
+                    "Signed in"
+                } else {
+                    "Sign-in required"
+                };
+                let detail = match host {
+                    Some(host) => format!("{host} · {state}"),
+                    None => state.to_owned(),
+                };
+                let row_selector = format!("mcp-row-{}", server.mcp_server());
+                let row = v_flex()
                     .id(kit::keyed("mcp-row", key))
+                    .debug_selector(move || row_selector)
                     .min_w_0()
-                    .when(ix > 0, |el| el.border_t_1().border_color(subtle_border))
                     .child(
                         h_flex()
                             .relative()
@@ -292,53 +395,40 @@ impl QmtApp {
                                     .child(
                                         div()
                                             .mt(px(3.2))
+                                            .truncate()
                                             .text_size(kit::rpx(12.))
                                             .text_color(p.muted)
-                                            .child(if connected {
-                                                "Signed in"
-                                            } else {
-                                                "Sign-in required"
-                                            }),
+                                            .child(detail),
                                     ),
                             )
                             .child(action),
                     )
                     .children(flow)
-                    .into_any_element()
+                    .into_any_element();
+                (!connected, server.mcp_server().to_owned(), row)
             })
             .collect();
-        v_flex()
-            .gap(px(12.8))
-            .when_some(error, |el, err| {
-                let a = agent.clone();
-                el.child(
-                    h_flex()
-                        .gap_2()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(10.))
-                        .bg(p.danger.opacity(0.1))
-                        .text_sm()
-                        .child(kit::icon(IconName::CircleAlert, 15., p.danger))
-                        .child(div().flex_1().child(err))
-                        .child(
-                            kit::icon_button("mcp-err", IconName::X, "Dismiss").on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.store.update(cx, |s, cx| s.clear_action_error(&a, cx))
-                                }),
-                            ),
-                        ),
+        let error = error.map(|err| {
+            let a = agent.clone();
+            h_flex()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(10.))
+                .bg(p.danger.opacity(0.1))
+                .text_sm()
+                .child(kit::icon(IconName::CircleAlert, 15., p.danger))
+                .child(div().flex_1().child(err))
+                .child(
+                    kit::icon_button("mcp-err", IconName::X, "Dismiss").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.store.update(cx, |s, cx| s.clear_action_error(&a, cx))
+                        },
+                    )),
                 )
-            })
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .rounded(px(12.))
-                    .overflow_hidden()
-                    .bg(p.card)
-                    .children(rows),
-            )
-            .into_any_element()
+                .into_any_element()
+        });
+        (rows, error)
     }
 }
 
@@ -516,6 +606,72 @@ mod tests {
             assert!(store.read(cx).primary_can_attach_mcp());
             assert!(app.read(cx).has_connectors(cx));
         });
+    }
+
+    /// Design D13: saved servers and connectors are one "MCP servers" list,
+    /// the ones to sign in to first, then by name.
+    #[gpui_kit::test]
+    fn saved_servers_and_connectors_are_one_list(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::settings::SettingsTab;
+        use super::super::{Page, QmtApp};
+        use gpui_kit::AppContext as _;
+        use gpui_kit::test::TestWindowExt as _;
+        crate::store::mcp_secrets::testing::install_mock();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        let rt = store.runtime_mut_for_test("test-agent");
+        rt.capabilities = Some(serde_json::json!({ "features": { "session_mcp_replace": true } }));
+        // Neither sorting by name alone nor grouping by kind gives the order.
+        rt.mcp_servers = vec![
+            server("alpha", "connected"),
+            server("zulu", "not_authenticated"),
+        ];
+        let store = cx.new(|_| store);
+        let saving = cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.save_mcp_server(
+                    None,
+                    crate::store::mcp_servers::McpForm {
+                        name: "docs".into(),
+                        command: "/bin/docs".into(),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        futures::executor::block_on(saving).expect("saved");
+        let (handle, app) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| QmtApp::new(store.clone(), window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.go(Page::Settings, cx);
+                app.settings_tab = SettingsTab::Connectors;
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let top = |vcx: &mut gpui_kit::VisualTestContext, selector: &'static str| {
+            vcx.debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} is drawn"))
+                .origin
+                .y
+        };
+        let (zulu, alpha, docs) = (
+            top(&mut vcx, "mcp-row-zulu"),
+            top(&mut vcx, "mcp-row-alpha"),
+            top(&mut vcx, "mcp-saved-docs"),
+        );
+        assert!(zulu < alpha && alpha < docs, "{zulu:?} {alpha:?} {docs:?}");
     }
 
     fn server(id: &str, status: &str) -> ProviderAuth {

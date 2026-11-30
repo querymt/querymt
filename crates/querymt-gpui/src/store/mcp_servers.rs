@@ -8,6 +8,13 @@
 //! ([`super::mcp_secrets`]). The session lists hold server ids, so renaming a
 //! saved server keeps its attachments.
 //!
+//! The agent's OAuth MCP servers ("connectors", the `mcp:<server>` logins of
+//! its auth status that carry a URL) are attachable too, under the id
+//! `connector:<server>` (design D13): they are listed with the saved servers
+//! ([`AgentsStore::mcp_choices`]) and sent as HTTP servers that ask for
+//! OAuth. The agent takes the OAuth settings and the login from its own
+//! declaration; the app keeps no secret for them.
+//!
 //! What is here: the list (add, edit, delete, validation) and building the
 //! ACP `mcpServers` objects from the list and the secrets. Attaching to an
 //! open session (the pending / sending / reconciling machine, the chips and
@@ -70,6 +77,68 @@ impl SavedMcpServer {
             SavedTransport::Http { host, .. } => host,
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Connectors
+
+/// Prefix of the ids of connectors in session lists (saved server ids are
+/// `mcp-…`).
+const CONNECTOR_PREFIX: &str = "connector:";
+
+/// The id a session list holds for connector `name`.
+pub(crate) fn connector_id(name: &str) -> String {
+    format!("{CONNECTOR_PREFIX}{name}")
+}
+
+/// The connector name of `id`, when it is a connector's.
+pub(crate) fn connector_name(id: &str) -> Option<&str> {
+    id.strip_prefix(CONNECTOR_PREFIX)
+}
+
+/// One of the agent's OAuth MCP servers, as its auth status lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Connector {
+    pub(crate) name: String,
+    /// The declared URL (not a secret: it is the agent's configuration).
+    pub(crate) url: String,
+    pub(crate) signed_in: bool,
+}
+
+impl Connector {
+    /// The URL's host, for lists.
+    pub(crate) fn host(&self) -> String {
+        url::Url::parse(&self.url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// The ACP object: HTTP, no headers, and the OAuth marker the agent
+    /// matches against its declaration.
+    fn acp_server(&self) -> Value {
+        json!({
+            "type": "http",
+            "name": self.name,
+            "url": self.url,
+            "headers": [],
+            "_meta": { "querymt": { "auth": { "type": "oauth" } } },
+        })
+    }
+}
+
+/// One server the user can attach: a saved server or a connector. The menu,
+/// the picker and Settings list these, without telling the two apart beyond
+/// what the server needs (sign-in).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct McpChoice {
+    /// The id a session list holds.
+    pub(crate) id: String,
+    pub(crate) name: String,
+    /// The command or the URL's host.
+    pub(crate) summary: String,
+    /// `Some(signed_in)` for a connector.
+    pub(crate) connector: Option<bool>,
 }
 
 // ---------------------------------------------------------------------------
@@ -315,6 +384,8 @@ pub(super) fn resume_params(session: &str, cwd: &str, servers: Vec<Value>) -> Va
 pub(crate) struct McpSnapshot {
     attached: Vec<String>,
     saved: Vec<SavedMcpServer>,
+    /// The session's agent's connectors.
+    connectors: Vec<Connector>,
     secrets: McpSecrets,
     /// The session is hosted on another node: it never gets servers.
     remote: bool,
@@ -333,7 +404,7 @@ impl McpSnapshot {
         if self.remote {
             return BuiltServers::default();
         }
-        build_servers(&self.attached, &self.saved, &self.secrets)
+        build_servers(&self.attached, &self.saved, &self.connectors, &self.secrets)
     }
 }
 
@@ -342,7 +413,7 @@ impl McpSnapshot {
 pub(crate) struct LeftOut {
     /// Saved servers whose secrets are missing or unreadable.
     pub(crate) unavailable: Vec<(String, SecretError)>,
-    /// Attached ids that no saved server has any more (deleted).
+    /// Attached ids that no saved server or listed connector has any more.
     pub(crate) missing: Vec<String>,
 }
 
@@ -363,10 +434,18 @@ pub(crate) struct BuiltServers {
 pub(crate) fn build_servers(
     attached: &[String],
     saved: &[SavedMcpServer],
+    connectors: &[Connector],
     secrets: &McpSecrets,
 ) -> BuiltServers {
     let mut built = BuiltServers::default();
     for id in attached {
+        if let Some(name) = connector_name(id) {
+            match connectors.iter().find(|c| c.name == name) {
+                Some(connector) => built.servers.push(connector.acp_server()),
+                None => built.missing.push(id.clone()),
+            }
+            continue;
+        }
         let Some(server) = saved.iter().find(|s| &s.id == id) else {
             built.missing.push(id.clone());
             continue;
@@ -498,24 +577,124 @@ impl AgentsStore {
         let remote = self
             .session_summary(key.agent.as_str(), key.session.as_str())
             .is_some_and(|s| s.remote.is_some());
-        self.mcp_snapshot_of(self.mcp.attached(key).to_vec(), remote)
+        self.mcp_snapshot_of(key.agent.as_str(), self.mcp.attached(key).to_vec(), remote)
     }
 
-    /// A snapshot of the servers `attached` (ids), for a session that is
-    /// being started or opened.
-    pub(super) fn mcp_snapshot_of(&self, attached: Vec<String>, remote: bool) -> McpSnapshot {
+    /// A snapshot of the servers `attached` (ids), for a session of `agent`
+    /// that is being started or opened.
+    pub(super) fn mcp_snapshot_of(
+        &self,
+        agent: &str,
+        attached: Vec<String>,
+        remote: bool,
+    ) -> McpSnapshot {
         McpSnapshot {
             attached,
             saved: self.mcp.saved().to_vec(),
+            connectors: self.mcp_connectors(agent),
             secrets: self.mcp.secrets().clone(),
             remote,
         }
     }
 
+    /// The connectors of `agent`: its OAuth MCP servers whose auth status
+    /// carries a URL, by name.
+    pub(crate) fn mcp_connectors(&self, agent: &str) -> Vec<Connector> {
+        let Some(rt) = self.runtime(agent) else {
+            return Vec::new();
+        };
+        let mut connectors: Vec<Connector> = rt
+            .mcp_servers
+            .iter()
+            .filter_map(|s| {
+                Some(Connector {
+                    name: s.mcp_server().to_owned(),
+                    url: s.mcp_url.clone()?,
+                    signed_in: s.oauth_status.as_deref() == Some("connected"),
+                })
+            })
+            .collect();
+        connectors.sort_by_key(|c| c.name.to_lowercase());
+        connectors
+    }
+
+    /// Names of the connectors a session started from `agent`'s start page
+    /// has already: those its launch profile declares (the agent's active
+    /// profile when none is chosen), or for an agent without profiles those
+    /// its configuration declares. Empty when the agent does not say (older
+    /// agents, or the active profile is unknown).
+    pub(crate) fn mcp_launch_profile_servers(&self, agent: &str) -> Vec<String> {
+        let Some(rt) = self.runtime(agent) else {
+            return Vec::new();
+        };
+        let provides: Box<dyn Fn(&super::ProviderAuth) -> bool> = if rt.profiles.is_empty() {
+            Box::new(|s| s.mcp_agent_config)
+        } else {
+            let chosen = self.launch_profile(agent);
+            let profile = if chosen == super::DEFAULT_PROFILE {
+                rt.active_profile.clone()
+            } else {
+                Some(chosen.to_owned())
+            };
+            let Some(profile) = profile else {
+                return Vec::new();
+            };
+            Box::new(move |s| s.mcp_profiles.contains(&profile))
+        };
+        rt.mcp_servers
+            .iter()
+            .filter(|s| s.mcp_url.is_some() && provides(s))
+            .map(|s| s.mcp_server().to_owned())
+            .collect()
+    }
+
+    /// Every server the user can attach to a session of `agent`: the saved
+    /// servers and the agent's connectors, in one list by name.
+    pub(crate) fn mcp_choices(&self, agent: &str) -> Vec<McpChoice> {
+        let mut choices: Vec<McpChoice> = self
+            .mcp
+            .saved()
+            .iter()
+            .map(|s| McpChoice {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                summary: s.summary().to_owned(),
+                connector: None,
+            })
+            .chain(self.mcp_connectors(agent).into_iter().map(|c| McpChoice {
+                id: connector_id(&c.name),
+                summary: c.host(),
+                name: c.name,
+                connector: Some(c.signed_in),
+            }))
+            .collect();
+        choices.sort_by_key(|c| c.name.to_lowercase());
+        choices
+    }
+
+    /// The name of attachable server `id` for a session of `agent`; `None`
+    /// when no saved server or listed connector has it.
+    pub(crate) fn mcp_name(&self, agent: &str, id: &str) -> Option<String> {
+        match connector_name(id) {
+            Some(name) => self
+                .mcp_connectors(agent)
+                .into_iter()
+                .find(|c| c.name == name)
+                .map(|c| c.name),
+            None => self
+                .mcp
+                .saved()
+                .iter()
+                .find(|s| s.id == id)
+                .map(|s| s.name.clone()),
+        }
+    }
+
     /// `session/new` answered for a launch that checked `ids` on the start
     /// page: they become the new session's attached servers, `unavailable`
-    /// ones included (the request left those out), and the start page's
-    /// choice is used up.
+    /// ones included (the request left those out), and that part of the
+    /// start page's choice is used up. What was checked for another agent
+    /// (a connector this one does not list) stays checked.
     pub(super) fn attach_launched_mcp(
         &mut self,
         key: &SessionKey,
@@ -523,9 +702,9 @@ impl AgentsStore {
         unavailable: Vec<(String, SecretError)>,
         cx: &mut Context<Self>,
     ) {
+        self.launch.mcp.retain(|id| !ids.contains(id));
         self.mcp.set_attached(key, ids);
         self.mcp.set_unavailable(key, unavailable);
-        self.launch.mcp.clear();
         self.save();
         self.sync_mcp_snapshots(cx);
     }
@@ -553,7 +732,7 @@ impl AgentsStore {
     pub(crate) fn mcp_left_out(&self, key: &SessionKey) -> LeftOut {
         let slot = (key.agent.to_string(), key.session.to_string());
         let attached = self.mcp.attached(key);
-        let saved = |id: &str| self.mcp.saved().iter().any(|s| s.id == id);
+        let saved = |id: &str| self.mcp_name(key.agent.as_str(), id).is_some();
         LeftOut {
             unavailable: self
                 .mcp
@@ -568,14 +747,29 @@ impl AgentsStore {
         }
     }
 
-    /// Saved servers checked on the start page for the next session, in the
-    /// order they were checked.
-    pub(crate) fn launch_mcp(&self) -> &[String] {
-        &self.launch.mcp
+    /// Servers (saved or connectors) checked on the start page for the next
+    /// session of `agent`, in the order they were checked. The choice is
+    /// one list for every agent: a connector of another agent stays checked
+    /// for that agent, but is neither shown nor sent for this one.
+    pub(crate) fn launch_mcp(&self, agent: &str) -> Vec<String> {
+        self.launch
+            .mcp
+            .iter()
+            .filter(|id| self.mcp_name(agent, id).is_some())
+            .cloned()
+            .collect()
     }
 
-    /// Check or uncheck saved server `id` for the next session started from
-    /// the start page.
+    /// Check server `id` for the next session, if it is not checked yet.
+    pub(crate) fn select_launch_mcp(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.launch.mcp.iter().any(|s| s == id) {
+            self.launch.mcp.push(id.to_owned());
+            cx.notify();
+        }
+    }
+
+    /// Check or uncheck server `id` (saved or a connector) for the next
+    /// session started from the start page.
     pub(crate) fn toggle_launch_mcp(&mut self, id: &str, cx: &mut Context<Self>) {
         match self.launch.mcp.iter().position(|s| s == id) {
             Some(at) => {
@@ -757,6 +951,44 @@ mod tests {
         cx.new(|_| schedule_ui_fixture())
     }
 
+    /// Design D13: on the start page, a connector the launch profile declares
+    /// is one the new session has already (the picker marks it "From
+    /// profile"). The auth status says which profiles declare it.
+    #[test]
+    fn connectors_of_the_launch_profile() {
+        use crate::store::Profile;
+        let (_, connectors) = crate::store::parse_auth_status(&serde_json::json!({
+            "providers": [
+                { "provider": "mcp:linear", "mcp_url": "https://l/mcp", "mcp_profiles": ["alpha"] },
+                { "provider": "mcp:jira", "mcp_url": "https://j/mcp", "mcp_profiles": ["beta"],
+                  "mcp_agent_config": true },
+                { "provider": "mcp:old", "mcp_url": "https://o/mcp" },
+            ]
+        }));
+        let mut store = schedule_ui_fixture();
+        let rt = store.runtime_mut_for_test("test-agent");
+        rt.mcp_servers = connectors;
+        rt.profiles = ["alpha", "beta"]
+            .map(|id| Profile {
+                id: id.into(),
+                name: id.into(),
+                description: String::new(),
+            })
+            .to_vec();
+        // The agent's active profile, until another is chosen.
+        assert!(store.mcp_launch_profile_servers("test-agent").is_empty());
+        store.runtime_mut_for_test("test-agent").active_profile = Some("alpha".into());
+        assert_eq!(store.mcp_launch_profile_servers("test-agent"), ["linear"]);
+        store
+            .prefs
+            .launch_profiles
+            .insert("test-agent".into(), "beta".into());
+        assert_eq!(store.mcp_launch_profile_servers("test-agent"), ["jira"]);
+        // An agent without profiles: its configuration's servers.
+        store.runtime_mut_for_test("test-agent").profiles.clear();
+        assert_eq!(store.mcp_launch_profile_servers("test-agent"), ["jira"]);
+    }
+
     fn save(
         cx: &mut TestAppContext,
         store: &Entity<AgentsStore>,
@@ -880,6 +1112,7 @@ mod tests {
         let built = build_servers(
             std::slice::from_ref(&id),
             restarted.saved(),
+            &[],
             restarted.secrets(),
         );
         // Spelled as text: a `json!` this deep inside the test attribute macro

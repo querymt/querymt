@@ -693,29 +693,32 @@ async fn request_after_a_reply_with_legacy_reasoning_matches_a_reload() {
     reasoning_run(false).await;
 }
 
+/// MCP state whose server `harness` offers `alpha`, and the tools of the
+/// same server once it adds `beta`. Only the definitions are used.
+async fn mcp_with_alpha() -> (
+    crate::test_utils::mcp_harness::McpHarness,
+    std::sync::Arc<McpToolState>,
+    Vec<std::sync::Arc<querymt::mcp::adapter::McpToolAdapter>>,
+) {
+    use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness};
+    let harness = McpHarness::start(HarnessOptions {
+        tools: vec!["alpha", "beta"],
+        ..HarnessOptions::default()
+    })
+    .await;
+    let (alpha, beta) = (harness.adapter("alpha"), harness.adapter("beta"));
+    let state = McpToolState::new(vec![alpha.clone()]);
+    (harness, state, vec![alpha, beta])
+}
+
 #[tokio::test]
 async fn request_after_a_stored_tool_change_matches_a_reload() {
-    fn mcp_tool(name: &str) -> Tool {
-        Tool {
-            tool_type: "function".into(),
-            function: querymt::chat::FunctionTool {
-                name: name.into(),
-                description: name.into(),
-                parameters: serde_json::json!({"type": "object"}),
-                strict: None,
-            },
-        }
-    }
-    let mcp = McpToolState::new(Default::default(), vec![mcp_tool("alpha")]);
+    let (_harness, mcp, beta) = mcp_with_alpha().await;
     // An MCP server adds a tool while the first reply is being produced.
     let appearing = mcp.clone();
     let provider = ScriptedProvider::new(true, move |index| match index {
         0 => {
-            appearing.rcu(|snapshot| {
-                let mut next = snapshot.clone();
-                next.tool_defs.push(mcp_tool("beta"));
-                next
-            });
+            appearing.replace_server("harness", Some(&beta), None);
             write_call(0, 10)
         }
         _ => done(10),
@@ -745,27 +748,12 @@ async fn request_after_a_stored_tool_change_matches_a_reload() {
 /// without tool-change messages is sent the whole list every time.
 #[tokio::test]
 async fn mcp_tools_change_between_two_requests_of_one_run() {
-    fn mcp_tool(name: &str) -> Tool {
-        Tool {
-            tool_type: "function".into(),
-            function: querymt::chat::FunctionTool {
-                name: name.into(),
-                description: name.into(),
-                parameters: serde_json::json!({"type": "object"}),
-                strict: None,
-            },
-        }
-    }
-    let mcp = McpToolState::new(Default::default(), vec![mcp_tool("alpha")]);
+    let (_harness, mcp, beta) = mcp_with_alpha().await;
     // An MCP server adds a tool while the first reply is being produced.
     let appearing = mcp.clone();
     let provider = ScriptedProvider::new(false, move |index| match index {
         0 => {
-            appearing.rcu(|snapshot| {
-                let mut next = snapshot.clone();
-                next.tool_defs.push(mcp_tool("beta"));
-                next
-            });
+            appearing.replace_server("harness", Some(&beta), None);
             write_call(0, 10)
         }
         _ => done(10),

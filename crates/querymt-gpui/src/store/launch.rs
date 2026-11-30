@@ -49,9 +49,10 @@ pub struct LaunchRequest {
     /// Agent mode to start in; `None` uses the launch default. The default
     /// itself is not changed by a launch.
     pub mode: Option<String>,
-    /// Saved MCP servers (ids) to attach to the new session: the start
-    /// page's choice ([`AgentsStore::launch_mcp`]). Only a session on this
-    /// machine gets them.
+    /// MCP servers (ids of saved servers and connectors) to attach to the new
+    /// session: the start page's choice for this agent
+    /// ([`AgentsStore::launch_mcp`]). Only a session on this machine gets
+    /// them.
     pub mcp: Vec<String>,
 }
 

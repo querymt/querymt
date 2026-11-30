@@ -524,6 +524,15 @@ pub struct ProviderAuth {
     pub supports_oauth: bool,
     /// `oauth`, `api_key`, `env_var`; `None` is Auto.
     pub preferred_method: Option<String>,
+    /// URL of an MCP server login's declaration (`mcp_url`): with it the
+    /// server can be attached to sessions (a connector). Older agents leave
+    /// it out.
+    pub mcp_url: Option<String>,
+    /// Profiles (ids) that declare this MCP server login: a session of one
+    /// of them has the server already. Older agents leave it out.
+    pub mcp_profiles: Vec<String>,
+    /// The agent's own configuration declares this MCP server login.
+    pub mcp_agent_config: bool,
 }
 
 /// Auth ids of MCP server logins: `mcp:<server>` (desktop `isMcpAuthId`).
@@ -563,6 +572,15 @@ fn parse_auth_status(v: &Value) -> (Vec<ProviderAuth>, Vec<ProviderAuth>) {
                 env_var_name: text(p, "env_var_name"),
                 supports_oauth: flag(p, "supports_oauth"),
                 preferred_method: text(p, "preferred_method"),
+                mcp_url: text(p, "mcp_url").filter(|url| !url.is_empty()),
+                mcp_profiles: p
+                    .get("mcp_profiles")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| id.as_str().map(str::to_owned))
+                    .collect(),
+                mcp_agent_config: flag(p, "mcp_agent_config"),
             })
         })
         .partition(|p| !p.is_mcp())
@@ -1228,6 +1246,9 @@ pub struct AgentRuntime {
     /// `_querymt/models` answered (or failed) since connecting.
     pub models_loaded: bool,
     pub profiles: Vec<Profile>,
+    /// The profile the agent starts sessions on when none is asked for
+    /// (`active_profile_id` of `_querymt/profiles`).
+    pub active_profile: Option<String>,
     pub oauth: Option<OAuthFlow>,
     /// Error from the last settings/mesh action, shown inline.
     pub action_error: Option<String>,
@@ -2014,8 +2035,10 @@ pub struct LaunchState {
     pub worktree: launch::WorktreeMode,
     /// Profile on the target peer; `None`: the peer's active profile.
     pub remote_profile: Option<String>,
-    /// Saved MCP servers (ids) checked for the next session, in the order
-    /// they were checked. A launch that sends them clears the choice.
+    /// MCP servers (ids of saved servers and connectors) checked for the next
+    /// session, in the order they were checked; one list for every agent,
+    /// read per agent through [`AgentsStore::launch_mcp`]. A launch uses up
+    /// the ids it sends.
     pub mcp: Vec<String>,
 }
 
@@ -3242,7 +3265,7 @@ impl AgentsStore {
         };
         // A session on a mesh peer never gets servers from this app. The
         // credential store is read in the task, off the UI thread.
-        let mcp = self.mcp_snapshot_of(selection.clone(), target.is_some());
+        let mcp = self.mcp_snapshot_of(agent_id, selection.clone(), target.is_some());
         let remote = target.as_ref().map(|node| RemoteOwner {
             node_id: node.clone(),
             label: self
@@ -5195,10 +5218,16 @@ async fn load_extras(
             }
             if let Ok(v) = profiles {
                 rt.profiles = parse_profiles(&v);
+                rt.active_profile = v
+                    .get("active_profile_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
             }
         }),
         cx,
     );
+    // The connectors are part of what open sessions send.
+    let _ = this.update(cx, |s, cx| s.sync_mcp_snapshots(cx));
 }
 
 #[cfg(test)]

@@ -163,6 +163,15 @@ pub struct AgentSettings {
     ]))]
     pub tools: Vec<ToolSpec>,
 
+    /// Keep MCP servers that a client attaches to a session under `tools` and
+    /// the tool policy. By default (`false`) the tools of an attached server are
+    /// offered even when `tools` does not list them; `deny` rules still apply,
+    /// and a server with the name of one of this agent's own MCP servers keeps
+    /// the rules of `tools`. Set `true` for agents that must not be widened by
+    /// what a user attaches.
+    #[serde(default)]
+    pub strict_tools: bool,
+
     /// Initial mode of new sessions: `build` (default), `plan` or `review`.
     /// Modes only inject reminders; hooks enforce restrictions.
     #[serde(default)]

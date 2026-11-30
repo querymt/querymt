@@ -1,5 +1,5 @@
-//! "Add MCP server" dialog and the "Your MCP servers" list of Settings →
-//! Connectors (spec `desktop-mcp-servers`, design D10 of
+//! "Add MCP server" dialog and the saved servers of the "MCP servers" list of
+//! Settings → Connectors (spec `desktop-mcp-servers`, design D10 of
 //! `attach-session-mcp-servers`).
 //!
 //! The task: describe a server the agent can start or reach, save it, and
@@ -9,23 +9,26 @@
 //! lost while a save is in flight. The list shows what a server is (name and
 //! command or URL host, never the URL) with edit and delete.
 //!
+//! From a composer, "Add MCP server…" first shows the saved servers to pick
+//! from ([`McpServerPicker`], with search); "New server…" goes on to the form.
+//!
 //! The form is an entity, because the dialog builder may run again while it is
 //! open: the inputs are created once and captured.
 
 use gpui_kit::Focusable as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::kit::{self, accent_btn, flat_btn, subtle};
-use super::mesh::panel;
+use super::mcp_composer::McpTarget;
 use crate::session::open::SessionKey;
 use crate::store::AgentsStore;
-use crate::store::mcp_servers::{FormErrors, McpForm, McpKind, SavedMcpServer};
+use crate::store::mcp_servers::{FormErrors, McpChoice, McpForm, McpKind, SavedMcpServer};
 use crate::store::mcp_session::McpAvailability;
 use crate::theme::{Palette, palette};
 
@@ -245,11 +248,7 @@ impl McpServerForm {
         let key = match self.then.clone() {
             Then::Attach(key) => key,
             Then::Launch => {
-                self.store.update(cx, |s, cx| {
-                    if !s.launch_mcp().contains(&id) {
-                        s.toggle_launch_mcp(&id, cx);
-                    }
-                });
+                self.store.update(cx, |s, cx| s.select_launch_mcp(&id, cx));
                 return;
             }
             Then::Save => return,
@@ -626,6 +625,368 @@ pub(crate) fn open_add_dialog_for_launch(
     form
 }
 
+/// Open the form for a new server, for `target`'s composer: it attaches
+/// what it saves to that session or selects it for the next one; without a
+/// target it only saves.
+pub(super) fn open_add_form(
+    store: Entity<AgentsStore>,
+    target: Option<&McpTarget>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<McpServerForm> {
+    match target {
+        Some(McpTarget::Session(key)) => open_add_dialog(store, Some(key.clone()), window, cx),
+        Some(McpTarget::Launch(_)) => open_add_dialog_for_launch(store, window, cx),
+        None => open_add_dialog(store, None, window, cx),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// "Add MCP server…": the saved servers first
+
+/// One server in the picker: saved or a connector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PickerRow {
+    pub(super) id: String,
+    pub(super) name: String,
+    /// The command or the URL host, never the URL.
+    pub(super) summary: String,
+    /// Already attached to the session (or selected for the next one): shown
+    /// with a check, and not offered again.
+    pub(super) attached: bool,
+    /// Attached because the session's profile provides this connector, not
+    /// because the user attached it: nothing to choose, and the agent keeps it.
+    pub(super) from_profile: bool,
+}
+
+/// The servers (saved or connectors) whose name or summary contains `query`
+/// (any case), in the order of `servers`. A connector without a login says
+/// so: attaching it works, but the agent skips it until the user signs in.
+/// A connector named in `profile` (the session's profile provides it) counts
+/// as attached unless the user attached it too.
+pub(super) fn picker_rows(
+    servers: &[McpChoice],
+    attached: &[String],
+    profile: &[String],
+    query: &str,
+) -> Vec<PickerRow> {
+    let query = query.trim().to_lowercase();
+    servers
+        .iter()
+        .filter(|s| {
+            query.is_empty()
+                || s.name.to_lowercase().contains(&query)
+                || s.summary.to_lowercase().contains(&query)
+        })
+        .map(|s| PickerRow {
+            id: s.id.clone(),
+            name: s.name.clone(),
+            summary: match s.connector {
+                Some(false) => format!("{} · needs sign-in", s.summary),
+                _ => s.summary.clone(),
+            },
+            attached: attached.contains(&s.id) || from_profile(s, attached, profile),
+            from_profile: from_profile(s, attached, profile),
+        })
+        .collect()
+}
+
+fn from_profile(server: &McpChoice, attached: &[String], profile: &[String]) -> bool {
+    server.connector.is_some() && !attached.contains(&server.id) && profile.contains(&server.name)
+}
+
+/// "Add MCP server…" when servers are saved: find one and attach it, or
+/// go on to the form with "New server…". The task is adding a server the
+/// user already described, so the saved ones come first; the list is
+/// managed in Settings → Connectors.
+pub(crate) struct McpServerPicker {
+    store: Entity<AgentsStore>,
+    target: McpTarget,
+    query: Entity<InputState>,
+    /// The highlighted server, as a position among the rows that can be
+    /// chosen (not attached yet); Up / Down move it, Enter chooses it.
+    cursor: usize,
+    /// The list's scroll, kept on the highlighted row.
+    scroll: ScrollHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl McpServerPicker {
+    fn new(
+        store: Entity<AgentsStore>,
+        target: McpTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search your servers"));
+        let _subscriptions = vec![
+            cx.subscribe_in(&query, window, Self::on_query_event),
+            // The selection and the saved list can change while it is open.
+            cx.observe(&store, |_, _, cx| cx.notify()),
+        ];
+        Self {
+            store,
+            target,
+            query,
+            cursor: 0,
+            scroll: ScrollHandle::new(),
+            _subscriptions,
+        }
+    }
+
+    /// The rows that can be chosen, as indices into `rows`.
+    fn pickable(rows: &[PickerRow]) -> Vec<usize> {
+        (0..rows.len()).filter(|&ix| !rows[ix].attached).collect()
+    }
+
+    /// The highlighted row, as an index into `rows`.
+    fn highlighted(&self, rows: &[PickerRow]) -> Option<usize> {
+        let pickable = Self::pickable(rows);
+        pickable
+            .get(self.cursor.min(pickable.len().saturating_sub(1)))
+            .copied()
+    }
+
+    fn move_cursor(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let rows = self.rows(cx);
+        let pickable = Self::pickable(&rows);
+        let len = pickable.len();
+        if len == 0 {
+            return false;
+        }
+        let at = self.cursor.min(len - 1);
+        self.cursor = if down {
+            (at + 1) % len
+        } else {
+            (at + len - 1) % len
+        };
+        // The rows are the list's children, so the highlight stays in view.
+        self.scroll.scroll_to_item(pickable[self.cursor]);
+        cx.notify();
+        true
+    }
+
+    pub(super) fn rows(&self, cx: &App) -> Vec<PickerRow> {
+        let store = self.store.read(cx);
+        let profile = match &self.target {
+            McpTarget::Session(key) => store.mcp_profile_servers(key),
+            McpTarget::Launch(agent) => store.mcp_launch_profile_servers(agent),
+        };
+        picker_rows(
+            &store.mcp_choices(self.target.agent()),
+            &self.target.selection(store),
+            &profile,
+            &McpServerForm::text(&self.query, cx),
+        )
+    }
+
+    fn on_query_event(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change => {
+                self.cursor = 0;
+                self.scroll.scroll_to_item(0);
+                cx.notify();
+            }
+            // Enter takes the highlighted server (at first the first one the
+            // search leaves that is not attached yet).
+            InputEvent::PressEnter { .. } => {
+                let rows = self.rows(cx);
+                if let Some(ix) = self.highlighted(&rows) {
+                    self.choose(&rows[ix].id, window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Attach saved server `id` the way checking it in the menu does, and
+    /// close the picker (first: the change may ask for a confirmation).
+    pub(super) fn choose(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        window.close_dialog(cx);
+        let store = self.store.clone();
+        match self.target.clone() {
+            McpTarget::Session(key) => {
+                let mut selection = store.read(cx).mcp_selection(&key);
+                if !selection.iter().any(|s| s == id) {
+                    selection.push(id.to_owned());
+                }
+                request_selection(store, key, selection, false, window, cx);
+            }
+            McpTarget::Launch(_) => store.update(cx, |s, cx| s.select_launch_mcp(id, cx)),
+        }
+    }
+
+    /// "New server…": the form, for the same target.
+    pub(super) fn new_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.close_dialog(cx);
+        open_add_form(self.store.clone(), Some(&self.target), window, cx);
+    }
+
+    fn row_view(
+        &self,
+        ix: usize,
+        row: PickerRow,
+        highlighted: bool,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (border, _) = subtle(p);
+        let selector = format!("mcp-pick-{}", row.name);
+        let marker = match (&self.target, row.from_profile) {
+            (_, true) => "From profile",
+            (McpTarget::Session(_), _) => "Attached",
+            (McpTarget::Launch(_), _) => "Selected",
+        };
+        let attached = row.attached;
+        let id = row.id.clone();
+        h_flex()
+            .id(kit::keyed("mcp-pick", row.id))
+            .debug_selector(move || selector)
+            .min_w_0()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .when(ix > 0, |el| el.border_t_1().border_color(border))
+            .when(highlighted, |el| el.bg(p.selected))
+            .child(kit::icon(IconName::Plug, 15., p.muted))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(p.text)
+                            .child(row.name),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(row.summary),
+                    ),
+            )
+            .when(attached, |el| {
+                el.child(
+                    h_flex()
+                        .flex_none()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(kit::icon(IconName::Check, 12., p.muted))
+                        .child(marker),
+                )
+            })
+            .when(!attached, |el| {
+                let hover = p.card_hover;
+                el.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose(&id, window, cx)))
+            })
+    }
+}
+
+impl Render for McpServerPicker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = *palette(cx);
+        let rows = self.rows(cx);
+        let highlighted = self.highlighted(&rows);
+        let list = if rows.is_empty() {
+            div()
+                .px_3()
+                .py_4()
+                .text_sm()
+                .text_color(p.muted)
+                .child("No saved server matches the search.")
+                .into_any_element()
+        } else {
+            let views: Vec<_> = rows
+                .into_iter()
+                .enumerate()
+                .map(|(ix, row)| self.row_view(ix, row, highlighted == Some(ix), &p, cx))
+                .collect();
+            v_flex()
+                .id("mcp-picker-list")
+                .min_w_0()
+                .max_h(rems(20.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .rounded(px(12.))
+                .bg(p.card)
+                .children(views)
+                .into_any_element()
+        };
+        v_flex()
+            .id("mcp-server-picker")
+            .gap_3()
+            // Up / Down move the highlight while the search has focus.
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                if this.move_cursor(false, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                if this.move_cursor(true, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(Input::new(&self.query).prefix(kit::icon(IconName::Search, 14., p.dim)))
+            .child(list)
+            .child(
+                DialogFooter::new()
+                    .child(
+                        flat_btn("mcp-picker-cancel", true, false, &p)
+                            .child("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        flat_btn("mcp-picker-new", true, false, &p)
+                            .debug_selector(|| "mcp-picker-new".to_string())
+                            .child(kit::icon(IconName::Plus, 14., p.text))
+                            .child("New server…")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.new_server(window, cx)),
+                            ),
+                    ),
+            )
+    }
+}
+
+/// Open "Add MCP server" as the picker of the saved servers for `target`.
+pub(super) fn open_picker(
+    store: Entity<AgentsStore>,
+    target: McpTarget,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<McpServerPicker> {
+    let picker = cx.new(|cx| McpServerPicker::new(store, target, window, cx));
+    // The builder may run again while the dialog is open: focus the search once.
+    let query = picker.read(cx).query.clone();
+    let initial_focus = std::cell::Cell::new(true);
+    window.open_dialog(cx, {
+        let picker = picker.clone();
+        move |dialog, window, cx| {
+            if initial_focus.replace(false) {
+                query.focus_handle(cx).focus(window, cx);
+            }
+            dialog
+                .title("Add MCP server")
+                .width(px(480.))
+                .child(picker.clone())
+        }
+    });
+    picker
+}
+
 /// Open "Edit MCP server" for saved server `id`, once its stored secrets are
 /// read. Does nothing when the server no longer exists.
 pub(crate) fn open_edit_dialog(
@@ -705,38 +1066,28 @@ pub(crate) fn confirm_delete(
 }
 
 // ---------------------------------------------------------------------------
-// Settings → Connectors: "Your MCP servers"
+// Settings → Connectors: the saved servers of the "MCP servers" list
 
-/// The saved servers, with edit and delete and the action that adds one.
-pub(super) fn saved_servers_section(
+/// The rows of the saved servers (name, row), with edit and delete; the
+/// Connectors tab merges them with the agent's connectors.
+pub(super) fn saved_server_rows(
     store: &Entity<AgentsStore>,
     servers: &[SavedMcpServer],
     p: &Palette,
-) -> AnyElement {
-    let (border, _) = subtle(p);
-    let add = {
-        let store = store.clone();
-        flat_btn("mcp-add-server", true, true, p)
-            .child(kit::icon(IconName::Plus, 14., p.text))
-            .child("Add MCP server…")
-            .on_click(move |_, window, cx| {
-                open_add_dialog(store.clone(), None, window, cx);
-            })
-            .into_any_element()
-    };
-    let rows: Vec<AnyElement> = servers
+) -> Vec<(String, AnyElement)> {
+    servers
         .iter()
-        .enumerate()
-        .map(|(ix, server)| {
+        .map(|server| {
             let (edit_store, delete_store) = (store.clone(), store.clone());
             let (edit_id, saved) = (server.id.clone(), server.clone());
-            h_flex()
+            let selector = format!("mcp-saved-{}", server.name);
+            let row = h_flex()
                 .id(kit::keyed("mcp-saved", server.id.clone()))
+                .debug_selector(move || selector)
                 .min_w_0()
                 .gap_3()
                 .px_3()
                 .py_3()
-                .when(ix > 0, |el| el.border_t_1().border_color(border))
                 .child(kit::icon(IconName::Plug, 15., p.muted))
                 .child(
                     v_flex()
@@ -777,32 +1128,20 @@ pub(super) fn saved_servers_section(
                         confirm_delete(delete_store.clone(), &saved, window, cx)
                     }),
                 )
-                .into_any_element()
+                .into_any_element();
+            (server.name.clone(), row)
         })
-        .collect();
-    v_flex()
-        .gap_3()
-        .child(kit::section_header(
-            "Your MCP servers",
-            "Servers you attach to sessions from the + menu.",
-            Some(add),
-            p,
-        ))
-        .child(if rows.is_empty() {
-            panel(p)
-                .p_4()
-                .text_sm()
-                .text_color(p.muted)
-                .child("No servers yet.")
-                .into_any_element()
-        } else {
-            v_flex()
-                .min_w_0()
-                .rounded(px(12.))
-                .overflow_hidden()
-                .bg(p.card)
-                .children(rows)
-                .into_any_element()
+        .collect()
+}
+
+/// "Add MCP server…" of Settings: the form, saving only.
+pub(super) fn add_server_button(store: &Entity<AgentsStore>, p: &Palette) -> AnyElement {
+    let store = store.clone();
+    flat_btn("mcp-add-server", true, true, p)
+        .child(kit::icon(IconName::Plus, 14., p.text))
+        .child("Add MCP server…")
+        .on_click(move |_, window, cx| {
+            open_add_dialog(store.clone(), None, window, cx);
         })
         .into_any_element()
 }
@@ -814,7 +1153,9 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use serde_json::Value;
 
-    use super::{Entity, McpServerForm, SessionKey, open_add_dialog};
+    use super::{
+        Entity, McpServerForm, McpServerPicker, McpTarget, SessionKey, open_add_dialog, open_picker,
+    };
     use crate::store::mcp_secrets::testing;
     use crate::ui::QmtApp;
 
@@ -1031,5 +1372,296 @@ mod tests {
         let servers = resume["params"]["mcpServers"].as_array().unwrap();
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0]["name"], "docs");
+    }
+
+    // -----------------------------------------------------------------------
+    // The picker
+
+    type Requests = async_channel::Receiver<String>;
+
+    /// The app on session `s` of an agent that replaces servers, with saved
+    /// servers `names` (stdio, command `/bin/<name>`), in that order.
+    fn picker_app(
+        cx: &mut gpui_kit::TestAppContext,
+        names: &[&str],
+    ) -> (
+        gpui_kit::AnyWindowHandle,
+        Entity<crate::store::AgentsStore>,
+        Requests,
+        Vec<String>,
+    ) {
+        use crate::store::mcp_servers::McpForm;
+        testing::install_mock();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.runtime_mut_for_test("test-agent").capabilities = Some(serde_json::json!({
+            "methods": ["querymt/session/tools"],
+            "features": { "session_mcp_replace": true },
+        }));
+        let (_rpc, requests) = store.rpc_for_test("test-agent");
+        let (handle, app) = cx.update(|cx| {
+            let store = cx.new(|cx| {
+                let mut store = store;
+                let view = crate::session::SessionView::new("test-agent", "s", "/w", "S");
+                store.install_main_for_test(view, cx);
+                store
+            });
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| QmtApp::new(store, window, cx))
+            })
+            .unwrap()
+        });
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let mut ids = Vec::new();
+        for name in names {
+            let saving = cx.update(|cx| {
+                store.update(cx, |s, cx| {
+                    s.save_mcp_server(
+                        None,
+                        McpForm {
+                            name: (*name).into(),
+                            command: format!("/bin/{name}"),
+                            ..McpForm::default()
+                        },
+                        cx,
+                    )
+                })
+            });
+            cx.run_until_parked();
+            ids.push(futures::executor::block_on(saving).expect("saved"));
+        }
+        // Saving may have sent nothing, but start from a clean slate.
+        while requests.try_recv().is_ok() {}
+        (handle, store, requests, ids)
+    }
+
+    fn open_picker_for(
+        handle: gpui_kit::AnyWindowHandle,
+        store: &Entity<crate::store::AgentsStore>,
+        target: McpTarget,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Entity<McpServerPicker> {
+        cx.update_window(handle, |_, window, cx| {
+            let picker = open_picker(store.clone(), target, window, cx);
+            window.render_frame(cx);
+            picker
+        })
+        .unwrap()
+    }
+
+    /// Spec "Attach a saved server from the picker": choosing `search` sends
+    /// the session's list with it, and the picker closes.
+    #[gpui_kit::test]
+    fn attach_a_saved_server_from_the_picker(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, store, requests, _) = picker_app(cx, &["docs", "search"]);
+        let key = SessionKey::new("test-agent", "s");
+        let _picker = open_picker_for(handle, &store, McpTarget::Session(key), cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("mcp-pick-docs").is_some(),
+            "docs is listed"
+        );
+        let search = vcx
+            .debug_bounds("mcp-pick-search")
+            .expect("search is listed");
+        vcx.simulate_click(search.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        let resume = std::iter::from_fn(|| requests.try_recv().ok())
+            .map(|r| serde_json::from_str::<Value>(&r).unwrap())
+            .find(|r| r["method"] == "session/resume")
+            .expect("the session is resumed with the server");
+        let servers = resume["params"]["mcpServers"].as_array().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0]["name"], "search");
+        vcx.update(|window, cx| assert!(!window.has_active_dialog(cx), "the picker closed"));
+    }
+
+    /// Spec "Find a saved server by name": the search keeps the servers whose
+    /// name (or command / host) contains the text, in any case.
+    #[gpui_kit::test]
+    fn find_a_saved_server_by_name(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, store, _requests, ids) = picker_app(cx, &["docs", "search"]);
+        let key = SessionKey::new("test-agent", "s");
+        let picker = open_picker_for(handle, &store, McpTarget::Session(key), cx);
+        let names = |cx: &mut gpui_kit::TestAppContext| {
+            picker.read_with(cx, |p, cx| {
+                p.rows(cx).into_iter().map(|r| r.name).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(names(cx), ["docs", "search"]);
+        cx.update_window(handle, |_, window, cx| {
+            let query = picker.read(cx).query.clone();
+            set(&query, "SEA", window, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(names(cx), ["search"]);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("mcp-pick-docs").is_none(),
+            "docs is not drawn"
+        );
+        assert!(vcx.debug_bounds("mcp-pick-search").is_some());
+
+        // The command matches too; nothing matching says so.
+        let saved = cx.update(|cx| store.read(cx).mcp_choices("test-agent"));
+        let rows = |q: &str| super::picker_rows(&saved, &ids[..1], &[], q);
+        assert_eq!(rows("/bin/doc").len(), 1);
+        assert!(rows("/bin/doc")[0].attached, "docs is marked attached");
+        assert!(!rows("")[1].attached);
+        assert!(rows("nothing").is_empty());
+    }
+
+    /// The start page: choosing a server selects it for the next session and
+    /// sends nothing; one already selected is marked and not offered again.
+    #[gpui_kit::test]
+    fn picker_on_the_start_page(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, store, requests, ids) = picker_app(cx, &["docs"]);
+        let picker = open_picker_for(handle, &store, McpTarget::Launch("test-agent".into()), cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let docs = vcx.debug_bounds("mcp-pick-docs").expect("docs is listed");
+        vcx.simulate_click(docs.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| assert_eq!(store.read(cx).launch_mcp("test-agent"), ids));
+        assert!(
+            !std::iter::from_fn(|| requests.try_recv().ok()).any(|r| r.contains("session/resume")),
+            "nothing is sent for the next session"
+        );
+        let rows = picker.read_with(&vcx, |p, cx| p.rows(cx));
+        assert!(rows[0].attached, "selected now");
+    }
+
+    /// Spec "Connectors are offered like saved servers", in the picker: a
+    /// connector is one more row (its host, and that it needs sign-in), and
+    /// choosing it attaches it with the OAuth marker.
+    #[gpui_kit::test]
+    fn connector_in_the_picker(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, store, requests, _) = picker_app(cx, &["docs"]);
+        crate::ui::mcp_composer::tests::list_linear(&store, cx, false);
+        let key = SessionKey::new("test-agent", "s");
+        let picker = open_picker_for(handle, &store, McpTarget::Session(key), cx);
+        let rows: Vec<(String, String)> = picker.read_with(cx, |p, cx| {
+            p.rows(cx)
+                .into_iter()
+                .map(|r| (r.name, r.summary))
+                .collect()
+        });
+        assert_eq!(
+            rows,
+            [
+                ("docs".into(), "/bin/docs".into()),
+                ("linear".into(), "mcp.linear.app · needs sign-in".into())
+            ]
+        );
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let linear = vcx
+            .debug_bounds("mcp-pick-linear")
+            .expect("linear is listed");
+        vcx.simulate_click(linear.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        let resume = std::iter::from_fn(|| requests.try_recv().ok())
+            .map(|r| serde_json::from_str::<Value>(&r).unwrap())
+            .find(|r| r["method"] == "session/resume")
+            .expect("the session is resumed with the connector");
+        let server = &resume["params"]["mcpServers"][0];
+        assert_eq!(server["name"], "linear");
+        assert_eq!(server["url"], "https://mcp.linear.app/mcp");
+        assert_eq!(server["_meta"]["querymt"]["auth"]["type"], "oauth");
+    }
+
+    /// Spec "Connector of the session's profile": a connector the agent
+    /// provides itself is attached, from the profile, and cannot be chosen;
+    /// one the user attached stays a normal attached row.
+    #[test]
+    fn connector_of_the_sessions_profile() {
+        use crate::store::mcp_servers::McpChoice;
+        let choices = [
+            McpChoice {
+                id: "mcp-docs".into(),
+                name: "docs".into(),
+                summary: "/bin/docs".into(),
+                connector: None,
+            },
+            McpChoice {
+                id: "connector:linear".into(),
+                name: "linear".into(),
+                summary: "mcp.linear.app".into(),
+                connector: Some(true),
+            },
+        ];
+        let profile = ["linear".to_string()];
+        let rows = super::picker_rows(&choices, &[], &profile, "");
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.name.as_str(), r.attached, r.from_profile))
+                .collect::<Vec<_>>(),
+            [("docs", false, false), ("linear", true, true)]
+        );
+        assert_eq!(
+            McpServerPicker::pickable(&rows),
+            [0],
+            "linear cannot be chosen"
+        );
+        // The user attached it too (it overrides the profile's entry).
+        let attached = ["connector:linear".to_string()];
+        let rows = super::picker_rows(&choices, &attached, &profile, "");
+        assert_eq!(
+            (rows[1].attached, rows[1].from_profile),
+            (true, false),
+            "attached by the user"
+        );
+        // A saved server of the same name is not the profile's.
+        let rows = super::picker_rows(&choices, &[], &["docs".to_string()], "");
+        assert!(!rows[0].attached);
+    }
+
+    /// By keyboard: the search has focus, Down moves the highlight past the
+    /// first server, Enter chooses the highlighted one.
+    #[gpui_kit::test]
+    fn pick_by_keyboard(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, store, _requests, ids) = picker_app(cx, &["docs", "search", "web"]);
+        let _picker = open_picker_for(handle, &store, McpTarget::Launch("test-agent".into()), cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("down");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            assert_eq!(
+                store.read(cx).launch_mcp("test-agent"),
+                [ids[1].clone()],
+                "search"
+            );
+            assert!(!window.has_active_dialog(cx), "the picker closed");
+        });
+    }
+
+    /// Spec "Add and attach from the dialog", from the picker: "New server…"
+    /// replaces the picker with the form for the same session.
+    #[gpui_kit::test]
+    fn new_server_from_the_picker(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, store, _requests, _) = picker_app(cx, &["docs"]);
+        let key = SessionKey::new("test-agent", "s");
+        let _picker = open_picker_for(handle, &store, McpTarget::Session(key), cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("mcp-form-submit").is_none(),
+            "the picker first"
+        );
+        let new = vcx.debug_bounds("mcp-picker-new").expect("New server…");
+        vcx.simulate_click(new.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.render_frame(cx));
+        assert!(
+            vcx.debug_bounds("mcp-pick-docs").is_none(),
+            "the picker is closed"
+        );
+        assert!(
+            vcx.debug_bounds("mcp-form-submit").is_some(),
+            "the form is open"
+        );
     }
 }

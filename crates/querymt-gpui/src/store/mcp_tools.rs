@@ -7,7 +7,7 @@
 //! reads it; a `querymt/session/toolsChanged` hint reads it again for an open
 //! session ([`AgentsStore::on_tools_changed`], called next to
 //! `mcpAuthRequired`). The attach state machine ([`super::mcp_session`]) draws
-//! its chips from the server rows, and the tools sheet (group 7) lists the
+//! its chips from the server rows, and the tools sheet lists the
 //! tools from the same state.
 //!
 //! The inventory is authoritative and a hint may repeat. A hint that arrives
@@ -135,9 +135,6 @@ fn skip_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SkippedKin
 /// What `querymt/session/tools` answered.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-// `tools` and `left_out` are listed by the tools sheet (group 7); the chips
-// read `servers`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ToolInventory {
     pub(crate) tools: Vec<InventoryTool>,
     pub(crate) left_out: Vec<LeftOutTool>,
@@ -148,6 +145,18 @@ impl ToolInventory {
     /// The server row named `name`.
     pub(crate) fn server(&self, name: &str) -> Option<&InventoryServer> {
         self.servers.iter().find(|s| s.name == name)
+    }
+
+    /// The agent's tool settings leave every tool of `server` out: some of its
+    /// tools are listed as `denied` and none is offered. (Tools another
+    /// source shadows do not count: that is not a setting of the agent.)
+    pub(crate) fn hides_all(&self, server: &str) -> bool {
+        let of_server = |source: &ToolSource| source.server.as_deref() == Some(server);
+        !self.tools.iter().any(|t| of_server(&t.source))
+            && self
+                .left_out
+                .iter()
+                .any(|t| t.reason == LeftOutReason::Denied && of_server(&t.source))
     }
 
     /// Servers a client attached (any client), in session order.
@@ -161,7 +170,6 @@ impl ToolInventory {
 
 /// The cached inventory of one session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // `Failed`'s text: the tools sheet (group 7)
 pub(crate) enum ToolsState {
     /// Nothing was asked for yet.
     #[default]
@@ -194,7 +202,6 @@ impl ToolsState {
     }
 
     /// The text of the last failed read.
-    #[cfg_attr(not(test), allow(dead_code))] // the tools sheet (group 7)
     pub(crate) fn error(&self) -> Option<&str> {
         match self {
             Self::Failed { error } => Some(error),
@@ -262,15 +269,43 @@ impl AgentsStore {
         self.mcp_live.tools.state(key)
     }
 
-    /// The agent of `key` can be asked for the session's tools now.
-    pub(crate) fn can_read_tools(&self, key: &SessionKey) -> bool {
+    /// The names of the MCP servers the session's profile provides, as the
+    /// last inventory reports them (origin `agent`). Empty before one is read.
+    pub(crate) fn mcp_profile_servers(&self, key: &SessionKey) -> Vec<String> {
+        self.tools(key)
+            .inventory()
+            .map(|inventory| {
+                inventory
+                    .servers
+                    .iter()
+                    .filter(|server| server.origin == Origin::Agent)
+                    .map(|server| server.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The tools view is offered for `key`: its agent lists
+    /// `querymt/session/tools` and the session is not hosted on another
+    /// node. The agent need not be connected right now; the view says so.
+    pub(crate) fn offers_tools(&self, key: &SessionKey) -> bool {
         let remote = self
             .session_summary(key.agent.as_str(), key.session.as_str())
             .is_some_and(|s| s.remote.is_some());
         !remote
-            && self.runtime.get(key.agent.as_str()).is_some_and(|rt| {
-                rt.is_connected() && rt.rpc.is_some() && rt.supports_method(TOOLS_METHOD)
-            })
+            && self
+                .runtime
+                .get(key.agent.as_str())
+                .is_some_and(|rt| rt.supports_method(TOOLS_METHOD))
+    }
+
+    /// The agent of `key` can be asked for the session's tools now.
+    pub(crate) fn can_read_tools(&self, key: &SessionKey) -> bool {
+        self.offers_tools(key)
+            && self
+                .runtime
+                .get(key.agent.as_str())
+                .is_some_and(|rt| rt.is_connected() && rt.rpc.is_some())
     }
 
     /// Read the session's inventory (`querymt/session/tools`) and cache it:
@@ -338,6 +373,17 @@ impl AgentsStore {
             });
             outcome
         })
+    }
+
+    /// `on_tools_changed` for the tests of the surfaces that show the list.
+    #[cfg(test)]
+    pub(crate) fn on_tools_changed_for_test(
+        &mut self,
+        id: &str,
+        params: &Value,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_tools_changed(id, params, cx);
     }
 
     /// `querymt/session/toolsChanged` from agent `id`: a hint, which may

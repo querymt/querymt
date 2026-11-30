@@ -407,6 +407,8 @@ mod tests {
             env_var_name: None,
             supports_oauth: true,
             preferred_method: None,
+            mcp_url: None,
+            ..Default::default()
         }];
         rt.models = super::super::parse_models(&json!({ "models": [
             { "id": "codex/m", "provider": "codex", "model": "m" }

@@ -141,6 +141,36 @@ WHEN a client resumes a session that is hosted on another mesh node with a non-e
 - **WHEN** a client resumes a session hosted on another mesh node with `mcpServers: []`
 - **THEN** the resume succeeds and the response reports no skipped server
 
+### Requirement: Attached servers are not hidden by the agent's tool allow-list
+A client-supplied MCP server whose name no agent-provided server has SHALL have its tools and skills offered although the agent's `tools` allow-list does not name them or the tool policy is built-in only. The deny list SHALL still apply. The rule follows the session's current client-supplied list and stores nothing. A client server named like an agent-provided one (an override) SHALL stay under the allow-list and the policy.
+
+#### Scenario: Allow-list without MCP entries
+- **WHEN** the agent's `tools` is `["read_tool", "shell"]` and a client attaches server `docs` offering `search`
+- **THEN** the next turn offers `search` from `docs` besides `read_tool` and `shell`, and the inventory lists no tool of `docs` as left out
+
+#### Scenario: Deny list still wins
+- **WHEN** the same agent's deny list contains `docs.delete` and `docs` also offers `delete`
+- **THEN** `delete` from `docs` is not offered and is listed as left out with reason `denied`
+
+#### Scenario: Skills of an attached server
+- **WHEN** the same agent allows the `skill` tool and `docs` announces a skill
+- **THEN** the skill of `docs` is visible in the session
+
+#### Scenario: Detached server is no longer admitted
+- **WHEN** `docs` was attached and a resume then carries no client-supplied servers
+- **THEN** the next turn offers no tool of `docs`
+
+#### Scenario: Override of a profile server keeps the profile's rules
+- **WHEN** the agent configures server `linear`, its `tools` is `["read_tool", "linear.read_issue"]`, and a client attaches its own server `linear` offering `read_issue` and `delete_issue`
+- **THEN** `read_issue` is offered and `delete_issue` is listed as left out with reason `denied`
+
+### Requirement: An agent can keep attached servers under its tool settings
+An agent configuration MAY set `strict_tools = true` in `[agent]`. Then client-supplied servers SHALL follow the allow-list and the tool policy like agent-provided ones, and their tools SHALL be left out as `denied` when those exclude them.
+
+#### Scenario: Opted out with strict_tools
+- **WHEN** the agent's `tools` is `["read_tool", "shell"]`, `strict_tools` is `true` and a client attaches server `docs` offering `search`
+- **THEN** `search` from `docs` is listed as left out with reason `denied` and is not offered
+
 ### Requirement: Agents advertise server replacement
 The agent SHALL report `features.session_mcp_replace: true` in its `querymt/capabilities` response when it supports replacing client-supplied servers through `session/resume`.
 

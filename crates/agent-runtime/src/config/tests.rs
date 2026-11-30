@@ -121,6 +121,12 @@ fn parse_agent(toml: &str) -> AgentSettings {
         .agent
 }
 
+#[test]
+fn strict_tools_defaults_to_off_and_parses() {
+    assert!(!parse_agent("tools = [\"shell\"]").strict_tools);
+    assert!(parse_agent("strict_tools = true").strict_tools);
+}
+
 fn make_temp_prompt(contents: &str) -> (PathBuf, PathBuf) {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

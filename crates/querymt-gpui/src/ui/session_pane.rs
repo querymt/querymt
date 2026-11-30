@@ -624,10 +624,6 @@ impl super::mcp_composer::McpHost for SessionPane {
     fn mcp_target(&self, cx: &App) -> Option<super::mcp_composer::McpTarget> {
         self.key(cx).map(super::mcp_composer::McpTarget::Session)
     }
-
-    fn manage_mcp(&mut self, cx: &mut Context<Self>) {
-        cx.emit(SessionPaneEvent::ConnectorSettings);
-    }
 }
 
 impl QmtApp {
