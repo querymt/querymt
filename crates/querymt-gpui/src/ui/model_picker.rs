@@ -568,6 +568,16 @@ impl ModelPicker {
         let selected = self.selected_key(&agent, cx);
         let total = pickable.len();
 
+        // Recent has no provider heading of its own. If the normal heading
+        // is missing, show the shared budget on just the first matching row.
+        let mut shared_usage_shown: std::collections::HashSet<_> = groups
+            .iter()
+            .filter(|g| g.label != RECENT)
+            .filter_map(|g| {
+                let m = &g.shown[0];
+                Some((m.provider.clone(), m.node_id.clone()?))
+            })
+            .collect();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut headings = Vec::new();
         let mut models_listed = 0;
@@ -610,12 +620,26 @@ impl ModelPicker {
             rows.push(Self::heading(&heading, &p).into_any_element());
             headings.push(heading);
             for m in &models {
+                let remote = if direct {
+                    let store = self.store.read(cx);
+                    let include_provider = label == RECENT
+                        && m.node_id.as_ref().is_some_and(|peer| {
+                            shared_usage_shown.insert((m.provider.clone(), peer.clone()))
+                        });
+                    if include_provider {
+                        store.remote_usage(&agent, m)
+                    } else {
+                        store.remote_model_usage(&agent, m)
+                    }
+                } else {
+                    None
+                };
                 rows.push(self.model_row(
                     m,
                     &label,
                     selected.as_deref(),
                     cursor.as_deref(),
-                    &p,
+                    remote,
                     cx,
                 ));
                 models_listed += 1;
@@ -663,9 +687,10 @@ impl ModelPicker {
         label: &str,
         selected: Option<&str>,
         cursor: Option<&str>,
-        p: &Palette,
+        remote: Option<crate::store::remote_usage::RemoteUsage>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let p = self.colours(cx);
         let id = m.key();
         let is_selected = selected == Some(id.as_str());
         let is_cursor = cursor == Some(id.as_str());
@@ -682,13 +707,7 @@ impl ModelPicker {
             Some(t) => format!("{t} token context window"),
             None => "Context size unknown".to_string(),
         };
-        let remote = self
-            .target
-            .as_ref()
-            .filter(|t| Self::direct_payer(t, self.store.read(cx), cx))
-            .and_then(|t| self.store.read(cx).remote_model_usage(&t.agent(cx), m));
         let detail_color = if is_selected { p.muted } else { p.dim };
-        let p = *p;
         h_flex()
             .id(kit::keyed("model-row", row_key.clone()))
             .cursor_pointer()
@@ -1724,6 +1743,47 @@ mod tests {
         for selector in SHOWN {
             assert!(!shown(cx, selector), "{selector} while another node pays");
         }
+    }
+
+    #[gpui_kit::test]
+    fn recent_keeps_one_shared_budget_when_the_provider_heading_is_gone(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |s| {
+            crate::store::remote_usage::fixtures::seed(s, "test-agent", crate::util::now_ms());
+        });
+        let picker = picker(cx, &rig);
+        let recent = rig.app.read_with(cx, |app, cx| {
+            let store = app.store.read(cx);
+            let models = store.models("test-agent");
+            ["model-1", "model-0", "model-2"]
+                .map(|id| models.iter().find(|m| m.model == id).unwrap().clone())
+        });
+        let set_recent = |cx: &mut TestAppContext, count| {
+            cx.update_window(rig.handle, |_, window, cx| {
+                picker.update(cx, |picker, cx| {
+                    picker.set_overrides(Some(recent[..count].to_vec()), None);
+                    cx.notify();
+                });
+                window.render_frame(cx);
+            })
+            .unwrap();
+        };
+        const SHARED: &str = "remote-usage:provider/model-1:meter";
+        const HEADING: &str = "remote-heading-usage:provider \u{b7} \
+            inference-gpu-worker-07.eu-central-1.research.example.test:meter";
+        set_recent(cx, 1);
+        let mut visual = VisualTestContext::from_window(rig.handle, cx);
+        assert!(visual.debug_bounds(HEADING).is_some());
+        assert!(visual.debug_bounds(SHARED).is_none());
+
+        set_recent(cx, 3);
+        let mut visual = VisualTestContext::from_window(rig.handle, cx);
+        assert!(visual.debug_bounds(HEADING).is_none());
+        assert!(visual.debug_bounds(SHARED).is_some());
+        assert!(
+            visual
+                .debug_bounds("remote-usage:provider/model-2:blocked")
+                .is_some()
+        );
     }
 
     #[gpui_kit::test]
