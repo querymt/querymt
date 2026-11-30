@@ -2991,17 +2991,17 @@ The <code>dashboard</code> feature embeds QueryMT Desktop web (<code>crates/quer
 <tr>
 <td>orchestrator</td>
 <td>-</td>
-<td>Plan mode, read-only tools plus <code>delegate</code> and <code>accept_delegation_result</code>. Explores, plans, delegates and merges; never edits or runs commands.</td>
+<td>Read-only tools plus <code>delegate</code> and <code>accept_delegation_result</code>; its loop is in its system prompt (<code>prompts/coder_team_orchestrator.md</code>). Plans, delegates and merges; never edits or runs commands.</td>
 </tr>
 <tr>
 <td><code>coder</code></td>
 <td>isolated</td>
-<td>Implements the task in its own private Git worktree.</td>
+<td>Works through all remaining task groups in its own private Git worktree and stops at its context warning (30%) with a <code>Handoff</code> note (<code>prompts/coder_team_coder.md</code>). Records deviations from the plan.</td>
 </tr>
 <tr>
 <td><code>reviewer</code></td>
 <td>isolated</td>
-<td>Runs with <code>handoff_from</code> set to the coder's delegation, so it takes over the <strong>coder's worktree</strong>, reviews the work against the objective, runs the project's checks, fixes what it finds in place and ends with <code>VERDICT: PASS</code> or <code>VERDICT: FAIL</code>. Replies <code>BLOCKED</code> if it does not see the described work.</td>
+<td>Runs with <code>handoff_from</code> set to the coder's delegation, so it takes over the <strong>coder's worktree</strong>, reviews the work, reruns the checks, fixes what it finds in place, rules on every deviation and ends with a verdict block. Replies <code>BLOCKED</code> if it does not see the described work.</td>
 </tr>
 <tr>
 <td><code>explorer</code></td>
@@ -3010,16 +3010,23 @@ The <code>dashboard</code> feature embeds QueryMT Desktop web (<code>crates/quer
 </tr>
 </tbody>
 </table>
-<p>The review loop the orchestrator follows:</p>
+<p>Work is chunked by context budget, not by plan section: each coder pays the discovery cost once and does as much as fits; the next coder continues from its <code>Handoff</code>. The loop the orchestrator follows:</p>
 <pre class="mermaid"><code>flowchart TD
-  A[Explore and plan] --&gt; B[delegate coder: delegation D1]
-  B --&gt; C[delegate reviewer, handoff_from D1]
-  C --&gt; D{VERDICT}
-  D -- FAIL --&gt; E[delegate coder, handoff_from D1, with the findings]
+  A[Plan] --&gt; B[delegate coder with all remaining task groups: D1]
+  B --&gt; C[delegate reviewer, handoff_from D1, coder's deviations verbatim]
+  C --&gt; D{verdict}
+  D -- NEEDS-CODER --&gt; E[delegate coder, handoff_from D1, with the reasons]
   E --&gt; C
+  D -- NEEDS-USER --&gt; Q[ask the user per deviation]
+  Q --&gt; R[delegate reviewer, handoff_from D1, with the decisions]
+  R --&gt; D
   D -- PASS --&gt; F[accept_delegation_result D1, latest result]
-  F --&gt; G[One commit on your branch, after you approve]</code></pre>
-<p><code>accept_delegation_result</code> is listed in <code>[agent.permissions] always_ask</code>, so every merge asks you first. The worktree stays named by the coder's delegation, so every round and the merge use that one id, and the merge contains the coder's and the reviewer's changes. Delegates read <code>.agents</code> from their own checkout: a gitignored <code>.agents/</code> directory is not in a delegate's baseline. Because delegates start from your current edits, a merge that touches a file you had already changed (uncommitted) when the coder was delegated is refused with <code>baseline_local_edits</code>: the result cannot be separated from your edit. Commit or stash such edits before delegating; after this refusal, commit them and delegate the task again. See <a href="../delegation/#running-in-an-earlier-delegates-worktree-handoff_from">Delegation</a> and <a href="../worktrees/#delegating-to-a-successor-handoff_from">Git Worktree Workspaces</a>.</p>
+  F --&gt; G[One commit on your branch, after you approve; worktree removal attempted]
+  G --&gt; H{tasks left?}
+  H -- yes --&gt; B
+  H -- no --&gt; I[whole-change review, merged on PASS]</code></pre>
+<p><strong>Deviations.</strong> For an OpenSpec change the coder appends every deviation from the proposal, design, specs or tasks to <code>openspec/changes/&lt;change&gt;/deviations.md</code> (<code>DEV-&lt;n&gt;</code> entries with <code>Status: open</code>). The reviewer marks each <code>resolved</code> (code changed to follow the plan), <code>accepted</code> (<code>tasks.md</code> or <code>design.md</code> updated; only when no requirement or design decision is contradicted) or <code>open</code>. Its final reply ends with <code>VERDICT: PASS</code> (no open entry), or <code>VERDICT: FAIL</code> and one <code>NEEDS-CODER:</code> or <code>NEEDS-USER:</code> line per reason. The ledger is merged with the result, so it survives the orchestrator's context.</p>
+<p><code>accept_delegation_result</code> is listed in <code>[agent.permissions] always_ask</code>, so every merge asks you first. <code>[agent.workspace] after_accept = "remove"</code> tries to remove each worktree once it is merged. A worktree whose owner is still running, or that holds content no result preserves, stays; the failure does not fail the merge and the tool result says why. The worktree stays named by the coder's delegation, so every round and the merge use that one id, and the merge contains the coder's and the reviewer's changes. Delegates read <code>.agents</code> from their own checkout: a gitignored <code>.agents/</code> directory is not in a delegate's baseline. Because delegates start from your current edits, a merge that touches a file you had already changed (uncommitted) when the coder was delegated is refused with <code>baseline_local_edits</code>: the result cannot be separated from your edit. Commit or stash such edits before delegating; after this refusal, commit them and delegate the task again. See <a href="../delegation/#running-in-an-earlier-delegates-worktree-handoff_from">Delegation</a> and <a href="../worktrees/#delegating-to-a-successor-handoff_from">Git Worktree Workspaces</a>.</p>
 <h3 id="multi_agenttoml-agent-delegates"><code>multi_agent.toml</code> — Agent + delegates</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-19-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-19-2"> 2</a></span>

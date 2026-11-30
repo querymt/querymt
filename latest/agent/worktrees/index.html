@@ -2218,11 +2218,17 @@ no worktree, and is unchanged whether or not the service is enabled.</p>
 <span class="normal"><a href="#__codelineno-0-2">2</a></span>
 <span class="normal"><a href="#__codelineno-0-3">3</a></span>
 <span class="normal"><a href="#__codelineno-0-4">4</a></span>
-<span class="normal"><a href="#__codelineno-0-5">5</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="k">[agent.workspace]</span>
+<span class="normal"><a href="#__codelineno-0-5">5</a></span>
+<span class="normal"><a href="#__codelineno-0-6">6</a></span>
+<span class="normal"><a href="#__codelineno-0-7">7</a></span>
+<span class="normal"><a href="#__codelineno-0-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="k">[agent.workspace]</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2"></a><span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">               </span><span class="c1"># default false: no service, behavior unchanged</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3"></a><span class="c1"># storage_root = "~/.qmt/worktrees"   # default; relative paths resolve</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4"></a><span class="c1">#                                       # against the config file</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5"></a><span class="c1"># baseline = "commit"        # "commit" (default) | "current_working_tree"</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6"></a><span class="c1"># after_accept = "keep"      # "keep" (default) | "archive" | "remove":</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7"></a><span class="c1">#                             # what happens to a delegate's worktree once</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8"></a><span class="c1">#                             # accept_delegation_result integrated it</span>
 </code></pre></div></td></tr></table></div>
 </div>
 <div class="tabbed-block">
@@ -3506,6 +3512,16 @@ runtime code, not a prompt:</p>
   parent session may accept, and never into the delegate's own workspace.</li>
 <li>A refusal or conflict is final for that result. Delegate the underlying change
   again from the current state rather than patching by hand.</li>
+<li>After a successful acceptance (or one that finds the result already
+  integrated), <code>[agent.workspace] after_accept</code> retires the worktree: <code>keep</code>
+  (default) leaves it, <code>archive</code> archives it, <code>remove</code> archives it and removes
+  the checkout. It is the same step as <code>/worktree merge --archive</code> /
+  <code>--remove</code>: the idle delegate session that owns the worktree is unloaded
+  first, the archive is announced on its stream with the merge commit, and
+  removal keeps anything no result preserves (result refs are retained, so a
+  repeated acceptance still reports the original commit). Retirement never
+  fails the acceptance: a worktree whose owner is still running, or with
+  content no result preserves, stays, and the tool result says why.</li>
 </ul>
 <p>A delegate that ran by <a href="#delegating-to-a-successor-handoff_from">handoff</a> in
 an earlier delegate's worktree publishes its own result on that worktree.

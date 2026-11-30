@@ -3178,6 +3178,10 @@ notification as an invalidation hint and call <code>querymt/agents/list</code> f
 <li><strong>any</strong>: Continue when first delegate completes</li>
 <li><strong>all</strong>: Wait for all delegates to complete</li>
 </ul>
+<p>A steer (new user input) during the wait suspends it: the model answers the
+steer while the delegations keep running. Their results are delivered before a
+later model request, and a run never ends while a suspended delegation is still
+running: it waits for it, then hands the result to the model.</p>
 <h3 id="parallel-delegations">Parallel Delegations</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-25-1">1</a></span>
 <span class="normal"><a href="#__codelineno-25-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1"></a><span class="k">[agent.delegation]</span>
