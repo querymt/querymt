@@ -70,6 +70,13 @@ include = [
   "crates/querymt-gpui/src/store/updates.rs",
   "crates/querymt-gpui/src/ui/updates.rs",
   "crates/querymt-gpui/src/local_agent.rs",
+  # MCP servers (the MCP servers note): the composer's `+` menu and chips, the
+  # add/edit dialog and saved list, the tools sheet and Settings → Connectors.
+  # The store side is already selected through src/store/*.rs.
+  "crates/querymt-gpui/src/ui/mcp_composer.rs",
+  "crates/querymt-gpui/src/ui/mcp_servers.rs",
+  "crates/querymt-gpui/src/ui/session_tools.rs",
+  "crates/querymt-gpui/src/ui/connectors.rs",
   # The film harness and its scene files (the "Filming demo clips" note).
   "crates/querymt-gpui/src/film/*.rs",
   "crates/querymt-gpui/film/scenes/*.toml",

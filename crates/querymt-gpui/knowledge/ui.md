@@ -2,7 +2,7 @@
 id: gpui-ui
 title: UI shell, pages and the session pane
 description: How the main window is put together (QmtApp, pages, sidebar, modals), how one SessionPane renders a session in both the main window and the quick panel (density, RenderCtx, row cache), and the shared pieces (model picker, keys, themes, palette, accents, typography and font settings, fuzzy search).
-tags: ui, gpui, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, themes, palette, accent, appearance, typography, fonts, font size, code size, text settings, search
+tags: ui, gpui, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, composer, plus menu, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, themes, palette, accent, appearance, typography, fonts, font size, code size, text settings, search
 knowledge_paths: ["crates/querymt-gpui/src/ui/**", "crates/querymt-gpui/src/theme/**", "crates/querymt-gpui/src/search.rs"]
 knowledge_sources: ["crates/querymt-gpui/src/ui/mod.rs", "crates/querymt-gpui/src/ui/session_pane.rs", "crates/querymt-gpui/src/ui/model_picker.rs", "crates/querymt-gpui/src/ui/keys.rs#bind_keys", "crates/querymt-gpui/src/theme/mod.rs", "crates/querymt-gpui/src/theme/fonts.rs", "crates/querymt-gpui/src/ui/text_settings.rs"]
 ---
@@ -59,6 +59,23 @@ the `OpenSession` and nothing else.
   `ConfirmUndo`, `Worktree`, `DebugEvents`, `Delegates`, `ModelPicker`, `NewSessionIn`,
   `ConnectorSettings`, `OpenInMain`), handled by `QmtApp` or `QuickPanel`. Opening a
   delegated child session is the pane's own (its back stack), not an event.
+
+## Composer `+` menu and MCP chips
+
+Both composers (the Start page's, on `QmtApp`, and a `SessionPane`'s) share
+`start::add_menu`, generic over `McpHost` (`src/ui/mcp_composer.rs`, which extends
+`AttachmentHost`). The menu is read when it opens: "Attach files", then the MCP section
+(a reason label when it is disabled, the saved servers as checkable items, "Add MCP
+server…"), then "Show tools" (`session_tools::add_menu_entry`, which depends on
+`querymt/session/tools`, not on `session_mcp_replace`). `mcp_composer::chip_row` draws one chip per
+attached server above the attachments strip (in a compact pane, under the one-line
+composer row, so the quick panel's chats have them too). The Start page's target is
+`McpTarget::Launch(agent)` (the next session's servers), a pane's is `McpTarget::Session`.
+The section and chips are hidden on the web build and for agents without
+`session_mcp_replace`. The transcript's MCP notice (`session_view.rs`) skips servers that
+already have a chip unless signing in can help, and offers "Use in this session" for a connector signed in to after it
+was attached. Dialogs, the tools sheet and Settings → Connectors are in
+[mcp-servers.md](mcp-servers.md).
 
 ## Transcript rendering
 
@@ -217,7 +234,10 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
 - **Keys** (`src/ui/keys.rs`): actions (`NewSession`, `ToggleCommandPalette`,
   `UndoWorkspace`, `OpenModelPicker`, `OpenSidebarSession { index }`, …) bound with no key
   context so they reach `QmtApp`'s root even with nothing focused; Cmd on macOS, Ctrl
-  elsewhere. Text inputs keep their own deeper bindings.
+  elsewhere. Text inputs keep their own deeper bindings. The command palette's entries
+  are `PaletteTarget`s; on a session page it offers "Show tools"
+  (`PaletteTarget::ShowTools(key)`, keywords mcp / servers / inventory) when
+  `session_tools::offered_for` allows, which opens the session's tools sheet.
 - **Search** (`src/search.rs`): one frizbee-based fuzzy matcher for every search box. Every
   query word must match within one field (its characters in order, gaps allowed);
   different words may match different fields, and a match in a secondary field
@@ -300,14 +320,19 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density. |
 | `../src/ui/session_view.rs` | Session page, transcript row renderers, composer, `Density`. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
-| `../src/ui/start.rs` | Start page composer and launch. |
+| `../src/ui/start.rs` | Start page composer and launch; the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |
 | `../src/ui/model_picker.rs` | Shared model picker with reasoning effort. |
 | `../src/ui/keys.rs` | Key bindings and the command palette. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row. |
+| `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
+| `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |
+| `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
 | `../src/ui/nav.rs` | `Route` and its URL paths, back/forward `History`, browser history, F5 refresh. |
 | `../src/ui/kit.rs` | Small shared presentational helpers. |
 | `../src/ui/md.rs` | Transcript Markdown: styling, code and table cards, the Mermaid card, `Kept` (and its find highlights). |
 | `../src/ui/find.rs` | Find in session: matcher, searchable text, `FindIndex`, and the find bar on `SessionPane`. |
 | `../src/ui/mermaid.rs` | Mermaid layout cache, `DiagramElement` (fit, zoom, pan), viewport maths, palette look; `mermaid/paint.rs` and `svg.rs` paint limu scenes with GPUI. |
 
-Related: [quick-panel.md](quick-panel.md) for the compact surface.
+Related: [quick-panel.md](quick-panel.md) for the compact surface,
+[mcp-servers.md](mcp-servers.md) for MCP servers in the composer and settings.

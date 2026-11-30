@@ -1440,7 +1440,8 @@ impl QuickPanel {
             model: self.picks.model.clone(),
             reasoning: self.picks.reasoning.clone(),
             mode: self.picks.mode.clone(),
-            // The quick panel has no `+` menu: no MCP servers.
+            // A quick chat starts with no MCP servers; once open, its
+            // compact pane's `+` menu attaches them.
             mcp: Vec::new(),
         };
         let launched = self.store.update(cx, |s, cx| s.launch(request, cx));

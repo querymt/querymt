@@ -21,8 +21,13 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
 - `SessionKey { agent: AgentId, session: SessionId }` identifies a session; `SessionRef { key,
   cwd, title }` is what a surface asks to open. The newtypes exist only at the open-session
   boundary; the rest of the store keeps `&str` (`src/session/open.rs`).
-- `OpenSession` is a GPUI entity holding `key`, `view: SessionView` and a `Link` (the
-  agent's `Rc<RpcClient>`, `connected`, `generation`, `SessionCaps`).
+- `OpenSession` is a GPUI entity holding `key`, `view: SessionView`, a `Link` (the
+  agent's `Rc<RpcClient>`, `connected`, `generation`, `SessionCaps`, which include
+  `mcp_replace` and `session_tools`; only tests read those two, the store decides from
+  `AgentRuntime`) and an `McpSnapshot`: the session's attached MCP servers, the saved list,
+  the agent's connectors, the secrets cache and whether the session is remote, which the
+  store hands it at `adopt` and replaces with `set_mcp` whenever they change (see
+  [mcp-servers.md](mcp-servers.md)).
 - `AgentsStore::open(SessionRef)` returns the live entity from the store's hub
   (`HashMap<SessionKey, WeakEntity<OpenSession>>`) or creates one and starts `session/load`.
   A session whose last load failed is reloaded when opened again.
@@ -40,8 +45,12 @@ GPUI panics on re-entrant entity updates, so:
   connect/disconnect, `reload`).
 - An `OpenSession` never reads or updates `AgentsStore`. It talks to the agent through its
   `Link`, and anything the store must do afterwards leaves as an `OpenSessionEvent`
-  (`TurnFinished`, `Loaded`, `Cancelled`), delivered after the update ends and handled in
-  `AgentsStore::on_session_event`.
+  (`TurnFinished`, `Loaded { skipped_mcp }`, `Cancelled`, `Idle`, `McpLeftOut`), delivered
+  after the update ends and handled in `AgentsStore::on_session_event`.
+- That is also why the session carries an `McpSnapshot` instead of reading the saved servers:
+  the store keeps it current. `Idle` is emitted by `note_run_state` when `view.running()`
+  turns false (after a flush, a load, a prompt's start and end, a steer or queue answer);
+  the store uses it, like `TurnFinished`, to send a held MCP server change.
 
 ## From agent inputs to rows
 
@@ -72,6 +81,13 @@ GPUI panics on re-entrant entity updates, so:
 - **Background hydration.** A `session/load` response over `HYDRATE_BYTES` (256 KiB) is
   decoded on `cx.background_executor()` (native only; wasm hydrates inline). While it runs
   `flush` leaves the queue alone, so live inputs apply after the load, in order.
+- **MCP servers on load.** When the snapshot has attached servers (`needs_build`),
+  `load` first builds the request's `mcpServers` on the background executor (it reads the
+  credential store), reports secrets it could not read with `McpLeftOut`, and then sends.
+  Each load bumps `load_seq`; a load whose servers were still being built when a newer one
+  started (a reload, a reconnect) sends nothing. A failed load's copyable report names the
+  servers, never their settings. `Loaded` carries the response's skipped servers, after
+  which the store re-sends the attached servers or reads the tool inventory.
 
 ## Sending
 
@@ -107,10 +123,11 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
 | File | Purpose |
 |------|---------|
 | `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind`, `ToolCall`) and the session module root. |
-| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events. |
+| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`. |
 | `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, turn tables; `next_client_id`. |
 | `../src/session/projection.rs` | Incremental projection of `SessionCore` turns into `Item` rows. |
 | `../src/session/overlay.rs` | Client-only session state the reducer leaves out. |
 
 Related: [agent-connection.md](agent-connection.md) for how inputs are routed to a session,
-[ui.md](ui.md) for `SessionPane`, which shows one.
+[ui.md](ui.md) for `SessionPane`, which shows one, [mcp-servers.md](mcp-servers.md) for the
+MCP servers a session is opened with.

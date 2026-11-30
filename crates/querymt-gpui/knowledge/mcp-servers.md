@@ -1,0 +1,220 @@
+---
+id: gpui-mcp-servers
+title: MCP servers: saved servers, secrets, attaching to sessions and the tool inventory
+description: How the desktop app keeps the user's MCP servers (state.json plus the OS credential store), offers the agent's OAuth connectors next to them, sends them with session/new, session/load and session/resume, attaches and detaches them on an open session through one state machine, shows their state as composer chips, and reads the session's tool inventory for the tools sheet.
+tags: mcp, mcp servers, connectors, oauth, secrets, keyring, keychain, credential store, attach, detach, mcpServers, session/resume, chips, plus menu, tools, tool inventory, tools sheet, toolsChanged, skipped servers, left out, show tools
+knowledge_paths: ["crates/querymt-gpui/src/store/mcp_*.rs", "crates/querymt-gpui/src/ui/mcp_*.rs", "crates/querymt-gpui/src/ui/session_tools.rs", "crates/querymt-gpui/src/ui/connectors.rs"]
+knowledge_sources: ["crates/querymt-gpui/src/store/mcp_servers.rs", "crates/querymt-gpui/src/store/mcp_secrets.rs", "crates/querymt-gpui/src/store/mcp_session.rs", "crates/querymt-gpui/src/store/mcp_tools.rs", "crates/querymt-gpui/src/store/mcp_notice.rs", "crates/querymt-gpui/src/ui/mcp_composer.rs"]
+---
+
+# MCP servers
+
+The user keeps their own MCP servers in the app and attaches them to sessions; the agent
+starts or reaches them (ACP `mcpServers`). Design: OpenSpec change
+`openspec/changes/attach-session-mcp-servers` (**D9** secrets in the credential store,
+**D10** the attach flow and snapshots, **D13** connectors in the same list, **D14** attached
+servers are not hidden by the agent's tool allow-list); its delta specs
+`desktop-mcp-servers` and `desktop-session-tools`. Module docs cite "design Dn" of that change.
+
+## Saved servers and their secrets
+
+- `SavedMcpServer { id, name, transport }` (`src/store/mcp_servers.rs`), with
+  `SavedTransport::{Stdio { command, .. }, Http { .. }}`. `state.json` holds only the id,
+  name, transport, command, the URL's host and the *names* of environment variables and
+  headers (`Persisted.mcp_servers`; see [agent-connection.md](agent-connection.md),
+  Persistence).
+- Everything else (URL, arguments, variable and header values) is an `McpSecret { url, args,
+  env, headers }` in the OS credential store (`src/store/mcp_secrets.rs`): service
+  `querymt-gpui`, account `mcp-server/<id>`, one JSON object per server, through
+  `querymt-keyring-store` / `keyring-core`. Calls block (Keychain prompt, Secret Service over
+  D-Bus), so the store runs them on the background executor; `McpSecrets` caches every value
+  read or written, so the Keychain is asked once per server per run. `SecretError` is
+  `Missing` or `Unavailable(reason)`.
+- The browser build has no credential store: every call fails and the MCP items are hidden.
+- `save_mcp_server(editing, McpForm)` validates (`validate` → `FormErrors` per field), writes
+  the secret first, then the list; editing a server attached to open sessions re-sends their
+  selection (`resend_after_edit`). `delete_mcp_server` removes the secret, then the entry and
+  any launch selection of it. "Reset app data" (`forget_mcp_servers`, from
+  `reset_app_data`) drops the list and deletes every secret in the background.
+- Session lists hold server **ids** (`session_mcp`: agent → session → ids), so renaming keeps
+  attachments.
+
+## Connectors
+
+The agent's OAuth MCP logins (`mcp:<server>` entries of its auth status) that carry
+`mcp_url` are **connectors**, attachable under the id `connector:<server>` (`connector_id`,
+`connector_name`; D13). They are sent as HTTP servers with
+`_meta.querymt.auth.type = "oauth"` and no headers; the agent supplies the OAuth settings and
+login, and the app keeps no secret. `mcp_choices(agent)` lists saved servers and connectors
+together by name. `mcp_profiles` / `mcp_agent_config` tell which connectors the session's
+profile already provides (`mcp_launch_profile_servers`, and after load the inventory's
+`Origin::Agent` rows, `mcp_profile_servers`); the picker shows those as attached "from
+profile".
+
+## Sending servers: new, load, fork, resume
+
+- `build_servers(attached, saved, connectors, secrets)` turns ids into ACP objects
+  (`{ name, command, args, env }` or `{ type: "http", name, url, headers }`) and reports
+  `BuiltServers { servers, unavailable, missing }`. It reads the credential store, so it
+  always runs off the UI thread.
+- **Launch** (`AgentsStore::launch` in `src/store.rs`; `LaunchRequest` and
+  `new_session_params` in `src/store/launch.rs`): the start page's checked ids (`launch.mcp`,
+  read per agent by `launch_mcp`) go in `LaunchRequest.mcp`; `new_session_params(.., servers)`
+  carries them. A session on a mesh peer gets none (`McpSnapshot.remote`). After `session/new` the
+  checked list becomes the session's attached list, including servers that had to be left
+  out (`attach_launched_mcp`).
+- **Load**: an open session cannot read the store ([sessions.md](sessions.md), "Calls go one
+  way"), so the store hands each `OpenSession` an `McpSnapshot { attached, saved, connectors,
+  secrets, remote }` and keeps it current (`sync_mcp_snapshots`, after every change to the
+  list or an attachment). `OpenSession::load` builds `mcpServers` from it in the background,
+  reports unreadable secrets with `OpenSessionEvent::McpLeftOut`, and drops a load that a
+  newer one superseded (`load_seq`).
+- **Fork** (`src/store/fork.rs`): the fork gets its source's attached list
+  (`copy_attached_mcp`); the `session/load` that opens it carries the servers.
+- **Resume**: changing the servers of an open session is `session/resume` with
+  `{ sessionId, cwd, mcpServers }` (`resume_params`), which replaces the client servers.
+  Only agents with `features.session_mcp_replace` (`AgentRuntime::can_replace_session_mcp`)
+  get attaching (the `+` menu's MCP section, the chips, the saved servers in Settings). The
+  OAuth connectors in Settings, the skipped-server notice and "Show tools" do not depend on it.
+
+## Attaching to an open session (`src/store/mcp_session.rs`)
+
+One state machine per session (`McpLive.flows`), shared by the `+` menu, a chip's remove and
+retry, an edited saved server, and the follow-up after `session/load`:
+
+```text
+Applied --selection changed, idle--> Sending
+Applied --selection changed, turn--> Pending (waits for idle)
+Sending --answer (ok or error) or connection lost--> Reconciling
+Reconciling --inventory read--> Applied (attached = what the agent reports)
+Reconciling --inventory failed--> Applied (the selection from before)
+```
+
+- The persisted attached list is the **applied** selection. `mcp_selection(key)` is what the
+  user asked for: the pending list, else the list in flight, else the applied one.
+- `set_session_mcp(key, selection, resend)` stores the pending list and calls `pump_mcp`,
+  which sends only when the flow is `Applied`, the session is idle (`view.running()`),
+  the agent is connected and `mcp_availability` is `Enabled`. One resume per session is in
+  flight. A selection changed and changed back during a turn sends nothing.
+- `pump_mcp` runs on a selection change, on `OpenSessionEvent::Idle` and `TurnFinished`
+  (see [sessions.md](sessions.md)), after a load, and on reconnect (`continue_mcp_agent`
+  from `rebind_sessions`). Nothing here sends `replayFrom`.
+- `finish_send` records the response's skipped servers, keeps an agent error for the chip
+  row, and moves to `Reconciling`; `reconcile_mcp` reads the tool inventory, and
+  `finish_reconcile` applies it: the attached list becomes what the agent reports (servers the
+  app could not build stay attached), then it saves and re-syncs the snapshots. A read lost to
+  a dropped connection leaves the flow in `Reconciling` until the agent is back.
+- `after_load_mcp`: a session with attached servers re-sends them through `session/resume`
+  (so a session that was already running on the agent uses them); without any, only the
+  inventory is read.
+- Another client's servers: `mcp_elsewhere` lists client servers in the inventory that this
+  app did not attach. They show as read-only chips; a change that would remove them is
+  confirmed first (`request_selection` in `src/ui/mcp_servers.rs`, "Replace servers from
+  another client?").
+- Availability (`mcp_availability`, `launch_mcp_availability`): `Hidden` on wasm or without
+  `session_mcp_replace`; `Disabled(reason)` for a session on another node, a read-only
+  session or a disconnected agent; else `Enabled`.
+
+## Chips and notices
+
+`mcp_chips(key)` yields one `McpChip { id, name, state }` per server of the selection, with
+`ChipState`: `Pending`, `Connecting`, `Connected { tools }`, `LeftOut` (connected, but the
+agent's tool settings leave every tool of it out), `Skipped { kind, error }` (the agent left it
+out), `Disconnected`, `SecretsUnavailable` (not sent), `Missing` (its saved definition was
+deleted, or the agent no longer lists the connector), `Elsewhere` (another client's,
+read-only) and `Unconfirmed` (the inventory could not be read). `removable()` and
+`retryable()` decide the controls; a secrets problem offers "Edit…" as well as "Retry".
+
+Skipped servers (`src/store/mcp_notice.rs`): `_meta.querymt.skippedMcpServers` of
+`session/new` / `load` / `resume` replaces the session's list, and
+`querymt/session/mcpAuthRequired` adds to it; `SkippedKind` is `AuthRequired`,
+`AuthUnavailable`, `ConnectFailed` or `UnsupportedRemote`. The transcript's MCP notice
+(`src/ui/session_view.rs`) leaves out servers that already have a chip unless signing in can
+help; a connector this app attached gets "Use in this session" after sign-in, which re-sends
+the selection instead of asking for a new session.
+
+## Tool inventory (`src/store/mcp_tools.rs`)
+
+`querymt/session/tools` returns `ToolInventory { tools, left_out, servers }`: each tool's
+`ToolSource` (`Builtin`, `Provider`, `Mcp` with its server), tools left out with a
+`LeftOutReason` (`Denied`, `Shadowed` by another source), and `InventoryServer` rows
+(`Origin::Agent` or `Client`, `Status::{Connected, Skipped, Disconnected}`, tool count,
+skip kind, error). One cached `ToolsState` (`Idle`, `Loading`, `Loaded`, `Failed`) per
+session.
+
+- `request_tools` sends whenever `can_read_tools` allows (else it returns
+  `ToolsError::Unavailable` without a request), even while a read runs; the newest read wins,
+  and an older answer is returned to its caller without replacing the cache. Answers for a closed session are not cached; a session
+  opened again reads anew (`adopt` forgets the old entry).
+- `querymt/session/toolsChanged` is a hint (`on_tools_changed`, routed next to
+  `mcpAuthRequired` in `on_incoming`): while a read runs it only sets `again`, so a burst
+  costs one read in flight and one after it. A hint for a session that is not open only
+  clears its cache entry.
+- `offers_tools(key)`: the agent lists the method and the session is not hosted on another
+  node. `can_read_tools` also requires a live connection.
+
+## UI
+
+- **Composer** (`src/ui/mcp_composer.rs`): `McpHost` (extends `AttachmentHost`) is
+  implemented by `QmtApp` for the start page (`McpTarget::Launch(agent)`, the next session's
+  selection) and by `SessionPane` (`McpTarget::Session(key)`). The `+` menu
+  (`start::add_menu`) is "Attach files", then the MCP entries (`mcp_composer::entries`: the
+  reason label when they are disabled, the saved servers as checkable items, "Add MCP
+  server…"), then "Show tools"; connectors are not in the menu. `chip_row` draws the chips
+  above the attachments strip, on the start page and in the session composer.
+- **Picker and form** (`src/ui/mcp_servers.rs`): "Add MCP server…" opens `McpServerPicker`
+  (search over saved servers and connectors, "from profile" rows locked) with "New server…"
+  going on to `McpServerForm`; with no saved servers or connectors it opens the form
+  directly. The form is a dialog entity with a Command / URL segmented choice, argument,
+  variable and header rows, and per-field errors. The form's `Then` says whether a
+  save also attaches to a session or checks the server for launch. `confirm_delete`,
+  `open_edit_dialog`, `saved_server_rows` serve the settings list.
+- **Settings → Connectors** (`src/ui/connectors.rs`): one "MCP servers" list (D13) of the
+  saved servers (with Add, Edit, Delete; only when the primary agent can attach) and the
+  agent's OAuth connectors (sign in), connectors needing sign-in first, then by name. The tab
+  shows when either applies.
+- **Tools sheet** (`src/ui/session_tools.rs`): `SessionTools` draws `AgentsStore::tools` as
+  groups (built-in, provider, one per MCP server with its origin and count), a collapsed
+  "Not available (n)" section of left-out tools with reasons, and a Retry on a failed read;
+  it owns no inventory. Opened from the `+` menu (`add_menu_entry`) and the command palette's "Show tools"
+  (`PaletteTarget::ShowTools`, `src/ui/keys.rs`), both only when `offered_for` allows.
+- The quick panel launches its chats with no servers (`LaunchRequest.mcp` is empty); once a
+  chat is open, its compact `SessionPane` has the same `+` menu and chips.
+
+## Logging
+
+`src/rpc_log.rs` records requests with `mcpServers` redacted (`redact_mcp_servers`): only
+`name`, `type` and `command` and the names of variables and headers are kept, so wire
+recordings (Developer mode) never hold secrets. A failed load's copyable report names the
+servers only.
+
+## Testing
+
+- Store flows (launch, load, fork, resume, reconcile, reconnect, edits, other clients):
+  `src/store/open_tests.rs`, with the in-memory credential store from
+  `mcp_secrets::testing::install_mock` (`install_locked` for an unreadable store).
+- List, validation and `build_servers`: tests in `src/store/mcp_servers.rs`; skipped-server
+  parsing in `mcp_notice.rs`.
+- UI: tests in `src/ui/mcp_composer.rs` (menu and chips), `src/ui/mcp_servers.rs` (picker,
+  form, confirmation), `src/ui/session_tools.rs` (sheet), `src/ui/connectors.rs` (settings
+  list) and `src/ui/keys.rs` (`palette_offers_show_tools`). Agents in these tests report
+  `features.session_mcp_replace` and list `querymt/session/tools` explicitly.
+- Redaction: `mcp_server_secrets_are_not_recorded` in `src/rpc_log.rs`.
+
+## Files
+
+| File | Purpose |
+|------|---------|
+| `../src/store/mcp_servers.rs` | Saved servers, connectors, validation, building ACP `mcpServers`, `McpSnapshot`, launch selection. |
+| `../src/store/mcp_secrets.rs` | Server secrets in the OS credential store, with an in-memory cache; test stores. |
+| `../src/store/mcp_session.rs` | Attach state machine per open session, chips, availability, follow-up after load and reconnect. |
+| `../src/store/mcp_tools.rs` | `querymt/session/tools` inventory cache and the `toolsChanged` hint. |
+| `../src/store/mcp_notice.rs` | Servers a session had to skip, with the agent's `kind`. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer chip row. |
+| `../src/ui/mcp_servers.rs` | Server picker, add/edit form dialog, replace confirmation, saved-server rows. |
+| `../src/ui/session_tools.rs` | The session's tools sheet and where it is offered. |
+| `../src/ui/connectors.rs` | Settings → Connectors: saved servers and OAuth connectors in one list. |
+
+Related: [agent-connection.md](agent-connection.md) for the store and routing,
+[sessions.md](sessions.md) for `OpenSession` and its events, [ui.md](ui.md) for the composer
+and the palette.

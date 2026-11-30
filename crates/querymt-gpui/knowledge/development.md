@@ -46,6 +46,13 @@ or the workspace manifests change. Formatting and the workspace-hack check are i
 code (quick panel, processes, sockets, tray) is gated with
 `#[cfg(not(target_family = "wasm"))]`.
 
+Saved MCP server secrets use the OS credential store through `querymt-keyring-store`
+(`crates/keyring-store`, default features, so Linux also gets Secret Service and systemd
+credentials) and `keyring-core`. That crate is a hakari `final-excludes` member
+(`.config/hakari.toml`), so it does not pull in the workspace-hack. The browser build has no
+credential store and hides the MCP items. Tests never touch the real store: they install
+`store::mcp_secrets::testing::install_mock` (see [mcp-servers.md](mcp-servers.md)).
+
 ## Web build
 
 `web/build.sh` builds with `RUSTC_BOOTSTRAP=1` (the `wasm_thread` dependency uses a nightly

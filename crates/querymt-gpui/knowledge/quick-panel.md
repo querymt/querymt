@@ -28,7 +28,9 @@ macOS, Ctrl+Alt+Space elsewhere), off by default (`Prefs.quick.enabled`). Everyt
   `QuickState`; closing writes the session and draft back. Text inputs belong to a window,
   so panes are not reused across windows.
 - `Picks { model, cwd, reasoning }` are the panel's own: a model picked here never changes
-  what the Start page launches with. Quick chats launch locally on the primary agent.
+  what the Start page launches with. Quick chats launch locally on the primary agent, with
+  no MCP servers (`LaunchRequest.mcp` is empty); once the chat is open, its compact pane's
+  `+` menu attaches servers like any session ([mcp-servers.md](mcp-servers.md)).
 - "Open in main window" (Cmd/Ctrl+Enter) navigates the main pane to the same
   `SessionRef`; the store's hub returns the same `OpenSession`, so nothing reloads.
 

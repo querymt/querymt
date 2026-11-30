@@ -1,8 +1,8 @@
 ---
 id: gpui-agent-connection
 title: Agent connections, RPC routing and the store
-description: How AgentsStore connects to an agent (transport, initialize, generations, reconnect), routes inbound JSON-RPC, handles permission and elicitation requests, and persists configs and prefs.
-tags: store, connection, transport, rpc, websocket, acp, reconnect, generation, notifications, requests, permission, elicitation, prefs, persistence
+description: How AgentsStore connects to an agent (transport, initialize, generations, reconnect), routes inbound JSON-RPC, handles permission and elicitation requests, and persists configs, prefs and saved MCP servers.
+tags: store, connection, transport, rpc, websocket, acp, reconnect, generation, notifications, requests, permission, elicitation, prefs, persistence, state.json
 knowledge_paths: ["crates/querymt-gpui/src/store.rs", "crates/querymt-gpui/src/store/*.rs", "crates/querymt-gpui/src/transport.rs", "crates/querymt-gpui/src/rpc.rs", "crates/querymt-gpui/src/rpc_log.rs"]
 knowledge_sources: ["crates/querymt-gpui/src/store.rs#AgentsStore::connect", "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming", "crates/querymt-gpui/src/store.rs#AgentsStore::fail", "crates/querymt-gpui/src/transport.rs", "crates/querymt-gpui/src/rpc.rs"]
 ---
@@ -15,7 +15,9 @@ for the web build's own server, which cannot be edited or deleted), `prefs`
 (`Prefs`), one `AgentRuntime` per agent, the pending `requests`, and the weak index of open
 sessions. Views observe it and re-render on `cx.notify()`. Feature areas that grew large live
 in `src/store/*.rs` as `impl AgentsStore` blocks or helpers (automations, delegates, fork,
-launch, worktree, pins, plans, plugins, mesh, setup, sidebar order).
+launch, worktree, pins, plans, plugins, mesh, setup, sidebar order, and MCP servers: `mcp`
+holds the saved servers and attachments, `mcp_live` the attach flows and tool inventories of
+open sessions; see [mcp-servers.md](mcp-servers.md)).
 
 ## Connecting
 
@@ -36,6 +38,11 @@ models, session catalog, profiles, providers, mesh).
   `session.compaction`, `elicitation.form` and `_meta.querymt.sessionLoadSnapshot.epoch`
   (the transcript is built from the `session/load` snapshot, so the agent skips replaying
   history as `session/update`s). The session reducer is tested against exactly these shapes.
+- **What the agent offers back** is read from its capabilities: `features.*` through
+  `AgentRuntime::feature` (for example `session_mcp_replace`, which gates every MCP
+  attachment, `can_replace_session_mcp`) and the method list through `supports_method` (for
+  example `querymt/session/tools`). Older agents leave them out and the UI hides what
+  depends on them.
 
 ## Generations
 
@@ -53,7 +60,8 @@ the generation check is what keeps them out. Do the same in any new async store 
 sessions to the dead link and calls `schedule_reconnect`. Only WebSocket agents with
 `auto_start` reconnect, backing off 250 ms doubling to 8 s (`reconnect_delay`, like the web
 client). After a successful reconnect, `rebind_sessions(id, reload = true)` reloads every
-open session, because their live updates were lost with the old connection.
+open session, because their live updates were lost with the old connection, and continues
+any MCP server change whose answer was lost with it (`continue_mcp_agent`).
 
 ## Inbound routing (`on_incoming`)
 
@@ -71,8 +79,9 @@ open session, because their live updates were lost with the old connection.
   exists are kept as early slash commands (`src/store/early_commands.rs`).
 - **List-level notifications** (runtime/lifecycle/update) schedule a debounced
   `session/list` refresh of the first page (1.2 s), so the sidebar phase stays current;
-  pins, plans, mesh membership, MCP auth, plugin updates, schedules, delegate models and
-  model catalog changes each have their own handler in `src/store/*.rs`.
+  pins, plans, mesh membership, MCP auth (`querymt/session/mcpAuthRequired`), tool
+  inventory hints (`querymt/session/toolsChanged`), plugin updates, schedules, delegate
+  models and model catalog changes each have their own handler in `src/store/*.rs`.
 - QueryMT extension methods are matched tolerant of a leading `_` (`_querymt/...` and
   `querymt/...`, via `trim_start_matches('_')` or `ends_with`); `session/update` and
   `elicitation/complete` are matched exactly.
@@ -87,9 +96,14 @@ already cleared, and the same action may be pending again on the new connection)
 
 ## Persistence
 
-`Persisted { configs, prefs }` is saved as JSON to `<config_dir>/querymt-gpui/state.json`
-natively and to `localStorage["querymt-gpui:state"]` on the web. New `Prefs` fields must use
-`#[serde(default)]` so older files still load (tests: `old_prefs_load_with_quick_defaults`).
+`Persisted { configs, prefs, mcp_servers, session_mcp }` is saved as JSON to
+`<config_dir>/querymt-gpui/state.json` natively and to `localStorage["querymt-gpui:state"]`
+on the web. New fields (in `Persisted` and in `Prefs`) must use `#[serde(default)]` so older
+files still load (tests: `old_prefs_load_with_quick_defaults`). `mcp_servers` holds saved MCP
+servers without any secret value, and `session_mcp` the server ids attached to each session;
+secrets are in the OS credential store ([mcp-servers.md](mcp-servers.md)).
+`reset_app_data` ("Reset app data" in Settings) also deletes the saved servers and their
+secrets (`forget_mcp_servers`).
 First-run seeds (`seed_configs`): `--agent host:port` / `QMT_AGENT` adds a WebSocket agent;
 `qmtcode` on `PATH` adds "Local qmtcode" (`qmtcode --acp`); on the web, the serving origin's
 `/acp/ws` or `?agent=`.
@@ -109,10 +123,14 @@ First-run seeds (`seed_configs`): `--agent host:port` / `QMT_AGENT` adds a WebSo
 | `../src/store/pins.rs` | Live pin changes from other clients. |
 | `../src/store/mesh_live.rs` | Mesh join/peer-expired handling. |
 | `../src/store/mcp_notice.rs` | MCP servers a session had to skip, with the agent's `kind` (sign-in missing, connect failed, remote session). |
-| `../src/store/mcp_servers.rs`, `mcp_secrets.rs` | The user's saved MCP servers, their secrets in the OS credential store, and the servers attached to each session. `session/new` and `session/load` carry them: an open session builds its `mcpServers` from an `McpSnapshot` the store keeps current (it never reads the store). Design D10 of `attach-session-mcp-servers`. |
+| `../src/store/mcp_servers.rs` | The user's saved MCP servers, the agent's connectors, the servers attached to each session, and the `McpSnapshot` an open session builds its `mcpServers` from. See [mcp-servers.md](mcp-servers.md). |
+| `../src/store/mcp_secrets.rs` | Secrets of saved MCP servers in the OS credential store (design D9 of `attach-session-mcp-servers`). |
+| `../src/store/mcp_session.rs` | Attaching MCP servers to an open session through `session/resume`: the pending / sending / reconciling machine and the composer chips. |
+| `../src/store/mcp_tools.rs` | A session's tool inventory (`querymt/session/tools`) and the `toolsChanged` hint. |
 | `../src/store/plugins.rs` | Provider plugin update progress. |
 | `../src/store/setup.rs` | First-run readiness and onboarding state. |
 | `../src/store/agent_log.rs` | Per-agent log: app notes plus parsed agent stderr. |
 | `../src/store/devtools.rs` | Developer mode toggle and wire recording. |
 
-Related: [sessions.md](sessions.md) for what an open session does with the inputs routed to it.
+Related: [sessions.md](sessions.md) for what an open session does with the inputs routed to it,
+[mcp-servers.md](mcp-servers.md) for MCP servers.
