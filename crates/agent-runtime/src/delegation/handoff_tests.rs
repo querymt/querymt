@@ -1489,6 +1489,90 @@ async fn accept_after_a_failed_coder() {
     assert!(outcome.contains("delegation_not_complete"), "{outcome}");
 }
 
+/// With `after_accept = "remove"`, accepting a reviewed result through the
+/// tool removes the worktree although the reviewer's idle actor is still
+/// loaded in its member: the root unloads it first, as `/worktree merge
+/// --remove` does.
+#[tokio::test]
+async fn accept_removes_the_worktree_under_a_loaded_reviewer() {
+    use crate::tools::Tool as _;
+    use querymt_agent_core::config::workspace::AfterAccept;
+
+    let h = TestHarness::new_with_workspace_members(vec![
+        member("coder", DelegateBehavior::AlwaysOk),
+        member("reviewer", DelegateBehavior::AlwaysOk),
+    ])
+    .await;
+    let repo = fixture_repo_with_index(&h);
+    let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
+    terminal.completed();
+    let w = workspace_of(&h, &d1.public_id).await;
+    write(&w, "coder.txt", "A");
+    let (_d2, terminal) = delegate(
+        &h,
+        "reviewer",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await;
+    let text = terminal.completed();
+    let r2 = suggested_commit(&text, &d1.public_id);
+    let reviewer = owner(&workspace_of(&h, &d1.public_id).await);
+    assert!(
+        member_holds(&h, "reviewer", &reviewer).await,
+        "the idle reviewer is still loaded in its member"
+    );
+    // Its actor holds the checkout: archiving without stopping it first is
+    // refused, which is why retirement goes through the session layer.
+    let w_now = workspace_of(&h, &d1.public_id).await;
+    assert!(
+        service(&h).manager().archive(&w_now).await.is_err(),
+        "a loaded reviewer blocks a direct archive"
+    );
+
+    // The harness's service with `after_accept = "remove"`.
+    let shared = service(&h);
+    let removing = Arc::new(
+        crate::worktree::WorkspaceService::new(
+            shared.ops().clone(),
+            shared.registry().clone(),
+            shared.storage_root(),
+        )
+        .with_after_accept(AfterAccept::Remove),
+    );
+    let context = crate::tools::context_impl::AgentToolContext::new(
+        h.env.session_id.clone(),
+        Some(repo.clone()),
+        None,
+    )
+    .with_workspace_service(Some(removing))
+    .with_owner_host(Some(h.delegator.clone()))
+    .with_session_store(h.config.provider.history_store());
+    let outcome = crate::tools::builtins::AcceptDelegationResultTool::new()
+        .call(
+            serde_json::json!({ "delegation_id": d1.public_id, "result_commit": r2 }),
+            &context,
+        )
+        .await
+        .expect("the tool runs")
+        .iter()
+        .filter_map(|part| part.as_text())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    assert!(outcome.starts_with("Integrated"), "{outcome}");
+    assert!(outcome.contains("The worktree was removed"), "{outcome}");
+    assert!(!w.checkout_path.exists(), "the checkout is removed");
+    assert!(
+        !member_holds(&h, "reviewer", &reviewer).await,
+        "the reviewer's actor was unloaded first"
+    );
+    assert_eq!(
+        git(&repo, &["show", "--name-only", "--format=", "HEAD"]).trim(),
+        "coder.txt"
+    );
+}
+
 /// The fixture repository is built without an index; integration needs one.
 fn fixture_repo_with_index(h: &TestHarness) -> std::path::PathBuf {
     let repo = h.workspace.as_ref().unwrap().repo.path().to_path_buf();

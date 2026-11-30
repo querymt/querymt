@@ -166,6 +166,12 @@ pub struct AgentConfig {
     /// sessions may request isolated worktree execution and existing sessions
     /// resolve their persisted workspace binding before startup.
     pub workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
+    /// The handle built on this config, as the session layer worktree
+    /// operations act through (stopping an idle owner, announcing an
+    /// archive). Set once by [`Self::bind_owner_host`]; shared by every
+    /// clone of this config. Weak: the handle owns the config.
+    pub(crate) owner_host:
+        Arc<std::sync::OnceLock<std::sync::Weak<dyn crate::worktree::OwnerHost>>>,
     /// Lazy per-checkout repository knowledge. `None` unless the host enabled
     /// the feature; no root is resolved until a session uses it.
     pub repository_knowledge:
@@ -405,6 +411,18 @@ impl AgentConfig {
     /// `None` means every session executes locally (existing behavior).
     pub fn workspace_service(&self) -> Option<Arc<crate::worktree::WorkspaceService>> {
         self.workspace_service.clone()
+    }
+
+    /// Record `handle` (built on this config) as the session layer for
+    /// worktree operations run by tools. The first binding wins.
+    pub(crate) fn bind_owner_host(&self, handle: &Arc<crate::agent::LocalAgentHandle>) {
+        let handle: std::sync::Weak<crate::agent::LocalAgentHandle> = Arc::downgrade(handle);
+        let _ = self.owner_host.set(handle);
+    }
+
+    /// The session layer for worktree operations, while its handle lives.
+    pub(crate) fn owner_host(&self) -> Option<Arc<dyn crate::worktree::OwnerHost>> {
+        self.owner_host.get().and_then(std::sync::Weak::upgrade)
     }
 
     /// Prepares a snapshot configuration if enabled.

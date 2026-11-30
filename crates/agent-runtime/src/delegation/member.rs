@@ -462,6 +462,7 @@ pub(crate) fn build_local_member(
     let handle = Arc::new(crate::agent::LocalAgentHandle::from_config(Arc::new(
         b.build(),
     )));
+    handle.config.bind_owner_host(&handle);
     #[cfg(feature = "remote")]
     if let Some(mesh) = ctx.mesh() {
         handle.set_mesh_local(mesh);

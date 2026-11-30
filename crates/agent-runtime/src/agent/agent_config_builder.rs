@@ -270,6 +270,7 @@ impl AgentConfigBuilder {
             slash_commands_config: self.slash_commands_config,
             hooks: self.hooks,
             workspace_service: self.workspace_service,
+            owner_host: Arc::default(),
             repository_knowledge: self.repository_knowledge,
             #[cfg(any(test, feature = "test-support"))]
             context_window_override: self.context_window_override,

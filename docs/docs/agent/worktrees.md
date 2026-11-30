@@ -30,6 +30,9 @@ no worktree, and is unchanged whether or not the service is enabled.
     # storage_root = "~/.qmt/worktrees"   # default; relative paths resolve
     #                                       # against the config file
     # baseline = "commit"        # "commit" (default) | "current_working_tree"
+    # after_accept = "keep"      # "keep" (default) | "archive" | "remove":
+    #                             # what happens to a delegate's worktree once
+    #                             # accept_delegation_result integrated it
     ```
 
 === "Rust"
@@ -1132,6 +1135,16 @@ runtime code, not a prompt:
   parent session may accept, and never into the delegate's own workspace.
 - A refusal or conflict is final for that result. Delegate the underlying change
   again from the current state rather than patching by hand.
+- After a successful acceptance (or one that finds the result already
+  integrated), `[agent.workspace] after_accept` retires the worktree: `keep`
+  (default) leaves it, `archive` archives it, `remove` archives it and removes
+  the checkout. It is the same step as `/worktree merge --archive` /
+  `--remove`: the idle delegate session that owns the worktree is unloaded
+  first, the archive is announced on its stream with the merge commit, and
+  removal keeps anything no result preserves (result refs are retained, so a
+  repeated acceptance still reports the original commit). Retirement never
+  fails the acceptance: a worktree whose owner is still running, or with
+  content no result preserves, stays, and the tool result says why.
 
 A delegate that ran by [handoff](#delegating-to-a-successor-handoff_from) in
 an earlier delegate's worktree publishes its own result on that worktree.

@@ -25,6 +25,7 @@ use crate::worktree::identity::resolve_repository;
 use crate::worktree::lifecycle::WorkspaceManager;
 use crate::worktree::repo_ops::{BASELINE_COMMIT_MESSAGE, RepositoryOps};
 use crate::worktree::session_options::SessionCreationOptions;
+use querymt_agent_core::config::workspace::AfterAccept;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -90,6 +91,7 @@ pub struct WorkspaceService {
     registry: Arc<dyn WorkspaceRepository>,
     storage_root: PathBuf,
     default_baseline: BaselineMode,
+    after_accept: AfterAccept,
 }
 
 impl WorkspaceService {
@@ -106,7 +108,21 @@ impl WorkspaceService {
             registry,
             storage_root,
             default_baseline: BaselineMode::Commit,
+            after_accept: AfterAccept::Keep,
         }
+    }
+
+    /// Set what happens to a delegate's worktree after its result is
+    /// accepted (see [`crate::worktree::WorktreeOps::retire_accepted`]).
+    #[must_use]
+    pub fn with_after_accept(mut self, after_accept: AfterAccept) -> Self {
+        self.after_accept = after_accept;
+        self
+    }
+
+    /// What happens to a delegate's worktree after its result is accepted.
+    pub fn after_accept(&self) -> AfterAccept {
+        self.after_accept
     }
 
     /// Set the baseline used for explicitly requested top-level isolation that
@@ -176,7 +192,8 @@ impl WorkspaceService {
         })?;
         Ok(Some(Arc::new(
             Self::new(Arc::new(crate::worktree::GixRepoOps::new()), registry, root)
-                .with_default_baseline(settings.baseline),
+                .with_default_baseline(settings.baseline)
+                .with_after_accept(settings.after_accept),
         )))
     }
 
@@ -1899,6 +1916,164 @@ mod tests {
         // Replay: the original commit is reported and nothing new is made.
         let IntegrationOutcome::AlreadyIntegrated { commit } = svc
             .accept_delegation_result(&request("sess-owner"))
+            .await
+            .unwrap()
+        else {
+            panic!("a repeated acceptance must report the original commit");
+        };
+        assert_eq!(commit, done.commit);
+    }
+
+    /// The session layer as retirement sees it: which sessions are busy,
+    /// which were stopped, and which archives were announced.
+    #[derive(Default)]
+    struct RetireHost {
+        busy: std::sync::Mutex<Vec<String>>,
+        quiesced: std::sync::Mutex<Vec<String>>,
+        announced:
+            std::sync::Mutex<Vec<(String, Option<querymt_agent_core::events::ArchiveMerge>)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::worktree::OwnerHost for RetireHost {
+        async fn is_local(&self, _: &str) -> Result<bool, crate::worktree::WorktreeOpError> {
+            Ok(true)
+        }
+
+        async fn quiesce_owner(
+            &self,
+            session_id: &str,
+        ) -> Result<(), crate::worktree::WorktreeOpError> {
+            if self.busy.lock().unwrap().iter().any(|s| s == session_id) {
+                return Err(crate::worktree::WorktreeOpError::rejected(
+                    "owner_active",
+                    format!("session {session_id} has a running turn"),
+                ));
+            }
+            self.quiesced.lock().unwrap().push(session_id.to_owned());
+            Ok(())
+        }
+
+        async fn ensure_idle(&self, _: &str) -> Result<(), crate::worktree::WorktreeOpError> {
+            Ok(())
+        }
+
+        async fn session_cwd(
+            &self,
+            _: &str,
+        ) -> Result<Option<PathBuf>, crate::worktree::WorktreeOpError> {
+            Ok(None)
+        }
+
+        async fn announce_archived(
+            &self,
+            owner: &str,
+            _workspace_id: &str,
+            _by_session_id: Option<&str>,
+            _removal: Option<querymt_agent_core::events::ArchiveRemoval>,
+            merged: Option<querymt_agent_core::events::ArchiveMerge>,
+        ) -> Option<i64> {
+            let mut announced = self.announced.lock().unwrap();
+            announced.push((owner.to_owned(), merged));
+            Some(announced.len() as i64)
+        }
+    }
+
+    /// An accepted delegate's worktree, owned by `sess-child`, retired with
+    /// `after_accept = "remove"`: a busy owner keeps it; an idle owner is
+    /// stopped first, the archive is announced to it with the merge commit,
+    /// the checkout is removed, and a repeated acceptance still finds the
+    /// integration.
+    #[tokio::test]
+    async fn an_accepted_delegate_worktree_is_retired_through_its_owner() {
+        use crate::worktree::{IntegrationOutcome, RetireOutcome, WorktreeOps};
+
+        let repo = init_repo();
+        commit_files(repo.path(), "init", &[("file.txt", "one")]);
+        materialize(repo.path(), &[("file.txt", "one")]);
+        let storage = TempDir::new().unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute("PRAGMA foreign_keys = ON;", []).unwrap();
+        schema::init_schema(&mut conn).unwrap();
+        for id in ["sess-owner", "sess-child"] {
+            conn.execute(
+                "INSERT INTO sessions (public_id, name, created_at, updated_at) \
+                 VALUES (?1, ?1, '2026-01-15T00:00:00Z', '2026-01-15T00:00:00Z')",
+                [id],
+            )
+            .unwrap();
+        }
+        let svc = Arc::new(
+            WorkspaceService::new(
+                Arc::new(GixRepoOps::new()),
+                Arc::new(SqliteWorkspaceRepository::new(Arc::new(StdMutex::new(
+                    conn,
+                )))),
+                storage.path(),
+            )
+            .with_after_accept(AfterAccept::Remove),
+        );
+        let parent = provision_owned(&svc, repo.path(), "sess-owner").await;
+        let result = delegate_result(
+            &svc,
+            &parent,
+            "delegation-accept",
+            &[("out.txt", "delegate work")],
+        )
+        .await;
+        let child = svc
+            .registry()
+            .get_workspace_by_delegation("delegation-accept")
+            .await
+            .unwrap()
+            .unwrap();
+        svc.bind_owner(&child.id, "sess-child").await.unwrap();
+        let IntegrationOutcome::Integrated(done) = svc
+            .accept_delegation_result(&accept_request(&parent, &result))
+            .await
+            .unwrap()
+        else {
+            panic!("the delegate's delta must be integrated");
+        };
+        let ops = WorktreeOps::new(svc.clone());
+        let host = RetireHost::default();
+
+        host.busy.lock().unwrap().push("sess-child".into());
+        let kept = ops
+            .retire_accepted(&host, "delegation-accept", &done.commit, Some("sess-owner"))
+            .await;
+        assert!(
+            matches!(
+                kept,
+                RetireOutcome::Refused {
+                    archived: false,
+                    ..
+                }
+            ),
+            "{kept}"
+        );
+        assert!(
+            child.checkout_path.exists(),
+            "a busy owner keeps the worktree"
+        );
+
+        host.busy.lock().unwrap().clear();
+        let retired = ops
+            .retire_accepted(&host, "delegation-accept", &done.commit, Some("sess-owner"))
+            .await;
+        assert!(matches!(retired, RetireOutcome::Removed(_)), "{retired}");
+        assert!(!child.checkout_path.exists(), "the checkout is removed");
+        assert_eq!(*host.quiesced.lock().unwrap(), ["sess-child"]);
+        let announced = host.announced.lock().unwrap().clone();
+        assert_eq!(announced.len(), 1);
+        assert_eq!(announced[0].0, "sess-child");
+        assert_eq!(
+            announced[0].1.as_ref().and_then(|m| m.commit.as_deref()),
+            Some(done.commit.as_str())
+        );
+
+        let IntegrationOutcome::AlreadyIntegrated { commit } = svc
+            .accept_delegation_result(&accept_request(&parent, &result))
             .await
             .unwrap()
         else {

@@ -473,6 +473,49 @@ pub struct FollowUpOutcome {
     pub error: Option<WorktreeFollowUpError>,
 }
 
+/// What [`WorktreeOps::retire_accepted`] did with an accepted delegate's
+/// worktree.
+#[derive(Debug, Clone)]
+pub enum RetireOutcome {
+    /// `after_accept = "keep"`: nothing was done.
+    Kept,
+    /// The worktree was archived and stays on disk.
+    Archived,
+    /// The worktree was archived and its checkout removed.
+    Removed(WorktreeRemoveResponse),
+    /// Retirement was refused; the worktree stays (archived when
+    /// `archived`). `reason` says why.
+    Refused { archived: bool, reason: String },
+}
+
+impl std::fmt::Display for RetireOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Kept => f.write_str("The worktree was kept."),
+            Self::Archived => f.write_str("The worktree was archived."),
+            Self::Removed(removal) => {
+                f.write_str("The worktree was removed")?;
+                if !removal.retained_refs.is_empty() {
+                    write!(f, " (retained refs: {})", removal.retained_refs.join(", "))?;
+                }
+                f.write_str(".")
+            }
+            Self::Refused {
+                archived: true,
+                reason,
+            } => write!(
+                f,
+                "The worktree was archived but not removed: {reason}. Remove it with \
+                 /worktree remove when it is no longer needed."
+            ),
+            Self::Refused {
+                archived: false,
+                reason,
+            } => write!(f, "The worktree was kept: {reason}."),
+        }
+    }
+}
+
 /// Result of merging a worktree into its source checkout.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorktreeMergeResponse {
@@ -1650,6 +1693,65 @@ impl WorktreeOps {
                 Some(ResultVerificationStatus::Skipped),
             )
             .await?)
+    }
+
+    /// Retire the worktree of `delegation_id` after `commit` integrated its
+    /// result, as the service's `after_accept` configures.
+    ///
+    /// Same path as the `--archive` / `--remove` step of a merge: the idle
+    /// owner session is unloaded first, the archive is announced on its
+    /// stream, and removal keeps anything no result preserves. Retirement
+    /// never fails the acceptance: a refusal (for example `owner_active`)
+    /// leaves the worktree in place and the outcome says why.
+    pub async fn retire_accepted(
+        &self,
+        host: &dyn OwnerHost,
+        delegation_id: &str,
+        commit: &str,
+        by_session: Option<&str>,
+    ) -> RetireOutcome {
+        use querymt_agent_core::config::workspace::AfterAccept;
+        let step = match self.service.after_accept() {
+            AfterAccept::Keep => return RetireOutcome::Kept,
+            AfterAccept::Archive => FollowUp::Archive,
+            AfterAccept::Remove => FollowUp::Remove,
+        };
+        let record = match self
+            .service
+            .registry()
+            .get_workspace_by_delegation(delegation_id)
+            .await
+        {
+            Ok(Some(record)) => record,
+            Ok(None) => {
+                return RetireOutcome::Refused {
+                    archived: false,
+                    reason: format!("delegation {delegation_id} has no worktree"),
+                };
+            }
+            Err(err) => {
+                return RetireOutcome::Refused {
+                    archived: false,
+                    reason: err.to_string(),
+                };
+            }
+        };
+        let merged = ArchiveMerge {
+            outcome: "merged".to_owned(),
+            commit: Some(commit.to_owned()),
+            branch: None,
+        };
+        let (done, _announcement) = self
+            .run_follow_up(host, &record, step, by_session, merged)
+            .await;
+        match (done.error, done.removal) {
+            (Some(error), _) => RetireOutcome::Refused {
+                archived: done.archived,
+                reason: error.message,
+            },
+            (None, Some(removal)) => RetireOutcome::Removed(removal),
+            (None, None) => RetireOutcome::Archived,
+        }
     }
 
     /// The `--archive` / `--remove` step of a merge.

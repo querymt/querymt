@@ -3082,18 +3082,16 @@ pub fn extract_session_summary_from_history(history: &[AgentMessage]) -> String 
     let mut summary = String::new();
     summary.push_str("=== Delegate Agent Results ===\n\n");
 
-    let mut tools_used = Vec::new();
+    // Only the number of tool calls: a per-call list fills the parent's
+    // context without telling it anything the delegate's report does not.
+    let mut tool_calls = 0usize;
     let mut files_modified = Vec::new();
     let mut patches = Vec::new();
     let mut agent_responses = Vec::new();
 
     for message in history {
         // Function calls from both legacy parts and canonical structured output.
-        for tool_call in message.function_calls() {
-            let args_preview =
-                extract_tool_args_preview(&tool_call.function.name, &tool_call.function.arguments);
-            tools_used.push(format!("{} ({})", tool_call.function.name, args_preview));
-        }
+        tool_calls += message.function_calls().len();
         for part in &message.parts {
             match part {
                 MessagePart::ToolResult {
@@ -3132,12 +3130,8 @@ pub fn extract_session_summary_from_history(history: &[AgentMessage]) -> String 
         }
     }
 
-    if !tools_used.is_empty() {
-        summary.push_str("Tools used:\n");
-        for tool in &tools_used {
-            summary.push_str(&format!("  - {}\n", tool));
-        }
-        summary.push('\n');
+    if tool_calls > 0 {
+        summary.push_str(&format!("Tool calls: {tool_calls}\n\n"));
     }
 
     if !files_modified.is_empty() {
@@ -3161,36 +3155,11 @@ pub fn extract_session_summary_from_history(history: &[AgentMessage]) -> String 
         summary.push('\n');
     }
 
-    if tools_used.is_empty() && files_modified.is_empty() && patches.is_empty() {
+    if tool_calls == 0 && files_modified.is_empty() && patches.is_empty() {
         summary.push_str("(No modifications made)\n");
     }
 
     summary
-}
-
-fn extract_tool_args_preview(tool_name: &str, args_json: &str) -> String {
-    let Ok(args) = serde_json::from_str::<serde_json::Value>(args_json) else {
-        return String::new();
-    };
-
-    match tool_name {
-        "write_file" | "read_tool" | "delete_file" => args
-            .get("path")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        "web_fetch" | "browse" => args
-            .get("url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        "shell" => args
-            .get("command")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        _ => String::new(),
-    }
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -4234,5 +4203,43 @@ mod tests {
         let path = PathBuf::from("/workspace");
         let config = DelegationOrchestratorConfig::new(Some(path.clone()), &Default::default());
         assert_eq!(config.cwd, Some(path));
+    }
+
+    /// The summary counts the delegate's tool calls instead of listing them,
+    /// and keeps its final report.
+    #[test]
+    fn delegate_summary_counts_tool_calls_and_keeps_the_report() {
+        let call = |id: &str| {
+            MessagePart::ToolUse(querymt::ToolCall {
+                id: id.into(),
+                call_type: "function".into(),
+                function: querymt::FunctionCall {
+                    name: "shell".into(),
+                    arguments: r#"{"command":"cargo nextest run -p long-command"}"#.into(),
+                },
+            })
+        };
+        let history = vec![AgentMessage {
+            id: "m1".to_string(),
+            session_id: "s1".to_string(),
+            role: querymt::chat::ChatRole::Assistant,
+            parts: vec![
+                call("c1"),
+                call("c2"),
+                MessagePart::Text {
+                    content: "Done: 1.1".into(),
+                },
+            ],
+            created_at: 0,
+            parent_message_id: None,
+            source_provider: None,
+            source_model: None,
+        }];
+
+        let summary = extract_session_summary_from_history(&history);
+
+        assert!(summary.contains("Tool calls: 2"), "{summary}");
+        assert!(!summary.contains("long-command"), "{summary}");
+        assert!(summary.contains("Done: 1.1"), "{summary}");
     }
 }

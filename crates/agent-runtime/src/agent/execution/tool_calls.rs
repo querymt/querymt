@@ -1596,6 +1596,7 @@ fn tool_context_for_call(
     env.tool_context(Some(elicitation_tx))
         .with_tool_call_id(call.id.clone())
         .with_workspace_service(config.workspace_service())
+        .with_owner_host(config.owner_host())
         .with_todo_store(config.todo_store.clone())
         .with_session_store(turn.state.store.clone())
         .with_task_service(crate::session::TaskService::new(

@@ -20,7 +20,7 @@ use crate::agent::turn_control::RunPhase;
 use crate::agent::utils::u32_from_usize;
 use crate::middleware::{
     EndVerdict, Folded, LlmResponse, PreparedModelRequest, ReplyVerdict, StepVerdict, Stop,
-    StopVerdict, ToolCall, ToolResult, TurnInfo, TurnStack, WaitCondition,
+    StopVerdict, ToolCall, ToolResult, TurnInfo, TurnStack, WaitCondition, WaitReason,
 };
 use crate::session::provider::{ResolvedModel, SessionHandle};
 use log::{debug, info, warn};
@@ -472,6 +472,25 @@ impl Run<'_> {
         turn.last_applied = querymt::chat::GenerationOptions::NONE;
         if apply_pending_steering(config, env, turn, SteeringBoundary::RunEnd, true).await? {
             return again();
+        }
+        // Delegations suspended by a steer still owe this run their results:
+        // ending now would drop them. Wait for them instead; the wait reports
+        // each outcome (also one that ended meanwhile, from the journal) and
+        // suspends them again on a new steer.
+        if !env.restricted_mesh_turn() && !turn.suspended_delegations.is_empty() {
+            let correlation_ids: Vec<String> = std::mem::take(&mut turn.suspended_delegations)
+                .into_iter()
+                .collect();
+            turn.suspended_recovery = None;
+            turn.run_end_wait = true;
+            debug!(
+                "Run end deferred: waiting for {} suspended delegation(s)",
+                correlation_ids.len()
+            );
+            return Ok(ControlFlow::Continue(Stage::Waiting(WaitCondition {
+                reason: WaitReason::Delegation,
+                correlation_ids,
+            })));
         }
         let ended = {
             let mut cx = turn.hook_cx(env);

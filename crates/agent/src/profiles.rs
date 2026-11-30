@@ -2047,6 +2047,11 @@ model = "model.gguf"
             config.agent.workspace.baseline,
             crate::worktree::BaselineMode::CurrentWorkingTree
         );
+        // Merged worktrees are cleaned up.
+        assert_eq!(
+            config.agent.workspace.after_accept,
+            querymt_agent_core::config::workspace::AfterAccept::Remove
+        );
         assert!(config.dotagents.enabled);
 
         // The planning-summary LLM call is configured but off: it delays every

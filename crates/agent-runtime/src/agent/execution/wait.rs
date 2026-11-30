@@ -110,6 +110,9 @@ pub(super) async fn transition_waiting_for_event(
         return Ok(Step::Break(CycleOutcome::Cancelled));
     }
 
+    // Set by a run end deferred for suspended delegations (see `Run::ending`).
+    let run_end_wait = std::mem::take(&mut turn.run_end_wait);
+
     if wait.reason != WaitReason::Delegation {
         return Ok(Step::Continue(Stage::BeforeRequest));
     }
@@ -143,6 +146,9 @@ pub(super) async fn transition_waiting_for_event(
                         recovery = Some(DelegationRecovery::new(config, &env.session_id, wait.correlation_ids.clone()));
                     }
                     if let Some(outcome) = recovered.into_iter().next() {
+                        if run_end_wait {
+                            resuspend_unreported(turn, wait, outcome_id(&outcome));
+                        }
                         inject_wait_message(config, env, &mut turn.history, format_wait_outcome(&outcome)).await?;
                         return Ok(Step::Continue(Stage::BeforeRequest));
                     }
@@ -171,6 +177,9 @@ pub(super) async fn transition_waiting_for_event(
                     }
 
                     if let Some(outcome) = match_wait_event(wait, &event) {
+                        if run_end_wait {
+                            resuspend_unreported(turn, wait, outcome_id(&outcome));
+                        }
                         let message = format_wait_outcome(&outcome);
                         inject_wait_message(config, env, &mut turn.history, message).await?;
                         return Ok(Step::Continue(Stage::BeforeRequest));
@@ -314,6 +323,18 @@ pub(super) async fn transition_waiting_for_event(
             }
         }
     }
+}
+
+/// A run-end wait under the `any` policy ends on its first outcome. The
+/// delegations it did not report are still owed to the run, so they go back
+/// to the suspended set and the next run end waits for them again.
+fn resuspend_unreported(turn: &mut Turn, wait: &WaitCondition, reported: &str) {
+    turn.suspended_delegations.extend(
+        wait.correlation_ids
+            .iter()
+            .filter(|id| id.as_str() != reported)
+            .cloned(),
+    );
 }
 
 pub(super) async fn reconcile_suspended_delegations(
@@ -1619,6 +1640,44 @@ mod tests {
                 .await
                 .unwrap();
             assert!(turn.suspended_delegations.is_empty());
+        }
+    }
+
+    /// A run-end wait under `any` ends on its first outcome; the delegation it
+    /// did not report stays owed to the run. An ordinary wait hands nothing back.
+    #[tokio::test]
+    async fn run_end_wait_under_any_hands_back_the_unreported_delegations() {
+        for run_end_wait in [true, false] {
+            let (mut config, exec, mut turn, _dir) = fixture().await;
+            config.delegation_wait_policy = crate::config::DelegationWaitPolicy::Any;
+            turn.run_end_wait = run_end_wait;
+            let mut rx = config.subscribe_events();
+            let wait = WaitCondition {
+                reason: WaitReason::Delegation,
+                correlation_ids: vec!["a".into(), "b".into()],
+            };
+            config.event_sink.emit_ephemeral(
+                &exec.session_id,
+                AgentEventKind::DelegationCompleted {
+                    delegation_id: "a".into(),
+                    result: Some("a".into()),
+                },
+            );
+            let step = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                transition_waiting_for_event(&config, &wait, &exec, &mut turn, &mut rx),
+            )
+            .await
+            .expect("the wait ends on the first outcome")
+            .unwrap();
+            assert!(matches!(step, Step::Continue(Stage::BeforeRequest)));
+            assert!(!turn.run_end_wait, "the flag is consumed by the wait");
+            assert_eq!(
+                turn.suspended_delegations.contains("b"),
+                run_end_wait,
+                "run_end_wait = {run_end_wait}"
+            );
+            assert!(!turn.suspended_delegations.contains("a"));
         }
     }
 
