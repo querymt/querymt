@@ -708,6 +708,12 @@ pub struct SessionRuntime {
     /// `AgentEventKind::ToolsAvailable` (the first turn too) and, after the
     /// first turn, `AgentEventKind::ToolsChanged`. Never held across `.await`.
     pub(crate) last_offered_tools: ParkingMutex<Option<querymt_agent_core::hash::RapidHash>>,
+    /// What each tool name of the session's last model request was offered
+    /// as; `None` before its first request. Set when a request is built and
+    /// read when its calls are prepared (one run at a time, see
+    /// `execution_permit`). Never held across `.await`.
+    pub(crate) offered_bindings:
+        ParkingMutex<Option<Arc<crate::agent::agent_config::OfferedBindings>>>,
     /// Fingerprint of the skill problem list last announced to this session's
     /// clients; `None` when none was announced or the last one was empty.
     /// Never held across `.await`.
@@ -818,6 +824,7 @@ impl SessionRuntime {
             session_grants: ParkingMutex::new(crate::config::ToolSet::new()),
             skill_grants: Arc::new(ParkingMutex::new(HashSet::new())),
             last_offered_tools: ParkingMutex::new(None),
+            offered_bindings: ParkingMutex::new(None),
             announced_skill_problems: ParkingMutex::new(None),
             tool_validator_cache: ParkingMutex::new(HashMap::new()),
             workspace_handle: Arc::new(OnceCell::new()),

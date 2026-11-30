@@ -197,7 +197,7 @@ pub(super) async fn transition_before_llm_call(
     let (tools, tools_json, new_hash) = {
         // Synchronous block: the guard never crosses an await.
         let _guard = collect_span.enter();
-        let mut tools = config.collect_tools(
+        let (mut tools, mut bindings) = config.collect_bound_tools(
             env.model.provider.as_ref(),
             Some(env.runtime.as_ref()),
             Some(&env.tool_config),
@@ -214,6 +214,14 @@ pub(super) async fn transition_before_llm_call(
                 })
                 .collect();
         }
+        // The calls this request's answer makes run what these names were
+        // offered as, from the same snapshot (see `ToolTarget::resolve`).
+        let offered: std::collections::HashSet<&str> = tools
+            .iter()
+            .map(|tool| tool.function.name.as_str())
+            .collect();
+        bindings.retain(|name| offered.contains(name));
+        *env.runtime.offered_bindings.lock() = Some(Arc::new(bindings));
         let tools_json =
             serde_json::to_vec(&tools).context("Failed to serialize tools for hash computation")?;
         let new_hash = querymt_agent_core::hash::RapidHash::new(&tools_json);

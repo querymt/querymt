@@ -135,7 +135,7 @@ Agent-provided servers keep returning the error and have no limit.
 
 - a tool of an excluded source is `denied` and claims no name;
 - a tool whose name is already claimed is `shadowed { by }`, whether or not it is also denied;
-- otherwise the tool claims its name and is `offered` when the tool config allows it and the session has not turned it off (D12), `denied` when the tool config does not allow it, else `disabled`.
+- otherwise the tool claims its name and is `offered` when the tool config allows it (and, with D12 in the follow-up change `turn-session-tools-off`, the session has not turned it off), `denied` when the tool config does not allow it, else (D12) `disabled`.
 
 MCP tools are walked per server in `McpToolSnapshot.servers` order (D3), so a tool hidden by another MCP server is reported with that server as the source. The offered result is the same as today's, because today's snapshot already holds only the winning MCP tools.
 
@@ -208,7 +208,7 @@ UI (follow the gpui-kit Design Guides; review checklist before finishing):
 - Chips: a row above the file attachment strip, distinct from file chips, with state from the pending selection, the resume in flight and the inventory server rows. Skipped and disconnected chips have a retry.
 - "Add MCP server" dialog (new ui/mcp_servers.rs): a segmented Command/URL choice, rows for args, env and headers, inline validation, primary "Add" or "Add and attach". Escape returns focus to the `+` button.
 - Settings → Connectors shows one "MCP servers" list (D13): the saved servers (edit, delete) and the agent's connectors (sign in, sign out) in one card, and the tab is always shown when MCP attachment is available. The list shows the URL's host, not the URL.
-- Tools view (new ui/session_tools.rs): a sheet over the session with groups by source, one line per tool (name; the description in the row's tooltip, review of 6.7), a collapsed "Not available" section, error with retry. With D12, each offered or turned-off tool row carries a `kit::switch`; a turned-off tool stays in its group (switch off, muted name) and is not repeated under "Not available", which keeps `denied` and `shadowed` only. Reloads on `querymt/session/toolsChanged` (handled in `AgentsStore::on_incoming` next to `mcpAuthRequired`) while open. Not offered for sessions hosted on another node.
+- Tools view (new ui/session_tools.rs): a sheet over the session with groups by source, one line per tool (name; the description in the row's tooltip, review of 6.7), a collapsed "Not available" section, error with retry. With D12 (follow-up change `turn-session-tools-off`), each offered or turned-off tool row carries a `kit::switch`; a turned-off tool stays in its group (switch off, muted name) and is not repeated under "Not available", which keeps `denied` and `shadowed` only. Reloads on `querymt/session/toolsChanged` (handled in `AgentsStore::on_incoming` next to `mcpAuthRequired`) while open. Not offered for sessions hosted on another node.
 - store/mcp_notice.rs reads `kind`; `connect_failed` is described as "unavailable: <error>" without a sign-in action.
 
 ### D11. Secrets stay out of events and reported errors
@@ -219,6 +219,8 @@ UI (follow the gpui-kit Design Guides; review checklist before finishing):
 *Alternative:* keep the fields and blank the values. Consumers would read empty strings as real values, and the URL would still leak.
 
 ### D12. Turning tools and servers off and on: `querymt/session/setToolEnabled`
+
+**Deferred.** Implemented by the follow-up change `turn-session-tools-off` (tasks 9.2 to 9.6 moved there); this change ships without `disabled` and without the switches. The decision below stands for it.
 
 The review of 6.7 asked for a per-tool on/off switch in the tools view, for all tools, and the discussion of connectors (D13) for turning off a whole server the session's profile provides, since such a server cannot be detached. Agent side:
 

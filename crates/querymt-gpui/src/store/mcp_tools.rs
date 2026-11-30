@@ -246,6 +246,12 @@ impl Inventories {
         self.entries.get(key).map_or(&IDLE, |e| &e.state)
     }
 
+    /// The number of the newest read of `key` started so far; a read whose
+    /// number is lower was overtaken and did not write the cache.
+    pub(super) fn seq(&self, key: &SessionKey) -> u64 {
+        self.entries.get(key).map_or(0, |e| e.seq)
+    }
+
     /// Drop what is cached for `key` (the session was closed, or is opened
     /// again). The read counter stays, so an answer still on its way cannot
     /// pass for a newer read.

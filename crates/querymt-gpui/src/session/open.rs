@@ -377,6 +377,10 @@ impl OpenSession {
             let apply_started = now_ms();
             let job = this
                 .update(cx, |o, cx| {
+                    // A newer load replaced this one: its answer is not shown.
+                    if o.load_seq != load_seq {
+                        return None;
+                    }
                     let mut job = None;
                     let mut skipped = None;
                     match result {
@@ -428,6 +432,9 @@ impl OpenSession {
                     .spawn(async move { job.hydrate() })
                     .await;
                 let _ = this.update(cx, |o, cx| {
+                    if o.load_seq != load_seq {
+                        return;
+                    }
                     o.view.loading = false;
                     o.view.finish_load(hydrated);
                     o.finish_loaded(&load_span, skipped, cx);

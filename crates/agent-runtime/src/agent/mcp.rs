@@ -461,10 +461,14 @@ pub(crate) fn loggable_mcp_error(text: &str, scrub: Option<&McpServerConfig>) ->
 
 /// Remove the secrets of `server` from the text of a connection error before
 /// it is reported or logged: the URL is replaced by its reduced form, its
-/// query, fragment and credentials are removed wherever they appear, and
+/// query, fragment and credentials are removed wherever they appear, each
+/// query value of 8 characters or more (as written, decoded or encoded)
+/// becomes `[redacted]`, and
 /// environment values and header values (and each whitespace-separated part
 /// of a header value) of 8 characters or more become `[redacted]`.
 pub(crate) fn scrub_mcp_error(text: &str, server: &McpServerConfig) -> String {
+    // The URL's query values, owned here so `secrets` can borrow them.
+    let mut query_secrets: Vec<String> = Vec::new();
     let mut secrets: Vec<&str> = Vec::new();
     let mut out = text.to_string();
     match server {
@@ -483,6 +487,20 @@ pub(crate) fn scrub_mcp_error(text: &str, server: &McpServerConfig) -> String {
                 if let Some(query) = parsed.query().filter(|q| !q.is_empty()) {
                     out = out.replace(&format!("?{query}"), "");
                     out = out.replace(query, REDACTED);
+                    // Each value on its own too, in the spellings an error
+                    // can quote it in: as written in the URL, decoded, and
+                    // encoded again (`+` or `%20` for a space).
+                    for raw in query.split('&').filter_map(|pair| pair.split_once('=')) {
+                        query_secrets.push(raw.1.to_string());
+                    }
+                    for (_, value) in parsed.query_pairs() {
+                        let value = value.into_owned();
+                        let encoded: String =
+                            url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+                        query_secrets.push(encoded.replace('+', "%20"));
+                        query_secrets.push(encoded);
+                        query_secrets.push(value);
+                    }
                 }
                 if let Some(fragment) = parsed.fragment().filter(|f| !f.is_empty()) {
                     out = out.replace(&format!("#{fragment}"), "");
@@ -500,6 +518,7 @@ pub(crate) fn scrub_mcp_error(text: &str, server: &McpServerConfig) -> String {
             }
         }
     }
+    secrets.extend(query_secrets.iter().map(String::as_str));
     // Longest first, so a value that contains another is replaced whole.
     secrets.retain(|s| s.len() >= MIN_SCRUBBED_SECRET_LEN);
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
@@ -886,6 +905,33 @@ mod tests {
             assert!(!scrubbed.contains(secret), "{secret} in {scrubbed}");
         }
         assert!(scrubbed.contains("connection refused"));
+    }
+
+    /// A single query value is removed wherever an error quotes it, as
+    /// written, decoded or encoded again; the failure context stays.
+    #[test]
+    fn scrub_removes_each_query_value() {
+        let server = McpServerConfig::http(
+            "docs",
+            "https://mcp.example.com/mcp?region=eu&token=s3cr%2Ft+val&key=abcdefgh123",
+        );
+        let text = "server rejected token=s3cr%2Ft+val (decoded: s3cr/t val, \
+                    as %20: s3cr%2Ft%20val); key abcdefgh123 expired; region=eu";
+        let scrubbed = scrub_mcp_error(text, &server);
+        for secret in [
+            "s3cr%2Ft+val",
+            "s3cr/t val",
+            "s3cr%2Ft%20val",
+            "abcdefgh123",
+        ] {
+            assert!(!scrubbed.contains(secret), "{secret} in {scrubbed}");
+        }
+        assert!(
+            scrubbed.contains("server rejected token=") && scrubbed.contains("expired"),
+            "{scrubbed}"
+        );
+        // Short values are kept, like short env and header values.
+        assert!(scrubbed.contains("region=eu"), "{scrubbed}");
     }
 
     #[test]

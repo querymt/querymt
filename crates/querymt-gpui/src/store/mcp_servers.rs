@@ -163,6 +163,10 @@ pub(crate) struct McpForm {
     pub(crate) env: Vec<(String, String)>,
     pub(crate) url: String,
     pub(crate) headers: Vec<(String, String)>,
+    /// The form edits a saved server whose stored secrets could not be read,
+    /// so its values are not filled in: a blank one is not saved over the
+    /// stored one (the user enters it again).
+    pub(crate) secrets_unread: bool,
 }
 
 impl std::fmt::Debug for McpForm {
@@ -177,6 +181,7 @@ impl std::fmt::Debug for McpForm {
             .field("args", &self.args.len())
             .field("env", &names(&self.env))
             .field("headers", &names(&self.headers))
+            .field("secrets_unread", &self.secrets_unread)
             .finish_non_exhaustive()
     }
 }
@@ -235,6 +240,19 @@ fn named_pairs(pairs: &[(String, String)], what: &str) -> Result<BTreeMap<String
     Ok(map)
 }
 
+/// The error for a blank value when the stored values could not be read:
+/// saving it would replace the stored secret with nothing.
+fn unread_blank(pairs: &BTreeMap<String, String>, what: &str) -> Option<String> {
+    pairs
+        .iter()
+        .find(|(_, value)| value.is_empty())
+        .map(|(name, _)| {
+            format!(
+                "Enter the value of the {what} “{name}” again: the stored one could not be read."
+            )
+        })
+}
+
 /// Check `form` against the saved list. `editing` is the id of the server
 /// being edited, which may keep its own name.
 fn validate(
@@ -272,6 +290,9 @@ fn validate(
                 Ok(env) => secret.env = env,
                 Err(e) => errors.env = Some(e),
             }
+            if form.secrets_unread && errors.env.is_none() {
+                errors.env = unread_blank(&secret.env, "variable");
+            }
             SavedTransport::Stdio {
                 command,
                 env_names: secret.env.keys().cloned().collect(),
@@ -297,6 +318,9 @@ fn validate(
                 Ok(headers) => secret.headers = headers,
                 Err(e) => errors.headers = Some(e),
             }
+            if form.secrets_unread && errors.headers.is_none() {
+                errors.headers = unread_blank(&secret.headers, "header");
+            }
             SavedTransport::Http {
                 host: host.unwrap_or_default(),
                 header_names: secret.headers.keys().cloned().collect(),
@@ -316,6 +340,7 @@ fn validate(
 /// The form of a saved server, for editing: what `state.json` knows, filled
 /// in with `secret` when it could be read.
 fn form_of(saved: &SavedMcpServer, secret: Option<&McpSecret>) -> McpForm {
+    let secrets_unread = secret.is_none();
     let secret = secret.cloned().unwrap_or_default();
     let value = |map: &BTreeMap<String, String>, name: &String| {
         (name.clone(), map.get(name).cloned().unwrap_or_default())
@@ -327,6 +352,7 @@ fn form_of(saved: &SavedMcpServer, secret: Option<&McpSecret>) -> McpForm {
             command: command.clone(),
             args: secret.args.clone(),
             env: env_names.iter().map(|n| value(&secret.env, n)).collect(),
+            secrets_unread,
             ..McpForm::default()
         },
         SavedTransport::Http { header_names, .. } => McpForm {
@@ -337,6 +363,7 @@ fn form_of(saved: &SavedMcpServer, secret: Option<&McpSecret>) -> McpForm {
                 .iter()
                 .map(|n| value(&secret.headers, n))
                 .collect(),
+            secrets_unread,
             ..McpForm::default()
         },
     }
@@ -1084,6 +1111,47 @@ mod tests {
         // The Settings list shows the host, not the URL.
         let summary = cx.update(|cx| store.read(cx).saved_mcp_servers()[0].summary().to_owned());
         assert_eq!(summary, "mcp.example.com");
+    }
+
+    /// Editing a server whose stored secrets could not be read: a value left
+    /// blank is not saved over the stored one; the save waits for it.
+    #[gpui_kit::test]
+    fn unread_secrets_are_not_replaced_with_blanks(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let store = new_store(cx);
+        let id = save(cx, &store, api()).expect("saved");
+        let edit = |form: McpForm, cx: &mut TestAppContext| {
+            let editing = Some(id.clone());
+            let task =
+                cx.update(|cx| store.update(cx, |s, cx| s.save_mcp_server(editing, form, cx)));
+            cx.run_until_parked();
+            futures::executor::block_on(task)
+        };
+        // What the edit dialog opens with when the read failed.
+        let unread = McpForm {
+            headers: vec![("Authorization".into(), String::new())],
+            secrets_unread: true,
+            ..api()
+        };
+        let errors = edit(unread.clone(), cx).expect_err("blank value");
+        assert!(
+            errors
+                .headers
+                .as_deref()
+                .is_some_and(|e| e.contains("Authorization")),
+            "{errors:?}"
+        );
+        let stored = cx.update(|cx| store.read(cx).mcp.secrets().read(&id).unwrap());
+        assert_eq!(stored.headers["Authorization"], "Bearer token123");
+
+        // Entered again: saved.
+        let entered = McpForm {
+            headers: vec![("Authorization".into(), "Bearer new".into())],
+            ..unread
+        };
+        edit(entered, cx).expect("saved");
+        let stored = cx.update(|cx| store.read(cx).mcp.secrets().read(&id).unwrap());
+        assert_eq!(stored.headers["Authorization"], "Bearer new");
     }
 
     #[gpui_kit::test]

@@ -2,6 +2,10 @@
 //! `session/resume` (spec `session-mcp-servers`, design D1), driven through
 //! the handle with a recording mock provider, real stdio MCP server
 //! processes (a small shell script) and an HTTP MCP server fixture.
+//!
+//! Tests that start the shell-script servers (or use `ps`, `kill`, POSIX
+//! permissions) are Unix only; the ones on the HTTP fixture run everywhere.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use super::LocalAgentHandle;
 use crate::acp::protocol::{
@@ -546,6 +550,7 @@ fn actor_id(session_ref: &SessionActorRef) -> kameo::actor::ActorId {
 // ── session-mcp-servers scenarios ───────────────────────────────────────
 
 /// Server added on resume.
+#[cfg(unix)]
 #[tokio::test]
 async fn server_added_on_resume() {
     let rig = Rig::new(&[]).await;
@@ -560,6 +565,7 @@ async fn server_added_on_resume() {
 }
 
 /// Server removed on resume: the process ends and its tools go.
+#[cfg(unix)]
 #[tokio::test]
 async fn server_removed_on_resume() {
     let rig = Rig::new(&[]).await;
@@ -633,6 +639,7 @@ async fn server_settings_changed_on_resume() {
 
 /// Conversation continues after a server change: same session, earlier
 /// history, mode and model.
+#[cfg(unix)]
 #[tokio::test]
 async fn conversation_continues_after_a_server_change() {
     let rig = Rig::new(&[]).await;
@@ -676,6 +683,7 @@ async fn conversation_continues_after_a_server_change() {
 }
 
 /// Unchanged servers keep their connection: the processes are the same.
+#[cfg(unix)]
 #[tokio::test]
 async fn unchanged_servers_keep_their_connection() {
     let dir = tempfile::tempdir().unwrap();
@@ -712,6 +720,7 @@ async fn unchanged_servers_keep_their_connection() {
 /// Session approvals are kept: the actor and its runtime are the same, so
 /// what the user allowed for the rest of the session is still allowed (the
 /// tool call consults `SessionRuntime.session_grants`).
+#[cfg(unix)]
 #[tokio::test]
 async fn session_approvals_are_kept() {
     let permissions: crate::config::PermissionsConfig =
@@ -736,14 +745,18 @@ async fn session_approvals_are_kept() {
         let (rig, session) = (rig.clone(), session.clone());
         tokio::spawn(async move { rig.prompt(&session, "run it").await })
     };
-    let permission = loop {
-        let pending = rig.config.pending_elicitations.lock().await;
-        if let Some(id) = pending.keys().next() {
-            break id.clone();
+    let permission = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let pending = rig.config.pending_elicitations.lock().await;
+            if let Some(id) = pending.keys().next() {
+                break id.clone();
+            }
+            drop(pending);
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        drop(pending);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
+    })
+    .await
+    .expect("no permission request became pending within 10 seconds");
     crate::elicitation::resolve_in_map(
         &rig.config.pending_elicitations,
         Some(&session),
@@ -826,6 +839,7 @@ fn tool_end(events: &[AgentEventKind]) -> (bool, String) {
 }
 
 /// No hook runs for a server change.
+#[cfg(unix)]
 #[tokio::test]
 async fn no_hook_runs_for_a_server_change() {
     let log_dir = tempfile::tempdir().unwrap();
@@ -870,6 +884,7 @@ async fn no_hook_runs_for_a_server_change() {
 }
 
 /// Same list again: nothing is restarted.
+#[cfg(unix)]
 #[tokio::test]
 async fn same_list_again() {
     let rig = Rig::new(&[]).await;
@@ -893,6 +908,7 @@ async fn same_list_again() {
 }
 
 /// Same list in another order: servers and environment variables.
+#[cfg(unix)]
 #[tokio::test]
 async fn same_list_in_another_order() {
     let rig = Rig::new(&[]).await;
@@ -930,6 +946,7 @@ async fn same_list_in_another_order() {
 
 /// Skipped server retried: the command is missing at first and installed
 /// before the second resume.
+#[cfg(unix)]
 #[tokio::test]
 async fn skipped_server_retried() {
     let rig = Rig::new(&[]).await;
@@ -964,6 +981,7 @@ async fn skipped_server_retried() {
 }
 
 /// Disconnected server reconnected: a new process is started.
+#[cfg(unix)]
 #[tokio::test]
 async fn disconnected_server_reconnected() {
     let rig = Rig::new(&[]).await;
@@ -992,6 +1010,7 @@ async fn disconnected_server_reconnected() {
 }
 
 /// Empty list keeps configured servers.
+#[cfg(unix)]
 #[tokio::test]
 async fn empty_list_keeps_configured_servers() {
     let dir = tempfile::tempdir().unwrap();
@@ -1028,6 +1047,7 @@ async fn override_removed() {
 
 /// Restoring the agent-provided server fails: the resume fails and the
 /// session keeps the client-supplied `docs`.
+#[cfg(unix)]
 #[tokio::test]
 async fn restoring_the_agent_provided_server_fails() {
     let agent_docs = HttpFixture::start("agent_docs_tool").await;
@@ -1062,6 +1082,7 @@ async fn restoring_the_agent_provided_server_fails() {
 }
 
 /// Change during a turn: rejected, the turn goes on with its tools.
+#[cfg(unix)]
 #[tokio::test]
 async fn change_during_a_turn() {
     let rig = Arc::new(Rig::new(&[]).await);
@@ -1092,6 +1113,7 @@ async fn change_during_a_turn() {
 }
 
 /// Prompt during a server change: it waits and is offered the new tools.
+#[cfg(unix)]
 #[tokio::test]
 async fn prompt_during_a_server_change() {
     let rig = Arc::new(Rig::new(&[]).await);
@@ -1132,6 +1154,7 @@ async fn prompt_during_a_server_change() {
 /// Second client replaces the list: one list per session, and client A (a
 /// subscriber of the session's events, mapped as its connection does)
 /// receives `querymt/session/toolsChanged`.
+#[cfg(unix)]
 #[tokio::test]
 async fn second_client_replaces_the_list() {
     let rig = Rig::new(&[]).await;
@@ -1153,6 +1176,7 @@ async fn second_client_replaces_the_list() {
 }
 
 /// Invalid server on resume: an HTTP server with an empty socket path.
+#[cfg(unix)]
 #[tokio::test]
 async fn invalid_server_on_resume() {
     let rig = Rig::new(&[]).await;
@@ -1187,6 +1211,7 @@ async fn invalid_server_on_resume() {
 }
 
 /// Duplicate names on resume of a running session.
+#[cfg(unix)]
 #[tokio::test]
 async fn duplicate_names_on_resume_of_a_running_session() {
     let rig = Rig::new(&[]).await;
@@ -1214,6 +1239,7 @@ async fn duplicate_names_on_resume_of_a_running_session() {
 // ── mcp-server-connection: resume responses ─────────────────────────────
 
 /// Resume reports a failing added server.
+#[cfg(unix)]
 #[tokio::test]
 async fn resume_reports_a_failing_added_server() {
     let rig = Rig::new(&[]).await;
@@ -1263,6 +1289,7 @@ async fn resume_without_a_change_still_reports_skipped_servers() {
 
 /// Reopen with an empty list: `session/load` of a running session keeps its
 /// client-supplied servers.
+#[cfg(unix)]
 #[tokio::test]
 async fn reopen_with_an_empty_list() {
     let rig = Rig::new(&[]).await;
@@ -1281,6 +1308,7 @@ async fn reopen_with_an_empty_list() {
 
 /// Reload after the session was unloaded: the load starts it with the
 /// request's servers.
+#[cfg(unix)]
 #[tokio::test]
 async fn reload_after_the_session_was_unloaded() {
     let rig = Rig::new(&[]).await;
@@ -1335,6 +1363,7 @@ mod access {
 
     /// Session not loaded: a stored session that is not running is `-32002`
     /// and the request does not start it.
+    #[cfg(unix)]
     #[tokio::test]
     async fn session_not_loaded() {
         let rig = Rig::new(&[]).await;
@@ -1440,6 +1469,7 @@ mod access {
     /// Session of a profile: the session runs in the profile's runtime, not in
     /// the connection's own registry. The lookup only observes built runtimes
     /// and never asks the host for one (which would build it).
+    #[cfg(unix)]
     #[tokio::test]
     async fn session_of_a_profile() {
         let connection = Rig::new(&[]).await;
@@ -1496,6 +1526,7 @@ mod tools_changed {
 
     /// Server tool list changed during a session: the server announces a new
     /// tool while the session is idle; clients hear of it without a prompt.
+    #[cfg(unix)]
     #[tokio::test]
     async fn server_tool_list_changed_during_a_session() {
         let rig = Rig::new(&[]).await;
@@ -1527,6 +1558,7 @@ mod tools_changed {
     }
 
     /// Servers replaced through resume.
+    #[cfg(unix)]
     #[tokio::test]
     async fn servers_replaced_through_resume() {
         let rig = Rig::new(&[]).await;
@@ -1544,6 +1576,7 @@ mod tools_changed {
     }
 
     /// Resume without a server change: nothing is reconnected, nothing is sent.
+    #[cfg(unix)]
     #[tokio::test]
     async fn resume_without_a_server_change() {
         let rig = Rig::new(&[]).await;
@@ -1589,6 +1622,7 @@ mod tools_changed {
     }
 
     /// No change, no notification: two consecutive turns offer the same tools.
+    #[cfg(unix)]
     #[tokio::test]
     async fn no_change_no_notification() {
         let rig = Rig::new(&[]).await;
@@ -1660,6 +1694,7 @@ mod remote_hosted {
 
     /// Remote-hosted session: the resume succeeds, the session keeps running
     /// on its node without `docs`, and `docs` is reported as unsupported.
+    #[cfg(unix)]
     #[tokio::test]
     async fn remote_hosted_session() {
         let (viewer, owner, session) = attached_remote_session().await;
@@ -1699,6 +1734,7 @@ mod remote_hosted {
     }
 
     /// Remote-hosted session without servers: nothing is reported.
+    #[cfg(unix)]
     #[tokio::test]
     async fn remote_hosted_session_without_servers() {
         let (viewer, _owner, session) = attached_remote_session().await;
@@ -1712,6 +1748,7 @@ mod remote_hosted {
     }
 
     /// Session hosted on another node: `-32002`, and the viewer starts nothing.
+    #[cfg(unix)]
     #[tokio::test]
     async fn session_hosted_on_another_node() {
         let (viewer, _owner, session) = attached_remote_session().await;
@@ -1778,6 +1815,7 @@ mod inventory {
 
     /// Inventory matches the next turn: the names the inventory lists are
     /// the `tools` of the next model request.
+    #[cfg(unix)]
     #[tokio::test]
     async fn inventory_matches_the_next_turn() {
         let rig = Rig::new(&[]).await;
@@ -1804,6 +1842,7 @@ mod inventory {
     /// D14: an agent whose `tools` list has no MCP entries still offers the
     /// tools of a server a client attaches, until it is detached; the
     /// inventory agrees with the model request. `strict_tools` opts out.
+    #[cfg(unix)]
     #[tokio::test]
     async fn attached_server_with_an_allow_list() {
         use crate::agent::core::ToolPolicy;
@@ -1846,6 +1885,7 @@ mod inventory {
 
     /// A call runs the tool offered for its name, on the source that claimed
     /// it: a source the policy excludes claims no name and runs nothing.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_call_runs_the_offered_tool() {
         use crate::agent::core::ToolPolicy;
@@ -1944,6 +1984,7 @@ mod inventory {
     /// Connected and skipped servers: an agent-provided server, a connected
     /// client server, a client server that failed to start and an agent
     /// server that needs a login.
+    #[cfg(unix)]
     #[tokio::test]
     async fn connected_and_skipped_servers() {
         let dir = tempfile::tempdir().unwrap();
@@ -2000,6 +2041,7 @@ mod inventory {
     }
 
     /// Disconnected server: the process of a connected stdio server exits.
+    #[cfg(unix)]
     #[tokio::test]
     async fn disconnected_server() {
         let rig = Rig::new(&[]).await;
@@ -2027,6 +2069,7 @@ mod inventory {
 
     /// Secrets are not reported: an argument and an environment value of a
     /// client-supplied stdio server.
+    #[cfg(unix)]
     #[tokio::test]
     async fn secrets_are_not_reported() {
         let rig = Rig::new(&[]).await;

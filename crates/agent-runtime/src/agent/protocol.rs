@@ -1769,10 +1769,13 @@ pub(crate) mod tests {
         async fn client_supplied_server_never_answers() {
             let dir = tempfile::tempdir().unwrap();
             let pid_file = dir.path().join("pid");
-            let silent = sh(
-                "silent",
-                &format!("echo $$ > '{}'; exec sleep 600", pid_file.display()),
-            );
+            // The path is the script's `$1`, never part of its text.
+            let silent = McpServerConfig::stdio("silent", "sh").with_args([
+                "-c".to_string(),
+                r#"echo $$ > "$1"; exec sleep 600"#.to_string(),
+                "silent".to_string(),
+                pid_file.display().to_string(),
+            ]);
             let sink = sink().await;
             let tool_state = McpToolState::empty();
             let task = {
@@ -1783,6 +1786,7 @@ pub(crate) mod tests {
             };
             // Wait, in real time, for the child to be running. The runtime
             // stays busy meanwhile, so the paused clock does not move.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             let pid = loop {
                 if let Some(pid) = std::fs::read_to_string(&pid_file)
                     .ok()
@@ -1790,6 +1794,16 @@ pub(crate) mod tests {
                 {
                     break pid;
                 }
+                if task.is_finished() {
+                    let ended = task
+                        .await
+                        .map(|started| started.map(|clients| clients.len()));
+                    panic!("the session setup ended before the server wrote its pid: {ended:?}");
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the silent server did not start within 10 seconds"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 tokio::task::yield_now().await;
             };

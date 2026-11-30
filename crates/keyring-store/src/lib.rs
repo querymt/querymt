@@ -14,21 +14,21 @@ mod linux;
 /// Creates the appropriate native credential store and sets it as the
 /// default for `keyring_core::Entry::new()`.
 ///
-/// # Panics
+/// # Errors
 ///
-/// On macOS and Windows, panics if the native store cannot be created.
+/// Returns an error when the platform store cannot be created.
 pub fn init_native_store() -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         let store = apple_native_keyring_store::keychain::Store::new()
-            .expect("Failed to create macOS Keychain store");
+            .map_err(|error| store_error("macOS Keychain", error))?;
         keyring_core::set_default_store(store);
     }
 
     #[cfg(target_os = "windows")]
     {
         let store = windows_native_keyring_store::Store::new()
-            .expect("Failed to create Windows Credential store");
+            .map_err(|error| store_error("Windows Credential", error))?;
         keyring_core::set_default_store(store);
     }
 
@@ -36,6 +36,16 @@ pub fn init_native_store() -> io::Result<()> {
     linux::init()?;
 
     Ok(())
+}
+
+/// The error of a platform store that could not be created, with its cause.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn store_error(store: &str, error: keyring_core::Error) -> io::Error {
+    let error = map_keyring_error(error);
+    io::Error::new(
+        error.kind(),
+        format!("failed to create the {store} store: {error}"),
+    )
 }
 
 /// Convert a keyring error into an `io::Error`, preserving the distinction

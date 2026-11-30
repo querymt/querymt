@@ -7,8 +7,16 @@
 //! Applied --selection changed, turn--> Pending (waits for idle)
 //! Sending --answer (ok or error) or connection lost--> Reconciling
 //! Reconciling --inventory read--> Applied (attached = what the agent reports)
-//! Reconciling --inventory failed--> Applied (the selection from before)
+//! Reconciling --agent refused, inventory failed--> Applied (the selection from before)
+//! Reconciling --agent accepted, inventory failed--> Reconciling (read again later)
 //! ```
+//!
+//! A resume replaces every client-supplied server, so one that would remove
+//! servers another client attached is held until the user confirms removing
+//! them ([`AgentsStore::mcp_held`]). This is checked when the change would
+//! go out and again right before the request, against the inventory as it
+//! is then; the session must also still be idle then, else the change waits
+//! for the turn to end.
 //!
 //! The persisted attached list ([`McpServers::attached`]) is the *applied*
 //! selection. A selection that is not applied yet is the flow's `pending`
@@ -25,6 +33,7 @@
 //! connection comes back. Nothing here sends `replayFrom`.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use gpui_kit::*;
 
@@ -54,6 +63,12 @@ struct Flow {
     phase: Phase,
     /// The agent's error for the last change, shown in the composer.
     error: Option<String>,
+    /// Servers another client attached that the user agreed to remove with
+    /// the waiting (or sending) selection.
+    approved: Vec<String>,
+    /// The waiting selection would remove these servers of another client,
+    /// which the user has not agreed to: it is not sent until they do.
+    held: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -69,6 +84,11 @@ enum Phase {
         before: Vec<String>,
         /// An inventory read is running.
         reading: bool,
+        /// The agent refused the change: what was attached before stands
+        /// when the inventory cannot be read.
+        refused: bool,
+        /// Reads that failed so far, for the delay before the next one.
+        failed_reads: u32,
     },
 }
 
@@ -151,6 +171,9 @@ pub(crate) const REASON_READ_ONLY: &str = "This session cannot be changed";
 pub(crate) const REASON_REMOTE: &str = "Servers cannot be attached to remote sessions";
 pub(crate) const REASON_DISCONNECTED: &str = "The agent is not connected";
 
+/// The longest wait before reading the inventory of an unsettled change again.
+const RECONCILE_RETRY_MAX: Duration = Duration::from_secs(30);
+
 impl AgentsStore {
     // ---- reading -------------------------------------------------------------
 
@@ -184,6 +207,57 @@ impl AgentsStore {
     /// The agent's error for the last change of `key`, if it gave one.
     pub(crate) fn mcp_error(&self, key: &SessionKey) -> Option<&str> {
         self.mcp_live.flows.get(key)?.error.as_deref()
+    }
+
+    /// The servers of another client the waiting change of `key` would
+    /// remove, when it is held for the user to agree.
+    pub(crate) fn mcp_held(&self, key: &SessionKey) -> Option<&[String]> {
+        self.mcp_live.flows.get(key)?.held.as_deref()
+    }
+
+    /// The user agreed to remove the servers the held change of `key`
+    /// names: it goes out.
+    pub(crate) fn confirm_held_mcp(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
+        let Some(flow) = self.mcp_live.flows.get_mut(key) else {
+            return;
+        };
+        let Some(names) = flow.held.take() else {
+            return;
+        };
+        flow.approved.extend(names);
+        cx.notify();
+        self.pump_mcp(key, cx);
+    }
+
+    /// The user keeps the other client's servers: the held change is dropped.
+    pub(crate) fn drop_held_mcp(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
+        let Some(flow) = self.mcp_live.flows.get_mut(key) else {
+            return;
+        };
+        if flow.held.take().is_some() {
+            flow.pending = None;
+            flow.force = false;
+            flow.approved.clear();
+            self.drop_idle_flow(key);
+            cx.notify();
+        }
+    }
+
+    /// The servers of another client sending `key`'s selection now would
+    /// remove without the user's agreement; `None` when there are none.
+    fn unapproved_removals(&self, key: &SessionKey) -> Option<Vec<String>> {
+        let approved = self
+            .mcp_live
+            .flows
+            .get(key)
+            .map(|flow| flow.approved.as_slice())
+            .unwrap_or_default();
+        let names: Vec<String> = self
+            .mcp_elsewhere(key)
+            .into_iter()
+            .filter(|name| !approved.contains(name))
+            .collect();
+        (!names.is_empty()).then_some(names)
     }
 
     /// Hide the error of the last change.
@@ -367,7 +441,27 @@ impl AgentsStore {
         resend: bool,
         cx: &mut Context<Self>,
     ) {
+        self.set_session_mcp_approving(key, selection, resend, Vec::new(), cx);
+    }
+
+    /// [`Self::set_session_mcp`] after the user agreed to remove `approved`,
+    /// servers another client attached. Removing any other server of another
+    /// client holds the change for the user ([`Self::mcp_held`]).
+    pub(crate) fn set_session_mcp_approving(
+        &mut self,
+        key: &SessionKey,
+        selection: Vec<String>,
+        resend: bool,
+        approved: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         let flow = self.mcp_live.flows.entry(key.clone()).or_default();
+        // An agreement is for the selection it was given for.
+        if flow.pending.as_ref() != Some(&selection) {
+            flow.approved.clear();
+        }
+        flow.approved.extend(approved);
+        flow.held = None;
         flow.pending = Some(selection);
         flow.force |= resend;
         cx.notify();
@@ -462,8 +556,9 @@ impl AgentsStore {
         let Some(selection) = flow.pending.clone() else {
             return;
         };
-        if !matches!(flow.phase, Phase::Applied) {
-            // One resume per session: the next one waits for this one.
+        if !matches!(flow.phase, Phase::Applied) || flow.held.is_some() {
+            // One resume per session: the next one waits for this one. A
+            // held one waits for the user.
             return;
         }
         let force = flow.force;
@@ -485,7 +580,23 @@ impl AgentsStore {
             cx.notify();
             return;
         }
-        self.send_mcp(key, selection, cx);
+        if self.hold_if_unapproved(key) {
+            cx.notify();
+            return;
+        }
+        self.send_mcp(key, selection, force, cx);
+    }
+
+    /// Hold `key`'s waiting change when it would remove servers of another
+    /// client the user did not agree to remove. Whether it held.
+    fn hold_if_unapproved(&mut self, key: &SessionKey) -> bool {
+        let Some(names) = self.unapproved_removals(key) else {
+            return false;
+        };
+        if let Some(flow) = self.mcp_live.flows.get_mut(key) {
+            flow.held = Some(names);
+        }
+        true
     }
 
     /// Forget a flow that has nothing left to do: applied, nothing waiting
@@ -500,7 +611,13 @@ impl AgentsStore {
     }
 
     /// Start the `session/resume` that carries `selection`.
-    fn send_mcp(&mut self, key: &SessionKey, selection: Vec<String>, cx: &mut Context<Self>) {
+    fn send_mcp(
+        &mut self,
+        key: &SessionKey,
+        selection: Vec<String>,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(rpc) = self
             .runtime
             .get(key.agent.as_str())
@@ -532,6 +649,16 @@ impl AgentsStore {
                     async move { build_servers(&sent, &saved, &connectors, &secrets) },
                 )
                 .await;
+            // The build took a while: the session may be running now, or
+            // another client may have attached servers meanwhile.
+            let go = this
+                .update(cx, |store, cx| {
+                    store.still_sendable(&key, &selection, force, cx)
+                })
+                .unwrap_or(false);
+            if !go {
+                return;
+            }
             let params = resume_params(key.session.as_str(), &cwd, built.servers);
             let result = rpc.request_detailed("session/resume", params).await;
             let _ = this.update(cx, |store, cx| {
@@ -540,6 +667,54 @@ impl AgentsStore {
             });
         })
         .detach();
+    }
+
+    /// Right before the request: whether the resume carrying `selection`
+    /// can still go out. When the session is running now, or the change
+    /// would remove servers another client attached that the user did not
+    /// agree to remove, it goes back to waiting, unless a newer selection
+    /// already waits (that one goes next instead).
+    fn still_sendable(
+        &mut self,
+        key: &SessionKey,
+        selection: &[String],
+        force: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(flow) = self.mcp_live.flows.get(key) else {
+            return false;
+        };
+        if !matches!(&flow.phase, Phase::Sending { sent } if sent == selection) {
+            return false;
+        }
+        let newer = flow.pending.is_some();
+        let Some(running) = self.with_session(key, cx, |view| view.running()) else {
+            // The session is closed: nothing to send it.
+            self.mcp_live.flows.remove(key);
+            cx.notify();
+            return false;
+        };
+        // With nothing newer waiting, the selection is `selection`, so the
+        // servers it removes are measured against it.
+        if !newer && !running && self.unapproved_removals(key).is_none() {
+            return true;
+        }
+        let Some(flow) = self.mcp_live.flows.get_mut(key) else {
+            return false;
+        };
+        flow.phase = Phase::Applied;
+        if !newer {
+            flow.pending = Some(selection.to_vec());
+            flow.force |= force;
+            if !running {
+                self.hold_if_unapproved(key);
+            }
+        }
+        cx.notify();
+        // The newer selection goes instead; a running session sends it when
+        // its turn ends.
+        self.pump_mcp(key, cx);
+        false
     }
 
     /// The resume was answered, with a result or an error, or the connection
@@ -554,6 +729,7 @@ impl AgentsStore {
         let Some(flow) = self.mcp_live.flows.get_mut(key) else {
             return;
         };
+        let mut refused = false;
         match &result {
             Ok(response) => {
                 if let Some(rt) = self.runtime.get_mut(key.agent.as_str()) {
@@ -563,16 +739,20 @@ impl AgentsStore {
             }
             // The agent said no, and why.
             Err(err) if err.raw().is_some() => {
+                refused = true;
                 flow.error = Some(format!("Could not change the servers: {err}"));
             }
             // The connection ended: whether the change applied is not known.
             Err(_) => {}
         }
+        flow.approved.clear();
         let before = self.mcp.attached(key).to_vec();
         flow.phase = Phase::Reconciling {
             sent,
             before,
             reading: false,
+            refused,
+            failed_reads: 0,
         };
         cx.notify();
         self.reconcile_mcp(key, cx);
@@ -585,10 +765,49 @@ impl AgentsStore {
             _ => return,
         }
         let read = self.request_tools(key, cx);
+        let seq = self.mcp_live.tools.seq(key);
         let key = key.clone();
         cx.spawn(async move |this, cx| {
             let outcome = read.await;
-            let _ = this.update(cx, |store, cx| store.finish_reconcile(&key, outcome, cx));
+            let _ = this.update(cx, |store, cx| {
+                if store.mcp_live.tools.seq(&key) != seq {
+                    // A newer read started meanwhile: this answer may be
+                    // older than what the agent reports now. Read again, so
+                    // the change is settled by the newest inventory.
+                    store.stop_reconcile_read(&key);
+                    store.reconcile_mcp(&key, cx);
+                    return;
+                }
+                store.finish_reconcile(&key, outcome, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// The inventory read of `key`'s change ended without settling it.
+    fn stop_reconcile_read(&mut self, key: &SessionKey) {
+        if let Some(Phase::Reconciling { reading, .. }) =
+            self.mcp_live.flows.get_mut(key).map(|f| &mut f.phase)
+        {
+            *reading = false;
+        }
+    }
+
+    /// Read `key`'s inventory again after a failed read, later each time
+    /// (1 s, 2 s, 4 s, … up to 30 s), while the change is unsettled.
+    fn retry_reconcile_later(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
+        let Some(Phase::Reconciling { failed_reads, .. }) =
+            self.mcp_live.flows.get_mut(key).map(|f| &mut f.phase)
+        else {
+            return;
+        };
+        *failed_reads = failed_reads.saturating_add(1);
+        let delay =
+            Duration::from_secs(1u64 << (*failed_reads - 1).min(5)).min(RECONCILE_RETRY_MAX);
+        let key = key.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |store, cx| store.reconcile_mcp(&key, cx));
         })
         .detach();
     }
@@ -603,19 +822,17 @@ impl AgentsStore {
             .runtime
             .get(key.agent.as_str())
             .is_some_and(|rt| rt.is_connected());
-        let Some(Phase::Reconciling { sent, before, .. }) =
-            self.mcp_live.flows.get(key).map(|f| &f.phase)
+        let Some(Phase::Reconciling {
+            sent,
+            before,
+            refused,
+            ..
+        }) = self.mcp_live.flows.get(key).map(|f| &f.phase)
         else {
             return;
         };
-        let (sent, before) = (sent.clone(), before.clone());
-        let stop_reading = |store: &mut Self| {
-            if let Some(Phase::Reconciling { reading, .. }) =
-                store.mcp_live.flows.get_mut(key).map(|f| &mut f.phase)
-            {
-                *reading = false;
-            }
-        };
+        let (sent, before, refused) = (sent.clone(), before.clone(), *refused);
+        let stop_reading = |store: &mut Self| store.stop_reconcile_read(key);
         let applied = match outcome {
             Ok(inventory) => {
                 let name_of = |id: &String| self.mcp_name(key.agent.as_str(), id);
@@ -658,8 +875,20 @@ impl AgentsStore {
                 cx.notify();
                 return;
             }
-            // The agent cannot say: the selection from before the change.
-            Err(_) => before,
+            // The agent refused the change and cannot say what it has: the
+            // selection from before the change.
+            Err(_) if refused => before,
+            // The agent took the change but has no inventory to read (it
+            // does not list the method): it has what was sent.
+            Err(ToolsError::Unavailable) => sent,
+            // The agent took the change but its inventory could not be
+            // read: unsettled, read again later.
+            Err(ToolsError::Agent(_)) => {
+                stop_reading(self);
+                self.retry_reconcile_later(key, cx);
+                cx.notify();
+                return;
+            }
         };
         self.mcp.set_attached(key, applied);
         self.save();
@@ -681,22 +910,48 @@ impl AgentsStore {
     /// attached servers nothing is sent: the inventory is read, and servers
     /// another client attached show as read-only chips.
     pub(super) fn after_load_mcp(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
-        let busy = self
-            .mcp_live
-            .flows
-            .get(key)
-            .is_some_and(|f| !matches!(f.phase, Phase::Applied) || f.pending.is_some());
-        if busy {
+        if self.mcp_flow_busy(key) {
             // A change is on its way; it reads the inventory itself.
             self.continue_mcp(key, cx);
             return;
         }
         let attached = self.mcp.attached(key).to_vec();
-        if !attached.is_empty() && self.can_send_mcp(key, cx) {
-            self.set_session_mcp(key, attached, true, cx);
-        } else if self.can_read_tools(key) {
-            self.request_tools(key, cx).detach();
+        if attached.is_empty() || !self.can_send_mcp(key, cx) {
+            if self.can_read_tools(key) {
+                self.request_tools(key, cx).detach();
+            }
+            return;
         }
+        if !self.can_read_tools(key) {
+            // Nothing tells who else attached servers: send as before.
+            self.set_session_mcp(key, attached, true, cx);
+            return;
+        }
+        // The resend replaces every client-supplied server: read who else
+        // attached some first, so removing theirs waits for the user.
+        let read = self.request_tools(key, cx);
+        let key = key.clone();
+        cx.spawn(async move |this, cx| {
+            let _ = read.await;
+            let _ = this.update(cx, |store, cx| {
+                if store.mcp_flow_busy(&key) || store.live_session(&key).is_none() {
+                    return;
+                }
+                let attached = store.mcp.attached(&key).to_vec();
+                if !attached.is_empty() && store.can_send_mcp(&key, cx) {
+                    store.set_session_mcp(&key, attached, true, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A change of `key` is waiting or on its way.
+    fn mcp_flow_busy(&self, key: &SessionKey) -> bool {
+        self.mcp_live
+            .flows
+            .get(key)
+            .is_some_and(|f| !matches!(f.phase, Phase::Applied) || f.pending.is_some())
     }
 
     /// The agent's connection is back: settle what the loss left open.

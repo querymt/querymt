@@ -69,6 +69,8 @@ pub(crate) struct McpServerForm {
     errors: FormErrors,
     /// Why the stored secrets of the server being edited are not filled in.
     notice: Option<String>,
+    /// They could not be read: a value left blank is not saved.
+    secrets_unread: bool,
     /// A save is in flight: the form keeps its input and cannot be submitted
     /// again.
     busy: bool,
@@ -116,6 +118,7 @@ impl McpServerForm {
             next_row: 0,
             errors: FormErrors::default(),
             notice,
+            secrets_unread: initial.secrets_unread,
             busy: false,
             _subscriptions: Vec::new(),
         };
@@ -188,6 +191,7 @@ impl McpServerForm {
             env: self.env.iter().map(pair).collect(),
             url: Self::text(&self.url, cx),
             headers: self.headers.iter().map(pair).collect(),
+            secrets_unread: self.secrets_unread,
         }
     }
 
@@ -572,6 +576,9 @@ pub(crate) fn request_selection(
     window.open_alert_dialog(cx, move |alert, _, _| {
         use gpui_kit::component::dialog::DialogButtonProps;
         let (store, key, selection) = (store.clone(), key.clone(), selection.clone());
+        // Only the servers the dialog names are agreed to: one another
+        // client attaches before the change goes out is asked about again.
+        let approved = elsewhere.clone();
         alert
             .title(title.clone())
             .description(body.clone())
@@ -583,7 +590,13 @@ pub(crate) fn request_selection(
             .show_cancel(true)
             .on_ok(move |_, _, cx| {
                 store.update(cx, |s, cx| {
-                    s.set_session_mcp(&key, selection.clone(), resend, cx)
+                    s.set_session_mcp_approving(
+                        &key,
+                        selection.clone(),
+                        resend,
+                        approved.clone(),
+                        cx,
+                    )
                 });
                 true
             })
@@ -591,7 +604,7 @@ pub(crate) fn request_selection(
 }
 
 /// The confirmation's title and body: it names the servers the change removes.
-fn replace_prompt(names: &[String]) -> (String, String) {
+pub(super) fn replace_prompt(names: &[String]) -> (String, String) {
     let quoted = names
         .iter()
         .map(|n| format!("“{n}”"))

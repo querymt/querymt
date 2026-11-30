@@ -142,6 +142,27 @@ async fn runtimes_share_the_oauth_servers_of_every_profile() {
     manager.mcp_servers().await;
     assert_eq!(names(&shared.load()), ["linear"]);
 
+    // A reload of the catalog (the profile watcher's) refreshes them too,
+    // without an auth status: a resume checks the current declarations.
+    std::fs::write(
+        dir.path().join("beta.toml"),
+        profile_toml(&oauth_entry("jira", "https://jira.example/mcp", "\"read\"")),
+    )
+    .unwrap();
+    manager.reload_profiles().await.unwrap();
+    assert_eq!(names(&shared.load()), ["jira"]);
+    std::fs::write(
+        dir.path().join("beta.toml"),
+        profile_toml(&oauth_entry(
+            "linear",
+            "https://linear.example/mcp",
+            "\"read\"",
+        )),
+    )
+    .unwrap();
+    manager.reload_profiles().await.unwrap();
+    assert_eq!(names(&shared.load()), ["linear"]);
+
     // A file that cannot be read does not take the connectors away.
     std::fs::write(dir.path().join("gamma.toml"), "not [ toml").unwrap();
     manager.mcp_servers().await;

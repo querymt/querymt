@@ -35,6 +35,31 @@ pub struct OfferedTool {
     pub source: crate::control::tool_inventory::ToolSource,
 }
 
+/// What a tool name of a model request was offered as: the MCP tool of one
+/// server (with the definition the model saw), or a built-in or provider tool.
+#[derive(Clone)]
+pub(crate) enum OfferedBinding {
+    Mcp(Arc<querymt::mcp::adapter::McpToolAdapter>),
+    Other,
+}
+
+/// The binding of every name a model request offered, taken from the same
+/// MCP snapshot as the request's tool list. A call of that request runs what
+/// its name was bound to, never what the name resolves to later.
+#[derive(Clone, Default)]
+pub(crate) struct OfferedBindings(HashMap<String, OfferedBinding>);
+
+impl OfferedBindings {
+    pub(crate) fn get(&self, name: &str) -> Option<&OfferedBinding> {
+        self.0.get(name)
+    }
+
+    /// Keep only the names `keep` accepts (the request's final tool list).
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.0.retain(|name, _| keep(name));
+    }
+}
+
 /// The tools a session offers (by name) and the ones it leaves out, see
 /// [`AgentConfig::tool_inventory`].
 #[derive(Debug, Clone)]
@@ -410,11 +435,26 @@ impl AgentConfig {
         tool_config_override: Option<&crate::agent::core::ToolConfig>,
         tool_set: &crate::tools::ToolSet,
     ) -> Vec<querymt::chat::Tool> {
-        self.tool_inventory(Some(provider), runtime, tool_config_override, tool_set)
+        self.collect_bound_tools(provider, runtime, tool_config_override, tool_set)
+            .0
+    }
+
+    /// [`Self::collect_tools`], with what each offered name is bound to.
+    pub(crate) fn collect_bound_tools(
+        &self,
+        provider: &dyn querymt::LLMProvider,
+        runtime: Option<&crate::agent::core::SessionRuntime>,
+        tool_config_override: Option<&crate::agent::core::ToolConfig>,
+        tool_set: &crate::tools::ToolSet,
+    ) -> (Vec<querymt::chat::Tool>, OfferedBindings) {
+        let (inventory, bindings) =
+            self.bound_tool_inventory(Some(provider), runtime, tool_config_override, tool_set);
+        let tools = inventory
             .offered
             .into_iter()
             .map(|offered| offered.tool)
-            .collect()
+            .collect();
+        (tools, bindings)
     }
 
     /// The one computation of "which tools does this session offer", with
@@ -444,6 +484,18 @@ impl AgentConfig {
         tool_config_override: Option<&crate::agent::core::ToolConfig>,
         tool_set: &crate::tools::ToolSet,
     ) -> ToolInventory {
+        self.bound_tool_inventory(provider, runtime, tool_config_override, tool_set)
+            .0
+    }
+
+    /// [`Self::tool_inventory`], with what each offered name is bound to.
+    fn bound_tool_inventory(
+        &self,
+        provider: Option<&dyn querymt::LLMProvider>,
+        runtime: Option<&crate::agent::core::SessionRuntime>,
+        tool_config_override: Option<&crate::agent::core::ToolConfig>,
+        tool_set: &crate::tools::ToolSet,
+    ) -> (ToolInventory, OfferedBindings) {
         use crate::control::tool_inventory::{LeftOutReason, LeftOutTool, ToolSource};
         use querymt::tool_decorator::CallFunctionTool;
 
@@ -455,8 +507,10 @@ impl AgentConfig {
         let mut claimed: HashMap<String, ToolSource> = HashMap::new();
         let mut offered: BTreeMap<String, OfferedTool> = BTreeMap::new();
         let mut left_out: Vec<LeftOutTool> = Vec::new();
+        let mut bindings = OfferedBindings::default();
         let mut visit = |tool: querymt::chat::Tool,
                          source: ToolSource,
+                         binding: OfferedBinding,
                          source_included: bool,
                          allowed: bool| {
             let name = tool.function.name.clone();
@@ -480,6 +534,7 @@ impl AgentConfig {
             }
             claimed.insert(name.clone(), source.clone());
             if allowed {
+                bindings.0.insert(name.clone(), binding);
                 offered.insert(name, OfferedTool { tool, source });
             } else {
                 left_out.push(LeftOutTool {
@@ -494,7 +549,13 @@ impl AgentConfig {
         // Built-in tools are matched by bare name.
         for tool in tool_set.definitions() {
             let allowed = config.allows(ToolRef::builtin(&tool.function.name));
-            visit(tool, ToolSource::builtin(), with_builtin, allowed);
+            visit(
+                tool,
+                ToolSource::builtin(),
+                OfferedBinding::Other,
+                with_builtin,
+                allowed,
+            );
         }
 
         // MCP tools, server by server in session order (the snapshot order,
@@ -510,7 +571,13 @@ impl AgentConfig {
                     let allowed = config.allows(ToolRef::mcp(&server.name, &tool.function.name));
                     // An attached server is offered under any policy (D14).
                     let included = config.includes_mcp_server(&server.name);
-                    visit(tool, ToolSource::mcp(&server.name), included, allowed);
+                    visit(
+                        tool,
+                        ToolSource::mcp(&server.name),
+                        OfferedBinding::Mcp(Arc::clone(adapter)),
+                        included,
+                        allowed,
+                    );
                 }
             }
         }
@@ -519,14 +586,23 @@ impl AgentConfig {
         if let Some(provider_tools) = provider.and_then(|provider| provider.tools()) {
             for tool in provider_tools.iter().cloned::<querymt::chat::Tool>() {
                 let allowed = config.allows(ToolRef::builtin(&tool.function.name));
-                visit(tool, ToolSource::provider(), with_provider, allowed);
+                visit(
+                    tool,
+                    ToolSource::provider(),
+                    OfferedBinding::Other,
+                    with_provider,
+                    allowed,
+                );
             }
         }
 
-        ToolInventory {
-            offered: offered.into_values().collect(),
-            left_out,
-        }
+        (
+            ToolInventory {
+                offered: offered.into_values().collect(),
+                left_out,
+            },
+            bindings,
+        )
     }
 
     pub fn execution_config_snapshot(&self) -> SessionExecutionConfig {

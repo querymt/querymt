@@ -1481,6 +1481,47 @@ mod attach_changes {
         assert_eq!(names(&resumes[0]), ["docs"]);
     }
 
+    /// A change waits for the turn; meanwhile another client attaches
+    /// `search`. When the turn ends the change would remove it, which the
+    /// user never agreed to: it is held instead of sent, until they do.
+    #[gpui_kit::test]
+    fn change_held_when_another_client_attached_meanwhile(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        set_phase(&rig, cx, "model");
+        toggle(&rig, cx, &rig.docs);
+        rig.agent.notify(
+            cx,
+            "querymt/session/toolsChanged",
+            json!({ "session_id": "s" }),
+        );
+        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        rig.agent.reply(
+            cx,
+            reads.last().unwrap(),
+            answer("s", json!([row("search", "connected", 2)])),
+        );
+
+        set_phase(&rig, cx, "idle");
+        assert!(of(&rig.agent.sent(cx), "session/resume").is_empty());
+        let held = cx.update(|cx| {
+            rig.agent
+                .store
+                .read(cx)
+                .mcp_held(&key("s"))
+                .map(<[String]>::to_vec)
+        });
+        assert_eq!(held, Some(vec!["search".to_string()]));
+
+        cx.update(|cx| {
+            rig.agent
+                .store
+                .update(cx, |s, cx| s.confirm_held_mcp(&key("s"), cx))
+        });
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        assert_eq!(resumes.len(), 1);
+        assert_eq!(names(&resumes[0]), ["docs"]);
+    }
+
     #[gpui_kit::test]
     fn several_changes_during_a_turn(cx: &mut TestAppContext) {
         let rig = rig(cx);
@@ -1553,26 +1594,108 @@ mod attach_changes {
         );
     }
 
+    fn fail_read(rig: &Rig, cx: &mut TestAppContext, read: &Value) {
+        rig.agent.rpc.handle(
+            &json!({ "id": read["id"],
+                     "error": { "code": -32002, "message": "session not running" } })
+            .to_string(),
+        );
+        cx.run_until_parked();
+    }
+
+    /// The agent refused the change and its inventory cannot be read: the
+    /// list from before the change.
     #[gpui_kit::test]
-    fn the_selection_from_before_shows_when_the_inventory_fails(cx: &mut TestAppContext) {
+    fn the_selection_from_before_shows_when_refused_and_the_inventory_fails(
+        cx: &mut TestAppContext,
+    ) {
+        let rig = rig(cx);
+        attach_applied(&rig, cx, &rig.docs, json!([docs_row(1)]));
+        toggle(&rig, cx, &rig.search);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        rig.agent.rpc.handle(
+            &json!({ "id": resumes[0]["id"],
+                     "error": { "code": -32602, "message": "refused" } })
+            .to_string(),
+        );
+        cx.run_until_parked();
+        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        fail_read(&rig, cx, reads.last().unwrap());
+
+        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        assert_eq!(attached(&rig, cx), std::slice::from_ref(&rig.docs));
+        let shown: Vec<String> = chips(&rig, cx).into_iter().map(|c| c.0).collect();
+        assert_eq!(shown, ["docs"]);
+    }
+
+    /// A newer inventory read starts while the change's own read runs: the
+    /// older answer (which did not reach the cache) does not settle the
+    /// change; the inventory is read again and the newest answer does.
+    #[gpui_kit::test]
+    fn an_overtaken_read_does_not_settle_the_change(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        toggle(&rig, cx, &rig.docs);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        rig.agent.reply(cx, &resumes[0], json!({}));
+        let own = of(&rig.agent.sent(cx), "querymt/session/tools");
+        assert_eq!(own.len(), 1);
+        // Something else (the tools view) reads too.
+        cx.update(|cx| {
+            rig.agent
+                .store
+                .update(cx, |s, cx| s.request_tools(&key("s"), cx).detach())
+        });
+        let other = of(&rig.agent.sent(cx), "querymt/session/tools");
+        assert_eq!(other.len(), 1);
+
+        // The change's read answers first, without `docs`.
+        rig.agent.reply(cx, &own[0], answer("s", json!([])));
+        assert_eq!(phase(&rig, cx), McpPhase::Reconciling);
+        assert!(attached(&rig, cx).is_empty());
+
+        rig.agent
+            .reply(cx, &other[0], answer("s", json!([docs_row(1)])));
+        let again = of(&rig.agent.sent(cx), "querymt/session/tools");
+        assert_eq!(again.len(), 1, "the change reads the newest inventory");
+        rig.agent
+            .reply(cx, &again[0], answer("s", json!([docs_row(1)])));
+        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        assert_eq!(attached(&rig, cx), std::slice::from_ref(&rig.docs));
+    }
+
+    /// The agent took the change but its inventory cannot be read: the
+    /// change stays unsettled (the old list is not saved over it) and the
+    /// inventory is read again, which settles it.
+    #[gpui_kit::test]
+    fn an_accepted_change_waits_for_a_readable_inventory(cx: &mut TestAppContext) {
         let rig = rig(cx);
         attach_applied(&rig, cx, &rig.docs, json!([docs_row(1)]));
         toggle(&rig, cx, &rig.search);
         let resumes = of(&rig.agent.sent(cx), "session/resume");
         rig.agent.reply(cx, &resumes[0], json!({}));
         let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
-        rig.agent.rpc.handle(
-            &json!({ "id": reads[0]["id"],
-                     "error": { "code": -32002, "message": "session not running" } })
-            .to_string(),
-        );
-        cx.run_until_parked();
+        fail_read(&rig, cx, reads.last().unwrap());
 
-        // Nothing to go by: the list from before the change.
-        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        assert_eq!(phase(&rig, cx), McpPhase::Reconciling);
         assert_eq!(attached(&rig, cx), std::slice::from_ref(&rig.docs));
-        let shown: Vec<String> = chips(&rig, cx).into_iter().map(|c| c.0).collect();
-        assert_eq!(shown, ["docs"]);
+
+        assert!(
+            of(&rig.agent.sent(cx), "querymt/session/tools").is_empty(),
+            "not read again at once"
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        assert_eq!(reads.len(), 1, "the inventory is read again");
+        rig.agent.reply(
+            cx,
+            reads.last().unwrap(),
+            answer("s", json!([docs_row(1), row("search", "connected", 2)])),
+        );
+
+        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        assert_eq!(attached(&rig, cx), [rig.docs.clone(), rig.search.clone()]);
     }
 
     #[gpui_kit::test]
@@ -1728,6 +1851,13 @@ mod after_load {
         assert!(of(&sent, "session/resume").is_empty(), "after the answer");
         agent.reply(cx, &loads[0], json!({}));
 
+        // First who else attached servers: the inventory.
+        let sent = agent.sent(cx);
+        assert!(of(&sent, "session/resume").is_empty(), "{sent:?}");
+        let reads = of(&sent, "querymt/session/tools");
+        assert_eq!(reads.len(), 1, "{sent:?}");
+        agent.reply(cx, &reads[0], answer("s", json!([])));
+
         let sent = agent.sent(cx);
         let resumes = of(&sent, "session/resume");
         assert_eq!(resumes.len(), 1, "the same list goes out again: {sent:?}");
@@ -1749,6 +1879,78 @@ mod after_load {
         let shown = cx.update(|cx| agent.store.read(cx).mcp_chips(&key("s")));
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].state, ChipState::Connected { tools: 5 });
+    }
+
+    /// The session has `docs` attached here, and another client attached
+    /// `search` on the agent. Sending `docs` again would remove `search`, so
+    /// the resend waits until the user agrees; keeping `search` drops it.
+    #[gpui_kit::test]
+    fn resend_after_load_asks_before_removing_a_shared_server(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        enable(cx, &agent);
+        let docs_id = save(cx, &agent, None, docs());
+        attach(cx, &agent, "s", &[&docs_id]);
+        let _session = agent.open(cx, "s");
+        let loads = of(&agent.sent(cx), "session/load");
+        agent.reply(cx, &loads[0], json!({}));
+        let reads = of(&agent.sent(cx), "querymt/session/tools");
+        agent.reply(
+            cx,
+            &reads[0],
+            answer("s", json!([row("search", "connected", 2)])),
+        );
+
+        let held = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                agent
+                    .store
+                    .read(cx)
+                    .mcp_held(&key("s"))
+                    .map(<[String]>::to_vec)
+            })
+        };
+        assert!(of(&agent.sent(cx), "session/resume").is_empty());
+        assert_eq!(held(cx), Some(vec!["search".to_string()]));
+
+        // The user agrees: `docs` goes out, replacing `search`.
+        cx.update(|cx| {
+            agent
+                .store
+                .update(cx, |s, cx| s.confirm_held_mcp(&key("s"), cx))
+        });
+        cx.run_until_parked();
+        let resumes = of(&agent.sent(cx), "session/resume");
+        assert_eq!(resumes.len(), 1);
+        assert_eq!(resumes[0]["params"]["mcpServers"][0]["name"], "docs");
+        assert_eq!(held(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn keeping_the_shared_server_sends_nothing(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        enable(cx, &agent);
+        let docs_id = save(cx, &agent, None, docs());
+        attach(cx, &agent, "s", &[&docs_id]);
+        let _session = agent.open(cx, "s");
+        let loads = of(&agent.sent(cx), "session/load");
+        agent.reply(cx, &loads[0], json!({}));
+        let reads = of(&agent.sent(cx), "querymt/session/tools");
+        agent.reply(
+            cx,
+            &reads[0],
+            answer("s", json!([row("search", "connected", 2)])),
+        );
+
+        cx.update(|cx| {
+            agent
+                .store
+                .update(cx, |s, cx| s.drop_held_mcp(&key("s"), cx))
+        });
+        cx.run_until_parked();
+        assert!(of(&agent.sent(cx), "session/resume").is_empty());
+        assert!(cx.update(|cx| agent.store.read(cx).mcp_held(&key("s")).is_none()));
     }
 
     #[gpui_kit::test]

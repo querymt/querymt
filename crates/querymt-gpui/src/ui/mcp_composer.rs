@@ -32,7 +32,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::kit::{self, flat_btn};
-use super::mcp_servers::{open_add_form, open_edit_dialog, open_picker, request_selection};
+use super::mcp_servers::{
+    open_add_form, open_edit_dialog, open_picker, replace_prompt, request_selection,
+};
 use super::start::AttachmentHost;
 use crate::session::open::SessionKey;
 use crate::store::AgentsStore;
@@ -254,6 +256,9 @@ struct ChipRow {
     chips: Vec<McpChip>,
     /// The agent's error for the last change.
     error: Option<String>,
+    /// The waiting change would remove these servers of another client and
+    /// waits for the user to agree.
+    held: Option<Vec<String>>,
     /// Chips can be changed now.
     enabled: bool,
     /// What a [`ChipState::Pending`] chip waits for.
@@ -275,6 +280,7 @@ fn chip_row_of<T: McpHost>(host: &T, cx: &App) -> Option<ChipRow> {
             ChipRow {
                 chips: store.mcp_chips(&key),
                 error: store.mcp_error(&key).map(str::to_owned),
+                held: store.mcp_held(&key).map(<[String]>::to_vec),
                 enabled: availability == McpAvailability::Enabled,
                 pending: "applies after the turn",
             }
@@ -297,12 +303,13 @@ fn chip_row_of<T: McpHost>(host: &T, cx: &App) -> Option<ChipRow> {
             ChipRow {
                 chips,
                 error: None,
+                held: None,
                 enabled: true,
                 pending: "starts with the session",
             }
         }
     };
-    (!row.chips.is_empty() || row.error.is_some()).then_some(row)
+    (!row.chips.is_empty() || row.error.is_some() || row.held.is_some()).then_some(row)
 }
 
 /// The words a chip shows for its state.
@@ -346,8 +353,9 @@ fn is_problem(state: &ChipState) -> bool {
     )
 }
 
-/// The row of MCP chips above the file strip, with the agent's error under
-/// it; `None` when there is nothing to show.
+/// The row of MCP chips above the file strip, with the agent's error and a
+/// change held for the user's agreement under it; `None` when there is
+/// nothing to show.
 pub(super) fn chip_row<T: McpHost>(
     host: &T,
     p: &Palette,
@@ -357,6 +365,7 @@ pub(super) fn chip_row<T: McpHost>(
     let ChipRow {
         chips,
         error,
+        held,
         enabled,
         pending,
     } = row;
@@ -391,8 +400,50 @@ pub(super) fn chip_row<T: McpHost>(
                                 dismiss_error(this, cx);
                             })),
                     )
+            }))
+            .children(held.map(|names| {
+                let (_, body) = replace_prompt(&names);
+                h_flex()
+                    .id("mcp-held")
+                    .debug_selector(|| "mcp-held".into())
+                    .gap_1p5()
+                    .items_center()
+                    .text_xs()
+                    .text_color(p.warn)
+                    .child(kit::icon(IconName::CircleAlert, 13., p.warn))
+                    .child(div().min_w_0().truncate().child(body))
+                    .child(
+                        flat_btn("mcp-held-replace", true, true, p)
+                            .debug_selector(|| "mcp-held-replace".into())
+                            .child("Replace")
+                            .on_click(cx.listener(|this: &mut T, _, _, cx| {
+                                answer_held(this, true, cx);
+                            })),
+                    )
+                    .child(
+                        flat_btn("mcp-held-keep", true, true, p)
+                            .debug_selector(|| "mcp-held-keep".into())
+                            .child("Keep theirs")
+                            .on_click(cx.listener(|this: &mut T, _, _, cx| {
+                                answer_held(this, false, cx);
+                            })),
+                    )
             })),
     )
+}
+
+/// The user's answer to a change held because it removes servers of
+/// another client: send it (`replace`), or drop it.
+fn answer_held<T: McpHost>(host: &mut T, replace: bool, cx: &mut Context<T>) {
+    if let Some(McpTarget::Session(key)) = host.mcp_target(cx) {
+        host.mcp_store().update(cx, |s, cx| {
+            if replace {
+                s.confirm_held_mcp(&key, cx);
+            } else {
+                s.drop_held_mcp(&key, cx);
+            }
+        });
+    }
 }
 
 fn render_chip<T: McpHost>(

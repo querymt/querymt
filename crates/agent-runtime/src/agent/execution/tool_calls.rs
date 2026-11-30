@@ -932,9 +932,15 @@ impl ToolTarget {
     /// session order, provider), and a source the tool policy excludes
     /// claims no name. `None` when no included source provides `name`.
     ///
+    /// A name the last model request offered keeps the binding it was
+    /// offered with (`SessionRuntime::offered_bindings`): an MCP tool runs
+    /// only on its server with the definition the model saw, so a tool list
+    /// change during the run cannot send the call to another server.
+    ///
     /// Allow and deny lists are not applied here: a denied tool still claims
     /// its name, and dispatch rejects the call.
     pub(super) fn resolve(env: &TurnEnv, name: &str) -> Option<Self> {
+        use crate::agent::agent_config::OfferedBinding;
         use querymt::tool_decorator::CallFunctionTool;
         let config = &env.tool_config;
         if config.includes_builtin()
@@ -942,7 +948,37 @@ impl ToolTarget {
         {
             return Some(Self::Builtin(tool));
         }
+        let bound = env.runtime.offered_bindings.lock().clone();
         let snapshot = env.runtime.mcp_tool_state.load();
+        // A name the model request offered runs what it was offered as. An
+        // MCP tool runs on the same server with the same definition, else it
+        // is unavailable: another server providing the name meanwhile does
+        // not take the call.
+        match bound.as_deref().and_then(|bound| bound.get(name)) {
+            Some(OfferedBinding::Mcp(offered)) => {
+                let server = offered.server_name();
+                if !config.includes_mcp_server(server) {
+                    return None;
+                }
+                let definition = offered.descriptor();
+                return snapshot
+                    .servers
+                    .iter()
+                    .find(|live| live.name == server)
+                    .and_then(|live| {
+                        live.tools
+                            .iter()
+                            .find(|adapter| adapter.descriptor() == definition)
+                    })
+                    .map(|adapter| Self::Mcp(Arc::clone(adapter)));
+            }
+            // Offered as a built-in (gone since) or provider tool: an MCP
+            // server that now provides the name does not take the call.
+            Some(OfferedBinding::Other) => {
+                return config.includes_provider().then_some(Self::Provider);
+            }
+            None => {}
+        }
         if let Some(winner) = snapshot.tools.get(name) {
             // The first server in session order that provides `name`; when
             // the policy excludes it, the first included one after it.
@@ -5973,6 +6009,61 @@ mod mcp_tool_tests {
             .filter_map(|b| b.as_text())
             .collect::<String>();
         assert!(text.starts_with("Error: "), "{text}");
+    }
+
+    /// A call runs on the server its name was offered from: when the tool
+    /// list changes after the request was built and another server provides
+    /// the name now, the call is unavailable instead of sent there. A relist
+    /// with the same definition keeps it running.
+    #[tokio::test]
+    async fn call_runs_on_the_server_it_was_offered_from() {
+        use crate::agent::core::{McpToolSnapshot, ServerTools};
+        let f = fixture().await;
+        let peer = f.harness.running.peer().clone();
+        let echo = peer
+            .list_all_tools()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|tool| tool.name == "echo")
+            .expect("the harness lists echo");
+        let snapshot = |server: &str| {
+            let adapter = Arc::new(
+                querymt::mcp::adapter::McpToolAdapter::try_new(
+                    echo.clone(),
+                    peer.clone(),
+                    server.into(),
+                )
+                .unwrap(),
+            );
+            McpToolSnapshot {
+                tools: [("echo".to_string(), Arc::clone(&adapter))].into(),
+                servers: vec![ServerTools {
+                    name: server.into(),
+                    tools: vec![adapter],
+                }],
+                server_order: vec![server.into()],
+                ..Default::default()
+            }
+        };
+        let runtime = &f.exec.runtime;
+        runtime.mcp_tool_state.store(snapshot("harness"));
+        let (_, bindings) = f.agent.config.collect_bound_tools(
+            f.exec.model.provider.as_ref(),
+            Some(runtime.as_ref()),
+            Some(&f.exec.tool_config),
+            f.exec.tool_set(),
+        );
+        *runtime.offered_bindings.lock() = Some(Arc::new(bindings));
+
+        runtime.mcp_tool_state.store(snapshot("harness"));
+        assert!(matches!(
+            ToolTarget::resolve(&f.exec, "echo"),
+            Some(ToolTarget::Mcp(adapter)) if adapter.server_name() == "harness"
+        ));
+
+        runtime.mcp_tool_state.store(snapshot("other"));
+        assert!(ToolTarget::resolve(&f.exec, "echo").is_none());
     }
 
     #[tokio::test]
