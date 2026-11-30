@@ -95,6 +95,7 @@ Held --Replace (confirm_held_mcp)--> Pending (sent when idle)
 Held --Keep theirs (drop_held_mcp)--> Applied (nothing sent)
 Held --new selection--> Pending
 Sending --before the request: turn started or a newer selection--> Pending
+Sending --before the request: inventory loading or its read failed--> Pending (the read's answer pumps again)
 Sending --before the request: idle, another client's servers--> Held
 Sending --answer (ok or error) or connection lost--> Reconciling
 Reconciling --newest inventory read--> Applied (attached = what the agent reports)
@@ -118,8 +119,10 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   nothing.
 - `send_mcp` builds the servers in the background, then asks `still_sendable` right before
   the request. The change goes back to waiting when a newer selection is pending (the newer
-  one goes instead), when the session started a turn meanwhile (pending until idle), or when
-  it would now remove another client's servers the user did not approve (held).
+  one goes instead), when the session started a turn meanwhile (pending until idle), when
+  the inventory is being read or its last read failed (pending; see the inventory gate
+  below), or when it would now remove another client's servers the user did not approve
+  (held).
 - `pump_mcp` runs on a selection change, on `OpenSessionEvent::Idle` and `TurnFinished`
   (see [sessions.md](sessions.md)), after a load, and on reconnect (`continue_mcp_agent`
   from `rebind_sessions`). Nothing here sends `replayFrom`.
@@ -133,8 +136,8 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   `retry_reconcile_later` reads again, `RECONCILE_READS_MAX` (5) reads at most, then settles
   on the sent list (the chips show "state unknown"). An agent without the inventory method,
   not listed (`ToolsError::Unavailable`) or answered with "Method not found"
-  (`ToolsError::Unsupported`), counts the sent list as applied at once. A read lost to a dropped connection leaves the flow in `Reconciling` until
-  the agent is back.
+  (`ToolsError::Unsupported`), counts the sent list as applied at once. A read lost to a
+  dropped connection leaves the flow in `Reconciling` until the agent is back.
 - The inventory gate (`inventory_gate`, used by `pump_mcp` and `still_sendable`): while the
   agent's tools can be read (`can_read_tools`), no resume goes out on an inventory that is
   being read (`Loading`), because it may not list servers another client attached meanwhile.
@@ -142,9 +145,10 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   `pump_mcp` when its newest read ends), so the held-removal check runs against the answer. A
   failed read (`Failed`, not "Method not found") sends nothing either: the inventory is read
   once more (`Flow::rechecked`), and a second failure shows "Could not check which servers
-  other clients attached" in the composer; the next selection or retry reads again. An agent
-  whose tools cannot be read, or that does not know the method, has no inventory to wait for:
-  the change goes out.
+  other clients attached" in the composer. A new selection or a chip's retry (both go through
+  `set_session_mcp`) clears `rechecked`, so the inventory is read once more for it. An agent
+  whose tools cannot be read, or that does not know the method (`ToolsState::Failed` with
+  `unsupported`), has no inventory to wait for: the change goes out.
 - `after_load_mcp`: starts the inventory read, and a session with attached servers re-sends
   them through `session/resume` (so a session that was already running on the agent uses
   them); the gate holds the re-send until the read answers. Without attached servers only the
@@ -186,13 +190,16 @@ over stdio the agent answers the bare name with "Method not found") returns
 `ToolSource` (`Builtin`, `Provider`, `Mcp` with its server), tools left out with a
 `LeftOutReason` (`Denied`, `Shadowed` by another source), and `InventoryServer` rows
 (`Origin::Agent` or `Client`, `Status::{Connected, Skipped, Disconnected}`, tool count,
-skip kind, error). One cached `ToolsState` (`Idle`, `Loading`, `Loaded`, `Failed`) per
-session.
+skip kind, error). One cached `ToolsState` (`Idle`, `Loading`, `Loaded`, `Failed { error,
+unsupported }`) per session; `unsupported` is set for "Method not found", where asking again
+cannot help, and is what lets the inventory gate let a change through.
 
 - `request_tools` sends whenever `can_read_tools` allows (else it returns
   `ToolsError::Unavailable` without a request), even while a read runs; the newest read wins,
   and an older answer is returned to its caller without replacing the cache. `seq(key)` is
   the number of the newest read started, for a caller that must act on the newest answer.
+  When the newest read ends (after the `again` follow-up is started) it calls `pump_mcp`, so a
+  change waiting for the inventory goes on.
   Answers for a closed session are not cached; a session opened again reads anew (`adopt`
   forgets the old entry).
 - `querymt/session/toolsChanged` is a hint (`on_tools_changed`, routed next to
@@ -211,7 +218,8 @@ session.
   reason label when they are disabled, the saved servers as checkable items, "Add MCP
   server…"), then "Show tools"; connectors are not in the menu. `chip_row` draws the chips
   above the attachments strip, on the start page and in the session composer, with the
-  agent's error and a held change ("Replace" / "Keep theirs", `answer_held`) under it.
+  last change's error (`mcp_error`: the agent refused it, or the inventory could not be
+  checked) and a held change ("Replace" / "Keep theirs", `answer_held`) under it.
 - **Picker and form** (`src/ui/mcp_servers.rs`): "Add MCP server…" opens `McpServerPicker`
   (search over saved servers and connectors, "from profile" rows locked) with "New server…"
   going on to `McpServerForm`; with no saved servers or connectors it opens the form
@@ -245,7 +253,10 @@ servers only.
   `mcp_secrets::testing::install_mock` (`install_locked` for an unreadable store). Held
   changes: `change_held_when_another_client_attached_meanwhile`,
   `resend_after_load_asks_before_removing_a_shared_server`,
-  `keeping_the_shared_server_sends_nothing`; reconciling:
+  `keeping_the_shared_server_sends_nothing`; the inventory gate:
+  `change_waits_for_an_inventory_read_in_flight`,
+  `failed_inventory_read_does_not_resend_after_load` (a second failure shows "Could not check
+  which servers…"); reconciling:
   `an_accepted_change_waits_for_a_readable_inventory`,
   `an_overtaken_read_does_not_settle_the_change`,
   `unknown_inventory_method_settles_on_what_was_sent`,

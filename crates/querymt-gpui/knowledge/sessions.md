@@ -4,7 +4,7 @@ title: Open sessions, the session core and the transcript projection
 description: How a conversation is held open (OpenSession, SessionKey, the store's weak hub), how agent inputs reach SessionCore and are projected into transcript Items, batching, background hydration, the single prompt path and steer/queue delivery.
 tags: session, open session, transcript, projection, reducer, session core, overlay, prompt, steer, queue, flush, hydration, lifetime, undo, fork
 knowledge_paths: ["crates/querymt-gpui/src/session.rs", "crates/querymt-gpui/src/session/*.rs", "crates/querymt-gpui/src/ui/session_pane.rs"]
-knowledge_sources: ["crates/querymt-gpui/src/session/open.rs", "crates/querymt-gpui/src/session/view.rs", "crates/querymt-gpui/src/session/projection.rs", "crates/querymt-gpui/src/session/overlay.rs", "crates/querymt-gpui/src/store.rs#AgentsStore::open"]
+knowledge_sources: ["crates/querymt-gpui/src/session/open.rs", "crates/querymt-gpui/src/session/view.rs", "crates/querymt-gpui/src/session/projection.rs", "crates/querymt-gpui/src/session/overlay.rs", "crates/querymt-gpui/src/store.rs#AgentsStore::open", "crates/querymt-gpui/src/store/mcp_session.rs#AgentsStore::after_load_mcp"]
 ---
 
 # Open sessions, the session core and the transcript projection
@@ -50,7 +50,8 @@ GPUI panics on re-entrant entity updates, so:
 - That is also why the session carries an `McpSnapshot` instead of reading the saved servers:
   the store keeps it current. `Idle` is emitted by `note_run_state` when `view.running()`
   turns false (after a flush, a load, a prompt's start and end, a steer or queue answer);
-  the store uses it, like `TurnFinished`, to send a held MCP server change.
+  the store uses it, like `TurnFinished`, to send an MCP server change that waited for the
+  turn to end (`pump_mcp`).
 
 ## From agent inputs to rows
 
@@ -89,8 +90,9 @@ GPUI panics on re-entrant entity updates, so:
   started is dropped, both when its answer arrives and after its background hydration, so
   it never replaces the transcript or the skipped servers, clears `loading` or emits
   `Loaded`. A failed load's copyable report names the servers, never their settings.
-  `Loaded` carries the response's skipped servers, after which the store re-sends the
-  attached servers or reads the tool inventory.
+  `Loaded` carries the response's skipped servers, after which the store reads the tool
+  inventory and, when the session has attached servers, re-sends them once that read
+  answers (`after_load_mcp`; see [mcp-servers.md](mcp-servers.md), the inventory gate).
 
 ## Sending
 
