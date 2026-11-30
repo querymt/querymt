@@ -1944,7 +1944,7 @@
 <li><code>list_models_request(&amp;Value) -&gt; Result&lt;Request&lt;Vec&lt;u8&gt;&gt;, LLMError&gt;</code>: Constructs an <code>http::Request</code> to fetch the list of available models.</li>
 <li><code>parse_list_models(Response&lt;Vec&lt;u8&gt;&gt;) -&gt; Result&lt;Vec&lt;String&gt;, Box&lt;dyn Error&gt;&gt;</code>: Parses the <code>http::Response</code> from the models list request into a vector of model names.</li>
 <li><code>api_key_name() -&gt; Option&lt;String&gt;</code>: (Optional) Returns the name of an environment variable for an API key.</li>
-<li><code>account_request(&amp;str) -&gt; Result&lt;Option&lt;Request&lt;Vec&lt;u8&gt;&gt;&gt;, LLMError&gt;</code>, <code>parse_account(Response&lt;Vec&lt;u8&gt;&gt;) -&gt; Result&lt;ProviderAccount, LLMError&gt;</code> and <code>account_hosts() -&gt; Vec&lt;String&gt;</code>: (Optional) Report plan, usage limits and credits for the credential in the configuration. See <a href="#account-snapshots">Account snapshots</a>.</li>
+<li><code>account_request(&amp;str) -&gt; Result&lt;Option&lt;Request&lt;Vec&lt;u8&gt;&gt;&gt;, LLMError&gt;</code>, <code>parse_account(Response&lt;Vec&lt;u8&gt;&gt;) -&gt; Result&lt;ProviderAccount, LLMError&gt;</code> and <code>account_hosts() -&gt; Vec&lt;String&gt;</code>: (Optional) Report plan, usage limits and credits for the credential in the configuration. See <a href="#3-account-snapshots">Account snapshots</a>.</li>
 </ul>
 <p>Your provider struct created in <code>from_config</code> will then need to implement <code>HTTPChatProvider</code>, <code>HTTPEmbeddingProvider</code>, and <code>HTTPCompletionProvider</code>. See the <a href="../development/#developing-native-plugins">Native Plugin Development Guide</a> for a full example.</p>
 <hr />
