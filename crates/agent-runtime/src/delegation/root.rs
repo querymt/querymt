@@ -184,6 +184,7 @@ pub async fn build_root(
     let initial = Arc::try_unwrap(initial_config).unwrap_or_else(|arc| (*arc).clone());
     let config = Arc::new(initial.with_middleware(middleware_drivers));
     let handle = Arc::new(LocalAgentHandle::from_config(config.clone()));
+    config.bind_owner_host(&handle);
 
     if enabled {
         let settings = &delegation.settings;

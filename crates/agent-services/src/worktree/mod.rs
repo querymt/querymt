@@ -82,7 +82,7 @@ pub use lock::{admin_lock_path, with_admin_lock};
 pub use ops::{
     Announcement, ArchiveOutcome, FollowUp, FollowUpOutcome, HandoffHost, HandoffOptions,
     HandoffSummary, IsolatedSessionSpawner, MergeOptions, MergeOutcome, OwnerHost, PendingHandoff,
-    RemoveOutcome, WorkspaceTarget, WorktreeCreateRequest, WorktreeCreateResponse,
+    RemoveOutcome, RetireOutcome, WorkspaceTarget, WorktreeCreateRequest, WorktreeCreateResponse,
     WorktreeFollowUpError, WorktreeHandoffResponse, WorktreeListResponse, WorktreeMergeResponse,
     WorktreeOpError, WorktreeOps, WorktreePublishResponse, WorktreeRecoverResponse,
     WorktreeRemoveResponse, WorktreeResultEntry, WorktreeResultResponse, WorktreeStatusResponse,

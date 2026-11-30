@@ -604,6 +604,11 @@ wait_timeout_secs = 120
 - **any**: Continue when first delegate completes
 - **all**: Wait for all delegates to complete
 
+A steer (new user input) during the wait suspends it: the model answers the
+steer while the delegations keep running. Their results are delivered before a
+later model request, and a run never ends while a suspended delegation is still
+running: it waits for it, then hands the result to the model.
+
 ### Parallel Delegations
 
 ```toml

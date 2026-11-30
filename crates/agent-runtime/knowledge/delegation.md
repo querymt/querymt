@@ -103,7 +103,10 @@ In order:
   context, and for isolated runs `publish_result` captures the delegate's uncommitted work
   as a baseline-relative review artifact. A capture error is disclosed in the summary but
   never fails the delegation or removes the workspace. The summary says nothing was merged;
-  integration is a separate `accept_delegation_result` step. Status moves `Running` to
+  integration is a separate `accept_delegation_result` step (which then retires the worktree
+  per `after_accept`, through the root handle bound as `AgentConfig::owner_host`, because
+  the completed delegate's idle actor stays loaded and must be unloaded first). Status
+  moves `Running` to
   `Complete`, `DelegationCompleted` is emitted, and with `inject_results` the summary is
   injected into the parent.
 
@@ -131,7 +134,9 @@ first delegation outcome (completion, failure or cancellation); with `all` it wa
 outstanding delegation. In the `all` path `delegation_wait_timeout_secs` is a no-progress
 timeout that is re-armed each time one finishes, so queued delegations do not spend their
 budget waiting for a permit; `0` disables it. New user steering interrupts either wait and
-leaves the running delegations to be reconciled later.
+leaves the running delegations to be reconciled later (`Turn::suspended_delegations`, read
+before every model request). A run never ends with suspended delegations: `Ending` moves them
+back into a delegation wait, so their results reach the model.
 
 ## Invariants
 

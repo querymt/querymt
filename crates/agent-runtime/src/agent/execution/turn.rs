@@ -312,6 +312,9 @@ pub(crate) struct Turn {
     /// Retains a supplementary terminal read across bounded BeforeModel
     /// reconciliation.
     pub suspended_recovery: Option<DelegationRecovery>,
+    /// The next wait comes from a run end deferred for suspended
+    /// delegations: it hands back the ones it does not report.
+    pub run_end_wait: bool,
     /// Per-run budget for native repository-knowledge delivery, created on
     /// first use from the host's delivery settings.
     pub delivery_budget: Option<DeliveryBudget>,
@@ -364,6 +367,7 @@ impl Turn {
             last_applied: GenerationOptions::NONE,
             suspended_delegations: HashSet::new(),
             suspended_recovery: None,
+            run_end_wait: false,
             delivery_budget: None,
             budget_warnings: BudgetWarnings::default(),
             snapshot: PreTurnSnapshot::None,

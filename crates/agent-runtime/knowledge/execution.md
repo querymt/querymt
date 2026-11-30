@@ -40,6 +40,7 @@ stateDiagram-v2
   ToolCalls --> Waiting: delegation started
   Waiting --> BeforeRequest
   Ending --> BeforeRequest: steering / middleware / Stop hook / completion guard
+  Ending --> Waiting: delegations suspended by steering
   Ending --> Stopping: middleware stop
   Stopping --> BeforeRequest: compaction / recovery / Stop hook
   Ending --> [*]: Completed

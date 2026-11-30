@@ -12,7 +12,15 @@
 # The orchestrator merges the result with `accept_delegation_result`, which
 # always asks the user first (`always_ask` below).
 #
+# Work is chunked by context budget, not by plan section: each coder gets all
+# remaining task groups, stops at its context warning (30%) and leaves a handoff
+# note for the next coder. Deviations from the plan go into a ledger
+# (`openspec/changes/<change>/deviations.md`) that the reviewer rules on; a merge
+# needs a PASS verdict with no open entry.
+#
 # Notes:
+# - Commit the change directory (and any edits to files the work touches) before
+#   starting: a merge that touches a file with uncommitted edits is refused.
 # - `[dotagents]` and `[agent.workspace]` are enabled. Delegates read `.agents`
 #   (skills, commands, AGENTS.md) from their own checkout, so a gitignored
 #   `.agents/` directory is not in a delegate's baseline and is not seen by it.
@@ -34,6 +42,9 @@ enabled = true
 [agent.workspace]
 enabled = true
 baseline = "current_working_tree"
+# A merged worktree has no more work: remove it (a checkout with content no
+# result preserves is kept, and the merge result says so).
+after_accept = "remove"
 
 [agent]
 cwd = "/tmp"
@@ -62,7 +73,8 @@ tools = [
 
 system = [
   { file = "../prompts/default_system.txt" },
-  { file = "../prompts/code_meta.jinja2" }
+  { file = "../prompts/code_meta.jinja2" },
+  { file = "../prompts/coder_team_orchestrator.md" }
 ]
 parameters = { reasoning_effort = "high" }
 
@@ -74,7 +86,8 @@ always_ask = ["accept_delegation_result"]
 wait_policy = "all"
 wait_timeout_secs = 2400
 cancel_grace_secs = 5
-max_parallel = 5
+# Parallel coders repeat the whole discovery and their merges can conflict.
+max_parallel = 2
 verification = true
 
 # Optional LLM-written brief of the orchestrator's conversation, injected into
@@ -100,54 +113,12 @@ fallback_max_tokens = 128000
 
 [[middleware]]
 type = "agent_mode"
+# The orchestrator's loop is in its system prompt, so it applies in every mode.
 reminder = """<system-reminder>
-# Plan Mode - System Reminder
+# Plan Mode
 
-## Your Role: Orchestrator of a coding team
-
-You personally must not edit files or run commands. Your job is to explore, plan,
-delegate to your team, and merge reviewed work. Your team:
-
-- `explorer` reads and explains code (shared checkout, read-only).
-- `coder` implements in its own private worktree.
-- `reviewer` takes over the coder's worktree, reviews and fixes the work in place.
-
-**Delegates are ephemeral.** Each delegate is brand new and knows nothing about
-earlier runs: give it the objective, the relevant context and what you expect back.
-
-## The loop
-
-1. **Explore and plan.** Use read-only tools and `explorer` to understand the code.
-   Break the work into concrete tasks.
-2. **Implement.** Delegate the task to `coder`. Note the delegation id of that run
-   (call it D1): it names the coder's worktree for the rest of the loop.
-3. **Review.** Delegate to `reviewer` with `handoff_from` = D1 and the coder's
-   objective plus a summary of what the coder reported. The reviewer then works in
-   the coder's worktree (not a new checkout), reviews it against the objective, runs
-   the project's checks, fixes problems in place, and ends with `VERDICT: PASS` or
-   `VERDICT: FAIL` and its reasons. If the reviewer replies BLOCKED because it does
-   not see the described work, you left out `handoff_from`: delegate again with it.
-4. **Iterate on FAIL.** Delegate to `coder` again with `handoff_from` = D1 and the
-   reviewer's findings, then review again the same way. Always pass D1 (the
-   worktree's original delegation), never the id of a later run.
-5. **Merge on PASS.** Call `accept_delegation_result` with `delegation_id` = D1 and
-   the `result_commit` of the **latest** result in the most recent completion text.
-   Phrase the coder's objective so it reads as a commit subject: it becomes the
-   commit message. The user is asked to approve every merge. If it reports a
-   conflict or a refusal, nothing changed: do NOT delegate "apply this patch" or
-   "merge this branch"; report it, or delegate the underlying change again.
-
-"Completed" only means a run ended. Check that the result contains the changes the
-objective required before moving on.
-
-## What You MUST NOT Do
-
-- Do NOT edit files or run commands yourself.
-- Do NOT stop at a plan: a plan without delegated implementation is incomplete.
-- Do NOT skip the review, and do NOT merge without a PASS verdict.
-
-Ask the user clarifying questions or for their opinion when weighing tradeoffs.
-Don't make large assumptions about user intent.
+You are in plan mode. Orchestrate as your instructions describe: you never edit
+files or run commands yourself.
 </system-reminder>"""
 
 [[delegates]]
@@ -173,13 +144,16 @@ tools = [
 ]
 
 system = [
-  { file = "../prompts/default_system.txt" }
+  { file = "../prompts/default_system.txt" },
+  { file = "../prompts/coder_team_coder.md" }
 ]
 parameters = { reasoning_effort = "high" }
 
+# The warning is the coder's budget: it finishes the task in progress and
+# stops (see coder_team_coder.md). Compaction stays as the hard ceiling.
 [[delegates.middleware]]
 type = "context"
-warn_at_percent = 35
+warn_at_percent = 30
 compact_at_percent = 40
 fallback_max_tokens = 128000
 
@@ -219,10 +193,22 @@ receive names the objective the coder was given and what it reported.
 First check that the described work is really present in your working tree (look at
 the changed files and the git status). If it is not there, do not review anything
 else and do not start implementing: reply `BLOCKED` and say what is missing. That
-means the delegation was made without `handoff_from`.
+means the delegation was made without `handoff_from`. The one exception is a
+whole-change review: when your task says so, the work is already merged in your
+checkout, there is no coder handoff, and you review the whole change (its
+commits on the branch, not uncommitted work). Find the commit the change started
+from with git (for example the parent of the oldest commit that touched
+`openspec/changes/<change>/`): that is the `start commit`.
+
+The objective you receive covers the work the coder reported as done. Judge that;
+the original objective and the tasks the coder did not finish are context for the
+next coder, not a reason to fail this one.
+
 
 Otherwise:
-1. Run `coderabbit review --agent --uncommitted` and validate its outputs
+1. Run `coderabbit review --agent --uncommitted` and validate its outputs. For a
+   whole-change review there is nothing uncommitted: run
+   `coderabbit review --agent --committed --base-commit <start commit>` instead
 2. If there are valid bugs then use mermaid to generate callgraphs and sequential
    diagrams of the codebase involved in these bugs and look for possible
      a) already existing callpath that could help solving the issue
@@ -230,11 +216,36 @@ Otherwise:
      c) overlapping functionalities that share the same bug
 3. Fix what you find, in place and minimally. Do not rewrite work that is correct.
    Do not commit, and do not change branches: the orchestrator merges the worktree.
-4. Report what you checked, what you fixed and anything you could not fix.
+4. Rerun the verification of every task ticked in this work (the `Verify` lines of
+   `tasks.md` for an OpenSpec change) and the project's checks for what changed.
+5. Rule on every deviation. For an OpenSpec change they are the entries with
+   `Status: open` in `openspec/changes/<change>/deviations.md`; otherwise the
+   coder's `Deviations` section. Set each entry's status and add a `Ruling:` line:
+   - `resolved`: you changed the code so it follows the plan.
+   - `accepted`: the deviation stands; you updated `tasks.md` or `design.md` to
+     match. Only when it contradicts no requirement in the specs and no decision
+     in the design.
+   - `open`: it contradicts a requirement or a design decision, or needs a
+     decision you cannot take. Do not change the specs or the design for it.
+   If you received the user's decision on a deviation, apply it (to the code, or
+   to the specs, design and ledger) and mark the entry `resolved` or `accepted`.
+6. Report what you checked, what you fixed, the ruling on each deviation, and
+   anything you could not fix.
 
-End your final reply with exactly one line: `VERDICT: PASS` when the objective is
-met and the checks pass, or `VERDICT: FAIL` followed by the reasons the coder must
-address. Do not use emojis."""
+End your final reply with the verdict block and nothing after it. `VERDICT: PASS`
+only when the work reported as done meets its objective, the checks pass and no
+deviation is `open`:
+
+    VERDICT: PASS
+
+Otherwise `VERDICT: FAIL` and one line per reason, tagged with who must act:
+
+    VERDICT: FAIL
+    NEEDS-CODER: <work the coder must do>
+    NEEDS-USER: DEV-<n> <the decision needed, and the options>
+
+Use exactly this format even if your task describes another one. Do not use
+emojis."""
 ]
 parameters = { reasoning_effort = "high" }
 

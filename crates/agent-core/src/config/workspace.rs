@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 /// enabled = true
 /// # storage_root = "~/.qmt/worktrees"   # relative paths resolve against the config file
 /// # baseline = "commit"                 # "commit" | "current_working_tree"
+/// # after_accept = "keep"              # "keep" | "archive" | "remove"
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -31,6 +32,24 @@ pub struct WorkspaceSettings {
     /// not choose one itself. It never decides *whether* to isolate. Delegates
     /// always start from the parent's working contents.
     pub baseline: BaselineMode,
+
+    /// What happens to a delegate's worktree after `accept_delegation_result`
+    /// integrated its result. Default `keep`.
+    pub after_accept: AfterAccept,
+}
+
+/// Retirement of a delegate's worktree once its result is integrated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AfterAccept {
+    /// Leave the worktree as it is.
+    #[default]
+    Keep,
+    /// Archive it: it stays on disk, but no session can run in it.
+    Archive,
+    /// Archive it and remove the checkout. Removal is conservative: anything
+    /// not preserved by a result ref or commit keeps the checkout in place.
+    Remove,
 }
 
 impl WorkspaceSettings {

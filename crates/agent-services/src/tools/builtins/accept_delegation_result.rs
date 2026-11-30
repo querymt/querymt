@@ -9,9 +9,10 @@ use crate::tools::{
     CapabilityRequirement, FileAccess, Tool as ToolTrait, ToolContext, ToolError,
     ToolExecutionClass,
 };
-use crate::worktree::{AcceptRequest, IntegrationOutcome};
+use crate::worktree::{AcceptRequest, IntegrationOutcome, RetireOutcome, WorktreeOps};
 use async_trait::async_trait;
 use querymt::chat::{FunctionTool, Tool, ToolResultPart};
+use querymt_agent_core::config::workspace::AfterAccept;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -225,6 +226,33 @@ impl ToolTrait for AcceptDelegationResultTool {
             format!("ACTION NEEDED: {text}")
         } else {
             text
+        };
+        // Once the result is on the branch, the worktree has no more work:
+        // retire it as `[agent.workspace] after_accept` configures.
+        let commit = match &outcome {
+            IntegrationOutcome::Integrated(done) => Some(done.commit.as_str()),
+            IntegrationOutcome::AlreadyIntegrated { commit } => Some(commit.as_str()),
+            _ => None,
+        };
+        let retired = match (commit, context.owner_host()) {
+            (None, _) => RetireOutcome::Kept,
+            (Some(commit), Some(host)) => {
+                WorktreeOps::new(service.clone())
+                    .retire_accepted(&*host, delegation_id, commit, Some(context.session_id()))
+                    .await
+            }
+            // The session layer is needed to stop the worktree's session.
+            (Some(_), None) if service.after_accept() != AfterAccept::Keep => {
+                RetireOutcome::Refused {
+                    archived: false,
+                    reason: "this runtime cannot stop the worktree's session".into(),
+                }
+            }
+            (Some(_), None) => RetireOutcome::Kept,
+        };
+        let text = match retired {
+            RetireOutcome::Kept => text,
+            retired => format!("{text}\n{retired}"),
         };
         Ok(vec![ToolResultPart::text(text)])
     }

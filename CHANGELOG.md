@@ -4,6 +4,22 @@
 
 ### Added
 
+- **`[agent.workspace] after_accept` retires a merged delegate worktree.**
+  `"keep"` (default, unchanged), `"archive"` or `"remove"`. After
+  `accept_delegation_result` integrated a result (or found it already
+  integrated), the delegation's worktree is retired the way `/worktree merge
+  --archive` / `--remove` does it: the idle delegate session that owns it is
+  unloaded, the archive is announced on that session's stream with the merge
+  commit, and with `"remove"` the checkout is removed through the usual
+  conservative checks (retained result refs stay). Retirement never fails the
+  acceptance: a worktree whose owner is still running, or with content no
+  result preserves, stays, and the tool result says why. New:
+  `WorkspaceSettings::after_accept` (`AfterAccept`),
+  `WorkspaceService::with_after_accept` / `after_accept`,
+  `WorktreeOps::retire_accepted`, `RetireOutcome`, and the provided method
+  `ToolContext::owner_host` (default `None`; a context without it cannot
+  retire and says so).
+
 - **Session tool inventory: `querymt/session/tools` and
   `querymt/session/toolsChanged`.** `querymt/session/tools` (`{ "sessionId" }`)
   returns the tools a running session offers the model with their source
@@ -318,6 +334,31 @@
   instead of running on another server that provides the name.
   `ToolsAvailable` is no longer repeated after a server change that left the
   offered tools the same.
+- **A run no longer ends while a delegation suspended by a steer is still
+  owed.** A steer during a delegation wait suspends the wait; if the model then
+  answers without a tool call, the run now waits for the suspended delegations
+  instead of completing, and the model receives their results. Before, the
+  run completed and a result arriving later never reached the parent's
+  conversation. A new steer during that wait suspends it again as before;
+  cancelling the run ends it. With `wait_policy = "any"`, that wait ends on the
+  first result and the delegations it did not report stay owed: the next run end
+  waits for them too.
+- **Delegate summaries count tool calls instead of listing them.** The
+  `Tools used:` list (one line per call with its path, URL or command) is
+  replaced by `Tool calls: N`; files modified, patches and the delegate's final
+  reply are unchanged. The list made up 20-50% of large delegation results in
+  the parent's context.
+- **`coder-team` profile: budget-sized chunks, a deviation ledger and worktree
+  cleanup.** The orchestrator's loop moved from the plan-mode reminder into its
+  system prompt (`prompts/coder_team_orchestrator.md`), so it applies in every
+  mode. A coder gets all remaining task groups and stops at its context warning
+  (now 30%) with a `Handoff` note for the next coder
+  (`prompts/coder_team_coder.md`). Coders record deviations from the plan in
+  `openspec/changes/<change>/deviations.md`; the reviewer rules on each one and
+  its verdict tags open reasons `NEEDS-CODER` or `NEEDS-USER`; the orchestrator
+  merges only on PASS and asks the user about spec-level deviations. A
+  whole-change review closes an OpenSpec change. `max_parallel` is 2 and
+  merged worktrees are removed (`after_accept = "remove"`).
 - **BREAKING (hooks): context hook `trigger` is `after_compaction` for the first
   request after a compaction (was `user_prompt`).** The `trigger` values are now
   `user_prompt`, `after_tool_batch` and `after_compaction`, read from the newest

@@ -82,6 +82,7 @@ pub struct AgentToolContext {
     task_service: Option<crate::session::TaskService>,
     mutation_gate: Option<Arc<crate::worktree::gate::CheckoutMutationGate>>,
     workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
+    owner_host: Option<Arc<dyn crate::worktree::OwnerHost>>,
     session_store: Option<Arc<dyn crate::session::store::SessionStore>>,
     todo_store: Option<Arc<crate::tools::builtins::todo::TodoStore>>,
     repository_knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
@@ -106,6 +107,7 @@ impl AgentToolContext {
             task_service: None,
             mutation_gate: None,
             workspace_service: None,
+            owner_host: None,
             session_store: None,
             todo_store: None,
             repository_knowledge: None,
@@ -140,6 +142,12 @@ impl AgentToolContext {
         service: Option<Arc<crate::worktree::WorkspaceService>>,
     ) -> Self {
         self.workspace_service = service;
+        self
+    }
+
+    /// Attach the session layer worktree operations act through.
+    pub fn with_owner_host(mut self, host: Option<Arc<dyn crate::worktree::OwnerHost>>) -> Self {
+        self.owner_host = host;
         self
     }
 
@@ -334,6 +342,10 @@ impl ToolContext for AgentToolContext {
 
     fn workspace_service(&self) -> Option<Arc<crate::worktree::WorkspaceService>> {
         self.workspace_service.clone()
+    }
+
+    fn owner_host(&self) -> Option<Arc<dyn crate::worktree::OwnerHost>> {
+        self.owner_host.clone()
     }
 
     fn session_store(&self) -> Option<Arc<dyn crate::session::store::SessionStore>> {

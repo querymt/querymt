@@ -441,25 +441,33 @@ The `coder-team` profile (embedded in `qmtcode`, profile id `coder-team`) is a c
 
 | Member | Isolation | What it does |
 |---|---|---|
-| orchestrator | - | Plan mode, read-only tools plus `delegate` and `accept_delegation_result`. Explores, plans, delegates and merges; never edits or runs commands. |
-| `coder` | isolated | Implements the task in its own private Git worktree. |
-| `reviewer` | isolated | Runs with `handoff_from` set to the coder's delegation, so it takes over the **coder's worktree**, reviews the work against the objective, runs the project's checks, fixes what it finds in place and ends with `VERDICT: PASS` or `VERDICT: FAIL`. Replies `BLOCKED` if it does not see the described work. |
+| orchestrator | - | Read-only tools plus `delegate` and `accept_delegation_result`; its loop is in its system prompt (`prompts/coder_team_orchestrator.md`). Plans, delegates and merges; never edits or runs commands. |
+| `coder` | isolated | Works through all remaining task groups in its own private Git worktree and stops at its context warning (30%) with a `Handoff` note (`prompts/coder_team_coder.md`). Records deviations from the plan. |
+| `reviewer` | isolated | Runs with `handoff_from` set to the coder's delegation, so it takes over the **coder's worktree**, reviews the work, reruns the checks, fixes what it finds in place, rules on every deviation and ends with a verdict block. Replies `BLOCKED` if it does not see the described work. |
 | `explorer` | shared | Read-only code search and explanation in the orchestrator's checkout. |
 
-The review loop the orchestrator follows:
+Work is chunked by context budget, not by plan section: each coder pays the discovery cost once and does as much as fits; the next coder continues from its `Handoff`. The loop the orchestrator follows:
 
 ```mermaid
 flowchart TD
-  A[Explore and plan] --> B[delegate coder: delegation D1]
-  B --> C[delegate reviewer, handoff_from D1]
-  C --> D{VERDICT}
-  D -- FAIL --> E[delegate coder, handoff_from D1, with the findings]
+  A[Plan] --> B[delegate coder with all remaining task groups: D1]
+  B --> C[delegate reviewer, handoff_from D1, coder's deviations verbatim]
+  C --> D{verdict}
+  D -- NEEDS-CODER --> E[delegate coder, handoff_from D1, with the reasons]
   E --> C
+  D -- NEEDS-USER --> Q[ask the user per deviation]
+  Q --> R[delegate reviewer, handoff_from D1, with the decisions]
+  R --> D
   D -- PASS --> F[accept_delegation_result D1, latest result]
-  F --> G[One commit on your branch, after you approve]
+  F --> G[One commit on your branch, after you approve; worktree removal attempted]
+  G --> H{tasks left?}
+  H -- yes --> B
+  H -- no --> I[whole-change review, merged on PASS]
 ```
 
-`accept_delegation_result` is listed in `[agent.permissions] always_ask`, so every merge asks you first. The worktree stays named by the coder's delegation, so every round and the merge use that one id, and the merge contains the coder's and the reviewer's changes. Delegates read `.agents` from their own checkout: a gitignored `.agents/` directory is not in a delegate's baseline. Because delegates start from your current edits, a merge that touches a file you had already changed (uncommitted) when the coder was delegated is refused with `baseline_local_edits`: the result cannot be separated from your edit. Commit or stash such edits before delegating; after this refusal, commit them and delegate the task again. See [Delegation](delegation.md#running-in-an-earlier-delegates-worktree-handoff_from) and [Git Worktree Workspaces](worktrees.md#delegating-to-a-successor-handoff_from).
+**Deviations.** For an OpenSpec change the coder appends every deviation from the proposal, design, specs or tasks to `openspec/changes/<change>/deviations.md` (`DEV-<n>` entries with `Status: open`). The reviewer marks each `resolved` (code changed to follow the plan), `accepted` (`tasks.md` or `design.md` updated; only when no requirement or design decision is contradicted) or `open`. Its final reply ends with `VERDICT: PASS` (no open entry), or `VERDICT: FAIL` and one `NEEDS-CODER:` or `NEEDS-USER:` line per reason. The ledger is merged with the result, so it survives the orchestrator's context.
+
+`accept_delegation_result` is listed in `[agent.permissions] always_ask`, so every merge asks you first. `[agent.workspace] after_accept = "remove"` tries to remove each worktree once it is merged. A worktree whose owner is still running, or that holds content no result preserves, stays; the failure does not fail the merge and the tool result says why. The worktree stays named by the coder's delegation, so every round and the merge use that one id, and the merge contains the coder's and the reviewer's changes. Delegates read `.agents` from their own checkout: a gitignored `.agents/` directory is not in a delegate's baseline. Because delegates start from your current edits, a merge that touches a file you had already changed (uncommitted) when the coder was delegated is refused with `baseline_local_edits`: the result cannot be separated from your edit. Commit or stash such edits before delegating; after this refusal, commit them and delegate the task again. See [Delegation](delegation.md#running-in-an-earlier-delegates-worktree-handoff_from) and [Git Worktree Workspaces](worktrees.md#delegating-to-a-successor-handoff_from).
 
 ### `multi_agent.toml` — Agent + delegates
 

@@ -95,6 +95,12 @@ pub trait ToolContext: Send + Sync {
         None
     }
 
+    /// The session layer worktree operations stop and notify sessions
+    /// through, when the runtime provides it.
+    fn owner_host(&self) -> Option<Arc<dyn crate::worktree::OwnerHost>> {
+        None
+    }
+
     /// Durable session store, for tools that resolve persisted records.
     fn session_store(&self) -> Option<Arc<dyn crate::session::store::SessionStore>> {
         None
