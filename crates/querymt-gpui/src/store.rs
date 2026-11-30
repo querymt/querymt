@@ -22,6 +22,7 @@ mod mesh_live;
 mod pins;
 mod plans;
 pub(crate) mod plugins;
+pub(crate) mod remote_usage;
 pub(crate) mod setup;
 pub(crate) mod sidebar;
 #[cfg(not(target_family = "wasm"))]

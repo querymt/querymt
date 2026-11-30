@@ -1273,6 +1273,9 @@ impl GrantDraft {
 /// Sharing state of one peer on one agent.
 #[derive(Clone, Debug, Default)]
 pub struct PeerSharing {
+    pub(super) verified_at_ms: Option<f64>,
+    pub(super) last_attempt_ms: Option<f64>,
+    pub(super) host_usage: super::remote_usage::HostCache,
     /// Last read; writes update `outgoing` in place.
     pub access: Option<PeerAccess>,
     pub loading: bool,
@@ -1296,6 +1299,9 @@ pub struct PeerSharing {
 pub(super) fn connection_replaced(sharing: &mut SharingMap) {
     for s in sharing.values_mut() {
         s.loading = false;
+        s.verified_at_ms = None;
+        s.last_attempt_ms = None;
+        s.host_usage.clear();
         s.reread = false;
         s.refresh_scheduled = false;
         if s.access.is_some() {
@@ -1413,6 +1419,7 @@ impl AgentsStore {
             return;
         }
         sharing.loading = true;
+        sharing.last_attempt_ms = Some(crate::util::now_ms());
         let writes = sharing.writes;
         sharing.started += 1;
         let number = sharing.started;
@@ -1432,12 +1439,16 @@ impl AgentsStore {
                     .map_err(|e| AccessError::from_rpc(&e).message())
                     .and_then(parse_access)
                 {
-                    Ok(access) if !outdated => {
+                    Ok(access) if !outdated && access.peer_id == peer => {
+                        if !sharing.reread {
+                            sharing.verified_at_ms = Some(crate::util::now_ms());
+                        }
                         sharing.read_from = number;
                         sharing.access = Some(access);
                         sharing.error = None;
                     }
-                    Ok(_) => sharing.reread = true,
+                    Ok(_) if outdated => sharing.reread = true,
+                    Ok(_) => sharing.error = Some("Wrong peer in sharing response".into()),
                     Err(err) => sharing.error = Some(err),
                 }
                 let again = std::mem::take(&mut sharing.reread);
@@ -1557,6 +1568,15 @@ impl AgentsStore {
             rt.managed_peers.push(hint.peer_id.clone());
         }
         let sharing = rt.sharing.entry(hint.peer_id.clone()).or_default();
+        if hint.direction == "incoming" {
+            sharing.verified_at_ms = None;
+            if hint.reason != "quota" {
+                sharing.host_usage.clear();
+            }
+            if sharing.loading {
+                sharing.reread = true;
+            }
+        }
         if sharing.refresh_scheduled {
             return;
         }

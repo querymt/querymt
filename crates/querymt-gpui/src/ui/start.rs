@@ -626,6 +626,7 @@ pub(super) fn model_tip_and_usage(
     store: &crate::store::AgentsStore,
     agent: Option<&str>,
     model: Option<&Model>,
+    direct_payer: bool,
     p: &Palette,
 ) -> (Option<String>, Option<Hsla>) {
     use crate::store::accounts::UsageLevel;
@@ -634,7 +635,12 @@ pub(super) fn model_tip_and_usage(
     };
     let mut tip = model.describe();
     let mut dot = None;
-    if let Some((level, lines)) = agent.and_then(|a| store.model_usage(a, model)) {
+    let usage = agent.and_then(|a| match model.node_id {
+        Some(_) if direct_payer => store.remote_usage(a, model).map(|u| (u.level(), u.details)),
+        Some(_) => None,
+        None => store.model_usage(a, model),
+    });
+    if let Some((level, lines)) = usage {
         tip.push_str("\n\n");
         tip.push_str(&lines.join("\n"));
         dot = level
@@ -689,7 +695,23 @@ impl QmtApp {
             _ => "No model".into(),
         };
         let level = store.prefs.reasoning().to_string();
-        let (tip, usage) = model_tip_and_usage(store, agent.as_deref(), model.as_ref(), p);
+        let (tip, usage) = model_tip_and_usage(
+            store,
+            agent.as_deref(),
+            model.as_ref(),
+            store.placement().target.is_none(),
+            p,
+        );
+        if store.placement().target.is_none()
+            && let (Some(agent), Some(m)) = (
+                agent.as_deref(),
+                model.as_ref().filter(|m| m.node_id.is_some()),
+            )
+        {
+            self.store.update(cx, |s, cx| {
+                s.load_remote_usage(agent, std::slice::from_ref(m), cx)
+            });
+        }
         let button = model_toolbar_button("model-button", label, model.as_ref(), false, usage, p)
             .when_some(tip, |el, tip| {
                 el.tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))

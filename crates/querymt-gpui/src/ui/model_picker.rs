@@ -246,6 +246,18 @@ impl ModelPicker {
         self.target.as_ref().map(|t| t.agent(cx))
     }
 
+    fn direct_payer(target: &Target, store: &AgentsStore, cx: &App) -> bool {
+        match target {
+            Target::Launch { .. } => store.placement().target.is_none(),
+            Target::Session(session) => {
+                let v = &session.read(cx).view;
+                store
+                    .session_summary(&v.agent_id, &v.session_id)
+                    .is_some_and(|s| s.remote.is_none())
+            }
+        }
+    }
+
     /// Open the picker on `target` with an empty search.
     pub(crate) fn open(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         let agent = target.agent(cx);
@@ -525,6 +537,22 @@ impl ModelPicker {
         let Some(agent) = self.agent(cx) else {
             return Vec::new();
         };
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|t| Self::direct_payer(t, self.store.read(cx), cx))
+        {
+            let remote: Vec<_> = groups
+                .iter()
+                .flat_map(|g| &g.shown)
+                .filter(|m| m.node_id.is_some())
+                .cloned()
+                .collect();
+            if !remote.is_empty() {
+                self.store
+                    .update(cx, |s, cx| s.load_remote_usage(&agent, &remote, cx));
+            }
+        }
         let pickable = self.pickable(cx);
         let cursor = pickable
             .get(self.cursor_at(&pickable, cx))
@@ -641,6 +669,11 @@ impl ModelPicker {
             Some(t) => format!("{t} token context window"),
             None => "Context size unknown".to_string(),
         };
+        let remote = self
+            .target
+            .as_ref()
+            .filter(|t| Self::direct_payer(t, self.store.read(cx), cx))
+            .and_then(|t| self.store.read(cx).remote_usage(&t.agent(cx), m));
         let detail_color = if is_selected { p.muted } else { p.dim };
         let p = *p;
         h_flex()
@@ -686,20 +719,63 @@ impl ModelPicker {
             )
             .child(
                 v_flex()
-                    .flex_none()
                     .items_end()
                     .gap_1()
+                    .flex_none()
                     .text_xs()
                     .text_color(detail_color)
                     .child(
                         h_flex()
                             .gap_2p5()
+                            .when_some(
+                                remote.and_then(|u| Some((u.headline?.1, u.details))),
+                                |el, (limit, details)| {
+                                    let color = kit::usage_color(
+                                        crate::store::accounts::UsageLevel::of(&limit),
+                                        &p,
+                                    );
+                                    let tip = details.join("\n");
+                                    el.child(
+                                        h_flex()
+                                            .id(kit::keyed("remote-usage", row_key.clone()))
+                                            .gap_1()
+                                            .whitespace_nowrap()
+                                            .when(limit.reached, |el| {
+                                                let reset = crate::store::accounts::reset_countdown(
+                                                    limit.resets_at,
+                                                    crate::store::accounts::now_secs(),
+                                                );
+                                                el.font_semibold()
+                                                    .text_color(color)
+                                                    .child("Blocked")
+                                                    .children(reset)
+                                            })
+                                            .when(!limit.reached, |el| {
+                                                el.child(div().w(px(24.)).child(kit::usage_bar(
+                                                    limit.used_percent,
+                                                    color,
+                                                    &p,
+                                                )))
+                                                .child(crate::store::accounts::percent_label(
+                                                    limit.used_percent,
+                                                ))
+                                            })
+                                            .tooltip(move |w, cx| {
+                                                kit::wrap_tip(tip.clone()).build(w, cx)
+                                            }),
+                                    )
+                                },
+                            )
                             .when_some(m.node.clone(), |el, node| {
                                 el.child(
                                     h_flex()
                                         .gap_1()
                                         .child(kit::icon(IconName::Network, 11., detail_color))
-                                        .child(node),
+                                        .child(div().max_w(px(88.)).truncate().child(node.clone()))
+                                        .id(kit::keyed("model-node", row_key.clone()))
+                                        .tooltip(move |w, cx| {
+                                            kit::wrap_tip(node.clone()).build(w, cx)
+                                        }),
                                 )
                             })
                             .child(

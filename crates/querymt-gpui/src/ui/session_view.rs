@@ -4584,8 +4584,21 @@ impl SessionPane {
             store,
             view.map(|v| v.agent_id.as_ref()),
             model.as_ref(),
+            view.and_then(|v| store.session_summary(&v.agent_id, &v.session_id))
+                .is_some_and(|s| s.remote.is_none()),
             p,
         );
+        if let Some(v) = view
+            && let Some(m) = model.as_ref().filter(|m| m.node_id.is_some())
+            && store
+                .session_summary(&v.agent_id, &v.session_id)
+                .is_some_and(|s| s.remote.is_none())
+        {
+            let agent = v.agent_id.clone();
+            self.store.update(cx, |s, cx| {
+                s.load_remote_usage(&agent, std::slice::from_ref(m), cx)
+            });
+        }
         let button =
             super::start::model_toolbar_button("s-model", label, model.as_ref(), pending, usage, p)
                 .when_some(tip, |el, tip| {
