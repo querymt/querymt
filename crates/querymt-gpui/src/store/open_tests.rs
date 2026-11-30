@@ -999,7 +999,7 @@ mod inventory {
         agent
             .sent(cx)
             .into_iter()
-            .filter(|r| r["method"] == "querymt/session/tools")
+            .filter(|r| r["method"] == "_querymt/session/tools")
             .map(|r| (r["params"]["sessionId"].as_str().unwrap().to_owned(), r))
             .collect()
     }
@@ -1204,7 +1204,7 @@ mod attach_changes {
             agent.reply(cx, load, json!({}));
         }
         // The load reads the inventory: nothing is attached, so nothing else.
-        for read in of(&agent.sent(cx), "querymt/session/tools") {
+        for read in of(&agent.sent(cx), "_querymt/session/tools") {
             agent.reply(cx, &read, answer("s", rows.clone()));
         }
         Rig {
@@ -1292,7 +1292,7 @@ mod attach_changes {
     /// The agent answers `resume` and then reports `rows` for the session.
     pub(super) fn settle(rig: &Rig, cx: &mut TestAppContext, resume: &Value, rows: Value) {
         rig.agent.reply(cx, resume, json!({}));
-        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
         assert_eq!(reads.len(), 1, "the inventory is read after the answer");
         rig.agent.reply(cx, &reads[0], answer("s", rows));
     }
@@ -1494,7 +1494,7 @@ mod attach_changes {
             "querymt/session/toolsChanged",
             json!({ "session_id": "s" }),
         );
-        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
         rig.agent.reply(
             cx,
             reads.last().unwrap(),
@@ -1548,7 +1548,7 @@ mod attach_changes {
         // The first settles; the newer selection goes out with both.
         rig.agent.reply(cx, &first[0], json!({}));
         let sent = rig.agent.sent(cx);
-        let read = of(&sent, "querymt/session/tools");
+        let read = of(&sent, "_querymt/session/tools");
         rig.agent
             .reply(cx, &read[0], answer("s", json!([docs_row(1)])));
         let second = of(&rig.agent.sent(cx), "session/resume");
@@ -1574,7 +1574,7 @@ mod attach_changes {
             .to_string(),
         );
         cx.run_until_parked();
-        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
         assert_eq!(reads.len(), 1, "an error is followed by a read too");
         rig.agent.reply(cx, &reads[0], answer("s", json!([])));
 
@@ -1619,7 +1619,7 @@ mod attach_changes {
             .to_string(),
         );
         cx.run_until_parked();
-        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
         fail_read(&rig, cx, reads.last().unwrap());
 
         assert_eq!(phase(&rig, cx), McpPhase::Applied);
@@ -1637,7 +1637,7 @@ mod attach_changes {
         toggle(&rig, cx, &rig.docs);
         let resumes = of(&rig.agent.sent(cx), "session/resume");
         rig.agent.reply(cx, &resumes[0], json!({}));
-        let own = of(&rig.agent.sent(cx), "querymt/session/tools");
+        let own = of(&rig.agent.sent(cx), "_querymt/session/tools");
         assert_eq!(own.len(), 1);
         // Something else (the tools view) reads too.
         cx.update(|cx| {
@@ -1645,7 +1645,7 @@ mod attach_changes {
                 .store
                 .update(cx, |s, cx| s.request_tools(&key("s"), cx).detach())
         });
-        let other = of(&rig.agent.sent(cx), "querymt/session/tools");
+        let other = of(&rig.agent.sent(cx), "_querymt/session/tools");
         assert_eq!(other.len(), 1);
 
         // The change's read answers first, without `docs`.
@@ -1655,7 +1655,7 @@ mod attach_changes {
 
         rig.agent
             .reply(cx, &other[0], answer("s", json!([docs_row(1)])));
-        let again = of(&rig.agent.sent(cx), "querymt/session/tools");
+        let again = of(&rig.agent.sent(cx), "_querymt/session/tools");
         assert_eq!(again.len(), 1, "the change reads the newest inventory");
         rig.agent
             .reply(cx, &again[0], answer("s", json!([docs_row(1)])));
@@ -1673,20 +1673,20 @@ mod attach_changes {
         toggle(&rig, cx, &rig.search);
         let resumes = of(&rig.agent.sent(cx), "session/resume");
         rig.agent.reply(cx, &resumes[0], json!({}));
-        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
         fail_read(&rig, cx, reads.last().unwrap());
 
         assert_eq!(phase(&rig, cx), McpPhase::Reconciling);
         assert_eq!(attached(&rig, cx), std::slice::from_ref(&rig.docs));
 
         assert!(
-            of(&rig.agent.sent(cx), "querymt/session/tools").is_empty(),
+            of(&rig.agent.sent(cx), "_querymt/session/tools").is_empty(),
             "not read again at once"
         );
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
-        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
         assert_eq!(reads.len(), 1, "the inventory is read again");
         rig.agent.reply(
             cx,
@@ -1696,6 +1696,63 @@ mod attach_changes {
 
         assert_eq!(phase(&rig, cx), McpPhase::Applied);
         assert_eq!(attached(&rig, cx), [rig.docs.clone(), rig.search.clone()]);
+    }
+
+    /// The inventory read goes out as the ACP extension method
+    /// `_querymt/session/tools`: over stdio the agent does not know the bare
+    /// name. An agent that answers "Method not found" anyway has no
+    /// inventory to give: the accepted change is settled on what was sent,
+    /// without reading again.
+    #[gpui_kit::test]
+    fn unknown_inventory_method_settles_on_what_was_sent(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        toggle(&rig, cx, &rig.docs);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        rig.agent.reply(cx, &resumes[0], json!({}));
+        let sent = rig.agent.sent(cx);
+        assert!(of(&sent, "querymt/session/tools").is_empty(), "{sent:?}");
+        let reads = of(&sent, "_querymt/session/tools");
+        assert_eq!(reads.len(), 1, "{sent:?}");
+        rig.agent.rpc.handle(
+            &json!({ "id": reads[0]["id"],
+                     "error": { "code": -32601, "message": "Method not found" } })
+            .to_string(),
+        );
+        cx.run_until_parked();
+
+        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        assert_eq!(attached(&rig, cx), std::slice::from_ref(&rig.docs));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(60));
+        cx.run_until_parked();
+        assert!(of(&rig.agent.sent(cx), "_querymt/session/tools").is_empty());
+    }
+
+    /// The agent took the change but every read of its inventory fails: after
+    /// five failed reads the change settles on what was sent instead of
+    /// waiting forever.
+    #[gpui_kit::test]
+    fn failing_inventory_reads_stop_after_five(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        toggle(&rig, cx, &rig.docs);
+        let resumes = of(&rig.agent.sent(cx), "session/resume");
+        rig.agent.reply(cx, &resumes[0], json!({}));
+        let mut failed = 0;
+        loop {
+            let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
+            let Some(read) = reads.last() else {
+                break;
+            };
+            fail_read(&rig, cx, read);
+            failed += 1;
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(30));
+            cx.run_until_parked();
+            assert!(failed <= 5, "read {failed} times");
+        }
+        assert_eq!(failed, 5);
+        assert_eq!(phase(&rig, cx), McpPhase::Applied);
+        assert_eq!(attached(&rig, cx), std::slice::from_ref(&rig.docs));
     }
 
     #[gpui_kit::test]
@@ -1728,7 +1785,7 @@ mod attach_changes {
         let sent: Vec<Value> = std::iter::from_fn(|| requests.try_recv().ok())
             .map(|text| serde_json::from_str(&text).unwrap())
             .collect();
-        let reads = of(&sent, "querymt/session/tools");
+        let reads = of(&sent, "_querymt/session/tools");
         assert_eq!(reads.len(), 1, "{sent:?}");
         assert!(
             of(&sent, "session/resume").is_empty(),
@@ -1854,7 +1911,7 @@ mod after_load {
         // First who else attached servers: the inventory.
         let sent = agent.sent(cx);
         assert!(of(&sent, "session/resume").is_empty(), "{sent:?}");
-        let reads = of(&sent, "querymt/session/tools");
+        let reads = of(&sent, "_querymt/session/tools");
         assert_eq!(reads.len(), 1, "{sent:?}");
         agent.reply(cx, &reads[0], answer("s", json!([])));
 
@@ -1869,7 +1926,7 @@ mod after_load {
         );
         assert!(!params.contains_key("replayFrom"));
         agent.reply(cx, &resumes[0], json!({}));
-        let reads = of(&agent.sent(cx), "querymt/session/tools");
+        let reads = of(&agent.sent(cx), "_querymt/session/tools");
         agent.reply(
             cx,
             &reads[0],
@@ -1894,7 +1951,7 @@ mod after_load {
         let _session = agent.open(cx, "s");
         let loads = of(&agent.sent(cx), "session/load");
         agent.reply(cx, &loads[0], json!({}));
-        let reads = of(&agent.sent(cx), "querymt/session/tools");
+        let reads = of(&agent.sent(cx), "_querymt/session/tools");
         agent.reply(
             cx,
             &reads[0],
@@ -1936,7 +1993,7 @@ mod after_load {
         let _session = agent.open(cx, "s");
         let loads = of(&agent.sent(cx), "session/load");
         agent.reply(cx, &loads[0], json!({}));
-        let reads = of(&agent.sent(cx), "querymt/session/tools");
+        let reads = of(&agent.sent(cx), "_querymt/session/tools");
         agent.reply(
             cx,
             &reads[0],
@@ -1965,7 +2022,7 @@ mod after_load {
         // No resume: the inventory is read, so servers of others can show.
         let sent = agent.sent(cx);
         assert!(of(&sent, "session/resume").is_empty(), "{sent:?}");
-        assert_eq!(of(&sent, "querymt/session/tools").len(), 1);
+        assert_eq!(of(&sent, "_querymt/session/tools").len(), 1);
     }
 
     #[gpui_kit::test]
@@ -1985,7 +2042,7 @@ mod after_load {
             "querymt/session/toolsChanged",
             json!({ "session_id": "s" }),
         );
-        let reads = of(&rig.agent.sent(cx), "querymt/session/tools");
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
         rig.agent.reply(
             cx,
             &reads[0],

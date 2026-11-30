@@ -32,6 +32,16 @@ use crate::session::open::SessionKey;
 /// The method that reads a session's inventory.
 pub(crate) const TOOLS_METHOD: &str = "querymt/session/tools";
 
+/// `TOOLS_METHOD` as it goes on the wire: ACP extension methods carry a
+/// leading `_`. Over stdio the agent answers the bare name with "Method not
+/// found" (only its WebSocket server accepts both).
+fn tools_wire_method() -> String {
+    format!("_{TOOLS_METHOD}")
+}
+
+/// JSON-RPC "Method not found".
+const METHOD_NOT_FOUND: i64 = -32601;
+
 // ---------------------------------------------------------------------------
 // The wire shapes (querymt `ToolInventoryResponse`); every field is read
 // leniently so that an agent that adds a value this app does not know does
@@ -222,6 +232,9 @@ pub(crate) enum ToolsError {
     /// The agent answered with an error (`-32002` for a session that is not
     /// running there), or with something that is not an inventory.
     Agent(String),
+    /// The agent does not know the method ("Method not found"), although
+    /// it may list it: asking again cannot help.
+    Unsupported(String),
 }
 
 #[derive(Default)]
@@ -344,11 +357,23 @@ impl AgentsStore {
         let key = key.clone();
         cx.spawn(async move |this, cx| {
             let result = rpc
-                .request_detailed(TOOLS_METHOD, json!({ "sessionId": key.session.as_str() }))
+                .request_detailed(
+                    &tools_wire_method(),
+                    json!({ "sessionId": key.session.as_str() }),
+                )
                 .await;
             let outcome = match result {
                 Ok(response) => parse(response).map(Arc::new).map_err(ToolsError::Agent),
                 Err(err) if err.raw().is_none() => Err(ToolsError::Disconnected),
+                Err(err)
+                    if err
+                        .raw()
+                        .and_then(|raw| raw.get("code"))
+                        .and_then(Value::as_i64)
+                        == Some(METHOD_NOT_FOUND) =>
+                {
+                    Err(ToolsError::Unsupported(err.to_string()))
+                }
                 Err(err) => Err(ToolsError::Agent(err.to_string())),
             };
             let _ = this.update(cx, |store, cx| {
@@ -365,9 +390,11 @@ impl AgentsStore {
                         Err(ToolsError::Disconnected) => ToolsState::Failed {
                             error: "The connection to the agent ended.".into(),
                         },
-                        Err(ToolsError::Agent(error)) => ToolsState::Failed {
-                            error: error.clone(),
-                        },
+                        Err(ToolsError::Agent(error) | ToolsError::Unsupported(error)) => {
+                            ToolsState::Failed {
+                                error: error.clone(),
+                            }
+                        }
                         Err(ToolsError::Unavailable) => ToolsState::Idle,
                     };
                     if again {

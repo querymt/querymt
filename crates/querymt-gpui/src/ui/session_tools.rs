@@ -689,7 +689,7 @@ mod tests {
         );
 
         let view = open(&rig, cx);
-        let reads = requests(&rig, "querymt/session/tools");
+        let reads = requests(&rig, "_querymt/session/tools");
         assert_eq!(reads.len(), 1, "one read");
         assert_eq!(reads[0]["params"]["sessionId"], "s");
         assert_eq!(body(&view, cx), Body::Loading);
@@ -719,7 +719,7 @@ mod tests {
         let rig = rig(cx, Setup::works());
         rig.show(cx);
         let _view = open(&rig, cx);
-        let reads = requests(&rig, "querymt/session/tools");
+        let reads = requests(&rig, "_querymt/session/tools");
         let long = "Search the docs. ".repeat(20);
         let mut search = mcp("search", "docs");
         search["description"] = json!(long);
@@ -801,7 +801,7 @@ mod tests {
     fn groups_with_counts(cx: &mut gpui_kit::TestAppContext) {
         let rig = rig(cx, Setup::works());
         let view = open(&rig, cx);
-        let read = requests(&rig, "querymt/session/tools").remove(0);
+        let read = requests(&rig, "_querymt/session/tools").remove(0);
         let builtins: Vec<Value> = (0..12).map(|n| builtin(&format!("builtin_{n}"))).collect();
         let docs: Vec<Value> = ["search", "fetch", "index"]
             .iter()
@@ -855,7 +855,7 @@ mod tests {
     fn skipped_server_in_the_list(cx: &mut gpui_kit::TestAppContext) {
         let rig = rig(cx, Setup::works());
         let view = open(&rig, cx);
-        let read = requests(&rig, "querymt/session/tools").remove(0);
+        let read = requests(&rig, "_querymt/session/tools").remove(0);
         answer(
             &rig,
             cx,
@@ -886,7 +886,7 @@ mod tests {
     fn disconnected_server_in_the_list(cx: &mut gpui_kit::TestAppContext) {
         let rig = rig(cx, Setup::works());
         let view = open(&rig, cx);
-        let read = requests(&rig, "querymt/session/tools").remove(0);
+        let read = requests(&rig, "_querymt/session/tools").remove(0);
         answer(
             &rig,
             cx,
@@ -908,7 +908,7 @@ mod tests {
     fn denied_tools_of_an_attached_server(cx: &mut gpui_kit::TestAppContext) {
         let rig = rig(cx, Setup::works());
         let view = open(&rig, cx);
-        let read = requests(&rig, "querymt/session/tools").remove(0);
+        let read = requests(&rig, "_querymt/session/tools").remove(0);
         answer(
             &rig,
             cx,
@@ -987,7 +987,7 @@ mod tests {
         let rig = rig(cx, Setup::works());
         rig.show(cx);
         let view = open(&rig, cx);
-        let read = requests(&rig, "querymt/session/tools").remove(0);
+        let read = requests(&rig, "_querymt/session/tools").remove(0);
         answer(&rig, cx, &read, json!({ "tools": [builtin("read_file")] }));
         assert_eq!(inventory_groups(body(&view, cx)).len(), 1, "no docs yet");
 
@@ -1003,7 +1003,7 @@ mod tests {
         rig.rpc
             .handle(&json!({ "id": resume[0]["id"], "result": {} }).to_string());
         cx.run_until_parked();
-        let read = requests(&rig, "querymt/session/tools").remove(0);
+        let read = requests(&rig, "_querymt/session/tools").remove(0);
         answer(
             &rig,
             cx,
@@ -1030,7 +1030,7 @@ mod tests {
         let rig = rig(cx, Setup::works());
         rig.show(cx);
         let view = open(&rig, cx);
-        let read = requests(&rig, "querymt/session/tools").remove(0);
+        let read = requests(&rig, "_querymt/session/tools").remove(0);
         answer(&rig, cx, &read, json!({ "tools": [builtin("read_file")] }));
         cx.update(|cx| {
             rig.store.update(cx, |s, cx| {
@@ -1038,7 +1038,7 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        let read = requests(&rig, "querymt/session/tools").remove(0);
+        let read = requests(&rig, "_querymt/session/tools").remove(0);
         answer(
             &rig,
             cx,
@@ -1053,7 +1053,7 @@ mod tests {
     fn load_failure(cx: &mut gpui_kit::TestAppContext) {
         let rig = rig(cx, Setup::works());
         let view = open(&rig, cx);
-        let read = requests(&rig, "querymt/session/tools").remove(0);
+        let read = requests(&rig, "_querymt/session/tools").remove(0);
         rig.rpc.handle(
             &json!({ "id": read["id"], "error": { "code": -32002, "message": "session not running" } })
                 .to_string(),
@@ -1069,7 +1069,7 @@ mod tests {
         let retry = vcx.debug_bounds("tools-retry").expect("a retry button");
         vcx.simulate_click(retry.center(), gpui_kit::Modifiers::none());
         vcx.run_until_parked();
-        let again = requests(&rig, "querymt/session/tools");
+        let again = requests(&rig, "_querymt/session/tools");
         assert_eq!(again.len(), 1, "the retry reads again");
         answer(
             &rig,

@@ -1435,7 +1435,7 @@ mod tests {
         pick(cx, &rig, target);
         let read: Vec<Value> = sent(&rig)
             .into_iter()
-            .filter(|r| r["method"] == "querymt/session/tools")
+            .filter(|r| r["method"] == "_querymt/session/tools")
             .collect();
         assert_eq!(read.len(), 1, "the inventory of the session is read");
         assert_eq!(read[0]["params"]["sessionId"], "s1");

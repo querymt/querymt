@@ -175,7 +175,7 @@ After every answer to a `session/resume` that carries a server change, success o
 - **THEN** the selection from before the change is shown, with the agent's error
 
 ### Requirement: An accepted change waits for the agent's servers
-IF the session's servers cannot be read after an answer that did not reject the change, THEN the app SHALL keep the change unsettled and read them again later, and SHALL NOT save the selection from before over it. A read answered after a newer read of the same session started SHALL NOT settle the change; the app SHALL read again.
+IF the session's servers cannot be read after an answer that did not reject the change, THEN the app SHALL keep the change unsettled and read them again later, and SHALL NOT save the selection from before over it. After five failed reads, or when the agent does not know the method, the app SHALL show the sent selection with the servers' state as unknown. A read answered after a newer read of the same session started SHALL NOT settle the change; the app SHALL read again.
 
 #### Scenario: Servers unreadable after an accepted change
 - **WHEN** the agent accepts the resume that attaches `search` and the session's servers cannot be read

@@ -710,7 +710,7 @@ pub(crate) mod tests {
             let read = self
                 .sent()
                 .into_iter()
-                .find(|r| r["method"] == "querymt/session/tools")
+                .find(|r| r["method"] == "_querymt/session/tools")
                 .expect("the inventory is read");
             let inventory =
                 json!({ "sessionId": "s", "tools": tools, "leftOut": left_out, "servers": rows });

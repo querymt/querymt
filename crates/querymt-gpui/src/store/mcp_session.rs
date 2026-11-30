@@ -15,7 +15,8 @@
 //! Sending --answer (ok or error) or connection lost--> Reconciling
 //! Reconciling --newest inventory read--> Applied (attached = what the agent reports)
 //! Reconciling --agent refused, inventory read failed--> Applied (the selection from before)
-//! Reconciling --agent accepted, inventory read failed--> Reconciling (read again, 1 s doubling to 30 s)
+//! Reconciling --agent accepted, inventory read failed--> Reconciling (read again, 1 s doubling, 5 reads at most)
+//! Reconciling --agent accepted, method unknown or 5 reads failed--> Applied (what was sent)
 //! Reconciling --connection lost--> Reconciling (read again when the agent is back)
 //! ```
 //!
@@ -184,6 +185,10 @@ pub(crate) const REASON_DISCONNECTED: &str = "The agent is not connected";
 
 /// The longest wait before reading the inventory of an unsettled change again.
 const RECONCILE_RETRY_MAX: Duration = Duration::from_secs(30);
+
+/// Failed inventory reads after an accepted change before it is settled on
+/// what was sent (1 + 2 + 4 + 8 seconds of waiting between them).
+const RECONCILE_READS_MAX: u32 = 5;
 
 impl AgentsStore {
     // ---- reading -------------------------------------------------------------
@@ -805,7 +810,18 @@ impl AgentsStore {
     }
 
     /// Read `key`'s inventory again after a failed read, later each time
-    /// (1 s, 2 s, 4 s, … up to 30 s), while the change is unsettled.
+    /// (1 s, 2 s, 4 s, … up to 30 s), while the change is unsettled and
+    /// fewer than `RECONCILE_READS_MAX` reads failed.
+    /// The read that just failed was the last one `key`'s change may make
+    /// (`RECONCILE_READS_MAX`, counting it).
+    fn reconcile_reads_exhausted(&self, key: &SessionKey) -> bool {
+        matches!(
+            self.mcp_live.flows.get(key).map(|f| &f.phase),
+            Some(Phase::Reconciling { failed_reads, .. })
+                if failed_reads + 1 >= RECONCILE_READS_MAX
+        )
+    }
+
     fn retry_reconcile_later(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
         let Some(Phase::Reconciling { failed_reads, .. }) =
             self.mcp_live.flows.get_mut(key).map(|f| &mut f.phase)
@@ -890,8 +906,13 @@ impl AgentsStore {
             // selection from before the change.
             Err(_) if refused => before,
             // The agent took the change but has no inventory to read (it
-            // does not list the method): it has what was sent.
-            Err(ToolsError::Unavailable) => sent,
+            // does not list the method, or does not know it): it has what
+            // was sent. Asking again cannot help.
+            Err(ToolsError::Unavailable | ToolsError::Unsupported(_)) => sent,
+            // The agent took the change but its inventory could not be read
+            // so many times: settle on what was sent; the chips show the
+            // failed read's state as unknown.
+            Err(ToolsError::Agent(_)) if self.reconcile_reads_exhausted(key) => sent,
             // The agent took the change but its inventory could not be
             // read: unsettled, read again later.
             Err(ToolsError::Agent(_)) => {

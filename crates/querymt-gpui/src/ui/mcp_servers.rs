@@ -1265,7 +1265,7 @@ mod tests {
         vcx.run_until_parked();
         let read = std::iter::from_fn(|| requests.try_recv().ok())
             .map(|r| serde_json::from_str::<Value>(&r).unwrap())
-            .find(|r| r["method"] == "querymt/session/tools")
+            .find(|r| r["method"] == "_querymt/session/tools")
             .expect("the inventory is read after the answer");
         let inventory = serde_json::json!({ "sessionId": "s", "tools": [], "leftOut": [], "servers": [
             { "name": "docs", "origin": "client", "status": "connected", "toolCount": 2 } ] });
@@ -1340,7 +1340,7 @@ mod tests {
         cx.run_until_parked();
         let read = requests_now()
             .into_iter()
-            .find(|r| r["method"] == "querymt/session/tools")
+            .find(|r| r["method"] == "_querymt/session/tools")
             .expect("the inventory is read");
         let inventory = serde_json::json!({ "sessionId": "s", "tools": [], "leftOut": [],
             "servers": [{ "name": "search", "origin": "client", "status": "connected",
