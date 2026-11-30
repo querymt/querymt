@@ -3447,8 +3447,20 @@ mod repository_delivery {
         );
         expect_tool_batch_then_done(&first, call(), true).await;
         assert_eq!(first.run().await, CycleOutcome::Completed);
-        let persisted = first.stored_messages.lock().unwrap().clone();
+        let mut persisted = first.stored_messages.lock().unwrap().clone();
         assert_eq!(stored(&first).contexts.len(), 1);
+        // A resumed run starts from the user's next prompt (the actor stores it
+        // before the run); the first run's history ends on its final reply.
+        let mut prompt = querymt_agent_core::model::AgentMessage::new(
+            "sess-test".into(),
+            querymt::chat::ChatRole::User,
+        );
+        prompt
+            .parts
+            .push(querymt_agent_core::model::MessagePart::Text {
+                content: "and again".into(),
+            });
+        persisted.push(prompt);
         let mark =
             crate::knowledge::repository::adapters::parse_mark(&stored(&first).contexts[0].2)
                 .expect("persisted provenance: id, version and epoch");

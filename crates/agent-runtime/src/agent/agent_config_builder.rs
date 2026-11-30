@@ -273,6 +273,9 @@ impl AgentConfigBuilder {
             repository_knowledge: self.repository_knowledge,
             #[cfg(test)]
             context_window_override: self.context_window_override,
+            #[cfg(test)]
+            // Tests that need another behaviour set the field on a clone.
+            stored_shape_check: Default::default(),
         }
     }
 

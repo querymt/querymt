@@ -1004,7 +1004,8 @@ impl Hooks {
                             Ok(candidate)
                                 if validate_message_projection(&candidate).is_ok()
                                     && preserves_tool_identities(&messages, &candidate)
-                                    && preserves_tool_changes(&messages, &candidate) =>
+                                    && preserves_tool_changes(&messages, &candidate)
+                                    && keeps_user_turn_ending(&messages, &candidate) =>
                             {
                                 messages = candidate;
                             }
@@ -1013,10 +1014,13 @@ impl Hooks {
                                     .err()
                                     .map(|error| error.to_string())
                                     .unwrap_or_else(|| {
-                                        if preserves_tool_identities(&messages, &candidate) {
+                                        if !preserves_tool_identities(&messages, &candidate) {
+                                            "projection changed or removed tool-call identities"
+                                        } else if !preserves_tool_changes(&messages, &candidate) {
                                             "projection changed, removed or reordered tool-change messages"
                                         } else {
-                                            "projection changed or removed tool-call identities"
+                                            "projection ends on a message that is not a user message, \
+                                             and no provider is asked to continue an assistant message"
                                         }
                                         .to_string()
                                     });
@@ -2087,6 +2091,23 @@ fn preserves_tool_changes(
             .collect()
     }
     changes(current) == changes(candidate)
+}
+
+/// Whether `candidate` still ends on a user-role message when `current` does.
+///
+/// Every model request ends with a user turn; a context hook must not take it
+/// away. A request that did not end on one is not the hook's doing, so it is
+/// not held to the rule.
+fn keeps_user_turn_ending(
+    current: &[querymt::chat::ChatMessage],
+    candidate: &[querymt::chat::ChatMessage],
+) -> bool {
+    let user = |messages: &[querymt::chat::ChatMessage]| {
+        messages
+            .last()
+            .is_some_and(|message| message.role == querymt::chat::ChatRole::User)
+    };
+    !user(current) || user(candidate)
 }
 
 fn flatten_content(content: &[querymt::chat::ToolResultPart]) -> String {

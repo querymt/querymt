@@ -177,9 +177,50 @@ pub struct AgentConfig {
     /// exist outside `cfg(test)`.
     #[cfg(test)]
     pub(crate) context_window_override: Option<u32>,
+    /// Test seam for the request-shape check's layer (b) (see
+    /// [`StoredShapeCheck`]). The field does not exist outside `cfg(test)`.
+    #[cfg(test)]
+    pub(crate) stored_shape_check: StoredShapeCheck,
+}
+
+/// Test seam: how layer (b) of the request-shape check behaves.
+///
+/// Layer (b) repairs a stored history that ends on a compaction summary or a
+/// reply, reports it and trips a `debug_assert!` (an internal bug). A test
+/// that wants to see the repair without the panic, or to let a bad history
+/// reach layer (c), picks another variant.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum StoredShapeCheck {
+    /// Production behaviour: repair, report, and trip the assertion.
+    #[default]
+    Asserting,
+    /// Repair and report, but do not trip the assertion.
+    Observing,
+    /// Do nothing, so the history reaches layer (c) unrepaired.
+    Off,
 }
 
 impl AgentConfig {
+    /// Whether layer (b) of the request-shape check runs. (Kept here, not in
+    /// `execution/mod.rs`, so no `cfg(test)` line hides its dispatch sites
+    /// from `dispatch_coverage_tests`.)
+    pub(crate) fn stored_shape_check_runs(&self) -> bool {
+        #[cfg(test)]
+        return self.stored_shape_check != StoredShapeCheck::Off;
+        #[cfg(not(test))]
+        true
+    }
+
+    /// Whether a repair by layer (b) is an assertion failure: always, except
+    /// in a test that observes the repair.
+    pub(crate) fn stored_shape_repair_asserts(&self) -> bool {
+        #[cfg(test)]
+        return self.stored_shape_check != StoredShapeCheck::Observing;
+        #[cfg(not(test))]
+        true
+    }
+
     /// The context window a prepared request is checked against: the model
     /// catalog's figure, or `u32::MAX` for a model it does not know. (Kept
     /// here, not in the transitions, so no `cfg(test)` line hides the

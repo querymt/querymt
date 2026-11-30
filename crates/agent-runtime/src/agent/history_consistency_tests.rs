@@ -48,7 +48,9 @@ struct Seen {
 struct Inner {
     script: Box<Script>,
     tools: Vec<Tool>,
-    tool_updates: bool,
+    /// What the provider declares (the model profile of the provider it
+    /// stands for).
+    capabilities: ChatCapabilities,
     seen: Mutex<Vec<Seen>>,
     /// Differences found between a request and a reload, one line each.
     divergences: Mutex<Vec<String>>,
@@ -72,10 +74,20 @@ impl ScriptedProvider {
         tool_updates: bool,
         script: impl Fn(usize) -> ChatOutput + Send + Sync + 'static,
     ) -> Self {
+        Self::with_capabilities(
+            ChatCapabilities::NONE.with_tool_updates(tool_updates),
+            script,
+        )
+    }
+
+    fn with_capabilities(
+        capabilities: ChatCapabilities,
+        script: impl Fn(usize) -> ChatOutput + Send + Sync + 'static,
+    ) -> Self {
         Self(Arc::new(Inner {
             script: Box::new(script),
             tools: vec![WriteFileTool::new().definition()],
-            tool_updates,
+            capabilities,
             seen: Mutex::default(),
             divergences: Mutex::default(),
             reload: OnceLock::new(),
@@ -130,7 +142,7 @@ impl ScriptedProvider {
                 max_prompt_bytes: handle
                     .execution_config()
                     .and_then(|config| config.max_prompt_bytes),
-                tool_changes: self.0.tool_updates,
+                tool_changes: self.0.capabilities.tool_updates,
             },
         )
         .expect("history projects");
@@ -145,7 +157,7 @@ impl ScriptedProvider {
                 .unwrap()
                 .push(format!("request {index}: messages: {difference}"));
         }
-        if self.0.tool_updates {
+        if self.0.capabilities.tool_updates {
             let sent_tools = serde_json::to_value(call.tools).unwrap();
             let reloaded_tools = serde_json::to_value(expected_tools).unwrap();
             if sent_tools != reloaded_tools {
@@ -191,7 +203,7 @@ fn first_difference(sent: &[serde_json::Value], reloaded: &[serde_json::Value]) 
 #[async_trait]
 impl querymt::chat::ChatProvider for ScriptedProvider {
     fn capabilities(&self) -> ChatCapabilities {
-        ChatCapabilities::NONE.with_tool_updates(self.0.tool_updates)
+        self.0.capabilities
     }
 
     fn output_provenance(&self) -> Option<querymt::chat::ChatOutputProvenance> {
@@ -2171,4 +2183,183 @@ async fn replay_keeps_the_id() {
         })
         .collect();
     assert_eq!(replayed, [message_id]);
+}
+
+// ---- request shape: every model request ends with a user turn ----
+
+/// The `HookNotice` events of `session` published so far, as (event name,
+/// message, is_error).
+async fn hook_notices(
+    events: &mut tokio::sync::broadcast::Receiver<
+        std::sync::Arc<querymt_agent_core::events::EventEnvelope>,
+    >,
+    session: &str,
+) -> Vec<(String, String, bool)> {
+    use querymt_agent_core::events::AgentEventKind;
+
+    let mut out = Vec::new();
+    while let Ok(Ok(envelope)) =
+        tokio::time::timeout(std::time::Duration::from_millis(150), events.recv()).await
+    {
+        if envelope.session_id() == session
+            && let AgentEventKind::HookNotice {
+                event_name,
+                message,
+                is_error,
+            } = envelope.kind()
+        {
+            out.push((event_name.clone(), message.clone(), *is_error));
+        }
+    }
+    out
+}
+
+/// run-history-consistency / Context hook that ends the request on an
+/// assistant message (layer (a)).
+///
+/// The hook answers every request with `[user, assistant]`. The request it
+/// received ended on the user's prompt, so the replacement is rejected with a
+/// control notice and the request goes out as the hook received it. Nothing
+/// extra is stored.
+#[tokio::test]
+async fn context_hook_that_ends_the_request_on_an_assistant_message() {
+    let replacement = serde_json::json!({"hook_specific_output": {
+        "hook_event_name": "context",
+        "messages": [
+            ChatMessage::user().text("projected").build(),
+            ChatMessage::assistant().text("prefill").build(),
+        ],
+    }});
+    let hooks = Hooks::new(HooksConfig {
+        enabled: true,
+        context: vec![MatcherGroupConfig {
+            matcher: None,
+            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
+                command: format!("printf '%s' '{replacement}'"),
+                timeout_sec: Some(5),
+                ..HookCommandConfig::default()
+            })],
+        }],
+        ..HooksConfig::default()
+    })
+    .unwrap();
+    let provider = ScriptedProvider::new(false, |_| done(10));
+    let run = Run::new(
+        provider,
+        Setup {
+            hooks: Some(hooks),
+            ..Setup::default()
+        },
+    )
+    .await;
+    let mut events = run.fixture.handle.config.subscribe_events();
+
+    run.prompt("run 0").await;
+
+    let notices = hook_notices(&mut events, &run.session).await;
+    assert!(
+        notices.iter().any(|(event, message, _)| event == "context"
+            && message.contains("Ignoring invalid message projection")
+            && message.contains("not a user message")),
+        "the replacement is rejected with a control notice: {notices:?}"
+    );
+    let request = &run.provider.seen()[0].messages;
+    let last = request.last().expect("a request has messages");
+    assert_eq!(last.role, ChatRole::User);
+    assert_eq!(last.text(), "run 0", "the hook's input is what is sent");
+    assert!(!text_of(request).contains("prefill"), "{request:?}");
+    assert!(!text_of(request).contains("projected"), "{request:?}");
+    // The prompt and the reply: nothing extra is stored (the undo snapshot
+    // record is not part of the effective history).
+    let effective = filter_to_effective_history(run.stored().await);
+    assert_eq!(effective.len(), 2, "{effective:?}");
+    run.assert_matches_a_reload(1);
+}
+
+/// run-history-consistency / Same request shape for every provider.
+///
+/// The same run is compacted automatically against five mocks that declare
+/// the `ChatCapabilities` of the provider they stand for (no provider crate is
+/// built): Anthropic (prompt-cache breakpoints, all options, `tool_updates`
+/// on, so a tool baseline is stored after the summary), OpenAI Chat
+/// Completions (nothing declared), OpenAI Responses (breakpoints and a
+/// stated provenance), Google and llama.cpp (all options). Streaming is not
+/// declared: it changes how a reply arrives, not the request, and the
+/// scripted provider only answers `chat`. Every provider receives the same
+/// durable messages, each request ends on a user message, and neither layer
+/// (b) nor layer (c) fired.
+#[tokio::test]
+async fn same_request_shape_for_every_provider() {
+    use querymt::chat::{GenerationOptionSupport, PromptCacheCapabilities};
+
+    let anthropic = ChatCapabilities::NONE
+        .with_prompt_cache(PromptCacheCapabilities::BREAKPOINTS.with_max_ttl_secs(3600))
+        .with_options(GenerationOptionSupport::ALL)
+        .with_tool_updates(true);
+    let openai_responses = ChatCapabilities::NONE
+        .with_prompt_cache(PromptCacheCapabilities::BREAKPOINTS.with_max_ttl_secs(1800));
+    let llama_cpp = ChatCapabilities::NONE.with_options(GenerationOptionSupport::ALL);
+    let profiles = [
+        ("anthropic", anthropic, None),
+        ("openai chat completions", ChatCapabilities::NONE, None),
+        (
+            "openai responses",
+            openai_responses,
+            Some("https://mock.invalid/v1/responses"),
+        ),
+        ("google", ChatCapabilities::NONE, None),
+        ("llama.cpp", llama_cpp, None),
+    ];
+
+    // (provider, durable requests, durable stored messages without tool records)
+    let mut shapes = Vec::new();
+    for (name, capabilities, endpoint) in profiles {
+        let mut provider = ScriptedProvider::with_capabilities(capabilities, |index| match index {
+            0 => write_call(0, 900),
+            _ => done(10),
+        });
+        if let Some(endpoint) = endpoint {
+            provider = provider.stating(endpoint);
+        }
+        let run = Run::new(provider, compacting_run_setup(Vec::new())).await;
+        let mut events = run.fixture.handle.config.subscribe_events();
+
+        run.prompt("run 0").await;
+
+        let notices = hook_notices(&mut events, &run.session).await;
+        assert!(
+            notices.iter().all(|(_, _, is_error)| !is_error),
+            "{name}: no error notice (layers b and c did not fire): {notices:?}"
+        );
+        let seen = run.provider.seen();
+        assert_eq!(seen.len(), 2, "{name}: number of model requests");
+        for (index, request) in seen.iter().enumerate() {
+            let last = request.messages.last().expect("a request has messages");
+            assert_eq!(last.role, ChatRole::User, "{name}: request {index}");
+        }
+        assert_ends_with_the_continuation(&seen[1].messages);
+        run.assert_matches_a_reload(2);
+        let stored: Vec<_> = filter_to_effective_history(run.stored().await)
+            .iter()
+            .filter(|message| !message.is_tool_record())
+            .map(|message| durable(&[message.to_chat_message().expect("stored message sends")]))
+            .collect();
+        let requests: Vec<_> = seen
+            .iter()
+            .map(|request| durable(&request.messages))
+            .collect();
+        shapes.push((name, requests, stored));
+    }
+
+    let (first, requests, stored) = &shapes[0];
+    for (name, other_requests, other_stored) in &shapes[1..] {
+        assert_eq!(
+            other_requests, requests,
+            "{name} receives other requests than {first}"
+        );
+        assert_eq!(
+            other_stored, stored,
+            "{name} stores other messages than {first}"
+        );
+    }
 }

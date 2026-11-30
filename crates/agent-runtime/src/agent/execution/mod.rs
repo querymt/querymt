@@ -45,9 +45,9 @@ pub(crate) use error::TurnError;
 pub(crate) mod llm_retry;
 mod maintenance;
 pub(crate) mod prefix;
-#[cfg(test)]
-pub(crate) use maintenance::COMPACTION_CONTINUATION_NOTICE;
-pub(crate) use maintenance::{CompactionOutcome, TRIGGER_MANUAL, compact_history_with};
+pub(crate) use maintenance::{
+    COMPACTION_CONTINUATION_NOTICE, CompactionOutcome, TRIGGER_MANUAL, compact_history_with,
+};
 mod progress_sink;
 pub(crate) mod stage;
 mod tool_calls;
@@ -67,6 +67,7 @@ use crate::agent::execution::turn::{Turn, TurnEnv};
 use crate::hooks::StopRequest;
 use log::warn;
 use querymt_agent_core::events::{AgentEventKind, StopType};
+use querymt_agent_core::projection::{FollowKind, RequestFollows, request_follows};
 
 /// Outcome of a single execution cycle
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,10 +472,109 @@ pub(crate) async fn prepare_model_request(
         .then(|| render_run_objective(turn));
     let trigger = transitions::context_hook_trigger(turn.history.as_slice());
     store_pending_notices(env, turn).await?;
+    complete_stored_history(config, env, turn).await?;
     transitions::transition_before_llm_call(config, env, turn, trigger, objective.as_deref()).await
 }
 
+/// Whether a request that follows `kind` (what [`request_follows`] reports as
+/// `last`) would end on an assistant message: a compaction summary, or an
+/// assistant reply without tool calls. Tool calls are answered elsewhere.
+fn leaves_request_on_assistant(kind: FollowKind) -> bool {
+    matches!(
+        kind,
+        FollowKind::CompactionSummary | FollowKind::AssistantReply { calls: false }
+    )
+}
+
+/// Tell the log and the clients that the runtime repaired the shape of a
+/// model request. `layer` names the check, `follows` what the stored history
+/// follows. Always an internal bug: user code is rejected earlier, with a
+/// control notice.
+pub(crate) fn report_request_shape_repair(
+    config: &AgentConfig,
+    env: &TurnEnv,
+    layer: &str,
+    follows: RequestFollows,
+) {
+    log::error!(
+        "Session {}: {layer}: the request would not end with a user message (history follows {:?}); completed it with a continuation",
+        env.session_id,
+        follows.last
+    );
+    config.emit_event(
+        &env.session_id,
+        AgentEventKind::HookNotice {
+            event_name: "request_shape".to_string(),
+            message: format!(
+                "The runtime completed a model request that did not end with a user message (history follows {:?}). This is a bug; please report it.",
+                follows.last
+            ),
+            is_error: true,
+        },
+    );
+}
+
+/// Request-shape check, layer (b): after the queued notices are stored, a
+/// stored history whose request would follow a compaction summary or an
+/// assistant reply without tool calls gets a stored `compaction` continuation
+/// notice, so stored history and reloads stay consistent.
+///
+/// After the continuation notice of an automatic compaction this can only
+/// happen through an internal bug: it logs an error, emits an error notice
+/// event and trips a `debug_assert!`. The check reads
+/// [`request_follows`]`.last`, not the role of the last stored message, because
+/// a tool baseline stored after a summary has role User and is never sent.
+async fn complete_stored_history(
+    config: &AgentConfig,
+    env: &TurnEnv,
+    turn: &mut Turn,
+) -> Result<(), TurnError> {
+    if !config.stored_shape_check_runs() {
+        return Ok(());
+    }
+    let follows = request_follows(turn.history.as_slice());
+    if !leaves_request_on_assistant(follows.last) {
+        return Ok(());
+    }
+    turn.queue_notice(
+        querymt_agent_core::model::NoticeSource::Compaction,
+        COMPACTION_CONTINUATION_NOTICE.to_string(),
+    );
+    store_pending_notices(env, turn).await?;
+    report_request_shape_repair(config, env, "stored history", follows);
+    debug_assert!(
+        !config.stored_shape_repair_asserts(),
+        "stored history ends on {:?}; a continuation notice was stored",
+        follows.last
+    );
+    Ok(())
+}
+
 use crate::agent::agent_config::AgentConfig;
+
+/// Layer (b) of the request-shape check: which classification of what a
+/// stored history follows is repaired.
+#[cfg(test)]
+mod request_shape_tests {
+    use super::leaves_request_on_assistant;
+    use querymt_agent_core::projection::FollowKind;
+
+    #[test]
+    fn only_a_summary_or_a_reply_without_calls_is_repaired() {
+        for (kind, repaired) in [
+            (FollowKind::CompactionSummary, true),
+            (FollowKind::AssistantReply { calls: false }, true),
+            // Unanswered calls are answered where the request is projected.
+            (FollowKind::AssistantReply { calls: true }, false),
+            (FollowKind::Prompt, false),
+            (FollowKind::ToolResults, false),
+            (FollowKind::Notices, false),
+            (FollowKind::Empty, false),
+        ] {
+            assert_eq!(leaves_request_on_assistant(kind), repaired, "{kind:?}");
+        }
+    }
+}
 
 /// The labels that events, hooks and the run objective carry are fixed by
 /// clients and hook scripts; the enums that replaced the string parameters
