@@ -62,7 +62,7 @@
         "crates/agent-runtime/src/agent/execution/wave_plan.rs": "sha256-v1:ace5fd486a03bd5ee03457622d5bae2144b8db56aa0ca88fa45342b14ef52710",
         "crates/agent-runtime/src/session/provider.rs": "sha256-v1:671c4d3210aa90408caa2c47db6caa2821e3c62f91008700b2b910896c53cfd3"
       },
-      "text": "sha256-v1:22d3ad77fd4b1f6673513f0f5929112c2021771ca6910b19a013659675817389"
+      "text": "sha256-v1:0bb2be6030189f967dfc3f1933d0a4cc859ef9deb82e48bcaeb54f9c3d5521e8"
     },
     "section:[\"Agent execution loop\",\"Tool-call lifecycle\"]": {
       "dependencies": {

@@ -38,7 +38,8 @@ stateDiagram-v2
   AfterReply --> Stopping: length / filter / middleware stop
   ToolCalls --> BeforeRequest: results stored
   ToolCalls --> Waiting: delegation started
-  Waiting --> BeforeRequest
+  Waiting --> BeforeRequest: outcome / timeout / steering
+  Waiting --> Stopping: event stream closed
   Ending --> BeforeRequest: steering / middleware / Stop hook / completion guard
   Ending --> Waiting: delegations suspended by steering
   Ending --> Stopping: middleware stop
@@ -48,8 +49,15 @@ stateDiagram-v2
   BeforeRequest --> [*]: Cancelled (any stage but ToolCalls)
 ```
 
-`Ending` holds what a finished reply leads to (drain steering, end-of-run middleware, the Stop
-hook, the task-completion guard, pruning); `Stopping` holds what a stop leads to (automatic
+`Ending` holds what a finished reply leads to (drain steering, wait for suspended delegations,
+end-of-run middleware, the Stop hook, the task-completion guard, pruning). Delegations that
+steering suspended during a wait (`Turn::suspended_delegations`) still owe the run their results,
+so a run that would end with any (not on a restricted mesh turn) moves them into a
+`Waiting(WaitCondition { reason: Delegation, .. })` instead of completing, and sets
+`Turn::run_end_wait`. The wait (`transition_waiting_for_event`, `wait.rs`) consumes that flag;
+under the `any` delegation-wait policy it ends on the first outcome, and `resuspend_unreported`
+puts the delegations it did not report back into the suspended set, so the next run end waits
+for them again. A new steer during that wait suspends them again as usual. `Stopping` holds what a stop leads to (automatic
 compaction, stop recovery, the token-limit Stop hook, publication). The step functions are in
 `transitions.rs` (`transition_before_llm_call`, `transition_call_llm`, `transition_after_llm`,
 `transition_processing_tool_calls`) and `wait.rs`. Every one returns `Result<Step, TurnError>`
