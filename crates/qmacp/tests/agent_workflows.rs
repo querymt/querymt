@@ -533,6 +533,50 @@ async fn models_usage_drops_failed_and_mismatched_peer_answers() {
 }
 
 #[tokio::test]
+async fn models_usage_distinguishes_unavailable_and_empty_grants() {
+    for (incoming, reason) in [
+        (json!({"status": "unavailable"}), Some("request_failed")),
+        (json!({"status": "legacy"}), Some("not_supported")),
+        (json!({"status": "denied"}), Some("denied")),
+        (json!({"status": "granted", "quotas": []}), None),
+    ] {
+        let server = MockServer::start(move |request| match request["method"].as_str() {
+            Some("_querymt/models") => Reply::Result(usage_models()),
+            Some("_querymt/capabilities") => Reply::Result(json!({
+                "mesh_access_version": 1,
+                "methods": ["querymt/mesh/getPeerAccess"],
+            })),
+            Some("_querymt/mesh/getPeerAccess") => Reply::Result(json!({
+                "version": 1, "peer_id": "peer", "incoming": incoming,
+            })),
+            _ => unexpected(request),
+        })
+        .await;
+        let out = invoke(
+            cli().args(["--quiet", "--url", &server.url, "models", "--usage"]),
+            None,
+        )
+        .await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        let result = &events(&out)[0];
+        assert_eq!(result["models"], usage_models()["models"]);
+        assert_eq!(result["providerUsage"], json!([]));
+        let grant = result["usageUnavailable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["source"] == "meshGrant");
+        assert_eq!(
+            grant.cloned(),
+            reason.map(|r| json!({
+                "source": "meshGrant", "reason": r, "nodeId": "peer",
+            }))
+        );
+        server.finish().await;
+    }
+}
+
+#[tokio::test]
 async fn mesh_clear_returns_a_peer_to_the_host_defaults() {
     let server = MockServer::start(|request| match request["method"].as_str() {
         Some("_querymt/capabilities") => Reply::Result(mesh_capabilities()),

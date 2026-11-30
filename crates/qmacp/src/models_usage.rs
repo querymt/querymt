@@ -231,13 +231,21 @@ async fn peer_grants<'a>(
             return (peer.clone(), Err("invalid_response"));
         }
         let incoming = &access["incoming"];
-        let quotas = if incoming["status"] == "granted" {
-            let all = incoming["quotas"].as_array().into_iter().flatten();
-            all.filter(|q| q["active"] == true).cloned().collect()
-        } else {
-            Vec::new()
+        let quotas = match incoming["status"].as_str() {
+            Some("granted") => match incoming["quotas"].as_array() {
+                Some(quotas) => Ok(quotas
+                    .iter()
+                    .filter(|q| q["active"] == true)
+                    .cloned()
+                    .collect()),
+                None => Err("invalid_response"),
+            },
+            Some("denied") => Err("denied"),
+            Some("legacy" | "incompatible") => Err("not_supported"),
+            Some("unavailable") => Err("request_failed"),
+            _ => Err("invalid_response"),
         };
-        (peer.clone(), Ok(quotas))
+        (peer.clone(), quotas)
     });
     join_all(reads).await
 }
