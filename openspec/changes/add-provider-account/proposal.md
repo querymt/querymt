@@ -15,13 +15,15 @@ QueryMT needs one small contract that lets a provider plugin answer "what does t
 - **New ACP method `querymt/auth/account`.** Params `{ provider?: string, refresh?: bool }`. Returns one entry per configured provider (or the one requested) with a status of `ok` (with the snapshot and its fetch time), `unsupported` (no snapshot for this provider/credential), `unauthenticated` (no usable credential), or `error` (with a message). Credentials are resolved exactly as for model listing (OAuth refresh, stored key, environment). Successful and unsupported answers are cached for 60 seconds per provider; `refresh: true` bypasses the cache; auth mutations invalidate it. The method is advertised in `querymt/capabilities` under `methods` and as feature `auth_account`. The change is pull-only: a client that wants a fresh value after a turn calls the method with `refresh: true`.
 - **qmacp and qmcp.** One flat qmacp command `qmacp account [--provider] [--refresh]` (shaped like `models`, gated on the `auth_account` capability) and one read-only qmcp MCP tool `account` with the same arguments returning the payload under `result`. No new subcommand group.
 
+- **Remote model usage in GPUI.** Show incoming mesh grant caps and a sanitized projection of the serving host account for peers with verified model access. Local provider settings remain local-only.
+
 ## Non-goals
 
 - Live updates: reading usage from chat response headers (`x-codex-*`, `anthropic-ratelimit-unified-*`), merging them into the cached snapshot, a `querymt/auth/accountChanged` notification and its qmacp/qmcp stream event. Split into a follow-up change after review: it carries the only breaking Rust API change (response headers on the streaming outbound result) and open questions about partial snapshots, freshness and debouncing that the pull path does not have. Anthropic API-key per-minute rate-limit headers are not subscription usage and stay out of both changes.
 - Applying the allowed-hosts check to model listing and prepared chat requests. The host runs those for Wasm plugins without the check today; this change adds the check for account requests only and leaves the existing paths as they are.
 - Multi-request snapshots (for example fetching a plan name from a second profile endpoint). Each plugin issues one request; a plan name that needs another call stays `None`.
-- A `qmt` CLI command (qmacp is covered; the main CLI is not), a `/usage` slash command, dashboard or desktop rendering, background polling, "approaching limit" notifications, and persisting snapshots.
-- Account snapshots for mesh peers' providers, for `kimi-code` and for local providers. The contract allows them; no plugin implements them here.
+- A `qmt` CLI command (qmacp is covered; the main CLI is not), a `/usage` slash command, dashboard rendering, background polling, "approaching limit" notifications, and persisting snapshots.
+- Additional plugins for `kimi-code` and for local providers. The contract allows them; no plugin implements them here.
 - OpenRouter, DeepSeek and Moonshot API-key snapshots. Explored and confirmed to fit the snapshot shape without change (OpenRouter budgets and free-model daily quota as `limits`, key `limit_remaining` as `credits`; DeepSeek and Moonshot as `credits` only). Each is a request/parse pair in its own provider crate with no host, runtime or ACP work, so they are a short follow-up change once this one lands.
 - Any change to cost accounting (`llm-cost-accounting`); a snapshot is provider-reported, not derived from QueryMT's own token accounting.
 

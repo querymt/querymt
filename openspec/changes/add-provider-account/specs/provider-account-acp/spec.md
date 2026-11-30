@@ -77,3 +77,27 @@ The agent SHALL cache `ok` and `unsupported` entries per provider for 60 seconds
 #### Scenario: An auth mutation invalidates the cache
 - **WHEN** a provider returned `ok` and the client then changes its credentials through an auth method (for example `querymt/auth/setApiToken` or `logout`) and queries accounts again within the TTL
 - **THEN** the provider's account is fetched again instead of served from the cache
+
+### Requirement: Guarded host account usage
+
+The consuming agent SHALL advertise `querymt/mesh/providerAccountUsage` when it can route the guarded read. The reply SHALL echo `node_id`, `provider_id` and `model_id` with optional `usage`. Every verified grant including the served model SHALL be eligible. The host SHALL recheck access after fetching and disclose only applicable limits, resets, original fetch time and optional plan, never credits, credentials or raw errors.
+
+#### Scenario: Access changes during a read
+- **WHEN** a peer loses access to the requested model during an account fetch
+- **THEN** the host omits usage even if the fetch succeeds
+
+#### Scenario: An older peer does not implement the read
+- **WHEN** either endpoint lacks the routed read
+- **THEN** no host usage is returned and the consuming agent's local account is not substituted
+
+### Requirement: Remote model budget display
+
+Remote rows and composers SHALL show fresh verified incoming provider and model caps as Mesh grant and applicable account limits as Host account. Each source SHALL retain its own window and reset. Grant details SHALL distinguish used, reserved and remaining amounts. A known blocking limit SHALL rank first; otherwise the highest utilization wins. The client SHALL omit stale, unknown, mismatched or different-payer data. Settings provider rows SHALL remain local-only.
+
+#### Scenario: Sources disagree about capacity
+- **WHEN** a host account limit blocks but the verified grant has capacity
+- **THEN** the host limit is the headline and each source has its own details
+
+#### Scenario: A different peer pays
+- **WHEN** a model pass charges a different identity
+- **THEN** the row and composer omit remote usage rather than displaying the caller's budget

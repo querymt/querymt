@@ -189,3 +189,11 @@ A single async `account(cfg)` on `HTTPLLMProviderFactory` that does its own HTTP
 - `querymt`: `--all-features` (CI set).
 - Providers: `--no-default-features --features native` for tests; `cargo build -p qmt-{codex,xai,anthropic} --release --target wasm32-wasip1` to prove the new exports compile for Wasm.
 - `querymt-agent-runtime`: `cargo t-runtime`; `querymt-agent`: `cargo t-agent --no-run` with `QMT_UI_DIST`.
+
+## Remote model usage
+
+Use `querymt/mesh/getPeerAccess` incoming effective access, not outgoing. Match the serving peer's full ID, provider and raw model. Never sum provider and model caps: report known and estimated used tokens, reservations, remaining, window and reset per scope. No active finite cap is not a zero-percent sample.
+
+Add a guarded node-manager `querymt::GetProviderAccountUsage.v1` ask using the same authenticated caller and host binding as GetPeerSharing. Check effective model access before reading the cached host account and again before reply. Only project applicable limits, their resets, original fetch time and optional plan. Do not serialize the local account. Advertise the separate consuming-agent ACP method `querymt/mesh/providerAccountUsage` taking `{node_id, provider_id, model_id}` and echoing this binding with optional `usage`. No changes to local account, catalog, discovery, grant, plugin or pass formats. Old or unreachable hosts yield no data, not local data.
+
+Use one selector in remote picker rows (including Recent) and composers. Show a known block first, then highest utilization. Keep each source's scope and reset; never match a product scope by display label. Coalesce reads while relevant; expire on fetch TTL, reset, access invalidation or connection replacement. Suppress telemetry for a different or unknown payer. Settings remains local-only.
