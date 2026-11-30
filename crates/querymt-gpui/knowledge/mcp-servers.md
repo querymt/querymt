@@ -98,7 +98,8 @@ Sending --before the request: idle, another client's servers--> Held
 Sending --answer (ok or error) or connection lost--> Reconciling
 Reconciling --newest inventory read--> Applied (attached = what the agent reports)
 Reconciling --agent refused, inventory read failed--> Applied (the selection from before)
-Reconciling --agent accepted, inventory read failed--> Reconciling (read again, 1 s doubling to 30 s)
+Reconciling --agent accepted, inventory read failed--> Reconciling (read again, 1 s doubling, 5 reads at most)
+Reconciling --agent accepted, method unknown or 5 reads failed--> Applied (what was sent)
 Reconciling --connection lost--> Reconciling (read again when the agent is back)
 ```
 
@@ -128,8 +129,10 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   reports (servers the app could not build stay attached), then it saves and re-syncs the
   snapshots. A failed read falls back to the selection from before only when the agent
   refused the change; after an accepted change it stays `Reconciling` and
-  `retry_reconcile_later` reads again. An agent without the inventory method counts the sent
-  list as applied. A read lost to a dropped connection leaves the flow in `Reconciling` until
+  `retry_reconcile_later` reads again, `RECONCILE_READS_MAX` (5) reads at most, then settles
+  on the sent list (the chips show "state unknown"). An agent without the inventory method,
+  not listed (`ToolsError::Unavailable`) or answered with "Method not found"
+  (`ToolsError::Unsupported`), counts the sent list as applied at once. A read lost to a dropped connection leaves the flow in `Reconciling` until
   the agent is back.
 - `after_load_mcp`: a session with attached servers reads the inventory first, then re-sends
   them through `session/resume` (so a session that was already running on the agent uses
@@ -168,7 +171,9 @@ the selection instead of asking for a new session.
 
 ## Tool inventory (`src/store/mcp_tools.rs`)
 
-`querymt/session/tools` returns `ToolInventory { tools, left_out, servers }`: each tool's
+`querymt/session/tools` (sent as `_querymt/session/tools`, like every ACP extension method;
+over stdio the agent answers the bare name with "Method not found") returns
+`ToolInventory { tools, left_out, servers }`: each tool's
 `ToolSource` (`Builtin`, `Provider`, `Mcp` with its server), tools left out with a
 `LeftOutReason` (`Denied`, `Shadowed` by another source), and `InventoryServer` rows
 (`Origin::Agent` or `Client`, `Status::{Connected, Skipped, Disconnected}`, tool count,
@@ -233,7 +238,10 @@ servers only.
   `resend_after_load_asks_before_removing_a_shared_server`,
   `keeping_the_shared_server_sends_nothing`; reconciling:
   `an_accepted_change_waits_for_a_readable_inventory`,
-  `an_overtaken_read_does_not_settle_the_change`.
+  `an_overtaken_read_does_not_settle_the_change`,
+  `unknown_inventory_method_settles_on_what_was_sent`,
+  `failing_inventory_reads_stop_after_five`. Tests match the wire name
+  `_querymt/session/tools`, so a request without the `_` fails them.
 - List, validation (`unread_secrets_are_not_replaced_with_blanks`) and `build_servers`:
   tests in `src/store/mcp_servers.rs`; skipped-server parsing in `mcp_notice.rs`.
 - UI: tests in `src/ui/mcp_composer.rs` (menu and chips), `src/ui/mcp_servers.rs` (picker,
