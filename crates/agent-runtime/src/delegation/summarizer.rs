@@ -482,28 +482,37 @@ impl DelegationSummarizer {
         Ok(())
     }
 
-    /// If the last message in history is a compaction (no messages after it),
-    /// return its summary directly — it's already adequate context.
+    /// The delegating session's latest compaction summary, when it is still
+    /// current: what the delegation answers is the summary itself (only
+    /// notices and tool records follow it), or the assistant reply that calls
+    /// `delegate` (and nothing else) right after it. Its summary is already
+    /// adequate context, so no summary request is needed.
     fn compaction_as_summary(history: &[AgentMessage]) -> Option<String> {
-        // Find the index of the last message that contains a Compaction part
-        let last_compaction_idx = history.iter().rposition(|m| {
-            m.parts
-                .iter()
-                .any(|p| matches!(p, MessagePart::Compaction { .. }))
-        })?;
+        use querymt_agent_core::projection::{FollowKind, request_follows};
 
-        // If there are messages after the compaction, we can't skip
-        if last_compaction_idx < history.len() - 1 {
-            return None;
-        }
-
-        // Extract the compaction summary text
-        history[last_compaction_idx].parts.iter().find_map(|p| {
-            if let MessagePart::Compaction { summary, .. } = p {
-                Some(summary.clone())
-            } else {
-                None
+        let current = match request_follows(history).answered {
+            FollowKind::CompactionSummary => history,
+            FollowKind::AssistantReply { calls: true } => {
+                let at = history
+                    .iter()
+                    .rposition(|message| message.role == ChatRole::Assistant)?;
+                let calls = history[at].function_calls();
+                let only_delegate =
+                    !calls.is_empty() && calls.iter().all(|call| call.function.name == "delegate");
+                let after_summary =
+                    request_follows(&history[..at]).answered == FollowKind::CompactionSummary;
+                if !only_delegate || !after_summary {
+                    return None;
+                }
+                &history[..at]
             }
+            _ => return None,
+        };
+        current.iter().rev().find_map(|message| {
+            message.parts.iter().find_map(|part| match part {
+                MessagePart::Compaction { summary, .. } => Some(summary.clone()),
+                _ => None,
+            })
         })
     }
 
@@ -2012,6 +2021,141 @@ mod tests {
                 .unwrap();
             assert_eq!(provider.chat_calls.load(Ordering::SeqCst), 0);
             assert_eq!(accounting.read(|r| r.attempt_count()), 0);
+        }
+
+        fn user_parts(parts: Vec<MessagePart>) -> AgentMessage {
+            let mut message = make_user_msg("");
+            message.parts = parts;
+            message
+        }
+
+        fn assistant_calling(name: &str) -> AgentMessage {
+            let mut message = make_assistant_msg("");
+            message.parts = vec![MessagePart::ToolUse(querymt::ToolCall {
+                id: format!("call-{name}"),
+                call_type: "function".into(),
+                function: querymt::FunctionCall {
+                    name: name.into(),
+                    arguments: "{}".into(),
+                },
+            })];
+            message
+        }
+
+        fn compaction_pair() -> Vec<AgentMessage> {
+            let (request, summary) =
+                crate::session::compaction::SessionCompaction::create_compaction_messages(
+                    "s",
+                    "already summarized",
+                    10,
+                );
+            vec![request, summary]
+        }
+
+        /// The notice an automatic compaction stores, and the tool baseline
+        /// stored after it.
+        fn continuation_and_baseline() -> [AgentMessage; 2] {
+            [
+                user_parts(vec![MessagePart::Notice {
+                    source: querymt_agent_core::model::NoticeSource::Compaction,
+                    content: "continue the task".into(),
+                }]),
+                user_parts(vec![MessagePart::ToolBaseline {
+                    tools: Vec::new(),
+                    origin: "p/m".into(),
+                }]),
+            ]
+        }
+
+        #[tokio::test]
+        async fn delegation_right_after_the_delegator_compacted() {
+            use querymt_agent_services::tools::trace_support::genai_trace::{attr, capture};
+            let provider = Arc::new(SummaryTestProvider::non_streaming_text("never used"));
+            let mut summarizer = summarizer_with_provider(provider.clone(), Duration::from_secs(5));
+            summarizer.min_history_tokens = 0;
+            let (op, accounting) = test_op_with().await;
+            // The compaction's continuation notice and tool baseline, then the
+            // reply that calls `delegate`.
+            let mut history = compaction_pair();
+            history.extend(continuation_and_baseline());
+            history.push(assistant_calling("delegate"));
+
+            let (result, spans) =
+                capture(summarizer.summarize_with_basis(&history, "implement", &op, metered()))
+                    .await;
+
+            assert_eq!(result.unwrap(), "already summarized");
+            let strategy = spans
+                .iter()
+                .find(|span| span.name == "delegation.summarizer.summarize")
+                .and_then(|span| attr(span, "strategy"))
+                .cloned();
+            assert_eq!(strategy, Some(opentelemetry::Value::from("compaction")));
+            assert_eq!(provider.chat_calls.load(Ordering::SeqCst), 0);
+            assert_eq!(provider.stream_calls.load(Ordering::SeqCst), 0);
+            assert_eq!(accounting.read(|r| r.attempt_count()), 0);
+
+            // Without the reply (the history the summarizer is given before
+            // it is stored) the summary is just as current.
+            history.pop();
+            let result = summarizer
+                .summarize_with_basis(&history, "implement", &op, metered())
+                .await;
+            assert_eq!(result.unwrap(), "already summarized");
+            assert_eq!(provider.chat_calls.load(Ordering::SeqCst), 0);
+        }
+
+        #[tokio::test]
+        async fn delegator_worked_after_its_compaction() {
+            let provider = Arc::new(SummaryTestProvider::non_streaming_text("a fresh brief"));
+            let mut summarizer = summarizer_with_provider(provider.clone(), Duration::from_secs(5));
+            summarizer.min_history_tokens = 0;
+            let (op, _accounting) = test_op_with().await;
+            // Tool results after the compaction, then the `delegate` call.
+            let mut history = compaction_pair();
+            history.extend(continuation_and_baseline());
+            history.push(assistant_calling("read_tool"));
+            history.push(user_parts(vec![MessagePart::ToolResult {
+                call_id: "call-read_tool".into(),
+                content: Vec::new(),
+                is_error: false,
+                tool_name: Some("read_tool".into()),
+                tool_arguments: None,
+                compacted_at: None,
+            }]));
+            history.push(assistant_calling("delegate"));
+
+            let result = summarizer
+                .summarize_with_basis(&history, "implement", &op, metered())
+                .await
+                .unwrap();
+
+            assert_ne!(result, "already summarized");
+            assert_eq!(
+                provider.chat_calls.load(Ordering::SeqCst)
+                    + provider.stream_calls.load(Ordering::SeqCst),
+                1,
+                "the brief is produced from the history"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_reply_with_other_calls_after_the_compaction_is_not_current() {
+            let provider = Arc::new(SummaryTestProvider::non_streaming_text("a fresh brief"));
+            let mut summarizer = summarizer_with_provider(provider.clone(), Duration::from_secs(5));
+            summarizer.min_history_tokens = 0;
+            let (op, _accounting) = test_op_with().await;
+            let mut history = compaction_pair();
+            let mut mixed = assistant_calling("delegate");
+            mixed.parts.extend(assistant_calling("shell").parts);
+            history.push(mixed);
+
+            let result = summarizer
+                .summarize_with_basis(&history, "implement", &op, metered())
+                .await
+                .unwrap();
+
+            assert_ne!(result, "already summarized");
         }
 
         #[tokio::test]

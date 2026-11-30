@@ -276,6 +276,16 @@ The `tool_response` input remains available as flattened text. The new `tool_res
 
 A `context` hook receives the durable history only: the stored messages of the session, including stored notices such as mode reminders and Stop-hook continuation messages. It does not receive the run objective or other hooks' `additional_context`, which are added to the request after the hook runs. `additional_context` from a `context` hook is sent in the trailing request message described above and is not stored; the hook must return it on every request it should apply to.
 
+The input's `trigger` names what the request follows. QueryMT reads it from the newest stored message that is not a tool record and not a notice-only message (notices and hook context), so notices and tool records stored after that message do not change it:
+
+| `trigger` | The request follows |
+|-----------|---------------------|
+| `user_prompt` | A user prompt, including the first prompt after a `/compact`, or any other message that is not one of the two below |
+| `after_tool_batch` | The results of a tool batch |
+| `after_compaction` | A compaction summary: the first request of a run after an automatic compaction |
+
+Hooks that match `trigger` exhaustively must handle `after_compaction`; before it existed the first request after a compaction reported `user_prompt`.
+
 On a provider that supports tool changes inside the conversation (see [Tools that change during a session](configuration.md#tools-that-change-during-a-session)), the messages a `context` hook receives can include tool-change messages: user messages whose only content is the tool definitions added or redefined and the tool names removed. A replacement must keep every one of them, unchanged and in the same order; a replacement that drops, edits or reorders one is ignored with a notice, because a tool change is stored once and a request without it would keep offering the old tools. Tool baselines are not sent as messages and never appear.
 
 A `context` replacement affects one logical request only. QueryMT rejects malformed projections, unmatched tool calls/results, changes to existing tool-call identities, or changes to tool-change messages, then recomputes cache hints after transformation. Provider retries reuse the prepared projection and do not rerun the hook.
@@ -324,6 +334,8 @@ Expected hook output:
 
 For `pre_compaction` and `post_compaction`, `model` is the model the summary is requested from, and `provider` is the provider that serves it: the session's, unless `[agent.execution.compaction]` selects another (see its `provider` and `model` keys). They are the same pair the request, its cost accounting and its trace span use. When a `pre_compaction` hook supplies the summary no request is made, and both hooks still name the model that would have been asked. `post_compaction` also gets `summary_source`: `model` (the compaction model wrote it) or `hook` (a `pre_compaction` hook supplied it). A compaction whose policy names no usable model (a `provider` without a `model`, built in code: a configuration file is refused when it loads) fails before it starts and runs no hook.
 
+Both hooks receive a `trigger` naming what started the summary: `context_threshold` (automatic compaction), `manual` (`/compact`) or `handoff`. `handoff` is the summary of a `/worktree handoff` (any management surface, with `summary`): it goes through the same steps as a compaction summary, with the previous owner's `session_id`, one `turn_id` shared by both hooks, and the previous owner's active task appended before `post_compaction` runs. No compaction events are emitted for it, since no boundary is stored. When the previous owner's latest compaction summary is current (only notices and tool records follow it), that summary is seeded as it is and neither hook runs. Hooks that match `trigger` exhaustively must handle `handoff`.
+
 A non-blank custom summary skips the compaction model call. Each later handler receives the current candidate in `candidate_summary`; the last valid candidate wins. `pre_compaction.messages` contains the effective typed history used for compaction. QueryMT still owns token counts, message IDs, persistence, boundaries, and effective-history reload.
 
 Command hooks are the portable lifecycle mechanism. MCP-backed handlers are intended for automatic retrieval, sanitation, and policy calls against connected services; ordinary MCP tools remain separately registered and model-visible. Compiled middleware remains the right choice for in-process state-machine behavior.
@@ -342,6 +354,8 @@ Command hooks are the portable lifecycle mechanism. MCP-backed handlers are inte
 ```
 
 When `pre_compaction` blocks, QueryMT does not start compaction. The hook reason becomes the final stop message shown to the user for that context-threshold stop.
+
+When `pre_compaction` blocks a handoff summary (`trigger = "handoff"`), the handoff is refused with the code `summary_blocked` and the hook reason, before any session is created; ownership is unchanged.
 
 ### pre_delegation rewrite and block
 

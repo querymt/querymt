@@ -581,16 +581,31 @@ pub trait OwnerHost: Send + Sync {
     ) -> Option<i64>;
 }
 
+/// What summarizing the previous owner for a handoff produced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandoffSummary {
+    /// The previous owner has no history to summarize.
+    Empty,
+    /// The summary the successor is seeded with.
+    Summary(String),
+    /// A `pre_compaction` hook blocked the summary, with its reason. The
+    /// handoff is refused with `summary_blocked`.
+    Blocked(String),
+}
+
 /// The session-layer steps of an ownership handoff. Implemented by the agent
 /// handle; the ordering and the ownership transfer itself live in
 /// [`WorktreeOps::handoff`] so every surface shares them.
 #[async_trait::async_trait]
 pub trait HandoffHost: OwnerHost {
-    /// Summarize `previous`'s conversation with the compaction summarizer.
-    /// `None` when there is no history to summarize. Any failure is
-    /// `summary_failed`, and a cancel of the owner session `summary_cancelled`;
-    /// either aborts the handoff before anything is created.
-    async fn summarize(&self, previous: &str) -> Result<Option<String>, WorktreeOpError>;
+    /// Summarize `previous`'s conversation through the compaction pipeline
+    /// (the compaction hooks included, with trigger `handoff`).
+    /// [`HandoffSummary::Empty`] when there is no history to summarize and
+    /// [`HandoffSummary::Blocked`] when a `pre_compaction` hook refused it.
+    /// Any failure is `summary_failed`, and a cancel of the owner session
+    /// `summary_cancelled`; those and a block abort the handoff before
+    /// anything is created.
+    async fn summarize(&self, previous: &str) -> Result<HandoffSummary, WorktreeOpError>;
 
     /// Seed `successor` (still behind its startup barrier) with `summary` as
     /// its initial context.
@@ -1066,7 +1081,13 @@ impl WorktreeOps {
 
         // Summarize before creating anything: a failure here leaves no trace.
         let summary = if summary {
-            host.summarize(&previous).await?
+            match host.summarize(&previous).await? {
+                HandoffSummary::Empty => None,
+                HandoffSummary::Summary(summary) => Some(summary),
+                HandoffSummary::Blocked(reason) => {
+                    return Err(WorktreeOpError::rejected("summary_blocked", reason));
+                }
+            }
         } else {
             None
         };

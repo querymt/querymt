@@ -191,6 +191,17 @@ against `max_retries` together with the other failures. `0` retries at once. A
 value outside `0..=300`, or one that is not an integer, fails the load with an
 error naming `transport_wait_secs`.
 
+After an automatic compaction (`auto = true`, on the context threshold) the run
+stores a continuation notice, a user message part with source `compaction`, before
+its next model request. It tells the model that the summary is a handoff from the
+earlier part of the run, not a message from the user, and to continue the task from
+it. It is stored in the same user message as any other notice queued for that
+request (a mode reminder, or a Stop-hook reason that had not been sent yet), so the
+request ends with a user turn on every provider, including models that reject a
+request ending on an assistant message. Restored repository cards stay in their own
+user message directly after the summary. A manual `/compact` stores no continuation
+notice: the next prompt is the user turn.
+
 The compaction request follows the same rules as a model request when the
 provider fails. A provider error is retried only if it can succeed on a second
 try (an overloaded or rate-limited provider, a 5xx status, a lost connection),

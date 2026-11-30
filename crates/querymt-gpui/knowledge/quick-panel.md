@@ -134,7 +134,7 @@ hand-off to the main window, using GPUI's test context and clock (`advance_clock
 | `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers, sizing. |
 | `../src/quick/hotkey.rs` | Global shortcut backends and shortcut recording. |
 | `../src/quick/instance.rs` | Single instance socket and `--quick` forwarding. |
-| `../src/quick/tray.rs` | Tray icon menu. |
+| `../src/quick/tray.rs` | Tray icon (16 px artwork, `packaging/icons/tray.png`) and its menu. |
 | `../src/quick/hud.rs` | The panel's own HUD palette, light or dark like the app. |
 | `../src/quick/activity.rs` | Session activity tracker for the edge light. |
 | `../src/quick/edge.rs` | Edge light motion model, outline and renderer trait. |

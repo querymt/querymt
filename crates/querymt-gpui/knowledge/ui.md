@@ -21,7 +21,9 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   `SessionPane`. It observes the store and re-renders on list-level changes.
 - `ui::open_main_window(store, cx)` builds the main window; it is used at start and by the
   quick panel's "open in main window" when the main window is closed.
-- The window frame is GPUI Kit's; the app owns only its header (`src/ui/chrome.rs`).
+- The window frame is GPUI Kit's; the app owns only its header (`src/ui/chrome.rs`). The
+  header's brand mark uses the compact `brand/querymt-small.svg` glyph when it renders at
+  32 physical pixels or less, otherwise the light or dark stencil.
 - Navigation (`src/ui/nav.rs`): a `Route` (page, Sessions tab, Settings section, or a
   session's agent and id) and a back/forward `History`. Code keeps changing the page
   as before (`go`, `open_ref`, tabs); `QmtApp::sync_route`, called at the top of

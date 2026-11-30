@@ -106,17 +106,20 @@ impl LocalAgentHandle {
     /// stopped by `WorktreeOps::begin_handoff`. Ownership moves to the new
     /// session with the pending handoff's transfer before its actor starts;
     /// the session is a delegate of `parent_session_id` (fork origin
-    /// `delegation`), not a `worktree` child.
+    /// `delegation`), not a `worktree` child. `seed` is a compaction summary
+    /// stored as its first exchange before ownership moves.
     pub async fn create_handoff_delegation_session(
         &self,
         workspace: crate::worktree::WorkspaceBinding,
         parent_session_id: String,
         pending: crate::worktree::PendingHandoff,
+        seed: Option<String>,
     ) -> std::result::Result<(String, SessionActorRef), Error> {
         self.create_delegation_session_in_workspace(
             PreallocatedWorkspace::Handoff {
                 binding: workspace,
                 pending: Box::new(pending),
+                seed,
             },
             parent_session_id,
         )
@@ -136,9 +139,9 @@ impl LocalAgentHandle {
         // session fails after ownership moved to it.
         let handoff = match &workspace {
             PreallocatedWorkspace::Fresh(_) => None,
-            PreallocatedWorkspace::Handoff { binding, pending } => {
-                Some((binding.clone(), pending.previous().to_owned()))
-            }
+            PreallocatedWorkspace::Handoff {
+                binding, pending, ..
+            } => Some((binding.clone(), pending.previous().to_owned())),
         };
         let mut meta = serde_json::Map::new();
         meta.insert("parent_session_id".to_string(), parent_session_id.into());

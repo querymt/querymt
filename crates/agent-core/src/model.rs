@@ -644,6 +644,9 @@ pub enum NoticeSource {
     ParallelEdit,
     ContextUsage,
     BackgroundCommand,
+    /// The run continues from a compaction summary (queued by automatic
+    /// compaction so the next request ends with a user turn).
+    Compaction,
     /// Any source added by a later build.
     #[serde(other)]
     Unknown,
@@ -1335,6 +1338,48 @@ mod tests {
         let mut message = AgentMessage::new("s".into(), ChatRole::User);
         message.parts.push(part);
         assert_eq!(message.to_chat_message().unwrap().text(), "x");
+    }
+
+    #[test]
+    fn notice_source_compaction_round_trips_as_compaction() {
+        let part = MessagePart::Notice {
+            source: NoticeSource::Compaction,
+            content: "continue".into(),
+        };
+        let encoded = serde_json::to_string(&part).unwrap();
+        assert_eq!(
+            encoded,
+            r#"{"type":"Notice","data":{"source":"compaction","content":"continue"}}"#
+        );
+        assert_eq!(serde_json::from_str::<MessagePart>(&encoded).unwrap(), part);
+    }
+
+    /// An older build has no `compaction` source: the value it does not know
+    /// loads as `unknown` and the projection still sends the text.
+    #[test]
+    fn older_build_loads_the_continuation_notice() {
+        let part: MessagePart = serde_json::from_str(
+            r#"{"type":"Notice","data":{"source":"a_source_this_build_lacks","content":"continue from the summary"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            part,
+            MessagePart::Notice {
+                source: NoticeSource::Unknown,
+                content: "continue from the summary".into(),
+            }
+        );
+        let mut message = AgentMessage::new("s".into(), ChatRole::User);
+        message.parts.push(part);
+        let target = crate::projection::RequestTarget {
+            output: None,
+            max_prompt_bytes: None,
+            tool_changes: false,
+        };
+        let history = [message];
+        let projected = crate::projection::project_request(&history, &target).unwrap();
+        assert_eq!(projected.messages.len(), 1);
+        assert_eq!(projected.messages[0].text(), "continue from the summary");
     }
 
     /// A stored turn id that is not a UUID must not fail loading, and records

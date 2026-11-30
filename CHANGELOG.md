@@ -318,6 +318,34 @@
   instead of running on another server that provides the name.
   `ToolsAvailable` is no longer repeated after a server change that left the
   offered tools the same.
+- **BREAKING (hooks): context hook `trigger` is `after_compaction` for the first
+  request after a compaction (was `user_prompt`).** The `trigger` values are now
+  `user_prompt`, `after_tool_batch` and `after_compaction`, read from the newest
+  stored message that is neither a tool record nor a notice-only message. Hooks
+  that match `trigger` exhaustively must handle the new value. See
+  `docs/docs/agent/hooks.md`.
+- **Delegation handoff seeds the previous owner's compaction summary when the
+  work is continued.** A delegate that takes over a worktree by `handoff_from`
+  starts with the previous owner's latest compaction summary (no model
+  request) when the previous owner's delegation failed or was cancelled, or
+  the new delegate runs the same agent. A different agent after a completed
+  delegation is unchanged. A summary the previous owner worked past is
+  labelled as older. `WorktreeOwnershipTransferred.summary_seeded` is `true`
+  for such a handoff; if the summary cannot be stored the delegation fails
+  before the delegate runs. The delegation planning brief also reuses the
+  parent's compaction summary when only notices, tool records and the
+  `delegate` call follow it. See `docs/docs/agent/delegation.md`.
+- **BREAKING (hooks): `pre_compaction` and `post_compaction` run for worktree
+  handoff summaries, with `trigger = "handoff"`.** A `/worktree handoff` summary
+  (every management surface) now goes through the compaction pipeline: a
+  `pre_compaction` hook can block it (the handoff is refused with the new code
+  `summary_blocked`, and nothing is created) or supply it, `post_compaction` can
+  append to it, and the previous owner's active task is added. When the owner's
+  latest compaction summary is current (only notices and tool records follow it)
+  it is seeded without a request and without hooks. Hooks that match `trigger`
+  exhaustively must handle `handoff`. `HandoffHost::summarize` returns a
+  `HandoffSummary` (`Empty`, `Summary`, `Blocked`). See
+  `docs/docs/agent/hooks.md` and `docs/docs/agent/worktrees.md`.
 - **Isolated delegation starts faster, and its startup is traceable.** The
   time between the `delegate` tool and the delegate's first prompt (3.4 s on a
   1,934-file checkout in one trace, none of it visible) is cut and attributed:
@@ -1327,6 +1355,18 @@
   way.
 
 ### Fixed
+
+- **Runs continue after automatic compaction on models that reject assistant
+  prefill.** The request after an automatic compaction ended on the summary
+  (an assistant message), so Anthropic models refused it with a non-retryable
+  `invalid_request` and the run or delegation failed right after a good summary
+  was stored. An automatic compaction now stores a continuation notice (new
+  notice source `compaction`) before its next request, in the same user message
+  as any other notice queued for it, so the request ends with a user turn for
+  every provider. Notices stored for a request that was never sent (a Stop-hook
+  reason, for example) are stored again after the summary instead of being
+  folded into it. Manual `/compact` stores no continuation notice. Older builds
+  load the new source as `unknown` and still send its text.
 
 - **Stopping a delegate's session finds it in config-file runs.** The root's
   idle-unload and busy check looked only in its own registry and the profile
