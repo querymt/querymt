@@ -243,6 +243,13 @@ impl ToolTrait for AcceptDelegationResultTool {
             }
             // The session layer is needed to stop the worktree's session.
             (Some(_), None) if service.after_accept() != AfterAccept::Keep => {
+                // Only a handle that registered itself as owner host (root
+                // and member runtimes do) can retire worktrees.
+                log::warn!(
+                    "after_accept = {:?} skipped for delegation {delegation_id}: \
+                     no owner host is bound to this runtime",
+                    service.after_accept()
+                );
                 RetireOutcome::Refused {
                     archived: false,
                     reason: "this runtime cannot stop the worktree's session".into(),
@@ -251,7 +258,7 @@ impl ToolTrait for AcceptDelegationResultTool {
             (Some(_), None) => RetireOutcome::Kept,
         };
         let text = match retired {
-            RetireOutcome::Kept => text,
+            RetireOutcome::Kept | RetireOutcome::AlreadyRetired => text,
             retired => format!("{text}\n{retired}"),
         };
         Ok(vec![ToolResultPart::text(text)])

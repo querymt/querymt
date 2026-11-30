@@ -2080,6 +2080,14 @@ mod tests {
             panic!("a repeated acceptance must report the original commit");
         };
         assert_eq!(commit, done.commit);
+
+        // Retiring it again is a no-op: no second stop, no second announcement.
+        let again = ops
+            .retire_accepted(&host, "delegation-accept", &commit, Some("sess-owner"))
+            .await;
+        assert!(matches!(again, RetireOutcome::AlreadyRetired), "{again}");
+        assert_eq!(host.quiesced.lock().unwrap().len(), 1);
+        assert_eq!(host.announced.lock().unwrap().len(), 1);
     }
 
     /// A service over fault-injecting operations, a managed parent owned by

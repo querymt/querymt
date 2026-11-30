@@ -441,8 +441,16 @@ impl AgentConfig {
     /// Record `handle` (built on this config) as the session layer for
     /// worktree operations run by tools. The first binding wins.
     pub(crate) fn bind_owner_host(&self, handle: &Arc<crate::agent::LocalAgentHandle>) {
-        let handle: std::sync::Weak<crate::agent::LocalAgentHandle> = Arc::downgrade(handle);
-        let _ = self.owner_host.set(handle);
+        let weak: std::sync::Weak<crate::agent::LocalAgentHandle> = Arc::downgrade(handle);
+        if self.owner_host.set(weak).is_err() {
+            // Clones share the binding: a config bound to one handle and then
+            // reused for another would retire worktrees through the wrong one.
+            let bound = self.owner_host.get().map(|weak| weak.as_ptr().cast::<()>());
+            if bound != Some(Arc::as_ptr(handle).cast::<()>()) {
+                log::warn!("owner host already bound to another handle; keeping the first binding");
+                debug_assert!(false, "AgentConfig::owner_host bound to two handles");
+            }
+        }
     }
 
     /// The session layer for worktree operations, while its handle lives.

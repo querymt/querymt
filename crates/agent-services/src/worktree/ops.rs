@@ -479,6 +479,9 @@ pub struct FollowUpOutcome {
 pub enum RetireOutcome {
     /// `after_accept = "keep"`: nothing was done.
     Kept,
+    /// The worktree was already retired as configured, for example by an
+    /// earlier acceptance of the same result: nothing was done.
+    AlreadyRetired,
     /// The worktree was archived and stays on disk.
     Archived,
     /// The worktree was archived and its checkout removed.
@@ -492,6 +495,7 @@ impl std::fmt::Display for RetireOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Kept => f.write_str("The worktree was kept."),
+            Self::AlreadyRetired => f.write_str("The worktree was already retired."),
             Self::Archived => f.write_str("The worktree was archived."),
             Self::Removed(removal) => {
                 f.write_str("The worktree was removed")?;
@@ -1702,7 +1706,8 @@ impl WorktreeOps {
     /// owner session is unloaded first, the archive is announced on its
     /// stream, and removal keeps anything no result preserves. Retirement
     /// never fails the acceptance: a refusal (for example `owner_active`)
-    /// leaves the worktree in place and the outcome says why.
+    /// leaves the worktree in place and the outcome says why. A worktree
+    /// already retired as configured (a repeated acceptance) is left alone.
     pub async fn retire_accepted(
         &self,
         host: &dyn OwnerHost,
@@ -1736,6 +1741,15 @@ impl WorktreeOps {
                 };
             }
         };
+        // An archived worktree still needs removal under `remove`: an earlier
+        // removal may have been refused and can succeed now.
+        let done_already = match step {
+            FollowUp::Archive => record.lifecycle.is_retired(),
+            FollowUp::Remove => record.lifecycle == WorkspaceLifecycle::Removed,
+        };
+        if done_already {
+            return RetireOutcome::AlreadyRetired;
+        }
         let merged = ArchiveMerge {
             outcome: "merged".to_owned(),
             commit: Some(commit.to_owned()),
