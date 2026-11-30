@@ -379,6 +379,159 @@ async fn mesh_account_usage_reads_one_providers_host_account() {
     assert_eq!(server.finish().await.len(), 2);
 }
 
+fn usage_models() -> Value {
+    json!({"models": [
+        {"id": "local/a", "provider": "local", "model": "a"},
+        {"id": "codex/x", "provider": "codex", "model": "x", "node_id": "peer"},
+        {"id": "codex/y", "provider": "codex", "model": "y", "node_id": "peer"},
+    ]})
+}
+
+fn quota(model: Option<&str>) -> Value {
+    let mut scope = json!({"provider_id": "codex"});
+    if let Some(model) = model {
+        scope["model_id"] = json!(model);
+    }
+    json!({"scope": scope, "active": true,
+        "limit": {"kind": "finite", "limit_tokens": "100", "window": "daily"},
+        "usage": {"known_tokens": "10", "estimated_tokens": "0", "has_unknown_usage": false}})
+}
+
+/// Provider usage is listed once per provider (and peer); a model carries only
+/// a quota set on it. The host account is read once per peer provider.
+#[tokio::test]
+async fn models_usage_groups_provider_and_model_budgets() {
+    let host = json!({"fetched_at": 1, "plan": "plus",
+        "limits": [{"id": "weekly", "used_percent": 12.0, "reached": false}]});
+    let host_reply = host.clone();
+    let server = MockServer::start(move |request| match request["method"].as_str() {
+        Some("_querymt/models") => Reply::Result(usage_models()),
+        Some("_querymt/capabilities") => Reply::Result(json!({
+            "features": {"auth_account": true},
+            "mesh_access_version": 1,
+            "methods": ["querymt/auth/account", "querymt/mesh/getPeerAccess",
+                        "querymt/mesh/providerAccountUsage"],
+        })),
+        Some("_querymt/auth/account") => Reply::Result(json!({"accounts": [
+            {"provider": "local", "status": "ok", "account": {"limits": []}},
+            {"provider": "unlisted", "status": "ok"},
+        ]})),
+        Some("_querymt/mesh/getPeerAccess") => Reply::Result(json!({
+            "version": 1, "peer_id": "peer",
+            "incoming": {"status": "granted", "quotas": [
+                quota(None), quota(Some("x")),
+                {"scope": {"provider_id": "codex"}, "active": false},
+            ]},
+        })),
+        Some("_querymt/mesh/providerAccountUsage") => {
+            assert_eq!(request["params"]["model_id"], "x", "the first listed model");
+            Reply::Result(
+                json!({"node_id": "peer", "provider_id": "codex", "model_id": "x",
+                "usage": host_reply}),
+            )
+        }
+        _ => unexpected(request),
+    })
+    .await;
+    let out = invoke(
+        cli().args(["--quiet", "--url", &server.url, "models", "--usage"]),
+        None,
+    )
+    .await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    let result = &events(&out)[0];
+    assert_eq!(
+        result["providerUsage"],
+        json!([
+            {"provider": "local", "account": {"provider": "local", "status": "ok", "account": {"limits": []}}},
+            {"provider": "codex", "nodeId": "peer", "hostAccount": host, "grantQuotas": [quota(None)]},
+        ])
+    );
+    assert_eq!(
+        result["models"][1]["modelUsage"],
+        json!({"grantQuotas": [quota(Some("x"))]})
+    );
+    assert!(result["models"][2].get("modelUsage").is_none());
+    assert_eq!(result["usageUnavailable"], json!([]));
+    let requests = server.finish().await;
+    let host_reads = requests
+        .iter()
+        .filter(|r| r["method"] == "_querymt/mesh/providerAccountUsage")
+        .count();
+    assert_eq!(host_reads, 1);
+}
+
+/// An older server lists models as before; what it cannot answer is noted and
+/// never asked for.
+#[tokio::test]
+async fn models_usage_tolerates_servers_without_usage_support() {
+    for capabilities in [Some(json!({"methods": []})), None] {
+        let server = MockServer::start(move |request| match request["method"].as_str() {
+            Some("_querymt/models") => Reply::Result(usage_models()),
+            Some("_querymt/capabilities") => match &capabilities {
+                Some(caps) => Reply::Result(caps.clone()),
+                None => Reply::Error(-32601, "Method not found"),
+            },
+            _ => unexpected(request),
+        })
+        .await;
+        let out = invoke(
+            cli().args(["--quiet", "--url", &server.url, "models", "--usage"]),
+            None,
+        )
+        .await;
+        assert!(out.status.success(), "{:?}", events(&out));
+        let result = &events(&out)[0];
+        assert_eq!(result["models"].as_array().unwrap().len(), 3);
+        assert_eq!(result["providerUsage"], json!([]));
+        let sources: Vec<_> = result["usageUnavailable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["source"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(sources.contains(&"localAccounts".to_owned()), "{sources:?}");
+        assert!(sources.contains(&"meshGrant".to_owned()), "{sources:?}");
+        assert!(sources.contains(&"hostAccount".to_owned()), "{sources:?}");
+        server.finish().await;
+    }
+}
+
+/// A peer that fails or answers about something else costs only its usage.
+#[tokio::test]
+async fn models_usage_drops_failed_and_mismatched_peer_answers() {
+    let server = MockServer::start(|request| match request["method"].as_str() {
+        Some("_querymt/models") => Reply::Result(usage_models()),
+        Some("_querymt/capabilities") => Reply::Result(json!({
+            "mesh_access_version": 1,
+            "methods": ["querymt/mesh/getPeerAccess", "querymt/mesh/providerAccountUsage"],
+        })),
+        Some("_querymt/mesh/getPeerAccess") => Reply::Error(-32603, "peer unreachable"),
+        Some("_querymt/mesh/providerAccountUsage") => Reply::Result(
+            json!({"node_id": "peer", "provider_id": "codex", "model_id": "other", "usage": {}}),
+        ),
+        _ => unexpected(request),
+    })
+    .await;
+    let out = invoke(
+        cli().args(["--quiet", "--url", &server.url, "models", "--usage"]),
+        None,
+    )
+    .await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    let result = &events(&out)[0];
+    assert_eq!(result["providerUsage"], json!([]));
+    assert_eq!(
+        result["usageUnavailable"],
+        json!([
+            {"source": "localAccounts", "reason": "not_supported"},
+            {"source": "meshGrant", "reason": "request_failed", "nodeId": "peer"},
+            {"source": "hostAccount", "reason": "invalid_response", "nodeId": "peer", "provider": "codex"},
+        ])
+    );
+    server.finish().await;
+}
+
 #[tokio::test]
 async fn mesh_clear_returns_a_peer_to_the_host_defaults() {
     let server = MockServer::start(|request| match request["method"].as_str() {

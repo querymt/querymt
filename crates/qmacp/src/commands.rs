@@ -73,6 +73,11 @@ pub enum Command {
         query: Option<String>,
         #[arg(long)]
         provider: Option<String>,
+        /// Add the usage behind the listed models: provider accounts, a mesh
+        /// peer's host account and grant quotas. Sources a server or peer does
+        /// not offer are listed in `usageUnavailable`.
+        #[arg(long)]
+        usage: bool,
     },
     /// Plan, usage limits and credits per provider, as each provider reports them.
     Account {
@@ -300,7 +305,16 @@ pub async fn run(
             refresh,
             query,
             provider,
-        } => write_ok(pretty, models(client, refresh, query, provider).await?),
+            usage,
+        } => {
+            let listed = models(client, refresh, query, provider).await?;
+            let listed = if usage {
+                crate::models_usage::attach(client, listed).await
+            } else {
+                listed
+            };
+            write_ok(pretty, listed)
+        }
         Command::Account { provider, refresh } => write_ok(
             pretty,
             session::provider_accounts(client, provider, refresh).await?,
