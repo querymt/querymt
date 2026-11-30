@@ -2455,6 +2455,30 @@ the raw versus effective argument rules.</p>
 <a id="__codelineno-8-7" name="__codelineno-8-7"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <p>A <code>context</code> hook receives the durable history only: the stored messages of the session, including stored notices such as mode reminders and Stop-hook continuation messages. It does not receive the run objective or other hooks' <code>additional_context</code>, which are added to the request after the hook runs. <code>additional_context</code> from a <code>context</code> hook is sent in the trailing request message described above and is not stored; the hook must return it on every request it should apply to.</p>
+<p>The input's <code>trigger</code> names what the request follows. QueryMT reads it from the newest stored message that is not a tool record and not a notice-only message (notices and hook context), so notices and tool records stored after that message do not change it:</p>
+<table>
+<thead>
+<tr>
+<th><code>trigger</code></th>
+<th>The request follows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>user_prompt</code></td>
+<td>A user prompt, including the first prompt after a <code>/compact</code>, or any other message that is not one of the two below</td>
+</tr>
+<tr>
+<td><code>after_tool_batch</code></td>
+<td>The results of a tool batch</td>
+</tr>
+<tr>
+<td><code>after_compaction</code></td>
+<td>A compaction summary: the first request of a run after an automatic compaction</td>
+</tr>
+</tbody>
+</table>
+<p>Hooks that match <code>trigger</code> exhaustively must handle <code>after_compaction</code>; before it existed the first request after a compaction reported <code>user_prompt</code>.</p>
 <p>On a provider that supports tool changes inside the conversation (see <a href="../configuration/#tools-that-change-during-a-session">Tools that change during a session</a>), the messages a <code>context</code> hook receives can include tool-change messages: user messages whose only content is the tool definitions added or redefined and the tool names removed. A replacement must keep every one of them, unchanged and in the same order; a replacement that drops, edits or reorders one is ignored with a notice, because a tool change is stored once and a request without it would keep offering the old tools. Tool baselines are not sent as messages and never appear.</p>
 <p>A <code>context</code> replacement affects one logical request only. QueryMT rejects malformed projections, unmatched tool calls/results, changes to existing tool-call identities, or changes to tool-change messages, then recomputes cache hints after transformation. Provider retries reuse the prepared projection and do not rerun the hook.</p>
 <h3 id="permission_request-allow">permission_request allow</h3>
@@ -2512,6 +2536,7 @@ the raw versus effective argument rules.</p>
 <a id="__codelineno-11-6" name="__codelineno-11-6"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <p>For <code>pre_compaction</code> and <code>post_compaction</code>, <code>model</code> is the model the summary is requested from, and <code>provider</code> is the provider that serves it: the session's, unless <code>[agent.execution.compaction]</code> selects another (see its <code>provider</code> and <code>model</code> keys). They are the same pair the request, its cost accounting and its trace span use. When a <code>pre_compaction</code> hook supplies the summary no request is made, and both hooks still name the model that would have been asked. <code>post_compaction</code> also gets <code>summary_source</code>: <code>model</code> (the compaction model wrote it) or <code>hook</code> (a <code>pre_compaction</code> hook supplied it). A compaction whose policy names no usable model (a <code>provider</code> without a <code>model</code>, built in code: a configuration file is refused when it loads) fails before it starts and runs no hook.</p>
+<p>Both hooks receive a <code>trigger</code> naming what started the summary: <code>context_threshold</code> (automatic compaction), <code>manual</code> (<code>/compact</code>) or <code>handoff</code>. <code>handoff</code> is the summary of a <code>/worktree handoff</code> (any management surface, with <code>summary</code>): it goes through the same steps as a compaction summary, with the previous owner's <code>session_id</code>, one <code>turn_id</code> shared by both hooks, and the previous owner's active task appended before <code>post_compaction</code> runs. No compaction events are emitted for it, since no boundary is stored. When the previous owner's latest compaction summary is current (only notices and tool records follow it), that summary is seeded as it is and neither hook runs. Hooks that match <code>trigger</code> exhaustively must handle <code>handoff</code>.</p>
 <p>A non-blank custom summary skips the compaction model call. Each later handler receives the current candidate in <code>candidate_summary</code>; the last valid candidate wins. <code>pre_compaction.messages</code> contains the effective typed history used for compaction. QueryMT still owns token counts, message IDs, persistence, boundaries, and effective-history reload.</p>
 <p>Command hooks are the portable lifecycle mechanism. MCP-backed handlers are intended for automatic retrieval, sanitation, and policy calls against connected services; ordinary MCP tools remain separately registered and model-visible. Compiled middleware remains the right choice for in-process state-machine behavior.</p>
 <h3 id="pre_compaction-block">pre_compaction block</h3>
@@ -2532,6 +2557,7 @@ the raw versus effective argument rules.</p>
 <a id="__codelineno-12-8" name="__codelineno-12-8"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <p>When <code>pre_compaction</code> blocks, QueryMT does not start compaction. The hook reason becomes the final stop message shown to the user for that context-threshold stop.</p>
+<p>When <code>pre_compaction</code> blocks a handoff summary (<code>trigger = "handoff"</code>), the handoff is refused with the code <code>summary_blocked</code> and the hook reason, before any session is created; ownership is unchanged.</p>
 <h3 id="pre_delegation-rewrite-and-block">pre_delegation rewrite and block</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-13-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-13-2"> 2</a></span>
