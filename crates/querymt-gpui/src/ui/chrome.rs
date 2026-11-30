@@ -231,33 +231,33 @@ impl QmtApp {
             px(0.)
         };
 
+        let mark_size = 22.;
+        let small_mark = (mark_size * window.scale_factor()).round() <= 32.;
+        let mark = div()
+            .size(px(mark_size))
+            .flex_none()
+            .rounded(px(6.))
+            .bg(p.accent)
+            .child(
+                svg()
+                    .path(if small_mark {
+                        "brand/querymt-small.svg"
+                    } else if dark {
+                        "brand/querymt-dark.svg"
+                    } else {
+                        "brand/querymt.svg"
+                    })
+                    .size_full()
+                    .text_color(if dark {
+                        rgb(0xfff7ed).into()
+                    } else {
+                        hsla(0., 0., 0.08, 1.)
+                    }),
+            );
         let brand = h_flex()
             .gap_2()
             .flex_none()
-            .child(
-                div()
-                    .size(px(22.))
-                    .rounded(px(6.))
-                    .bg(p.accent)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        svg()
-                            .path(if dark {
-                                "brand/querymt-dark.svg"
-                            } else {
-                                "brand/querymt.svg"
-                            })
-                            .size(px(19.))
-                            // GPUI renders SVGs as masks, so the tint must match the theme too.
-                            .text_color(if dark {
-                                rgb(0xfff7ed).into()
-                            } else {
-                                hsla(0., 0., 0.08, 1.)
-                            }),
-                    ),
-            )
+            .child(mark)
             // Narrow session windows drop the wordmark to give the title room.
             .when(wordmark, |el| {
                 el.child(div().text_sm().font_semibold().child("QueryMT"))

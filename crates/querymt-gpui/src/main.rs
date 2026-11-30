@@ -61,6 +61,7 @@ gpui_kit::actions!(querymt, [Quit]);
 
 const BRAND_SVG: &[u8] = include_bytes!("../assets/brand/querymt-stencil.svg");
 const BRAND_DARK_SVG: &[u8] = include_bytes!("../assets/brand/querymt-stencil-dark.svg");
+const BRAND_SMALL_SVG: &[u8] = include_bytes!("../assets/brand/querymt-small.svg");
 
 /// Provider logos (`providers/<id>.svg`), split from the desktop app's sprite.
 macro_rules! provider_icons {
@@ -116,6 +117,7 @@ impl<A: AssetSource> AssetSource for AppAssets<A> {
         match path {
             "brand/querymt.svg" => return Ok(Some(Cow::Borrowed(BRAND_SVG))),
             "brand/querymt-dark.svg" => return Ok(Some(Cow::Borrowed(BRAND_DARK_SVG))),
+            "brand/querymt-small.svg" => return Ok(Some(Cow::Borrowed(BRAND_SMALL_SVG))),
             _ => {}
         }
         if let Some(bytes) = ui::kit::boot_mark_asset(path) {
@@ -458,5 +460,29 @@ mod web_icon_tests {
             missing.is_empty(),
             "add to web_icons! in src/main.rs: {missing:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod brand_asset_tests {
+    use gpui_kit::AssetSource as _;
+
+    /// Each title bar glyph the header names loads as an SVG.
+    #[test]
+    fn brand_glyphs_load() {
+        let assets = super::AppAssets(gpui_kit::assets::AllAssets);
+        for path in [
+            "brand/querymt.svg",
+            "brand/querymt-dark.svg",
+            "brand/querymt-small.svg",
+        ] {
+            let svg = assets.load(path).unwrap().expect(path);
+            assert!(svg.starts_with(b"<svg"), "{path}");
+            assert_eq!(
+                svg.windows(9).filter(|w| w == b"<polygon ").count(),
+                7,
+                "{path}"
+            );
+        }
     }
 }
