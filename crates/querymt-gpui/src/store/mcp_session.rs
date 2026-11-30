@@ -12,6 +12,7 @@
 //! Held --Keep theirs (drop_held_mcp)--> Applied (nothing sent)
 //! Held --new selection--> Pending
 //! Sending --before the request: turn started or a newer selection--> Pending
+//! Sending --before the request: inventory loading or its read failed--> Pending (the read's answer pumps again)
 //! Sending --before the request: idle, another client's servers--> Held
 //! Sending --answer (ok or error) or connection lost--> Reconciling
 //! Reconciling --newest inventory read--> Applied (attached = what the agent reports)
@@ -740,7 +741,8 @@ impl AgentsStore {
     }
 
     /// Right before the request: whether the resume carrying `selection`
-    /// can still go out. When the session is running now, or the change
+    /// can still go out. When the session is running now, the inventory is
+    /// being read or its read failed (see [`Self::inventory_gate`]), or the change
     /// would remove servers another client attached that the user did not
     /// agree to remove, it goes back to waiting, unless a newer selection
     /// already waits (that one goes next instead).
