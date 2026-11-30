@@ -1750,17 +1750,18 @@ mod tests {
         let rig = rig(cx, 0, Page::Start, |s| {
             crate::store::remote_usage::fixtures::seed(s, "test-agent", crate::util::now_ms());
         });
-        let picker = picker(cx, &rig);
-        let recent = rig.app.read_with(cx, |app, cx| {
-            let store = app.store.read(cx);
+        let store = rig.app.read_with(cx, |app, _| app.store.clone());
+        let recent = store.read_with(cx, |store, _| {
             let models = store.models("test-agent");
             ["model-1", "model-0", "model-2"]
-                .map(|id| models.iter().find(|m| m.model == id).unwrap().clone())
+                .map(|id| models.iter().find(|m| m.model == id).unwrap().key())
         });
         let set_recent = |cx: &mut TestAppContext, count| {
             cx.update_window(rig.handle, |_, window, cx| {
-                picker.update(cx, |picker, cx| {
-                    picker.set_overrides(Some(recent[..count].to_vec()), None);
+                store.update(cx, |s, cx| {
+                    s.prefs
+                        .recent_models
+                        .insert("test-agent".into(), recent[..count].to_vec());
                     cx.notify();
                 });
                 window.render_frame(cx);
