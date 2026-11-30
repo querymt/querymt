@@ -573,9 +573,9 @@ impl ModelPicker {
         let mut shared_usage_shown: std::collections::HashSet<_> = groups
             .iter()
             .filter(|g| g.label != RECENT)
-            .filter_map(|g| {
+            .map(|g| {
                 let m = &g.shown[0];
-                Some((m.provider.clone(), m.node_id.clone()?))
+                (m.provider.clone(), m.node_id.clone())
             })
             .collect();
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -620,26 +620,39 @@ impl ModelPicker {
             rows.push(Self::heading(&heading, &p).into_any_element());
             headings.push(heading);
             for m in &models {
-                let remote = if direct {
-                    let store = self.store.read(cx);
-                    let include_provider = label == RECENT
-                        && m.node_id.as_ref().is_some_and(|peer| {
-                            shared_usage_shown.insert((m.provider.clone(), peer.clone()))
-                        });
-                    if include_provider {
+                let row_key = format!("{label}:{}", m.key());
+                let store = self.store.read(cx);
+                let usage = if m.node_id.is_none() {
+                    if label == RECENT && shared_usage_shown.insert((m.provider.clone(), None)) {
+                        store
+                            .runtime(&agent)
+                            .and_then(|rt| rt.accounts.account(&m.provider))
+                            .and_then(|account| Self::usage_indicator(&row_key, account, &p))
+                    } else {
+                        None
+                    }
+                } else if direct {
+                    let remote = if label == RECENT
+                        && shared_usage_shown.insert((m.provider.clone(), m.node_id.clone()))
+                    {
                         store.remote_usage(&agent, m)
                     } else {
                         store.remote_model_usage(&agent, m)
-                    }
+                    };
+                    remote.and_then(|usage| {
+                        let id = kit::keyed("remote-usage", row_key.clone());
+                        let selector = format!("remote-usage:{}", m.id);
+                        Some(Self::remote_meter(usage, id, selector, 24., &p)?.into_any_element())
+                    })
                 } else {
                     None
                 };
                 rows.push(self.model_row(
                     m,
-                    &label,
+                    row_key,
                     selected.as_deref(),
                     cursor.as_deref(),
-                    remote,
+                    usage,
                     cx,
                 ));
                 models_listed += 1;
@@ -684,10 +697,10 @@ impl ModelPicker {
     fn model_row(
         &self,
         m: &Model,
-        label: &str,
+        row_key: String,
         selected: Option<&str>,
         cursor: Option<&str>,
-        remote: Option<crate::store::remote_usage::RemoteUsage>,
+        usage: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.colours(cx);
@@ -695,8 +708,6 @@ impl ModelPicker {
         let is_selected = selected == Some(id.as_str());
         let is_cursor = cursor == Some(id.as_str());
         let hover = p.card_hover;
-        // A model can be listed under Recent and under its provider.
-        let row_key = format!("{label}:{id}");
         let known = !m.modalities.is_empty();
         let modalities: Vec<String> = if known {
             m.modalities.clone()
@@ -759,11 +770,7 @@ impl ModelPicker {
                     .child(
                         h_flex()
                             .gap_2p5()
-                            .children(remote.and_then(|usage| {
-                                let id = kit::keyed("remote-usage", row_key.clone());
-                                let selector = format!("remote-usage:{}", m.id);
-                                Self::remote_meter(usage, id, selector, 24., &p)
-                            }))
+                            .children(usage)
                             .when_some(m.node.clone(), |el, node| {
                                 el.child(
                                     h_flex()
@@ -900,7 +907,7 @@ impl ModelPicker {
     /// The provider's busiest limit at the heading's end, coloured as it
     /// nears or reaches its cap; the whole snapshot in its tooltip.
     fn usage_indicator(
-        provider: &str,
+        key: &str,
         account: &querymt::plugin::ProviderAccount,
         p: &Palette,
     ) -> Option<AnyElement> {
@@ -911,9 +918,11 @@ impl ModelPicker {
         let level = UsageLevel::of(limit);
         let color = kit::usage_color(level, p);
         let tip = summary_lines(account, now_secs()).join("\n");
+        let key = key.to_owned();
         Some(
             h_flex()
-                .id(kit::keyed("model-usage", provider.to_string()))
+                .id(kit::keyed("model-usage", key.clone()))
+                .debug_selector(move || format!("model-usage:{key}"))
                 .ml_auto()
                 .gap_1p5()
                 .font_normal()
@@ -1785,6 +1794,54 @@ mod tests {
                 .debug_bounds("remote-usage:provider/model-2:blocked")
                 .is_some()
         );
+    }
+
+    #[gpui_kit::test]
+    fn local_account_usage_moves_from_heading_to_first_recent_row(cx: &mut TestAppContext) {
+        use crate::store::accounts::AccountEntry;
+        use querymt::plugin::{ProviderAccount, UsageLimit};
+
+        const FIRST: &str = "anthropic/claude-sonnet-4-5";
+        const SECOND: &str = "anthropic/claude-haiku-4-5";
+        const HEADING: &str = "model-usage:anthropic";
+        const FIRST_ROW: &str = "model-usage:Recent:anthropic/claude-sonnet-4-5";
+        const SECOND_ROW: &str = "model-usage:Recent:anthropic/claude-haiku-4-5";
+        let rig = rig(cx, 0, Page::Start, |store| {
+            let mut account = ProviderAccount::new();
+            account.push_limit(UsageLimit::new("weekly", 100.));
+            store
+                .runtime_mut_for_test("test-agent")
+                .accounts
+                .by_provider
+                .insert("anthropic".into(), AccountEntry::Ok(account));
+            store
+                .prefs
+                .recent_models
+                .insert("test-agent".into(), vec![FIRST.into()]);
+        });
+        let shown = |cx: &mut TestAppContext, selector| {
+            VisualTestContext::from_window(rig.handle, cx)
+                .debug_bounds(selector)
+                .is_some()
+        };
+        assert!(shown(cx, HEADING));
+        assert!(!shown(cx, FIRST_ROW));
+
+        cx.update_window(rig.handle, |_, window, cx| {
+            let store = rig.app.read(cx).store.clone();
+            store.update(cx, |store, cx| {
+                store
+                    .prefs
+                    .recent_models
+                    .insert("test-agent".into(), vec![FIRST.into(), SECOND.into()]);
+                cx.notify();
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert!(!shown(cx, HEADING));
+        assert!(shown(cx, FIRST_ROW));
+        assert!(!shown(cx, SECOND_ROW));
     }
 
     #[gpui_kit::test]
