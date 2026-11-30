@@ -721,6 +721,12 @@ impl LocalAgentHandle {
             return Ok(HandoffSummary::Empty);
         }
         if let Some(summary) = current_compaction_summary(&messages) {
+            // Honour a cancel accepted while the history was read.
+            let token = cancel.token().clone();
+            drop(cancel);
+            if token.is_cancelled() {
+                return Err(cancelled());
+            }
             return Ok(HandoffSummary::Summary(summary));
         }
         // The task the previous owner was working on, from its stored state:

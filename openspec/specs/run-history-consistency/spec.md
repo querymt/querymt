@@ -142,7 +142,7 @@ After an automatic compaction, the run SHALL store a continuation notice with so
 
 #### Scenario: Manual compaction stores no continuation
 - **WHEN** the user runs `/compact`
-- **THEN** no notice with source `compaction` is stored, and the next stored user message is the user's next prompt
+- **THEN** no notice with source `compaction` is stored, and the next stored user message is the user's next prompt, or, when repository cards are restored, the user message holding those cards, stored directly after the summary and before the user's next prompt
 
 #### Scenario: Older build loads the continuation notice
 - **WHEN** a build that does not know the source `compaction` loads a session that holds the notice
