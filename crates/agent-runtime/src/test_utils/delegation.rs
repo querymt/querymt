@@ -117,6 +117,11 @@ pub enum DelegateBehavior {
     /// is long, so `transition_before_llm_call` asks for the compaction. The
     /// compacted request is far smaller than the window.
     RequestOverTheWindowRefusesPrefill,
+    /// Delegate hits ContextThreshold and auto-compaction succeeds (a
+    /// `tool_updates` provider, so a tool baseline follows the summary), then
+    /// every later request fails with a non-retryable provider error. The
+    /// delegation fails after a good summary was stored, whatever the reason.
+    ContextThresholdCompactionThenFails,
 }
 
 /// The context window of a delegate in [`DelegateBehavior::RequestOverTheWindowRefusesPrefill`].
@@ -723,6 +728,20 @@ pub async fn build_delegate_handle_in(
                     Ok(MockChatResponse::text_only("Task complete").into())
                 });
             }
+            DelegateBehavior::ContextThresholdCompactionThenFails => {
+                let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                mock.expect_chat().times(0..).returning(move |_| {
+                    if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                        return Ok(MockChatResponse::text_only(
+                            "Summary of previous conversation context.",
+                        )
+                        .into());
+                    }
+                    Err(querymt::error::LLMError::InvalidRequest(
+                        "the provider refused the request".to_string(),
+                    ))
+                });
+            }
             DelegateBehavior::ContextThresholdCompactionFails => {
                 // ContextThresholdOnceMiddleware fires ContextThreshold. The state
                 // machine calls run_ai_compaction which calls provider.chat() — this
@@ -748,6 +767,7 @@ pub async fn build_delegate_handle_in(
             behavior,
             DelegateBehavior::ContextThresholdCompactionRefusesPrefill
                 | DelegateBehavior::RequestOverTheWindowRefusesPrefill
+                | DelegateBehavior::ContextThresholdCompactionThenFails
         ) {
             crate::test_utils::helpers::mock_plugin_registry_for(
                 delegate_temp_dir.path(),
@@ -835,6 +855,7 @@ pub async fn build_delegate_handle_in(
             | DelegateBehavior::ContextThresholdCompactionFails
             | DelegateBehavior::ContextThresholdCompactionRefusesPrefill
             | DelegateBehavior::RequestOverTheWindowRefusesPrefill
+            | DelegateBehavior::ContextThresholdCompactionThenFails
     ) {
         if matches!(
             behavior,

@@ -1994,6 +1994,406 @@ async fn handoff_summary_reports_a_price_limit_refusal() {
     assert!(err.to_string().contains("price limit reached"), "{err}");
 }
 
+/// Compaction hooks that record their stdin under a temporary directory
+/// (`pre.json`, `post.json`) and answer with the given JSON.
+fn recording_compaction_hooks(
+    pre_output: &str,
+    post_output: &str,
+) -> (tempfile::TempDir, crate::hooks::Hooks) {
+    use crate::hooks::{HookCommandConfig, HookHandlerConfig, HooksConfig, MatcherGroupConfig};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().display();
+    let group = |file: &str, output: &str| {
+        vec![MatcherGroupConfig {
+            matcher: None,
+            hooks: vec![HookHandlerConfig::Command(HookCommandConfig {
+                command: format!("cat > '{path}/{file}'; printf '%s' '{output}'"),
+                timeout_sec: Some(5),
+                ..HookCommandConfig::default()
+            })],
+        }]
+    };
+    let hooks = crate::hooks::Hooks::new(HooksConfig {
+        enabled: true,
+        pre_compaction: group("pre.json", pre_output),
+        post_compaction: group("post.json", post_output),
+        ..HooksConfig::default()
+    })
+    .unwrap();
+    (dir, hooks)
+}
+
+/// What a recorded compaction hook was told, or `None` when it never ran.
+fn hook_input(dir: &tempfile::TempDir, file: &str) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(dir.path().join(file)).ok()?;
+    Some(serde_json::from_str(&text).unwrap())
+}
+
+/// A fixture whose agent runs `hooks`, and a handoff-ready owner with history.
+async fn hooked_owner(hooks: crate::hooks::Hooks) -> (WorktreeExtFixture, String) {
+    let f = worktree_fixture_with_config(|config| config.hooks = hooks).await;
+    let owner = isolated_session(&f, f.repo.path()).await;
+    seed_history(&f, &owner).await;
+    (f, owner)
+}
+
+/// The text of the compaction summary the successor was seeded with.
+async fn seeded_summary(f: &WorktreeExtFixture, successor: &str) -> String {
+    use crate::session::store::SessionStore as _;
+    f.storage
+        .get_history(successor)
+        .await
+        .unwrap()
+        .iter()
+        .flat_map(|message| message.parts.iter())
+        .find_map(|part| match part {
+            crate::model::MessagePart::Compaction { summary, .. } => Some(summary.clone()),
+            _ => None,
+        })
+        .expect("the successor starts with a compaction summary")
+}
+
+/// Stores `owner`'s history as a compaction pair followed by the given
+/// messages (a compaction notice and a tool baseline, say), in order.
+async fn store_compacted_history(
+    f: &WorktreeExtFixture,
+    owner: &str,
+    summary: &str,
+    after: Vec<Vec<crate::model::MessagePart>>,
+) {
+    use crate::session::store::SessionStore as _;
+    let store = f.storage.session_store();
+    let (request, answer) =
+        crate::session::compaction::SessionCompaction::create_compaction_messages(
+            owner, summary, 10,
+        );
+    store.add_message(owner, request).await.unwrap();
+    store.add_message(owner, answer).await.unwrap();
+    for parts in after {
+        let mut message =
+            crate::model::AgentMessage::new(owner.to_string(), querymt::chat::ChatRole::User);
+        message.parts = parts;
+        store.add_message(owner, message).await.unwrap();
+    }
+}
+
+fn continuation_and_baseline() -> Vec<Vec<crate::model::MessagePart>> {
+    vec![
+        vec![crate::model::MessagePart::Notice {
+            source: crate::model::NoticeSource::Compaction,
+            content: "continue the task".to_string(),
+        }],
+        vec![crate::model::MessagePart::ToolBaseline {
+            tools: Vec::new(),
+            origin: "mock/mock-model".to_string(),
+        }],
+    ]
+}
+
+const BLOCK_OUTPUT: &str = r#"{"decision":"block","reason":"policy says no"}"#;
+
+fn hook_summary_output(summary: &str) -> String {
+    serde_json::json!({"hook_specific_output": {
+        "hook_event_name": "pre_compaction", "compaction": {"summary": summary}
+    }})
+    .to_string()
+}
+
+/// A `pre_compaction` hook that blocks refuses the handoff summary, and both
+/// hooks are told the handoff trigger, the owner and one turn id.
+#[tokio::test]
+async fn hook_blocks_a_handoff_summary() {
+    use crate::worktree::{HandoffHost as _, HandoffSummary};
+
+    let (hook_dir, hooks) = recording_compaction_hooks(BLOCK_OUTPUT, "{}");
+    let (f, owner) = hooked_owner(hooks).await;
+    f.llm.lock().await.expect_chat().times(0);
+
+    let outcome = f.handle.summarize(&owner).await.unwrap();
+
+    assert_eq!(outcome, HandoffSummary::Blocked("policy says no".into()));
+    let pre = hook_input(&hook_dir, "pre.json").expect("pre_compaction ran");
+    assert_eq!(pre["trigger"], "handoff");
+    assert_eq!(pre["session_id"], owner.as_str());
+    assert!(
+        !pre["turn_id"].as_str().unwrap().is_empty(),
+        "a handoff summary has a turn id: {pre}"
+    );
+    assert!(
+        hook_input(&hook_dir, "post.json").is_none(),
+        "a blocked summary reaches no post hook"
+    );
+}
+
+/// A blocked handoff summary refuses the handoff before anything is created.
+#[tokio::test]
+async fn handoff_summary_blocked_by_a_hook() {
+    use crate::session::store::SessionStore as _;
+    use crate::worktree::{HandoffOptions, WorkspaceTarget, WorktreeOps};
+
+    let (_hook_dir, hooks) = recording_compaction_hooks(BLOCK_OUTPUT, "{}");
+    let (f, owner) = hooked_owner(hooks).await;
+    f.llm.lock().await.expect_chat().times(0);
+    let ops = WorktreeOps::new(f.service.clone());
+    let sessions_before = f.storage.list_sessions().await.unwrap().len();
+
+    let err = ops
+        .handoff(
+            &f.handle,
+            &WorkspaceTarget::Session(owner.clone()),
+            HandoffOptions {
+                name: None,
+                summary: true,
+            },
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "summary_blocked");
+    assert!(err.to_string().contains("policy says no"), "{err}");
+    assert_eq!(
+        f.storage.list_sessions().await.unwrap().len(),
+        sessions_before,
+        "no session row was created"
+    );
+    assert!(
+        f.service
+            .registry()
+            .get_workspace_by_session(&owner)
+            .await
+            .unwrap()
+            .is_some(),
+        "the owner still owns the workspace"
+    );
+    assert_eq!(
+        f.service.registry().transferred_to(&owner).await.unwrap(),
+        None
+    );
+}
+
+/// A summary a `pre_compaction` hook supplies is used as it is: no request.
+#[tokio::test]
+async fn hook_supplies_a_handoff_summary() {
+    use crate::worktree::{HandoffOptions, WorkspaceTarget, WorktreeOps};
+
+    let (hook_dir, hooks) =
+        recording_compaction_hooks(&hook_summary_output("Valid summary from the hook"), "{}");
+    let (f, owner) = hooked_owner(hooks).await;
+    f.llm.lock().await.expect_chat().times(0);
+    let ops = WorktreeOps::new(f.service.clone());
+
+    let response = ops
+        .handoff(
+            &f.handle,
+            &WorkspaceTarget::Session(owner),
+            HandoffOptions {
+                name: None,
+                summary: true,
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(response.summary_seeded);
+    assert_eq!(
+        seeded_summary(&f, &response.session_id).await,
+        "Valid summary from the hook"
+    );
+    let post = hook_input(&hook_dir, "post.json").expect("post_compaction ran");
+    assert_eq!(post["summary_source"], "hook");
+    assert_eq!(post["trigger"], "handoff");
+}
+
+/// A `post_compaction` hook can append to the handoff summary; both hooks
+/// share one turn id.
+#[tokio::test]
+async fn post_compaction_hook_appends_to_a_handoff_summary() {
+    use crate::worktree::{HandoffOptions, WorkspaceTarget, WorktreeOps};
+
+    let post_output = r#"{"hook_specific_output":{"hook_event_name":"post_compaction","additional_context":"Keep the tests passing"}}"#;
+    let (hook_dir, hooks) = recording_compaction_hooks("{}", post_output);
+    let (f, owner) = hooked_owner(hooks).await;
+    f.llm.lock().await.expect_chat().returning(|_| {
+        Ok(crate::test_utils::MockChatResponse::text_only("parser refactor in progress").into())
+    });
+    let ops = WorktreeOps::new(f.service.clone());
+
+    let response = ops
+        .handoff(
+            &f.handle,
+            &WorkspaceTarget::Session(owner.clone()),
+            HandoffOptions {
+                name: None,
+                summary: true,
+            },
+        )
+        .await
+        .unwrap();
+
+    let summary = seeded_summary(&f, &response.session_id).await;
+    assert!(
+        summary.starts_with("parser refactor in progress"),
+        "{summary}"
+    );
+    assert!(summary.ends_with("Keep the tests passing"), "{summary}");
+    let pre = hook_input(&hook_dir, "pre.json").expect("pre_compaction ran");
+    let post = hook_input(&hook_dir, "post.json").expect("post_compaction ran");
+    assert_eq!(post["trigger"], "handoff");
+    assert_eq!(post["session_id"], owner.as_str());
+    assert_eq!(post["summary_source"], "model");
+    assert!(!post["turn_id"].as_str().unwrap().is_empty());
+    assert_eq!(
+        pre["turn_id"], post["turn_id"],
+        "one turn id for both hooks"
+    );
+}
+
+/// The previous owner's active finite task is carried into the summary.
+#[tokio::test]
+async fn active_task_in_a_handoff_summary() {
+    use crate::session::domain::TaskKind;
+    use crate::session::store::SessionStore as _;
+    use crate::worktree::{HandoffOptions, WorkspaceTarget, WorktreeOps};
+
+    let f = worktree_fixture(true).await;
+    f.llm.lock().await.expect_chat().returning(|_| {
+        Ok(crate::test_utils::MockChatResponse::text_only("parser refactor in progress").into())
+    });
+    let owner = isolated_session(&f, f.repo.path()).await;
+    seed_history(&f, &owner).await;
+    f.storage
+        .session_store()
+        .create_and_bind_current_task(
+            &owner,
+            TaskKind::Finite,
+            "deliver the parser fix".to_string(),
+            Some("all parser tests pass".to_string()),
+            "call-1",
+        )
+        .await
+        .unwrap();
+    let ops = WorktreeOps::new(f.service.clone());
+
+    let response = ops
+        .handoff(
+            &f.handle,
+            &WorkspaceTarget::Session(owner),
+            HandoffOptions {
+                name: None,
+                summary: true,
+            },
+        )
+        .await
+        .unwrap();
+
+    let summary = seeded_summary(&f, &response.session_id).await;
+    assert!(summary.contains("<active_task"), "{summary}");
+    assert!(summary.contains("deliver the parser fix"), "{summary}");
+    assert!(summary.contains("all parser tests pass"), "{summary}");
+}
+
+/// A summary followed only by a continuation notice and a tool baseline is
+/// current: it is returned without a request and without the hooks.
+#[tokio::test]
+async fn handoff_right_after_a_compaction() {
+    use crate::worktree::{HandoffHost as _, HandoffSummary};
+
+    let (hook_dir, hooks) = recording_compaction_hooks("{}", "{}");
+    let f = worktree_fixture_with_config(|config| config.hooks = hooks).await;
+    f.llm.lock().await.expect_chat().times(0);
+    let owner = isolated_session(&f, f.repo.path()).await;
+    store_compacted_history(
+        &f,
+        &owner,
+        "Current summary of the parser refactor",
+        continuation_and_baseline(),
+    )
+    .await;
+
+    let outcome = f.handle.summarize(&owner).await.unwrap();
+
+    assert_eq!(
+        outcome,
+        HandoffSummary::Summary("Current summary of the parser refactor".into())
+    );
+    assert!(hook_input(&hook_dir, "pre.json").is_none(), "no hook ran");
+    assert!(hook_input(&hook_dir, "post.json").is_none(), "no hook ran");
+}
+
+/// The handoff seeds a current compaction summary and announces it.
+#[tokio::test]
+async fn handoff_summary_reuses_a_current_compaction() {
+    use crate::worktree::{HandoffOptions, WorkspaceTarget, WorktreeOps};
+
+    let f = worktree_fixture(true).await;
+    f.llm.lock().await.expect_chat().times(0);
+    let owner = isolated_session(&f, f.repo.path()).await;
+    store_compacted_history(
+        &f,
+        &owner,
+        "Current summary of the parser refactor",
+        continuation_and_baseline(),
+    )
+    .await;
+    let ops = WorktreeOps::new(f.service.clone());
+
+    let response = ops
+        .handoff(
+            &f.handle,
+            &WorkspaceTarget::Session(owner),
+            HandoffOptions {
+                name: None,
+                summary: true,
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(response.summary_seeded);
+    assert_eq!(
+        seeded_summary(&f, &response.session_id).await,
+        "Current summary of the parser refactor"
+    );
+}
+
+/// Work after the latest compaction makes its summary stale: a new one is
+/// produced, through the compaction hooks.
+#[tokio::test]
+async fn work_after_the_compaction() {
+    use crate::worktree::{HandoffOptions, WorkspaceTarget, WorktreeOps};
+
+    let (hook_dir, hooks) = recording_compaction_hooks("{}", "{}");
+    let f = worktree_fixture_with_config(|config| config.hooks = hooks).await;
+    f.llm.lock().await.expect_chat().returning(|_| {
+        Ok(crate::test_utils::MockChatResponse::text_only("summary after more work").into())
+    });
+    let owner = isolated_session(&f, f.repo.path()).await;
+    let mut after = continuation_and_baseline();
+    after.push(vec![crate::model::MessagePart::Text {
+        content: "now fix the lexer too".to_string(),
+    }]);
+    store_compacted_history(&f, &owner, "Summary from before the lexer work", after).await;
+    let ops = WorktreeOps::new(f.service.clone());
+
+    let response = ops
+        .handoff(
+            &f.handle,
+            &WorkspaceTarget::Session(owner),
+            HandoffOptions {
+                name: None,
+                summary: true,
+            },
+        )
+        .await
+        .unwrap();
+
+    let summary = seeded_summary(&f, &response.session_id).await;
+    assert!(summary.starts_with("summary after more work"), "{summary}");
+    assert!(hook_input(&hook_dir, "pre.json").is_some());
+    assert!(hook_input(&hook_dir, "post.json").is_some());
+}
+
 /// A provider whose chat request never answers; it says when one arrives.
 struct HangingProvider {
     started: Arc<tokio::sync::Notify>,

@@ -334,6 +334,8 @@ Expected hook output:
 
 For `pre_compaction` and `post_compaction`, `model` is the model the summary is requested from, and `provider` is the provider that serves it: the session's, unless `[agent.execution.compaction]` selects another (see its `provider` and `model` keys). They are the same pair the request, its cost accounting and its trace span use. When a `pre_compaction` hook supplies the summary no request is made, and both hooks still name the model that would have been asked. `post_compaction` also gets `summary_source`: `model` (the compaction model wrote it) or `hook` (a `pre_compaction` hook supplied it). A compaction whose policy names no usable model (a `provider` without a `model`, built in code: a configuration file is refused when it loads) fails before it starts and runs no hook.
 
+Both hooks receive a `trigger` naming what started the summary: `context_threshold` (automatic compaction), `manual` (`/compact`) or `handoff`. `handoff` is the summary of a `/worktree handoff` (any management surface, with `summary`): it goes through the same steps as a compaction summary, with the previous owner's `session_id`, one `turn_id` shared by both hooks, and the previous owner's active task appended before `post_compaction` runs. No compaction events are emitted for it, since no boundary is stored. When the previous owner's latest compaction summary is current (only notices and tool records follow it), that summary is seeded as it is and neither hook runs. Hooks that match `trigger` exhaustively must handle `handoff`.
+
 A non-blank custom summary skips the compaction model call. Each later handler receives the current candidate in `candidate_summary`; the last valid candidate wins. `pre_compaction.messages` contains the effective typed history used for compaction. QueryMT still owns token counts, message IDs, persistence, boundaries, and effective-history reload.
 
 Command hooks are the portable lifecycle mechanism. MCP-backed handlers are intended for automatic retrieval, sanitation, and policy calls against connected services; ordinary MCP tools remain separately registered and model-visible. Compiled middleware remains the right choice for in-process state-machine behavior.
@@ -352,6 +354,8 @@ Command hooks are the portable lifecycle mechanism. MCP-backed handlers are inte
 ```
 
 When `pre_compaction` blocks, QueryMT does not start compaction. The hook reason becomes the final stop message shown to the user for that context-threshold stop.
+
+When `pre_compaction` blocks a handoff summary (`trigger = "handoff"`), the handoff is refused with the code `summary_blocked` and the hook reason, before any session is created; ownership is unchanged.
 
 ### pre_delegation rewrite and block
 

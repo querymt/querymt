@@ -83,6 +83,10 @@ pub(crate) enum PreallocatedWorkspace {
     Handoff {
         binding: WorkspaceBinding,
         pending: Box<crate::worktree::PendingHandoff>,
+        /// A compaction summary stored as the delegate's first exchange
+        /// before ownership moves to it. A store failure discards the
+        /// successor and leaves ownership with the previous owner.
+        seed: Option<String>,
     },
 }
 
@@ -618,11 +622,19 @@ impl SessionMaterializer {
         // starting MCP, indexes, hooks, or the actor, so every consumer
         // materializes inside the bound checkout. Requested isolation fails
         // closed here; it never downgrades to shared execution.
+        let mut handoff_seed: Option<String> = None;
         let (workspace, mut pending_handoff) = match preallocated {
             Some(preallocated) => {
                 let (binding, pending) = match preallocated {
                     PreallocatedWorkspace::Fresh(binding) => (binding, None),
-                    PreallocatedWorkspace::Handoff { binding, pending } => (binding, Some(pending)),
+                    PreallocatedWorkspace::Handoff {
+                        binding,
+                        pending,
+                        seed,
+                    } => {
+                        handoff_seed = seed;
+                        (binding, Some(pending))
+                    }
                 };
                 if requested_cwd.as_deref() != Some(binding.effective_cwd.as_path())
                     || binding.record.ownership.parent_session_id.as_deref() != parent_session_id
@@ -774,6 +786,19 @@ impl SessionMaterializer {
             })?;
             if let Some(pending) = pending_handoff.take() {
                 let previous_owner = pending.previous().to_owned();
+                // The previous owner's compaction summary is the delegate's
+                // first exchange. It is stored while the previous owner still
+                // owns the workspace, so a failure here leaves nothing to undo
+                // but the successor row.
+                if let Some(summary) = handoff_seed.take()
+                    && let Err(err) = self.seed_handoff_summary(&session_id, &summary).await
+                {
+                    self.discard_pending_handoff_successor(&session_id).await;
+                    return Err(Error::internal_error().data(serde_json::json!({
+                        "message": format!("could not seed the previous owner's compaction summary: {err}"),
+                        "code": "summary_failed",
+                    })));
+                }
                 // Delegation handoff: the compare-and-swap transfer replaces
                 // `bind_owner`. A refused transfer leaves the previous owner
                 // in place, so the workspace is never marked failed and the
@@ -1580,6 +1605,26 @@ impl SessionMaterializer {
             return Err(Error::internal_error().data(err.to_string()));
         }
         Ok(successor)
+    }
+
+    /// Store `summary` as the first exchange (a compaction request and its
+    /// summary) of a pending handoff successor.
+    pub(crate) async fn seed_handoff_summary(
+        &self,
+        successor: &str,
+        summary: &str,
+    ) -> Result<(), crate::session::error::SessionError> {
+        let (request, answer) =
+            crate::session::compaction::SessionCompaction::create_compaction_messages(
+                successor,
+                summary,
+                summary.len() / 4,
+            );
+        let store = self.config.provider.history_store();
+        for message in [request, answer] {
+            store.add_message(successor, message).await?;
+        }
+        Ok(())
     }
 
     /// Release a handoff successor's barrier. SQLite validates in one

@@ -174,8 +174,8 @@ pub struct AgentConfig {
     /// prepared request against, in place of the model catalog's figure. The
     /// mock models of run-level tests are not in the catalog, so without it
     /// the prepared request can never be over the window. The field does not
-    /// exist outside `cfg(test)`.
-    #[cfg(test)]
+    /// exist outside `cfg(test)` or the `test-support` feature.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) context_window_override: Option<u32>,
     /// Test seam for the request-shape check's layer (b) (see
     /// [`StoredShapeCheck`]). The field does not exist outside `cfg(test)`.
@@ -226,7 +226,7 @@ impl AgentConfig {
     /// here, not in the transitions, so no `cfg(test)` line hides the
     /// transitions' dispatch sites from `dispatch_coverage_tests`.)
     pub(crate) fn context_window(&self, provider: &str, model: &str) -> u32 {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(window) = self.context_window_override {
             return window;
         }

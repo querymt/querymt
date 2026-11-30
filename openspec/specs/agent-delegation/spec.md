@@ -88,3 +88,14 @@ A configured remote member SHALL be added to the roster whether or not its peer 
 #### Scenario: Delegation succeeds once the peer appears
 - **WHEN** the peer of a listed remote member becomes reachable after the runtime started
 - **THEN** the next delegation to that member creates a session on the peer and completes
+
+### Requirement: The planning brief reuses a current compaction summary
+When a planning summary is configured and the delegating session's latest compaction summary is followed only by notices, tool records, and the assistant message that calls `delegate`, the delegate's planning brief SHALL be that summary, and no summary request SHALL be sent. Otherwise the brief SHALL be produced as before.
+
+#### Scenario: Delegation right after the delegator compacted
+- **WHEN** the delegating session was compacted, then stored a continuation notice and a tool baseline, and its next reply calls `delegate`
+- **THEN** the delegate's planning brief is the compaction summary, no summary request is sent and no summary cost is recorded
+
+#### Scenario: Delegator worked after its compaction
+- **WHEN** the delegating session received tool results after its latest compaction and then calls `delegate`
+- **THEN** the planning brief is produced from its history as before

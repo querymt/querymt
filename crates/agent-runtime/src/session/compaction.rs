@@ -152,7 +152,7 @@ pub struct CompactionResult {
 /// ledger's, so the span, the retry events and the accounting cannot disagree
 /// with each other. That `provider` is the one serving the ledger's model is
 /// the caller's to keep true: build both from one
-/// `SessionHandle::resolve_compaction_model`.
+/// `SessionHandle::build_compaction_model`.
 #[derive(Clone)]
 pub struct CompactionDispatch<'a> {
     /// The LLM provider used for summary generation.

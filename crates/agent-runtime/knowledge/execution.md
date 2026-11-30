@@ -253,7 +253,7 @@ a second attempt without progress fails the run with an explicit message instead
 looping. Post-compaction hooks may add context for the new window.
 
 The compaction request goes where `[execution.compaction]` `provider` / `model` say, resolved by
-`SessionHandle::resolve_compaction_model` (`session/provider.rs`): neither set is the session's own provider;
+`SessionHandle::compaction_target` / `build_compaction_model` (`session/provider.rs`): neither set is the session's own provider;
 `model` alone is that model on the session's provider and node; `provider` needs a `model` (refused when the
 configuration loads, and by `compaction_target` for a configuration built in code). It is resolved in two steps:
 `compaction_target` names the pair (no provider is built; `compact_history` runs it before the hooks so
@@ -263,11 +263,16 @@ model), then `build_compaction_model` builds the provider and its billing basis,
 hook supplied the summary. The run's cancellation stops that build (the compaction then ends with a cancelled
 `CompactionFailed`), a request in flight and the stream it reads, and a summary that finishes after a cancel is
 not stored. The same pair gives the ledger its provider, model and
-billing basis, so the request, its accounting attempts and its span name one model. The worktree handoff summary
-(`summarize_in_runtime`) resolves it the same way and runs no compaction hooks. It registers with
-`LocalAgentHandle::admin_cancels` (`handle/admin_cancel.rs`) for the owner session, because the owner's actor is
-unloaded and `session/cancel` finds none: `cancel` stops the step (token plus a `select!` against provider
-resolution and against the request) and the handoff ends with `summary_cancelled`.
+billing basis, so the request, its accounting attempts and its span name one model. Compaction and the worktree
+handoff summary share one pipeline, `summarize_history` (`maintenance.rs`): `pre_compaction` hook, model or hook
+summary, validation, active-task section, `post_compaction` hook, final validation. `compact_history_with` adds the
+compaction events and the boundary commit; the handoff summary (`summarize_in_runtime`) passes trigger `handoff`,
+one fresh `turn_id` for both hooks, the owner's stored active task and a maintenance-cycle ledger, and emits no
+compaction events. A `pre_compaction` block ends the handoff with `summary_blocked`; an owner whose latest
+compaction summary is current (`request_follows(..).answered` is `CompactionSummary`) has that summary seeded with
+no hook and no request. It registers with `LocalAgentHandle::admin_cancels` (`handle/admin_cancel.rs`) for the owner
+session, because the owner's actor is unloaded and `session/cancel` finds none: `cancel` stops the step (token plus
+a `select!` against provider building and against the request) and the handoff ends with `summary_cancelled`.
 
 Related: [sessions.md](../../agent-services/knowledge/sessions.md) for the stored history and the compaction layers,
 [tools.md](../../agent-services/knowledge/tools.md) for scheduling inputs, [repository-knowledge.md](../../agent-knowledge/knowledge/repository-knowledge.md)

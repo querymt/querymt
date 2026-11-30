@@ -17,8 +17,8 @@ use crate::acp::delivery::with_event_tip;
 use crate::acp::protocol::{ContentBlock, StopReason};
 use crate::agent::session_materializer::ReadOnlyReason;
 use crate::worktree::{
-    FollowUp, HandoffHost, HandoffOptions, IsolatedSessionSpawner, MergeOptions, OwnerHost,
-    WorkspaceTarget, WorktreeCreateRequest, WorktreeError, WorktreeOpError, WorktreeOps,
+    FollowUp, HandoffHost, HandoffOptions, HandoffSummary, IsolatedSessionSpawner, MergeOptions,
+    OwnerHost, WorkspaceTarget, WorktreeCreateRequest, WorktreeError, WorktreeOpError, WorktreeOps,
     WorktreeRecoverResponse,
 };
 use querymt_agent_core::events::{AgentEventKind, ArchiveMerge, ArchiveRemoval};
@@ -562,7 +562,7 @@ impl OwnerHost for LocalAgentHandle {
 /// Session-layer steps of an ownership handoff (see [`HandoffHost`]).
 #[async_trait::async_trait]
 impl HandoffHost for LocalAgentHandle {
-    async fn summarize(&self, previous: &str) -> Result<Option<String>, WorktreeOpError> {
+    async fn summarize(&self, previous: &str) -> Result<HandoffSummary, WorktreeOpError> {
         self.op_host(previous)
             .await?
             .handle()
@@ -653,6 +653,26 @@ impl HandoffHost for LocalAgentHandle {
     }
 }
 
+/// The summary of the latest compaction in `messages` (an effective
+/// history), when nothing but notices and tool records follows it: what a
+/// handoff can seed without summarizing again.
+fn current_compaction_summary(
+    messages: &[querymt_agent_core::model::AgentMessage],
+) -> Option<String> {
+    use querymt_agent_core::projection::{FollowKind, request_follows};
+    if request_follows(messages).answered != FollowKind::CompactionSummary {
+        return None;
+    }
+    messages.iter().rev().find_map(|message| {
+        message.parts.iter().find_map(|part| match part {
+            querymt_agent_core::model::MessagePart::Compaction { summary, .. } => {
+                Some(summary.clone())
+            }
+            _ => None,
+        })
+    })
+}
+
 impl LocalAgentHandle {
     /// [`Self::session_host`] with the error as a typed operation error.
     async fn op_host(&self, session_id: &str) -> Result<SessionHost<'_>, WorktreeOpError> {
@@ -661,11 +681,29 @@ impl LocalAgentHandle {
             .map_err(|err| WorktreeOpError::from_acp(&err))
     }
 
+    /// The previous owner's handoff summary, produced by the compaction
+    /// pipeline ([`summarize_history`]) with trigger `handoff`: both
+    /// compaction hooks run, a `pre_compaction` block is reported as
+    /// [`HandoffSummary::Blocked`], and the owner's active task is appended.
+    /// No compaction events are emitted and nothing is stored on the owner.
+    ///
+    /// When the owner's latest compaction summary is current (only notices
+    /// and tool records follow it), that summary is returned as it is: no
+    /// hook runs and no request is sent.
     async fn summarize_in_runtime(
         &self,
         previous: &str,
-    ) -> Result<Option<String>, WorktreeOpError> {
+    ) -> Result<HandoffSummary, WorktreeOpError> {
+        use crate::agent::execution::{
+            SummaryContext, SummaryOutcome, TRIGGER_HANDOFF, summarize_history,
+        };
         let failed = |message: String| WorktreeOpError::rejected("summary_failed", message);
+        let cancelled = || {
+            WorktreeOpError::rejected(
+                "summary_cancelled",
+                "the handoff summary was cancelled; ownership is unchanged",
+            )
+        };
         // The owner's actor is already unloaded, so `session/cancel` finds no
         // actor to stop: it reaches this step through the registration.
         let cancel = self.admin_cancels.begin(previous);
@@ -680,28 +718,20 @@ impl LocalAgentHandle {
             .await
             .map_err(|err| failed(err.to_string()))?;
         if messages.is_empty() {
-            return Ok(None);
+            return Ok(HandoffSummary::Empty);
         }
-        // The summary is sent where `[agent.execution.compaction]` says (the
-        // previous session's provider and model when it says nothing), like
-        // any other compaction.
-        // Building a provider can wait (a retry, a credential refresh, a mesh
-        // lookup) while the workspace is held exclusively, so the cancel
-        // reaches this step too. Nothing has been created yet, and the
-        // accounting and stream below are not set up, so there is nothing to
-        // release.
-        let target = tokio::select! {
-            biased;
-            () = cancel.token().cancelled() => {
-                return Err(WorktreeOpError::rejected(
-                    "summary_cancelled",
-                    "the handoff summary was cancelled; ownership is unchanged",
-                ));
-            }
-            target = handle.resolve_compaction_model(&self.config.execution_policy.compaction) => {
-                target.map_err(|err| failed(format!("no LLM provider for summary: {err}")))?
-            }
-        };
+        if let Some(summary) = current_compaction_summary(&messages) {
+            return Ok(HandoffSummary::Summary(summary));
+        }
+        // The task the previous owner was working on, from its stored state:
+        // its actor is unloaded, so there is no live run to read it from.
+        let active_task = self
+            .config
+            .provider
+            .history_store()
+            .get_current_task(previous)
+            .await
+            .map_err(|err| failed(err.to_string()))?;
         // The handoff summary is a paid request outside any prompt: charge it
         // to a maintenance cycle of the previous session.
         let accounting = self
@@ -712,57 +742,48 @@ impl LocalAgentHandle {
             .map_err(|err| failed(format!("accounting unavailable: {err}")))?;
         let cycle =
             querymt_agent_services::accounting::CycleAccounting::begin_maintenance(accounting);
-        let recorder = Arc::new(
-            querymt_agent_services::accounting::AttemptRecorder::with_projection(
-                self.config.event_sink.session_stream(previous),
-                cycle.session_accounting().clone(),
-            ),
-        );
-        let ledger = querymt_agent_services::accounting::DispatchLedger {
-            operation: Arc::new(
-                querymt_agent_services::accounting::AttemptOperation::new(
-                    recorder,
-                    &cycle,
-                    querymt_agent_services::accounting::AttemptPurpose::Compaction,
-                    target.provider_name.as_str(),
-                    target.model.as_str(),
-                )
-                .with_budget_pricing(self.config.budget_pricing())
-                .with_budget_cap(self.config.budget_cap_usd()),
-            ),
-            basis: target.basis.clone(),
-        };
-        let dispatch = crate::session::compaction::CompactionDispatch {
-            provider: target.provider.clone(),
-            config: &self.config,
-            // The dispatcher watches it everywhere it waits (between retries,
-            // for a reply, between stream chunks) and settles the attempt in
-            // flight, with the usage seen so far, when it fires.
-            cancel: cancel.token(),
-            ledger: &ledger,
-        };
-        let result = self
+        // One id for both hooks: the handoff is not part of any run.
+        let turn_id = uuid::Uuid::now_v7().to_string();
+        // The owner's actor is unloaded, so the mode it ran in is not live
+        // state; hooks are told the agent's current default.
+        let default_mode = self
             .config
-            .compaction
-            .process(&messages, None, None, &dispatch)
-            .await
-            .map_err(|err| match ledger.operation.budget_refusal() {
-                // Nothing was sent: say so, instead of blaming the provider.
-                Some((cap, spent)) => failed(format!(
-                    "summary not requested: price limit reached: ${spent:.4} >= ${cap:.2}"
-                )),
-                None => failed(err.to_string()),
-            })
-            .and_then(|result| {
-                crate::session::compaction::SessionCompaction::validate_summary(&result.summary)
-                    .map(|()| result.summary)
-                    .map_err(|err| failed(err.to_string()))
-            });
+            .default_mode
+            .lock()
+            .map_or(crate::agent::core::AgentMode::Build, |mode| *mode);
+        let permission_mode = crate::hooks::permission_mode_label(default_mode);
+        let session_cwd = handle.session().cwd.clone();
+        // The summary is sent where `[agent.execution.compaction]` says (the
+        // previous session's provider and model when it says nothing), like
+        // any other compaction. Building a provider can wait (a retry, a
+        // credential refresh, a mesh lookup) while the workspace is held
+        // exclusively, so the cancel reaches this step too, and the request
+        // itself (between retries, for a reply, between stream chunks).
+        let outcome = summarize_history(
+            &self.config,
+            SummaryContext {
+                session: &handle,
+                session_id: previous,
+                turn_id: &turn_id,
+                cwd: session_cwd.as_deref(),
+                permission_mode,
+                trigger: TRIGGER_HANDOFF,
+                instructions: None,
+                prompt_limit: None,
+                tool_changes: false,
+                cancel: cancel.token(),
+                cycle: &cycle,
+                active_task: active_task.as_ref(),
+                turn: None,
+                lifecycle: None,
+            },
+            &messages,
+        )
+        .await;
         // The previous owner was unloaded by quiesce, so no actor retires the
         // stream and accounting set up above. Release them now so no later
         // failure leaks them; a successful announcement reopens the stream.
         // The local holders must go first or the stream is not released.
-        drop(ledger);
         drop(cycle);
         self.config.event_sink.retire_session_stream(previous).await;
         // The step stays cancellable until here: deregister it, then honour
@@ -772,12 +793,23 @@ impl LocalAgentHandle {
         let token = cancel.token().clone();
         drop(cancel);
         if token.is_cancelled() {
-            return Err(WorktreeOpError::rejected(
-                "summary_cancelled",
-                "the handoff summary was cancelled; ownership is unchanged",
-            ));
+            return Err(cancelled());
         }
-        result.map(Some)
+        match outcome.map_err(|err| failed(err.to_string()))? {
+            SummaryOutcome::Summary(summarized) => {
+                Ok(HandoffSummary::Summary(summarized.result.summary))
+            }
+            SummaryOutcome::Blocked { message } => Ok(HandoffSummary::Blocked(message)),
+            // Nothing was sent: say so, instead of blaming the provider.
+            SummaryOutcome::PriceLimit { message } => {
+                let mut chars = message.chars();
+                let message = match chars.next() {
+                    Some(first) => first.to_lowercase().chain(chars).collect(),
+                    None => message,
+                };
+                Err(failed(format!("summary not requested: {message}")))
+            }
+        }
     }
 
     async fn seed_summary_in_runtime(
@@ -785,20 +817,10 @@ impl LocalAgentHandle {
         successor: &str,
         summary: &str,
     ) -> Result<(), WorktreeOpError> {
-        let (request, answer) =
-            crate::session::compaction::SessionCompaction::create_compaction_messages(
-                successor,
-                summary,
-                summary.len() / 4,
-            );
-        let store = self.config.provider.history_store();
-        for message in [request, answer] {
-            store
-                .add_message(successor, message)
-                .await
-                .map_err(|err| WorktreeOpError::rejected("summary_failed", err.to_string()))?;
-        }
-        Ok(())
+        self.session_materializer
+            .seed_handoff_summary(successor, summary)
+            .await
+            .map_err(|err| WorktreeOpError::rejected("summary_failed", err.to_string()))
     }
 
     async fn create_pending_successor_in_runtime(

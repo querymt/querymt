@@ -1587,16 +1587,6 @@ impl SessionHandle {
         })
     }
 
-    /// [`Self::compaction_target`] and [`Self::build_compaction_model`] in one
-    /// step, for a caller that runs no hook between them.
-    pub(crate) async fn resolve_compaction_model(
-        &self,
-        policy: &crate::config::CompactionConfig,
-    ) -> SessionResult<CompactionModel> {
-        self.build_compaction_model(&self.compaction_target(policy)?)
-            .await
-    }
-
     /// Record the request settings on the chat span: the configured values
     /// with this request's applied overrides on top.
     pub(crate) fn record_generation_settings(
