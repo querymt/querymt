@@ -488,6 +488,445 @@ async fn handoff_from_a_failed_or_cancelled_delegation() {
     );
 }
 
+// ── Seeding the previous owner's compaction summary (D7) ──────────────────
+
+/// Stores a compaction pair for `session`, then `after` (each entry one user
+/// message), as an automatic compaction and the notices after it would.
+async fn store_compaction(
+    h: &TestHarness,
+    session: &str,
+    summary: &str,
+    after: Vec<Vec<querymt_agent_core::model::MessagePart>>,
+) {
+    let store = h.config.provider.history_store();
+    let (request, answer) =
+        crate::session::compaction::SessionCompaction::create_compaction_messages(
+            session, summary, 10,
+        );
+    store.add_message(session, request).await.unwrap();
+    store.add_message(session, answer).await.unwrap();
+    for parts in after {
+        let mut message = querymt_agent_core::model::AgentMessage::new(
+            session.to_string(),
+            querymt::chat::ChatRole::User,
+        );
+        message.parts = parts;
+        store.add_message(session, message).await.unwrap();
+    }
+}
+
+/// The notice an automatic compaction stores and the tool baseline after it.
+fn continuation_and_baseline() -> Vec<Vec<querymt_agent_core::model::MessagePart>> {
+    use querymt_agent_core::model::MessagePart;
+    vec![
+        vec![MessagePart::Notice {
+            source: querymt_agent_core::model::NoticeSource::Compaction,
+            content: "continue the task".into(),
+        }],
+        vec![MessagePart::ToolBaseline {
+            tools: Vec::new(),
+            origin: "mock/mock-model".into(),
+        }],
+    ]
+}
+
+/// The compaction summary a delegate session starts with, when it does: the
+/// first two stored messages are a compaction request and its summary.
+async fn seeded_summary(h: &TestHarness, session: &str) -> Option<String> {
+    use querymt_agent_core::model::MessagePart;
+    let history = h
+        .config
+        .provider
+        .history_store()
+        .get_history(session)
+        .await
+        .unwrap();
+    let first = history.first()?;
+    let second = history.get(1)?;
+    if !matches!(
+        first.parts.first(),
+        Some(MessagePart::CompactionRequest { .. })
+    ) {
+        return None;
+    }
+    second.parts.iter().find_map(|part| match part {
+        MessagePart::Compaction { summary, .. } => Some(summary.clone()),
+        _ => None,
+    })
+}
+
+/// What the previous owner's stream says about the handoff to `successor`.
+async fn announced_summary_seeded(h: &TestHarness, previous: &str, successor: &str) -> bool {
+    h.storage
+        .event_journal()
+        .load_session_stream(previous, None, None)
+        .await
+        .unwrap()
+        .iter()
+        .find_map(|event| match &event.kind {
+            AgentEventKind::WorktreeOwnershipTransferred {
+                successor_session_id,
+                summary_seeded,
+                ..
+            } if successor_session_id == successor => Some(*summary_seeded),
+            _ => None,
+        })
+        .expect("the handoff is announced on the previous owner's stream")
+}
+
+/// A failed coder that stored a compaction: the reviewer starts with the
+/// coder's summary, before its delegation prompt, and the event says so.
+#[tokio::test]
+async fn delegation_handoff_seeds_the_previous_owners_compaction_summary() {
+    let h = TestHarness::new_with_workspace_members(vec![
+        member("coder", DelegateBehavior::AlwaysFail),
+        member("reviewer", DelegateBehavior::AlwaysOk),
+    ])
+    .await;
+    let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
+    terminal.failed();
+    let coder_session = owner(&workspace_of(&h, &d1.public_id).await);
+    store_compaction(
+        &h,
+        &coder_session,
+        "The coder's summary of the parser work",
+        continuation_and_baseline(),
+    )
+    .await;
+
+    delegate(
+        &h,
+        "reviewer",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await
+    .1
+    .completed();
+
+    let successor = owner(&workspace_of(&h, &d1.public_id).await);
+    assert_ne!(successor, coder_session);
+    assert_eq!(
+        seeded_summary(&h, &successor).await.as_deref(),
+        Some("The coder's summary of the parser work"),
+        "the summary is the delegate's first exchange, with no added line"
+    );
+    let history = h
+        .config
+        .provider
+        .history_store()
+        .get_history(&successor)
+        .await
+        .unwrap();
+    assert!(
+        history.len() > 2,
+        "the delegation prompt follows the seeded summary: {history:?}"
+    );
+    assert!(announced_summary_seeded(&h, &coder_session, &successor).await);
+}
+
+#[tokio::test]
+async fn same_agent_continues_a_completed_delegation() {
+    let h = TestHarness::new_with_workspace(DelegateBehavior::AlwaysOk).await;
+    let (d1, w1) = coder_done(&h).await;
+    let coder_session = owner(&w1);
+    store_compaction(
+        &h,
+        &coder_session,
+        "Summary of the completed coder",
+        continuation_and_baseline(),
+    )
+    .await;
+
+    delegate(
+        &h,
+        "agent",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await
+    .1
+    .completed();
+
+    let successor = owner(&workspace_of(&h, &d1.public_id).await);
+    assert_eq!(
+        seeded_summary(&h, &successor).await.as_deref(),
+        Some("Summary of the completed coder")
+    );
+    assert!(announced_summary_seeded(&h, &coder_session, &successor).await);
+}
+
+#[tokio::test]
+async fn different_agent_after_a_completed_delegation() {
+    let h = TestHarness::new_with_workspace(DelegateBehavior::AlwaysOk).await;
+    let (d1, w1) = coder_done(&h).await;
+    let coder_session = owner(&w1);
+    store_compaction(
+        &h,
+        &coder_session,
+        "Summary of the completed coder",
+        continuation_and_baseline(),
+    )
+    .await;
+
+    delegate(
+        &h,
+        "agent1",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await
+    .1
+    .completed();
+
+    let successor = owner(&workspace_of(&h, &d1.public_id).await);
+    assert_eq!(seeded_summary(&h, &successor).await, None);
+    assert!(!announced_summary_seeded(&h, &coder_session, &successor).await);
+}
+
+/// A reviewer after a completed coder is not handed the coder's brief.
+#[tokio::test]
+async fn reviewer_after_a_completed_coder_is_not_seeded() {
+    let h = TestHarness::new_with_workspace_members(vec![
+        member("coder", DelegateBehavior::AlwaysOk),
+        member("reviewer", DelegateBehavior::AlwaysOk),
+    ])
+    .await;
+    let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
+    terminal.completed();
+    let coder_session = owner(&workspace_of(&h, &d1.public_id).await);
+    store_compaction(
+        &h,
+        &coder_session,
+        "Implement the parser change",
+        continuation_and_baseline(),
+    )
+    .await;
+
+    delegate(
+        &h,
+        "reviewer",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await
+    .1
+    .completed();
+
+    let reviewer = owner(&workspace_of(&h, &d1.public_id).await);
+    assert_eq!(seeded_summary(&h, &reviewer).await, None);
+}
+
+/// A summary the previous owner worked past is labelled as older.
+#[tokio::test]
+async fn seeded_summary_is_older_than_the_previous_owners_last_work() {
+    use querymt_agent_core::model::MessagePart;
+    let h = TestHarness::new_with_workspace_members(vec![
+        member("coder", DelegateBehavior::AlwaysFail),
+        member("reviewer", DelegateBehavior::AlwaysOk),
+    ])
+    .await;
+    let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
+    terminal.failed();
+    let coder_session = owner(&workspace_of(&h, &d1.public_id).await);
+    let mut after = continuation_and_baseline();
+    after.push(vec![MessagePart::Text {
+        content: "now the lexer too".into(),
+    }]);
+    store_compaction(&h, &coder_session, "Summary before the lexer work", after).await;
+
+    delegate(
+        &h,
+        "reviewer",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await
+    .1
+    .completed();
+
+    let successor = owner(&workspace_of(&h, &d1.public_id).await);
+    let seeded = seeded_summary(&h, &successor).await.expect("seeded");
+    assert!(
+        seeded.starts_with("Summary before the lexer work"),
+        "{seeded}"
+    );
+    assert!(
+        seeded.ends_with(
+            "The previous owner continued after this summary; its later edits are in this workspace."
+        ),
+        "{seeded}"
+    );
+}
+
+/// A continuation notice and tool baseline after the summary are not work.
+#[tokio::test]
+async fn seeded_summary_after_a_continuation_notice_is_current() {
+    let h = TestHarness::new_with_workspace_members(vec![
+        member("coder", DelegateBehavior::AlwaysFail),
+        member("reviewer", DelegateBehavior::AlwaysOk),
+    ])
+    .await;
+    let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
+    terminal.failed();
+    let coder_session = owner(&workspace_of(&h, &d1.public_id).await);
+    store_compaction(
+        &h,
+        &coder_session,
+        "Current summary",
+        continuation_and_baseline(),
+    )
+    .await;
+
+    delegate(
+        &h,
+        "reviewer",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await
+    .1
+    .completed();
+
+    let successor = owner(&workspace_of(&h, &d1.public_id).await);
+    assert_eq!(
+        seeded_summary(&h, &successor).await.as_deref(),
+        Some("Current summary")
+    );
+}
+
+/// A session stored by a build before the continuation notice existed ends on
+/// `[request, summary, tool_baseline]`: that summary is current too.
+#[tokio::test]
+async fn seeded_summary_from_a_pre_fix_session() {
+    let h = TestHarness::new_with_workspace_members(vec![
+        member("coder", DelegateBehavior::AlwaysFail),
+        member("reviewer", DelegateBehavior::AlwaysOk),
+    ])
+    .await;
+    let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
+    terminal.failed();
+    let coder_session = owner(&workspace_of(&h, &d1.public_id).await);
+    let baseline_only = continuation_and_baseline().split_off(1);
+    store_compaction(&h, &coder_session, "Pre-fix summary", baseline_only).await;
+
+    delegate(
+        &h,
+        "reviewer",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await
+    .1
+    .completed();
+
+    let successor = owner(&workspace_of(&h, &d1.public_id).await);
+    assert_eq!(
+        seeded_summary(&h, &successor).await.as_deref(),
+        Some("Pre-fix summary")
+    );
+}
+
+/// The summary cannot be stored for the delegate: the delegation fails
+/// before the delegate runs and the workspace stays with the previous owner.
+#[tokio::test]
+async fn seeding_fails() {
+    let h = TestHarness::new_with_workspace_members(vec![
+        member("coder", DelegateBehavior::AlwaysFail),
+        member("reviewer", DelegateBehavior::AlwaysOk),
+    ])
+    .await;
+    let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
+    terminal.failed();
+    let coder_session = owner(&workspace_of(&h, &d1.public_id).await);
+    store_compaction(
+        &h,
+        &coder_session,
+        "Summary that cannot be copied",
+        continuation_and_baseline(),
+    )
+    .await;
+    h.storage
+        .conn_for_test()
+        .lock()
+        .execute_batch(
+            "CREATE TRIGGER reject_seed BEFORE INSERT ON messages \
+             BEGIN SELECT RAISE(ABORT, 'seed rejected'); END;",
+        )
+        .unwrap();
+
+    let (_d2, terminal) = delegate(
+        &h,
+        "reviewer",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await;
+    let error = terminal.failed();
+    assert!(error.contains("seed rejected"), "{error}");
+
+    let after = workspace_of(&h, &d1.public_id).await;
+    assert_eq!(after.lifecycle, WorkspaceLifecycle::Ready, "{after:?}");
+    assert_eq!(owner(&after), coder_session, "ownership is unchanged");
+    assert_eq!(
+        service(&h)
+            .registry()
+            .transferred_to(&coder_session)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        h.config
+            .provider
+            .history_store()
+            .list_child_sessions(&h.env.session_id)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "the successor row was discarded"
+    );
+}
+
+/// The incident: a delegate compacts automatically, then fails its next
+/// request. The delegation that takes over its worktree starts with its
+/// summary.
+#[tokio::test]
+async fn handoff_from_a_delegate_that_failed_after_compacting() {
+    let h = TestHarness::new_with_workspace_members(vec![
+        member(
+            "coder",
+            DelegateBehavior::ContextThresholdCompactionThenFails,
+        ),
+        member("reviewer", DelegateBehavior::AlwaysOk),
+    ])
+    .await;
+    let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
+    terminal.failed();
+    let coder_session = owner(&workspace_of(&h, &d1.public_id).await);
+
+    delegate(
+        &h,
+        "reviewer",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await
+    .1
+    .completed();
+
+    let successor = owner(&workspace_of(&h, &d1.public_id).await);
+    let seeded = seeded_summary(&h, &successor)
+        .await
+        .expect("the delegate starts with the failed delegate's summary");
+    assert!(
+        seeded.starts_with("Summary of previous conversation context."),
+        "{seeded}"
+    );
+    assert!(announced_summary_seeded(&h, &coder_session, &successor).await);
+}
+
 #[tokio::test]
 async fn second_round_after_a_review() {
     let h = TestHarness::new_with_workspace(DelegateBehavior::AlwaysOk).await;

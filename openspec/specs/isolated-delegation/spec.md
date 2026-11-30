@@ -213,6 +213,14 @@ A delegating session SHALL be able to run a new delegate in the isolated worktre
 - **WHEN** the delegation named by `handoff_from` failed or was cancelled after editing files in its retained worktree
 - **THEN** the new delegate takes ownership of that worktree and sees those edits
 
+#### Scenario: Handoff from a delegate that failed after compacting
+- **WHEN** the delegate of D1 was compacted automatically and then failed, and P delegates again with `handoff_from = D1`
+- **THEN** the new delegate starts with D1's latest compaction summary before its delegation prompt, and no summary request is sent for it
+
+#### Scenario: Reviewer after a completed coder is not seeded
+- **WHEN** the coder of D1 was compacted and completed, and P delegates to `reviewer` with `handoff_from = D1`
+- **THEN** the reviewer's session starts without the coder's compaction summary, as before
+
 #### Scenario: Second round after a review
 - **WHEN** a delegate that ran by handoff in W has completed and P delegates again with `handoff_from = D1`
 - **THEN** the new delegate takes ownership of W from the previous delegate

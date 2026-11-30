@@ -262,11 +262,12 @@ impl MemberAgent {
         workspace: crate::worktree::WorkspaceBinding,
         parent_session_id: String,
         pending: crate::worktree::PendingHandoff,
+        seed: Option<String>,
     ) -> Result<(String, SessionActorRef), AcpError> {
         match self {
             Self::Local(handle) => {
                 handle
-                    .create_handoff_delegation_session(workspace, parent_session_id, pending)
+                    .create_handoff_delegation_session(workspace, parent_session_id, pending, seed)
                     .await
             }
             #[cfg(feature = "remote")]

@@ -1637,6 +1637,9 @@ async fn execute_delegation_inner_unboxed(
         Err(_) => warn!("Delegation start hook failed"),
     }
     let mut handoff_previous_owner: Option<String> = None;
+    // Whether the delegate was seeded with the previous owner's compaction
+    // summary, as the ownership-transferred event reports it.
+    let mut handoff_summary_seeded = false;
     let (child_session_id, session_ref) = match async {
         #[cfg(feature = "remote")]
         if _restricted {
@@ -1651,11 +1654,20 @@ async fn execute_delegation_inner_unboxed(
             (Some(binding), Some(pending)) => {
                 // Ownership moves inside this call, before the actor starts.
                 handoff_previous_owner = Some(pending.previous().to_owned());
+                let seed = handoff_summary_seed(
+                    &ctx,
+                    &parent_session_id,
+                    pending.previous(),
+                    &delegation.target_agent_id,
+                )
+                .await;
+                handoff_summary_seeded = seed.is_some();
                 target
                     .create_handoff_delegation_session(
                         binding.clone(),
                         parent_session_id.clone(),
                         pending,
+                        seed,
                     )
                     .await
             }
@@ -1745,7 +1757,7 @@ async fn execute_delegation_inner_unboxed(
                     previous,
                     binding.record.id.as_str(),
                     &child_session_id,
-                    false,
+                    handoff_summary_seeded,
                 )
                 .await;
             Some(match ctx.workspace_service.as_ref() {
@@ -2711,6 +2723,81 @@ async fn begin_delegation_handoff(
         .binding_for(pending.record().clone())
         .map_err(|err| format!("cannot bind the worktree: {err}"))?;
     Ok((binding, pending))
+}
+
+/// The line added to a seeded summary the previous owner worked past.
+const HANDOFF_SUMMARY_CONTINUED: &str =
+    "The previous owner continued after this summary; its later edits are in this workspace.";
+
+/// The compaction summary a delegation handoff seeds into its delegate, when
+/// the work is being continued.
+///
+/// A summary is a handoff brief written for the agent that produced it, so it
+/// is seeded only when the previous owner (the session that owns the worktree
+/// when the handoff begins) is a delegate of `parent_session_id` and either
+/// its delegation failed or was cancelled, or it ran the same agent as the new
+/// delegation. Anything else (a reviewer after a completed coder, an owner that
+/// is not a delegate of this session, an owner never compacted) seeds nothing.
+///
+/// The previous owner's effective history starts at its latest compaction. A
+/// summary followed by more than notices and tool records is labelled, because
+/// the owner worked past it. A read failure seeds nothing: the handoff behaves
+/// as it did before seeding existed.
+async fn handoff_summary_seed(
+    ctx: &DelegationContext,
+    parent_session_id: &str,
+    previous: &str,
+    new_target_agent_id: &str,
+) -> Option<String> {
+    use querymt_agent_core::projection::{FollowKind, request_follows};
+
+    // Which delegation made the previous owner a delegate of this session.
+    let journal = ctx.delegator.config.storage.event_journal();
+    let pass = crate::session::history_window::summarize_history(
+        journal.as_ref(),
+        parent_session_id,
+        None,
+        None,
+    )
+    .await
+    .inspect_err(|err| warn!("delegation handoff: cannot read the parent's stream: {err}"))
+    .ok()?;
+    let delegation_id = pass
+        .summary
+        .child_sessions
+        .iter()
+        .find(|child| child.child_session_id == previous)?
+        .delegation_id
+        .as_deref()?;
+    let previous_delegation = ctx.store.get_delegation(delegation_id).await.ok()??;
+    let continued_work = matches!(
+        previous_delegation.status,
+        DelegationStatus::Failed | DelegationStatus::Cancelled
+    ) || previous_delegation.target_agent_id == new_target_agent_id;
+    if !continued_work {
+        return None;
+    }
+
+    let history = ctx
+        .store
+        .get_effective_history(previous)
+        .await
+        .inspect_err(|err| warn!("delegation handoff: cannot read the previous owner: {err}"))
+        .ok()?;
+    let summary = history
+        .iter()
+        .flat_map(|message| message.parts.iter())
+        .find_map(|part| match part {
+            MessagePart::Compaction { summary, .. } => Some(summary.clone()),
+            _ => None,
+        })?;
+    Some(
+        if request_follows(&history).answered == FollowKind::CompactionSummary {
+            summary
+        } else {
+            format!("{summary}\n\n{HANDOFF_SUMMARY_CONTINUED}")
+        },
+    )
 }
 
 async fn persist_delegate_runtime_binding(

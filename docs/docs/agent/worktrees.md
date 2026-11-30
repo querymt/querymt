@@ -434,6 +434,7 @@ readable messages may be reworded; codes do not change.
 | `source_active` | merge: the session the worktree was created from is mid-turn |
 | `commit_not_on_workspace_branch` | merge `--commit`: the revision is neither a retained result nor a commit on the worktree branch after its baseline |
 | `summary_failed` | handoff with `summary` failed before the transfer; ownership is unchanged |
+| `summary_blocked` | a `pre_compaction` hook blocked the handoff summary (`trigger = "handoff"`); the message is the hook's reason, nothing is created and ownership is unchanged |
 | `summary_cancelled` | the summary was cancelled (`session/cancel` for the owner session) before the transfer; ownership is unchanged and the workspace is released |
 | `handoff_incomplete` | ownership moved but the successor is not runnable yet; run `recover` with its `session_id` |
 | `removal_refused` | removal refused for a reason without a more specific code (for example externally owned content) |
@@ -826,9 +827,15 @@ owns the workspace but stays non-runnable. In both cases
 transfer (or confirms it) and releases the barrier; retries create no second
 owner and the successor never runs unowned.
 
-**Summary.** Clean by default. With `summary`, the compaction summarizer runs
+**Summary.** Clean by default. With `summary`, the compaction pipeline runs
 over the previous conversation *before anything is created* and the result
-seeds the successor as its initial context (`summary_seeded: true`). A
+seeds the successor as its initial context (`summary_seeded: true`). The
+`pre_compaction` and `post_compaction` [hooks](hooks.md) run with
+`trigger = "handoff"`: `pre_compaction` can supply the summary or block it (the
+handoff is then refused with `summary_blocked`), `post_compaction` can append
+to it, and the owner's active task is added as for any compaction. When the
+owner's latest compaction summary is current (only notices and tool records
+follow it), it is seeded as it is: no request is sent and no hook runs. A
 summarizer failure returns `summary_failed` with ownership unchanged. The
 summary is sent where `[agent.execution.compaction]` says (the owner's own
 provider and model when it says nothing). The owner's actor is already
@@ -884,9 +891,22 @@ activity lease, create the successor behind its startup barrier, transfer with
 one compare-and-swap, release), with these differences:
 
 - the successor is a delegate session: parent is the delegating session, fork
-  origin `delegation`, no copied history, hidden from listings;
+  origin `delegation`, no copied history (except a seeded compaction summary,
+  below), hidden from listings;
 - ownership moves **before** the delegate's actor starts, and the previous
-  owner's stream records `worktree_ownership_transferred` (no summary);
+  owner's stream records `worktree_ownership_transferred`
+  (`summary_seeded` is `true` when a summary was seeded);
+- when the work is being **continued**, the delegate starts with the previous
+  owner's latest compaction summary as its first exchange, before its
+  delegation prompt, with no model request. That is the case when the previous
+  owner is a delegate of the same session and its delegation failed or was
+  cancelled, or it ran the same agent as the new delegate. A handoff to a
+  different agent after a completed delegation (a reviewer after a coder)
+  seeds nothing, because the summary's objective and next steps are the
+  previous agent's. When the previous owner worked past its summary the seeded
+  text says so, and that its later edits are in the workspace. If the summary
+  cannot be stored the delegation fails before the delegate runs and ownership
+  stays with the previous owner;
 - a failed start (also one after the delegate's actor started) never fails the
   workspace: ownership goes back to the previous owner, which is writable again
   and can be handed off later, and the successor is discarded; if that is

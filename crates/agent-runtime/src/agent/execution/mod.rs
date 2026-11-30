@@ -46,7 +46,8 @@ pub(crate) mod llm_retry;
 mod maintenance;
 pub(crate) mod prefix;
 pub(crate) use maintenance::{
-    COMPACTION_CONTINUATION_NOTICE, CompactionOutcome, TRIGGER_MANUAL, compact_history_with,
+    COMPACTION_CONTINUATION_NOTICE, CompactionOutcome, SummaryContext, SummaryOutcome,
+    TRIGGER_HANDOFF, TRIGGER_MANUAL, compact_history_with, summarize_history,
 };
 mod progress_sink;
 pub(crate) mod stage;

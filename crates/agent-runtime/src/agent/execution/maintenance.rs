@@ -30,16 +30,6 @@ async fn emit_compaction_failure(
     emit_compaction_ended_unsuccessfully(config, session_id, compaction_id, error, false).await;
 }
 
-/// [`emit_compaction_failure`] for a compaction the run's cancellation ended.
-async fn emit_compaction_cancelled(
-    config: &AgentConfig,
-    session_id: &str,
-    compaction_id: &str,
-    error: &anyhow::Error,
-) {
-    emit_compaction_ended_unsuccessfully(config, session_id, compaction_id, error, true).await;
-}
-
 async fn emit_compaction_ended_unsuccessfully(
     config: &AgentConfig,
     session_id: &str,
@@ -73,13 +63,13 @@ async fn emit_compaction_event(config: &AgentConfig, session_id: &str, kind: Age
 /// `[agent.execution.compaction]` may have moved off the session's.
 fn compaction_ledger(
     config: &AgentConfig,
-    env: &TurnEnv,
+    session_id: &str,
+    cycle: &querymt_agent_services::accounting::CycleAccounting,
     target: &CompactionModel,
 ) -> querymt_agent_services::accounting::DispatchLedger {
-    let cycle = &env.cycle_accounting;
     let recorder = Arc::new(
         querymt_agent_services::accounting::AttemptRecorder::with_projection(
-            config.event_sink.session_stream(&env.session_id),
+            config.event_sink.session_stream(session_id),
             cycle.session_accounting().clone(),
         ),
     );
@@ -156,6 +146,8 @@ pub(super) async fn run_pruning(config: &AgentConfig, env: &TurnEnv) -> Result<(
 
 /// Hook trigger for compaction started by the context-threshold middleware.
 const TRIGGER_CONTEXT_THRESHOLD: &str = "context_threshold";
+/// Hook trigger for the summary of a worktree ownership handoff.
+pub(crate) const TRIGGER_HANDOFF: &str = "handoff";
 /// Hook trigger for compaction requested by the user (`/compact`).
 pub(crate) const TRIGGER_MANUAL: &str = "manual";
 
@@ -273,6 +265,398 @@ pub(super) async fn run_ai_compaction(
     Ok(Stage::BeforeRequest)
 }
 
+/// What a summary is produced for, and what it is produced against.
+///
+/// Compaction and worktree handoff share [`summarize_history`]; they differ
+/// only in what they pass here. A compaction passes its run (`turn`, which
+/// gates the summary on the run's turn authority) and a `lifecycle` (the
+/// compaction events). A handoff has no run: its previous owner is unloaded,
+/// so it passes the owner's own session facts, no `turn` (local authority)
+/// and no `lifecycle` (no boundary is stored on the owner, so no compaction
+/// events are emitted).
+pub(crate) struct SummaryContext<'a> {
+    /// The session the summary is about; resolves the compaction target.
+    pub session: &'a crate::session::provider::SessionHandle,
+    pub session_id: &'a str,
+    /// The id both compaction hooks receive.
+    pub turn_id: &'a str,
+    pub cwd: Option<&'a std::path::Path>,
+    pub permission_mode: &'a str,
+    /// Hook trigger: `context_threshold`, `manual` or `handoff`.
+    pub trigger: &'a str,
+    /// Optional user focus instructions added to the summary prompt.
+    pub instructions: Option<&'a str>,
+    pub prompt_limit: Option<usize>,
+    pub tool_changes: bool,
+    /// Stops the request in flight and the waits before it.
+    pub cancel: &'a tokio_util::sync::CancellationToken,
+    /// The cycle the paid request is recorded against.
+    pub cycle: &'a querymt_agent_services::accounting::CycleAccounting,
+    /// The task whose section is appended to the summary.
+    pub active_task: Option<&'a crate::session::domain::Task>,
+    /// The run whose turn authority gates the summary; `None` is local.
+    pub turn: Option<&'a TurnEnv>,
+    /// `Some` for a compaction that stores a boundary: it announces itself
+    /// with `compaction_start` and ends with exactly one terminal event.
+    pub lifecycle: Option<CompactionLifecycle>,
+}
+
+/// The compaction event lifecycle of a [`SummaryContext`].
+pub(crate) struct CompactionLifecycle {
+    /// The record of the `/compact` invocation that asked for the compaction;
+    /// it rides on `CompactionStart`.
+    pub slash_command: Option<querymt_agent_core::events::SlashCommandRecord>,
+    /// The failure of the session's own provider build, when the run has no
+    /// model: it ends the compaction only when the summary has to come from
+    /// that provider.
+    pub main_model_error: Option<TurnError>,
+}
+
+/// A summary that passed both validations.
+pub(crate) struct SummarizedHistory {
+    pub result: crate::session::compaction::CompactionResult,
+    /// Identity of the compaction; its start event carries it when the
+    /// context has a lifecycle.
+    pub compaction_id: String,
+}
+
+/// How [`summarize_history`] ended without an error.
+pub(crate) enum SummaryOutcome {
+    /// A `pre_compaction` hook blocked the summary.
+    Blocked {
+        message: String,
+    },
+    /// The cycle budget refused the paid summary request.
+    PriceLimit {
+        message: String,
+    },
+    Summary(SummarizedHistory),
+}
+
+/// Ends a started compaction with its terminal event; a summary without a
+/// lifecycle announced nothing, so it ends nothing.
+async fn end_started(
+    config: &AgentConfig,
+    events: bool,
+    session_id: &str,
+    compaction_id: &str,
+    error: &anyhow::Error,
+    cancelled: bool,
+) {
+    if events {
+        emit_compaction_ended_unsuccessfully(config, session_id, compaction_id, error, cancelled)
+            .await;
+    }
+}
+
+/// Produce the summary of `messages`: the `pre_compaction` hook (which can
+/// block or supply it), the model request, validation, the active-task
+/// section, the `post_compaction` hook and the final validation. Nothing is
+/// stored. Shared by compaction (which stores the boundary) and worktree
+/// handoff (which seeds the successor), so a policy or hook that applies to
+/// one applies to the other.
+pub(crate) async fn summarize_history(
+    config: &AgentConfig,
+    cx: SummaryContext<'_>,
+    messages: &[AgentMessage],
+) -> Result<SummaryOutcome, anyhow::Error> {
+    let SummaryContext {
+        session,
+        session_id,
+        turn_id,
+        cwd,
+        permission_mode,
+        trigger,
+        instructions,
+        prompt_limit,
+        tool_changes,
+        cancel,
+        cycle,
+        active_task,
+        turn,
+        lifecycle,
+    } = cx;
+    let events = lifecycle.is_some();
+    let (slash_command, main_model_error) = match lifecycle {
+        Some(lifecycle) => (lifecycle.slash_command, lifecycle.main_model_error),
+        None => (None, None),
+    };
+
+    let token_estimate =
+        crate::session::pruning::estimate_history_tokens(messages, prompt_limit, tool_changes)
+            .map_err(|e| anyhow::anyhow!("Invalid prompt content in history: {e}"))?;
+
+    // Where the summary is requested from, by name: what the compaction hooks
+    // are told, and what is built (only when no hook supplies the summary)
+    // for the request. A policy that cannot name one is refused before the
+    // compaction starts.
+    let target = session
+        .compaction_target(&config.execution_policy.compaction)
+        .map_err(|error| anyhow::anyhow!("Compaction target unavailable: {error}"))?;
+    let token_estimate_u32 = u32_from_usize(token_estimate, "token_estimate", Some(session_id));
+    let message_count = u32_from_usize(messages.len(), "messages.len", Some(session_id));
+
+    let require_authority = async || -> Result<(), anyhow::Error> {
+        match turn {
+            Some(env) => Ok(env.require_turn_authority().await?),
+            None => Ok(()),
+        }
+    };
+
+    require_authority().await?;
+    let pre_hook = config
+        .hooks
+        .run_pre_compaction(PreCompactionRequest {
+            session_id: session_id.to_string(),
+            turn_id: turn_id.to_string(),
+            cwd: cwd.map(|path| path.to_path_buf()),
+            provider: target.provider.clone(),
+            model: target.model.clone(),
+            permission_mode: permission_mode.to_string(),
+            trigger: trigger.to_string(),
+            token_estimate: token_estimate_u32,
+            message_count,
+            messages: messages
+                .iter()
+                .map(serde_json::to_value)
+                .collect::<Result<Vec<_>, _>>()?,
+        })
+        .await?;
+    for notice in pre_hook.notices {
+        config.emit_event(
+            session_id,
+            AgentEventKind::HookNotice {
+                event_name: notice.event_name,
+                message: notice.message,
+                is_error: notice.is_error,
+            },
+        );
+    }
+    if pre_hook.should_block {
+        let mut reason = pre_hook
+            .block_reason
+            .unwrap_or_else(|| "compaction blocked by hook".to_string());
+        if !pre_hook.additional_contexts.is_empty() {
+            reason = format!(
+                "{}\n\n{}",
+                reason,
+                pre_hook.additional_contexts.join("\n\n")
+            );
+        }
+        return Ok(SummaryOutcome::Blocked { message: reason });
+    }
+
+    // No hook summary and no model to ask: the session's own provider is the
+    // one that failed to build, so say so now, before the compaction starts.
+    if let Some(error) = main_model_error
+        && pre_hook.custom_summary.is_none()
+        && target.is_session_model()
+    {
+        return Err(anyhow::Error::from(error));
+    }
+
+    // The compaction identity is fixed before the start event so every
+    // related update shares one session-unique ID.
+    let compaction_id = uuid::Uuid::now_v7().to_string();
+
+    if events {
+        emit_compaction_event(
+            config,
+            session_id,
+            AgentEventKind::CompactionStart {
+                slash_command,
+                token_estimate: token_estimate_u32,
+                compaction_id: Some(compaction_id.clone()),
+            },
+        )
+        .await;
+    }
+
+    let source = if pre_hook.custom_summary.is_some() {
+        SummarySource::Hook
+    } else {
+        SummarySource::Model
+    };
+    let mut result = if let Some(summary) = pre_hook.custom_summary {
+        crate::session::compaction::CompactionResult {
+            summary_token_count: summary.len() / 4,
+            summary,
+            original_token_count: token_estimate,
+        }
+    } else {
+        // A provider that cannot be built ends the started compaction like
+        // any other failure. Building another provider can wait (credential
+        // refresh, a mesh lookup), so the cancellation stops it: no request
+        // is sent, and the started compaction still gets its terminal event.
+        let built = tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                let error = anyhow::anyhow!("Compaction cancelled while preparing its provider");
+                end_started(config, events, session_id, &compaction_id, &error, true).await;
+                return Err(error);
+            }
+            built = session.build_compaction_model(&target) => built,
+        };
+        let built = match built {
+            Ok(built) => built,
+            Err(error) => {
+                let error = anyhow::anyhow!("Compaction provider unavailable: {error}");
+                end_started(config, events, session_id, &compaction_id, &error, false).await;
+                return Err(error);
+            }
+        };
+        // Compaction is a paid request: its attempts are recorded against the
+        // initiating cycle and session, never inferred from message history.
+        let ledger = compaction_ledger(config, session_id, cycle, &built);
+        let local = crate::agent::session_actor::TurnAuthority::Local;
+        let authority = turn.map_or(&local, |env| env.turn_authority());
+        match config
+            .compaction
+            .process_authorized(
+                messages,
+                prompt_limit,
+                instructions,
+                &crate::session::compaction::CompactionDispatch {
+                    provider: built.provider,
+                    config,
+                    cancel,
+                    ledger: &ledger,
+                },
+                authority,
+            )
+            .await
+        {
+            Ok(result) => result,
+            Err(error) => {
+                // The cycle budget gate refused a paid compaction dispatch:
+                // nothing was sent. End the cycle as a price-limit stop, as
+                // the main path does, not as a compaction/accounting error.
+                // The started compaction still gets its terminal event.
+                if let Some((cap, spent)) = ledger.operation.budget_refusal() {
+                    let reason = anyhow::anyhow!(
+                        "compaction not dispatched: price limit reached: ${spent:.4} >= ${cap:.2}"
+                    );
+                    end_started(config, events, session_id, &compaction_id, &reason, false).await;
+                    return Ok(SummaryOutcome::PriceLimit {
+                        message: format!("Price limit reached: ${spent:.4} >= ${cap:.2}"),
+                    });
+                }
+                let error = anyhow::anyhow!("Compaction failed: {}", error);
+                end_started(
+                    config,
+                    events,
+                    session_id,
+                    &compaction_id,
+                    &error,
+                    cancel.is_cancelled(),
+                )
+                .await;
+                return Err(error);
+            }
+        }
+    };
+
+    // A cancel that arrived as the summary finished must not store a boundary:
+    // the user asked for the compaction to stop.
+    if cancel.is_cancelled() {
+        let error = anyhow::anyhow!("Compaction cancelled");
+        end_started(config, events, session_id, &compaction_id, &error, true).await;
+        return Err(error);
+    }
+
+    // A hook-provided summary must be usable on its own, not rescued by post-hook notes.
+    if let Err(error) = SessionCompaction::validate_summary(&result.summary) {
+        let error = anyhow::Error::from(error);
+        end_started(config, events, session_id, &compaction_id, &error, false).await;
+        return Err(error);
+    }
+
+    // Appended after validation, like the verbatim prompts, so it can never
+    // rescue an empty summary.
+    if let Some(section) = crate::session::compaction::active_task_section(active_task) {
+        use crate::session::pruning::{SimpleTokenEstimator, TokenEstimator};
+        result.summary_token_count = result
+            .summary_token_count
+            .saturating_add(SimpleTokenEstimator.estimate(&section));
+        result.summary.push_str("\n\n");
+        result.summary.push_str(&section);
+    }
+
+    if let Err(error) = require_authority().await {
+        end_started(config, events, session_id, &compaction_id, &error, false).await;
+        return Err(error);
+    }
+    let post_hook = match config
+        .hooks
+        .run_post_compaction(PostCompactionRequest {
+            session_id: session_id.to_string(),
+            turn_id: turn_id.to_string(),
+            cwd: cwd.map(|path| path.to_path_buf()),
+            provider: target.provider.clone(),
+            model: target.model.clone(),
+            permission_mode: permission_mode.to_string(),
+            trigger: trigger.to_string(),
+            summary_source: source,
+            summary: result.summary.clone(),
+            original_token_count: u32_from_usize(
+                result.original_token_count,
+                "result.original_token_count",
+                Some(session_id),
+            ),
+            summary_token_count: u32_from_usize(
+                result.summary_token_count,
+                "result.summary_token_count",
+                Some(session_id),
+            ),
+            message_count,
+        })
+        .await
+    {
+        Ok(post_hook) => post_hook,
+        Err(error) => {
+            end_started(config, events, session_id, &compaction_id, &error, false).await;
+            return Err(error);
+        }
+    };
+    for notice in post_hook.notices {
+        config.emit_event(
+            session_id,
+            AgentEventKind::HookNotice {
+                event_name: notice.event_name,
+                message: notice.message,
+                is_error: notice.is_error,
+            },
+        );
+    }
+    if !post_hook.additional_contexts.is_empty() {
+        result.summary = format!(
+            "{}\n\n{}",
+            result.summary,
+            post_hook.additional_contexts.join("\n\n")
+        );
+    }
+
+    // Final validation must precede both writes: a blank boundary would hide the original history.
+    if let Err(error) = SessionCompaction::validate_summary(&result.summary) {
+        let error = anyhow::Error::from(error);
+        end_started(config, events, session_id, &compaction_id, &error, false).await;
+        return Err(error);
+    }
+
+    // The post-compaction hook can take a while: a cancel that arrived during
+    // it must still stop the summary before any boundary is written.
+    if cancel.is_cancelled() {
+        let error = anyhow::anyhow!("Compaction cancelled");
+        end_started(config, events, session_id, &compaction_id, &error, true).await;
+        return Err(error);
+    }
+
+    Ok(SummaryOutcome::Summary(SummarizedHistory {
+        result,
+        compaction_id,
+    }))
+}
+
 /// Summarize the effective history and store the summary boundary.
 ///
 /// Shared by automatic (context threshold) and manual (`/compact`)
@@ -322,265 +706,43 @@ pub(crate) async fn compact_history_with(
 
     let prompt_limit = env.execution_config().and_then(|cfg| cfg.max_prompt_bytes);
     let tool_changes = env.model.profile.capabilities.tool_updates;
-    let token_estimate =
-        crate::session::pruning::estimate_history_tokens(&messages, prompt_limit, tool_changes)
-            .map_err(|e| anyhow::anyhow!("Invalid prompt content in history: {e}"))?;
-
     let turn_id = env.turn_id().to_string();
-    // Where the summary is requested from, by name: what the compaction hooks
-    // are told, and what is built (only when no hook supplies the summary)
-    // for the request. A policy that cannot name one is refused before the
-    // compaction starts.
-    let target = env
-        .session_handle
-        .compaction_target(&config.execution_policy.compaction)
-        .map_err(|error| anyhow::anyhow!("Compaction target unavailable: {error}"))?;
-    let token_estimate_u32 = u32_from_usize(token_estimate, "token_estimate", Some(session_id));
-    let message_count = u32_from_usize(messages.len(), "messages.len", Some(session_id));
-
-    env.require_turn_authority().await?;
-    let pre_hook = config
-        .hooks
-        .run_pre_compaction(PreCompactionRequest {
-            session_id: session_id.clone(),
-            turn_id: turn_id.clone(),
-            cwd: env.cwd().map(|path| path.to_path_buf()),
-            provider: target.provider.clone(),
-            model: target.model.clone(),
-            permission_mode: env.permission_mode().to_string(),
-            trigger: trigger.to_string(),
-            token_estimate: token_estimate_u32,
-            message_count,
-            messages: messages
-                .iter()
-                .map(serde_json::to_value)
-                .collect::<Result<Vec<_>, _>>()?,
-        })
-        .await?;
-    for notice in pre_hook.notices {
-        config.emit_event(
-            session_id,
-            AgentEventKind::HookNotice {
-                event_name: notice.event_name,
-                message: notice.message,
-                is_error: notice.is_error,
-            },
-        );
-    }
-    if pre_hook.should_block {
-        let mut reason = pre_hook
-            .block_reason
-            .unwrap_or_else(|| "compaction blocked by hook".to_string());
-        if !pre_hook.additional_contexts.is_empty() {
-            reason = format!(
-                "{}\n\n{}",
-                reason,
-                pre_hook.additional_contexts.join("\n\n")
-            );
-        }
-        return Ok(CompactionOutcome::Blocked { message: reason });
-    }
-
-    // No hook summary and no model to ask: the session's own provider is the
-    // one that failed to build, so say so now, before the compaction starts.
-    if let Some(error) = main_model_error
-        && pre_hook.custom_summary.is_none()
-        && target.is_session_model()
-    {
-        return Err(anyhow::Error::from(error));
-    }
-
-    // The compaction identity is fixed before the start event so every
-    // related update shares one session-unique ID.
-    let compaction_id = uuid::Uuid::now_v7().to_string();
-
-    emit_compaction_event(
+    let summarized = summarize_history(
         config,
-        session_id,
-        AgentEventKind::CompactionStart {
-            slash_command,
-            token_estimate: token_estimate_u32,
-            compaction_id: Some(compaction_id.clone()),
-        },
-    )
-    .await;
-
-    let summary_source = if pre_hook.custom_summary.is_some() {
-        SummarySource::Hook
-    } else {
-        SummarySource::Model
-    };
-    let mut result = if let Some(summary) = pre_hook.custom_summary {
-        crate::session::compaction::CompactionResult {
-            summary_token_count: summary.len() / 4,
-            summary,
-            original_token_count: token_estimate,
-        }
-    } else {
-        // A provider that cannot be built ends the started compaction like
-        // any other failure. Building another provider can wait (credential
-        // refresh, a mesh lookup), so the run's cancellation stops it: no
-        // request is sent, and the started compaction still gets its
-        // terminal event.
-        let built = tokio::select! {
-            biased;
-            () = env.cancellation_token.cancelled() => {
-                let error = anyhow::anyhow!("Compaction cancelled while preparing its provider");
-                emit_compaction_cancelled(config, session_id, &compaction_id, &error).await;
-                return Err(error);
-            }
-            built = env.session_handle.build_compaction_model(&target) => built,
-        };
-        let built = match built {
-            Ok(built) => built,
-            Err(error) => {
-                let error = anyhow::anyhow!("Compaction provider unavailable: {error}");
-                emit_compaction_failure(config, session_id, &compaction_id, &error).await;
-                return Err(error);
-            }
-        };
-        // Compaction is a paid request: its attempts are recorded against the
-        // initiating cycle and session, never inferred from message history.
-        let ledger = compaction_ledger(config, env, &built);
-        match config
-            .compaction
-            .process_authorized(
-                &messages,
-                prompt_limit,
-                instructions,
-                &crate::session::compaction::CompactionDispatch {
-                    provider: built.provider,
-                    config,
-                    cancel: &env.cancellation_token,
-                    ledger: &ledger,
-                },
-                env.turn_authority(),
-            )
-            .await
-        {
-            Ok(result) => result,
-            Err(error) => {
-                // The cycle budget gate refused a paid compaction dispatch:
-                // nothing was sent. End the cycle as a price-limit stop, as
-                // the main path does, not as a compaction/accounting error.
-                // The started compaction still gets its terminal event.
-                if let Some((cap, spent)) = ledger.operation.budget_refusal() {
-                    let reason = anyhow::anyhow!(
-                        "compaction not dispatched: price limit reached: ${spent:.4} >= ${cap:.2}"
-                    );
-                    emit_compaction_failure(config, session_id, &compaction_id, &reason).await;
-                    return Ok(CompactionOutcome::PriceLimit {
-                        message: format!("Price limit reached: ${spent:.4} >= ${cap:.2}"),
-                    });
-                }
-                let error = anyhow::anyhow!("Compaction failed: {}", error);
-                if env.cancellation_token.is_cancelled() {
-                    emit_compaction_cancelled(config, session_id, &compaction_id, &error).await;
-                } else {
-                    emit_compaction_failure(config, session_id, &compaction_id, &error).await;
-                }
-                return Err(error);
-            }
-        }
-    };
-
-    // A cancel that arrived as the summary finished must not store a boundary:
-    // the user asked for the compaction to stop.
-    if env.cancellation_token.is_cancelled() {
-        let error = anyhow::anyhow!("Compaction cancelled");
-        emit_compaction_cancelled(config, session_id, &compaction_id, &error).await;
-        return Err(error);
-    }
-
-    // A hook-provided summary must be usable on its own, not rescued by post-hook notes.
-    if let Err(error) = SessionCompaction::validate_summary(&result.summary) {
-        let error = anyhow::Error::from(error);
-        emit_compaction_failure(config, session_id, &compaction_id, &error).await;
-        return Err(error);
-    }
-
-    // Appended after validation, like the verbatim prompts, so it can never
-    // rescue an empty summary.
-    if let Some(section) =
-        crate::session::compaction::active_task_section(turn.state.active_task.as_ref())
-    {
-        use crate::session::pruning::{SimpleTokenEstimator, TokenEstimator};
-        result.summary_token_count = result
-            .summary_token_count
-            .saturating_add(SimpleTokenEstimator.estimate(&section));
-        result.summary.push_str("\n\n");
-        result.summary.push_str(&section);
-    }
-
-    if let Err(error) = env.require_turn_authority().await {
-        let error = anyhow::Error::from(error);
-        emit_compaction_failure(config, session_id, &compaction_id, &error).await;
-        return Err(error);
-    }
-    let post_hook = match config
-        .hooks
-        .run_post_compaction(PostCompactionRequest {
-            session_id: session_id.clone(),
-            turn_id,
-            cwd: env.cwd().map(|path| path.to_path_buf()),
-            provider: target.provider.clone(),
-            model: target.model.clone(),
-            permission_mode: env.permission_mode().to_string(),
-            trigger: trigger.to_string(),
-            summary_source,
-            summary: result.summary.clone(),
-            original_token_count: u32_from_usize(
-                result.original_token_count,
-                "result.original_token_count",
-                Some(session_id),
-            ),
-            summary_token_count: u32_from_usize(
-                result.summary_token_count,
-                "result.summary_token_count",
-                Some(session_id),
-            ),
-            message_count,
-        })
-        .await
-    {
-        Ok(post_hook) => post_hook,
-        Err(error) => {
-            emit_compaction_failure(config, session_id, &compaction_id, &error).await;
-            return Err(error);
-        }
-    };
-    for notice in post_hook.notices {
-        config.emit_event(
+        SummaryContext {
+            session: &env.session_handle,
             session_id,
-            AgentEventKind::HookNotice {
-                event_name: notice.event_name,
-                message: notice.message,
-                is_error: notice.is_error,
-            },
-        );
-    }
-    if !post_hook.additional_contexts.is_empty() {
-        result.summary = format!(
-            "{}\n\n{}",
-            result.summary,
-            post_hook.additional_contexts.join("\n\n")
-        );
-    }
-
-    // Final validation must precede both writes: a blank boundary would hide the original history.
-    if let Err(error) = SessionCompaction::validate_summary(&result.summary) {
-        let error = anyhow::Error::from(error);
-        emit_compaction_failure(config, session_id, &compaction_id, &error).await;
-        return Err(error);
-    }
-
-    // The post-compaction hook can take a while: a cancel that arrived during
-    // it must still stop the compaction before any boundary is written.
-    if env.cancellation_token.is_cancelled() {
-        let error = anyhow::anyhow!("Compaction cancelled");
-        emit_compaction_cancelled(config, session_id, &compaction_id, &error).await;
-        return Err(error);
-    }
+            turn_id: &turn_id,
+            cwd: env.cwd(),
+            permission_mode: env.permission_mode(),
+            trigger,
+            instructions,
+            prompt_limit,
+            tool_changes,
+            cancel: &env.cancellation_token,
+            cycle: &env.cycle_accounting,
+            active_task: turn.state.active_task.as_ref(),
+            turn: Some(env),
+            lifecycle: Some(CompactionLifecycle {
+                slash_command,
+                main_model_error,
+            }),
+        },
+        &messages,
+    )
+    .await?;
+    let SummarizedHistory {
+        result,
+        compaction_id,
+    } = match summarized {
+        SummaryOutcome::Summary(summarized) => summarized,
+        SummaryOutcome::Blocked { message } => {
+            return Ok(CompactionOutcome::Blocked { message });
+        }
+        SummaryOutcome::PriceLimit { message } => {
+            return Ok(CompactionOutcome::PriceLimit { message });
+        }
+    };
 
     info!(
         "Compaction generated summary: {} tokens -> {} tokens",

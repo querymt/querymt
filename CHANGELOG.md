@@ -324,6 +324,28 @@
   stored message that is neither a tool record nor a notice-only message. Hooks
   that match `trigger` exhaustively must handle the new value. See
   `docs/docs/agent/hooks.md`.
+- **Delegation handoff seeds the previous owner's compaction summary when the
+  work is continued.** A delegate that takes over a worktree by `handoff_from`
+  starts with the previous owner's latest compaction summary (no model
+  request) when the previous owner's delegation failed or was cancelled, or
+  the new delegate runs the same agent. A different agent after a completed
+  delegation is unchanged. A summary the previous owner worked past is
+  labelled as older. `WorktreeOwnershipTransferred.summary_seeded` is `true`
+  for such a handoff; if the summary cannot be stored the delegation fails
+  before the delegate runs. The delegation planning brief also reuses the
+  parent's compaction summary when only notices, tool records and the
+  `delegate` call follow it. See `docs/docs/agent/delegation.md`.
+- **BREAKING (hooks): `pre_compaction` and `post_compaction` run for worktree
+  handoff summaries, with `trigger = "handoff"`.** A `/worktree handoff` summary
+  (every management surface) now goes through the compaction pipeline: a
+  `pre_compaction` hook can block it (the handoff is refused with the new code
+  `summary_blocked`, and nothing is created) or supply it, `post_compaction` can
+  append to it, and the previous owner's active task is added. When the owner's
+  latest compaction summary is current (only notices and tool records follow it)
+  it is seeded without a request and without hooks. Hooks that match `trigger`
+  exhaustively must handle `handoff`. `HandoffHost::summarize` returns a
+  `HandoffSummary` (`Empty`, `Summary`, `Blocked`). See
+  `docs/docs/agent/hooks.md` and `docs/docs/agent/worktrees.md`.
 - **Isolated delegation starts faster, and its startup is traceable.** The
   time between the `delegate` tool and the delegate's first prompt (3.4 s on a
   1,934-file checkout in one trace, none of it visible) is cut and attributed:
