@@ -2320,6 +2320,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#session-tool-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Session tool inventory
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3790,6 +3801,38 @@
 <li><strong>Falling behind.</strong> A connection that falls behind the agent's event stream catches up from the stored plans, which also covers the rewind announcement (a live hint that is not journaled). For each session where it holds a plan (the sessions it was told about, or that it has active), it is sent what changed meanwhile, as <code>plansChanged</code> and, where the session is active, as the patch and <code>plan_update</code> or <code>plan_removed</code>. A session the connection was never told about is not covered: <code>session/list</code> reports its plans, and its next <code>todowrite</code> is announced. With a store that cannot report plans, the connection forgets what it announced, so the next change is announced again.</li>
 <li><strong>Rejected calls.</strong> Plans are projected when the <code>todowrite</code> call starts, like <code>plan_update</code>, so a call the tool later rejects still changes the listed plan.</li>
 </ul>
+<h3 id="session-tool-inventory">Session tool inventory</h3>
+<p><code>querymt/session/tools</code> tells a client which tools a running session offers the model, where each comes from, which tools are left out and why, and the state of the session's MCP servers. <code>querymt/session/toolsChanged</code> tells it when to ask again. Both are listed in <code>querymt/capabilities</code> (<code>methods</code> and <code>notifications</code>).</p>
+<p><strong>Request.</strong> <code>{ "sessionId": "…" }</code>. The agent answers for every session that runs on it, including sessions of a profile and sessions of a member agent; it looks the session up in its own registry, in the profile runtimes (and their delegates) that are already running, and in a member that hosts it. It never loads or starts a session and never starts a profile runtime for the lookup. A session that is not running, and a session hosted on another mesh node, fail with error <code>-32002</code>.</p>
+<p><strong>Response</strong> (camelCase):</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sessionId</code></td>
+<td>The session.</td>
+</tr>
+<tr>
+<td><code>tools</code></td>
+<td>What the next local turn offers, in the order it offers them: <code>{ name, description, source }</code>.</td>
+</tr>
+<tr>
+<td><code>leftOut</code></td>
+<td>Tools a source provides but the session does not offer: <code>{ name, source, reason, shadowedBy? }</code>. <code>reason</code> is <code>denied</code> (tool policy: allow or deny list, or a source the policy excludes) or <code>shadowed</code> (an earlier source already claimed the name; <code>shadowedBy</code> is that source, also when the claiming tool is itself denied).</td>
+</tr>
+<tr>
+<td><code>servers</code></td>
+<td>The session's MCP servers in session order (agent-provided first, then client-supplied in request order): <code>{ name, origin, status, toolCount, skipKind?, error? }</code>. <code>origin</code> is <code>agent</code> or <code>client</code>; <code>status</code> is <code>connected</code>, <code>skipped</code> (<code>skipKind</code> and the scrubbed <code>error</code> say why) or <code>disconnected</code> (the connection ended after it was connected; a server that died over HTTP may not be noticed). <code>toolCount</code> includes tools another source hides.</td>
+</tr>
+</tbody>
+</table>
+<p>A <code>source</code> is <code>{ "kind": "builtin" }</code>, <code>{ "kind": "provider" }</code> or <code>{ "kind": "mcp", "server": "…" }</code>. Sources claim names in this order: built-in tools, MCP servers in session order, provider tools; the order does not depend on when a server connected. The response never carries a server's arguments, URL, environment values or header values. The turn and the inventory share one computation, so the names in <code>tools</code> are those of the next turn's <code>tools_available</code>.</p>
+<p><strong><code>querymt/session/toolsChanged</code>.</strong> A notification with params <code>{ "session_id": "…" }</code>, sent to every client of the session (the event behind it, <code>tools_changed</code>, is ephemeral). It is a hint to read the inventory again, and it may repeat for one change. It is sent when a <code>session/resume</code> changed the session's MCP servers, when one of its MCP servers announced a changed tool list and the new list was read (no prompt needed), and when a turn offers a different tool set than the session's previous turn (the first turn after the session was started or loaded has no previous set and sends none). It is not sent for a resume that changed no server or for a turn that offers the same tools as the previous one.</p>
 <h2 id="remotemesh-api">Remote/Mesh API</h2>
 <h3 id="mesh-configuration">Mesh Configuration</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-39-1"> 1</a></span>
