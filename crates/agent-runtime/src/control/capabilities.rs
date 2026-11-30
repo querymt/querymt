@@ -41,6 +41,10 @@ pub struct ControlFeatureInfo {
     /// `querymt/session/toolContent` returns complete tool results / arguments.
     #[serde(default)]
     pub session_tool_content: bool,
+    /// `session/resume` replaces the client-supplied MCP servers of a running idle session in
+    /// place.
+    #[serde(default)]
+    pub session_mcp_replace: bool,
     pub schedules: bool,
     pub remote_schedules: bool,
     pub profiles: bool,
@@ -109,6 +113,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         "querymt/session/queue".to_string(),
         "querymt/session/discardQueuedInput".to_string(),
         "querymt/session/runtimeState".to_string(),
+        "querymt/session/tools".to_string(),
         "querymt/session/undo".to_string(),
         "querymt/session/redo".to_string(),
         "querymt/session/undoStack".to_string(),
@@ -192,6 +197,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         crate::acp::shared::QMT_NOTIFICATION_RUNTIME_CHANGED.to_string(),
         crate::acp::shared::QMT_NOTIFICATION_SESSION_PLANS_CHANGED.to_string(),
         crate::acp::shared::QMT_NOTIFICATION_MCP_AUTH_REQUIRED.to_string(),
+        crate::acp::shared::QMT_NOTIFICATION_TOOLS_CHANGED.to_string(),
         crate::control::elicitation_recovery::ELICITATION_RECOVERY_AUTHORITY_NOTIFICATION
             .to_string(),
         crate::control::elicitation_recovery::ELICITATION_RECOVERY_VALIDATION_FAILED_NOTIFICATION
@@ -235,6 +241,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
             session_source_listing: true,
             session_history_window: true,
             session_tool_content: true,
+            session_mcp_replace: true,
             schedules: true,
             remote_schedules: cfg!(feature = "remote") && mesh_enabled,
             profiles: agent.profiles().is_some(),
@@ -248,5 +255,55 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         elicitation_recovery: Some(
             crate::control::elicitation_recovery::ElicitationRecoveryCapability::default(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Covers session-mcp-servers / Capability is advertised.
+    #[tokio::test]
+    async fn capability_is_advertised() {
+        let agent = crate::test_utils::TestAgent::new().await;
+        let capabilities = super::get_capabilities(&agent.handle);
+        let wire = serde_json::to_value(&capabilities).expect("serializes");
+        assert_eq!(wire["features"]["session_mcp_replace"], true);
+
+        // An older agent does not send the flag; clients read it as absent.
+        let mut old = wire;
+        old["features"]
+            .as_object_mut()
+            .expect("features")
+            .remove("session_mcp_replace");
+        let parsed: super::CapabilitiesInfo = serde_json::from_value(old).expect("old payload");
+        assert!(!parsed.features.session_mcp_replace);
+    }
+
+    /// Covers session-tool-inventory / Inventory is advertised, through the
+    /// extension method a client calls.
+    #[tokio::test]
+    async fn inventory_is_advertised() {
+        use crate::send_agent::SendAgent;
+        let agent = crate::test_utils::TestAgent::new().await;
+        let response = agent
+            .handle
+            .ext_method(crate::acp::protocol::ExtRequest::new(
+                "querymt/capabilities",
+                std::sync::Arc::from(
+                    serde_json::value::RawValue::from_string("{}".into()).unwrap(),
+                ),
+            ))
+            .await
+            .expect("capabilities");
+        let wire: serde_json::Value = serde_json::from_str(response.0.get()).unwrap();
+
+        let has = |list: &str, name: &str| {
+            wire[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry == name)
+        };
+        assert!(has("methods", "querymt/session/tools"));
+        assert!(has("notifications", "querymt/session/toolsChanged"));
     }
 }

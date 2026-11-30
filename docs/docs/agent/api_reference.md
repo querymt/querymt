@@ -804,6 +804,25 @@ sequenceDiagram
 - **Falling behind.** A connection that falls behind the agent's event stream catches up from the stored plans, which also covers the rewind announcement (a live hint that is not journaled). For each session where it holds a plan (the sessions it was told about, or that it has active), it is sent what changed meanwhile, as `plansChanged` and, where the session is active, as the patch and `plan_update` or `plan_removed`. A session the connection was never told about is not covered: `session/list` reports its plans, and its next `todowrite` is announced. With a store that cannot report plans, the connection forgets what it announced, so the next change is announced again.
 - **Rejected calls.** Plans are projected when the `todowrite` call starts, like `plan_update`, so a call the tool later rejects still changes the listed plan.
 
+### Session tool inventory
+
+`querymt/session/tools` tells a client which tools a running session offers the model, where each comes from, which tools are left out and why, and the state of the session's MCP servers. `querymt/session/toolsChanged` tells it when to ask again. Both are listed in `querymt/capabilities` (`methods` and `notifications`).
+
+**Request.** `{ "sessionId": "…" }`. The agent answers for every session that runs on it, including sessions of a profile and sessions of a member agent; it looks the session up in its own registry, in the profile runtimes (and their delegates) that are already running, and in a member that hosts it. It never loads or starts a session and never starts a profile runtime for the lookup. A session that is not running, and a session hosted on another mesh node, fail with error `-32002`.
+
+**Response** (camelCase):
+
+| Field | Meaning |
+| --- | --- |
+| `sessionId` | The session. |
+| `tools` | What the next local turn offers, in the order it offers them: `{ name, description, source }`. |
+| `leftOut` | Tools a source provides but the session does not offer: `{ name, source, reason, shadowedBy? }`. `reason` is `denied` (tool policy: allow or deny list, or a source the policy excludes) or `shadowed` (an earlier source already claimed the name; `shadowedBy` is that source, also when the claiming tool is itself denied). |
+| `servers` | The session's MCP servers in session order (agent-provided first, then client-supplied in request order): `{ name, origin, status, toolCount, skipKind?, error? }`. `origin` is `agent` or `client`; `status` is `connected`, `skipped` (`skipKind` and the scrubbed `error` say why) or `disconnected` (the connection ended after it was connected; a server that died over HTTP may not be noticed). `toolCount` includes tools another source hides. |
+
+A `source` is `{ "kind": "builtin" }`, `{ "kind": "provider" }` or `{ "kind": "mcp", "server": "…" }`. Sources claim names in this order: built-in tools, MCP servers in session order, provider tools; the order does not depend on when a server connected. The response never carries a server's arguments, URL, environment values or header values. The turn and the inventory share one computation, so the names in `tools` are those of the next turn's `tools_available`.
+
+**`querymt/session/toolsChanged`.** A notification with params `{ "session_id": "…" }`, sent to every client of the session (the event behind it, `tools_changed`, is ephemeral). It is a hint to read the inventory again, and it may repeat for one change. It is sent when a `session/resume` changed the session's MCP servers, when one of its MCP servers announced a changed tool list and the new list was read (no prompt needed), and when a turn offers a different tool set than the session's previous turn (the first turn after the session was started or loaded has no previous set and sends none). It is not sent for a resume that changed no server or for a turn that offers the same tools as the previous one.
+
 ## Remote/Mesh API
 
 ### Mesh Configuration

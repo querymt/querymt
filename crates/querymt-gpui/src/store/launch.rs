@@ -49,6 +49,11 @@ pub struct LaunchRequest {
     /// Agent mode to start in; `None` uses the launch default. The default
     /// itself is not changed by a launch.
     pub mode: Option<String>,
+    /// MCP servers (ids of saved servers and connectors) to attach to the new
+    /// session: the start page's choice for this agent
+    /// ([`AgentsStore::launch_mcp`]). Only a session on this machine gets
+    /// them.
+    pub mcp: Vec<String>,
 }
 
 /// Why a launch did not produce a session.
@@ -197,9 +202,15 @@ fn peer_detail(transport: &str, active: u64) -> String {
     }
 }
 
-/// `session/new` params: workspace, profile and worktree placement.
-pub fn new_session_params(cwd: &str, profile: &str, worktree: WorktreeMode) -> Value {
-    let mut params = json!({ "cwd": cwd, "mcpServers": [] });
+/// `session/new` params: workspace, profile, worktree placement and the
+/// `mcpServers` to attach (`servers`, ACP objects with their secrets).
+pub fn new_session_params(
+    cwd: &str,
+    profile: &str,
+    worktree: WorktreeMode,
+    servers: Vec<Value>,
+) -> Value {
+    let mut params = json!({ "cwd": cwd, "mcpServers": servers });
     let mut querymt = serde_json::Map::new();
     if profile != DEFAULT_PROFILE {
         querymt.insert("profile_id".into(), json!(profile));
@@ -554,6 +565,8 @@ pub(crate) fn websocket_fixture(address: &str) -> AgentsStore {
         }],
         prefs: Default::default(),
         launch: Default::default(),
+        mcp: Default::default(),
+        mcp_live: Default::default(),
         open_sessions: Default::default(),
         requests: Vec::new(),
         runtime: Default::default(),
@@ -601,10 +614,15 @@ mod tests {
     #[test]
     fn new_session_meta_carries_profile_and_worktree() {
         assert_eq!(
-            new_session_params("/w", DEFAULT_PROFILE, WorktreeMode::Local),
+            new_session_params("/w", DEFAULT_PROFILE, WorktreeMode::Local, Vec::new()),
             json!({ "cwd": "/w", "mcpServers": [] })
         );
-        let p = new_session_params("/w", "review", WorktreeMode::WorktreeWithChanges);
+        let p = new_session_params(
+            "/w",
+            "review",
+            WorktreeMode::WorktreeWithChanges,
+            Vec::new(),
+        );
         assert_eq!(
             p.pointer("/_meta/querymt/profile_id"),
             Some(&json!("review"))
@@ -613,7 +631,7 @@ mod tests {
             p.pointer("/_meta/querymt/sessionWorkspace"),
             Some(&json!({ "execution": "worktree", "includeLocalChanges": true }))
         );
-        let w = new_session_params("/w", DEFAULT_PROFILE, WorktreeMode::Worktree);
+        let w = new_session_params("/w", DEFAULT_PROFILE, WorktreeMode::Worktree, Vec::new());
         assert_eq!(w.pointer("/_meta/querymt/profile_id"), None);
         assert_eq!(
             w.pointer("/_meta/querymt/sessionWorkspace/execution"),
@@ -671,6 +689,7 @@ mod tests {
             model: None,
             reasoning: None,
             mode: None,
+            mcp: Vec::new(),
         }
     }
 

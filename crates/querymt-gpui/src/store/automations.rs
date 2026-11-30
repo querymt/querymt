@@ -377,6 +377,7 @@ async fn create(
                         path,
                         profile,
                         super::launch::WorktreeMode::Local,
+                        Vec::new(),
                     ),
                 )
                 .await
@@ -465,6 +466,8 @@ pub(crate) fn schedule_ui_fixture() -> AgentsStore {
         configs: vec![config],
         prefs: Default::default(),
         launch: Default::default(),
+        mcp: Default::default(),
+        mcp_live: Default::default(),
         open_sessions: Default::default(),
         requests: Vec::new(),
         runtime: HashMap::from([(id, runtime)]),

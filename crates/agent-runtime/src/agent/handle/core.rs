@@ -11,10 +11,17 @@ pub(crate) const SKIPPED_MCP_SERVERS_META_KEY: &str = "skippedMcpServers";
 /// still being created, which can be before the client listens for the new
 /// session, so the response carries the same information.
 fn with_skipped_mcp_servers(
-    mut meta: Option<serde_json::Map<String, serde_json::Value>>,
+    meta: Option<serde_json::Map<String, serde_json::Value>>,
     state: &crate::agent::core::McpToolState,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
-    let skipped = state.skipped_servers();
+    with_skipped_list(meta, &state.skipped_servers())
+}
+
+/// [`with_skipped_mcp_servers`] for a given list; an empty list adds nothing.
+pub(super) fn with_skipped_list(
+    mut meta: Option<serde_json::Map<String, serde_json::Value>>,
+    skipped: &[crate::control::notifications::SkippedMcpServer],
+) -> Option<serde_json::Map<String, serde_json::Value>> {
     if skipped.is_empty() {
         return meta;
     }
@@ -22,8 +29,7 @@ fn with_skipped_mcp_servers(
     let namespace = map
         .entry(crate::acp::shared::QUERYMT_META_NAMESPACE.to_string())
         .or_insert_with(|| serde_json::json!({}));
-    if let (Some(namespace), Ok(value)) =
-        (namespace.as_object_mut(), serde_json::to_value(&skipped))
+    if let (Some(namespace), Ok(value)) = (namespace.as_object_mut(), serde_json::to_value(skipped))
     {
         namespace.insert(SKIPPED_MCP_SERVERS_META_KEY.to_string(), value);
     }
@@ -1370,6 +1376,7 @@ mod skipped_mcp_meta_tests {
         state.set_skipped_servers(vec![
             SkippedMcpServer::auth_required("linear"),
             SkippedMcpServer::auth_unavailable("corp", "idp unreachable"),
+            SkippedMcpServer::connect_failed("broken", "process exited"),
         ]);
         let mut existing = serde_json::Map::new();
         existing.insert("other".into(), serde_json::json!(1));
@@ -1380,6 +1387,10 @@ mod skipped_mcp_meta_tests {
         assert_eq!(skipped[0]["provider_id"], "mcp:linear");
         assert!(skipped[0].get("error").is_none());
         assert_eq!(skipped[1]["error"], "idp unreachable");
+        assert_eq!(skipped[0]["kind"], "auth_required");
+        assert_eq!(skipped[1]["kind"], "auth_unavailable");
+        assert_eq!(skipped[2]["kind"], "connect_failed");
+        assert_eq!(skipped[2]["error"], "process exited");
     }
 }
 

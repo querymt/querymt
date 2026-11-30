@@ -1242,6 +1242,14 @@ pub struct McpClientHandler {
     tasks: bool,
     /// Approval lists, checked against refreshed tool lists.
     permissions: crate::config::Permissions,
+    /// The connection attempt this handler belongs to
+    /// ([`McpToolState::begin_connect`][crate::agent::core::McpToolState::begin_connect]).
+    /// Refreshes of a replaced or removed connection are dropped. `None`:
+    /// not tracked (preconnected peers, tests).
+    generation: Option<u64>,
+    /// The settings of a client-supplied server, whose error text is scrubbed
+    /// of its secrets before it is logged (`scrub_mcp_error`).
+    scrub: Option<crate::config::McpServerConfig>,
 }
 
 impl McpClientHandler {
@@ -1263,7 +1271,24 @@ impl McpClientHandler {
             router: Default::default(),
             tasks: false,
             permissions: Default::default(),
+            generation: None,
+            scrub: None,
         }
+    }
+
+    /// Scrub the error text of this (client-supplied) server before logging.
+    #[must_use]
+    pub fn with_scrub(mut self, scrub: Option<crate::config::McpServerConfig>) -> Self {
+        self.scrub = scrub;
+        self
+    }
+
+    /// Tie this handler to a connection attempt, so it only refreshes the
+    /// tool state while its connection is the server's current one.
+    #[must_use]
+    pub fn with_generation(mut self, generation: u64) -> Self {
+        self.generation = Some(generation);
+        self
     }
 
     /// Check refreshed tool lists against these approval lists.
@@ -1436,8 +1461,27 @@ impl ClientHandler for McpClientHandler {
     }
 
     async fn on_tool_list_changed(&self, context: NotificationContext<RoleClient>) -> () {
+        use crate::agent::core::ListChange;
         use querymt::mcp::adapter::McpToolAdapter;
 
+        // A connection that is not published yet is listed again when it is
+        // published; touching the tool state now would publish it early. A
+        // replaced or removed connection must not write its server back.
+        match self
+            .tool_state
+            .classify_list_change(&self.server_name, self.generation)
+        {
+            ListChange::Current => {}
+            ListChange::Pending => return,
+            ListChange::Obsolete => {
+                log::debug!(
+                    "session={} server='{}': ignoring tools/list_changed of a replaced connection",
+                    self.session_id,
+                    self.server_name,
+                );
+                return;
+            }
+        }
         let peer = context.peer;
         // Fetch first; the snapshot is only touched once the listing is in.
         match peer.list_all_tools().await {
@@ -1459,13 +1503,26 @@ impl ClientHandler for McpClientHandler {
                 }
 
                 // Replaces only this server's tools (its skills are kept) and
-                // clears the tools hash.
-                self.tool_state
-                    .replace_server(&self.server_name, Some(&adapters), None);
+                // clears the tools hash. Refused when the connection was
+                // replaced or removed while the list was fetched.
+                if !self.tool_state.replace_server_if_current(
+                    &self.server_name,
+                    self.generation,
+                    Some(&adapters),
+                    None,
+                ) {
+                    return;
+                }
                 crate::agent::mcp::warn_unmatched_permissions(
                     &self.permissions,
                     &self.tool_state.load(),
                     Some(&self.server_name),
+                );
+                // Tell the session's clients without waiting for a prompt
+                // (design D7, item 2).
+                self.event_sink.emit_ephemeral(
+                    &self.session_id,
+                    querymt_agent_core::events::AgentEventKind::ToolsChanged,
                 );
 
                 log::info!(
@@ -1479,7 +1536,7 @@ impl ClientHandler for McpClientHandler {
                     "session={} server='{}': failed to refresh tool list: {}",
                     self.session_id,
                     self.server_name,
-                    e,
+                    crate::agent::mcp::loggable_mcp_error(&e.to_string(), self.scrub.as_ref()),
                 );
             }
         }
@@ -1489,20 +1546,39 @@ impl ClientHandler for McpClientHandler {
         // Skills ride on resources. Ineligible servers (no skills extension or
         // a dotted name) change nothing. An eligible server is registered even
         // when this listing fails, so refresh-on-miss can retry; a failed
-        // listing keeps the previous skills.
+        // listing keeps the previous skills. A connection that is not
+        // published yet is listed again when it is published.
+        if self
+            .tool_state
+            .classify_list_change(&self.server_name, self.generation)
+            != crate::agent::core::ListChange::Current
+        {
+            return;
+        }
         if !crate::skills::mcp::is_skill_server(&self.server_name, &context.peer) {
             return;
         }
-        self.tool_state
-            .register_skill_server(&self.server_name, &context.peer);
+        if !self.tool_state.register_skill_server_if_current(
+            &self.server_name,
+            self.generation,
+            &context.peer,
+        ) {
+            return;
+        }
         let Some(skills) =
             crate::skills::mcp::discover_server_skills(&self.server_name, &context.peer).await
         else {
             return;
         };
         let count = skills.len();
-        self.tool_state
-            .replace_server(&self.server_name, None, Some(&skills));
+        if !self.tool_state.replace_server_if_current(
+            &self.server_name,
+            self.generation,
+            None,
+            Some(&skills),
+        ) {
+            return;
+        }
         log::info!(
             "session={} server='{}': MCP skill list refreshed ({count} skills)",
             self.session_id,

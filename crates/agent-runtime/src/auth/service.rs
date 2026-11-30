@@ -160,6 +160,19 @@ pub struct AuthProviderStatus {
     pub env_var_name: Option<String>,
     pub supports_oauth: bool,
     pub preferred_method: Option<String>,
+    /// URL of the declaration of an OAuth MCP server (`mcp:<server>`), so a
+    /// client can attach the server to a session; absent for model providers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_url: Option<String>,
+    /// Ids of the profiles that declare this OAuth MCP server (`mcp:<server>`):
+    /// a session of one of them has the server already. Empty for model
+    /// providers and for a server only the agent configuration declares.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_profiles: Vec<String>,
+    /// The agent configuration declares this OAuth MCP server. For an agent
+    /// without profiles, every session has it already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mcp_agent_config: bool,
 }
 
 /// Result of `start_flow`.
@@ -442,6 +455,9 @@ impl OAuthService {
                     env_var_name,
                     supports_oauth,
                     preferred_method,
+                    mcp_url: None,
+                    mcp_profiles: Vec::new(),
+                    mcp_agent_config: false,
                 });
             }
             Ok::<_, String>(providers)

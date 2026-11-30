@@ -348,6 +348,27 @@ pub struct ExtNotification {
 /// NOT serializable — local lifecycle only.
 pub struct Shutdown;
 
+/// Get this session's runtime (MCP servers and tool state, execution permit,
+/// working directory). A server change runs in the request's task and works on
+/// it directly (design D1).
+///
+/// NOT serializable — local actors only.
+pub struct GetRuntime;
+
+/// Reply of [`GetRuntime`].
+#[derive(kameo::Reply)]
+pub struct SessionRuntimeReply(pub std::sync::Arc<crate::agent::core::SessionRuntime>);
+
+/// Get this session's tool inventory: the tools a local turn would offer now,
+/// the ones left out and why, and the MCP servers (`querymt/session/tools`).
+///
+/// NOT serializable — local actors only.
+pub struct GetToolInventory;
+
+/// Reply of [`GetToolInventory`].
+#[derive(kameo::Reply)]
+pub struct ToolInventoryReply(pub crate::control::tool_inventory::ToolInventoryResponse);
+
 // ══════════════════════════════════════════════════════════════════════════
 //  Remote-ready messages (new for kameo mesh support)
 // ══════════════════════════════════════════════════════════════════════════

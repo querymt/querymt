@@ -168,7 +168,18 @@ impl WireLog {
         if !self.enabled() {
             return;
         }
-        let seq = self.push(EventKind::Request, method, params, text);
+        // `mcpServers` (session/new, session/load, session/resume) carry the
+        // secrets of the user's saved servers: never record their values.
+        let seq = match redact_mcp_servers(params) {
+            Some(params) => {
+                let text = serde_json::json!({
+                    "jsonrpc": "2.0", "id": id, "method": method, "params": &params
+                })
+                .to_string();
+                self.push(EventKind::Request, method, &params, &text)
+            }
+            None => self.push(EventKind::Request, method, params, text),
+        };
         self.inner.borrow_mut().requests.insert(id, seq);
     }
 
@@ -329,6 +340,45 @@ fn chunk_text(params: &Value) -> String {
         .to_string()
 }
 
+const REDACTED: &str = "[redacted]";
+
+/// `params` with the URL, arguments and environment / header values of every
+/// `mcpServers` entry replaced, or `None` when there is nothing to hide. The
+/// server names, transport and command stay (the app's state file has them).
+fn redact_mcp_servers(params: &Value) -> Option<Value> {
+    let servers = params.get("mcpServers")?.as_array()?;
+    if servers.is_empty() {
+        return None;
+    }
+    let mut params = params.clone();
+    for server in params["mcpServers"].as_array_mut()? {
+        let Some(obj) = server.as_object_mut() else {
+            *server = Value::String(REDACTED.into());
+            continue;
+        };
+        for (key, value) in obj.iter_mut() {
+            match key.as_str() {
+                "name" | "type" | "command" => {}
+                "env" | "headers" => {
+                    // Keep the names, hide the values.
+                    if let Some(pairs) = value.as_array_mut() {
+                        for pair in pairs {
+                            match pair.get_mut("value") {
+                                Some(v) => *v = Value::String(REDACTED.into()),
+                                None => *pair = Value::String(REDACTED.into()),
+                            }
+                        }
+                    } else {
+                        *value = Value::String(REDACTED.into());
+                    }
+                }
+                _ => *value = Value::String(REDACTED.into()),
+            }
+        }
+    }
+    Some(params)
+}
+
 /// One line saying what a message carries.
 fn preview(method: &str, params: &Value) -> String {
     if method == "session/update"
@@ -449,6 +499,40 @@ mod tests {
         );
         assert_eq!(events[1].preview, "Read a.rs · pending");
         assert_eq!(events[2].merged, 1);
+    }
+
+    /// The secrets of attached MCP servers never reach the recorded body or
+    /// preview; names, transport and command do.
+    #[test]
+    fn mcp_server_secrets_are_not_recorded() {
+        let log = recording();
+        let params = json!({ "sessionId": "s", "cwd": "/w", "mcpServers": [
+            { "name": "docs", "command": "/bin/docs", "args": ["--token=abc123"],
+              "env": [{ "name": "KEY", "value": "envsecret" }] },
+            { "type": "http", "name": "api", "url": "https://h/mcp?key=urlsecret",
+              "headers": [{ "name": "Authorization", "value": "Bearer token123" }] },
+        ] });
+        let text =
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "session/load", "params": &params })
+                .to_string();
+        log.sent_request(3, "session/load", &params, &text);
+        let events = log.events();
+        let e = &events[0];
+        for secret in ["abc123", "envsecret", "urlsecret", "token123"] {
+            assert!(!e.body.text.contains(secret), "{}", e.body.text);
+            assert!(!e.preview.contains(secret), "{}", e.preview);
+        }
+        for kept in [
+            "docs",
+            "/bin/docs",
+            "KEY",
+            "api",
+            "Authorization",
+            "\"id\":3",
+        ] {
+            assert!(e.body.text.contains(kept), "{kept}: {}", e.body.text);
+        }
+        assert_eq!(e.session.as_deref(), Some("s"));
     }
 
     #[test]

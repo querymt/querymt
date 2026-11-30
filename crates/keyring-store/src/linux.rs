@@ -4,6 +4,7 @@ use std::{io, path::PathBuf, sync::Arc};
 
 use keyring_core::{CredentialStore, api::CredentialStoreApi};
 
+#[cfg(feature = "zbus-secret-service")]
 mod secret_service;
 #[cfg(feature = "systemd-credentials")]
 mod systemd;
@@ -105,7 +106,17 @@ fn select<T>(
 fn probe(backend: Backend) -> io::Result<Arc<CredentialStore>> {
     match backend {
         Backend::SecretService => {
-            secret_service::Store::new().map(|store| store as Arc<CredentialStore>)
+            #[cfg(feature = "zbus-secret-service")]
+            {
+                secret_service::Store::new().map(|store| store as Arc<CredentialStore>)
+            }
+            #[cfg(not(feature = "zbus-secret-service"))]
+            {
+                Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "Secret Service support was disabled at build time",
+                ))
+            }
         }
         Backend::Systemd => {
             #[cfg(feature = "systemd-credentials")]

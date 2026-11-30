@@ -48,9 +48,16 @@ iana-time-zone = "0.1"
 # Fuzzy, typo-tolerant matching behind every search box (src/search.rs).
 frizbee = "0.13"
 limu = "~0.2"
+# Validates the URL of a saved MCP server and reads its host (store/mcp_servers.rs).
+url.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs.workspace = true
+# Secrets of saved MCP servers live in the OS credential store (store/mcp_secrets.rs).
+# Default features, so Linux gets Secret Service and systemd credentials too. Not in
+# the workspace-hack; the crate is a hakari final-exclude.
+querymt-keyring-store = { path = "../keyring-store" }
+keyring-core.workspace = true
 # Only carries the `hot-reload` feature (`hot-patch` above): Cargo unifies
 # features per package, so it switches on hot-reload in the same GPUI that
 # gpui-kit builds. No source refers to it. Keep the `=` pin equal to gpui-kit's

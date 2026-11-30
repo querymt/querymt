@@ -23,7 +23,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-#[cfg(feature = "remote")]
 use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
@@ -761,6 +760,22 @@ pub struct ProfileRuntimeManager<C = Arc<dyn ProfileCatalog>> {
     /// runtimes. Protocol parsing stays out of the TOML profile catalog: this
     /// context is threaded into the normal runtime builders instead.
     dotagents_workspace: Option<PathBuf>,
+    /// The OAuth MCP servers every profile declares, shared with each runtime
+    /// built here so a session accepts a connector another profile declares
+    /// (design D13 of `attach-session-mcp-servers`). Filled by
+    /// [`Self::mcp_servers`] before the first runtime is built, and refreshed
+    /// by every later call (every auth status and MCP sign-in makes one, and
+    /// so does every catalog reload once it was filled).
+    shared_oauth_servers: crate::agent::mcp::SharedOAuthServers,
+    /// Whether [`Self::shared_oauth_servers`] was filled.
+    oauth_servers_read: AtomicBool,
+    /// The MCP declarations last read from each catalog profile, kept for a
+    /// profile (or a whole catalog) that cannot be read the next time.
+    catalog_mcp_servers: StdMutex<BTreeMap<String, Vec<(String, crate::config::McpServerConfig)>>>,
+    /// Held for the whole of [`Self::mcp_servers`]: reads do not overlap, so
+    /// an older read can neither put back a profile a newer one dropped nor
+    /// publish its list over a newer one.
+    mcp_read: Mutex<()>,
     #[cfg(feature = "remote")]
     mesh: StdMutex<Option<crate::agent::remote::MeshHandle>>,
 }
@@ -798,9 +813,19 @@ where
             generation: AtomicU64::new(0),
             lifecycle: Mutex::new(()),
             dotagents_workspace: None,
+            shared_oauth_servers: Default::default(),
+            oauth_servers_read: AtomicBool::new(false),
+            catalog_mcp_servers: StdMutex::new(BTreeMap::new()),
+            mcp_read: Mutex::new(()),
             #[cfg(feature = "remote")]
             mesh: StdMutex::new(None),
         }
+    }
+
+    /// The OAuth MCP servers of all profiles, as last read; shared with the
+    /// runtimes built here.
+    pub fn shared_oauth_servers(&self) -> &crate::agent::mcp::SharedOAuthServers {
+        &self.shared_oauth_servers
     }
 
     pub async fn list_profiles(&self) -> Result<Vec<ProfileMetadata>> {
@@ -846,6 +871,12 @@ where
         for runtime in stale_runtimes {
             runtime.agent.handle().shutdown().await;
         }
+        // The declarations may have changed: a resume validates the OAuth
+        // servers a client brings against the current ones, not those of
+        // the last auth status.
+        if self.oauth_servers_read.load(Ordering::Acquire) {
+            self.mcp_servers().await;
+        }
         Ok(profiles)
     }
 
@@ -879,6 +910,12 @@ where
             if self.shutdown.load(Ordering::Acquire) {
                 return Err(anyhow!("profile runtime manager is shut down"));
             }
+            // A session may be resumed with a connector of another profile
+            // before any client asked for the auth status: the shared list is
+            // filled before any runtime is returned or built.
+            if !self.oauth_servers_read.load(Ordering::Acquire) {
+                self.mcp_servers().await;
+            }
             if let Some(runtime) = self.runtimes.lock().await.get(profile_id).cloned() {
                 return Ok(runtime);
             }
@@ -901,6 +938,7 @@ where
                             document,
                             self.shared_infra.clone(),
                             self.dotagents_workspace.clone(),
+                            self.shared_oauth_servers.clone(),
                         )
                         .await?,
                     );
@@ -1095,36 +1133,23 @@ where
     }
 
     /// Every MCP server declaration across profiles, labelled with its source
-    /// (`profile <id>` or `profile <id> (.agents)`).
+    /// (`profile <id>` or `profile <id> (.agents)`). Also refreshes the OAuth
+    /// servers shared with the runtimes ([`Self::shared_oauth_servers`]).
     ///
     /// Reads each catalog profile (its `[[mcp]]` entries and the MCP servers
     /// of its `.agents/` layers), so servers are known before a profile
     /// runtime exists, and the running profile runtimes, whose configuration
     /// carries the `.agents/` servers they were actually built with. A profile
-    /// that fails to load is skipped with a warning.
+    /// that fails to load keeps the declarations last read from it, with a
+    /// warning; a catalog that cannot be listed keeps all of them, so one
+    /// broken file does not take away the connectors of the others.
     pub async fn mcp_servers(&self) -> Vec<(String, crate::config::McpServerConfig)> {
-        let mut out = Vec::new();
-        match self.catalog.list_profiles().await {
-            Ok(profiles) => {
-                for metadata in profiles {
-                    match self.catalog.load_profile(&metadata.id).await {
-                        Ok(document) => {
-                            out.extend(self.profile_mcp_servers(&metadata.id, &document.config))
-                        }
-                        Err(error) => warn!(
-                            profile_id = %metadata.id,
-                            error = %format!("{error:#}"),
-                            "skipping profile while collecting MCP servers"
-                        ),
-                    }
-                }
-            }
-            Err(error) => {
-                warn!(error = %format!("{error:#}"), "cannot list profiles for MCP servers")
-            }
-        }
+        // One read at a time: the cache and the shared list are only ever
+        // replaced by the read that started last.
+        let _read = self.mcp_read.lock().await;
+        let mut out = self.catalog_mcp_declarations().await;
         for runtime in self.materialized_runtimes().await {
-            let source = format!("profile {} (running)", runtime.profile_id());
+            let source = crate::mcp_auth::profile_source(runtime.profile_id(), Some("running"));
             out.extend(
                 runtime
                     .agent()
@@ -1132,6 +1157,64 @@ where
                     .into_iter()
                     .map(|server| (source.clone(), server)),
             );
+        }
+        self.shared_oauth_servers
+            .set(out.iter().map(|(_, server)| server.clone()));
+        self.oauth_servers_read.store(true, Ordering::Release);
+        out
+    }
+
+    /// The MCP declarations of each catalog profile (see [`Self::mcp_servers`]).
+    async fn catalog_mcp_declarations(&self) -> Vec<(String, crate::config::McpServerConfig)> {
+        let cache = || {
+            self.catalog_mcp_servers
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+        };
+        let profiles = match self.catalog.list_profiles().await {
+            Ok(profiles) => profiles,
+            Err(error) => {
+                warn!(
+                    error = %format!("{error:#}"),
+                    "cannot list profiles for MCP servers; keeping the servers last read"
+                );
+                return cache()
+                    .values()
+                    .flat_map(|servers| servers.iter().cloned())
+                    .collect();
+            }
+        };
+        // `None`: the profile could not be read; what the cache holds for it
+        // when this read is published stands.
+        let mut fresh = Vec::with_capacity(profiles.len());
+        for metadata in profiles {
+            let servers = match self.catalog.load_profile(&metadata.id).await {
+                Ok(document) => Some(self.profile_mcp_servers(&metadata.id, &document.config)),
+                Err(error) => {
+                    warn!(
+                        profile_id = %metadata.id,
+                        error = %format!("{error:#}"),
+                        "cannot load profile for MCP servers; keeping the servers last read"
+                    );
+                    None
+                }
+            };
+            fresh.push((metadata.id, servers));
+        }
+        // Profiles no longer listed are dropped; one that failed to load
+        // keeps what was last read from it.
+        let mut cache = cache();
+        let listed: std::collections::HashSet<&str> =
+            fresh.iter().map(|(id, _)| id.as_str()).collect();
+        cache.retain(|id, _| listed.contains(id.as_str()));
+        let mut out = Vec::new();
+        for (id, servers) in fresh {
+            if let Some(servers) = servers {
+                cache.insert(id.clone(), servers);
+            }
+            if let Some(servers) = cache.get(&id) {
+                out.extend(servers.iter().cloned());
+            }
         }
         out
     }
@@ -1173,7 +1256,7 @@ where
         profile_id: &str,
         config: &Config,
     ) -> Vec<(String, crate::config::McpServerConfig)> {
-        let source = format!("profile {profile_id}");
+        let source = crate::mcp_auth::profile_source(profile_id, None);
         let mut out: Vec<_> = config
             .mcp_servers()
             .map(|server| (source.clone(), server.clone()))
@@ -1184,7 +1267,7 @@ where
         }
         match crate::dotagents::resolve_for_builder(None, Some(options), None) {
             Ok(Some(manifest)) => {
-                let dotagents_source = format!("profile {profile_id} (.agents)");
+                let dotagents_source = crate::mcp_auth::profile_source(profile_id, Some(".agents"));
                 out.extend(
                     crate::dotagents::DotagentsMcpPlan::from_manifest(&manifest)
                         .servers
@@ -1444,9 +1527,12 @@ impl ProfileRuntimeManager<Arc<dyn ProfileCatalog>> {
     ) -> Self {
         let profile_id = runtime.profile_id().to_string();
         let fingerprint = runtime.metadata.fingerprint.clone();
+        // The prebuilt runtime's list becomes the shared one.
+        let shared_oauth_servers = runtime.agent.handle().config.shared_oauth_servers.clone();
         Self {
             catalog,
             shared_infra,
+            shared_oauth_servers,
             active_profile_id: Mutex::new(profile_id.clone()),
             runtimes: Mutex::new(HashMap::from([(profile_id.clone(), Arc::new(runtime))])),
             building_runtimes: Mutex::new(HashMap::new()),
@@ -1456,6 +1542,9 @@ impl ProfileRuntimeManager<Arc<dyn ProfileCatalog>> {
             generation: AtomicU64::new(0),
             lifecycle: Mutex::new(()),
             dotagents_workspace: None,
+            oauth_servers_read: AtomicBool::new(false),
+            catalog_mcp_servers: StdMutex::new(BTreeMap::new()),
+            mcp_read: Mutex::new(()),
             #[cfg(feature = "remote")]
             mesh: StdMutex::new(None),
         }
@@ -1466,6 +1555,7 @@ async fn build_profile_runtime(
     document: ProfileDocument,
     mut shared_infra: AgentInfra,
     dotagents_workspace: Option<PathBuf>,
+    shared_oauth_servers: crate::agent::mcp::SharedOAuthServers,
 ) -> Result<ProfileRuntime> {
     let metadata = document.metadata;
     let provider_lock = if document.provider_mode == ProfileProviderMode::Legacy {
@@ -1487,6 +1577,7 @@ async fn build_profile_runtime(
         Agent::builder_from_config_value(document.config, dotagents_workspace.as_deref())?;
     let agent = builder
         .with_profile_id(metadata.id.clone())
+        .with_shared_oauth_servers(shared_oauth_servers)
         .infra(shared_infra)
         .build()
         .await?;

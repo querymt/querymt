@@ -66,6 +66,7 @@ pub struct AgentConfigBuilder {
     snapshot_gc_config: querymt_agent_services::snapshot::GcConfig,
     pending_elicitations: crate::elicitation::PendingElicitationMap,
     mcp_servers: Vec<McpServerConfig>,
+    shared_oauth_servers: crate::agent::mcp::SharedOAuthServers,
     session_mcp_attachment_source: Arc<dyn SessionMcpAttachmentSource>,
     schedule_repository: Option<Arc<dyn crate::session::repository::ScheduleRepository>>,
     knowledge_store: Option<Arc<dyn crate::knowledge::KnowledgeStore>>,
@@ -126,6 +127,7 @@ impl AgentConfigBuilder {
             snapshot_gc_config: querymt_agent_services::snapshot::GcConfig::default(),
             pending_elicitations: Arc::new(Mutex::new(std::collections::HashMap::new())),
             mcp_servers: Vec::new(),
+            shared_oauth_servers: Default::default(),
             session_mcp_attachment_source: Arc::new(NoopSessionMcpAttachmentSource),
             schedule_repository,
             knowledge_store,
@@ -180,6 +182,7 @@ impl AgentConfigBuilder {
             snapshot_gc_config: querymt_agent_services::snapshot::GcConfig::default(),
             pending_elicitations: Arc::new(Mutex::new(std::collections::HashMap::new())),
             mcp_servers: Vec::new(),
+            shared_oauth_servers: Default::default(),
             session_mcp_attachment_source: Arc::new(NoopSessionMcpAttachmentSource),
             schedule_repository,
             knowledge_store,
@@ -189,6 +192,17 @@ impl AgentConfigBuilder {
             workspace_service: None,
             repository_knowledge: None,
         }
+    }
+
+    /// Share the OAuth MCP servers the agent's other profiles declare (the
+    /// profile runtime manager keeps them current).
+    #[must_use]
+    pub fn with_shared_oauth_servers(
+        mut self,
+        servers: crate::agent::mcp::SharedOAuthServers,
+    ) -> Self {
+        self.shared_oauth_servers = servers;
+        self
     }
 
     /// Build the final [`AgentConfig`].
@@ -230,6 +244,7 @@ impl AgentConfigBuilder {
             snapshot_gc_config: self.snapshot_gc_config,
             pending_elicitations: self.pending_elicitations,
             mcp_servers: self.mcp_servers,
+            shared_oauth_servers: self.shared_oauth_servers,
             session_mcp_attachment_source: self.session_mcp_attachment_source,
             schedule_repository: self.schedule_repository,
             knowledge_store: self.knowledge_store,
@@ -509,6 +524,14 @@ impl AgentConfigBuilder {
     /// Sets the tool configuration.
     pub fn with_tool_config(mut self, config: ToolConfig) -> Self {
         self.tool_config = config;
+        self
+    }
+
+    /// Keeps client-supplied MCP servers under the allow list and the tool
+    /// policy (`strict_tools`). By default a client-supplied server is not
+    /// hidden by them (design D14).
+    pub fn with_strict_mcp_tools(mut self, strict: bool) -> Self {
+        self.tool_config.strict_mcp = strict;
         self
     }
 

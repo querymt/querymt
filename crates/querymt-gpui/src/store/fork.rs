@@ -146,6 +146,16 @@ impl AgentsStore {
         open: bool,
         cx: &mut Context<Self>,
     ) {
+        // The fork starts with the servers attached to its source. The agent
+        // does not start the fork (`fork_params` sends none); the
+        // `session/load` that opens it carries them.
+        if let Ok(fork_id) = result {
+            self.copy_attached_mcp(
+                &SessionKey::new(agent_id, source_id),
+                &SessionKey::new(agent_id, fork_id),
+                cx,
+            );
+        }
         let Some(rt) = self.runtime.get_mut(agent_id) else {
             return;
         };

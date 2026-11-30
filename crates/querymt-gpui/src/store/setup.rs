@@ -308,6 +308,8 @@ mod tests {
             }],
             prefs: Prefs::default(),
             launch: LaunchState::default(),
+            mcp: Default::default(),
+            mcp_live: Default::default(),
             open_sessions: Default::default(),
             requests: Vec::new(),
             runtime: HashMap::from([("a".to_string(), AgentRuntime { state, ..runtime })]),
@@ -405,6 +407,8 @@ mod tests {
             env_var_name: None,
             supports_oauth: true,
             preferred_method: None,
+            mcp_url: None,
+            ..Default::default()
         }];
         rt.models = super::super::parse_models(&json!({ "models": [
             { "id": "codex/m", "provider": "codex", "model": "m" }

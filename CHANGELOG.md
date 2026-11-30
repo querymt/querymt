@@ -4,6 +4,23 @@
 
 ### Added
 
+- **Session tool inventory: `querymt/session/tools` and
+  `querymt/session/toolsChanged`.** `querymt/session/tools` (`{ "sessionId" }`)
+  returns the tools a running session offers the model with their source
+  (`builtin`, `provider`, or `mcp` with the server), the tools left out with
+  their reason (`denied`, or `shadowed` by an earlier source), and the session's
+  MCP servers with origin (`agent` / `client`), status (`connected`, `skipped`,
+  `disconnected`), tool count and, for a skipped server, the kind and error. It
+  never reports arguments, URLs, environment or header values. A session that is
+  not running or is hosted on another node fails with `-32002`; nothing is
+  loaded. MCP servers claim tool names in session order (agent-provided first),
+  whatever order they connected in. `querymt/session/toolsChanged`
+  (`{ "session_id" }`, from the new ephemeral `AgentEventKind::ToolsChanged`) is
+  a hint, which may repeat, to read the inventory again: it is sent after a
+  resume changed the servers, when a server announced a new tool list and when a
+  turn offers another tool set than the previous one. Both are listed in
+  `querymt/capabilities`. Additive; the payload types are `control::tool_inventory`
+  (typeshare).
 - **Subcommands in the slash-command catalog.** An `available_commands_update`
   entry may carry `_meta.querymt.subcommands`, a list of `{ "name",
   "description" }` objects next to `source`, `effect`, `input` and `accepts`;
@@ -255,9 +272,52 @@
   `SnapshotBackend::link_object_source(worktree, objects_dir, baseline_commit)`
   is a no-op by default; `GitSnapshotBackend` implements it. `CapturedWorkingState`
   gains no fields and no existing signature changes.
+- **OAuth MCP servers of any profile can be attached by a client; `mcp_url` in
+  the auth status.** The auth status entry of an `mcp:<server>` login now
+  carries `mcp_url` (the declared URL; omitted for providers and by older
+  agents). A client-supplied HTTP server that asks for OAuth
+  (`_meta.querymt.auth`) is accepted when the agent configuration or any profile
+  declares it with that name and URL; the OAuth settings still come from the
+  declaration. Declarations of one name that disagree are not accepted.
+  `McpConnectContext::for_agent` and `AgentConfigBuilder::with_shared_oauth_servers`
+  are new. The entry also carries `mcp_profiles` (ids of the profiles that
+  declare the server) and `mcp_agent_config: true` when the agent configuration
+  declares it; both are left out otherwise. QueryMT Desktop uses them to mark a
+  connector of the launch profile "From profile" on the start page. The profile
+  runtime manager reads every profile's declarations once before it builds its
+  first runtime, so a session can be resumed with another profile's connector
+  before any client asked for the auth status; a profile that cannot be read
+  keeps the declarations last read from it.
+- **`strict_tools` in `[agent]`.** Keeps MCP servers a client attaches under the
+  `tools` allow-list and the tool policy (see Behavior changes). Default
+  `false`. `AgentBuilder::strict_tools` and
+  `AgentConfigBuilder::with_strict_mcp_tools` set it from code.
 
 ### Behavior changes
 
+- **MCP servers a client attaches are no longer hidden by the agent's `tools`
+  allow-list.** A client-supplied server whose name no agent-provided server
+  uses has its tools and skills offered although `tools` does not list them
+  and although the policy is built-in only; before, they were all left out as
+  `denied`. The deny list still applies, and a client server with the name of
+  one of the agent's own servers keeps the agent's rules. Set
+  `strict_tools = true` in `[agent]` for the old behavior. `ToolConfig` gains
+  the fields `attached` and `strict_mcp`.
+- **A tool call runs the tool that was offered for its name.** Dispatch applies
+  the tool policy the way the offered list does: under a built-in-only policy,
+  a tool an attached server offers runs on that server even when an agent
+  server provides the same name, and under a provider-only policy an MCP tool
+  named like a built-in runs instead of the built-in. A call of a name no
+  included source provides (also one an older `tool_updates` list still
+  offers), or that a provider listing its tools does not list, gets the error
+  result "tool 'x' is not available" and does not run; before, it could run a
+  tool the policy excluded or go to the provider. Parameter validation and
+  scheduling (execution class, declared file access) follow the tool that runs.
+  A call also stays on the server and definition its model request offered:
+  when that server stops listing the tool mid-run, the call is not available
+  instead of running on another server that provides the name.
+  `ToolsAvailable` is no longer repeated after a server change that left the
+  offered tools the same.
 - **Isolated delegation starts faster, and its startup is traceable.** The
   time between the `delegate` tool and the delegate's first prompt (3.4 s on a
   1,934-file checkout in one trace, none of it visible) is cut and attributed:
@@ -976,6 +1036,65 @@
 
 ### Breaking
 
+- **BREAKING: `SessionRegistry::resume_session`, `materialize_session_actor` and
+  `merged_mcp_servers` are removed.** Every resume goes through
+  `SessionMaterializer`, which records which servers the client supplied; the
+  removed path did not, so attached servers lost their tools under an allow-list.
+  `McpToolState::new` takes the adapters (`Vec<Arc<McpToolAdapter>>`), and
+  `McpToolSnapshot` loses `tool_defs` (read the adapters of `tools` or
+  `servers`) and `tools_hash`.
+- **BREAKING: duplicate `mcpServers` names are rejected.** `session/new`,
+  `session/load` and `session/resume` fail with `-32602` naming the duplicate
+  when `mcpServers` holds two servers with the same `name`; the last one used to
+  win silently. Nothing is created, loaded or changed. An invalid
+  client-supplied server (bad `socket_path`, OAuth that the agent configuration
+  does not declare, an invalid header) is likewise rejected before any server
+  of the request connects. Sessions with a runtime MCP attachment source now
+  order attached servers before client-supplied ones (they used to come
+  after), so an attached server wins a tool name it shares with a client
+  server.
+- **BREAKING: a client-supplied MCP server that fails to connect is skipped and
+  reported.** A process that does not start, a failed handshake or tool listing,
+  or no answer within 60 seconds no longer fails `session/new` or
+  `session/load`: the session starts with the other servers and the server is
+  reported in `_meta.querymt.skippedMcpServers` and through
+  `querymt/session/mcpAuthRequired` (also the transient `McpServerAuthRequired`
+  event). Both gain `kind`: `auth_required`, `auth_unavailable`,
+  `connect_failed` or `unsupported_remote`; a payload without it reads as
+  `auth_required`. Connection failures of servers from the agent configuration
+  still fail session setup, with no time limit. The error text of a skipped
+  client-supplied server carries no URL query, fragment or credentials, no URL
+  query value of 8 characters or more (as written, decoded or encoded), and no
+  environment or header value of that length.
+- **BREAKING: `session_configured` no longer carries MCP server secrets.**
+  Each server in `mcp_servers` lists `env_names` / `header_names` instead of
+  `env` / `headers` values, drops `args`, and its `url` is reduced to scheme,
+  host, port and path (typeshare `McpServerInfo` changes shape). Events already
+  stored keep the values they were written with and still load; the old fields
+  are ignored when read.
+- **BREAKING (ACP behaviour): `session/resume` replaces the client-supplied MCP
+  servers of an idle running session in place.** A resume used to ignore
+  `mcpServers` for a session that was already running. Now the list replaces the
+  session's client-supplied servers: added and changed servers (compared by name
+  and settings; the order of servers, environment variables and headers does not
+  matter, the order of arguments does) are connected, dropped ones are closed,
+  unchanged connected ones are left alone, and a client-supplied server that is
+  skipped or whose connection the agent saw end (a stdio process exited; a dead
+  HTTP server may go unnoticed) is tried again. Servers from the agent
+  configuration, `.agents/mcp.json` and runtime attachments stay (an empty list
+  removes only client-supplied servers, and removing one that overrode an agent
+  server connects the agent's again; if that fails the resume fails and nothing
+  changes). The session is not restarted: approvals, mode, model and history stay
+  and no session start or end hook runs. While a turn runs a changed list is
+  rejected ("MCP servers can only change while the session is idle"); a prompt
+  that arrives during a change waits for it. The list is one per session for all
+  clients. `session/load` of a running session still ignores `mcpServers`.
+  Every `session/resume` response of a local session now lists the servers the
+  session skips in `_meta.querymt.skippedMcpServers` (left out when none);
+  resuming a session hosted on another node
+  reports each requested server with kind `unsupported_remote` and does not apply
+  it. `querymt/capabilities` reports `features.session_mcp_replace: true`
+  (`ControlFeatureInfo` gains the field; it defaults to `false` when absent).
 - **BREAKING (Rust API): wire types moved to `querymt-agent-protocol-types`.**
   `impl From<McpServerConfig> for McpServerInfo` is replaced by
   `McpServerConfig::server_info()`, and `AccountingSnapshot::from_reducer` /

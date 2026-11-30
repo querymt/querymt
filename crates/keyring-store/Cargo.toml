@@ -1,0 +1,44 @@
+[package]
+name = "querymt-keyring-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native keyring-core credential store selection shared by QueryMT applications"
+
+# Only depends on keyring-core and the platform stores. Listed in the hakari
+# `final-excludes`, so it carries no workspace-hack dependency.
+[features]
+default = ["zbus-secret-service", "systemd-credentials"]
+zbus-secret-service = ["dep:secret-service", "dep:zbus", "dep:async-io", "dep:futures-lite"]
+systemd-credentials = ["dep:base64", "dep:libc", "dep:getrandom", "dep:sha2", "dep:socket2", "dep:rustix", "dep:serde_json"]
+
+[dependencies]
+keyring-core.workspace = true
+log.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dirs.workspace = true
+linux-keyutils-keyring-store.workspace = true
+secret-service = { workspace = true, optional = true }
+zbus = { version = "5", optional = true }
+async-io = { version = "2", optional = true }
+futures-lite = { version = "2", optional = true }
+serde_json = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+sha2 = { version = "0.11", optional = true }
+getrandom = { version = "0.4", optional = true }
+socket2 = { version = "0.6", features = ["all"], optional = true }
+rustix = { version = "1", features = ["net", "process"], optional = true }
+libc = { version = "0.2", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

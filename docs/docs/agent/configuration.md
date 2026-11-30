@@ -520,7 +520,23 @@ auth = { type = "oauth", scopes = ["read"] }
 - **Without a login:** the server is skipped, the session starts with the
   remaining servers, and clients receive a `querymt/session/mcpAuthRequired`
   notification (also the transient `McpServerAuthRequired` event) naming the
-  provider id. Other connection failures still fail session setup.
+  provider id. The same entry is in `_meta.querymt.skippedMcpServers` of the
+  session response and carries a `kind`: `auth_required` (no usable
+  credentials), `auth_unavailable` (authorization could not be checked, with
+  the error) or, for a server a client supplied, `connect_failed`. A payload
+  without `kind` means `auth_required`.
+- **Connection failures:** a server a client supplied in `mcpServers` that
+  passes validation but fails to connect (process does not start, handshake or
+  tool listing fails) is skipped the same way with kind `connect_failed` and
+  the error text, instead of failing session setup. It must finish connecting
+  and listing its tools within 60 seconds (fixed, not configurable); after
+  that the attempt is stopped, including a started stdio process, and the
+  server is skipped with an error naming the limit. The error text has no URL
+  query, fragment or credentials and no environment or header value of 8
+  characters or more. A server from the agent configuration keeps failing
+  session setup on any other connection failure, with no time limit. Invalid
+  client-supplied servers (duplicate names, bad `socket_path`, undeclared
+  OAuth) fail the request instead.
 - **Availability:** a completed login applies to sessions that connect their
   MCP servers afterwards (new, loaded, resumed, forked), without restarting the
   agent. Sessions that are already running keep their current connections. If a

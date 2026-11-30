@@ -13,7 +13,7 @@ use querymt::chat::ReasoningEffort;
 
 use crate::acp::client_bridge::ClientBridgeSender;
 use crate::acp::protocol::AuthMethod;
-use crate::agent::core::{AgentMode, SnapshotPolicy, ToolConfig, ToolPolicy};
+use crate::agent::core::{AgentMode, SnapshotPolicy, ToolConfig};
 use crate::agent::session_mcp::SessionMcpAttachmentSource;
 use crate::config::{DelegationWaitPolicy, McpServerConfig, RuntimeExecutionPolicy, ToolRef};
 use crate::delegation::roster::AgentRoster;
@@ -27,6 +27,46 @@ use crate::tools::ToolRegistry;
 use querymt_agent_core::events::{AgentEventKind, DurableEvent};
 use querymt_agent_index::WorkspaceIndexManagerActor;
 use querymt_agent_services::event_sink::EventSink;
+
+/// A tool the session offers, with its source.
+#[derive(Debug, Clone)]
+pub struct OfferedTool {
+    pub tool: querymt::chat::Tool,
+    pub source: crate::control::tool_inventory::ToolSource,
+}
+
+/// What a tool name of a model request was offered as: the MCP tool of one
+/// server (with the definition the model saw), or a built-in or provider tool.
+#[derive(Clone)]
+pub(crate) enum OfferedBinding {
+    Mcp(Arc<querymt::mcp::adapter::McpToolAdapter>),
+    Other,
+}
+
+/// The binding of every name a model request offered, taken from the same
+/// MCP snapshot as the request's tool list. A call of that request runs what
+/// its name was bound to, never what the name resolves to later.
+#[derive(Clone, Default)]
+pub(crate) struct OfferedBindings(HashMap<String, OfferedBinding>);
+
+impl OfferedBindings {
+    pub(crate) fn get(&self, name: &str) -> Option<&OfferedBinding> {
+        self.0.get(name)
+    }
+
+    /// Keep only the names `keep` accepts (the request's final tool list).
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.0.retain(|name, _| keep(name));
+    }
+}
+
+/// The tools a session offers (by name) and the ones it leaves out, see
+/// [`AgentConfig::tool_inventory`].
+#[derive(Debug, Clone)]
+pub struct ToolInventory {
+    pub offered: Vec<OfferedTool>,
+    pub left_out: Vec<crate::control::tool_inventory::LeftOutTool>,
+}
 
 #[derive(Clone)]
 #[doc(hidden)]
@@ -99,6 +139,11 @@ pub struct AgentConfig {
     /// MCP servers defined in the TOML `[[mcp]]` section.
     /// These are merged into every `NewSessionRequest` automatically.
     pub mcp_servers: Vec<McpServerConfig>,
+    /// OAuth MCP servers the agent's other profiles declare, shared with the
+    /// profile runtime manager (empty without profiles). A client-supplied
+    /// server that asks for OAuth is also accepted when one of these declares
+    /// it.
+    pub shared_oauth_servers: crate::agent::mcp::SharedOAuthServers,
 
     // ── Execution config ─────────────────────────────────────────
     pub max_steps: Option<usize>,
@@ -381,13 +426,8 @@ impl AgentConfig {
             .map_err(|e| agent_client_protocol::Error::internal_error().data(e.to_string()))
     }
 
-    /// Collects available tools based on current configuration.
-    ///
-    /// `tool_config_override` is the per-session tool configuration captured at the
-    /// start of a turn (from `SessionActor.tool_config`). When `Some`, it takes
-    /// precedence over the global `AgentConfig.tool_config`, allowing runtime
-    /// mutations via `SetAllowedTools` / `SetDeniedTools` / `SetToolPolicy` to
-    /// take effect. When `None`, falls back to the global config.
+    /// Collects the tools offered to the model: [`Self::tool_inventory`]'s
+    /// `offered` definitions, ordered by name.
     pub fn collect_tools(
         &self,
         provider: &dyn querymt::LLMProvider,
@@ -395,61 +435,174 @@ impl AgentConfig {
         tool_config_override: Option<&crate::agent::core::ToolConfig>,
         tool_set: &crate::tools::ToolSet,
     ) -> Vec<querymt::chat::Tool> {
-        let config = tool_config_override.unwrap_or(&self.tool_config);
-        let with_builtin = matches!(
-            config.policy,
-            ToolPolicy::BuiltInOnly | ToolPolicy::BuiltInAndProvider
-        );
-        let with_provider = matches!(
-            config.policy,
-            ToolPolicy::ProviderOnly | ToolPolicy::BuiltInAndProvider
-        );
+        self.collect_bound_tools(provider, runtime, tool_config_override, tool_set)
+            .0
+    }
 
-        // One entry per tool name, ordered by name (bytes). The first source to
-        // claim a name wins, in the order a call is resolved at dispatch
-        // (built-in, MCP, provider), so the definition offered to the model is
-        // the tool that runs. A claimed-but-disallowed tool stays `None`: it
-        // still shadows the later sources, which dispatch would never reach.
-        let mut offered: BTreeMap<String, Option<querymt::chat::Tool>> = BTreeMap::new();
-        let mut offer = |tool: querymt::chat::Tool, allowed: bool| {
-            offered
-                .entry(tool.function.name.clone())
-                .or_insert_with(|| allowed.then_some(tool));
+    /// [`Self::collect_tools`], with what each offered name is bound to.
+    pub(crate) fn collect_bound_tools(
+        &self,
+        provider: &dyn querymt::LLMProvider,
+        runtime: Option<&crate::agent::core::SessionRuntime>,
+        tool_config_override: Option<&crate::agent::core::ToolConfig>,
+        tool_set: &crate::tools::ToolSet,
+    ) -> (Vec<querymt::chat::Tool>, OfferedBindings) {
+        let (inventory, bindings) =
+            self.bound_tool_inventory(Some(provider), runtime, tool_config_override, tool_set);
+        let tools = inventory
+            .offered
+            .into_iter()
+            .map(|offered| offered.tool)
+            .collect();
+        (tools, bindings)
+    }
+
+    /// The one computation of "which tools does this session offer", with
+    /// where each tool comes from and why the others are left out. A turn
+    /// (through [`Self::collect_tools`]) and `querymt/session/tools` share it.
+    ///
+    /// `tool_config_override` is the per-session tool configuration captured at the
+    /// start of a turn (from `SessionActor.tool_config`). When `Some`, it takes
+    /// precedence over the global `AgentConfig.tool_config`, allowing runtime
+    /// mutations via `SetAllowedTools` / `SetDeniedTools` / `SetToolPolicy` to
+    /// take effect. When `None`, falls back to the global config.
+    ///
+    /// Sources claim names in the order a call is resolved at dispatch
+    /// (`ToolTarget::resolve`, which applies the same policy rules):
+    /// built-in, MCP servers in session server order, provider. The offered
+    /// definition of a name is the one that runs. A tool of a source the
+    /// tool policy excludes is `denied` and claims no name; a tool whose name
+    /// is already claimed is `shadowed` (also when it is denied, and also when
+    /// the claiming tool is itself denied: dispatch would never reach it);
+    /// any other tool claims its name and is offered when the tool config
+    /// allows it, else `denied`. Without a provider (one that cannot be built)
+    /// no provider tools exist.
+    pub fn tool_inventory(
+        &self,
+        provider: Option<&dyn querymt::LLMProvider>,
+        runtime: Option<&crate::agent::core::SessionRuntime>,
+        tool_config_override: Option<&crate::agent::core::ToolConfig>,
+        tool_set: &crate::tools::ToolSet,
+    ) -> ToolInventory {
+        self.bound_tool_inventory(provider, runtime, tool_config_override, tool_set)
+            .0
+    }
+
+    /// [`Self::tool_inventory`], with what each offered name is bound to.
+    fn bound_tool_inventory(
+        &self,
+        provider: Option<&dyn querymt::LLMProvider>,
+        runtime: Option<&crate::agent::core::SessionRuntime>,
+        tool_config_override: Option<&crate::agent::core::ToolConfig>,
+        tool_set: &crate::tools::ToolSet,
+    ) -> (ToolInventory, OfferedBindings) {
+        use crate::control::tool_inventory::{LeftOutReason, LeftOutTool, ToolSource};
+        use querymt::tool_decorator::CallFunctionTool;
+
+        let config = tool_config_override.unwrap_or(&self.tool_config);
+        let with_builtin = config.includes_builtin();
+        let with_provider = config.includes_provider();
+
+        // One entry per tool name, ordered by name (bytes).
+        let mut claimed: HashMap<String, ToolSource> = HashMap::new();
+        let mut offered: BTreeMap<String, OfferedTool> = BTreeMap::new();
+        let mut left_out: Vec<LeftOutTool> = Vec::new();
+        let mut bindings = OfferedBindings::default();
+        let mut visit = |tool: querymt::chat::Tool,
+                         source: ToolSource,
+                         binding: OfferedBinding,
+                         source_included: bool,
+                         allowed: bool| {
+            let name = tool.function.name.clone();
+            if let Some(by) = claimed.get(&name) {
+                left_out.push(LeftOutTool {
+                    name,
+                    source,
+                    reason: LeftOutReason::Shadowed,
+                    shadowed_by: Some(by.clone()),
+                });
+                return;
+            }
+            if !source_included {
+                left_out.push(LeftOutTool {
+                    name,
+                    source,
+                    reason: LeftOutReason::Denied,
+                    shadowed_by: None,
+                });
+                return;
+            }
+            claimed.insert(name.clone(), source.clone());
+            if allowed {
+                bindings.0.insert(name.clone(), binding);
+                offered.insert(name, OfferedTool { tool, source });
+            } else {
+                left_out.push(LeftOutTool {
+                    name,
+                    source,
+                    reason: LeftOutReason::Denied,
+                    shadowed_by: None,
+                });
+            }
         };
 
         // Built-in tools are matched by bare name.
-        if with_builtin {
-            for tool in tool_set.definitions() {
-                let allowed = config.allows(ToolRef::builtin(&tool.function.name));
-                offer(tool, allowed);
-            }
+        for tool in tool_set.definitions() {
+            let allowed = config.allows(ToolRef::builtin(&tool.function.name));
+            visit(
+                tool,
+                ToolSource::builtin(),
+                OfferedBinding::Other,
+                with_builtin,
+                allowed,
+            );
         }
 
-        // MCP tools (when a runtime is present and the policy includes them;
-        // the policy was already chosen with MCP in mind in
-        // builder_from_config) are matched with their serving server. One
-        // snapshot is loaded, so tools and defs are from the same generation.
-        if let (Some(runtime), true) = (runtime, with_provider) {
+        // MCP tools, server by server in session order (the snapshot order,
+        // so it does not depend on when a server connected), are matched with
+        // their serving server. One snapshot is loaded, so everything is from
+        // the same generation. The policy was already chosen with MCP in mind
+        // in builder_from_config.
+        if let Some(runtime) = runtime {
             let snapshot = runtime.mcp_tool_state.load();
-            for tool in &snapshot.tool_defs {
-                let name = &tool.function.name;
-                let target = match snapshot.tools.get(name) {
-                    Some(adapter) => ToolRef::mcp(adapter.server_name(), name),
-                    None => ToolRef::builtin(name),
-                };
-                offer(tool.clone(), config.allows(target));
+            for server in &snapshot.servers {
+                for adapter in &server.tools {
+                    let tool = adapter.descriptor();
+                    let allowed = config.allows(ToolRef::mcp(&server.name, &tool.function.name));
+                    // An attached server is offered under any policy (D14).
+                    let included = config.includes_mcp_server(&server.name);
+                    visit(
+                        tool,
+                        ToolSource::mcp(&server.name),
+                        OfferedBinding::Mcp(Arc::clone(adapter)),
+                        included,
+                        allowed,
+                    );
+                }
             }
         }
 
         // Provider tools are matched by bare name.
-        if with_provider && let Some(provider_tools) = provider.tools() {
+        if let Some(provider_tools) = provider.and_then(|provider| provider.tools()) {
             for tool in provider_tools.iter().cloned::<querymt::chat::Tool>() {
                 let allowed = config.allows(ToolRef::builtin(&tool.function.name));
-                offer(tool, allowed);
+                visit(
+                    tool,
+                    ToolSource::provider(),
+                    OfferedBinding::Other,
+                    with_provider,
+                    allowed,
+                );
             }
         }
 
-        offered.into_values().flatten().collect()
+        (
+            ToolInventory {
+                offered: offered.into_values().collect(),
+                left_out,
+            },
+            bindings,
+        )
     }
 
     pub fn execution_config_snapshot(&self) -> SessionExecutionConfig {
@@ -579,6 +732,7 @@ mod tests {
     /// resolves to at dispatch: built-in, then MCP, then provider.
     #[tokio::test]
     async fn request_tool_list_offers_each_name_once_in_dispatch_precedence() {
+        use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness};
         let (config, _td) = make_config().await;
         let builtin = config
             .tool_registry
@@ -586,13 +740,15 @@ mod tests {
             .expect("shell is built in")
             .function
             .description;
-        let state = crate::agent::core::McpToolState::new(
-            HashMap::new(),
-            vec![
-                chat_tool("shell", "mcp shell"),
-                chat_tool("clash", "mcp clash"),
-            ],
-        );
+        let harness = McpHarness::start(HarnessOptions {
+            tools: vec!["shell", "clash"],
+            ..HarnessOptions::default()
+        })
+        .await;
+        let state = crate::agent::core::McpToolState::new(vec![
+            harness.adapter("shell"),
+            harness.adapter("clash"),
+        ]);
         let runtime = crate::agent::core::SessionRuntime::new(None, HashMap::new(), state);
 
         let tools = offered_tools(
@@ -606,7 +762,7 @@ mod tests {
         );
 
         assert_eq!(description_of(&tools, "shell"), builtin);
-        assert_eq!(description_of(&tools, "clash"), "mcp clash");
+        assert_eq!(description_of(&tools, "clash"), "harness tool");
         assert_eq!(description_of(&tools, "only_provider"), "provider");
     }
 
@@ -821,5 +977,287 @@ mod tests {
         let map = config.pending_elicitations();
         let locked = map.try_lock().unwrap();
         assert!(locked.is_empty());
+    }
+
+    // ── Tool inventory ─────────────────────────────────────────────────
+
+    mod inventory {
+        use super::*;
+        use crate::control::tool_inventory::{LeftOutReason, LeftOutTool, ToolSource};
+        use crate::test_utils::mcp_harness::{HarnessOptions, McpHarness};
+
+        async fn server(name: &'static str, tools: Vec<&'static str>) -> McpHarness {
+            McpHarness::start(HarnessOptions {
+                tools,
+                server_name: name,
+                ..Default::default()
+            })
+            .await
+        }
+
+        /// A runtime whose tool state has `servers` published in this order.
+        fn runtime_with(
+            servers: &[(&str, &McpHarness)],
+        ) -> Arc<crate::agent::core::SessionRuntime> {
+            let state = crate::agent::core::McpToolState::empty();
+            let order: Vec<String> = servers.iter().map(|(name, _)| name.to_string()).collect();
+            state.set_server_order(&order);
+            for (name, harness) in servers {
+                state.publish_server(
+                    crate::agent::core::ServerPublication {
+                        server: name.to_string(),
+                        tools: harness.adapters.values().cloned().collect(),
+                        skills: None,
+                        skill_peer: None,
+                        oauth: false,
+                    },
+                    None,
+                );
+            }
+            crate::agent::core::SessionRuntime::new(None, HashMap::new(), state)
+        }
+
+        fn inventory(
+            config: &AgentConfig,
+            runtime: &crate::agent::core::SessionRuntime,
+            tool_config: Option<&crate::agent::core::ToolConfig>,
+        ) -> ToolInventory {
+            let provider: Arc<dyn querymt::LLMProvider> =
+                Arc::new(crate::test_utils::SharedLlmProvider::new(
+                    crate::test_utils::MockLlmProvider::new(),
+                    Vec::new(),
+                ));
+            let tool_set = crate::tools::ToolSet::new(
+                Arc::clone(&config.tool_registry),
+                crate::tools::ToolRegistry::new(),
+            );
+            config.tool_inventory(
+                Some(provider.as_ref()),
+                Some(runtime),
+                tool_config,
+                &tool_set,
+            )
+        }
+
+        fn offered_source<'a>(inventory: &'a ToolInventory, name: &str) -> Option<&'a ToolSource> {
+            inventory
+                .offered
+                .iter()
+                .find(|offered| offered.tool.function.name == name)
+                .map(|offered| &offered.source)
+        }
+
+        fn left_out<'a>(inventory: &'a ToolInventory, name: &str, server: &str) -> &'a LeftOutTool {
+            inventory
+                .left_out
+                .iter()
+                .find(|tool| tool.name == name && tool.source == ToolSource::mcp(server))
+                .unwrap_or_else(|| panic!("`{name}` of `{server}` is left out"))
+        }
+
+        fn deny(specs: &[&str]) -> crate::agent::core::ToolConfig {
+            crate::agent::core::ToolConfig {
+                deny: specs.iter().map(|spec| spec.parse().unwrap()).collect(),
+                ..Default::default()
+            }
+        }
+
+        #[tokio::test]
+        async fn built_in_and_mcp_tools_are_listed() {
+            let (config, _td) = make_config().await;
+            let docs = server("docs", vec!["search"]).await;
+            let runtime = runtime_with(&[("docs", &docs)]);
+
+            let inventory = inventory(&config, &runtime, None);
+
+            assert_eq!(
+                offered_source(&inventory, "read_tool"),
+                Some(&ToolSource::builtin())
+            );
+            assert_eq!(
+                offered_source(&inventory, "search"),
+                Some(&ToolSource::mcp("docs"))
+            );
+            assert!(inventory.left_out.is_empty());
+            // `collect_tools` is the offered side of the same computation.
+            let offered: Vec<_> = inventory
+                .offered
+                .iter()
+                .map(|offered| offered.tool.function.name.clone())
+                .collect();
+            let collected = offered_tools(&config, &runtime, Vec::new());
+            assert_eq!(names_of(&collected), offered);
+        }
+
+        #[tokio::test]
+        async fn denied_mcp_tool() {
+            let (config, _td) = make_config().await;
+            let docs = server("docs", vec!["delete", "search"]).await;
+            let runtime = runtime_with(&[("docs", &docs)]);
+
+            let inventory = inventory(&config, &runtime, Some(&deny(&["docs.delete"])));
+
+            let left = left_out(&inventory, "delete", "docs");
+            assert_eq!(left.reason, LeftOutReason::Denied);
+            assert_eq!(left.shadowed_by, None);
+            assert!(offered_source(&inventory, "delete").is_none());
+            assert!(offered_source(&inventory, "search").is_some());
+        }
+
+        #[tokio::test]
+        async fn shadowed_mcp_tool() {
+            let (config, _td) = make_config().await;
+            let fs = server("fs", vec!["read_tool"]).await;
+            let runtime = runtime_with(&[("fs", &fs)]);
+
+            let inventory = inventory(&config, &runtime, None);
+
+            let left = left_out(&inventory, "read_tool", "fs");
+            assert_eq!(left.reason, LeftOutReason::Shadowed);
+            assert_eq!(left.shadowed_by, Some(ToolSource::builtin()));
+            assert_eq!(
+                offered_source(&inventory, "read_tool"),
+                Some(&ToolSource::builtin())
+            );
+        }
+
+        #[tokio::test]
+        async fn mcp_tools_excluded_by_tool_policy() {
+            let (config, _td) = make_config().await;
+            let docs = server("docs", vec!["search", "fetch"]).await;
+            let runtime = runtime_with(&[("docs", &docs)]);
+            let built_in_only = crate::agent::core::ToolConfig {
+                policy: ToolPolicy::BuiltInOnly,
+                ..Default::default()
+            };
+
+            let inventory = inventory(&config, &runtime, Some(&built_in_only));
+
+            for name in ["search", "fetch"] {
+                let left = left_out(&inventory, name, "docs");
+                assert_eq!(left.reason, LeftOutReason::Denied, "{name}");
+                assert!(offered_source(&inventory, name).is_none());
+            }
+            assert!(offered_source(&inventory, "read_tool").is_some());
+        }
+
+        /// An attached server is offered under a built-in-only policy and an
+        /// allow list without MCP entries; its denied tool is left out (D14).
+        #[tokio::test]
+        async fn attached_server_past_allow_list_and_policy() {
+            let (config, _td) = make_config().await;
+            let docs = server("docs", vec!["search", "delete"]).await;
+            let runtime = runtime_with(&[("docs", &docs)]);
+            let mut restricted = crate::agent::core::ToolConfig {
+                policy: ToolPolicy::BuiltInOnly,
+                allow: Some(["read_tool".parse().unwrap()].into_iter().collect()),
+                deny: ["docs.delete".parse().unwrap()].into_iter().collect(),
+                ..Default::default()
+            };
+
+            // Not attached: everything of `docs` is left out.
+            let inventory = inventory(&config, &runtime, Some(&restricted));
+            assert!(offered_source(&inventory, "search").is_none());
+            assert_eq!(
+                left_out(&inventory, "search", "docs").reason,
+                LeftOutReason::Denied
+            );
+
+            restricted.attached = ["docs".to_string()].into_iter().collect();
+            let inventory = inventory_of(&config, &runtime, &restricted);
+            assert_eq!(
+                offered_source(&inventory, "search"),
+                Some(&ToolSource::mcp("docs"))
+            );
+            assert_eq!(
+                left_out(&inventory, "delete", "docs").reason,
+                LeftOutReason::Denied
+            );
+            // The allow list still limits the built-ins.
+            assert!(offered_source(&inventory, "shell").is_none());
+            assert!(offered_source(&inventory, "read_tool").is_some());
+        }
+
+        fn inventory_of(
+            config: &AgentConfig,
+            runtime: &crate::agent::core::SessionRuntime,
+            tool_config: &crate::agent::core::ToolConfig,
+        ) -> ToolInventory {
+            inventory(config, runtime, Some(tool_config))
+        }
+
+        #[tokio::test]
+        async fn denied_built_in_still_shadows() {
+            let (config, _td) = make_config().await;
+            let docs = server("docs", vec!["shell"]).await;
+            let runtime = runtime_with(&[("docs", &docs)]);
+
+            let inventory = inventory(&config, &runtime, Some(&deny(&["shell"])));
+
+            let built_in = inventory
+                .left_out
+                .iter()
+                .find(|tool| tool.name == "shell" && tool.source == ToolSource::builtin())
+                .expect("the built-in is left out");
+            assert_eq!(built_in.reason, LeftOutReason::Denied);
+            let left = left_out(&inventory, "shell", "docs");
+            assert_eq!(left.reason, LeftOutReason::Shadowed);
+            assert_eq!(left.shadowed_by, Some(ToolSource::builtin()));
+            assert!(offered_source(&inventory, "shell").is_none());
+        }
+
+        #[tokio::test]
+        async fn two_mcp_servers_with_the_same_tool_name() {
+            let (config, _td) = make_config().await;
+            let fs = server("fs", vec!["search"]).await;
+            let docs = server("docs", vec!["search"]).await;
+            let runtime = runtime_with(&[("fs", &fs), ("docs", &docs)]);
+
+            let inventory = inventory(&config, &runtime, None);
+
+            assert_eq!(
+                offered_source(&inventory, "search"),
+                Some(&ToolSource::mcp("fs"))
+            );
+            let left = left_out(&inventory, "search", "docs");
+            assert_eq!(left.reason, LeftOutReason::Shadowed);
+            assert_eq!(left.shadowed_by, Some(ToolSource::mcp("fs")));
+        }
+
+        #[tokio::test]
+        async fn same_precedence_after_a_server_was_attached_later() {
+            let (config, _td) = make_config().await;
+            let a = server("a", vec!["search"]).await;
+            let b = server("b", vec!["search"]).await;
+            let state = crate::agent::core::McpToolState::empty();
+            state.set_server_order(&["a".to_string(), "b".to_string()]);
+            let publish = |name: &str, harness: &McpHarness| {
+                state.publish_server(
+                    crate::agent::core::ServerPublication {
+                        server: name.to_string(),
+                        tools: harness.adapters.values().cloned().collect(),
+                        skills: None,
+                        skill_peer: None,
+                        oauth: false,
+                    },
+                    None,
+                );
+            };
+            // `b` was connected first, `a` was added through a resume later.
+            publish("b", &b);
+            publish("a", &a);
+            let runtime =
+                crate::agent::core::SessionRuntime::new(None, HashMap::new(), state.clone());
+
+            let inventory = inventory(&config, &runtime, None);
+
+            assert_eq!(
+                offered_source(&inventory, "search"),
+                Some(&ToolSource::mcp("a"))
+            );
+            let left = left_out(&inventory, "search", "b");
+            assert_eq!(left.reason, LeftOutReason::Shadowed);
+            assert_eq!(left.shadowed_by, Some(ToolSource::mcp("a")));
+        }
     }
 }

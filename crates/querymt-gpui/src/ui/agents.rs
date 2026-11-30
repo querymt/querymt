@@ -631,7 +631,8 @@ impl QmtApp {
                 .w(px(460.))
                 .child(div().text_lg().font_semibold().child("Reset app data?"))
                 .child(div().text_sm().text_color(p.muted).child(
-                    "Configured agents and preferences are removed and the app starts over \
+                    "Configured agents, saved MCP servers and preferences are removed and the \
+                     app starts over \
                      like a fresh install. This cannot be undone.",
                 ))
                 .child(

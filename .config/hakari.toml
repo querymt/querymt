@@ -47,4 +47,4 @@ workspace-members = [
 # wasm32-unknown-unknown and for clients outside this workspace, so their closure
 # must not contain tokio, rusqlite or the workspace-hack.
 [final-excludes]
-workspace-members = ["querymt", "querymt-agent-protocol-types", "querymt-agent-session-core"]
+workspace-members = ["querymt", "querymt-agent-protocol-types", "querymt-agent-session-core", "querymt-keyring-store"]

@@ -102,6 +102,7 @@ type MiddlewareFactory = Box<dyn FnOnce(&AgentHandle) -> Arc<dyn Middleware> + S
 pub struct AgentBuilder {
     pub(super) llm_config: Option<LLMParams>,
     pub(super) tools: Vec<ToolSpec>,
+    strict_tools: bool,
     tool_error: Option<crate::config::ToolSpecError>,
     pub(super) cwd: Option<PathBuf>,
     pub(super) snapshot_policy: SnapshotPolicy,
@@ -147,6 +148,9 @@ pub struct AgentBuilder {
     pub(super) delegation_settings: crate::config::DelegationSettings,
     /// Set for profile runtimes so each delegation service claims only its own sessions.
     profile_id: Option<String>,
+    /// OAuth MCP servers of the other profiles, shared by the profile
+    /// runtime manager.
+    shared_oauth_servers: Option<crate::agent::mcp::SharedOAuthServers>,
     /// The root's agent ID (`agent` unless set).
     root_id: Option<String>,
     /// Whether the root gets a git snapshot backend whenever the snapshot
@@ -182,6 +186,7 @@ impl AgentBuilder {
         Self {
             llm_config: None,
             tools: Vec::new(),
+            strict_tools: false,
             tool_error: None,
             cwd: None,
             snapshot_policy: SnapshotPolicy::Diff,
@@ -208,6 +213,7 @@ impl AgentBuilder {
             delegation_enabled: true,
             delegation_settings: crate::config::DelegationSettings::default(),
             profile_id: None,
+            shared_oauth_servers: None,
             root_id: None,
             git_snapshots: false,
             require_skills_for_skill_tool: false,
@@ -299,6 +305,17 @@ impl AgentBuilder {
         self
     }
 
+    /// Accept client-supplied OAuth MCP servers that the agent's other
+    /// profiles declare (the profile runtime manager keeps `servers` current).
+    #[doc(hidden)]
+    pub fn with_shared_oauth_servers(
+        mut self,
+        servers: crate::agent::mcp::SharedOAuthServers,
+    ) -> Self {
+        self.shared_oauth_servers = Some(servers);
+        self
+    }
+
     /// Lowers configured delegates into members, noting the ones whose LLM
     /// calls run on a mesh peer. The one lowering for `[agent]` and `[quorum]`.
     fn lower_delegates(
@@ -351,6 +368,14 @@ impl AgentBuilder {
     pub fn tool_specs(mut self, tools: impl IntoIterator<Item = ToolSpec>) -> Self {
         self.tools = tools.into_iter().collect();
         self.tool_error = None;
+        self
+    }
+
+    /// Keep MCP servers a client attaches to a session under the `tools`
+    /// allow-list and the tool policy. By default their tools are offered
+    /// even when `tools` does not list them.
+    pub fn strict_tools(mut self, strict: bool) -> Self {
+        self.strict_tools = strict;
         self
     }
 
@@ -772,6 +797,9 @@ impl AgentBuilder {
         if let Some(event_fanout) = event_fanout {
             builder = builder.with_event_fanout(event_fanout);
         }
+        if let Some(shared) = self.shared_oauth_servers.clone() {
+            builder = builder.with_shared_oauth_servers(shared);
+        }
 
         // Remote agents from config are registered ahead of the delegates.
         #[allow(unused_mut)]
@@ -851,6 +879,8 @@ impl AgentBuilder {
         ) {
             builder = builder.with_skill_catalog(catalog);
         }
+
+        builder = builder.with_strict_mcp_tools(self.strict_tools);
 
         if !self.tools.is_empty() {
             // Restricted tool lists infer the policy from the selectors and
@@ -1881,6 +1911,7 @@ impl Agent {
         if let Some(cwd) = config.agent.cwd {
             builder.cwd = Some(cwd);
         }
+        builder.strict_tools = config.agent.strict_tools;
         builder.mode = config.agent.mode;
         builder.permissions = config.agent.permissions.to_permissions();
         builder.delegation_settings = config.agent.delegation;

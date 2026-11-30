@@ -2734,6 +2734,7 @@ mod todo_rewind {
                 server_name: "sentinel".into(),
                 provider_id: "mcp:sentinel".into(),
                 error: None,
+                kind: Default::default(),
             },
         );
         loop {

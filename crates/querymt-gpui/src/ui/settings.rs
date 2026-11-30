@@ -58,7 +58,7 @@ const TABS: [(SettingsTab, IconName, &str, &str); 6] = [
         SettingsTab::Connectors,
         IconName::Plug,
         "Connectors",
-        "Sign in to OAuth-protected connectors. Tools become available in sessions started after signing in.",
+        "MCP servers to attach to sessions, and sign-in to the ones that need it.",
     ),
 ];
 
@@ -619,7 +619,8 @@ impl QmtApp {
         let danger = danger_open.then(|| {
             settings_card(p).child(simple_row(
                 "Reset app data",
-                "Removes configured agents and preferences stored by this app, then starts \
+                "Removes configured agents, saved MCP servers and preferences stored by this \
+                 app, then starts \
                  over like a fresh install. Agent sessions, provider sign-ins and project \
                  files are not touched.",
                 danger_btn("reset-app-data", true, p)

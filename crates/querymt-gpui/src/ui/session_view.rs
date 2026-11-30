@@ -4319,13 +4319,27 @@ impl SessionPane {
             let view = self.view(cx).filter(|v| v.access.is_none())?;
             let (agent, cwd) = (view.agent_id.clone(), view.cwd.clone());
             let skey = SessionKey::new(&view.agent_id, &view.session_id);
+            // A server of the composer's MCP row says its own state there,
+            // unless signing in can help: the chips have no sign-in, so that
+            // notice stays.
+            let chips = store.mcp_chips(&skey);
+            let chipped: Vec<&str> = chips.iter().map(|c| c.name.as_str()).collect();
+            // Servers this app attached (a connector, D13): after signing in,
+            // sending the list again brings them in; no new session needed.
+            let ours: Vec<&str> = chips
+                .iter()
+                .filter(|c| c.id.is_some())
+                .map(|c| c.name.as_str())
+                .collect();
             let skipped: Vec<_> = store
                 .skipped_mcp(&skey)
                 .into_iter()
+                .filter(|s| s.offers_sign_in() || !chipped.contains(&s.server.as_str()))
                 .map(|s| {
                     let signed_in = store.mcp_signed_in(&agent, &s.provider);
                     let busy = store.is_pending(&agent, &format!("oauth:{}", s.provider));
-                    (s, signed_in, busy)
+                    let attached = ours.contains(&s.server.as_str());
+                    (s, signed_in, busy, attached)
                 })
                 .collect();
             let oauth = store.runtime(&agent).and_then(|rt| rt.oauth.clone());
@@ -4336,11 +4350,13 @@ impl SessionPane {
         }
         let rows: Vec<AnyElement> = skipped
             .iter()
-            .map(|(server, signed_in, busy)| {
-                let (signed_in, busy) = (*signed_in, *busy);
+            .map(|(server, signed_in, busy, attached)| {
+                let (signed_in, busy, attached) = (*signed_in, *busy, *attached);
                 let key: SharedString = server.server.clone().into();
                 let signing = oauth.as_ref().filter(|f| f.provider == server.provider);
-                let text = if signed_in {
+                let text = if signed_in && attached {
+                    format!("Signed in to \"{}\".", server.server)
+                } else if signed_in {
                     format!(
                         "Signed in to \"{}\". Start a new session to use its tools.",
                         server.server
@@ -4356,7 +4372,28 @@ impl SessionPane {
                 let actions = h_flex()
                     .flex_none()
                     .gap_1p5()
-                    .when(signed_in, |el| {
+                    .when(signed_in && attached, |el| {
+                        let skey = skey.clone();
+                        let selector = format!("mcp-notice-use-{}", server.server);
+                        el.child(
+                            accent_btn(kit::keyed("mcp-notice-use", key.clone()), true, true, p)
+                                .debug_selector(move || selector)
+                                .child("Use in this session")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let store = this.store.clone();
+                                    let selection = store.read(cx).mcp_selection(&skey);
+                                    super::mcp_servers::request_selection(
+                                        store,
+                                        skey.clone(),
+                                        selection,
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                    })
+                    .when(signed_in && !attached, |el| {
                         let (agent, cwd) = (agent.clone(), cwd.clone());
                         el.child(
                             accent_btn(kit::keyed("mcp-notice-new", key.clone()), true, true, p)
@@ -4369,7 +4406,7 @@ impl SessionPane {
                                 })),
                         )
                     })
-                    .when(!signed_in, |el| {
+                    .when(!signed_in && server.offers_sign_in(), |el| {
                         let enabled = signing.is_none() && oauth.is_none() && !busy;
                         let (agent, provider) = (agent.clone(), server.provider.clone());
                         let selector = format!("mcp-notice-signin-{}", server.server);
@@ -5589,6 +5626,7 @@ impl SessionPane {
         let options =
             (!compact).then(|| self.options_control(mode.as_ref(), control, &pending, p, cx));
 
+        let mcp_chips = super::mcp_composer::chip_row(self, p, cx).map(|s| s.pt_1p5());
         let attachments = super::preview::attachment_strip(self, p, cx).map(|s| s.pt_1p5());
 
         // Right side: stop / send, like the desktop composer.
@@ -5718,20 +5756,24 @@ impl SessionPane {
                             .children(mode_name)
                             .child(actions),
                     )
+                    .children(mcp_chips)
                     .children(attachments)
                 } else {
-                    el.child(input).children(attachments).child(
-                        h_flex()
-                            .gap_2()
-                            .pt_2()
-                            .border_t_1()
-                            .border_color(p.border.opacity(0.6))
-                            .child(plus)
-                            .children(model_button)
-                            .children(options)
-                            .child(div().flex_1())
-                            .child(actions),
-                    )
+                    el.child(input)
+                        .children(mcp_chips)
+                        .children(attachments)
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(p.border.opacity(0.6))
+                                .child(plus)
+                                .children(model_button)
+                                .children(options)
+                                .child(div().flex_1())
+                                .child(actions),
+                        )
                 }
             })
     }

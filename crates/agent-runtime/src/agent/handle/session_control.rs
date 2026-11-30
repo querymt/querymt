@@ -319,6 +319,20 @@ impl LocalAgentHandle {
         self.session_is_busy_in_runtime(session_id).await
     }
 
+    /// The actor of a session that is running on this agent: this handle's
+    /// own registry, an already built profile runtime or one of its delegates
+    /// (which is where a profile-bound session runs), or a member that hosts
+    /// the session. Observe only: unlike [`Self::bound_session_handle`] it
+    /// never builds a profile runtime or delegate (an unbuilt one holds no
+    /// live actor), and never loads, resumes or starts a session.
+    pub(super) async fn running_session_ref(&self, session_id: &str) -> Option<SessionActorRef> {
+        if let Some(session) = self.owned_session_ref(session_id).await {
+            return Some(session);
+        }
+        let member = self.member_hosting_session(session_id).await?;
+        member.registry.lock().await.get(session_id).cloned()
+    }
+
     async fn session_is_busy_in_runtime(&self, session_id: &str) -> Result<bool, Error> {
         use crate::agent::messages::SessionRuntimePhase;
 

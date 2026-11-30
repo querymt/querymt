@@ -616,6 +616,16 @@ impl AttachmentHost for SessionPane {
     }
 }
 
+impl super::mcp_composer::McpHost for SessionPane {
+    fn mcp_store(&self) -> &Entity<AgentsStore> {
+        &self.store
+    }
+
+    fn mcp_target(&self, cx: &App) -> Option<super::mcp_composer::McpTarget> {
+        self.key(cx).map(super::mcp_composer::McpTarget::Session)
+    }
+}
+
 impl QmtApp {
     /// The session the main window shows, read.
     pub(crate) fn main_view<'a>(&'a self, cx: &'a App) -> Option<&'a SessionView> {

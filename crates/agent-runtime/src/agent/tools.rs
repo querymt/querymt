@@ -11,11 +11,15 @@ use crate::config::{McpServerConfig, ToolRef, ToolSpec};
 /// `server.*` nor the bare `server`. (`ToolConfig::allows` is not reused: a
 /// denylist check on a literal `*` tool name would never match `server.*`.)
 pub(crate) fn is_mcp_server_visible(config: &ToolConfig, server: &str) -> bool {
-    if config.policy == ToolPolicy::BuiltInOnly {
-        return false;
-    }
     let whole_server = ToolSpec::McpAll(server.to_string());
     if config.deny.covers(&whole_server) || config.deny.contains(ToolRef::builtin(server)) {
+        return false;
+    }
+    // An attached server is admitted past the policy and the allow list (D14).
+    if config.admits_attached(Some(server)) {
+        return true;
+    }
+    if config.policy == ToolPolicy::BuiltInOnly {
         return false;
     }
     config
@@ -58,8 +62,25 @@ mod tests {
         ToolConfig {
             policy: ToolPolicy::BuiltInAndProvider,
             allow: Some(specs(allow).into_iter().collect()),
-            deny: Default::default(),
+            ..Default::default()
         }
+    }
+
+    fn stdio(name: &str) -> crate::acp::protocol::McpServer {
+        crate::acp::protocol::McpServer::Stdio(crate::acp::protocol::McpServerStdio::new(
+            name, "cmd",
+        ))
+    }
+
+    /// `config` for a session with agent-provided `base` and client-supplied
+    /// `client` servers.
+    fn for_session(config: &ToolConfig, base: &[&str], client: &[&str]) -> ToolConfig {
+        let set = crate::agent::mcp_server_set::McpServerSet::new(Default::default());
+        set.set_sources(
+            base.iter().map(|n| stdio(n)).collect(),
+            client.iter().map(|n| stdio(n)).collect(),
+        );
+        config.with_attached(&set)
     }
 
     fn servers(names: &[&str]) -> Vec<crate::config::McpServerConfig> {
@@ -74,6 +95,7 @@ mod tests {
             policy,
             allow: allow.map(|a| specs(a).into_iter().collect()),
             deny: specs(deny).into_iter().collect(),
+            ..Default::default()
         };
         super::is_mcp_server_visible(&config, "docs")
     }
@@ -185,6 +207,7 @@ mod tests {
             policy: ToolPolicy::BuiltInAndProvider,
             allow: None,
             deny: specs(&["lookup"]).into_iter().collect(),
+            ..Default::default()
         };
         assert!(!config.allows(ToolRef::builtin("lookup")));
         assert!(config.allows(ToolRef::mcp("alpha", "lookup")));
@@ -196,9 +219,62 @@ mod tests {
             policy: ToolPolicy::BuiltInAndProvider,
             allow: None,
             deny: specs(&["github.*"]).into_iter().collect(),
+            ..Default::default()
         };
         assert!(!config.allows(ToolRef::mcp("github", "create_issue")));
         assert!(config.allows(ToolRef::mcp("gitlab", "create_issue")));
+    }
+
+    #[test]
+    fn allow_list_without_mcp_entries() {
+        let mut config = config_with(&["read_tool", "shell"]);
+        config.policy = ToolPolicy::BuiltInOnly;
+        // Before: nothing of `docs` is admitted, nor is it visible.
+        assert!(!config.allows(ToolRef::mcp("docs", "search")));
+        assert!(!super::is_mcp_server_visible(&config, "docs"));
+        // Attached: the tools and the skills are, the built-in rules are not widened.
+        let config = for_session(&config, &[], &["docs"]);
+        assert!(config.allows(ToolRef::mcp("docs", "search")));
+        assert!(super::is_mcp_server_visible(&config, "docs"));
+        assert!(config.allows(ToolRef::builtin("shell")));
+        assert!(!config.allows(ToolRef::builtin("search")));
+        assert!(!config.allows(ToolRef::mcp("other", "search")));
+    }
+
+    #[test]
+    fn deny_list_still_wins_for_attached() {
+        let mut config = config_with(&["read_tool"]);
+        config.deny = specs(&["docs.delete", "wiki.*"]).into_iter().collect();
+        let config = for_session(&config, &[], &["docs", "wiki"]);
+        assert!(config.allows(ToolRef::mcp("docs", "search")));
+        assert!(!config.allows(ToolRef::mcp("docs", "delete")));
+        assert!(!config.allows(ToolRef::mcp("wiki", "read")));
+        assert!(!super::is_mcp_server_visible(&config, "wiki"));
+    }
+
+    #[test]
+    fn detached_server_not_admitted() {
+        let config = config_with(&["read_tool"]);
+        let config = for_session(&config, &[], &[]);
+        assert!(!config.allows(ToolRef::mcp("docs", "search")));
+    }
+
+    #[test]
+    fn override_of_a_profile_server_keeps_profile_rules() {
+        let config = config_with(&["read_tool", "linear.read_issue"]);
+        let config = for_session(&config, &["linear"], &["linear", "docs"]);
+        assert!(config.allows(ToolRef::mcp("linear", "read_issue")));
+        assert!(!config.allows(ToolRef::mcp("linear", "delete_issue")));
+        assert!(config.allows(ToolRef::mcp("docs", "search")));
+    }
+
+    #[test]
+    fn strict_tools_opts_out() {
+        let mut config = config_with(&["read_tool", "shell"]);
+        config.strict_mcp = true;
+        let config = for_session(&config, &[], &["docs"]);
+        assert!(!config.allows(ToolRef::mcp("docs", "search")));
+        assert!(!super::is_mcp_server_visible(&config, "docs"));
     }
 
     #[test]

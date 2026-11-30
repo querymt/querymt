@@ -21,6 +21,8 @@ use tracing::Instrument as _;
 use super::{ContentFetch, PendingInput, SessionView, UndoFrame};
 use crate::rpc::RpcClient;
 use crate::store::mcp_notice::{self, SkippedMcp};
+use crate::store::mcp_secrets::SecretError;
+use crate::store::mcp_servers::McpSnapshot;
 use crate::store::{
     Attachment, HYDRATE_BYTES, ImageSendMode, Model, SESSION_FLUSH_MS, json_size,
     load_error_report, prompt_content,
@@ -156,6 +158,11 @@ pub(crate) struct SessionCaps {
     pub(crate) discard_queued: bool,
     /// `session/load` accepts a history window.
     pub(crate) history_window: bool,
+    /// `features.session_mcp_replace`: `session/resume` replaces the client
+    /// MCP servers of a running session (attaching servers works).
+    pub(crate) mcp_replace: bool,
+    /// `querymt/session/tools`: the session's tool inventory can be read.
+    pub(crate) session_tools: bool,
 }
 
 /// The connection an open session talks through. The store hands it over
@@ -187,6 +194,14 @@ pub(crate) enum OpenSessionEvent {
     Loaded {
         skipped_mcp: Option<Vec<SkippedMcp>>,
     },
+    /// The `session/load` request left out attached servers whose secrets
+    /// could not be read (the list may be empty: all were readable).
+    McpLeftOut {
+        unavailable: Vec<(String, SecretError)>,
+    },
+    /// The session stopped running (a turn ended, from this client or
+    /// another): a held MCP change can go out.
+    Idle,
     /// The user stopped the run: its pending requests are moot.
     Cancelled,
 }
@@ -197,17 +212,43 @@ pub(crate) struct OpenSession {
     pub(crate) key: SessionKey,
     pub(crate) view: SessionView,
     link: Link,
+    /// What `session/load` builds its `mcpServers` from; the store keeps it
+    /// current (an open session never reads the store).
+    mcp: McpSnapshot,
+    /// Bumped by every load: a load whose servers were still being built
+    /// when a newer one started (a reload, a reconnect) sends nothing.
+    load_seq: u64,
+    /// `view.running()` at the last [`Self::note_run_state`].
+    was_running: bool,
 }
 
 impl EventEmitter<OpenSessionEvent> for OpenSession {}
 
 impl OpenSession {
-    pub(crate) fn new(view: SessionView, link: Link) -> Self {
+    pub(crate) fn new(view: SessionView, link: Link, mcp: McpSnapshot) -> Self {
         Self {
             key: SessionKey::new(&view.agent_id, &view.session_id),
+            was_running: view.running(),
             view,
             link,
+            mcp,
+            load_seq: 0,
         }
+    }
+
+    /// Tell the store when the session turned idle. Called wherever the
+    /// run state can change: after a flush, a load, a prompt's start and
+    /// end, and a steer or queue answer.
+    fn note_run_state(&mut self, cx: &mut Context<Self>) {
+        let running = self.view.running();
+        if std::mem::replace(&mut self.was_running, running) && !running {
+            cx.emit(OpenSessionEvent::Idle);
+        }
+    }
+
+    /// The attached servers and saved list the next load sends.
+    pub(crate) fn set_mcp(&mut self, mcp: McpSnapshot) {
+        self.mcp = mcp;
     }
 
     pub(crate) fn link(&self) -> &Link {
@@ -259,6 +300,7 @@ impl OpenSession {
             let _ = this.update(cx, |o, cx| {
                 o.view.flush_done();
                 o.view.flush();
+                o.note_run_state(cx);
                 cx.notify();
             });
         })
@@ -287,7 +329,9 @@ impl OpenSession {
         if windowed {
             params["_meta"] = json!({ "querymt": { "loadWindow": { "maxTurns": 20, "maxBytes": 1048576, "truncateBytes": 32768 } } });
         }
-        let request_params = params.clone();
+        let mcp = self.mcp.clone();
+        self.load_seq += 1;
+        let load_seq = self.load_seq;
         let agent_line = self.link.agent_line.clone();
         let load_span = tracing::info_span!(
             "session.open",
@@ -297,6 +341,33 @@ impl OpenSession {
             session.error = tracing::field::Empty,
         );
         cx.spawn(async move |this, cx| {
+            // The attached servers, read from the credential store off the UI
+            // thread. Nothing to read: the request goes out at once.
+            let mut request_params = params.clone();
+            if mcp.needs_build() {
+                let built = cx
+                    .background_executor()
+                    .spawn(async move { mcp.build() })
+                    .await;
+                let names: Vec<_> = built.servers.iter().map(|s| s["name"].clone()).collect();
+                // The copyable report of a failed load names the servers, never
+                // their settings.
+                request_params["mcpServers"] = names.into();
+                params["mcpServers"] = built.servers.into();
+                let unavailable = built.unavailable;
+                // The session closed, or a newer load replaced this one, while
+                // the servers were built: send nothing, record nothing.
+                let current = this.update(cx, |o, cx| {
+                    let current = o.load_seq == load_seq;
+                    if current {
+                        cx.emit(OpenSessionEvent::McpLeftOut { unavailable });
+                    }
+                    current
+                });
+                if !matches!(current, Ok(true)) {
+                    return;
+                }
+            }
             let started = now_ms();
             let result = rpc
                 .request_detailed("session/load", params)
@@ -306,6 +377,10 @@ impl OpenSession {
             let apply_started = now_ms();
             let job = this
                 .update(cx, |o, cx| {
+                    // A newer load replaced this one: its answer is not shown.
+                    if o.load_seq != load_seq {
+                        return None;
+                    }
                     let mut job = None;
                     let mut skipped = None;
                     match result {
@@ -357,6 +432,9 @@ impl OpenSession {
                     .spawn(async move { job.hydrate() })
                     .await;
                 let _ = this.update(cx, |o, cx| {
+                    if o.load_seq != load_seq {
+                        return;
+                    }
                     o.view.loading = false;
                     o.view.finish_load(hydrated);
                     o.finish_loaded(&load_span, skipped, cx);
@@ -379,6 +457,7 @@ impl OpenSession {
             span.record("session.error", err.as_str());
         }
         self.refresh_undo_stack(cx);
+        self.note_run_state(cx);
         cx.emit(OpenSessionEvent::Loaded { skipped_mcp });
         cx.notify();
     }
@@ -729,6 +808,7 @@ impl OpenSession {
                     let _ = this.update(cx, |o, cx| {
                         o.view.apply_runtime(rt);
                         o.view.sync_inputs();
+                        o.note_run_state(cx);
                         cx.notify();
                     });
                 }
@@ -786,6 +866,8 @@ impl OpenSession {
                         }
                     }
                 }
+                // A turn started here: its end must be seen as one.
+                o.note_run_state(cx);
                 cx.notify();
             });
         })
@@ -806,6 +888,7 @@ impl OpenSession {
         self.view.prompt_optimistic(&prompt_id, content);
         self.view.prompting = true;
         self.view.sync_inputs();
+        self.note_run_state(cx);
         let turn = rpc.request_detailed(
             Delivery::Prompt.wire_method(),
             json!({
@@ -872,6 +955,7 @@ impl OpenSession {
         }
         // A finished turn adds an undo target and drops stale redo frames.
         self.refresh_undo_stack(cx);
+        self.note_run_state(cx);
         cx.emit(OpenSessionEvent::TurnFinished {
             error: result.err(),
             limits,

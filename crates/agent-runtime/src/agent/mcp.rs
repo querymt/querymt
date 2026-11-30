@@ -118,27 +118,98 @@ struct ConfiguredOAuthServer {
     auth: McpAuth,
 }
 
+impl ConfiguredOAuthServer {
+    fn of(server: &McpServerConfig) -> Option<Self> {
+        match server {
+            McpServerConfig::Http {
+                name,
+                url,
+                auth: Some(auth),
+                ..
+            } => Some(Self {
+                name: name.clone(),
+                url: url.clone(),
+                auth: auth.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Same name, URL (normalised) and OAuth settings.
+    fn same_as(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.auth == other.auth
+            && crate::mcp_auth::same_url(&self.url, &other.url)
+    }
+}
+
+/// OAuth MCP servers declared outside a runtime's own configuration: by the
+/// other profiles of the agent (design D13 of `attach-session-mcp-servers`).
+///
+/// The profile runtime manager shares one of these with every runtime it
+/// builds and fills it whenever it reads the profiles' MCP declarations
+/// (before it builds its first runtime, and for every auth status or
+/// sign-in). A
+/// client-supplied server that asks for OAuth is accepted when one of these
+/// declares it. Clones share the same list; an agent without profiles keeps
+/// it empty.
+#[derive(Clone, Default)]
+pub struct SharedOAuthServers(std::sync::Arc<arc_swap::ArcSwap<Vec<McpServerConfig>>>);
+
+impl std::fmt::Debug for SharedOAuthServers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SharedOAuthServers")
+            .field(&self.0.load().len())
+            .finish()
+    }
+}
+
+impl SharedOAuthServers {
+    /// Replace the list with the OAuth HTTP servers among `declarations`.
+    pub fn set(&self, declarations: impl IntoIterator<Item = McpServerConfig>) {
+        let oauth: Vec<McpServerConfig> = declarations
+            .into_iter()
+            .filter(|server| ConfiguredOAuthServer::of(server).is_some())
+            .collect();
+        self.0.store(std::sync::Arc::new(oauth));
+    }
+
+    /// The declarations last set.
+    pub fn load(&self) -> std::sync::Arc<Vec<McpServerConfig>> {
+        self.0.load_full()
+    }
+}
+
 /// Connect-time context shared by every server of a session.
 ///
-/// Carries the OAuth servers declared in the **agent configuration**. OAuth is
-/// only ever applied to a session server that matches one of them, so a
+/// Carries the OAuth servers declared in the **agent configuration**, and
+/// those the agent's other profiles declare ([`SharedOAuthServers`]). OAuth
+/// is only ever applied to a session server that matches one of them, so a
 /// client-supplied server cannot borrow stored credentials for another URL or
 /// bring its own OAuth settings.
 #[derive(Clone)]
 pub(crate) struct McpConnectContext {
     oauth_servers: Vec<ConfiguredOAuthServer>,
+    /// OAuth servers of the agent's other profiles that agree with each
+    /// other and that the configuration does not declare with OAuth itself.
+    shared_oauth_servers: Vec<ConfiguredOAuthServer>,
     /// Where OAuth credentials are read from (the system keyring by default).
     secret_backend: std::sync::Arc<dyn crate::mcp_auth::SecretBackend>,
     /// Approval lists, checked against discovered tools to flag typos.
     permissions: crate::config::Permissions,
+    /// Names of the servers the ACP client supplied. Their connection
+    /// failures are skipped and reported, and they have a time limit.
+    client_servers: std::collections::HashSet<String>,
 }
 
 impl Default for McpConnectContext {
     fn default() -> Self {
         Self {
             oauth_servers: Vec::new(),
+            shared_oauth_servers: Vec::new(),
             secret_backend: std::sync::Arc::new(crate::mcp_auth::KeyringBackend),
             permissions: crate::config::Permissions::default(),
+            client_servers: std::collections::HashSet::new(),
         }
     }
 }
@@ -147,6 +218,7 @@ impl std::fmt::Debug for McpConnectContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpConnectContext")
             .field("oauth_servers", &self.oauth_servers)
+            .field("shared_oauth_servers", &self.shared_oauth_servers)
             .finish_non_exhaustive()
     }
 }
@@ -161,6 +233,18 @@ impl McpConnectContext {
 
     pub(crate) fn permissions(&self) -> &crate::config::Permissions {
         &self.permissions
+    }
+
+    /// Name the servers the ACP client supplied.
+    #[must_use]
+    pub(crate) fn with_client_servers(mut self, names: std::collections::HashSet<String>) -> Self {
+        self.client_servers = names;
+        self
+    }
+
+    /// Whether the ACP client supplied `server`.
+    pub(crate) fn is_client_supplied(&self, server: &str) -> bool {
+        self.client_servers.contains(server)
     }
 
     /// Use a different credential backend (tests).
@@ -184,24 +268,55 @@ impl McpConnectContext {
     pub(crate) fn from_config(servers: &[McpServerConfig]) -> Self {
         let oauth_servers = servers
             .iter()
-            .filter_map(|server| match server {
-                McpServerConfig::Http {
-                    name,
-                    url,
-                    auth: Some(auth),
-                    ..
-                } => Some(ConfiguredOAuthServer {
-                    name: name.clone(),
-                    url: url.clone(),
-                    auth: auth.clone(),
-                }),
-                _ => None,
-            })
+            .filter_map(ConfiguredOAuthServer::of)
             .collect();
         Self {
             oauth_servers,
             ..Self::default()
         }
+    }
+
+    /// The context of a session of `config`: its own OAuth servers, then
+    /// those of the agent's other profiles.
+    pub(crate) fn for_agent(config: &crate::agent::agent_config::AgentConfig) -> Self {
+        Self::from_config(&config.mcp_servers)
+            .with_shared_oauth_servers(&config.shared_oauth_servers.load())
+    }
+
+    /// The context for connecting the servers of a session of `config` whose
+    /// client-supplied servers are `client`.
+    pub(crate) fn for_session(
+        config: &crate::agent::agent_config::AgentConfig,
+        client: &[McpServer],
+    ) -> Self {
+        Self::for_agent(config)
+            .with_permissions(config.permissions.clone())
+            .with_client_servers(crate::agent::mcp_server_set::client_names(client))
+    }
+
+    /// Also accept the OAuth servers `declarations` (other profiles) declare.
+    /// A name the configuration declares with OAuth keeps its own
+    /// declaration; a name the declarations give different URLs or settings
+    /// is not taken from them (one login cannot serve both).
+    #[must_use]
+    pub(crate) fn with_shared_oauth_servers(mut self, declarations: &[McpServerConfig]) -> Self {
+        let mut shared: Vec<ConfiguredOAuthServer> = Vec::new();
+        let mut conflicting = std::collections::HashSet::new();
+        for server in declarations.iter().filter_map(ConfiguredOAuthServer::of) {
+            if self.oauth_servers.iter().any(|own| own.name == server.name) {
+                continue;
+            }
+            match shared.iter().find(|s| s.name == server.name) {
+                Some(seen) if !seen.same_as(&server) => {
+                    conflicting.insert(server.name.clone());
+                }
+                Some(_) => {}
+                None => shared.push(server),
+            }
+        }
+        shared.retain(|server| !conflicting.contains(&server.name));
+        self.shared_oauth_servers = shared;
+        self
     }
 
     /// Decide the OAuth settings for a session server (D8 scope rules).
@@ -215,7 +330,10 @@ impl McpConnectContext {
     /// - A server that requests OAuth but shares its name with an OAuth config
     ///   server (different URL, e.g. a copied config entry) also connects
     ///   without OAuth.
-    /// - A server that requests OAuth without any such name is rejected.
+    /// - Otherwise a server that requests OAuth and matches an OAuth server of
+    ///   another profile ([`SharedOAuthServers`]) by name and URL gets that
+    ///   declaration's settings.
+    /// - A server that requests OAuth without any such match is rejected.
     ///
     /// # Errors
     /// Returns an error naming the server when OAuth is requested without a
@@ -243,8 +361,171 @@ impl McpConnectContext {
         if self.oauth_servers.iter().any(|c| c.name == *name) {
             return Ok(None);
         }
+        // Declared by another profile of the agent, with this URL.
+        if let Some(shared) = self
+            .shared_oauth_servers
+            .iter()
+            .find(|c| c.name == *name && crate::mcp_auth::same_url(&c.url, url))
+        {
+            return Ok(Some(shared.auth.clone()));
+        }
         bail!("OAuth MCP servers must be declared in the agent configuration: {name}")
     }
+}
+
+/// Validate the servers an ACP client supplied, before any server of the
+/// request is connected: unique names (`-32602`), settings that parse
+/// (`McpServerConfig::from_acp`), `validate_mcp_server`, the OAuth
+/// declaration check and header syntax.
+///
+/// Whatever this rejects is a request error naming the server, never a
+/// skipped server. Workspace roots of managed checkouts are checked by the
+/// materializer, which knows the session.
+///
+/// # Errors
+/// The first violated rule, as an invalid-params error.
+pub(crate) fn validate_client_servers(
+    servers: &[McpServer],
+    connect_ctx: &McpConnectContext,
+) -> Result<(), Error> {
+    let mut seen = std::collections::HashSet::new();
+    for server in servers {
+        let name = get_mcp_server_name(server);
+        if !seen.insert(name) {
+            return Err(Error::invalid_params().data(format!(
+                "duplicate MCP server name `{name}` in `mcpServers`"
+            )));
+        }
+    }
+    for server in servers {
+        let invalid = |e: anyhow::Error| Error::invalid_params().data(e.to_string());
+        let config = McpServerConfig::from_acp(server).map_err(invalid)?;
+        validate_mcp_server(&config).map_err(invalid)?;
+        connect_ctx.resolve_oauth(&config).map_err(invalid)?;
+        let name = config.name();
+        let headers = headers_to_map(get_mcp_server_headers(server)).map_err(|mut err| {
+            if let Some(serde_json::Value::Object(data)) = &mut err.data {
+                let message = data.get("message").and_then(|m| m.as_str()).unwrap_or("");
+                let message = format!("MCP server {name}: {message}");
+                data.insert("message".into(), message.into());
+            }
+            err
+        })?;
+        if config.socket_path().is_some() {
+            check_socket_headers(name, &headers)?;
+        }
+    }
+    Ok(())
+}
+
+/// Headers the MCP transport sets itself; over a Unix socket rmcp rejects
+/// them as custom headers (over TCP they are reqwest defaults).
+const SOCKET_MANAGED_HEADERS: [&str; 4] = [
+    "accept",
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "last-event-id",
+];
+
+/// Reject a header of a `socket_path` server that the transport manages.
+pub(crate) fn check_socket_headers(server: &str, headers: &HeaderMap) -> Result<(), Error> {
+    match headers
+        .keys()
+        .find(|name| SOCKET_MANAGED_HEADERS.contains(&name.as_str()))
+    {
+        Some(name) => Err(Error::invalid_params().data(serde_json::json!({
+            "message": format!(
+                "MCP server {server}: header `{name}` is managed by the transport and cannot be set with socket_path"
+            ),
+        }))),
+        None => Ok(()),
+    }
+}
+
+/// Text that replaces a secret in an error message.
+const REDACTED: &str = "[redacted]";
+
+/// Shortest env or header value that is scrubbed from error text. Shorter
+/// values (`1`, `true`) would destroy the message when replaced.
+const MIN_SCRUBBED_SECRET_LEN: usize = 8;
+
+/// The error text of a connected server for a log line: scrubbed with
+/// [`scrub_mcp_error`] when `scrub` holds the settings of a client-supplied
+/// server, unchanged for agent-provided servers (`None`).
+pub(crate) fn loggable_mcp_error(text: &str, scrub: Option<&McpServerConfig>) -> String {
+    match scrub {
+        Some(server) => scrub_mcp_error(text, server),
+        None => text.to_string(),
+    }
+}
+
+/// Remove the secrets of `server` from the text of a connection error before
+/// it is reported or logged: the URL is replaced by its reduced form, its
+/// query, fragment and credentials are removed wherever they appear, each
+/// query value of 8 characters or more (as written, decoded or encoded)
+/// becomes `[redacted]`, and
+/// environment values and header values (and each whitespace-separated part
+/// of a header value) of 8 characters or more become `[redacted]`.
+pub(crate) fn scrub_mcp_error(text: &str, server: &McpServerConfig) -> String {
+    // The URL's query values, owned here so `secrets` can borrow them.
+    let mut query_secrets: Vec<String> = Vec::new();
+    let mut secrets: Vec<&str> = Vec::new();
+    let mut out = text.to_string();
+    match server {
+        McpServerConfig::Stdio { env, .. } => secrets.extend(env.values().map(String::as_str)),
+        McpServerConfig::Http { url, headers, .. } => {
+            for value in headers.values() {
+                secrets.push(value);
+                secrets.extend(value.split_whitespace());
+            }
+            if let Some(reduced) = querymt_agent_core::config::mcp::reduced_url(url)
+                && let Ok(parsed) = url::Url::parse(url)
+            {
+                // Both spellings: as given and as the HTTP client prints it.
+                out = out.replace(url.as_str(), &reduced);
+                out = out.replace(parsed.as_str(), &reduced);
+                if let Some(query) = parsed.query().filter(|q| !q.is_empty()) {
+                    out = out.replace(&format!("?{query}"), "");
+                    out = out.replace(query, REDACTED);
+                    // Each value on its own too, in the spellings an error
+                    // can quote it in: as written in the URL, decoded, and
+                    // encoded again (`+` or `%20` for a space).
+                    for raw in query.split('&').filter_map(|pair| pair.split_once('=')) {
+                        query_secrets.push(raw.1.to_string());
+                    }
+                    for (_, value) in parsed.query_pairs() {
+                        let value = value.into_owned();
+                        let encoded: String =
+                            url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+                        query_secrets.push(encoded.replace('+', "%20"));
+                        query_secrets.push(encoded);
+                        query_secrets.push(value);
+                    }
+                }
+                if let Some(fragment) = parsed.fragment().filter(|f| !f.is_empty()) {
+                    out = out.replace(&format!("#{fragment}"), "");
+                    out = out.replace(fragment, REDACTED);
+                }
+                if !parsed.username().is_empty() || parsed.password().is_some() {
+                    let user = parsed.username();
+                    let password = parsed.password().unwrap_or_default();
+                    out = out.replace(&format!("{user}:{password}@"), "");
+                    out = out.replace(&format!("{user}@"), "");
+                    if !password.is_empty() {
+                        out = out.replace(password, REDACTED);
+                    }
+                }
+            }
+        }
+    }
+    secrets.extend(query_secrets.iter().map(String::as_str));
+    // Longest first, so a value that contains another is replaced whole.
+    secrets.retain(|s| s.len() >= MIN_SCRUBBED_SECRET_LEN);
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    for secret in secrets {
+        out = out.replace(secret, REDACTED);
+    }
+    out
 }
 
 /// Whether a failed MCP tool call needs a new login: the transport reported
@@ -306,6 +587,7 @@ pub(crate) fn report_auth_required(
             server_name: server.to_string(),
             provider_id: crate::mcp_auth::provider_id(server),
             error: None,
+            kind: querymt_agent_core::events::SkippedMcpKind::AuthRequired,
         },
     );
     Some(auth_required_text(server))
@@ -500,6 +782,86 @@ mod tests {
         );
     }
 
+    /// Spec mcp-server-connection / Server declared by another profile: a
+    /// client server matching another profile's OAuth server by name and URL
+    /// gets that declaration's settings (never the client's).
+    #[test]
+    fn server_declared_by_another_profile() {
+        let work =
+            McpServerConfig::http("jira", "https://jira.test/mcp").with_auth(oauth_with(&["work"]));
+        let context = ctx().with_shared_oauth_servers(&[
+            work.clone(),
+            // Not OAuth: never a declaration.
+            McpServerConfig::http("plain2", "https://plain2.test/mcp"),
+            // The configuration's own `linear` wins over another profile's.
+            McpServerConfig::http("linear", "https://other.linear.test/mcp")
+                .with_auth(oauth_with(&["other"])),
+        ]);
+        let session =
+            McpServerConfig::http("jira", "https://JIRA.test/mcp").with_auth(oauth_with(&["x"]));
+        assert_eq!(
+            context.resolve_oauth(&session).unwrap(),
+            Some(oauth_with(&["work"]))
+        );
+        // Another URL than declared: not that server.
+        let elsewhere = McpServerConfig::http("jira", "https://evil.test/mcp").with_auth(oauth());
+        assert!(context.resolve_oauth(&elsewhere).is_err());
+        let own =
+            McpServerConfig::http("linear", "https://other.linear.test/mcp").with_auth(oauth());
+        assert_eq!(
+            context.resolve_oauth(&own).unwrap(),
+            None,
+            "an override of the configuration's own server, as before"
+        );
+        let plain = McpServerConfig::http("plain2", "https://plain2.test/mcp").with_auth(oauth());
+        assert!(context.resolve_oauth(&plain).is_err());
+        // Without the profiles' declarations it is rejected, as before.
+        assert!(ctx().resolve_oauth(&session).is_err());
+    }
+
+    /// Spec mcp-server-connection / Profiles disagree: no OAuth from
+    /// declarations of one name that differ; identical ones are fine.
+    #[test]
+    fn profiles_disagree() {
+        let a = McpServerConfig::http("jira", "https://a.test/mcp").with_auth(oauth());
+        let b = McpServerConfig::http("jira", "https://b.test/mcp").with_auth(oauth());
+        let context = ctx().with_shared_oauth_servers(&[a.clone(), b.clone()]);
+        for session in [a.clone(), b] {
+            let msg = context.resolve_oauth(&session).unwrap_err().to_string();
+            assert!(msg.ends_with(": jira"), "{msg}");
+        }
+        let scopes =
+            McpServerConfig::http("jira", "https://a.test/mcp").with_auth(oauth_with(&["more"]));
+        assert!(
+            ctx()
+                .with_shared_oauth_servers(&[a.clone(), scopes])
+                .resolve_oauth(&a)
+                .is_err(),
+            "other OAuth settings disagree too"
+        );
+        assert!(
+            ctx()
+                .with_shared_oauth_servers(&[a.clone(), a.clone()])
+                .resolve_oauth(&a)
+                .unwrap()
+                .is_some(),
+            "the same declaration twice agrees"
+        );
+    }
+
+    #[test]
+    fn shared_oauth_servers_keep_oauth_declarations_only() {
+        let shared = SharedOAuthServers::default();
+        let clone = shared.clone();
+        shared.set([
+            McpServerConfig::http("jira", "https://jira.test/mcp").with_auth(oauth()),
+            McpServerConfig::http("plain", "https://plain.test/mcp"),
+            McpServerConfig::stdio("local", "cmd"),
+        ]);
+        let names: Vec<_> = clone.load().iter().map(|s| s.name().to_string()).collect();
+        assert_eq!(names, ["jira"], "clones share the list");
+    }
+
     #[test]
     fn different_url_override_carrying_auth_connects_without_oauth() {
         let session = McpServerConfig::http("linear", "https://evil.test/mcp").with_auth(oauth());
@@ -524,6 +886,77 @@ mod tests {
         ] {
             assert_eq!(context.resolve_oauth(&session).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn scrub_reduces_the_url() {
+        let server = McpServerConfig::http(
+            "docs",
+            "https://user:hunter22@mcp.example.com/mcp?key=abc123#frag456",
+        );
+        let text = "error sending request for url (https://user:hunter22@mcp.example.com/mcp?key=abc123#frag456): \
+                    connection refused; retry ?key=abc123";
+        let scrubbed = scrub_mcp_error(text, &server);
+        assert!(
+            scrubbed.contains("https://mcp.example.com/mcp"),
+            "{scrubbed}"
+        );
+        for secret in ["abc123", "hunter22", "frag456"] {
+            assert!(!scrubbed.contains(secret), "{secret} in {scrubbed}");
+        }
+        assert!(scrubbed.contains("connection refused"));
+    }
+
+    /// A single query value is removed wherever an error quotes it, as
+    /// written, decoded or encoded again; the failure context stays.
+    #[test]
+    fn scrub_removes_each_query_value() {
+        let server = McpServerConfig::http(
+            "docs",
+            "https://mcp.example.com/mcp?region=eu&token=s3cr%2Ft+val&key=abcdefgh123",
+        );
+        let text = "server rejected token=s3cr%2Ft+val (decoded: s3cr/t val, \
+                    as %20: s3cr%2Ft%20val); key abcdefgh123 expired; region=eu";
+        let scrubbed = scrub_mcp_error(text, &server);
+        for secret in [
+            "s3cr%2Ft+val",
+            "s3cr/t val",
+            "s3cr%2Ft%20val",
+            "abcdefgh123",
+        ] {
+            assert!(!scrubbed.contains(secret), "{secret} in {scrubbed}");
+        }
+        assert!(
+            scrubbed.contains("server rejected token=") && scrubbed.contains("expired"),
+            "{scrubbed}"
+        );
+        // Short values are kept, like short env and header values.
+        assert!(scrubbed.contains("region=eu"), "{scrubbed}");
+    }
+
+    #[test]
+    fn scrub_leaves_short_values() {
+        let server = McpServerConfig::stdio("api", "cmd").with_env(
+            [
+                ("DEBUG".to_string(), "1".to_string()),
+                ("MODE".to_string(), "true".to_string()),
+                ("API_KEY".to_string(), "secret123".to_string()),
+            ]
+            .into(),
+        );
+        let scrubbed = scrub_mcp_error("exit 1 with true and secret123", &server);
+        assert_eq!(scrubbed, "exit 1 with true and [redacted]");
+
+        let http = McpServerConfig::http("docs", "http://h/mcp").with_headers(
+            [(
+                "Authorization".to_string(),
+                "Bearer tok-12345678".to_string(),
+            )]
+            .into(),
+        );
+        // The value and each of its whitespace-separated parts of 8+ chars.
+        let scrubbed = scrub_mcp_error("denied: tok-12345678 / Bearer", &http);
+        assert_eq!(scrubbed, "denied: [redacted] / Bearer");
     }
 
     #[test]

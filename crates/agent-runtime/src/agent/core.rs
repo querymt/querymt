@@ -20,18 +20,24 @@ pub struct ClientState {
 
 /// Immutable snapshot of MCP tool state.
 ///
-/// Contains the tool adapter map, tool definitions, and a change-detection hash.
+/// Contains the tools of each server, the winning adapter per name, and a
+/// change-detection hash.
 /// Published atomically via [`McpToolState`]'s `ArcSwap` so readers get a
 /// consistent, lock-free view while writers (rare `tools/list_changed`
 /// notifications) simply swap in a new snapshot.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct McpToolSnapshot {
+    /// The winning adapter of every offered tool name, derived from
+    /// [`servers`](Self::servers): the first server in session order that
+    /// provides a name wins.
     pub tools: HashMap<String, Arc<querymt::mcp::adapter::McpToolAdapter>>,
-    pub tool_defs: Vec<querymt::chat::Tool>,
-    /// Hash of the currently available tool set used for change detection.
-    /// `None` signals that the next turn should unconditionally re-emit a
-    /// `ToolsAvailable` event.
-    pub tools_hash: Option<querymt_agent_core::hash::RapidHash>,
+    /// The tools each connected server provides, in session server order,
+    /// including names another server hides.
+    pub servers: Vec<ServerTools>,
+    /// The session's server order (effective server list, then anything else
+    /// such as preconnected peers). Fixes `servers` order and so which server
+    /// wins a duplicate tool name, whatever order the servers connected in.
+    pub server_order: Vec<String>,
     /// Skills published by this session's eligible MCP servers (MCP Skills
     /// extension). Updated together with the tools so one snapshot is always
     /// consistent.
@@ -39,6 +45,193 @@ pub struct McpToolSnapshot {
     /// Peers of the servers that can publish skills, including those that
     /// currently list none; refresh-on-miss needs them to ask again.
     pub skill_servers: HashMap<String, rmcp::service::Peer<rmcp::RoleClient>>,
+}
+
+/// The tools one MCP server provides (see [`McpToolSnapshot::servers`]).
+#[derive(Clone)]
+pub struct ServerTools {
+    pub name: String,
+    pub tools: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
+}
+
+impl McpToolSnapshot {
+    /// Position of `server` in the session order; unknown servers sort last.
+    fn rank(&self, server: &str) -> usize {
+        self.server_order
+            .iter()
+            .position(|name| name == server)
+            .unwrap_or(usize::MAX)
+    }
+
+    /// Set `server`'s tools: replace its entry in place, or insert it at its
+    /// place in the session order.
+    fn set_server_tools(
+        &mut self,
+        server: &str,
+        tools: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
+    ) {
+        if let Some(entry) = self.servers.iter_mut().find(|entry| entry.name == server) {
+            entry.tools = tools;
+            return;
+        }
+        let rank = self.rank(server);
+        let at = self
+            .servers
+            .iter()
+            .position(|entry| self.rank(&entry.name) > rank)
+            .unwrap_or(self.servers.len());
+        self.servers.insert(
+            at,
+            ServerTools {
+                name: server.to_string(),
+                tools,
+            },
+        );
+    }
+
+    /// Derive `tools` from `servers`: the first server in order that
+    /// provides a name wins.
+    fn derive(&mut self) {
+        use querymt::tool_decorator::CallFunctionTool;
+        let mut tools = HashMap::new();
+        for entry in &self.servers {
+            for adapter in &entry.tools {
+                tools
+                    .entry(adapter.descriptor().function.name)
+                    .or_insert_with(|| Arc::clone(adapter));
+            }
+        }
+        self.tools = tools;
+    }
+
+    /// The tools `server` provides, including names another server hides.
+    pub fn server_tools(
+        &self,
+        server: &str,
+    ) -> Option<&[Arc<querymt::mcp::adapter::McpToolAdapter>]> {
+        self.servers
+            .iter()
+            .find(|entry| entry.name == server)
+            .map(|entry| entry.tools.as_slice())
+    }
+}
+
+/// Which connection of each server may write to a [`McpToolState`].
+///
+/// Every connection attempt takes a generation from `begin_connect`; the
+/// generation of the connection that was published is the `live` one of its
+/// server. Notification handlers carry the generation of their connection
+/// and write only while it is the live (or the pending) one, so a late
+/// `tools/list_changed` of a replaced or removed connection is dropped, and of
+/// two overlapping attempts for one name only the latest can be published.
+#[derive(Default)]
+struct Connections {
+    next_generation: u64,
+    /// Attempts that are not published yet, one per server (the latest).
+    pending: HashMap<String, PendingEntry>,
+    /// The generation published for each server.
+    live: HashMap<String, u64>,
+}
+
+struct PendingEntry {
+    generation: u64,
+    stale: Arc<std::sync::atomic::AtomicBool>,
+}
+
+type ConnectionRegistry = Arc<ParkingMutex<Connections>>;
+
+/// A connection that has not been published to a [`McpToolState`] yet.
+///
+/// While it lives, a `tools/list_changed` notification of its server marks it
+/// stale instead of touching the tool state. Dropping it (connection failed
+/// or abandoned) forgets the attempt. Starting another attempt for the same
+/// server supersedes it: it can no longer be published.
+pub struct PendingConnection {
+    server: String,
+    generation: u64,
+    stale: Arc<std::sync::atomic::AtomicBool>,
+    /// Publish as listed even when the server announced a change.
+    accept_stale: std::sync::atomic::AtomicBool,
+    registry: ConnectionRegistry,
+}
+
+impl PendingConnection {
+    /// The generation of this attempt; give it to the connection's handler.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether the server announced a changed tool list before publication.
+    pub fn is_stale(&self) -> bool {
+        self.stale.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Clear the stale flag before listing the tools again.
+    pub fn clear_stale(&self) {
+        self.stale.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Stop waiting for a quiet server: publish what was listed last.
+    pub fn accept_stale(&self) {
+        self.accept_stale
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn blocks_publication(&self) -> bool {
+        self.is_stale() && !self.accept_stale.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Drop for PendingConnection {
+    fn drop(&mut self) {
+        let mut registry = self.registry.lock();
+        if registry
+            .pending
+            .get(&self.server)
+            .is_some_and(|entry| entry.generation == self.generation)
+        {
+            registry.pending.remove(&self.server);
+        }
+    }
+}
+
+/// What a connection's handler must do with a list-changed notification
+/// (see [`McpToolState::classify_list_change`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListChange {
+    /// The connection is not published yet and was marked stale; it is
+    /// listed again when it is published. Do nothing.
+    Pending,
+    /// The connection is the server's published one: refresh it.
+    Current,
+    /// The connection was replaced or removed. Do nothing.
+    Obsolete,
+}
+
+/// The result of [`McpToolState::publish_server`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishOutcome {
+    Published,
+    /// The server announced a change since it was listed; list it again.
+    Stale,
+    /// Another attempt for the server started (or the attempt ended): nothing
+    /// was published.
+    Superseded,
+}
+
+/// Everything one connected server contributes to the session, applied at
+/// once by [`McpToolState::publish_server`].
+pub struct ServerPublication {
+    pub server: String,
+    pub tools: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>,
+    /// `None` keeps the server's current skills (discovery failed or the
+    /// server is not eligible).
+    pub skills: Option<Vec<Arc<crate::skills::mcp::McpSkill>>>,
+    /// Set when the server is eligible to publish skills, so refresh-on-miss
+    /// can ask it again.
+    pub skill_peer: Option<rmcp::service::Peer<rmcp::RoleClient>>,
+    /// OAuth was really applied to this connection.
+    pub oauth: bool,
 }
 
 /// Shared, live MCP tool state for a session.
@@ -54,31 +247,298 @@ pub struct McpToolState {
     /// Servers connected with OAuth applied (matched an agent-config OAuth
     /// server). Only these can need a login later.
     oauth_servers: ParkingMutex<HashSet<String>>,
+    /// Pending and published connection generations (see [`Connections`]).
+    /// Also serializes every write that a connection's handler may make.
+    connections: ConnectionRegistry,
+}
+
+/// A change of the session's MCP servers, applied by
+/// [`McpToolState::commit_servers`] as one update.
+#[derive(Default)]
+pub struct ServerCommit<'a> {
+    /// The new session server order; `None` keeps the current one.
+    pub order: Option<Vec<String>>,
+    /// Servers that leave the session (tools, skills, skill peer, OAuth mark,
+    /// skipped entry).
+    pub remove: Vec<String>,
+    /// Servers that are published, with their connection attempt. An attempt
+    /// that is not the latest of its server is not published.
+    pub publish: Vec<(ServerPublication, Option<&'a PendingConnection>)>,
+    /// Servers left out of the session; each replaces its earlier entry.
+    pub skipped: Vec<SkippedMcpServer>,
+}
+
+/// What [`McpToolState::commit_servers`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CommitOutcome {
+    /// Servers whose attempt was superseded and therefore not published.
+    pub superseded: Vec<String>,
 }
 
 pub use crate::control::notifications::SkippedMcpServer;
 
 impl McpToolState {
-    pub fn new(
-        tools: HashMap<String, Arc<querymt::mcp::adapter::McpToolAdapter>>,
-        tool_defs: Vec<querymt::chat::Tool>,
-    ) -> Arc<Self> {
+    /// A state with `adapters`, grouped per server in the order given (the
+    /// session order is the order each server first appears).
+    pub fn new(adapters: Vec<Arc<querymt::mcp::adapter::McpToolAdapter>>) -> Arc<Self> {
+        let mut servers: Vec<ServerTools> = Vec::new();
+        for adapter in adapters {
+            let server = adapter.server_name().to_string();
+            match servers.iter_mut().find(|entry| entry.name == server) {
+                Some(entry) => entry.tools.push(adapter),
+                None => servers.push(ServerTools {
+                    name: server,
+                    tools: vec![adapter],
+                }),
+            }
+        }
+        let server_order = servers.iter().map(|entry| entry.name.clone()).collect();
+        let mut snapshot = McpToolSnapshot {
+            servers,
+            server_order,
+            ..McpToolSnapshot::default()
+        };
+        snapshot.derive();
         Arc::new(Self {
-            snapshot: ArcSwap::from_pointee(McpToolSnapshot {
-                tools,
-                tool_defs,
-                tools_hash: None,
-                skills: Vec::new(),
-                skill_servers: HashMap::new(),
-            }),
+            snapshot: ArcSwap::from_pointee(snapshot),
             skipped: ParkingMutex::new(Vec::new()),
             oauth_servers: ParkingMutex::new(HashSet::new()),
+            connections: Arc::new(ParkingMutex::new(Connections::default())),
         })
     }
 
     /// Record the servers skipped while connecting.
     pub fn set_skipped_servers(&self, skipped: Vec<SkippedMcpServer>) {
         *self.skipped.lock() = skipped;
+    }
+
+    /// Record that one server is skipped, replacing its earlier entry.
+    pub fn set_skipped_server(&self, skipped: SkippedMcpServer) {
+        let mut list = self.skipped.lock();
+        match list
+            .iter_mut()
+            .find(|s| s.server_name == skipped.server_name)
+        {
+            Some(entry) => *entry = skipped,
+            None => list.push(skipped),
+        }
+    }
+
+    /// Forget that `server` was skipped.
+    pub fn clear_skipped_server(&self, server: &str) {
+        self.skipped.lock().retain(|s| s.server_name != server);
+    }
+
+    /// Start tracking a connection attempt of `server` that is not published
+    /// yet. The attempt takes a new generation (give it to the connection's
+    /// handler) and supersedes an earlier unpublished attempt of the same
+    /// server. A `tools/list_changed` of the server then marks it stale (see
+    /// [`Self::classify_list_change`]) instead of publishing it.
+    pub fn begin_connect(&self, server: &str) -> PendingConnection {
+        let stale = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut connections = self.connections.lock();
+        connections.next_generation += 1;
+        let generation = connections.next_generation;
+        connections.pending.insert(
+            server.to_string(),
+            PendingEntry {
+                generation,
+                stale: Arc::clone(&stale),
+            },
+        );
+        drop(connections);
+        PendingConnection {
+            server: server.to_string(),
+            generation,
+            stale,
+            accept_stale: std::sync::atomic::AtomicBool::new(false),
+            registry: Arc::clone(&self.connections),
+        }
+    }
+
+    /// What the handler of a connection with `generation` does with a
+    /// list-changed notification of `server`. A connection that is not
+    /// published yet is marked stale. `None` is a connection without a
+    /// generation (preconnected peers, test harnesses): never obsolete.
+    pub fn classify_list_change(&self, server: &str, generation: Option<u64>) -> ListChange {
+        let connections = self.connections.lock();
+        match (connections.pending.get(server), generation) {
+            (Some(entry), Some(g)) if entry.generation == g => {
+                entry.stale.store(true, std::sync::atomic::Ordering::SeqCst);
+                ListChange::Pending
+            }
+            (Some(entry), None) => {
+                entry.stale.store(true, std::sync::atomic::Ordering::SeqCst);
+                ListChange::Pending
+            }
+            (_, Some(g)) => {
+                if connections.live.get(server) == Some(&g) {
+                    ListChange::Current
+                } else {
+                    ListChange::Obsolete
+                }
+            }
+            (None, None) => ListChange::Current,
+        }
+    }
+
+    /// Publish a connected server: its tools in session order, its skills and
+    /// skill peer, its OAuth mark, and no skipped entry any more. One
+    /// snapshot swap, so readers see the server whole or not at all.
+    ///
+    /// With a `pending` connection, a stale one is not published
+    /// ([`PublishOutcome::Stale`]): list the tools again (after
+    /// `clear_stale`) and retry. A superseded one is not published either.
+    /// The checks and the publication are one step against the notification
+    /// handler, so no announced change is lost.
+    pub fn publish_server(
+        &self,
+        publication: ServerPublication,
+        pending: Option<&PendingConnection>,
+    ) -> PublishOutcome {
+        match self.commit_servers(ServerCommit {
+            publish: vec![(publication, pending)],
+            ..ServerCommit::default()
+        }) {
+            Err(_) => PublishOutcome::Stale,
+            Ok(outcome) if !outcome.superseded.is_empty() => PublishOutcome::Superseded,
+            Ok(_) => PublishOutcome::Published,
+        }
+    }
+
+    /// Apply a change of the session's servers as one update: readers see the
+    /// old server set or the new one, never a mix. Nothing changes and the
+    /// names of the stale servers are returned when a publication is stale
+    /// (the caller lists them again and retries). Removal happens before
+    /// publication, and `skipped` is recorded last.
+    ///
+    /// This is the one place a server leaves or enters the tool state on
+    /// purpose; a connection that was replaced or removed loses the right to
+    /// write (see [`Connections`]).
+    pub fn commit_servers(&self, commit: ServerCommit<'_>) -> Result<CommitOutcome, Vec<String>> {
+        let ServerCommit {
+            order,
+            remove,
+            publish,
+            skipped,
+        } = commit;
+        let mut connections = self.connections.lock();
+
+        let mut stale = Vec::new();
+        let mut superseded = Vec::new();
+        let mut accepted = Vec::new();
+        for (publication, pending) in publish {
+            let Some(pending) = pending else {
+                accepted.push((publication, None));
+                continue;
+            };
+            let current = connections
+                .pending
+                .get(&pending.server)
+                .is_some_and(|entry| entry.generation == pending.generation);
+            if !current {
+                superseded.push(publication.server.clone());
+            } else if pending.blocks_publication() {
+                stale.push(publication.server.clone());
+            } else {
+                accepted.push((publication, Some(pending.generation)));
+            }
+        }
+        if !stale.is_empty() {
+            return Err(stale);
+        }
+
+        // Servers whose published connection is replaced by another one.
+        let mut replaced = Vec::new();
+        for server in &remove {
+            connections.live.remove(server);
+            connections.pending.remove(server);
+        }
+        for (publication, generation) in &accepted {
+            connections.pending.remove(&publication.server);
+            let previous = match generation {
+                Some(generation) => connections
+                    .live
+                    .insert(publication.server.clone(), *generation),
+                None => connections.live.remove(&publication.server),
+            };
+            if previous.is_some() && previous != *generation {
+                replaced.push(publication.server.clone());
+            }
+        }
+        {
+            let mut oauth = self.oauth_servers.lock();
+            for server in &remove {
+                oauth.remove(server);
+            }
+            for (publication, _) in &accepted {
+                if publication.oauth {
+                    oauth.insert(publication.server.clone());
+                } else {
+                    oauth.remove(&publication.server);
+                }
+            }
+        }
+        {
+            let mut list = self.skipped.lock();
+            list.retain(|entry| {
+                !remove.contains(&entry.server_name)
+                    && !accepted.iter().any(|(p, _)| p.server == entry.server_name)
+            });
+        }
+        for entry in skipped {
+            self.set_skipped_server(entry);
+        }
+
+        self.rcu(|current| {
+            let mut next = current.clone();
+            if let Some(order) = &order {
+                next.server_order.clone_from(order);
+            }
+            for server in remove.iter().chain(replaced.iter()) {
+                next.servers.retain(|entry| &entry.name != server);
+                next.skills.retain(|s| &s.server_name != server);
+                next.skill_servers.remove(server);
+            }
+            for (publication, _) in &accepted {
+                next.set_server_tools(&publication.server, publication.tools.clone());
+                if let Some(skills) = &publication.skills {
+                    next.skills.retain(|s| s.server_name != publication.server);
+                    next.skills.extend(skills.iter().cloned());
+                }
+                if let Some(peer) = &publication.skill_peer {
+                    next.skill_servers
+                        .insert(publication.server.clone(), peer.clone());
+                }
+            }
+            if order.is_some() {
+                let mut servers = std::mem::take(&mut next.servers);
+                servers.sort_by_key(|entry| next.rank(&entry.name));
+                next.servers = servers;
+            }
+            next.derive();
+            next
+        });
+        Ok(CommitOutcome { superseded })
+    }
+
+    /// Drop everything of `server`: its tools, skills, skill peer, OAuth
+    /// mark and skipped entry, and the right of its connection to write. A
+    /// name it hid goes back to the next server that provides it.
+    pub fn remove_server(&self, server: &str) {
+        let _ = self.commit_servers(ServerCommit {
+            remove: vec![server.to_string()],
+            ..ServerCommit::default()
+        });
+    }
+
+    /// Set the session server order and order the published servers by it.
+    /// Servers not named keep their relative order after the named ones.
+    pub fn set_server_order(&self, order: &[String]) {
+        let _ = self.commit_servers(ServerCommit {
+            order: Some(order.to_vec()),
+            ..ServerCommit::default()
+        });
     }
 
     /// Servers skipped while connecting this session's MCP servers.
@@ -99,7 +559,7 @@ impl McpToolState {
     }
 
     pub fn empty() -> Arc<Self> {
-        Self::new(HashMap::new(), Vec::new())
+        Self::new(Vec::new())
     }
 
     /// Load a snapshot reference for lock-free reading.
@@ -118,43 +578,19 @@ impl McpToolState {
     /// this only after the network fetch finished: the closure handed to
     /// `ArcSwap::rcu` is cheap and side-effect free (it may run more than
     /// once on contention), so a concurrent tools refresh and skills refresh
-    /// cannot lose each other's update. The tools hash is always reset.
+    /// cannot lose each other's update.
     pub fn replace_server(
         &self,
         server: &str,
         tools: Option<&[Arc<querymt::mcp::adapter::McpToolAdapter>]>,
         skills: Option<&[Arc<crate::skills::mcp::McpSkill>]>,
     ) {
-        use querymt::tool_decorator::CallFunctionTool;
         self.rcu(|current| {
-            let (tools_map, tool_defs) = match tools {
-                None => (current.tools.clone(), current.tool_defs.clone()),
-                Some(new_tools) => {
-                    let mut map = HashMap::new();
-                    let mut defs = Vec::new();
-                    for def in &current.tool_defs {
-                        if let Some(adapter) = current.tools.get(&def.function.name)
-                            && adapter.server_name() != server
-                        {
-                            defs.push(def.clone());
-                        }
-                    }
-                    for (name, adapter) in &current.tools {
-                        if adapter.server_name() != server {
-                            map.insert(name.clone(), Arc::clone(adapter));
-                        }
-                    }
-                    for adapter in new_tools {
-                        let name = adapter.descriptor().function.name;
-                        if map.contains_key(&name) {
-                            continue;
-                        }
-                        defs.push(adapter.descriptor());
-                        map.insert(name, Arc::clone(adapter));
-                    }
-                    (map, defs)
-                }
-            };
+            let mut next = current.clone();
+            if let Some(new_tools) = tools {
+                next.set_server_tools(server, new_tools.to_vec());
+                next.derive();
+            }
             let skills_vec = match skills {
                 None => current.skills.clone(),
                 Some(new_skills) => current
@@ -165,14 +601,28 @@ impl McpToolState {
                     .chain(new_skills.iter().cloned())
                     .collect(),
             };
-            McpToolSnapshot {
-                tools: tools_map,
-                tool_defs,
-                tools_hash: None,
-                skills: skills_vec,
-                skill_servers: current.skill_servers.clone(),
-            }
+            next.skills = skills_vec;
+            next
         });
+    }
+
+    /// [`Self::replace_server`] for a connection's handler: applied only
+    /// while the connection with `generation` is the server's published one
+    /// (a replaced or removed connection must not write its server back).
+    /// Returns whether it was applied. `None` is never refused.
+    pub fn replace_server_if_current(
+        &self,
+        server: &str,
+        generation: Option<u64>,
+        tools: Option<&[Arc<querymt::mcp::adapter::McpToolAdapter>]>,
+        skills: Option<&[Arc<crate::skills::mcp::McpSkill>]>,
+    ) -> bool {
+        let connections = self.connections.lock();
+        if generation.is_some_and(|g| connections.live.get(server) != Some(&g)) {
+            return false;
+        }
+        self.replace_server(server, tools, skills);
+        true
     }
 
     /// Remember that `server` can publish skills (see
@@ -187,6 +637,34 @@ impl McpToolState {
             next.skill_servers.insert(server.to_string(), peer.clone());
             next
         });
+    }
+
+    /// [`Self::register_skill_server`] for a connection's handler, guarded
+    /// like [`Self::replace_server_if_current`].
+    pub fn register_skill_server_if_current(
+        &self,
+        server: &str,
+        generation: Option<u64>,
+        peer: &rmcp::service::Peer<rmcp::RoleClient>,
+    ) -> bool {
+        let connections = self.connections.lock();
+        if generation.is_some_and(|g| connections.live.get(server) != Some(&g)) {
+            return false;
+        }
+        self.register_skill_server(server, peer);
+        true
+    }
+
+    /// The skill peer of `server` with the generation of the connection it
+    /// belongs to (for refresh-on-miss, which then writes with
+    /// [`Self::replace_server_if_current`]).
+    pub fn skill_server(
+        &self,
+        server: &str,
+    ) -> Option<(rmcp::service::Peer<rmcp::RoleClient>, Option<u64>)> {
+        let connections = self.connections.lock();
+        let peer = self.snapshot.load().skill_servers.get(server).cloned()?;
+        Some((peer, connections.live.get(server).copied()))
     }
 
     /// Read-modify-write the snapshot via a closure.
@@ -211,10 +689,10 @@ pub struct TurnSnapshot {
 /// Runtime state for an active session.
 pub struct SessionRuntime {
     pub cwd: Option<std::path::PathBuf>,
-    pub _mcp_services: HashMap<
-        String,
-        rmcp::service::RunningService<rmcp::RoleClient, crate::elicitation::McpClientHandler>,
-    >,
+    /// The session's MCP servers: where they came from (agent side and
+    /// client side) and their live connections. Dropping the runtime ends the
+    /// connections.
+    pub mcp_servers: crate::agent::mcp_server_set::McpServerSet,
     /// Live MCP tool state — refreshed in-place when a server sends
     /// `tools/list_changed`.
     pub mcp_tool_state: Arc<McpToolState>,
@@ -225,6 +703,17 @@ pub struct SessionRuntime {
     /// ("Allow for this session" on a skill approval). Never held across
     /// `.await`, never shared with other sessions.
     pub skill_grants: Arc<ParkingMutex<HashSet<String>>>,
+    /// Hash of the tools the session's previous turn offered; `None` before
+    /// its first turn. A turn that offers another set sends
+    /// `AgentEventKind::ToolsAvailable` (the first turn too) and, after the
+    /// first turn, `AgentEventKind::ToolsChanged`. Never held across `.await`.
+    pub(crate) last_offered_tools: ParkingMutex<Option<querymt_agent_core::hash::RapidHash>>,
+    /// What each tool name of the session's last model request was offered
+    /// as; `None` before its first request. Set when a request is built and
+    /// read when its calls are prepared (one run at a time, see
+    /// `execution_permit`). Never held across `.await`.
+    pub(crate) offered_bindings:
+        ParkingMutex<Option<Arc<crate::agent::agent_config::OfferedBindings>>>,
     /// Fingerprint of the skill problem list last announced to this session's
     /// clients; `None` when none was announced or the last one was empty.
     /// Never held across `.await`.
@@ -330,10 +819,12 @@ impl SessionRuntime {
     ) -> Arc<Self> {
         Arc::new(Self {
             cwd,
-            _mcp_services: mcp_services,
+            mcp_servers: crate::agent::mcp_server_set::McpServerSet::new(mcp_services),
             mcp_tool_state,
             session_grants: ParkingMutex::new(crate::config::ToolSet::new()),
             skill_grants: Arc::new(ParkingMutex::new(HashSet::new())),
+            last_offered_tools: ParkingMutex::new(None),
+            offered_bindings: ParkingMutex::new(None),
             announced_skill_problems: ParkingMutex::new(None),
             tool_validator_cache: ParkingMutex::new(HashMap::new()),
             workspace_handle: Arc::new(OnceCell::new()),
@@ -370,6 +861,13 @@ pub struct ToolConfig {
     pub allow: Option<crate::config::ToolSet>,
     /// Tools matched by this set are never available.
     pub deny: crate::config::ToolSet,
+    /// Client-supplied MCP servers whose tools the allow list and the policy
+    /// do not hide (design D14). Never configured: it is derived from the
+    /// session's server list for each turn by [`ToolConfig::with_attached`].
+    pub attached: std::collections::HashSet<String>,
+    /// Keep client-supplied servers under the allow list and the policy like
+    /// agent-provided ones (`strict_tools`).
+    pub strict_mcp: bool,
 }
 
 impl ToolConfig {
@@ -377,9 +875,67 @@ impl ToolConfig {
     ///
     /// One matching rule for both lists: a bare selector matches only non-MCP
     /// tools, `server.tool` that tool of that server, `server.*` every tool of
-    /// the server. Deny wins over allow.
+    /// the server. Deny wins over allow. A tool of an `attached` server is
+    /// admitted past the allow list (never past the deny list).
     pub fn allows(&self, tool: crate::config::ToolRef<'_>) -> bool {
-        !self.deny.contains(tool) && self.allow.as_ref().is_none_or(|allow| allow.contains(tool))
+        !self.deny.contains(tool)
+            && (self.allow.as_ref().is_none_or(|allow| allow.contains(tool))
+                || self.admits_attached(tool.server))
+    }
+
+    /// Whether `server` is an attached server this configuration admits.
+    pub(crate) fn admits_attached(&self, server: Option<&str>) -> bool {
+        server.is_some_and(|server| self.attached.contains(server))
+    }
+
+    /// Whether the policy includes built-in tools. A tool of a source the
+    /// policy excludes claims no name: neither offered nor run.
+    pub(crate) fn includes_builtin(&self) -> bool {
+        matches!(
+            self.policy,
+            ToolPolicy::BuiltInOnly | ToolPolicy::BuiltInAndProvider
+        )
+    }
+
+    /// Whether the policy includes provider tools.
+    pub(crate) fn includes_provider(&self) -> bool {
+        matches!(
+            self.policy,
+            ToolPolicy::ProviderOnly | ToolPolicy::BuiltInAndProvider
+        )
+    }
+
+    /// Whether the policy includes the tools of MCP server `server`: under
+    /// any policy that includes provider tools, and an attached server under
+    /// every policy (D14).
+    pub(crate) fn includes_mcp_server(&self, server: &str) -> bool {
+        self.includes_provider() || self.admits_attached(Some(server))
+    }
+
+    /// This configuration for a session whose servers are `servers`: the
+    /// client-supplied servers that no agent-provided server shares a name
+    /// with are admitted, unless `strict_mcp` is set. A same-named server
+    /// overrides an agent-provided one and keeps the agent's rules.
+    pub(crate) fn with_attached(
+        &self,
+        servers: &crate::agent::mcp_server_set::McpServerSet,
+    ) -> Self {
+        let mut config = self.clone();
+        config.attached = if self.strict_mcp {
+            Default::default()
+        } else {
+            let base: std::collections::HashSet<String> = servers
+                .base()
+                .iter()
+                .map(|server| crate::agent::mcp::get_mcp_server_name(server).to_string())
+                .collect();
+            servers
+                .client_names()
+                .into_iter()
+                .filter(|name| !base.contains(name))
+                .collect()
+        };
+        config
     }
 }
 

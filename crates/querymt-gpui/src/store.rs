@@ -12,6 +12,10 @@ mod early_commands;
 pub(crate) mod fork;
 pub(crate) mod launch;
 pub(crate) mod mcp_notice;
+pub(crate) mod mcp_secrets;
+pub(crate) mod mcp_servers;
+pub(crate) mod mcp_session;
+pub(crate) mod mcp_tools;
 pub(crate) mod mesh_access;
 mod mesh_live;
 mod pins;
@@ -520,6 +524,15 @@ pub struct ProviderAuth {
     pub supports_oauth: bool,
     /// `oauth`, `api_key`, `env_var`; `None` is Auto.
     pub preferred_method: Option<String>,
+    /// URL of an MCP server login's declaration (`mcp_url`): with it the
+    /// server can be attached to sessions (a connector). Older agents leave
+    /// it out.
+    pub mcp_url: Option<String>,
+    /// Profiles (ids) that declare this MCP server login: a session of one
+    /// of them has the server already. Older agents leave it out.
+    pub mcp_profiles: Vec<String>,
+    /// The agent's own configuration declares this MCP server login.
+    pub mcp_agent_config: bool,
 }
 
 /// Auth ids of MCP server logins: `mcp:<server>` (desktop `isMcpAuthId`).
@@ -559,6 +572,15 @@ fn parse_auth_status(v: &Value) -> (Vec<ProviderAuth>, Vec<ProviderAuth>) {
                 env_var_name: text(p, "env_var_name"),
                 supports_oauth: flag(p, "supports_oauth"),
                 preferred_method: text(p, "preferred_method"),
+                mcp_url: text(p, "mcp_url").filter(|url| !url.is_empty()),
+                mcp_profiles: p
+                    .get("mcp_profiles")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| id.as_str().map(str::to_owned))
+                    .collect(),
+                mcp_agent_config: flag(p, "mcp_agent_config"),
             })
         })
         .partition(|p| !p.is_mcp())
@@ -1224,6 +1246,9 @@ pub struct AgentRuntime {
     /// `_querymt/models` answered (or failed) since connecting.
     pub models_loaded: bool,
     pub profiles: Vec<Profile>,
+    /// The profile the agent starts sessions on when none is asked for
+    /// (`active_profile_id` of `_querymt/profiles`).
+    pub active_profile: Option<String>,
     pub oauth: Option<OAuthFlow>,
     /// Error from the last settings/mesh action, shown inline.
     pub action_error: Option<String>,
@@ -1441,6 +1466,13 @@ impl AgentRuntime {
             && self.supports_method("querymt/session/steer")
             && self.supports_method("querymt/session/queue")
             && self.supports_method("querymt/session/runtimeState")
+    }
+
+    /// `session/resume` replaces the client MCP servers of a running session
+    /// (`features.session_mcp_replace`). Without it the app offers no MCP
+    /// attachment, and an older agent would ignore the servers of a resume.
+    pub fn can_replace_session_mcp(&self) -> bool {
+        self.feature("session_mcp_replace")
     }
 
     pub fn method_count(&self) -> usize {
@@ -1789,6 +1821,13 @@ struct Persisted {
     configs: Vec<AgentConfig>,
     #[serde(default)]
     prefs: Prefs,
+    /// Saved MCP servers: names, transport, command, URL host and the names of
+    /// variables and headers. Never a secret value (see `mcp_secrets`).
+    #[serde(default)]
+    mcp_servers: Vec<mcp_servers::SavedMcpServer>,
+    /// agent id → session id → ids of the saved servers attached to it.
+    #[serde(default)]
+    session_mcp: HashMap<String, HashMap<String, Vec<String>>>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -1996,6 +2035,11 @@ pub struct LaunchState {
     pub worktree: launch::WorktreeMode,
     /// Profile on the target peer; `None`: the peer's active profile.
     pub remote_profile: Option<String>,
+    /// MCP servers (ids of saved servers and connectors) checked for the next
+    /// session, in the order they were checked; one list for every agent,
+    /// read per agent through [`AgentsStore::launch_mcp`]. A launch uses up
+    /// the ids it sends.
+    pub mcp: Vec<String>,
 }
 
 /// The open sessions. The index is weak: a session lives exactly as long as
@@ -2026,6 +2070,10 @@ pub struct AgentsStore {
     pub configs: Vec<AgentConfig>,
     pub prefs: Prefs,
     pub launch: LaunchState,
+    /// Saved MCP servers and what is attached to each session.
+    pub(crate) mcp: mcp_servers::McpServers,
+    /// The attach flows and cached tool inventories of open sessions.
+    pub(crate) mcp_live: mcp_session::McpLive,
     /// The sessions open in the app (design D1).
     open_sessions: OpenSessions,
     /// Permission and input requests waiting for the user (the Inbox).
@@ -2046,11 +2094,17 @@ pub struct AgentsStore {
 
 impl AgentsStore {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (configs, prefs, first_run) = startup_state(load_persisted(), seed_configs());
+        let loaded = load_persisted();
+        let mcp = loaded.as_ref().map_or_else(Default::default, |p| {
+            mcp_servers::McpServers::new(p.mcp_servers.clone(), p.session_mcp.clone())
+        });
+        let (configs, prefs, first_run) = startup_state(loaded, seed_configs());
         let mut this = Self {
             configs,
             prefs,
             launch: LaunchState::default(),
+            mcp,
+            mcp_live: Default::default(),
             open_sessions: Default::default(),
             requests: Vec::new(),
             runtime: HashMap::new(),
@@ -2076,10 +2130,17 @@ impl AgentsStore {
     }
 
     pub fn save(&self) {
-        save_persisted(&Persisted {
+        save_persisted(&self.persisted());
+    }
+
+    /// What `state.json` holds.
+    fn persisted(&self) -> Persisted {
+        Persisted {
             configs: self.configs.clone(),
             prefs: self.prefs.clone(),
-        });
+            mcp_servers: self.mcp.saved().to_vec(),
+            session_mcp: self.mcp.attached_map().clone(),
+        }
     }
 
     // ---- queries ------------------------------------------------------------
@@ -2594,8 +2655,8 @@ impl AgentsStore {
         cx.notify();
     }
 
-    /// Forget everything this app stores (agent configurations and
-    /// preferences) and start over like a fresh install. Sessions on the
+    /// Forget everything this app stores (agent configurations, saved MCP
+    /// servers with their secrets, and preferences) and start over like a fresh install. Sessions on the
     /// agents, provider sign-ins and project files are not touched.
     pub fn reset_app_data(&mut self, cx: &mut Context<Self>) {
         self.reset_with_seeds(seed_configs(), cx);
@@ -2618,6 +2679,7 @@ impl AgentsStore {
         #[cfg(not(target_family = "wasm"))]
         self.updates.invalidate();
         self.configs = seeds;
+        self.forget_mcp_servers(cx);
         // Starts over like a fresh install, setup included.
         self.first_run = true;
         self.save();
@@ -3172,6 +3234,7 @@ impl AgentsStore {
             model,
             reasoning,
             mode,
+            mcp: selection,
         } = request;
         let agent_id = agent_id.as_str();
         let Some(rpc) = self.runtime.get(agent_id).and_then(|r| r.rpc.clone()) else {
@@ -3181,20 +3244,28 @@ impl AgentsStore {
         // A mesh peer creates the session through the agent and owns it; this
         // machine creates it with `session/new`, in a worktree when chosen.
         let target = placement.target.clone();
-        let (method, params) = match &target {
+        let (method, remote_params, local) = match &target {
             Some(node) => (
                 "_querymt/remote/createSession",
-                launch::remote_session_params(node, &cwd, placement.remote_profile.as_deref()),
+                Some(launch::remote_session_params(
+                    node,
+                    &cwd,
+                    placement.remote_profile.as_deref(),
+                )),
+                None,
             ),
             None => (
                 "session/new",
-                launch::new_session_params(
-                    &cwd,
-                    self.launch_profile(agent_id),
+                None,
+                Some((
+                    self.launch_profile(agent_id).to_string(),
                     self.worktree_for(agent_id, &placement),
-                ),
+                )),
             ),
         };
+        // A session on a mesh peer never gets servers from this app. The
+        // credential store is read in the task, off the UI thread.
+        let mcp = self.mcp_snapshot_of(agent_id, selection.clone(), target.is_some());
         let remote = target.as_ref().map(|node| RemoteOwner {
             node_id: node.clone(),
             label: self
@@ -3206,6 +3277,7 @@ impl AgentsStore {
         });
         // A chosen peer profile may have been removed on the peer since it
         // was listed: check right before creating (desktop `launchSession`).
+        let remote_launch = target.is_some();
         let profile_check = target.zip(placement.remote_profile).filter(|_| {
             self.runtime
                 .get(agent_id)
@@ -3231,6 +3303,20 @@ impl AgentsStore {
                         return Err(LaunchError::PeerProfileGone);
                     }
                 }
+                let mut left_out = Vec::new();
+                let servers = if mcp.needs_build() {
+                    let built = cx.background_spawn(async move { mcp.build() }).await;
+                    left_out = built.unavailable;
+                    built.servers
+                } else {
+                    Vec::new()
+                };
+                let params = match (local, remote_params) {
+                    (Some((profile, worktree)), _) => {
+                        launch::new_session_params(&cwd, &profile, worktree, servers)
+                    }
+                    (None, params) => params.unwrap_or(Value::Null),
+                };
                 let created = rpc
                     .request(method, params)
                     .await
@@ -3242,9 +3328,15 @@ impl AgentsStore {
                     .ok_or_else(|| LaunchError::Create("Agent did not return a session id.".into()))?
                     .to_string();
                 let skipped = mcp_notice::from_response(&created);
-                let _ = this.update(cx, |s, _| {
+                let _ = this.update(cx, |s, cx| {
                     if let Some(rt) = s.runtime.get_mut(&agent_id) {
                         mcp_notice::record(rt, &session_id, skipped, false);
+                    }
+                    // What was checked becomes the session's attached list,
+                    // also the servers the request had to leave out.
+                    if !remote_launch && !selection.is_empty() {
+                        let key = SessionKey::new(&agent_id, &session_id);
+                        s.attach_launched_mcp(&key, selection, left_out, cx);
                     }
                 });
                 // A worktree session runs in its checkout, not the folder.
@@ -3416,6 +3508,8 @@ impl AgentsStore {
                 .all(|m| has(m)),
                 discard_queued: has("querymt/session/discardQueuedInput"),
                 history_window: windowed,
+                mcp_replace: rt.is_some_and(AgentRuntime::can_replace_session_mcp),
+                session_tools: has("querymt/session/tools"),
             },
             agent_line,
         }
@@ -3426,6 +3520,8 @@ impl AgentsStore {
     /// old connection).
     pub(crate) fn rebind_sessions(&mut self, agent_id: &str, reload: bool, cx: &mut Context<Self>) {
         let link = self.link_for(agent_id);
+        let connected = link.connected;
+        self.sync_mcp_snapshots(cx);
         let live: Vec<Entity<OpenSession>> = self
             .open_sessions
             .hub
@@ -3441,6 +3537,10 @@ impl AgentsStore {
                     o.reload(cx);
                 }
             });
+        }
+        if connected {
+            // A change whose answer was lost with the old connection.
+            self.continue_mcp_agent(agent_id, cx);
         }
     }
 
@@ -3459,7 +3559,10 @@ impl AgentsStore {
     fn adopt(&mut self, view: SessionView, cx: &mut Context<Self>) -> Entity<OpenSession> {
         let key = SessionKey::new(&view.agent_id, &view.session_id);
         let link = self.link_for(key.agent.as_str());
-        let session = cx.new(|_| OpenSession::new(view, link));
+        let mcp = self.mcp_snapshot(&key);
+        // An inventory kept from an earlier opening may be stale: read anew.
+        self.mcp_live.tools.forget(&key);
+        let session = cx.new(|_| OpenSession::new(view, link, mcp));
         self.open_sessions
             .hub
             .insert(key.clone(), session.downgrade());
@@ -3543,12 +3646,22 @@ impl AgentsStore {
                     });
                 }
                 self.schedule_sessions_refresh(agent_id, Duration::from_millis(300), cx);
+                self.pump_mcp(&key, cx);
             }
+            OpenSessionEvent::Idle => self.pump_mcp(&key, cx),
             OpenSessionEvent::Loaded { skipped_mcp } => {
                 if let (Some(servers), Some(rt)) = (skipped_mcp, self.runtime.get_mut(agent_id)) {
                     mcp_notice::record(rt, session_id, servers.clone(), false);
                 }
                 self.refresh_delegates(&key, cx);
+                if skipped_mcp.is_some() {
+                    // The load answered: servers attached here go to the agent,
+                    // else the inventory is read (design D10).
+                    self.after_load_mcp(&key, cx);
+                }
+            }
+            OpenSessionEvent::McpLeftOut { unavailable } => {
+                self.mcp.set_unavailable(&key, unavailable.clone());
             }
             OpenSessionEvent::Cancelled => self.cancel_session_requests(&key, cx),
         }
@@ -4065,6 +4178,18 @@ impl AgentsStore {
             .find(|s| s.id == session_id)
     }
 
+    /// The primary agent lets the user attach MCP servers to sessions
+    /// (`features.session_mcp_replace`); Settings → Connectors shows "Your MCP
+    /// servers" only then. Native builds only: the browser has no credential
+    /// store.
+    pub fn primary_can_attach_mcp(&self) -> bool {
+        !cfg!(target_family = "wasm")
+            && self
+                .primary_agent()
+                .and_then(|id| self.runtime.get(&id))
+                .is_some_and(AgentRuntime::can_replace_session_mcp)
+    }
+
     // ---- internals ----------------------------------------------------------
 
     /// Runtime of `id` if `generation` is still the current connection.
@@ -4259,6 +4384,8 @@ impl AgentsStore {
                     self.on_mesh_membership_changed(id, cx);
                 } else if method.trim_start_matches('_') == mesh_access::CHANGED {
                     self.on_peer_access_changed(id, &params, cx);
+                } else if method.trim_start_matches('_') == "querymt/session/toolsChanged" {
+                    self.on_tools_changed(id, &params, cx);
                 } else if method.trim_start_matches('_') == "querymt/session/mcpAuthRequired" {
                     self.on_mcp_auth_required(id, &params, cx);
                 } else if plugins::is_plugin_update(&method) {
@@ -5091,10 +5218,16 @@ async fn load_extras(
             }
             if let Ok(v) = profiles {
                 rt.profiles = parse_profiles(&v);
+                rt.active_profile = v
+                    .get("active_profile_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
             }
         }),
         cx,
     );
+    // The connectors are part of what open sessions send.
+    let _ = this.update(cx, |s, cx| s.sync_mcp_snapshots(cx));
 }
 
 #[cfg(test)]
@@ -5264,9 +5397,9 @@ mod tests {
     #[test]
     fn new_session_params_send_only_non_default_profiles() {
         use launch::{WorktreeMode, new_session_params};
-        let plain = new_session_params("/w", DEFAULT_PROFILE, WorktreeMode::Local);
+        let plain = new_session_params("/w", DEFAULT_PROFILE, WorktreeMode::Local, Vec::new());
         assert_eq!(plain, json!({ "cwd": "/w", "mcpServers": [] }));
-        let bound = new_session_params("/w", "review", WorktreeMode::Local);
+        let bound = new_session_params("/w", "review", WorktreeMode::Local, Vec::new());
         assert_eq!(
             bound.pointer("/_meta/querymt/profile_id"),
             Some(&json!("review"))
@@ -5336,6 +5469,8 @@ mod tests {
             configs: Vec::new(),
             prefs: Prefs::default(),
             launch: Default::default(),
+            mcp: Default::default(),
+            mcp_live: Default::default(),
             open_sessions: Default::default(),
             requests: Vec::new(),
             runtime: HashMap::new(),
@@ -5731,6 +5866,7 @@ mod seed_tests {
         let saved = Persisted {
             configs: vec![ws_seed()],
             prefs: Prefs::default(),
+            ..Default::default()
         };
         let (configs, prefs, first_run) = startup_state(Some(saved), vec![local_seed()]);
         assert_eq!(ids(&configs), ["local-qmtcode", "ws-host:1234"]);
@@ -5757,6 +5893,7 @@ mod seed_tests {
         let text = serde_json::to_string(&Persisted {
             configs: Vec::new(),
             prefs: prefs.clone(),
+            ..Default::default()
         })
         .expect("state saves");
         startup_state(Some(load(&text)), Vec::new()).1
@@ -5921,6 +6058,7 @@ mod seed_tests {
             Persisted {
                 configs: s.configs.clone(),
                 prefs: s.prefs.clone(),
+                ..Default::default()
             }
         });
         assert_eq!(saved.prefs.dismissed_seeds, ["local-qmtcode"]);
@@ -5966,6 +6104,7 @@ mod seed_tests {
             Persisted {
                 configs: s.configs.clone(),
                 prefs: s.prefs.clone(),
+                ..Default::default()
             }
         });
         assert!(saved.prefs.dismissed_seeds.is_empty(), "not dismissible");

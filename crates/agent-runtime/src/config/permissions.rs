@@ -97,12 +97,20 @@ impl Permissions {
     /// of its discovered tools (typos such as `placeOrder` for `place_order`).
     /// Sorted and deduplicated.
     pub fn unmatched(&self, snapshot: &crate::agent::core::McpToolSnapshot) -> Vec<ToolSpec> {
-        let mut discovered: HashMap<&str, HashSet<&str>> = HashMap::new();
-        for (name, adapter) in &snapshot.tools {
+        use querymt::tool_decorator::CallFunctionTool;
+        // Every tool of every server, including names an earlier server
+        // hides: `server.tool` addresses that server's tool either way.
+        let mut discovered: HashMap<&str, HashSet<String>> = HashMap::new();
+        let adapters = snapshot
+            .servers
+            .iter()
+            .flat_map(|server| server.tools.iter())
+            .chain(snapshot.tools.values());
+        for adapter in adapters {
             discovered
                 .entry(adapter.server_name())
                 .or_default()
-                .insert(name.as_str());
+                .insert(adapter.descriptor().function.name);
         }
         let mut out: Vec<ToolSpec> = self
             .ask

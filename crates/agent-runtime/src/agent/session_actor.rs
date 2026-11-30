@@ -2386,6 +2386,54 @@ impl Message<PeerInteraction<ResolveInteraction>> for SessionActor {
     }
 }
 
+impl Message<GetToolInventory> for SessionActor {
+    type Reply = DelegatedReply<ToolInventoryReply>;
+
+    async fn handle(
+        &mut self,
+        _msg: GetToolInventory,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        // The tool settings are read now, as a turn started now would. The
+        // provider is resolved off the mailbox: building it can take long
+        // (cold start), and `Cancel` and the run's own messages must not wait
+        // behind it.
+        let config = Arc::clone(&self.config);
+        let runtime = Arc::clone(&self.runtime);
+        let tool_config = self.tool_config.with_attached(&self.runtime.mcp_servers);
+        let session_id = self.session_id.clone();
+        ctx.spawn(async move {
+            // The provider a turn would use; one that cannot be built has no
+            // provider tools (the turn would fail before offering anything).
+            let model = match config.provider.with_session(&session_id).await {
+                Ok(handle) => handle.resolve_model().await.ok(),
+                Err(_) => None,
+            };
+            ToolInventoryReply(
+                crate::agent::session_tool_inventory::session_tool_inventory(
+                    &config,
+                    &runtime,
+                    &tool_config,
+                    &session_id,
+                    model.as_ref().map(|model| model.provider.as_ref()),
+                ),
+            )
+        })
+    }
+}
+
+impl Message<GetRuntime> for SessionActor {
+    type Reply = SessionRuntimeReply;
+
+    async fn handle(
+        &mut self,
+        _msg: GetRuntime,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        SessionRuntimeReply(self.runtime.clone())
+    }
+}
+
 impl Message<Shutdown> for SessionActor {
     type Reply = ();
 
@@ -4193,6 +4241,9 @@ async fn execute_prompt_inner_unboxed(
     // runs once, on the path that gets a model. The cancellation token
     // propagates into individual tool calls for cooperative cancellation; the
     // knowledge store lets knowledge tools reach it.
+    // The permit is held, so the server list cannot change under the turn:
+    // attached servers are admitted past the allow list (D14).
+    let tool_config = tool_config.with_attached(&runtime.mcp_servers);
     let tool_set = TurnEnv::build_tool_set(&config, &runtime, &tool_config);
     let workspace_query_bridge = editor_bridge_for_workspace(
         runtime.managed_checkout.get().copied().unwrap_or(false),

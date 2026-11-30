@@ -17,6 +17,8 @@ pub(crate) mod ext_schedules;
 pub(crate) mod ext_session_history;
 pub(crate) mod ext_session_ops;
 pub(crate) mod ext_worktree_ops;
+#[cfg(test)]
+mod mcp_resume_tests;
 pub(crate) mod model_registry;
 #[cfg(feature = "remote")]
 pub(crate) mod remote_connect;

@@ -26,11 +26,13 @@ read the store and hold open sessions.
    background thread (rustls), a local `qmtcode --acp` process over stdio, or the
    browser `WebSocket` on the web. See [agent-connection.md](agent-connection.md).
 2. **RPC** (`src/rpc.rs`): minimal JSON-RPC 2.0 client; `src/rpc_log.rs` records traffic
-   for the debug events viewer while Developer mode is on.
+   for the debug events viewer while Developer mode is on, with MCP server secrets redacted.
 3. **Store** (`src/store.rs`, `src/store/*.rs`): `AgentsStore`, the one GPUI entity that
    owns agent configs, preferences, connections (`AgentRuntime` per agent), the session
-   catalog, pending permission/elicitation requests and the weak index of open sessions.
-   See [agent-connection.md](agent-connection.md).
+   catalog, pending permission/elicitation requests, saved MCP servers and the weak index of
+   open sessions. See [agent-connection.md](agent-connection.md), and
+   [mcp-servers.md](mcp-servers.md) for MCP servers (saved servers, secrets in the OS
+   credential store, attaching them to sessions, the tool inventory).
 4. **Open sessions** (`src/session.rs`, `src/session/*.rs`): one `OpenSession` entity per
    open conversation, wrapping a `SessionView` read model projected from
    `querymt_agent_session_core::SessionCore`. See [sessions.md](sessions.md).
@@ -51,8 +53,8 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 | `../src/main.rs` | Native and wasm entry points, font and icon assets, shared `run`. |
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape. |
 | `../src/rpc.rs` | JSON-RPC 2.0 client: requests, responses, inbound requests/notifications. |
-| `../src/rpc_log.rs` | Per-agent JSON-RPC recorder for the debug events viewer (Developer mode). |
-| `../src/store.rs` | `AgentsStore`: configs, prefs, connections, catalog, requests, open-session hub. |
+| `../src/rpc_log.rs` | Per-agent JSON-RPC recorder for the debug events viewer (Developer mode); redacts `mcpServers` secrets. |
+| `../src/store.rs` | `AgentsStore`: configs, prefs, saved MCP servers, connections, catalog, requests, open-session hub. |
 | `../src/session.rs` | The `SessionView` struct, transcript display types (`Item`, `ToolCall`, …) and the session module root. |
 | `../src/search.rs` | One fuzzy matcher (frizbee) behind every search box. |
 | `../src/theme/mod.rs` | Theme module root: QueryMT design tokens applied to the kit theme, the `Palette` global, `apply`/`apply_with`. |
@@ -104,6 +106,15 @@ Which change a citation means, by topic:
   core D9. Cited from `src/store/early_commands.rs`, `src/store.rs` and
   `src/store/open_tests.rs` (D3), `src/ui/slash.rs` (D4, D6), `src/ui/keys.rs` (D5) and
   `src/session/view.rs` (**D9**).
+- **`attach-session-mcp-servers`** (`openspec/changes/attach-session-mcp-servers/design.md`):
+  secrets in the OS credential store D9, the attach flow, snapshots and the follow-up after
+  load D10, connectors in the saved servers' list D13, attached servers not hidden by the
+  agent's tool allow-list D14 (the desktop side: the "tools left out" chip). Cited from
+  `src/store/mcp_servers.rs`, `mcp_secrets.rs` and `mcp_session.rs`, `src/ui/mcp_*.rs`,
+  `src/ui/session_tools.rs`, `src/ui/connectors.rs`, `src/store.rs` (D10),
+  `src/store/open_tests.rs` (D13) and `src/ui/session_view.rs` (D13, beside its own D15 of
+  the quick-panel change); `src/store/mcp_tools.rs` cites task 6.2 only. See
+  [mcp-servers.md](mcp-servers.md).
 
 Other changes with their own D1…: in flight (`openspec/changes/`) `add-session-find`
 (cited from `src/ui/find.rs`), `add-slash-command-replies`, `gpui-session-family-navigation`,
