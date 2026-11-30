@@ -32,8 +32,12 @@ servers are not hidden by the agent's tool allow-list); its delta specs
   `Missing` or `Unavailable(reason)`.
 - The browser build has no credential store: every call fails and the MCP items are hidden.
 - `save_mcp_server(editing, McpForm)` validates (`validate` → `FormErrors` per field), writes
-  the secret first, then the list; editing a server attached to open sessions re-sends their
-  selection (`resend_after_edit`). `delete_mcp_server` removes the secret, then the entry and
+  the secret first, then the list. When the edit dialog could not read the stored secrets
+  (`McpForm.secrets_unread`, set by `form_of` without a secret), `validate` refuses a blank
+  variable or header value, so those are never replaced with nothing (a blank URL is refused
+  anyway). Arguments are not protected: `state.json` does not record them, so the form opens
+  without any and saving it stores none unless the user enters them again. Editing a server
+  attached to open sessions re-sends their selection (`resend_after_edit`). `delete_mcp_server` removes the secret, then the entry and
   any launch selection of it. "Reset app data" (`forget_mcp_servers`, from
   `reset_app_data`) drops the list and deletes every secret in the background.
 - Session lists hold server **ids** (`session_mcp`: agent → session → ids), so renaming keeps
@@ -85,32 +89,61 @@ retry, an edited saved server, and the follow-up after `session/load`:
 ```text
 Applied --selection changed, idle--> Sending
 Applied --selection changed, turn--> Pending (waits for idle)
+Pending --idle, would remove another client's servers--> Held (waits for the user)
+Held --Replace (confirm_held_mcp)--> Pending (sent when idle)
+Held --Keep theirs (drop_held_mcp)--> Applied (nothing sent)
+Held --new selection--> Pending
+Sending --before the request: turn started or a newer selection--> Pending
+Sending --before the request: idle, another client's servers--> Held
 Sending --answer (ok or error) or connection lost--> Reconciling
-Reconciling --inventory read--> Applied (attached = what the agent reports)
-Reconciling --inventory failed--> Applied (the selection from before)
+Reconciling --newest inventory read--> Applied (attached = what the agent reports)
+Reconciling --agent refused, inventory read failed--> Applied (the selection from before)
+Reconciling --agent accepted, inventory read failed--> Reconciling (read again, 1 s doubling to 30 s)
+Reconciling --connection lost--> Reconciling (read again when the agent is back)
 ```
+
+`Pending` and `Held` are not `Phase` variants: both are `Phase::Applied` with a `pending`
+selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports it as
+`Pending`).
 
 - The persisted attached list is the **applied** selection. `mcp_selection(key)` is what the
   user asked for: the pending list, else the list in flight, else the applied one.
-- `set_session_mcp(key, selection, resend)` stores the pending list and calls `pump_mcp`,
-  which sends only when the flow is `Applied`, the session is idle (`view.running()`),
-  the agent is connected and `mcp_availability` is `Enabled`. One resume per session is in
-  flight. A selection changed and changed back during a turn sends nothing.
+- `set_session_mcp(key, selection, resend)` (or `set_session_mcp_approving` with the
+  servers the user agreed to remove) stores the pending list and calls `pump_mcp`, which
+  sends only when the flow is `Applied` and not held, the session is idle
+  (`view.running()`), the agent is connected and `mcp_availability` is `Enabled`. One resume
+  per session is in flight. A selection changed and changed back during a turn sends
+  nothing.
+- `send_mcp` builds the servers in the background, then asks `still_sendable` right before
+  the request. The change goes back to waiting when a newer selection is pending (the newer
+  one goes instead), when the session started a turn meanwhile (pending until idle), or when
+  it would now remove another client's servers the user did not approve (held).
 - `pump_mcp` runs on a selection change, on `OpenSessionEvent::Idle` and `TurnFinished`
   (see [sessions.md](sessions.md)), after a load, and on reconnect (`continue_mcp_agent`
   from `rebind_sessions`). Nothing here sends `replayFrom`.
 - `finish_send` records the response's skipped servers, keeps an agent error for the chip
-  row, and moves to `Reconciling`; `reconcile_mcp` reads the tool inventory, and
-  `finish_reconcile` applies it: the attached list becomes what the agent reports (servers the
-  app could not build stay attached), then it saves and re-syncs the snapshots. A read lost to
-  a dropped connection leaves the flow in `Reconciling` until the agent is back.
-- `after_load_mcp`: a session with attached servers re-sends them through `session/resume`
-  (so a session that was already running on the agent uses them); without any, only the
-  inventory is read.
+  row (`refused`), and moves to `Reconciling`; `reconcile_mcp` reads the tool inventory and
+  reads again when a newer read started meanwhile (`Inventories::seq`), and
+  `finish_reconcile` applies the newest answer: the attached list becomes what the agent
+  reports (servers the app could not build stay attached), then it saves and re-syncs the
+  snapshots. A failed read falls back to the selection from before only when the agent
+  refused the change; after an accepted change it stays `Reconciling` and
+  `retry_reconcile_later` reads again. An agent without the inventory method counts the sent
+  list as applied. A read lost to a dropped connection leaves the flow in `Reconciling` until
+  the agent is back.
+- `after_load_mcp`: a session with attached servers reads the inventory first, then re-sends
+  them through `session/resume` (so a session that was already running on the agent uses
+  them); without any, only the inventory is read. Removing another client's servers waits
+  for the user only when that read succeeds: the re-send also goes out when the read fails
+  (no inventory, so nothing counts as another client's), and an agent whose tools cannot be
+  read (`can_read_tools`) gets the re-send without a read.
 - Another client's servers: `mcp_elsewhere` lists client servers in the inventory that this
-  app did not attach. They show as read-only chips; a change that would remove them is
+  app did not attach. They show as read-only chips. A change that would remove them is
   confirmed first (`request_selection` in `src/ui/mcp_servers.rs`, "Replace servers from
-  another client?").
+  another client?"; its OK approves only the servers it named). A change that would remove
+  servers nobody approved (another client attached them while it waited, or after a load)
+  is held: `hold_if_unapproved` sets `held`, the composer shows it, and `confirm_held_mcp` /
+  `drop_held_mcp` send or drop it (`mcp_held` reads it).
 - Availability (`mcp_availability`, `launch_mcp_availability`): `Hidden` on wasm or without
   `session_mcp_replace`; `Disabled(reason)` for a session on another node, a read-only
   session or a disconnected agent; else `Enabled`.
@@ -144,8 +177,10 @@ session.
 
 - `request_tools` sends whenever `can_read_tools` allows (else it returns
   `ToolsError::Unavailable` without a request), even while a read runs; the newest read wins,
-  and an older answer is returned to its caller without replacing the cache. Answers for a closed session are not cached; a session
-  opened again reads anew (`adopt` forgets the old entry).
+  and an older answer is returned to its caller without replacing the cache. `seq(key)` is
+  the number of the newest read started, for a caller that must act on the newest answer.
+  Answers for a closed session are not cached; a session opened again reads anew (`adopt`
+  forgets the old entry).
 - `querymt/session/toolsChanged` is a hint (`on_tools_changed`, routed next to
   `mcpAuthRequired` in `on_incoming`): while a read runs it only sets `again`, so a burst
   costs one read in flight and one after it. A hint for a session that is not open only
@@ -161,7 +196,8 @@ session.
   (`start::add_menu`) is "Attach files", then the MCP entries (`mcp_composer::entries`: the
   reason label when they are disabled, the saved servers as checkable items, "Add MCP
   server…"), then "Show tools"; connectors are not in the menu. `chip_row` draws the chips
-  above the attachments strip, on the start page and in the session composer.
+  above the attachments strip, on the start page and in the session composer, with the
+  agent's error and a held change ("Replace" / "Keep theirs", `answer_held`) under it.
 - **Picker and form** (`src/ui/mcp_servers.rs`): "Add MCP server…" opens `McpServerPicker`
   (search over saved servers and connectors, "from profile" rows locked) with "New server…"
   going on to `McpServerForm`; with no saved servers or connectors it opens the form
@@ -192,9 +228,14 @@ servers only.
 
 - Store flows (launch, load, fork, resume, reconcile, reconnect, edits, other clients):
   `src/store/open_tests.rs`, with the in-memory credential store from
-  `mcp_secrets::testing::install_mock` (`install_locked` for an unreadable store).
-- List, validation and `build_servers`: tests in `src/store/mcp_servers.rs`; skipped-server
-  parsing in `mcp_notice.rs`.
+  `mcp_secrets::testing::install_mock` (`install_locked` for an unreadable store). Held
+  changes: `change_held_when_another_client_attached_meanwhile`,
+  `resend_after_load_asks_before_removing_a_shared_server`,
+  `keeping_the_shared_server_sends_nothing`; reconciling:
+  `an_accepted_change_waits_for_a_readable_inventory`,
+  `an_overtaken_read_does_not_settle_the_change`.
+- List, validation (`unread_secrets_are_not_replaced_with_blanks`) and `build_servers`:
+  tests in `src/store/mcp_servers.rs`; skipped-server parsing in `mcp_notice.rs`.
 - UI: tests in `src/ui/mcp_composer.rs` (menu and chips), `src/ui/mcp_servers.rs` (picker,
   form, confirmation), `src/ui/session_tools.rs` (sheet), `src/ui/connectors.rs` (settings
   list) and `src/ui/keys.rs` (`palette_offers_show_tools`). Agents in these tests report
@@ -207,10 +248,10 @@ servers only.
 |------|---------|
 | `../src/store/mcp_servers.rs` | Saved servers, connectors, validation, building ACP `mcpServers`, `McpSnapshot`, launch selection. |
 | `../src/store/mcp_secrets.rs` | Server secrets in the OS credential store, with an in-memory cache; test stores. |
-| `../src/store/mcp_session.rs` | Attach state machine per open session, chips, availability, follow-up after load and reconnect. |
+| `../src/store/mcp_session.rs` | Attach state machine per open session, held changes, chips, availability, follow-up after load and reconnect. |
 | `../src/store/mcp_tools.rs` | `querymt/session/tools` inventory cache and the `toolsChanged` hint. |
 | `../src/store/mcp_notice.rs` | Servers a session had to skip, with the agent's `kind`. |
-| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer chip row. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer chip row with the held-change answer. |
 | `../src/ui/mcp_servers.rs` | Server picker, add/edit form dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | The session's tools sheet and where it is offered. |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved servers and OAuth connectors in one list. |

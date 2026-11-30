@@ -57,19 +57,19 @@
     },
     "row:crates/querymt-gpui/src/store/mcp_servers.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/mcp_servers.rs": "sha256-v1:5b6d92bde17b8c073ae85dca324125ae35aa48c69a1ec70ec40357f1ec662179"
+        "crates/querymt-gpui/src/store/mcp_servers.rs": "sha256-v1:d4ddfd75d56ac8b531fc0bf248ef730dff56ba25b8cb1261c43b535b3aa60126"
       },
       "text": "sha256-v1:d73ceb0577c42b4050561ee236b5152cf41bc830c5ff871896a91edb4bacbd2c"
     },
     "row:crates/querymt-gpui/src/store/mcp_session.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/mcp_session.rs": "sha256-v1:28db0e6b8ada0e558dca82774726697fd391e92db955992c6aaea269c593a50e"
+        "crates/querymt-gpui/src/store/mcp_session.rs": "sha256-v1:e4e0bd868a3ee533efdd0d39ddd3f2a1810923cacea7d97300ad4c47ce6ec29d"
       },
-      "text": "sha256-v1:049e81c72fa2459e29e16105757e0eb423cdfcbe71e7ebefd3855a7a5aa76ccb"
+      "text": "sha256-v1:39d09506d7c3d060c113490ecf8f3249a4defcdda050a5c4c08a9679ceb8466e"
     },
     "row:crates/querymt-gpui/src/store/mcp_tools.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/mcp_tools.rs": "sha256-v1:1da6c4c47088e8a4ec998cdae994b66cc42ae0483df22222455abb555e7d81fa"
+        "crates/querymt-gpui/src/store/mcp_tools.rs": "sha256-v1:b3a0e006cac51dbf951e2241ce844d4c0d77a68679e372533d049c5b3462acea"
       },
       "text": "sha256-v1:797338849036bbce12a12b9df4a5bcf636a264df0aeb8257f71588e09618669c"
     },
@@ -153,7 +153,7 @@
         "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:0040ddf5bb746a40",
         "crates/querymt-gpui/src/transport.rs": "sha256-v1:b5a23e8ac604c2813081834b0390d5bcd656d98a56fa893b15113feb878186ed"
       },
-      "text": "sha256-v1:90579866e91144da884a98a438a5ec45134341c71bc4e86194485980daa64160"
+      "text": "sha256-v1:b27565ddf9ac32b32f4678fd724e6db99583b6477865b2cffcfd15b4498b1e09"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Generations\"]": {
       "dependencies": {

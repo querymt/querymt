@@ -125,7 +125,7 @@ First-run seeds (`seed_configs`): `--agent host:port` / `QMT_AGENT` adds a WebSo
 | `../src/store/mcp_notice.rs` | MCP servers a session had to skip, with the agent's `kind` (sign-in missing, connect failed, remote session). |
 | `../src/store/mcp_servers.rs` | The user's saved MCP servers, the agent's connectors, the servers attached to each session, and the `McpSnapshot` an open session builds its `mcpServers` from. See [mcp-servers.md](mcp-servers.md). |
 | `../src/store/mcp_secrets.rs` | Secrets of saved MCP servers in the OS credential store (design D9 of `attach-session-mcp-servers`). |
-| `../src/store/mcp_session.rs` | Attaching MCP servers to an open session through `session/resume`: the pending / sending / reconciling machine and the composer chips. |
+| `../src/store/mcp_session.rs` | Attaching MCP servers to an open session through `session/resume`: the pending / held / sending / reconciling machine and the composer chips. |
 | `../src/store/mcp_tools.rs` | A session's tool inventory (`querymt/session/tools`) and the `toolsChanged` hint. |
 | `../src/store/plugins.rs` | Provider plugin update progress. |
 | `../src/store/setup.rs` | First-run readiness and onboarding state. |

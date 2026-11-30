@@ -18,18 +18,15 @@ The system SHALL apply OAuth to a session's MCP server only when the session's a
 - **THEN** the server connects without the stored `linear` credentials
 
 ### Requirement: MCP servers needing authorization are skipped and reported
-When an OAuth-configured MCP server has no usable credentials at connect time, or its authorization cannot be checked (for example the authorization server is unreachable), the system SHALL skip that server, SHALL continue the session with the remaining servers, and SHALL report the server, its auth provider id and, in the unreachable case, the error: through a notification for the session and in the `_meta` of the session creation/load/resume response. The failure SHALL be logged. Other connection failures of servers that are not client-supplied SHALL keep failing session setup.
+When an OAuth-configured MCP server has no usable credentials at connect time, or its authorization cannot be checked (for example the authorization server is unreachable), the system SHALL skip that server and SHALL continue the session with the remaining servers. How a skipped server is reported is stated in "Servers skipped for authorization are reported". Other connection failures of servers that are not client-supplied SHALL keep failing session setup.
 
 #### Scenario: Authorization cannot be checked
 - **WHEN** a session starts with an OAuth-configured server whose authorization server cannot be reached, and a second working server
 - **THEN** the session starts with tools from the second server only
-- **AND** the notification and the response `_meta` name the server and carry the error text
 
 #### Scenario: No credentials yet
 - **WHEN** a session starts with an OAuth-configured MCP server named `linear` and no stored credentials, and a second working server
 - **THEN** the session starts with tools from the second server only
-- **AND** clients receive a notification that `linear` requires authorization via provider `mcp:linear`
-- **AND** the auth status for provider `mcp:linear` reports that login is required
 
 #### Scenario: Other connection failure
 - **WHEN** a session starts with an agent-configured non-OAuth MCP server that fails to connect
@@ -47,6 +44,18 @@ The system SHALL validate MCP server settings both when loading configuration fi
 - **THEN** the request fails with an error naming that server, no session is created, and the agent does not crash
 
 ## ADDED Requirements
+
+### Requirement: Servers skipped for authorization are reported
+For each MCP server skipped because it needs authorization, the system SHALL report the server and its auth provider id, and, when its authorization could not be checked, the error text: through a notification for the session and in the `_meta` of the session creation, load or resume response. The failure SHALL be logged, and the auth status of that provider SHALL report that login is required.
+
+#### Scenario: Unreachable authorization server is reported
+- **WHEN** a session starts with an OAuth-configured server whose authorization server cannot be reached
+- **THEN** the notification and the response `_meta` name the server and carry the error text
+
+#### Scenario: Missing login is reported
+- **WHEN** a session starts with an OAuth-configured MCP server named `linear` and no stored credentials
+- **THEN** clients receive a notification that `linear` requires authorization via provider `mcp:linear`
+- **AND** the auth status for provider `mcp:linear` reports that login is required
 
 ### Requirement: Disagreeing OAuth declarations of profiles are not used
 WHEN several profiles of the agent declare an OAuth MCP server of one name with different URLs or OAuth settings, and the session's configuration does not declare it, THEN the system SHALL NOT apply OAuth from any of those declarations.

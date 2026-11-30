@@ -1,15 +1,26 @@
 //! Attaching MCP servers to open sessions (`attach-session-mcp-servers`,
-//! design D10, tasks 6.4 and 6.5): the pending / sending / reconciling state
-//! machine, the chips drawn from it, and the follow-up after `session/load`.
+//! design D10, tasks 6.4 and 6.5): the pending / held / sending / reconciling
+//! state machine, the chips drawn from it, and the follow-up after
+//! `session/load`.
 //!
 //! ```text
 //! Applied --selection changed, idle--> Sending
 //! Applied --selection changed, turn--> Pending (waits for idle)
+//! Pending --idle, would remove another client's servers--> Held (waits for the user)
+//! Held --Replace (confirm_held_mcp)--> Pending (sent when idle)
+//! Held --Keep theirs (drop_held_mcp)--> Applied (nothing sent)
+//! Held --new selection--> Pending
+//! Sending --before the request: turn started or a newer selection--> Pending
+//! Sending --before the request: idle, another client's servers--> Held
 //! Sending --answer (ok or error) or connection lost--> Reconciling
-//! Reconciling --inventory read--> Applied (attached = what the agent reports)
-//! Reconciling --agent refused, inventory failed--> Applied (the selection from before)
-//! Reconciling --agent accepted, inventory failed--> Reconciling (read again later)
+//! Reconciling --newest inventory read--> Applied (attached = what the agent reports)
+//! Reconciling --agent refused, inventory read failed--> Applied (the selection from before)
+//! Reconciling --agent accepted, inventory read failed--> Reconciling (read again, 1 s doubling to 30 s)
+//! Reconciling --connection lost--> Reconciling (read again when the agent is back)
 //! ```
+//!
+//! `Pending` and `Held` are not `Phase`s: both are `Phase::Applied` with a
+//! pending selection, `Held` also with `Flow::held` set.
 //!
 //! A resume replaces every client-supplied server, so one that would remove
 //! servers another client attached is held until the user confirms removing

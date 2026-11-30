@@ -324,7 +324,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |
 | `../src/ui/model_picker.rs` | Shared model picker with reasoning effort. |
 | `../src/ui/keys.rs` | Key bindings and the command palette. |
-| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row. |
+| `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |

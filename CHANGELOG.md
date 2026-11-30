@@ -313,6 +313,9 @@
   result "tool 'x' is not available" and does not run; before, it could run a
   tool the policy excluded or go to the provider. Parameter validation and
   scheduling (execution class, declared file access) follow the tool that runs.
+  A call also stays on the server and definition its model request offered:
+  when that server stops listing the tool mid-run, the call is not available
+  instead of running on another server that provides the name.
   `ToolsAvailable` is no longer repeated after a server change that left the
   offered tools the same.
 - **Isolated delegation starts faster, and its startup is traceable.** The
@@ -1060,8 +1063,9 @@
   `connect_failed` or `unsupported_remote`; a payload without it reads as
   `auth_required`. Connection failures of servers from the agent configuration
   still fail session setup, with no time limit. The error text of a skipped
-  client-supplied server carries no URL query, fragment or credentials and no
-  environment or header value of 8 characters or more.
+  client-supplied server carries no URL query, fragment or credentials, no URL
+  query value of 8 characters or more (as written, decoded or encoded), and no
+  environment or header value of that length.
 - **BREAKING: `session_configured` no longer carries MCP server secrets.**
   Each server in `mcp_servers` lists `env_names` / `header_names` instead of
   `env` / `headers` values, drops `args`, and its `url` is reduced to scheme,

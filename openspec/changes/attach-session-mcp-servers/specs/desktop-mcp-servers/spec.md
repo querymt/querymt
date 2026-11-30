@@ -93,11 +93,15 @@ WHEN an attached server is connected and the agent's inventory lists tools of it
 - **THEN** the chip shows the tool count as before
 
 ### Requirement: A server whose secrets cannot be read is not sent
-WHEN the stored secrets of an attached server are missing or cannot be read, THEN the app SHALL leave that server out of the request, SHALL send the session's other attached servers, and SHALL show the server as attached with its secrets unavailable, with a way to try again and to edit it.
+WHEN the stored secrets of an attached server are missing or cannot be read, THEN the app SHALL leave that server out of the request, SHALL send the session's other attached servers, and SHALL show the server as attached with its secrets unavailable, with a way to try again and to edit it. Editing such a server SHALL NOT save its unread values as empty: the save SHALL wait until each variable and header value is entered again.
 
 #### Scenario: Secrets missing when a session is reopened
 - **WHEN** `docs` and `api` are attached to a session, the credential store no longer has the entry of `api`, and the user opens the session
 - **THEN** the `session/load` request carries `docs` and not `api`, and the `api` chip shows that its secrets are unavailable
+
+#### Scenario: Edit a server whose secrets cannot be read
+- **WHEN** the stored secrets of `api` cannot be read, the user opens its edit dialog and saves with its `Authorization` header value left blank
+- **THEN** the save is refused with an error asking for the `Authorization` value again, and the stored value is unchanged
 
 ### Requirement: The composer's add menu attaches saved servers to the open session
 The `+` menu of the session composer SHALL list, directly after "Attach files" and without a separator or group label, every saved server (not the connectors) as a checkable item, checked when attached to the open session, plus "Add MCP server…". The menu SHALL NOT have a "Manage MCP servers…" item; the saved servers are managed in Settings → Connectors. Checking or unchecking an item SHALL change the session's attached servers and send the session's full attached list to the agent.
@@ -156,7 +160,7 @@ The composer SHALL show each server attached to the open session as a chip with 
 - **THEN** the app sends `session/resume` with the session's unchanged list and the chip shows the state the agent reports afterwards
 
 ### Requirement: The app shows what the agent reports after a change
-After every answer to a `session/resume` that carries a server change, success or error, the app SHALL read the session's servers from the agent and show those as attached. WHEN the agent rejected the change, THEN the app SHALL also show the agent's error. IF the session's servers cannot be read, THEN the app SHALL show the selection from before the change.
+After every answer to a `session/resume` that carries a server change, success or error, the app SHALL read the session's servers from the agent and show those as attached. WHEN the agent rejected the change, THEN the app SHALL also show the agent's error. IF the session's servers cannot be read after the agent rejected the change, THEN the app SHALL show the selection from before the change.
 
 #### Scenario: Rejected change
 - **WHEN** the agent rejects the resume that attaches `docs` and reports no `docs` for the session
@@ -165,6 +169,21 @@ After every answer to a `session/resume` that carries a server change, success o
 #### Scenario: Answer lost but change applied
 - **WHEN** the connection drops before the answer to a resume attaching `docs` arrives, and after reconnecting the agent reports `docs` connected for the session
 - **THEN** `docs` is shown as attached and connected
+
+#### Scenario: Servers unreadable after a rejected change
+- **WHEN** the agent rejects the resume that attaches `search` and the session's servers cannot be read
+- **THEN** the selection from before the change is shown, with the agent's error
+
+### Requirement: An accepted change waits for the agent's servers
+IF the session's servers cannot be read after an answer that did not reject the change, THEN the app SHALL keep the change unsettled and read them again later, and SHALL NOT save the selection from before over it. A read answered after a newer read of the same session started SHALL NOT settle the change; the app SHALL read again.
+
+#### Scenario: Servers unreadable after an accepted change
+- **WHEN** the agent accepts the resume that attaches `search` and the session's servers cannot be read
+- **THEN** the change stays unsettled, the selection from before is not saved over it, and the app reads the servers again until it can show what the agent reports
+
+#### Scenario: Overtaken read
+- **WHEN** after the resume attaching `docs` is accepted, the change's read of the session's servers is still running when another read starts, and the first read answers without `docs`
+- **THEN** that answer does not settle the change; the app reads again and shows what the newest read reports
 
 ### Requirement: Attached servers are restored with the session
 The app SHALL remember each session's attached servers across app restarts, by a reference that survives renaming the saved server, and SHALL send them on every `session/load` and `session/resume` of that session. A fork SHALL start with the attached servers of the session it was forked from. An attached server whose saved definition was deleted SHALL be left out of requests and shown as missing.
@@ -186,11 +205,11 @@ The app SHALL remember each session's attached servers across app restarts, by a
 - **THEN** the session shows `handbook` attached and later requests for that session carry `handbook`
 
 ### Requirement: Opening a session brings the agent's servers in line
-WHEN a `session/load` of a session that has attached servers succeeds, THEN the app SHALL send `session/resume` with the same list, held until the session is idle like any other change, so that a session which was already running uses them. WHEN the session has no attached servers, THEN the app SHALL NOT send that resume.
+WHEN a `session/load` of a session that has attached servers succeeds, THEN the app SHALL read the session's servers from the agent and then send `session/resume` with the same list, held until the session is idle like any other change, so that a session which was already running uses them. WHEN the session has no attached servers, THEN the app SHALL NOT send that resume.
 
 #### Scenario: Session was already running
 - **WHEN** `docs` is attached to a session that is already running on the agent without it, and the user opens the session
-- **THEN** after the `session/load` answer the app sends `session/resume` with `docs`, and the `docs` chip shows the state the agent reports
+- **THEN** after the `session/load` answer the app reads the session's servers, then sends `session/resume` with `docs`, and the `docs` chip shows the state the agent reports
 
 #### Scenario: Session without attached servers
 - **WHEN** the user opens a session that has no attached servers
@@ -206,6 +225,17 @@ WHEN the agent reports client-supplied servers that are not among the session's 
 #### Scenario: Change replaces servers attached elsewhere
 - **WHEN** that session is open and the user checks `docs` in the `+` menu
 - **THEN** the app asks for confirmation naming `search`, and after the user confirms it sends `session/resume` with `mcpServers` containing only `docs`
+
+### Requirement: Removing another client's servers waits for the user
+The app SHALL NOT send a change that would remove servers another client attached, judged against the servers the agent reports right before the request, until the user confirms removing them. This SHALL hold for a change the user just made, one that waited for a turn to end, and the resend after a `session/load`. A confirmation SHALL cover only the servers it named. The composer SHALL show a held change with those servers and a choice to replace or keep them.
+
+#### Scenario: Another client attaches while a change waits
+- **WHEN** the user checks `docs` during a turn, and before the turn ends the agent reports `search` attached by another client
+- **THEN** when the turn ends no `session/resume` is sent and the composer asks about `search`; after the user chooses to replace it, the app sends `session/resume` with `mcpServers` containing only `docs`
+
+#### Scenario: Reopened session with a shared server
+- **WHEN** `docs` is attached to a session in this app, the agent reports `search` attached by another client, and the user opens the session
+- **THEN** the app sends no `session/resume` until the user answers; choosing to keep `search` sends nothing
 
 ### Requirement: Editing a saved server updates the sessions that use it
 WHEN the user saves a change to the settings of a saved server that is attached to an open session, THEN the app SHALL send that session's list again with the new settings, held until the session is idle like any other change. Sessions that are not open SHALL get the new settings the next time they are opened.

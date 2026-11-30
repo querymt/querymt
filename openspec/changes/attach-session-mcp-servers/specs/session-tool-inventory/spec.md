@@ -67,6 +67,13 @@ A tool call SHALL run the tool that claims its name in the inventory, with that 
 - **WHEN** the policy includes provider tools only and an attached server provides `question`
 - **THEN** a call of `question` runs that server's tool and is not treated as a clarification answer
 
+### Requirement: A call stays on the tool it was offered as
+A call of a name the model request offered SHALL run on the source, and with the definition, that the request offered it with. IF that tool is no longer available or no longer allowed, THEN the call SHALL NOT run and SHALL get the not-available result, even when another source provides the name by then.
+
+#### Scenario: Tool list changed during the run
+- **WHEN** a model request offered `search` from server `docs`, and before the model's call of `search` runs, `docs` no longer lists `search` while server `web` provides `search`
+- **THEN** the call does not run on `web`, and its result says the tool is not available
+
 ### Requirement: The inventory reports the session's MCP servers
 The response SHALL list each MCP server of the session with its origin (`agent` or `client`), its status (`connected`, `skipped`, or `disconnected` when its connection ended after it was connected), the number of tools it provides, and, for a skipped server, the skip kind and error text. The response SHALL NOT contain a server's arguments, URL, environment variable values or header values.
 

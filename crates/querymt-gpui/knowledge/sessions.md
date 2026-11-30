@@ -85,9 +85,12 @@ GPUI panics on re-entrant entity updates, so:
   `load` first builds the request's `mcpServers` on the background executor (it reads the
   credential store), reports secrets it could not read with `McpLeftOut`, and then sends.
   Each load bumps `load_seq`; a load whose servers were still being built when a newer one
-  started (a reload, a reconnect) sends nothing. A failed load's copyable report names the
-  servers, never their settings. `Loaded` carries the response's skipped servers, after
-  which the store re-sends the attached servers or reads the tool inventory.
+  started (a reload, a reconnect) sends nothing, and a load answered after a newer one
+  started is dropped, both when its answer arrives and after its background hydration, so
+  it never replaces the transcript or the skipped servers, clears `loading` or emits
+  `Loaded`. A failed load's copyable report names the servers, never their settings.
+  `Loaded` carries the response's skipped servers, after which the store re-sends the
+  attached servers or reads the tool inventory.
 
 ## Sending
 
