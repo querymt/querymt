@@ -4,7 +4,7 @@ title: Agent execution loop
 description: The execution stages, tool-call lifecycle, parallel waves, LLM retry and compaction trigger behind one prompt turn.
 tags: execution, stages, tool-calls, retry, compaction
 knowledge_paths: ["crates/agent-runtime/src/agent/execution/**"]
-knowledge_sources: ["crates/agent-runtime/src/agent/execution/wave_plan.rs", "crates/agent-runtime/src/agent/execution/llm_retry.rs"]
+knowledge_sources: ["crates/agent-runtime/src/agent/execution/wave_plan.rs", "crates/agent-runtime/src/agent/execution/llm_retry.rs", "crates/agent-runtime/src/agent/execution/maintenance.rs", "crates/agent-runtime/src/session/provider.rs"]
 ---
 
 # Agent execution loop

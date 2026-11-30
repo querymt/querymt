@@ -81,9 +81,9 @@
     },
     "row:crates/querymt-gpui/src/quick/tray.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/quick/tray.rs": "sha256-v1:0568a180708add6a96973189206f82992aff374e2bfa06d56621440f861cdc79"
+        "crates/querymt-gpui/src/quick/tray.rs": "sha256-v1:588c75e110392f8de61d65cd1fb57ddfdf92f37effd468296ebfe3364ddf4dc2"
       },
-      "text": "sha256-v1:81dfeb1da15ad35add850d9af749bb16deea577f509947ab95e8b297c462a40a"
+      "text": "sha256-v1:53cfc251dc455a0df561466fed4a9671e93d24f9ee424eda2329ab0f145fe6b2"
     },
     "row:crates/querymt-gpui/src/quick/wayland.rs": {
       "dependencies": {
@@ -100,7 +100,7 @@
         "crates/querymt-gpui/src/quick/mod.rs": "sha256-v1:256aa2c59e8a133cc64d447beb9811c264a1cddd8a997f8572e3aee22c3543b7",
         "crates/querymt-gpui/src/quick/panel.rs": "sha256-v1:3cd7c31b133fc37b3b9e5d88ed6c5fb6f845617da4f19931432e47d132fd27fc"
       },
-      "text": "sha256-v1:5dab431de9edbc3064edfe01c4ce8b01fb667a3eb56a2855b84ceda13e848d31"
+      "text": "sha256-v1:fed0a8bb3d6473e6a5b4f55166d0951af8695b3ab65ebc78f983f2103241b6ad"
     },
     "section:[\"Quick panel\",\"Look and motion\"]": {
       "dependencies": {

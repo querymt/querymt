@@ -215,7 +215,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:59e4b1c18aee47496c7f9c83a0f94a327554bde5d0a76ba7457d36361a899776",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
       },
-      "text": "sha256-v1:c34d0dd9d9492cd1b1c856c4c7da4c06fae3a0df82ebf6e91a059b8a56a72f2b"
+      "text": "sha256-v1:5e4880174b3d4dcd281a758d6144ca815bf658e8022087e0066b34ccc631f127"
     },
     "section:[\"UI shell, pages and the session pane\",\"Theme and palette\"]": {
       "dependencies": {

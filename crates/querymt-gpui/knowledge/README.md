@@ -50,7 +50,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 
 | File | Purpose |
 |------|---------|
-| `../src/main.rs` | Native and wasm entry points, font and icon assets, shared `run`. |
+| `../src/main.rs` | Native and wasm entry points, font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`), shared `run`. |
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape. |
 | `../src/rpc.rs` | JSON-RPC 2.0 client: requests, responses, inbound requests/notifications. |
 | `../src/rpc_log.rs` | Per-agent JSON-RPC recorder for the debug events viewer (Developer mode); redacts `mcpServers` secrets. |
