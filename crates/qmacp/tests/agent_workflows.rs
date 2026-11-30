@@ -305,6 +305,81 @@ async fn mesh_quota_requests_retain_exact_scoped_limits() {
 }
 
 #[tokio::test]
+async fn mesh_account_usage_reads_one_providers_host_account() {
+    let usage = json!({"fetched_at": 1795739430, "plan": "plus",
+        "limits": [{"id": "weekly", "used_percent": 12.0, "resets_at": 1795798468, "reached": false}]});
+    let answer = usage.clone();
+    let server = MockServer::start(move |request| match request["method"].as_str() {
+        Some("_querymt/capabilities") => {
+            Reply::Result(json!({"methods": ["querymt/mesh/providerAccountUsage"]}))
+        }
+        Some("_querymt/mesh/providerAccountUsage") => {
+            assert_eq!(
+                request["params"],
+                json!({"node_id": "peer", "provider_id": "codex", "model_id": "gpt"})
+            );
+            Reply::Result(
+                json!({"node_id": "peer", "provider_id": "codex", "model_id": "gpt",
+                "usage": answer}),
+            )
+        }
+        _ => unexpected(request),
+    })
+    .await;
+    let args = [
+        "mesh",
+        "account-usage",
+        "peer",
+        "--provider",
+        "codex",
+        "--model",
+        "gpt",
+    ];
+    let out = invoke(
+        cli().args(["--quiet", "--url", &server.url]).args(args),
+        None,
+    )
+    .await;
+    assert!(out.status.success(), "{:?}", events(&out));
+    assert_eq!(events(&out)[0]["usage"], usage);
+    server.finish().await;
+
+    // An answer about another model is not passed on.
+    let server = MockServer::start(|request| match request["method"].as_str() {
+        Some("_querymt/capabilities") => {
+            Reply::Result(json!({"methods": ["querymt/mesh/providerAccountUsage"]}))
+        }
+        Some("_querymt/mesh/providerAccountUsage") => {
+            Reply::Result(json!({"node_id": "peer", "provider_id": "codex", "model_id": "other"}))
+        }
+        _ => unexpected(request),
+    })
+    .await;
+    let out = invoke(
+        cli().args(["--quiet", "--url", &server.url]).args(args),
+        None,
+    )
+    .await;
+    assert!(!out.status.success());
+    assert_eq!(events(&out)[0]["ok"], false);
+    server.finish().await;
+
+    // A server that does not advertise the method is not asked.
+    let server = MockServer::start(|request| match request["method"].as_str() {
+        Some("_querymt/capabilities") => Reply::Result(json!({"methods": []})),
+        _ => unexpected(request),
+    })
+    .await;
+    let out = invoke(
+        cli().args(["--quiet", "--url", &server.url]).args(args),
+        None,
+    )
+    .await;
+    assert!(!out.status.success());
+    assert_eq!(server.finish().await.len(), 2);
+}
+
+#[tokio::test]
 async fn mesh_clear_returns_a_peer_to_the_host_defaults() {
     let server = MockServer::start(|request| match request["method"].as_str() {
         Some("_querymt/capabilities") => Reply::Result(mesh_capabilities()),

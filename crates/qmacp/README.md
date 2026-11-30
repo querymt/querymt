@@ -80,7 +80,13 @@ qmacp --quiet mesh set "$PEER_ID" --expected-revision "$REV" --grant '{"mode":"n
 qmacp --quiet mesh clear "$PEER_ID" --expected-revision "$REV"   # back to host defaults
 qmacp --quiet mesh reset-quota "$PEER_ID" --expected-revision "$REV" --provider "$PROVIDER_ID"
 qmacp --quiet mesh watch "$PEER_ID" --timeout 30
+qmacp --quiet mesh account-usage "$PEER_ID" --provider "$PROVIDER_ID" --model "$MODEL_ID"
 ```
+
+`mesh account-usage` reads the plan, usage limits and resets of the peer's own
+account for one provider, as the peer shares them with nodes that may use
+`--model`. Any model of that provider works: the account is the provider's.
+`usage` is absent when the peer shares none.
 
 `--tokens` takes a positive whole-token count up to `9223372036854775807`. Use a bare
 integer (`2500000`) or decimal notation with `k` (thousands) or `M` (millions),
