@@ -150,10 +150,16 @@ fn unix_now() -> i64 {
 /// A provider error as shown to clients: response bodies are dropped.
 fn client_message(error: &LLMError) -> String {
     match error {
-        LLMError::ResponseFormatError { message, .. } => {
-            format!("Response Format Error: {message}")
+        LLMError::HttpStatus { status_code, .. } => {
+            format!("Account request failed (HTTP {status_code})")
         }
-        other => other.to_string(),
+        LLMError::AuthError(_) => "Provider authentication failed".into(),
+        LLMError::RateLimited { .. } => "Provider rate limit reached".into(),
+        LLMError::ResponseFormatError { .. } => "Unreadable provider account response".into(),
+        LLMError::Transport { .. } | LLMError::HttpError(_) => {
+            "Could not reach the provider".into()
+        }
+        _ => "Provider account query failed".into(),
     }
 }
 
@@ -247,17 +253,31 @@ impl OAuthService {
                 return ProviderAccountStatus::unauthenticated(provider, None);
             }
             Err(SessionError::CredentialRefresh {
-                message,
                 relogin_required: true,
-            }) => return ProviderAccountStatus::unauthenticated(provider, Some(message)),
-            Err(error) => return ProviderAccountStatus::failed(provider, error.to_string()),
+                ..
+            }) => {
+                return ProviderAccountStatus::unauthenticated(
+                    provider,
+                    Some("Sign in to the provider again".into()),
+                );
+            }
+            Err(SessionError::ProviderError(error)) => {
+                return ProviderAccountStatus::failed(provider, client_message(&error));
+            }
+            Err(_) => {
+                return ProviderAccountStatus::failed(
+                    provider,
+                    "Could not resolve provider credentials".into(),
+                );
+            }
         };
         match binding.factory.account(&resolved.pruned_config_str).await {
             Ok(AccountReport::Account(account)) => ProviderAccountStatus::ok(provider, account),
             Ok(AccountReport::Unsupported) => ProviderAccountStatus::unsupported(provider),
             Err(error) => {
-                log::debug!("Account query for provider '{provider}' failed: {error}");
-                ProviderAccountStatus::failed(provider, client_message(&error))
+                let message = client_message(&error);
+                log::debug!("Account query for provider '{provider}' failed: {message}");
+                ProviderAccountStatus::failed(provider, message)
             }
         }
     }
@@ -802,7 +822,11 @@ mod tests {
 
         let message = client_message(&error);
 
-        assert!(message.contains("bad shape"));
+        assert_eq!(message, "Unreadable provider account response");
+        assert_eq!(
+            client_message(&LLMError::AuthError("private upstream text".into())),
+            "Provider authentication failed"
+        );
         assert!(!message.contains("someone@example.com"));
     }
 }
