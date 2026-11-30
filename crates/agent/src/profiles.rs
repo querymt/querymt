@@ -770,22 +770,15 @@ pub struct ProfileRuntimeManager<C = Arc<dyn ProfileCatalog>> {
     /// Whether [`Self::shared_oauth_servers`] was filled.
     oauth_servers_read: AtomicBool,
     /// The MCP declarations last read from each catalog profile, kept for a
-    /// profile (or a whole catalog) that cannot be read the next time. Each
-    /// entry carries the number of the read that produced it (see
-    /// [`Self::catalog_mcp_reads`]), so an older read finishing later cannot
-    /// replace it.
-    catalog_mcp_servers: StdMutex<BTreeMap<String, CatalogMcpEntry>>,
-    /// Numbers the reads of [`Self::catalog_mcp_servers`], in start order.
-    catalog_mcp_reads: AtomicU64,
-    /// The number of the read whose list is in [`Self::shared_oauth_servers`].
-    oauth_servers_published: AtomicU64,
+    /// profile (or a whole catalog) that cannot be read the next time.
+    catalog_mcp_servers: StdMutex<BTreeMap<String, Vec<(String, crate::config::McpServerConfig)>>>,
+    /// Held for the whole of [`Self::mcp_servers`]: reads do not overlap, so
+    /// an older read can neither put back a profile a newer one dropped nor
+    /// publish its list over a newer one.
+    mcp_read: Mutex<()>,
     #[cfg(feature = "remote")]
     mesh: StdMutex<Option<crate::agent::remote::MeshHandle>>,
 }
-
-/// The MCP declarations of one catalog profile and the number of the read
-/// that produced them.
-type CatalogMcpEntry = (u64, Vec<(String, crate::config::McpServerConfig)>);
 
 impl<C> ProfileRuntimeManager<C>
 where
@@ -823,8 +816,7 @@ where
             shared_oauth_servers: Default::default(),
             oauth_servers_read: AtomicBool::new(false),
             catalog_mcp_servers: StdMutex::new(BTreeMap::new()),
-            catalog_mcp_reads: AtomicU64::new(0),
-            oauth_servers_published: AtomicU64::new(0),
+            mcp_read: Mutex::new(()),
             #[cfg(feature = "remote")]
             mesh: StdMutex::new(None),
         }
@@ -918,13 +910,14 @@ where
             if self.shutdown.load(Ordering::Acquire) {
                 return Err(anyhow!("profile runtime manager is shut down"));
             }
-            if let Some(runtime) = self.runtimes.lock().await.get(profile_id).cloned() {
-                return Ok(runtime);
-            }
-            // A session of the new runtime may be resumed with a connector of
-            // another profile before any client asked for the auth status.
+            // A session may be resumed with a connector of another profile
+            // before any client asked for the auth status: the shared list is
+            // filled before any runtime is returned or built.
             if !self.oauth_servers_read.load(Ordering::Acquire) {
                 self.mcp_servers().await;
+            }
+            if let Some(runtime) = self.runtimes.lock().await.get(profile_id).cloned() {
+                return Ok(runtime);
             }
 
             // Runtime startup stays outside the cache lock; the per-generation cell coalesces
@@ -1151,8 +1144,10 @@ where
     /// warning; a catalog that cannot be listed keeps all of them, so one
     /// broken file does not take away the connectors of the others.
     pub async fn mcp_servers(&self) -> Vec<(String, crate::config::McpServerConfig)> {
-        let read = self.catalog_mcp_reads.fetch_add(1, Ordering::AcqRel) + 1;
-        let mut out = self.catalog_mcp_declarations(read).await;
+        // One read at a time: the cache and the shared list are only ever
+        // replaced by the read that started last.
+        let _read = self.mcp_read.lock().await;
+        let mut out = self.catalog_mcp_declarations().await;
         for runtime in self.materialized_runtimes().await {
             let source = crate::mcp_auth::profile_source(runtime.profile_id(), Some("running"));
             out.extend(
@@ -1163,25 +1158,14 @@ where
                     .map(|server| (source.clone(), server)),
             );
         }
-        // A read that started before the one already published is not
-        // published over it.
-        if self
-            .oauth_servers_published
-            .fetch_max(read, Ordering::AcqRel)
-            < read
-        {
-            self.shared_oauth_servers
-                .set(out.iter().map(|(_, server)| server.clone()));
-        }
+        self.shared_oauth_servers
+            .set(out.iter().map(|(_, server)| server.clone()));
         self.oauth_servers_read.store(true, Ordering::Release);
         out
     }
 
     /// The MCP declarations of each catalog profile (see [`Self::mcp_servers`]).
-    async fn catalog_mcp_declarations(
-        &self,
-        read: u64,
-    ) -> Vec<(String, crate::config::McpServerConfig)> {
+    async fn catalog_mcp_declarations(&self) -> Vec<(String, crate::config::McpServerConfig)> {
         let cache = || {
             self.catalog_mcp_servers
                 .lock()
@@ -1196,7 +1180,7 @@ where
                 );
                 return cache()
                     .values()
-                    .flat_map(|(_, servers)| servers.iter().cloned())
+                    .flat_map(|servers| servers.iter().cloned())
                     .collect();
             }
         };
@@ -1217,24 +1201,18 @@ where
             };
             fresh.push((metadata.id, servers));
         }
-        // Publish against the cache as it is now, not as it was when this
-        // read started: a newer read's entries are kept, and a profile that
-        // failed keeps whatever is current for it.
+        // Profiles no longer listed are dropped; one that failed to load
+        // keeps what was last read from it.
         let mut cache = cache();
         let listed: std::collections::HashSet<&str> =
             fresh.iter().map(|(id, _)| id.as_str()).collect();
-        cache.retain(|id, (entry_read, _)| *entry_read > read || listed.contains(id.as_str()));
+        cache.retain(|id, _| listed.contains(id.as_str()));
         let mut out = Vec::new();
-        for (id, servers) in &fresh {
+        for (id, servers) in fresh {
             if let Some(servers) = servers {
-                let newer = cache
-                    .get(id)
-                    .is_some_and(|(entry_read, _)| *entry_read > read);
-                if !newer {
-                    cache.insert(id.clone(), (read, servers.clone()));
-                }
+                cache.insert(id.clone(), servers);
             }
-            if let Some((_, servers)) = cache.get(id) {
+            if let Some(servers) = cache.get(&id) {
                 out.extend(servers.iter().cloned());
             }
         }
@@ -1566,8 +1544,7 @@ impl ProfileRuntimeManager<Arc<dyn ProfileCatalog>> {
             dotagents_workspace: None,
             oauth_servers_read: AtomicBool::new(false),
             catalog_mcp_servers: StdMutex::new(BTreeMap::new()),
-            catalog_mcp_reads: AtomicU64::new(0),
-            oauth_servers_published: AtomicU64::new(0),
+            mcp_read: Mutex::new(()),
             #[cfg(feature = "remote")]
             mesh: StdMutex::new(None),
         }

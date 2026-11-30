@@ -289,7 +289,7 @@ impl SessionTools {
             };
         }
         match state {
-            ToolsState::Failed { error } => Body::Failed(error.clone()),
+            ToolsState::Failed { error, .. } => Body::Failed(error.clone()),
             ToolsState::Loading { .. } => Body::Loading,
             _ if store.can_read_tools(&self.key) => Body::Loading,
             _ => Body::Unavailable,

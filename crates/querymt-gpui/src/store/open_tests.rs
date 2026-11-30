@@ -1522,6 +1522,43 @@ mod attach_changes {
         assert_eq!(names(&resumes[0]), ["docs"]);
     }
 
+    /// The turn ends while the inventory is still being read: the change
+    /// waits for the answer, which then holds it because another client
+    /// attached `search` meanwhile.
+    #[gpui_kit::test]
+    fn change_waits_for_an_inventory_read_in_flight(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        set_phase(&rig, cx, "model");
+        toggle(&rig, cx, &rig.docs);
+        rig.agent.notify(
+            cx,
+            "querymt/session/toolsChanged",
+            json!({ "session_id": "s" }),
+        );
+        let reads = of(&rig.agent.sent(cx), "_querymt/session/tools");
+
+        set_phase(&rig, cx, "idle");
+        assert!(
+            of(&rig.agent.sent(cx), "session/resume").is_empty(),
+            "not before the read answers"
+        );
+
+        rig.agent.reply(
+            cx,
+            reads.last().unwrap(),
+            answer("s", json!([row("search", "connected", 2)])),
+        );
+        assert!(of(&rig.agent.sent(cx), "session/resume").is_empty());
+        let held = cx.update(|cx| {
+            rig.agent
+                .store
+                .read(cx)
+                .mcp_held(&key("s"))
+                .map(<[String]>::to_vec)
+        });
+        assert_eq!(held, Some(vec!["search".to_string()]));
+    }
+
     #[gpui_kit::test]
     fn several_changes_during_a_turn(cx: &mut TestAppContext) {
         let rig = rig(cx);
@@ -2008,6 +2045,45 @@ mod after_load {
         cx.run_until_parked();
         assert!(of(&agent.sent(cx), "session/resume").is_empty());
         assert!(cx.update(|cx| agent.store.read(cx).mcp_held(&key("s")).is_none()));
+    }
+
+    /// The inventory cannot be read after the load: who else attached
+    /// servers is unknown, so nothing is sent that could remove them. It is
+    /// read once more, then the composer says why the resend waits.
+    #[gpui_kit::test]
+    fn failed_inventory_read_does_not_resend_after_load(cx: &mut TestAppContext) {
+        testing::install_mock();
+        let agent = Agent::new(cx);
+        enable(cx, &agent);
+        let docs_id = save(cx, &agent, None, docs());
+        attach(cx, &agent, "s", &[&docs_id]);
+        let _session = agent.open(cx, "s");
+        let loads = of(&agent.sent(cx), "session/load");
+        agent.reply(cx, &loads[0], json!({}));
+
+        let fail = |cx: &mut TestAppContext, read: &serde_json::Value| {
+            agent.rpc.handle(
+                &json!({ "id": read["id"],
+                         "error": { "code": -32002, "message": "session not running" } })
+                .to_string(),
+            );
+            cx.run_until_parked();
+        };
+        let reads = of(&agent.sent(cx), "_querymt/session/tools");
+        assert_eq!(reads.len(), 1);
+        fail(cx, &reads[0]);
+        let reads = of(&agent.sent(cx), "_querymt/session/tools");
+        assert_eq!(reads.len(), 1, "read once more");
+        fail(cx, &reads[0]);
+
+        let sent = agent.sent(cx);
+        assert!(of(&sent, "session/resume").is_empty(), "{sent:?}");
+        assert!(of(&sent, "_querymt/session/tools").is_empty(), "no loop");
+        let error = cx.update(|cx| agent.store.read(cx).mcp_error(&key("s")).map(str::to_owned));
+        assert!(
+            error.is_some_and(|e| e.contains("Could not check which servers")),
+            "the composer says why it waits"
+        );
     }
 
     #[gpui_kit::test]

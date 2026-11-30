@@ -6,6 +6,7 @@
 //! ```text
 //! Applied --selection changed, idle--> Sending
 //! Applied --selection changed, turn--> Pending (waits for idle)
+//! Pending --idle, inventory loading or its read failed--> Pending (the read's answer pumps again)
 //! Pending --idle, would remove another client's servers--> Held (waits for the user)
 //! Held --Replace (confirm_held_mcp)--> Pending (sent when idle)
 //! Held --Keep theirs (drop_held_mcp)--> Applied (nothing sent)
@@ -53,7 +54,7 @@ use super::AgentsStore;
 use super::mcp_notice::{self, SkippedKind};
 use super::mcp_secrets::SecretError;
 use super::mcp_servers::{build_servers, resume_params};
-use super::mcp_tools::{Inventories, Status, ToolsError};
+use super::mcp_tools::{Inventories, Status, ToolsError, ToolsState};
 use crate::session::open::SessionKey;
 
 /// The live state of the MCP flows and inventories of open sessions. Not
@@ -81,6 +82,19 @@ struct Flow {
     /// The waiting selection would remove these servers of another client,
     /// which the user has not agreed to: it is not sent until they do.
     held: Option<Vec<String>>,
+    /// The inventory was read again after a failed read for the waiting
+    /// selection: a second failure is shown instead of reading in a loop.
+    rechecked: bool,
+}
+
+/// Whether another client's servers can be told from the inventory now.
+enum InventoryGate {
+    /// Read, or nothing to read (the agent has no inventory to ask).
+    Ready,
+    /// A read is running: its answer decides.
+    Loading,
+    /// The last read failed: who else attached servers is unknown.
+    Failed(String),
 }
 
 #[derive(Default)]
@@ -478,6 +492,7 @@ impl AgentsStore {
         }
         flow.approved.extend(approved);
         flow.held = None;
+        flow.rechecked = false;
         flow.pending = Some(selection);
         flow.force |= resend;
         cx.notify();
@@ -596,11 +611,50 @@ impl AgentsStore {
             cx.notify();
             return;
         }
+        // A resume replaces what other clients attached: it waits until the
+        // inventory says which servers those are.
+        match self.inventory_gate(key) {
+            InventoryGate::Ready => {}
+            InventoryGate::Loading => return,
+            InventoryGate::Failed(error) => {
+                let Some(flow) = self.mcp_live.flows.get_mut(key) else {
+                    return;
+                };
+                if flow.rechecked {
+                    flow.error = Some(format!(
+                        "Could not check which servers other clients attached: {error}"
+                    ));
+                } else {
+                    flow.rechecked = true;
+                    // Its answer pumps again.
+                    self.request_tools(key, cx).detach();
+                }
+                cx.notify();
+                return;
+            }
+        }
         if self.hold_if_unapproved(key) {
             cx.notify();
             return;
         }
         self.send_mcp(key, selection, force, cx);
+    }
+
+    /// Whether `key`'s inventory can be relied on to tell another client's
+    /// servers from this app's. An agent whose tools cannot be read gives
+    /// nothing to wait for.
+    fn inventory_gate(&self, key: &SessionKey) -> InventoryGate {
+        if !self.can_read_tools(key) {
+            return InventoryGate::Ready;
+        }
+        match self.tools(key) {
+            ToolsState::Loading { .. } => InventoryGate::Loading,
+            ToolsState::Failed {
+                error,
+                unsupported: false,
+            } => InventoryGate::Failed(error.clone()),
+            _ => InventoryGate::Ready,
+        }
     }
 
     /// Hold `key`'s waiting change when it would remove servers of another
@@ -712,7 +766,8 @@ impl AgentsStore {
         };
         // With nothing newer waiting, the selection is `selection`, so the
         // servers it removes are measured against it.
-        if !newer && !running && self.unapproved_removals(key).is_none() {
+        let ready = matches!(self.inventory_gate(key), InventoryGate::Ready);
+        if !newer && !running && ready && self.unapproved_removals(key).is_none() {
             return true;
         }
         let Some(flow) = self.mcp_live.flows.get_mut(key) else {
@@ -722,7 +777,9 @@ impl AgentsStore {
         if !newer {
             flow.pending = Some(selection.to_vec());
             flow.force |= force;
-            if !running {
+            // Not on an inventory that is being read again: `pump_mcp`
+            // checks it when the read answers.
+            if !running && ready {
                 self.hold_if_unapproved(key);
             }
         }
@@ -948,34 +1005,15 @@ impl AgentsStore {
             return;
         }
         let attached = self.mcp.attached(key).to_vec();
-        if attached.is_empty() || !self.can_send_mcp(key, cx) {
-            if self.can_read_tools(key) {
-                self.request_tools(key, cx).detach();
-            }
-            return;
+        // The resend replaces every client-supplied server: the inventory is
+        // read first, and `pump_mcp` holds the resend until it says who else
+        // attached some, so removing theirs waits for the user.
+        if self.can_read_tools(key) {
+            self.request_tools(key, cx).detach();
         }
-        if !self.can_read_tools(key) {
-            // Nothing tells who else attached servers: send as before.
+        if !attached.is_empty() && self.can_send_mcp(key, cx) {
             self.set_session_mcp(key, attached, true, cx);
-            return;
         }
-        // The resend replaces every client-supplied server: read who else
-        // attached some first, so removing theirs waits for the user.
-        let read = self.request_tools(key, cx);
-        let key = key.clone();
-        cx.spawn(async move |this, cx| {
-            let _ = read.await;
-            let _ = this.update(cx, |store, cx| {
-                if store.mcp_flow_busy(&key) || store.live_session(&key).is_none() {
-                    return;
-                }
-                let attached = store.mcp.attached(&key).to_vec();
-                if !attached.is_empty() && store.can_send_mcp(&key, cx) {
-                    store.set_session_mcp(&key, attached, true, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     /// A change of `key` is waiting or on its way.

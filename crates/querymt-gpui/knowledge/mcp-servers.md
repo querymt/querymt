@@ -89,6 +89,7 @@ retry, an edited saved server, and the follow-up after `session/load`:
 ```text
 Applied --selection changed, idle--> Sending
 Applied --selection changed, turn--> Pending (waits for idle)
+Pending --idle, inventory loading or its read failed--> Pending (the read's answer pumps again)
 Pending --idle, would remove another client's servers--> Held (waits for the user)
 Held --Replace (confirm_held_mcp)--> Pending (sent when idle)
 Held --Keep theirs (drop_held_mcp)--> Applied (nothing sent)
@@ -134,12 +135,20 @@ selection, and `Held` also has the `held` flag (the test-only `McpPhase` reports
   not listed (`ToolsError::Unavailable`) or answered with "Method not found"
   (`ToolsError::Unsupported`), counts the sent list as applied at once. A read lost to a dropped connection leaves the flow in `Reconciling` until
   the agent is back.
-- `after_load_mcp`: a session with attached servers reads the inventory first, then re-sends
+- The inventory gate (`inventory_gate`, used by `pump_mcp` and `still_sendable`): while the
+  agent's tools can be read (`can_read_tools`), no resume goes out on an inventory that is
+  being read (`Loading`), because it may not list servers another client attached meanwhile.
+  The change stays pending and the read's answer pumps again (`request_tools` calls
+  `pump_mcp` when its newest read ends), so the held-removal check runs against the answer. A
+  failed read (`Failed`, not "Method not found") sends nothing either: the inventory is read
+  once more (`Flow::rechecked`), and a second failure shows "Could not check which servers
+  other clients attached" in the composer; the next selection or retry reads again. An agent
+  whose tools cannot be read, or that does not know the method, has no inventory to wait for:
+  the change goes out.
+- `after_load_mcp`: starts the inventory read, and a session with attached servers re-sends
   them through `session/resume` (so a session that was already running on the agent uses
-  them); without any, only the inventory is read. Removing another client's servers waits
-  for the user only when that read succeeds: the re-send also goes out when the read fails
-  (no inventory, so nothing counts as another client's), and an agent whose tools cannot be
-  read (`can_read_tools`) gets the re-send without a read.
+  them); the gate holds the re-send until the read answers. Without attached servers only the
+  inventory is read.
 - Another client's servers: `mcp_elsewhere` lists client servers in the inventory that this
   app did not attach. They show as read-only chips. A change that would remove them is
   confirmed first (`request_selection` in `src/ui/mcp_servers.rs`, "Replace servers from

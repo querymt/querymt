@@ -170,6 +170,50 @@ async fn runtimes_share_the_oauth_servers_of_every_profile() {
     manager.shutdown().await;
 }
 
+/// Overlapping reads do not bring back a profile that was deleted, nor
+/// publish an older list over a newer one.
+#[tokio::test]
+async fn concurrent_reads_do_not_restore_a_deleted_profile() {
+    use crate::profiles::{LocalProfileCatalog, ProfileCatalog, ProfileRuntimeManager};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("alpha.toml"), profile_toml("")).unwrap();
+    std::fs::write(
+        dir.path().join("beta.toml"),
+        profile_toml(&oauth_entry("jira", "https://jira.example/mcp", "\"read\"")),
+    )
+    .unwrap();
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let catalog: Arc<dyn ProfileCatalog> = Arc::new(
+        LocalProfileCatalog::builder()
+            .include_embedded_default(false)
+            .local_dir(dir.path())
+            .build(),
+    );
+    let manager = Arc::new(ProfileRuntimeManager::with_infra_boxed(
+        catalog,
+        "alpha",
+        crate::api::AgentInfra {
+            plugin_registry: fixture.config.provider.plugin_registry(),
+            storage: None,
+            session_mcp_attachment_source: None,
+            event_fanout: None,
+        },
+    ));
+    assert_eq!(manager.mcp_servers().await.len(), 1);
+    assert_eq!(manager.shared_oauth_servers().load().len(), 1);
+
+    std::fs::remove_file(dir.path().join("beta.toml")).unwrap();
+    let reads = (0..8).map(|_| {
+        let manager = manager.clone();
+        tokio::spawn(async move { manager.mcp_servers().await })
+    });
+    for read in futures_util::future::join_all(reads).await {
+        assert!(read.unwrap().is_empty(), "a deleted profile stays gone");
+    }
+    assert!(manager.shared_oauth_servers().load().is_empty());
+    manager.shutdown().await;
+}
+
 /// The auth status says which profiles declare a connector, so a client
 /// knows which sessions have it already (design D13).
 #[tokio::test]

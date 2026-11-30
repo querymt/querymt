@@ -194,6 +194,8 @@ pub(crate) enum ToolsState {
     /// kept: it could not be told from the truth.
     Failed {
         error: String,
+        /// The agent does not know the method: asking again cannot help.
+        unsupported: bool,
     },
 }
 
@@ -214,7 +216,7 @@ impl ToolsState {
     /// The text of the last failed read.
     pub(crate) fn error(&self) -> Option<&str> {
         match self {
-            Self::Failed { error } => Some(error),
+            Self::Failed { error, .. } => Some(error),
             _ => None,
         }
     }
@@ -389,18 +391,24 @@ impl AgentsStore {
                         Ok(inventory) => ToolsState::Loaded(inventory.clone()),
                         Err(ToolsError::Disconnected) => ToolsState::Failed {
                             error: "The connection to the agent ended.".into(),
+                            unsupported: false,
                         },
-                        Err(ToolsError::Agent(error) | ToolsError::Unsupported(error)) => {
-                            ToolsState::Failed {
-                                error: error.clone(),
-                            }
-                        }
+                        Err(ToolsError::Agent(error)) => ToolsState::Failed {
+                            error: error.clone(),
+                            unsupported: false,
+                        },
+                        Err(ToolsError::Unsupported(error)) => ToolsState::Failed {
+                            error: error.clone(),
+                            unsupported: true,
+                        },
                         Err(ToolsError::Unavailable) => ToolsState::Idle,
                     };
                     if again {
                         // A hint came while this read ran.
                         store.request_tools(&key, cx).detach();
                     }
+                    // A change waiting for this inventory goes on with it.
+                    store.pump_mcp(&key, cx);
                     cx.notify();
                 }
             });
