@@ -1105,6 +1105,12 @@
 
 ### Breaking
 
+- **BREAKING (mesh wire): binary payload fields are sent as MessagePack `bin`.**
+  Inline media (`MediaSource::Inline`), transcription audio, speech audio and
+  cloned-voice reference audio were integer arrays and are now `bin`. A mesh peer
+  built before this change cannot decode inline media or cloned-voice audio sent
+  by a new peer; no negotiation is added, so upgrade all peers of a mesh
+  together. JSON payloads (Extism, stored session history) keep their shape.
 - **BREAKING: `SessionRegistry::resume_session`, `materialize_session_actor` and
   `merged_mcp_servers` are removed.** Every resume goes through
   `SessionMaterializer`, which records which servers the client supplied; the

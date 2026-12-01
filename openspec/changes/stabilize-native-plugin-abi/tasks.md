@@ -11,32 +11,32 @@ All new code follows design §10 (code rules). Each group's clippy run is what e
 
 ## 1. Dependencies, features and ABI constants
 
-- [ ] 1.1 In `crates/querymt/Cargo.toml`:
+- [x] 1.1 In `crates/querymt/Cargo.toml`:
   - add `serde_bytes = "0.11"` (crate-local, always on);
   - add `rmp-serde = "1.3"` (optional);
   - add `rmp-serde` to the `native` feature;
-  - add a new feature `native-plugin = ["dep:tokio", "dep:rmp-serde"]`.
+  - add a new feature `native-plugin = ["tokio", "dep:rmp-serde"]` (`tokio`, not `dep:tokio`: other features name the optional dependency that way, DEV-1).
 
   Verify with `cargo check -p querymt --all-features`, `cargo check -p querymt --no-default-features --features native-plugin` and `cargo build -p qmt-anthropic --release --target wasm32-wasip1`.
-- [ ] 1.2 In `crates/querymt/src/plugin/mod.rs`, replace `NATIVE_PLUGIN_API` with `pub const NATIVE_PLUGIN_ABI: u32 = 3;` and add the empty modules `native_abi` (`cfg(any(feature = "native", feature = "native-plugin"))`) and `native_export` (`cfg(feature = "native-plugin")`). Verify with `cargo check -p querymt --all-features`; failures in the three native providers are expected until group 7.
-- [ ] 1.3 Add the workspace member `crates/native-plugin-fixture`:
+- [x] 1.2 In `crates/querymt/src/plugin/mod.rs`, replace `NATIVE_PLUGIN_API` with `pub const NATIVE_PLUGIN_ABI: u32 = 3;` and add the empty modules `native_abi` (`cfg(any(feature = "native", feature = "native-plugin"))`) and `native_export` (`cfg(feature = "native-plugin")`). Verify with `cargo check -p querymt --all-features`; failures in the three native providers are expected until group 7.
+- [x] 1.3 Add the workspace member `crates/native-plugin-fixture`:
   - package `querymt-native-plugin-fixture`, `publish = false`, `crate-type = ["cdylib", "rlib"]`;
   - feature `bench-support`;
   - dev-dependency `criterion = { version = "0.8", features = ["async_tokio"] }`;
   - `build.rs` records `FIXTURE_RUSTC` (from `rustc -V`), `FIXTURE_OPT_LEVEL` and `FIXTURE_RANDOMIZED_LAYOUT`.
 
   Verify with `cargo check -p querymt-native-plugin-fixture --all-targets --features bench-support`.
-- [ ] 1.4 Run `cargo hakari generate` and `cargo hakari manage-deps --yes` for the new crate and dependencies. Verify with `cargo hakari generate --diff`, `cargo hakari manage-deps --dry-run` and `cargo hakari verify`, the three commands of the `hakari` job in `.github/workflows/lint.yml`.
+- [x] 1.4 Run `cargo hakari generate` and `cargo hakari manage-deps --yes` for the new crate and dependencies. Verify with `cargo hakari generate --diff`, `cargo hakari manage-deps --dry-run` and `cargo hakari verify`, the three commands of the `hakari` job in `.github/workflows/lint.yml`.
 
 ## 2. Wire payloads
 
-- [ ] 2.1 Add `#[serde(with = "serde_bytes")]` to `MediaSource::Inline::data` (`chat/output.rs`), `SttRequest::audio`, `TtsResponse::audio` and `VoiceConfig::Clone::reference_audio`. Add the tests:
+- [x] 2.1 Add `#[serde(with = "serde_bytes")]` to `MediaSource::Inline::data` (`chat/output.rs`), `SttRequest::audio`, `TtsResponse::audio` and `VoiceConfig::Clone::reference_audio`. Add the tests:
   - `inline_media_bytes_keep_json_shape`: the JSON form of all four fields is unchanged.
   - `binary_fields_encode_as_msgpack_bin`: each field is written as MessagePack `bin`.
   - `tagged_enum_bytes_round_trip_through_msgpack`: `MediaSource::Inline` and `VoiceConfig::Clone` round-trip through MessagePack, and also decode from the JSON number-array form.
 
   Covers native-plugin-abi / Binary audio crosses the interface unchanged and native-plugin-abi / Inline media and cloned-voice audio cross the interface unchanged (encoding part). Add the mesh-wire **BREAKING** entry under "Unreleased" in `CHANGELOG.md`. Verify with `QM -E 'test(/inline_media_bytes|binary_fields_encode|tagged_enum_bytes/)'`, then `cargo nextest run -p querymt-remote --all-features -E 'test(/provider_protocol/)'`.
-- [ ] 2.2 In `plugin/native_abi.rs`, add:
+- [x] 2.2 In `plugin/native_abi.rs`, add:
   - the `#[repr(C)]` types `QmtBytes` (with `as_slice`), `QmtSink`, `QmtHostV3` and `QmtNativePluginV3` (including `resume` and `set_max_log_level`), with `const` size assertions;
   - the newtypes `CallId` and `ProviderHandle`, and the enums `NativeOp`, `CallStatus` and `EmitControl` with `TryFrom<u32>`;
   - the payload types `ChatRequestRef`/`ChatRequestOwned`, `OpenResult` (with `output_provenance`), `Describe` and `StreamItem`;
@@ -50,11 +50,11 @@ All new code follows design §10 (code rules). Each group's clippy run is what e
   - `null_bytes_with_zero_length_are_an_empty_slice`.
 
   Verify with `QM -E 'test(/native_wire|native_payload|error_payloads_round_trip_through_native|unknown_codes|null_bytes/)'`.
-- [ ] 2.3 Run `cargo fmt -p querymt -- --check` and `cargo clippy -p querymt --all-targets --all-features -- -D warnings`.
+- [x] 2.3 Run `cargo fmt -p querymt -- --check` and `cargo clippy -p querymt --all-targets --all-features -- -D warnings`.
 
 ## 3. Plugin shim (`export_native_plugin!`)
 
-- [ ] 3.1 Implement `plugin/native_export.rs` as design §3 describes:
+- [x] 3.1 Implement `plugin/native_export.rs` as design §3 describes:
   - the per-library tokio runtime, created in `init`, with `min(available_parallelism, 4)` workers and the `worker_threads = N` macro argument (a current-thread runtime under `cfg(miri)`);
   - the forwarding `log::Log` (borrowed bytes, reused thread-local message buffer) and `set_max_log_level`; this replaces `plugin_log.rs`;
   - the provider handle registry, with `OPEN` via `spawn_blocking` and `close` handing the provider to `spawn_blocking(drop)`;
@@ -64,32 +64,32 @@ All new code follows design §10 (code rules). Each group's clippy run is what e
   - poison-tolerant locks, held only for map operations;
   - the `export_native_plugin!` macro, with its helpers in `#[doc(hidden)] pub mod __private`.
 
-  Add unit test `default_worker_count_is_capped_at_four` for the worker-count computation (1, 4 and 16 CPUs, and an explicit override). Verify with `cargo check -p querymt --no-default-features --features native-plugin` and `cargo nextest run -p querymt --no-default-features --features native-plugin -E 'test(/default_worker_count/)'`.
-- [ ] 3.2 Run `cargo fmt -p querymt -- --check` and `cargo clippy -p querymt --all-targets --no-default-features --features native-plugin -- -D warnings`.
+  Add unit test `default_worker_count_is_capped_at_four` for the worker-count computation (1, 4 and 16 CPUs, and an explicit override). So that the plugin-only feature set builds every target, the `querymt` examples get `required-features = ["dynamic-plugins"]` and the tests that need `plugin_host` are gated on it (DEV-2). Verify with `cargo check -p querymt --no-default-features --features native-plugin` and `cargo nextest run -p querymt --no-default-features --features native-plugin -E 'test(/default_worker_count/)'`.
+- [x] 3.2 Run `cargo fmt -p querymt -- --check` and `cargo clippy -p querymt --all-targets --no-default-features --features native-plugin -- -D warnings`.
 
 ## 4. Fixture, in-process paths and codec benchmark
 
 This group makes the benchmark runnable before the host loader exists, so serialization cost is known first.
 
-- [ ] 4.1 Implement `FixtureFactory` in `crates/native-plugin-fixture/src/lib.rs`, with the request-driven behaviors, the `stats` counters and the config keys from design §9. Export it through `export_native_plugin!` and statically through `create_factory()`. Verify with `cargo build -p querymt-native-plugin-fixture` and with `nm -gU` (or `dumpbin /exports`) showing `querymt_native_plugin_abi` and `querymt_native_plugin`.
-- [ ] 4.2 Implement `crates/native-plugin-fixture/src/bench_support.rs`:
+- [x] 4.1 Implement `FixtureFactory` in `crates/native-plugin-fixture/src/lib.rs`, with the request-driven behaviors, the `stats` counters and the config keys from design §9. Export it through `export_native_plugin!` and statically through `create_factory()`. Verify with `cargo build -p querymt-native-plugin-fixture` and with `nm -gU` (or `dumpbin /exports`) showing `querymt_native_plugin_abi` and `querymt_native_plugin`.
+- [x] 4.2 Implement `crates/native-plugin-fixture/src/bench_support.rs`:
   - the case table with the groups, case names and sizes from the `native-plugin-benchmarks` spec;
   - payload builders (text, binary, histories of 10, 100 and 1000 messages with tool calls and results);
   - `CodecOnlyProvider`, which wraps the in-process provider and encodes and decodes every request, result and chunk with the `native_abi` helpers;
   - `run_case_once(case, path)` and `check_paths_equal(case, paths)`.
 
   Add test `codec_only_path_returns_in_process_results` in `tests/bench_cases.rs`: every case returns equal results on `in_process` and `codec_only`. Verify with `FX -E 'test(/codec_only_path_returns/)'`.
-- [ ] 4.3 Add `benches/native_abi.rs` (criterion, `harness = false`, `[[bench]] name = "native_abi"`, `required-features = ["bench-support"]`) with:
+- [x] 4.3 Add `benches/native_abi.rs` (criterion, `harness = false`, `[[bench]] name = "native_abi"`, `required-features = ["bench-support"]`) with:
   - the `in_process` and `codec_only` paths for every group, IDs in the form `<group>/<path>/<case>`;
   - the `codec` group (`msgpack` and `json`, the JSON side with base64 for binary data);
   - `black_box` on inputs and results, payloads built outside the timed closure, `Throughput::Elements`/`Bytes`, and reduced sample sizes for the large cases.
 
   Add test `formats_are_reported_side_by_side` in `tests/bench_cases.rs`, covering native-plugin-benchmarks / Formats are reported side by side (the case list yields the four IDs per payload). Verify with `FX -E 'test(/formats_are_reported/)'` and `BENCH -- --test`.
-- [ ] 4.4 Run `cargo fmt -p querymt-native-plugin-fixture -- --check` and `cargo clippy -p querymt-native-plugin-fixture --all-targets --features bench-support -- -D warnings`.
+- [x] 4.4 Run `cargo fmt -p querymt-native-plugin-fixture -- --check` and `cargo clippy -p querymt-native-plugin-fixture --all-targets --features bench-support -- -D warnings`.
 
 ## 5. Host loader and proxies
 
-- [ ] 5.1 Rewrite `plugin/host/native.rs` as design §4 describes:
+- [x] 5.1 Rewrite `plugin/host/native.rs` as design §4 describes:
   - the `NativeLibraries` leaked registry and handshake (ABI check, size check, `init` once), and `LoadedLibrary::from_table`;
   - `NativeLoadError` (`thiserror`), with messages that recognize the old interface by probing its symbols;
   - the configured `plugin_api` check;
@@ -102,20 +102,22 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - the host log callback wrapped in `catch_unwind`, and `set_plugin_max_log_level`.
 
   Verify with `cargo check -p querymt --all-features`.
-- [ ] 5.2 Rewrite the unit tests in `plugin/host/native.rs`, which compile one-line `rustc` fixtures, so they cover:
+- [x] 5.2 Rewrite the unit tests in `plugin/host/native.rs`, which compile one-line `rustc` fixtures, so they cover:
   - native-plugin-abi / Plugin reports a different ABI version (`plugin_reports_a_different_abi_version`);
   - native-plugin-abi / Library built for the previous native interface is rejected (`library_built_for_the_previous_native_interface_is_rejected`);
-  - native-plugin-abi / Configured ABI differs from the host ABI (`configured_abi_differs_from_the_host_abi`).
+  - native-plugin-abi / Configured ABI differs from the host ABI (`configured_abi_differs_from_the_host_abi`);
+  - added in review: `a_table_shorter_than_the_host_table_is_rejected` (the size is read before a reference to the table is formed).
 
   Verify with `QM -E 'test(/plugin_reports_a_different_abi|previous_native_interface|configured_abi_differs/)'`.
-- [ ] 5.3 Add table-level tests in `plugin/host/native.rs`, driving a minimal factory exported with the macro inside the test module through `LoadedLibrary::from_table`:
+- [x] 5.3 Add table-level tests in `plugin/host/native.rs`, driving a minimal factory exported with the macro inside the test module through `LoadedLibrary::from_table`:
   - `native_table_done_inside_call_is_delivered`: an undecodable request ends the call with a plugin error naming ABI 3;
   - `native_table_unknown_operation_is_not_implemented`;
   - `native_table_cancel_before_start_ends_cancelled`;
   - `native_table_resume_for_unknown_call_is_ignored`;
-  - `native_table_chat_and_stream_round_trip`.
+  - `native_table_chat_and_stream_round_trip`;
+  - added in review: `panic_while_opening_a_provider_is_reported` (a panic outside the provider's future is reported as a panic, not a cancellation) and `opening_a_provider_inside_an_executor_does_not_panic` (`from_config` waits without entering an executor).
 
-  These are the tests Miri runs in 10.2. Verify with `QM -E 'test(/native_table_/)'`.
+  These are the tests Miri runs in 10.2 (the filter matches the `native_table_tests` module). Verify with `QM -E 'test(/native_table_/)'`.
 - [ ] 5.4 Add `crates/native-plugin-fixture/tests/support/mod.rs` with `fixture_library()` (honoring `QMT_NATIVE_FIXTURE_PATH`, adding `--release` when the caller is optimized). In `tests/native_abi.rs`, add one test per scenario, loading through `PluginRegistry` and `NativeLoader`:
   - native-plugin-abi / Plugin built for the host ABI loads (`plugin_built_for_the_host_abi_loads`);
   - native-plugin-abi / Configured ABI equals the host ABI (`configured_abi_equals_the_host_abi`);
@@ -123,7 +125,7 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - native-plugin-abi / Plugin rejects a provider config (`plugin_rejects_a_provider_config`);
   - native-plugin-abi / Locked entry with a different factory name (`locked_entry_with_a_different_factory_name`);
   - native-plugin-abi / Chat result matches the in-process provider (`chat_result_matches_the_in_process_provider`);
-  - native-plugin-abi / Binary audio crosses the interface unchanged (`binary_audio_crosses_the_interface_unchanged`);
+  - native-plugin-abi / Binary audio crosses the interface unchanged (`binary_audio_crosses_the_interface_unchanged`: the transcription's `<len>:<checksum>` equals the host's for the request audio, and `audio:N` speech bytes compare equal, DEV-3);
   - native-plugin-abi / Inline media and cloned-voice audio cross the interface unchanged (`inline_media_and_cloned_voice_audio_cross_the_interface_unchanged`);
   - native-plugin-abi / Operation not implemented by the plugin (`operation_not_implemented_by_the_plugin`);
   - native-plugin-abi / Output provenance is reported (`output_provenance_is_reported`, with and without the `provenance` config key);
@@ -276,7 +278,7 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - installs nightly, builds the fixture with `RUSTFLAGS=-Zrandomize-layout` into its own target directory, and runs `plugin_built_with_randomized_type_layout` under stable with `QMT_NATIVE_FIXTURE_PATH`.
 
   Verify on the PR run that the job is green, and that a deliberately broken bench case (a local experiment, not committed) turns it red.
-- [ ] 10.2 Add a `native-abi-miri` job to the same workflow: nightly with the `miri` component, then `cargo +nightly miri nextest run -p querymt --no-default-features --features native,native-plugin -E 'test(/native_table_/)'`. Verify on the PR run that the job is green and that it ran the five `native_table_*` tests.
+- [ ] 10.2 Add a `native-abi-miri` job to the same workflow: nightly with the `miri` component, then `cargo +nightly miri nextest run -p querymt --no-default-features --features native,native-plugin -E 'test(/native_table_/)'`. Verify on the PR run that the job is green and that it ran the seven tests of the `native_table_tests` module.
 
 ## 11. Unchanged chat-output-roundtrip scenarios and integration
 

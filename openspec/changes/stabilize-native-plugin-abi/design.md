@@ -144,7 +144,7 @@ Payloads are `rmp_serde` encodings with named fields of the existing serde types
 
 ### 3. Plugin shim: `export_native_plugin!` behind `querymt/native-plugin`
 
-New module `crates/querymt/src/plugin/native_export.rs` (feature `native-plugin` = `dep:tokio`, `dep:rmp-serde`). `export_native_plugin!(expr)` expands to the two `#[unsafe(no_mangle)]` exports and a static `QmtNativePluginV3` whose function pointers go to a generic runtime, `NativeExport`. Helper items that the macro needs sit in a `#[doc(hidden)] pub mod __private`, and the macro refers to them through `$crate`.
+New module `crates/querymt/src/plugin/native_export.rs` (feature `native-plugin` = `tokio`, `dep:rmp-serde`; `tokio` without `dep:` because other features already name the optional dependency that way, see DEV-1). `export_native_plugin!(expr)` expands to the two `#[unsafe(no_mangle)]` exports and a static `QmtNativePluginV3` whose function pointers go to a generic runtime, `NativeExport`. Helper items that the macro needs sit in a `#[doc(hidden)] pub mod __private`, and the macro refers to them through `$crate`.
 
 - **Runtime.** `init` builds one multi-thread tokio runtime per library, with threads named `qmt-<factory>-N`. It has `min(available_parallelism, 4)` workers. `export_native_plugin!(expr, worker_threads = N)` overrides the count. Every provider operation runs as a task on that runtime, so `tokio::spawn` and `Handle::current()` work. izwi's and mrs's fallback paths become dead code but are left in place (Non-goal).
 - **Logging.** `init` installs a `log::Log` that forwards through `QmtHostV3::log` and calls `log::set_max_level` with the host's level. `set_max_log_level` calls `log::set_max_level` again. This replaces `plugin_log.rs`.
@@ -153,7 +153,7 @@ New module `crates/querymt/src/plugin/native_export.rs` (feature `native-plugin`
 - **Call bookkeeping.** One `Mutex<HashMap<CallId, CallControl>>`, where `CallControl` holds a cancel sender (`tokio::sync::oneshot`) and a resume `Arc<Notify>`.
   - `call` decodes the request synchronously. On a decode failure it calls `done(ERROR)` and returns; nothing is registered.
   - It inserts the `CallControl` under the lock **before** it spawns the task. A `cancel` that arrives before the task first runs is therefore not lost.
-  - The task runs `select! { biased; cancel => CANCELLED, work => outcome }`, where `work` is `AssertUnwindSafe(fut).catch_unwind()`. It then removes its entry and calls `done` once. This single exit is what keeps `done` exactly-once.
+  - The task runs `select! { biased; cancel => CANCELLED, work => outcome }`, where `work` is `AssertUnwindSafe(fut).catch_unwind()` over the whole job, so a panic outside the provider's own future (encoding a result, reading an opened provider's tools or capabilities) is also reported as `PANIC`. It then removes its entry and calls `done` once. This single exit is what keeps `done` exactly-once.
   - A `DoneGuard` owned by the task is the backstop: if the task is dropped without reaching the exit, the guard removes the entry and sends `CANCELLED`.
   - `cancel(call_id)` and `resume(call_id)` for an unknown ID do nothing.
   - Cancelling drops the provider's future or stream, and with it the provider's channel receiver, so llama-cpp's producer thread sees `unbounded_send` fail (`generation.rs`) and stops.
@@ -180,7 +180,7 @@ The three native crates replace their hand-written exports with `querymt::export
   - The first load runs the handshake: `querymt_native_plugin_abi`, then `querymt_native_plugin`, then a `size` check, then `init`. It then leaks the `Library` with `Box::leak` and caches it.
   - Later loads of the same path reuse the entry without calling `init` again (spec: "Same library configured twice").
   - If `querymt_native_plugin_abi` is missing, the loader probes for `querymt_plugin_api`, `plugin_factory` and `plugin_http_factory` without calling them, only to choose the error message.
-  - `LoadedLibrary::from_table(&'static QmtNativePluginV3)` (`pub(crate)`) builds an entry from a table without `dlopen`. Unit tests use it to drive the host proxies against a shim linked into the test binary; that is what lets Miri check the `unsafe` code (§9).
+  - `LoadedLibrary::from_table(&'static QmtNativePluginV3)` (`pub(crate)`, compiled only under `cfg(test)` because nothing else calls it) builds an entry from a table without `dlopen`. Unit tests use it to drive the host proxies against a shim linked into the test binary; that is what lets Miri check the `unsafe` code (§9).
 - **Configured ABI.** The check against the configured `plugin_api` keeps the existing `NativeLoader::validate_descriptor` semantics, with `NATIVE_PLUGIN_ABI` (3) replacing `NATIVE_PLUGIN_API`.
 - **Errors.** Load failures are a private `thiserror` enum, `NativeLoadError`, with one variant per cause (ABI mismatch, missing symbol, old interface, table size, `init` failure). It converts into `LLMError::PluginError` at the `PluginLoader` boundary. Messages start lowercase and have no trailing punctuation.
 - **`NativeFactoryProxy: LLMProviderFactory`.**
@@ -197,6 +197,7 @@ The three native crates replace their hand-written exports with `querymt::export
   - `emit::<T>` and `done::<T>` are generic `extern "C"` trampolines. They borrow the state through the raw pointer, decode `T` from the borrowed bytes and store the typed value. `done` then rebuilds the `Arc` and drops it.
   - A unary call stores its result in a one-shot slot and wakes the waiting future.
   - A stream uses `Mutex<StreamQueue>`: a `VecDeque` of decoded items, a `paused` flag and the consumer's waker. `emit` pushes and returns `2` once the queue holds 1024 items. `poll_next` pops; when the stream is paused and 256 or fewer items remain, it clears the flag, releases the lock and calls `resume(call_id)`.
+  - `chat_stream` resolves once the plugin has delivered a first item or ended the call (DEV-5). An error that ends the call before any chunk is the `Err` of `chat_stream` itself, as for an in-process provider; any later error is a stream item.
   - The returned future or stream calls `cancel(call_id)` on `Drop` before completion.
   - No host thread ever blocks on an async call, which covers the scenario "Slow plugin call does not block the host executor".
 - **Host callbacks never unwind.** `emit`, `done` and the log callback wrap their bodies in `catch_unwind`. On a panic, `emit` returns `1`, `done` stores `LLMError::PluginError`, and the log callback drops the record.
@@ -302,7 +303,7 @@ New workspace member `crates/native-plugin-fixture` (package `querymt-native-plu
   - echo chat and structured output (reasoning, function-call items, opaque fields);
   - `stream:N[:BYTES]`, `panic`, `panic_after:N`, `sleep:MS`, `spawn` (awaits a `tokio::spawn`ed task), `rate_limited:SECS` and `log:LEVEL[:TARGET]`;
   - `stats`, which returns the fixture's counters: `init` calls, calls in flight, chunks produced, cancellations observed, providers released, and runtime worker count;
-  - STT and TTS echo the audio bytes; a chat request echoes the bytes of an inline attachment, and a speech request those of a cloned voice;
+  - STT reports `<len>:<checksum>` of the audio it received (`SttResponse` carries only text, and the 16 MiB case must not pay for hex-encoding; DEV-3); TTS returns patterned bytes for `audio:N`; a chat request echoes the bytes of an inline attachment, and a speech request those of a cloned voice;
   - `embed` is not implemented;
   - config keys `slow_drop_ms` (the provider's destructor sleeps) and `provenance` (the provider states an output provenance).
 - **Build evidence.** `build.rs` records `rustc -V` as `FIXTURE_RUSTC`, the optimization level as `FIXTURE_OPT_LEVEL`, and whether the encoded `RUSTFLAGS` contain `randomize-layout` as `FIXTURE_RANDOMIZED_LAYOUT`. `stats` returns all three. One build-time value thus serves both the cdylib and the test binary, each built by its own compiler.
@@ -318,7 +319,7 @@ New workspace member `crates/native-plugin-fixture` (package `querymt-native-plu
 
   `codec_only` minus `in_process` is the serialization cost. `native` minus `codec_only` is the channel cost: the FFI calls, the hop to the plugin runtime and the wake-ups.
 - **Benchmark target.** `benches/native_abi.rs`: criterion 0.8 with `async_tokio`, `harness = false`. The groups and cases are those of the `native-plugin-benchmarks` spec.
-  - Payloads are built outside the timed closure (`iter_batched` for the 1 MiB and 16 MiB cases).
+  - Payloads are built once outside the timed closure (`Workload::prepare`) and borrowed by every iteration (`iter`, `iter_custom` for `call_return`), so no 16 MiB payload is cloned per iteration (DEV-4).
   - Inputs and results pass through `std::hint::black_box`.
   - Throughput is reported with `Throughput::Elements` (chunks, calls) and `Throughput::Bytes` (bandwidth, history, codec).
   - The 16 MiB, `chunks_100000` and `streams_16` cases use a smaller sample size and a longer measurement time.

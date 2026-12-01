@@ -18,10 +18,18 @@ pub mod plugin_log;
 
 pub type Fut<'a, T> = BoxFuture<'a, T>;
 
-/// Native Rust plugin ABI version required by this QueryMT release.
+/// Native plugin ABI version required by this QueryMT release.
 ///
-/// Version 2 includes item-aware chat response and streaming contracts.
-pub const NATIVE_PLUGIN_API: u32 = 2;
+/// Host and plugin must report exactly this version. Bump it whenever the
+/// function table, an operation, status or emit code, or the meaning of a
+/// payload changes so that an existing peer can no longer decode it.
+pub const NATIVE_PLUGIN_ABI: u32 = 3;
+
+#[cfg(any(feature = "native", feature = "native-plugin"))]
+pub mod native_abi;
+
+#[cfg(feature = "native-plugin")]
+pub mod native_export;
 
 /// FFI-safe logging callback that native plugins can use to forward log messages
 /// to the host process logger.

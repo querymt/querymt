@@ -14782,8 +14782,10 @@ dependencies = [
  "once_cell",
  "reqwest 0.13.5",
  "rmcp",
+ "rmp-serde",
  "schemars 1.2.3",
  "serde",
+ "serde_bytes",
  "serde_json",
  "serde_yaml",
  "sha2 0.11.1",
@@ -15331,6 +15333,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "querymt-native-plugin-fixture"
+version = "0.6.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "criterion",
+ "futures",
+ "log",
+ "querymt",
+ "querymt-workspace-hack",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "querymt-provider-common"
 version = "0.6.0"
 dependencies = [
@@ -15589,6 +15608,7 @@ dependencies = [
  "security-framework-sys",
  "semver",
  "serde",
+ "serde_bytes",
  "serde_core",
  "serde_json",
  "serde_with",

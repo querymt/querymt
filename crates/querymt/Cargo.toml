@@ -29,7 +29,9 @@ http-client = ["reqwest", "tokio", "once_cell", "http-serde-ext"]
 reqwest-client = ["http-client"]
 plugin_host = ["dirs", "toml", "serde_yaml"]
 model-registry = ["dirs", "http-client"]
-native = ["plugin_host", "http-client", "libloading", "once_cell"]
+native = ["plugin_host", "http-client", "libloading", "once_cell", "dep:rmp-serde"]
+# Plugin side of the native plugin ABI: `export_native_plugin!` and its runtime shim.
+native-plugin = ["tokio", "dep:rmp-serde"]
 mcp = ["rmcp", "toml", "tokio", "jsonschema", "reqwest", "uuid", "dep:which"]
 extism_host = ["plugin_host", "http-client", "tracing", "dep:extism", "docker_credential", "sigstore", "oci-client", "tar", "flate2", "sha2", "serde_yaml", "dirs", "hex", "tempfile"]
 extism_plugin = ["http-serde-ext"]
@@ -45,6 +47,8 @@ async-trait.workspace = true
 uuid = { version = "1.0", optional = true, features = ["v4"] }
 schemars.workspace = true
 base64.workspace = true
+serde_bytes = { version = "0.11", default-features = false, features = ["std"] }
+rmp-serde = { version = "1.3", optional = true }
 mime.workspace = true
 futures = "0.3"
 url.workspace = true
@@ -89,3 +93,121 @@ crate-type = ["cdylib", "rlib"]
 [dev-dependencies]
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1.0", features = ["macros", "rt-multi-thread"] }
+
+# Examples load providers through the plugin registry; without these features
+# (for instance `--no-default-features --features native-plugin`) they cannot build.
+[[example]]
+name = "anthropic_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "anthropic_thinking_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "anthropic_vision_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "chain_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "evaluation_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "evaluator_parallel_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "google_embedding_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "google_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "google_pdf_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "google_structured_output_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "google_vision_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "groq_claude_pipeline_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "groq_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "list_models_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "multi_backend_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "ollama_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "ollama_structured_output_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "openai_embedding_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "openai_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "openai_reasoning_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "openai_structured_output_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "openai_vision_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "stt_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "tool_calling_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "tts_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "unified_tool_calling_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "validator_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "xai_example"
+required-features = ["dynamic-plugins"]
+
+[[example]]
+name = "xai_structured_output_example"
+required-features = ["dynamic-plugins"]
