@@ -1861,7 +1861,9 @@
 <span class="normal"><a href="#__codelineno-0-32">32</a></span>
 <span class="normal"><a href="#__codelineno-0-33">33</a></span>
 <span class="normal"><a href="#__codelineno-0-34">34</a></span>
-<span class="normal"><a href="#__codelineno-0-35">35</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="c1"># Optional: Configuration for OCI image downloader</span>
+<span class="normal"><a href="#__codelineno-0-35">35</a></span>
+<span class="normal"><a href="#__codelineno-0-36">36</a></span>
+<span class="normal"><a href="#__codelineno-0-37">37</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="c1"># Optional: Configuration for OCI image downloader</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2"></a><span class="k">[oci]</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3"></a><span class="n">insecure_skip_signature</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span><span class="w"> </span><span class="c1"># Set to true to disable signature verification (not recommended for production)</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4"></a><span class="n">use_sigstore_tuf_data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">    </span><span class="c1"># Use official Sigstore TUF data for verification</span>
@@ -1886,16 +1888,18 @@
 <a id="__codelineno-0-23" name="__codelineno-0-23"></a><span class="k">[[providers]]</span>
 <a id="__codelineno-0-24" name="__codelineno-0-24"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my_anthropic_native_plugin"</span>
 <a id="__codelineno-0-25" name="__codelineno-0-25"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/anthropic_plugin.so"</span><span class="w"> </span><span class="c1"># On Linux. Use .dll on Windows, .dylib on macOS</span>
-<a id="__codelineno-0-26" name="__codelineno-0-26"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-0-27" name="__codelineno-0-27"></a><span class="n">api_key_env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"MY_ANTHROPIC_API_KEY"</span>
-<a id="__codelineno-0-28" name="__codelineno-0-28"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-3-opus-20240229"</span>
-<a id="__codelineno-0-29" name="__codelineno-0-29"></a>
-<a id="__codelineno-0-30" name="__codelineno-0-30"></a><span class="c1"># Example 3: An Extism (Wasm) plugin from an OCI registry</span>
-<a id="__codelineno-0-31" name="__codelineno-0-31"></a><span class="k">[[providers]]</span>
-<a id="__codelineno-0-32" name="__codelineno-0-32"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"secure_oci_plugin"</span>
-<a id="__codelineno-0-33" name="__codelineno-0-33"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/my-org/my-plugin:latest"</span>
-<a id="__codelineno-0-34" name="__codelineno-0-34"></a><span class="k">[providers.config]</span>
-<a id="__codelineno-0-35" name="__codelineno-0-35"></a><span class="c1"># Config specific to this OCI plugin</span>
+<a id="__codelineno-0-26" name="__codelineno-0-26"></a><span class="c1"># Optional: the native plugin ABI this entry requires (must equal the host's)</span>
+<a id="__codelineno-0-27" name="__codelineno-0-27"></a><span class="n">plugin_api</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span>
+<a id="__codelineno-0-28" name="__codelineno-0-28"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-0-29" name="__codelineno-0-29"></a><span class="n">api_key_env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"MY_ANTHROPIC_API_KEY"</span>
+<a id="__codelineno-0-30" name="__codelineno-0-30"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-3-opus-20240229"</span>
+<a id="__codelineno-0-31" name="__codelineno-0-31"></a>
+<a id="__codelineno-0-32" name="__codelineno-0-32"></a><span class="c1"># Example 3: An Extism (Wasm) plugin from an OCI registry</span>
+<a id="__codelineno-0-33" name="__codelineno-0-33"></a><span class="k">[[providers]]</span>
+<a id="__codelineno-0-34" name="__codelineno-0-34"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"secure_oci_plugin"</span>
+<a id="__codelineno-0-35" name="__codelineno-0-35"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/my-org/my-plugin:latest"</span>
+<a id="__codelineno-0-36" name="__codelineno-0-36"></a><span class="k">[providers.config]</span>
+<a id="__codelineno-0-37" name="__codelineno-0-37"></a><span class="c1"># Config specific to this OCI plugin</span>
 </code></pre></div></td></tr></table></div>
 <h2 id="configuration-fields">Configuration Fields</h2>
 <h3 id="root-level">Root Level</h3>
@@ -1913,6 +1917,7 @@
 <li>An OCI image reference (e.g., <code>oci://ghcr.io/user/plugin:latest</code>).</li>
 </ul>
 </li>
+<li><code>plugin_api</code> (Unsigned integer, Optional, no default): The native plugin ABI version this entry requires. It applies to native shared libraries and native OCI artifacts. When absent, the host's own ABI version is required. The only value that loads is the host's version, currently <strong>3</strong>; any other value makes that provider fail with an error naming the configured value and the host's version, while the other providers in the file still load. A value that is not an unsigned integer (<code>-1</code>, <code>"3"</code>) is a config load error naming <code>plugin_api</code>. The same key exists in a profile's provider requirement (<code>[profile.providers.&lt;name&gt;] plugin_api</code>) with the same rules. See <a href="../development/#developing-native-plugins">Development</a> for the ABI rule.</li>
 <li><code>config</code> (Object, Optional): A TOML table (or JSON object/YAML map) containing plugin-specific configuration. The structure of this object must match what the plugin expects, which can be validated against the plugin's <code>config_schema()</code>. This configuration is passed to the plugin during initialization.</li>
 </ul>
 

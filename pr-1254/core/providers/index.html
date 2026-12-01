@@ -679,6 +679,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Instantiation and Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#plugin-tags" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Plugin tags
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1943,6 +1960,8 @@
 <li><strong>Plugin System</strong>: For providers not built directly into QueryMT, a plugin system allows new providers to be added dynamically. Plugins implement <code>LLMProviderFactory</code> or <code>HTTPLLMProviderFactory</code> which are then used by the <code>LLMBuilder</code> to create provider instances.</li>
 </ol>
 <p>This separation of concerns—the core provider traits, HTTP-specific handling, builder for configuration, and a plugin system for extensibility—makes QueryMT a flexible framework for working with a diverse range of LLMs.</p>
+<h3 id="plugin-tags">Plugin tags</h3>
+<p>The examples on this page load plugins from <code>oci://ghcr.io/querymt/&lt;name&gt;:stable</code>. <code>stable</code> is the newest release and the recommendation for release hosts. <code>latest</code> is the newest build of <code>main</code>, for nightly hosts. <code>&lt;version&gt;</code> (e.g. <code>:0.6.0</code>) names one release for good, and <code>&lt;version&gt;-dev.&lt;sha7&gt;</code> names one <code>main</code> commit. HTTP providers are Wasm plugins; only local-inference providers (llama-cpp, mrs, izwi) are native plugins. See <a href="../available-providers/#tag-channels-and-pinning">Available Providers</a> for pinning a release.</p>
 <h2 id="zai-provider-notes">Z.AI Provider Notes</h2>
 <p>QueryMT includes a <code>zai</code> HTTP provider (OpenAI-compatible request/response flow).</p>
 <ul>
@@ -1961,7 +1980,7 @@
 <span class="normal"><a href="#__codelineno-0-7">7</a></span>
 <span class="normal"><a href="#__codelineno-0-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="k">[[providers]]</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"zai"</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/zai:latest"</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/zai:stable"</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4"></a>
 <a id="__codelineno-0-5" name="__codelineno-0-5"></a><span class="k">[providers.config]</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6"></a><span class="n">api_key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"${ZAI_API_KEY}"</span>
@@ -1978,7 +1997,7 @@
 <span class="normal"><a href="#__codelineno-1-7">7</a></span>
 <span class="normal"><a href="#__codelineno-1-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1"></a><span class="k">[[providers]]</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"zai-coding"</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/zai:latest"</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/zai:stable"</span>
 <a id="__codelineno-1-4" name="__codelineno-1-4"></a>
 <a id="__codelineno-1-5" name="__codelineno-1-5"></a><span class="k">[providers.config]</span>
 <a id="__codelineno-1-6" name="__codelineno-1-6"></a><span class="n">api_key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"${ZAI_API_KEY}"</span>
@@ -1998,7 +2017,7 @@ configurations keep their endpoint and body semantics unchanged.</p>
 <span class="normal"><a href="#__codelineno-2-7">7</a></span>
 <span class="normal"><a href="#__codelineno-2-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1"></a><span class="k">[[providers]]</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"openai"</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/openai:latest"</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"oci://ghcr.io/querymt/openai:stable"</span>
 <a id="__codelineno-2-4" name="__codelineno-2-4"></a>
 <a id="__codelineno-2-5" name="__codelineno-2-5"></a><span class="k">[providers.config]</span>
 <a id="__codelineno-2-6" name="__codelineno-2-6"></a><span class="n">api_key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"${OPENAI_API_KEY}"</span>
