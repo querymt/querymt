@@ -21,11 +21,16 @@ use crate::theme::{Palette, palette};
 /// A first run decides once agents settle, or after this long at the latest.
 const FIRST_RUN_SETTLE_CAP: Duration = Duration::from_secs(10);
 const SETUP_W: f32 = 640.;
-/// Height of the model list in the Model step.
+/// Height of the model list in the Model step, when the window has room.
 const MODEL_LIST_H: f32 = 360.;
+/// The model list shrinks to fit a short window down to this height; below
+/// it the setup card scrolls instead.
+const MODEL_LIST_MIN_H: f32 = 160.;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Setup steps, in wizard order (the order `Ord` follows).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum Step {
+    #[default]
     Welcome,
     Appearance,
     Agent,
@@ -49,10 +54,15 @@ impl Step {
 
 #[derive(Default)]
 pub(super) struct SetupState {
-    step: usize,
+    /// Current step. Kept as the step, not its position: the step list can
+    /// change while setup is open (the Agent step comes and goes with
+    /// host-managed agents) and must not move the user to another step.
+    step: Step,
     /// Furthest step reached; later ones cannot be jumped to.
-    visited: usize,
+    visited: Step,
     skipped: Vec<Step>,
+    /// Scroll of the step card; every step starts at its top.
+    card_scroll: ScrollHandle,
     first_run_task: Option<Task<()>>,
 }
 
@@ -83,19 +93,22 @@ impl QmtApp {
         .collect()
     }
 
+    /// The current step; one that left the step list is stood in for by the
+    /// next step that is still in it.
+    #[cfg(test)]
     fn setup_step(&self, cx: &App) -> Step {
-        let steps = self.setup_steps(cx);
-        steps[self.setup.step.min(steps.len() - 1)]
+        listed_from(&self.setup_steps(cx), self.setup.step)
     }
 
     /// Open setup, at `at` when given (and reachable from the start).
     pub(super) fn open_setup(&mut self, at: Option<Step>, cx: &mut Context<Self>) {
-        let index = at
-            .and_then(|s| self.setup_steps(cx).iter().position(|x| *x == s))
-            .unwrap_or(0);
-        self.setup.step = index;
-        self.setup.visited = index;
+        let step = at
+            .filter(|s| self.setup_steps(cx).contains(s))
+            .unwrap_or_default();
+        self.setup.step = step;
+        self.setup.visited = step;
         self.setup.skipped.clear();
+        self.setup.card_scroll.set_offset(Point::default());
         self.close_palette(cx);
         // The model list starts on its default row, scrolled into view.
         self.model_picker
@@ -106,22 +119,33 @@ impl QmtApp {
         }
     }
 
-    fn setup_go(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self.setup_steps(cx).len() - 1;
-        self.setup.step = index.min(last);
-        self.setup.visited = self.setup.visited.max(self.setup.step);
+    fn setup_go_to(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        self.setup.step = step;
+        self.setup.visited = self.setup.visited.max(step);
+        // The card's scroll belongs to the step left behind.
+        self.setup.card_scroll.set_offset(Point::default());
         self.model_picker
             .update(cx, |picker, cx| picker.clear_query(window, cx));
         cx.notify();
     }
 
     fn setup_next(&mut self, skip: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let step = self.setup_step(cx);
+        let steps = self.setup_steps(cx);
+        let step = listed_from(&steps, self.setup.step);
         self.setup.skipped.retain(|s| *s != step);
         if skip {
             self.setup.skipped.push(step);
         }
-        self.setup_go(self.setup.step + 1, window, cx);
+        let next = steps.into_iter().find(|s| *s > step).unwrap_or(Step::Done);
+        self.setup_go_to(next, window, cx);
+    }
+
+    /// Back to the listed step before the current one (the first stays).
+    fn setup_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let steps = self.setup_steps(cx);
+        let step = listed_from(&steps, self.setup.step);
+        let prev = steps.into_iter().rev().find(|s| *s < step).unwrap_or(step);
+        self.setup_go_to(prev, window, cx);
     }
 
     /// Leave setup for Start; `skipped` records that it was not finished.
@@ -265,14 +289,12 @@ impl QmtApp {
     pub(super) fn render_setup(&mut self, cx: &mut Context<Self>) -> Div {
         let p = *palette(cx);
         let steps = self.setup_steps(cx);
-        let index = self.setup.step.min(steps.len() - 1);
-        let step = steps[index];
+        let step = listed_from(&steps, self.setup.step);
         let readiness = self.store.read(cx).readiness();
 
         let progress = h_flex().justify_center().flex_wrap().gap(px(3.)).children(
-            steps.iter().enumerate().map(|(ix, s)| {
-                let (done, current, reachable) =
-                    (ix < index, ix == index, ix <= self.setup.visited);
+            steps.iter().copied().enumerate().map(|(ix, s)| {
+                let (done, current, reachable) = (s < step, s == step, s <= self.setup.visited);
                 let hover = kit::flat_fill(&p).1;
                 h_flex()
                     .id(("setup-step", ix))
@@ -291,7 +313,7 @@ impl QmtApp {
                     .when(current, |el| el.bg(hover).font_semibold())
                     .when(reachable && !current, |el| {
                         el.cursor_pointer().hover(move |s| s.bg(hover)).on_click(
-                            cx.listener(move |this, _, window, cx| this.setup_go(ix, window, cx)),
+                            cx.listener(move |this, _, window, cx| this.setup_go_to(s, window, cx)),
                         )
                     })
                     .child(
@@ -310,42 +332,38 @@ impl QmtApp {
             }),
         );
 
-        let body = match step {
-            Step::Welcome => hero(
+        // The card's children (see the layout note below).
+        let body: Vec<AnyElement> = match step {
+            Step::Welcome => whole(hero(
                 kit::boot_mark(120., &p).into_any_element(),
                 "Welcome to QueryMT",
                 "Let's get you ready to start your first session. We'll set the look of the \
                  app, check the agent, connect a model provider and pick a model. It takes \
                  about a minute, and you can skip any step.",
                 &p,
+            )),
+            Step::Appearance => whole(
+                v_flex()
+                    .gap_4()
+                    .child(header(
+                        "Appearance",
+                        "Pick a theme and accent color. Changes apply right away, and you can \
+                         change them later in Settings, Appearance.",
+                        &p,
+                    ))
+                    .child(self.appearance_controls(&p, cx)),
             ),
-            Step::Appearance => v_flex()
-                .gap_4()
-                .child(header(
-                    "Appearance",
-                    "Pick a theme and accent color. Changes apply right away, and you can \
-                     change them later in Settings, Appearance.",
-                    &p,
-                ))
-                .child(self.appearance_controls(&p, cx)),
-            Step::Agent => self.setup_agent(&readiness, &p, cx),
-            Step::Providers => self.setup_providers(&readiness, &p, cx),
+            Step::Agent => whole(self.setup_agent(&readiness, &p, cx)),
+            Step::Providers => whole(self.setup_providers(&readiness, &p, cx)),
             Step::Model => self.setup_model(&readiness, &p, cx),
-            Step::Done => self.setup_done(&readiness, &p),
+            Step::Done => whole(self.setup_done(&readiness, &p)),
         };
 
-        let can_continue = match step {
-            Step::Agent => readiness.check(CheckId::Agent).status == CheckStatus::Ok,
-            Step::Providers => readiness.check(CheckId::Providers).done(),
-            Step::Model => readiness.check(CheckId::Model).status == CheckStatus::Ok,
-            _ => true,
-        };
+        let can_continue = setup_can_continue(step, &readiness);
         let back = |cx: &Context<Self>| {
             kit::flat_btn("setup-back", true, true, &p)
                 .child("Back")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.setup_go(index.saturating_sub(1), window, cx)
-                }))
+                .on_click(cx.listener(|this, _, window, cx| this.setup_back(window, cx)))
         };
         let footer =
             match step {
@@ -418,10 +436,30 @@ impl QmtApp {
             };
 
         // Progress, card and actions sit together in the middle of the window.
-        div()
+        // A card taller than the window (a long provider list) scrolls on its
+        // own; progress and actions stay in view, so the step can be left.
+        // GPUI measures a scroller's content by its direct children, so
+        // those must not shrink below their content: most steps are one
+        // whole child. The Model step's list scrolls itself; its parts are
+        // the card's children, and the list gives up height to a short
+        // window (down to its minimum, past which the card scrolls).
+        let card = v_flex()
+            .id("setup-card")
+            .debug_selector(|| "setup-card".into())
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.setup.card_scroll)
+            .px_6()
+            .pt_5()
+            .pb(px(22.))
+            .rounded(px(14.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .gap_3()
+            .children(body);
+        v_flex()
             .size_full()
-            .min_h_full()
-            .flex()
             .items_center()
             .justify_center()
             .px_4()
@@ -430,21 +468,12 @@ impl QmtApp {
                 v_flex()
                     .w(px(SETUP_W))
                     .max_w_full()
+                    .max_h_full()
+                    .min_h_0()
                     .gap_4()
-                    .child(progress)
-                    .child(
-                        v_flex()
-                            .gap_4()
-                            .px_6()
-                            .pt_5()
-                            .pb(px(22.))
-                            .rounded(px(14.))
-                            .bg(p.surface)
-                            .border_1()
-                            .border_color(p.border)
-                            .child(body),
-                    )
-                    .child(footer),
+                    .child(progress.flex_none())
+                    .child(self.smooth_scroll.region("setup-card", card))
+                    .child(footer.flex_none().debug_selector(|| "setup-footer".into())),
             )
     }
 
@@ -619,71 +648,51 @@ impl QmtApp {
             .is_some_and(|rt| !rt.providers.is_empty())
     }
 
-    fn setup_model(&self, readiness: &Readiness, p: &Palette, cx: &mut Context<Self>) -> Div {
+    /// The Model step's parts, each a child of the setup card.
+    fn setup_model(
+        &self,
+        readiness: &Readiness,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let head = header(
             "Choose a model",
             "New sessions start with this model. QueryMT remembers it as the last used \
              model for this agent.",
             p,
-        );
-        let Some(agent) = readiness.agent.clone() else {
-            return v_flex()
-                .gap_4()
-                .child(head)
-                .child(note("Start the agent first to see its models.", p));
-        };
+        )
+        .debug_selector(|| "setup-model-head".into());
         let models = readiness.check(CheckId::Models);
-        if models.status != CheckStatus::Ok {
-            let refreshing = models.status == CheckStatus::Pending;
-            let agent2 = agent.clone();
-            return v_flex()
-                .gap_4()
-                .child(head)
-                .child(note(
-                    models.reason.as_deref().unwrap_or("Loading models…"),
-                    p,
-                ))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            kit::flat_btn("setup-refresh-models", !refreshing, true, p)
-                                .child(if refreshing {
-                                    kit::spinner("setup-models-spin", 13., p.muted)
-                                        .into_any_element()
-                                } else {
-                                    kit::icon(IconName::RefreshCw, 14., p.text).into_any_element()
-                                })
-                                .child("Refresh models")
-                                .when(!refreshing, |el| {
-                                    el.on_click(cx.listener(move |this, _, _, cx| {
-                                        this.store.update(cx, |s, cx| s.refresh_models(&agent2, cx))
-                                    }))
-                                }),
-                        )
-                        .child(
-                            kit::flat_btn("setup-to-providers", true, true, p)
-                                .child("Back to providers")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    let at = this
-                                        .setup_steps(cx)
-                                        .iter()
-                                        .position(|s| *s == Step::Providers)
-                                        .unwrap_or(0);
-                                    this.setup_go(at, window, cx)
-                                })),
-                        ),
-                );
-        }
+        // No agent, or no models yet: a note (and, with an agent, the ways
+        // to get models) instead of the list.
+        let Some(agent) = readiness
+            .agent
+            .clone()
+            .filter(|_| models.status == CheckStatus::Ok)
+        else {
+            let message = match readiness.agent {
+                None => "Start the agent first to see its models.",
+                Some(_) => models.reason.as_deref().unwrap_or("Loading models…"),
+            };
+            let actions = readiness.agent.clone().map(|agent| {
+                self.setup_model_actions(agent, models.status == CheckStatus::Pending, p, cx)
+            });
+            return whole(
+                v_flex()
+                    .gap_4()
+                    .child(head)
+                    .child(note(message, p))
+                    .children(actions),
+            );
+        };
         let rows = self.model_picker.update(cx, |picker, cx| picker.rows(cx));
-        v_flex()
-            .gap_3()
-            .child(head)
-            .child(
-                self.model_picker
-                    .update(cx, |picker, cx| picker.search(&agent, p, cx)),
-            )
-            .child({
+        vec![
+            head.flex_none().into_any_element(),
+            self.model_picker
+                .update(cx, |picker, cx| picker.search(&agent, p, cx))
+                .flex_none()
+                .into_any_element(),
+            {
                 let list = v_flex()
                     .id("setup-model-list")
                     .flex_1()
@@ -694,39 +703,81 @@ impl QmtApp {
                     .map(|el| self.smooth_scroll.region("setup-model-list", el));
                 // On the setup card's fill.
                 let surface = p.surface;
+                // Its full height when the window has room, less on a short
+                // window: one scroller (the list), not one inside the card's.
                 v_flex()
+                    .debug_selector(|| "setup-model-list-frame".into())
+                    .flex_shrink(1.)
                     .h(px(MODEL_LIST_H))
+                    .min_h(px(MODEL_LIST_MIN_H))
                     .child(self.model_picker.update(cx, |picker, cx| {
                         picker.pinned_list(list, surface, px(0.), cx)
                     }))
-            })
+                    .into_any_element()
+            },
+        ]
+    }
+
+    /// Refresh the models of `agent` (unless `refreshing`), or go back to the
+    /// Providers step.
+    fn setup_model_actions(
+        &self,
+        agent: String,
+        refreshing: bool,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        h_flex()
+            .gap_2()
+            .child(
+                kit::flat_btn("setup-refresh-models", !refreshing, true, p)
+                    .child(if refreshing {
+                        kit::spinner("setup-models-spin", 13., p.muted).into_any_element()
+                    } else {
+                        kit::icon(IconName::RefreshCw, 14., p.text).into_any_element()
+                    })
+                    .child("Refresh models")
+                    .when(!refreshing, |el| {
+                        el.on_click(cx.listener(move |this, _, _, cx| {
+                            this.store.update(cx, |s, cx| s.refresh_models(&agent, cx))
+                        }))
+                    }),
+            )
+            .child(
+                kit::flat_btn("setup-to-providers", true, true, p)
+                    .child("Back to providers")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.setup_go_to(Step::Providers, window, cx)
+                    })),
+            )
+    }
+
+    /// The Done step's state of check `id`.
+    fn setup_summary(&self, readiness: &Readiness, id: CheckId) -> Summary {
+        // The Model row also covers the model list: without models there
+        // is nothing to pick.
+        let done = match id {
+            CheckId::Model => {
+                readiness.check(CheckId::Models).done() && readiness.check(CheckId::Model).done()
+            }
+            id => readiness.check(id).done(),
+        };
+        let steps: &[Step] = match id {
+            CheckId::Agent => &[Step::Agent],
+            CheckId::Providers => &[Step::Providers],
+            _ => &[Step::Model, Step::Providers],
+        };
+        if done {
+            Summary::Ready
+        } else if steps.iter().any(|s| self.setup.skipped.contains(s)) {
+            Summary::Skipped
+        } else {
+            Summary::Missing
+        }
     }
 
     fn setup_done(&self, readiness: &Readiness, p: &Palette) -> Div {
         let complete = readiness.complete();
-        let summary = |id: CheckId| {
-            // The Model row also covers the model list: without models
-            // there is nothing to pick.
-            let done = match id {
-                CheckId::Model => {
-                    readiness.check(CheckId::Models).done()
-                        && readiness.check(CheckId::Model).done()
-                }
-                id => readiness.check(id).done(),
-            };
-            let steps: &[Step] = match id {
-                CheckId::Agent => &[Step::Agent],
-                CheckId::Providers => &[Step::Providers],
-                _ => &[Step::Model, Step::Providers],
-            };
-            if done {
-                Summary::Ready
-            } else if steps.iter().any(|s| self.setup.skipped.contains(s)) {
-                Summary::Skipped
-            } else {
-                Summary::Missing
-            }
-        };
         let rows = [
             (CheckId::Agent, "Agent"),
             (CheckId::Providers, "Providers"),
@@ -735,7 +786,7 @@ impl QmtApp {
         .into_iter()
         .enumerate()
         .map(|(ix, (id, label))| {
-            let state = summary(id);
+            let state = self.setup_summary(readiness, id);
             h_flex()
                 .justify_between()
                 .gap_4()
@@ -769,6 +820,31 @@ impl QmtApp {
                 p,
             ))
             .child(v_flex().children(rows))
+    }
+}
+
+/// `at` when `steps` lists it, else the next listed step after it.
+fn listed_from(steps: &[Step], at: Step) -> Step {
+    steps
+        .iter()
+        .copied()
+        .find(|s| *s >= at)
+        .unwrap_or(Step::Done)
+}
+
+/// A step body as one setup card child that keeps its content height (the
+/// card scrolls it when the window is short).
+fn whole(body: Div) -> Vec<AnyElement> {
+    vec![body.flex_none().into_any_element()]
+}
+
+/// Whether `step` is done enough for Continue (Skip is always there).
+fn setup_can_continue(step: Step, readiness: &Readiness) -> bool {
+    match step {
+        Step::Agent => readiness.check(CheckId::Agent).status == CheckStatus::Ok,
+        Step::Providers => readiness.check(CheckId::Providers).done(),
+        Step::Model => readiness.check(CheckId::Model).status == CheckStatus::Ok,
+        _ => true,
     }
 }
 
@@ -840,27 +916,15 @@ fn facts_list(facts: Vec<(&'static str, String)>, p: &Palette) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{Page, QmtApp, Step};
+    use gpui_kit::{AppContext as _, VisualTestContext, point, px};
 
     #[gpui_kit::test]
     fn first_run_opens_setup_and_skip_records_it(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::AppContext as _;
         use gpui_kit::test::TestWindowExt as _;
 
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
-        });
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| {
-                let mut store = crate::store::automations::schedule_ui_fixture();
-                store.first_run = true;
-                store
-            });
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
-        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.first_run = true;
+        let (handle, app) = open(cx, 800., store);
         // The fixture's agent is connected but never loads models, so it
         // never settles: the cap decides, and setup is not complete.
         cx.run_until_parked();
@@ -894,21 +958,9 @@ mod tests {
     /// Theme swatch as Settings (spec: The theme selects mark the theme in use).
     #[gpui_kit::test]
     fn appearance_step_has_the_theme_selects_and_swatch(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::AppContext as _;
-        use gpui_kit::VisualTestContext;
         use gpui_kit::test::TestWindowExt as _;
 
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
-        });
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| crate::store::automations::schedule_ui_fixture());
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
-        });
+        let (handle, app) = open(cx, 800., crate::store::automations::schedule_ui_fixture());
         cx.update_window(handle, |_, window, cx| {
             app.update(cx, |app, cx| {
                 app.open_setup(Some(Step::Appearance), cx);
@@ -931,5 +983,298 @@ mod tests {
                 "{selector} is on the setup page"
             );
         }
+    }
+
+    /// A provider list taller than the window scrolls inside the setup card;
+    /// the step's actions stay in the window, so setup can go on.
+    #[gpui_kit::test]
+    fn long_provider_list_keeps_the_actions_in_the_window(cx: &mut gpui_kit::TestAppContext) {
+        const WINDOW_H: f32 = 600.;
+        let providers = (0..30).map(|i| provider(i, false)).collect();
+        let (handle, app) = open(cx, WINDOW_H, auth_store(providers, false));
+        cx.update(|cx| app.update(cx, |app, cx| app.open_setup(Some(Step::Providers), cx)));
+        render(cx, handle);
+        let mut vcx = VisualTestContext::from_window(handle, cx);
+        let card = vcx.debug_bounds("setup-card").expect("setup card");
+        let footer = vcx.debug_bounds("setup-footer").expect("setup actions");
+        assert!(
+            footer.bottom() <= px(WINDOW_H),
+            "actions at {footer:?} are inside the {WINDOW_H}px window"
+        );
+        assert!(
+            card.bottom() <= footer.top(),
+            "card {card:?} ends above the actions {footer:?}"
+        );
+        assert!(
+            card.top() >= px(0.),
+            "card {card:?} starts inside the window"
+        );
+    }
+
+    /// On a short window the model list gives up height (one scroller, not
+    /// one inside the card's), and the step's heading and actions stay shown.
+    #[gpui_kit::test]
+    fn model_list_shrinks_to_a_short_window(cx: &mut gpui_kit::TestAppContext) {
+        const WINDOW_H: f32 = 600.;
+        let (handle, app) = open(cx, WINDOW_H, auth_store(vec![provider(0, true)], true));
+        cx.update(|cx| app.update(cx, |app, cx| app.open_setup(Some(Step::Model), cx)));
+        render(cx, handle);
+        let mut vcx = VisualTestContext::from_window(handle, cx);
+        let card = vcx.debug_bounds("setup-card").expect("setup card");
+        let head = vcx.debug_bounds("setup-model-head").expect("model heading");
+        let list = vcx
+            .debug_bounds("setup-model-list-frame")
+            .expect("model list");
+        let footer = vcx.debug_bounds("setup-footer").expect("setup actions");
+        assert!(
+            list.size.height < px(super::MODEL_LIST_H)
+                && list.size.height >= px(super::MODEL_LIST_MIN_H),
+            "list {list:?} shrank, within its minimum"
+        );
+        assert!(
+            head.top() >= card.top() && list.bottom() <= card.bottom(),
+            "heading {head:?} and list {list:?} fit the card {card:?} unscrolled"
+        );
+        assert!(
+            footer.bottom() <= px(WINDOW_H),
+            "actions {footer:?} are shown"
+        );
+    }
+
+    /// A step opens at the top of the card, whatever the previous step was
+    /// scrolled to.
+    #[gpui_kit::test]
+    fn each_step_starts_at_the_top_of_the_card(cx: &mut gpui_kit::TestAppContext) {
+        // Short enough that both the provider list and the Model step
+        // (at its list's minimum) overflow the card.
+        const WINDOW_H: f32 = 450.;
+        let providers = (0..30).map(|i| provider(i, i == 0)).collect();
+        let (handle, app) = open(cx, WINDOW_H, auth_store(providers, true));
+        cx.update(|cx| app.update(cx, |app, cx| app.open_setup(Some(Step::Providers), cx)));
+        render(cx, handle);
+        let scroll = app.read_with(cx, |app, _| app.setup.card_scroll.clone());
+        scroll.set_offset(point(px(0.), -scroll.max_offset().y));
+        render(cx, handle);
+        assert!(scroll.offset().y < px(0.), "the provider list scrolled");
+
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.setup_next(false, window, cx));
+        })
+        .unwrap();
+        render(cx, handle);
+        cx.update(|cx| assert_eq!(app.read(cx).setup_step(cx), Step::Model));
+        let mut vcx = VisualTestContext::from_window(handle, cx);
+        let card = vcx.debug_bounds("setup-card").expect("setup card");
+        let head = vcx.debug_bounds("setup-model-head").expect("model heading");
+        let list = vcx.debug_bounds("setup-model-list-frame");
+        assert_eq!(scroll.offset().y, px(0.), "Model starts at the top");
+        assert!(
+            scroll.max_offset().y > px(0.),
+            "Model overflows here too: card {card:?}, head {head:?}, list {list:?}"
+        );
+        assert!(head.top() >= card.top(), "heading {head:?} is in view");
+    }
+
+    /// Continue waits for a usable provider, then for a chosen model; picking
+    /// a model in the step makes it the launch model.
+    #[gpui_kit::test]
+    fn continue_waits_for_a_provider_then_a_model(cx: &mut gpui_kit::TestAppContext) {
+        let mut expired = provider(0, false);
+        expired.oauth_status = Some("expired".into());
+        let (_, app) = open(
+            cx,
+            800.,
+            auth_store(vec![expired, provider(1, false)], true),
+        );
+        let can = |cx: &mut gpui_kit::TestAppContext, step| {
+            app.read_with(cx, |app, cx| {
+                super::setup_can_continue(step, &app.store.read(cx).readiness())
+            })
+        };
+        assert!(
+            !can(cx, Step::Providers),
+            "an expired sign-in is not usable"
+        );
+        cx.update(|cx| {
+            app.read(cx).store.clone().update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent").providers[1].has_stored_api_key = true;
+            })
+        });
+        assert!(
+            can(cx, Step::Providers),
+            "an API key makes a provider usable"
+        );
+
+        assert!(!can(cx, Step::Model), "no model chosen yet");
+        cx.update(|cx| app.update(cx, |app, cx| app.on_model_picked("openai/gpt-5", cx)));
+        assert!(can(cx, Step::Model), "the picked model is chosen");
+        app.read_with(cx, |app, cx| {
+            let launch = app
+                .store
+                .read(cx)
+                .prefs
+                .launch_models
+                .get("test-agent")
+                .cloned();
+            assert_eq!(launch.as_deref(), Some("openai/gpt-5"));
+        });
+    }
+
+    /// Done tells a ready check from a skipped and a missing one; the Model
+    /// row counts a skipped Providers step (no provider, no models).
+    #[gpui_kit::test]
+    fn done_summary_tells_ready_skipped_and_missing(cx: &mut gpui_kit::TestAppContext) {
+        use super::Summary::*;
+        use crate::store::setup::CheckId;
+
+        let (handle, app) = open(cx, 800., auth_store(vec![provider(0, false)], false));
+        let summary = |cx: &mut gpui_kit::TestAppContext| {
+            app.read_with(cx, |app, cx| {
+                let readiness = app.store.read(cx).readiness();
+                [CheckId::Agent, CheckId::Providers, CheckId::Model]
+                    .map(|id| app.setup_summary(&readiness, id))
+            })
+        };
+        cx.update(|cx| app.update(cx, |app, cx| app.open_setup(Some(Step::Providers), cx)));
+        assert_eq!(summary(cx), [Ready, Missing, Missing]);
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.setup_next(true, window, cx));
+        })
+        .unwrap();
+        assert_eq!(summary(cx), [Ready, Skipped, Skipped]);
+    }
+
+    /// The Agent step leaving the list (every agent turned host-managed)
+    /// does not move the user to another step; on it, the next one stands in.
+    #[gpui_kit::test]
+    fn agent_step_leaving_keeps_the_current_step(cx: &mut gpui_kit::TestAppContext) {
+        let step = |cx: &mut gpui_kit::TestAppContext, app: &gpui_kit::Entity<QmtApp>| {
+            app.read_with(cx, |app, cx| app.setup_step(cx))
+        };
+
+        let (handle, app) = open(cx, 800., auth_store(vec![provider(0, true)], true));
+        cx.update(|cx| app.update(cx, |app, cx| app.open_setup(Some(Step::Providers), cx)));
+        host_managed(cx, &app);
+        assert!(!app.read_with(cx, |app, cx| app.setup_steps(cx).contains(&Step::Agent)));
+        assert_eq!(step(cx, &app), Step::Providers);
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.setup_next(false, window, cx));
+        })
+        .unwrap();
+        assert_eq!(
+            step(cx, &app),
+            Step::Model,
+            "Continue goes to the next step"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.setup_back(window, cx));
+        })
+        .unwrap();
+        assert_eq!(
+            step(cx, &app),
+            Step::Providers,
+            "Back goes to the step before"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.setup_back(window, cx));
+        })
+        .unwrap();
+        assert_eq!(
+            step(cx, &app),
+            Step::Appearance,
+            "Back passes over the unlisted Agent step"
+        );
+
+        let (_, app) = open(cx, 800., auth_store(vec![provider(0, true)], true));
+        cx.update(|cx| app.update(cx, |app, cx| app.open_setup(Some(Step::Agent), cx)));
+        host_managed(cx, &app);
+        assert_eq!(
+            step(cx, &app),
+            Step::Providers,
+            "the next step stands in for Agent"
+        );
+    }
+
+    /// Back on the first step stays there.
+    #[gpui_kit::test]
+    fn back_on_the_first_step_stays(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, app) = open(cx, 800., auth_store(vec![provider(0, true)], true));
+        cx.update(|cx| app.update(cx, |app, cx| app.open_setup(None, cx)));
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.setup_back(window, cx));
+        })
+        .unwrap();
+        cx.update(|cx| assert_eq!(app.read(cx).setup_step(cx), Step::Welcome));
+    }
+
+    // ---- rig ------------------------------------------------------------------
+
+    /// Turn every agent host-managed, which drops the Agent step.
+    fn host_managed(cx: &mut gpui_kit::TestAppContext, app: &gpui_kit::Entity<QmtApp>) {
+        cx.update(|cx| {
+            app.read(cx).store.clone().update(cx, |s, _| {
+                s.configs.iter_mut().for_each(|c| c.host_managed = true)
+            })
+        })
+    }
+
+    /// A connected agent that manages sign-in, with `providers`, and the
+    /// fixture model catalog when `models` (none otherwise).
+    fn auth_store(
+        providers: Vec<crate::store::ProviderAuth>,
+        models: bool,
+    ) -> crate::store::AgentsStore {
+        let mut store = if models {
+            crate::store::launch::models_fixture(0)
+        } else {
+            crate::store::automations::schedule_ui_fixture()
+        };
+        let rt = store.runtime_mut_for_test("test-agent");
+        rt.capabilities = Some(serde_json::json!({ "features": { "auth": true } }));
+        rt.providers_loaded = true;
+        rt.models_loaded = true;
+        rt.providers = providers;
+        store
+    }
+
+    fn provider(i: usize, usable: bool) -> crate::store::ProviderAuth {
+        crate::store::ProviderAuth {
+            provider: format!("provider-{i}"),
+            display_name: format!("Provider {i}"),
+            oauth_status: usable.then(|| "connected".into()),
+            ..Default::default()
+        }
+    }
+
+    /// The app on `store` in a 1280 × `height` window.
+    fn open(
+        cx: &mut gpui_kit::TestAppContext,
+        height: f32,
+        store: crate::store::AgentsStore,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<QmtApp>) {
+        use gpui_kit::{WindowBounds, WindowOptions, bounds, size};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+            let store = cx.new(|_| store);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds(
+                    point(px(0.), px(0.)),
+                    size(px(1280.), px(height)),
+                ))),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| QmtApp::new(store, window, cx))
+            })
+            .unwrap()
+        })
+    }
+
+    fn render(cx: &mut gpui_kit::TestAppContext, handle: gpui_kit::AnyWindowHandle) {
+        use gpui_kit::test::TestWindowExt as _;
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
     }
 }

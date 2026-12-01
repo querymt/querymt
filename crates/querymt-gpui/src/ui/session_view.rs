@@ -52,6 +52,9 @@ const COMPOSER_FADE_H: f32 = 28.;
 /// laid out with [`kit::rpx`], so it follows the window's rem size with the
 /// text inside it.
 const DOCK_ROW_H: f32 = 32.;
+/// Share of the window height the pending request cards above the composer
+/// may take before they scroll.
+const REQUEST_CARDS_MAX_FRACTION: f32 = 0.5;
 const COMPOSER_HALO_BLUR: f32 = 10.;
 const COMPOSER_HALO_SPREAD: f32 = 2.;
 /// Stacked copies of the halo: more layers = denser edge.
@@ -6558,6 +6561,30 @@ impl SessionPane {
                 })
             })
             .collect();
+        // Requests stack above the composer, growing upward over the
+        // transcript. A long one (a big elicitation form) is capped at half the
+        // window and scrolls from its top; it takes the wheel itself instead of
+        // letting it fall through to the transcript underneath.
+        // The cap follows the window: the column above holds its content's
+        // height, so a relative max height would have nothing to resolve to.
+        let request_cards = (!request_cards.is_empty()).then(|| {
+            let list = v_flex()
+                .id("request-cards")
+                .debug_selector(|| "request-cards".into())
+                .occlude()
+                .w_full()
+                .max_h(window.viewport_size().height * REQUEST_CARDS_MAX_FRACTION)
+                .overflow_y_scroll()
+                .gap_2()
+                .children(
+                    request_cards
+                        .into_iter()
+                        .map(|card| div().flex_none().w_full().child(card)),
+                );
+            self.smooth_scroll
+                .region("request-cards", list)
+                .into_any_element()
+        });
         // A read-only session (worktree handed off or archived) shows why
         // instead of a composer (desktop `describeSessionAccess`).
         let read_only = view_snapshot.access.as_ref().map(|a| a.describe());
