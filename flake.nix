@@ -66,6 +66,8 @@
         };
 
         workspaceCargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
+        # Git metadata is absent in the build sandbox; use the flake source revision.
+        sourceRevision = self.shortRev or self.dirtyShortRev or "unknown";
 
         # typeshare 1.13.4 labels non-compilable sample output as a Rust doctest.
         # Keep its tests enabled and mark only that output example as text.
@@ -99,7 +101,6 @@
 
         # Standalone ACP/MCP client binaries (crates/qmacp, crates/qmcp). They do
         # not use the agent stack, so they need no dashboard or bindgen setup.
-        # The build sandbox has no .git, so build.rs reads the SHA from env.
         mkAcpClient = {
           name,
           shaVar,
@@ -125,7 +126,7 @@
             # rustPlatform sets AWS_LC_SYS_USE_SYSTEM=1; qmcp reaches aws-lc-sys
             # through reqwest's rustls.
             buildInputs = [pkgs.aws-lc];
-            env.${shaVar} = self.shortRev or self.dirtyShortRev or "unknown";
+            env.${shaVar} = sourceRevision;
             # See qmt below: cargo-auditable fails on this workspace's `dep:` features.
             auditable = false;
             # Tested by .github/workflows/test-qmacp.yml; workspace-level cargo
@@ -233,6 +234,7 @@
           nativeBuildInputs = with pkgs; [pkg-config makeWrapper copyDesktopItems];
           buildInputs = gpuiBuildLibs;
           desktopItems = [gpuiDesktopItem];
+          env.QMT_GIT_SHA = sourceRevision;
 
           # buildRustPackage always builds `--release`; give it the settings of
           # the workspace's `release-gpui` profile (size over speed).
@@ -344,6 +346,7 @@
             BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc.dev}/include";
             # The dashboard embeds QueryMT Desktop web, built above.
             QMT_UI_DIST = "${querymtGpuiWeb}";
+            env.QMT_GIT_SHA = sourceRevision;
             # Use the same bundled native libraries as a direct Cargo build.
             dontCargoUseSystemLibs = true;
             # cargo-auditable currently fails on this workspace's `dep:` feature
@@ -388,6 +391,7 @@
             buildInputs = commonInputs;
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
             BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc.dev}/include";
+            env.QMT_GIT_SHA = sourceRevision;
             # Use bundled AWS-LC, as qmtcode does, rather than requiring a system install.
             dontCargoUseSystemLibs = true;
             # cargo-auditable currently fails on this workspace's `dep:` feature

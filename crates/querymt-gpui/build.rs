@@ -10,6 +10,8 @@ use sha2::{Digest, Sha256};
 // The same function the app uses to read its channel back (src/update).
 #[path = "src/update/channel.rs"]
 mod channel;
+#[path = "../querymt-utils/build_support/version.rs"]
+mod version;
 
 // IBM Plex v6.4.0: these files match the previously embedded font binaries.
 const REVISION: &str = "383c681f015ed2626e919ec4e3cca16ccc204e9d";
@@ -71,6 +73,7 @@ fn set_build_version() {
     let version = version.trim();
     let normalized = version.strip_prefix('v').unwrap_or(version);
     println!("cargo:rustc-env=QMT_BUILD_VERSION={normalized}");
+    version::emit_cli_version(normalized);
     set_update_channel();
 }
 

@@ -422,9 +422,10 @@ impl Nav {
 /// Where the app is told to go first: the URL on the web (also the older
 /// `?page=` and `?session=` links), `--page` / `QMT_PAGE` and `QMT_SESSION`
 /// natively.
-pub(crate) fn initial_route() -> Option<Route> {
+pub(crate) fn initial_route(cx: &App) -> Option<Route> {
     #[cfg(target_family = "wasm")]
     {
+        let _ = cx;
         let (path, query) = browser::location();
         let legacy = |name: &str| {
             query
@@ -452,11 +453,9 @@ pub(crate) fn initial_route() -> Option<Route> {
                 session,
             });
         }
-        let args: Vec<String> = std::env::args().collect();
-        let page = args
-            .iter()
-            .position(|a| a == "--page")
-            .and_then(|i| args.get(i + 1).cloned())
+        let page = cx
+            .try_global::<crate::CliArgs>()
+            .and_then(|args| args.page.clone())
             .or_else(|| std::env::var("QMT_PAGE").ok())?;
         Route::parse(&page, "")
     }
