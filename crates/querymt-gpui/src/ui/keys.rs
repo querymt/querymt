@@ -1,22 +1,27 @@
-//! Keyboard shortcuts (same set as the desktop app) and the command palette.
+//! Keyboard shortcuts (same set as the desktop app) and the palette.
 //!
 //! Bindings have no key context: they reach [`QmtApp`]'s root element, which
 //! tracks the app focus handle so they work even when no control is focused.
 //! Text inputs keep their own bindings (their context is deeper), so Ctrl/Cmd+Z
 //! edits text while typing and undoes the workspace elsewhere.
 //!
-//! Shortcuts (Cmd on macOS, Ctrl elsewhere): N new session, P command
-//! palette, B sidebar, Z / Shift+Z undo / redo, M model picker, T reasoning,
-//! 1 to 0 sidebar sessions, F find in the open session. O and K belong to the
-//! quick panel.
+//! Shortcuts (Cmd on macOS, Ctrl elsewhere): N new session, P session
+//! switcher (the palette's session scope), Shift+P command palette (its
+//! command scope), B sidebar, Z / Shift+Z undo / redo, M model picker, T
+//! reasoning, 1 to 0 sidebar sessions, F find in the open session. O and K
+//! belong to the quick panel.
+//!
+//! One palette, three scopes picked by the search's first character: none,
+//! sessions; `>`, commands (Actions, Slash commands, Go to); `/` or `>/`, the
+//! open session's slash commands (see [`scope_of`]).
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem};
 use gpui_kit::component::input::IndentInline;
 use gpui_kit::component::{Icon, IndexPath, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde::Deserialize;
 
@@ -34,6 +39,7 @@ gpui_kit::actions!(
     [
         NewSession,
         ToggleCommandPalette,
+        ToggleSessionSwitcher,
         UndoWorkspace,
         RedoWorkspace,
         OpenModelPicker,
@@ -72,7 +78,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleSidebar, None),
         KeyBinding::new("cmd-b", ToggleSidebar, None),
         KeyBinding::new(k("cmd-n", "ctrl-n"), NewSession, None),
-        KeyBinding::new(k("cmd-p", "ctrl-p"), ToggleCommandPalette, None),
+        KeyBinding::new(k("cmd-p", "ctrl-p"), ToggleSessionSwitcher, None),
+        KeyBinding::new(k("cmd-shift-p", "ctrl-shift-p"), ToggleCommandPalette, None),
         KeyBinding::new(k("cmd-z", "ctrl-z"), UndoWorkspace, None),
         KeyBinding::new(k("cmd-shift-z", "ctrl-shift-z"), RedoWorkspace, None),
         KeyBinding::new(k("cmd-m", "ctrl-m"), OpenModelPicker, None),
@@ -113,7 +120,7 @@ pub fn bind_keys(cx: &mut App) {
 
 /// What a command palette entry does.
 #[derive(Clone)]
-enum PaletteTarget {
+pub(super) enum PaletteTarget {
     NewSession,
     SchedulePrompt,
     ScheduleCurrentSession,
@@ -148,15 +155,57 @@ enum PaletteTarget {
     TextSettings,
 }
 
-/// What the command palette lists (design D12).
+/// What the palette's search lists, set by its first character.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Scope {
+    /// No prefix: the sessions of every connected agent.
+    Sessions,
+    /// `>`: Actions, Slash commands and Go to.
+    Commands,
+    /// `/` or `>/`: the open session's slash commands only.
+    Slash,
+}
+
+/// The scope a search shows and the text to match in it (the prefix is not
+/// part of it). Leading spaces and the spaces between `>` and `/` are
+/// ignored; nothing is stored, so deleting the prefix returns to sessions.
+pub(super) fn scope_of(query: &str) -> (Scope, &str) {
+    let q = query.trim_start();
+    if let Some(rest) = q.strip_prefix('>') {
+        let rest = rest.trim_start();
+        match rest.strip_prefix('/') {
+            Some(slash) => (Scope::Slash, slash),
+            None => (Scope::Commands, rest),
+        }
+    } else if let Some(slash) = q.strip_prefix('/') {
+        (Scope::Slash, slash)
+    } else {
+        (Scope::Sessions, q)
+    }
+}
+
+/// The search field's placeholder: what the shown list searches.
+fn placeholder(themes: bool, scope: Scope) -> &'static str {
+    match (themes, scope) {
+        (true, _) => "Search themes…",
+        (false, Scope::Sessions) => "Search sessions…",
+        (false, Scope::Commands) => "Search actions, commands and pages…",
+        (false, Scope::Slash) => "Search slash commands…",
+    }
+}
+
+/// The most rows the session scope shows.
+const SESSION_ROWS: usize = 50;
+
+/// What the palette lists (design D12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PaletteMode {
-    Commands,
+    /// The scoped list: sessions, commands or slash commands, as the search
+    /// says ([`scope_of`]).
+    Search,
     /// The theme list. `restore` is what the window showed when it opened:
     /// closing without confirming puts it back.
-    Themes {
-        restore: Appearance,
-    },
+    Themes { restore: Appearance },
 }
 
 /// One palette row: what it shows, what the search matches besides the
@@ -324,7 +373,12 @@ impl QmtApp {
         }))
         .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
             if this.page != Page::Setup {
-                this.toggle_palette(window, cx)
+                this.toggle_palette(Scope::Commands, window, cx)
+            }
+        }))
+        .on_action(cx.listener(|this, _: &ToggleSessionSwitcher, window, cx| {
+            if this.page != Page::Setup {
+                this.toggle_palette(Scope::Sessions, window, cx)
             }
         }))
         .on_action(cx.listener(|this, a: &OpenSidebarSession, window, cx| {
@@ -464,31 +518,76 @@ impl QmtApp {
         }
     }
 
-    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.close_palette(cx) {
-            self.restore_focus(window, cx);
+    /// The shortcut of `scope` (`Sessions` or `Commands`; design D2).
+    /// Closed: open with the scope's prefix. Open in the theme list or
+    /// showing `scope`: close. Open in another scope: switch to it.
+    pub(super) fn toggle_palette(
+        &mut self,
+        scope: Scope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prefix = match scope {
+            Scope::Commands => ">",
+            Scope::Sessions | Scope::Slash => "",
+        };
+        if self.palette_open {
+            let query = self.palette.read(cx).query(cx).to_string();
+            let same = self.palette_mode == PaletteMode::Search && scope_of(&query).0 == scope;
+            if same || self.palette_mode != PaletteMode::Search {
+                self.close_palette(cx);
+                self.restore_focus(window, cx);
+            } else {
+                self.set_palette_query(prefix, window, cx);
+            }
         } else {
             self.palette_open = true;
             self.model_picker.update(cx, |picker, cx| {
                 picker.close(cx);
             });
             self.options_open = false;
-            self.palette.update(cx, |s, cx| {
-                s.set_query("", window, cx);
-                s.focus(window, cx);
-            });
+            self.set_palette_query(prefix, window, cx);
+            self.palette.update(cx, |s, cx| s.focus(window, cx));
         }
         cx.notify();
+    }
+
+    /// Replace the search with `query`, the cursor after it. The session
+    /// scope's highlight rule applies when the new text is in that scope.
+    fn set_palette_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette
+            .update(cx, |s, cx| s.set_query(query.to_owned(), window, cx));
+        self.sync_session_highlight(cx);
+    }
+
+    /// Highlight the previous session when the session scope has an empty
+    /// search (design D6); set again by the next frame's `render_palette`.
+    pub(super) fn sync_session_highlight(&mut self, cx: &App) {
+        if self.palette_mode != PaletteMode::Search {
+            return;
+        }
+        let query = self.palette.read(cx).query(cx);
+        let (scope, text) = scope_of(&query);
+        if scope != Scope::Sessions || !text.trim().is_empty() {
+            return;
+        }
+        let rows = self.session_rows(cx);
+        let shown = self.main_key(cx).filter(|_| self.page == Page::Session);
+        let first_is_shown = rows
+            .first()
+            .is_some_and(|s| shown == Some(SessionKey::new(&s.agent_id, &s.id)));
+        let row = usize::from(first_is_shown && rows.len() > 1);
+        self.palette_highlight = Some((0, row));
     }
 
     /// Close the palette. A theme list that was not confirmed puts the
     /// theme it opened over back (design D12); every way of closing comes
     /// through here, so none can forget it. Returns whether it was open.
     pub(super) fn close_palette(&mut self, cx: &mut Context<Self>) -> bool {
-        self.theme_highlight = None;
+        self.palette_highlight = None;
         let was_open = std::mem::take(&mut self.palette_open);
         if let PaletteMode::Themes { restore } =
-            std::mem::replace(&mut self.palette_mode, PaletteMode::Commands)
+            std::mem::replace(&mut self.palette_mode, PaletteMode::Search)
         {
             let fonts = self.store.read(cx).prefs.fonts();
             theme::apply_with(restore, &fonts, cx);
@@ -516,7 +615,7 @@ impl QmtApp {
         let row = ThemeId::of_appearance(dark)
             .iter()
             .position(|id| *id == restore.theme);
-        self.theme_highlight = row.map(|row| (usize::from(!dark), row));
+        self.palette_highlight = row.map(|row| (usize::from(!dark), row));
         self.palette.update(cx, |s, cx| {
             s.set_query("", window, cx);
             s.focus(window, cx);
@@ -549,16 +648,7 @@ impl QmtApp {
         if !matches!(self.palette_mode, PaletteMode::Themes { .. }) {
             return;
         }
-        let query = self.palette.read(cx).query(cx).to_string();
-        let groups = filter_palette(self.palette_groups(cx), &query);
-        let target = self.palette.read(cx).selected_index().and_then(|ix| {
-            groups
-                .get(ix.section)?
-                .entries
-                .get(ix.row)
-                .map(|e| e.target.clone())
-        });
-        if let Some(PaletteTarget::Theme(id)) = target {
+        if let Some(PaletteTarget::Theme(id)) = self.highlighted_target(cx) {
             self.preview_theme(id, cx);
         }
     }
@@ -571,7 +661,7 @@ impl QmtApp {
             return;
         };
         // Confirmed: nothing to put back.
-        self.palette_mode = PaletteMode::Commands;
+        self.palette_mode = PaletteMode::Search;
         self.close_palette(cx);
         let dark = id.dark();
         let key = id.key().to_string();
@@ -685,17 +775,10 @@ impl QmtApp {
     }
 
     /// The target of the highlighted palette row, if any.
+    /// Read from the rows the last frame built (design D3), not rebuilt.
     fn highlighted_target(&self, cx: &App) -> Option<PaletteTarget> {
         let ix = self.palette.read(cx).selected_index()?;
-        let query = self.palette.read(cx).query(cx).to_string();
-        let groups = filter_palette(self.palette_groups(cx), &query);
-        groups
-            .into_iter()
-            .nth(ix.section)?
-            .entries
-            .into_iter()
-            .nth(ix.row)
-            .map(|e| e.target)
+        self.palette_rows.get(ix.section)?.get(ix.row).cloned()
     }
 
     /// Tab in the palette: put the highlighted slash command in the composer
@@ -737,11 +820,23 @@ impl QmtApp {
         if !self.palette_open {
             return None;
         }
-        if matches!(self.palette_mode, PaletteMode::Themes { .. }) {
-            // After this frame the list's rows exist: highlight the theme in
-            // use, then show the highlighted one.
+        // The rows are built and filtered once per frame (design D3); the
+        // targets stay for `highlighted_target` and the theme preview.
+        let query = self.palette.read(cx).query(cx).to_string();
+        let groups = self.scoped_groups(&query, cx);
+        self.palette_rows = Rc::new(
+            groups
+                .iter()
+                .map(|g| g.entries.iter().map(|e| e.target.clone()).collect())
+                .collect(),
+        );
+        let themes = matches!(self.palette_mode, PaletteMode::Themes { .. });
+        let highlight = self.palette_highlight.take();
+        if themes || highlight.is_some() {
+            // After this frame the list's rows exist: highlight the row the
+            // list asks for (the theme in use, the previous session), then
+            // show the highlighted theme.
             let this = cx.entity().downgrade();
-            let highlight = self.theme_highlight.take();
             let state = self.palette.clone();
             window.defer(cx, move |window, cx| {
                 if let Some((section, row)) = highlight {
@@ -753,7 +848,9 @@ impl QmtApp {
                         )
                     });
                 }
-                let _ = this.update(cx, |this, cx| this.sync_theme_preview(cx));
+                if themes {
+                    let _ = this.update(cx, |this, cx| this.sync_theme_preview(cx));
+                }
             });
         }
         let p = *palette(cx);
@@ -774,6 +871,23 @@ impl QmtApp {
                 this.palette_tab(window, cx);
                 cx.stop_propagation();
             }))
+            // The kit's Escape first clears a non-empty search. With only a
+            // prefix typed (`>` from Cmd+Shift+P) that would drop to the
+            // session scope instead of closing, so Escape closes then.
+            .capture_action(
+                cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                    let query = this.palette.read(cx).query(cx);
+                    if this.palette_mode == PaletteMode::Search
+                        && !query.is_empty()
+                        && scope_of(&query).1.is_empty()
+                    {
+                        this.close_palette(cx);
+                        this.restore_focus(window, cx);
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let m = ev.keystroke.modifiers;
                 if ev.keystroke.key != "tab" || m.modified() {
@@ -782,7 +896,7 @@ impl QmtApp {
                 this.palette_tab(window, cx);
                 cx.stop_propagation();
             }))
-            .child(self.palette_view(cx));
+            .child(self.palette_view(groups, &query, cx));
         Some(
             div()
                 .id("scrim-palette")
@@ -808,19 +922,25 @@ impl QmtApp {
         )
     }
 
-    /// The command palette (Ctrl/Cmd+P): actions, pages and sidebar sessions.
-    fn palette_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The palette (Ctrl/Cmd+P sessions, Ctrl/Cmd+Shift+P commands), drawn
+    /// from `groups`, which `render_palette` built for `query`.
+    fn palette_view(
+        &self,
+        groups: Vec<PaletteGroup>,
+        query: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // The kit does not filter (`filterable(false)`): the groups are
         // built for the current query, and `on_confirm`'s index path counts
         // into exactly these groups, so targets cannot drift from rows.
-        let query = self.palette.read(cx).query(cx).to_string();
-        let groups = filter_palette(self.palette_groups(cx), &query);
-        let targets: Rc<Vec<Vec<PaletteTarget>>> = Rc::new(
-            groups
-                .iter()
-                .map(|g| g.entries.iter().map(|e| e.target.clone()).collect())
-                .collect(),
-        );
+        let targets = self.palette_rows.clone();
+        let themes = matches!(self.palette_mode, PaletteMode::Themes { .. });
+        let (scope, text) = scope_of(query);
+        let empty_line = (!themes)
+            .then(|| self.empty_line(scope, text, !groups.is_empty(), cx))
+            .flatten();
+        let prefix_hint = !themes && scope == Scope::Sessions && text.trim().is_empty();
+        let placeholder = placeholder(themes, scope);
         let p = *palette(cx);
         let this = cx.entity().downgrade();
         let cancel = this.clone();
@@ -828,13 +948,16 @@ impl QmtApp {
         let selected = this.clone();
         let on_select_targets = targets.clone();
         let mut command = Command::new(&self.palette)
-            .placeholder("Search actions, commands, pages and sessions…")
+            .placeholder(placeholder)
             .max_h(px(380.))
             .bordered(false)
             .filterable(false)
             // A new query rebuilds the groups on the next render.
             .on_query(move |_, _, cx| {
-                let _ = requery.update(cx, |_, cx| cx.notify());
+                let _ = requery.update(cx, |this, cx| {
+                    this.sync_session_highlight(cx);
+                    cx.notify()
+                });
             })
             // Moving the highlight over the theme list shows that theme.
             .on_select(move |ix: IndexPath, _, cx| {
@@ -918,6 +1041,11 @@ impl QmtApp {
         // Enter runs it, Tab adds arguments. The footer is built with the
         // state at render, so it follows the highlight.
         let footer_targets = targets.clone();
+        // The footer carries the empty-state line, so the kit's own empty
+        // message steps aside when there is one.
+        if empty_line.is_some() {
+            command = command.empty(|_, _, _| div());
+        }
         command = command.footer(move |state, _, _| {
             let optional = state
                 .selected_index()
@@ -937,21 +1065,36 @@ impl QmtApp {
                     .ok()
                     .map(gpui_kit::component::kbd::Kbd::new)
             };
-            div().when(optional, |el| {
-                el.debug_selector(|| "palette-key-hint".into())
-                    .flex()
+            let line = |el: Div| {
+                el.flex()
                     .items_center()
                     .gap_1p5()
                     .px_3()
                     .py_1p5()
                     .text_xs()
                     .text_color(p.muted)
+            };
+            // In this priority: the Enter/Tab hint, the empty-state line,
+            // the prefix line.
+            if optional {
+                line(div().debug_selector(|| "palette-key-hint".into()))
                     .children(key("enter"))
                     .child("to run")
                     .child("·")
                     .children(key("tab"))
                     .child("to add arguments")
-            })
+            } else if let Some(text) = empty_line {
+                line(div().debug_selector(|| "palette-empty".into())).child(text)
+            } else if prefix_hint {
+                line(div().debug_selector(|| "palette-scope-hint".into()))
+                    .child(">")
+                    .child("commands")
+                    .child("·")
+                    .child("/")
+                    .child("slash commands")
+            } else {
+                div()
+            }
         });
         command
             .on_confirm(move |ix: IndexPath, window, cx| {
@@ -971,9 +1114,11 @@ impl QmtApp {
             .into_any_element()
     }
 
-    /// Every palette group for the current state, unfiltered: Actions, the
-    /// open session's slash commands (only on the session page, and only when
-    /// it advertises some), Go to, and the sidebar's sessions.
+    /// Every group of the command scope for the current state, unfiltered:
+    /// Actions, the open session's slash commands (only on the session page,
+    /// and only when it advertises some) and Go to; or the theme list while
+    /// that is shown. Sessions have a scope of their own
+    /// ([`Self::session_groups`]).
     fn palette_groups(&self, cx: &App) -> Vec<PaletteGroup> {
         if let PaletteMode::Themes { restore } = self.palette_mode {
             return theme_groups(restore.theme);
@@ -1050,11 +1195,30 @@ impl QmtApp {
             label: "Actions",
             entries: actions,
         }];
+        groups.extend(self.slash_group(cx));
+        groups.push(PaletteGroup {
+            label: "Go to",
+            entries: PAGES
+                .iter()
+                .map(|(page, icon, label)| {
+                    PaletteEntry::new(*label, *icon, PaletteTarget::Page(*page))
+                })
+                .collect(),
+        });
+        groups
+    }
 
+    /// The open session's slash commands and their subcommands (only on the
+    /// session page, and only when it advertises some). The command scope
+    /// and the slash scope both list exactly this group.
+    fn slash_group(&self, cx: &App) -> Option<PaletteGroup> {
         let pane = self.pane.read(cx);
         let commands = pane.slash_commands(cx);
-        if self.page == Page::Session && !commands.is_empty() {
-            groups.push(PaletteGroup {
+        if self.page != Page::Session || commands.is_empty() {
+            return None;
+        }
+        {
+            Some(PaletteGroup {
                 label: "Slash commands",
                 entries: commands
                     .iter()
@@ -1121,37 +1285,163 @@ impl QmtApp {
                         std::iter::once(entry).chain(subcommands)
                     })
                     .collect(),
-            });
+            })
         }
-
-        groups.push(PaletteGroup {
-            label: "Go to",
-            entries: PAGES
-                .iter()
-                .map(|(page, icon, label)| {
-                    PaletteEntry::new(*label, *icon, PaletteTarget::Page(*page))
-                })
-                .collect(),
-        });
-        let sessions = self.sidebar_sessions(cx);
-        if !sessions.is_empty() {
-            groups.push(PaletteGroup {
-                label: "Sessions",
-                entries: sessions
-                    .iter()
-                    .map(|s| {
-                        PaletteEntry::new(
-                            s.display_title(),
-                            IconName::MessageSquare,
-                            PaletteTarget::Session(Box::new(s.clone())),
-                        )
-                        .keywords([workspace_name(&s.cwd)])
-                    })
-                    .collect(),
-            });
-        }
-        groups
     }
+
+    /// The groups the palette shows for `query`, built and filtered in one
+    /// pass: the theme list, or the scope the query's prefix names.
+    fn scoped_groups(&self, query: &str, cx: &App) -> Vec<PaletteGroup> {
+        #[cfg(test)]
+        PALETTE_BUILDS.with(|n| n.set(n.get() + 1));
+        if let PaletteMode::Themes { restore } = self.palette_mode {
+            return filter_palette(theme_groups(restore.theme), query);
+        }
+        let (scope, text) = scope_of(query);
+        match scope {
+            Scope::Sessions => self.session_groups(text, cx),
+            Scope::Commands => filter_palette(self.palette_groups(cx), text),
+            Scope::Slash => filter_palette(self.slash_group(cx).into_iter().collect(), text),
+        }
+    }
+
+    /// The top-level sessions of the connected agents (a mesh peer's only
+    /// when the app lists its sessions), in the order of design D5: last
+    /// shown, then recently opened, then open before resolved or archived,
+    /// then last update, newest first.
+    fn session_rows<'a>(&self, cx: &'a App) -> Vec<&'a SessionSummary> {
+        let store = self.store.read(cx);
+        let shown: HashMap<(&str, &str), usize> = self
+            .nav
+            .shown
+            .iter()
+            .enumerate()
+            .map(|(at, k)| ((k.agent.as_str(), k.session.as_str()), at))
+            .collect();
+        let recent: HashMap<(&str, &str), usize> = store
+            .prefs
+            .recent_sessions
+            .iter()
+            .enumerate()
+            .map(|(at, (agent, session))| ((agent.as_str(), session.as_str()), at))
+            .collect();
+        let mut rows: Vec<&SessionSummary> = store
+            .all_sessions()
+            .into_iter()
+            .filter(|s| s.root)
+            .collect();
+        rows.sort_by(|a, b| {
+            let key = |s: &SessionSummary| {
+                let at = (s.agent_id.as_str(), s.id.as_str());
+                (
+                    shown.get(&at).copied().unwrap_or(usize::MAX),
+                    recent.get(&at).copied().unwrap_or(usize::MAX),
+                    !s.open,
+                )
+            };
+            key(a)
+                .cmp(&key(b))
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
+        rows
+    }
+
+    /// The session scope: one group of at most [`SESSION_ROWS`] rows. A
+    /// search ranks every session before the cut (title first, workspace and
+    /// agent below); equal matches keep the order of [`Self::session_rows`].
+    fn session_groups(&self, text: &str, cx: &App) -> Vec<PaletteGroup> {
+        let store = self.store.read(cx);
+        let rows = self.session_rows(cx);
+        let named = store.connected_ids().len() > 1;
+        let agent_name = |id: &str| {
+            store
+                .config(id)
+                .map_or_else(|| id.to_owned(), |c| c.name.clone())
+        };
+        let order: Vec<usize> = if text.trim().is_empty() {
+            (0..rows.len().min(SESSION_ROWS)).collect()
+        } else {
+            crate::search::rank_tiered(
+                text,
+                &rows,
+                |s| vec![s.display_title()],
+                |s| vec![workspace_name(&s.cwd).to_string(), agent_name(&s.agent_id)],
+            )
+            .into_iter()
+            .take(SESSION_ROWS)
+            .map(|(ix, _)| ix)
+            .collect()
+        };
+        let entries: Vec<PaletteEntry> = order
+            .into_iter()
+            .map(|ix| {
+                let s = rows[ix];
+                let workspace = workspace_name(&s.cwd).to_string();
+                let agent = agent_name(&s.agent_id);
+                let description = if named {
+                    format!("{workspace} · {agent}")
+                } else {
+                    workspace.clone()
+                };
+                // Marked, not dimmed: these rows open.
+                let mark = if s.archived {
+                    Some("Archived")
+                } else if s.resolved {
+                    Some("Resolved")
+                } else {
+                    None
+                };
+                let mut entry = PaletteEntry::new(
+                    s.display_title(),
+                    IconName::MessageSquare,
+                    PaletteTarget::Session(Box::new(s.clone())),
+                )
+                .description(description)
+                .keywords([workspace, agent]);
+                if let Some(mark) = mark {
+                    entry = entry.mark(mark);
+                }
+                entry
+            })
+            .collect();
+        if entries.is_empty() {
+            return Vec::new();
+        }
+        vec![PaletteGroup {
+            label: "Sessions",
+            entries,
+        }]
+    }
+
+    /// What the footer says when the scope lists no row (design D7).
+    fn empty_line(
+        &self,
+        scope: Scope,
+        text: &str,
+        has_rows: bool,
+        cx: &App,
+    ) -> Option<&'static str> {
+        if has_rows {
+            return None;
+        }
+        match scope {
+            Scope::Sessions if !text.trim().is_empty() => {
+                Some("No session matches. Type > to search commands.")
+            }
+            Scope::Slash if self.slash_group(cx).is_none() => Some(if self.page == Page::Session {
+                "This session has no commands."
+            } else {
+                "Slash commands need an open session."
+            }),
+            _ => None,
+        }
+    }
+}
+
+// How many times the palette's rows were built (tests).
+#[cfg(test)]
+thread_local! {
+    static PALETTE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -1694,7 +1984,9 @@ mod tests {
                 .read_with(cx, |app, cx| app.palette.read(cx).matched_count())
         };
         cx.update_window(rig.handle, |_, window, cx| {
-            rig.app.update(cx, |app, cx| app.toggle_palette(window, cx));
+            rig.app.update(cx, |app, cx| {
+                app.toggle_palette(super::Scope::Commands, window, cx)
+            });
             window.render_frame(cx);
         })
         .unwrap();
@@ -1703,7 +1995,7 @@ mod tests {
         cx.update_window(rig.handle, |_, window, cx| {
             rig.app.update(cx, |app, cx| {
                 app.palette
-                    .update(cx, |s, cx| s.set_query("free context", window, cx))
+                    .update(cx, |s, cx| s.set_query(">free context", window, cx))
             });
         })
         .unwrap();
@@ -1715,7 +2007,7 @@ mod tests {
         let query = rig
             .app
             .read_with(cx, |app, cx| app.palette.read(cx).query(cx).to_string());
-        let shown = filter_palette(groups(cx, &rig), &query);
+        let shown = filter_palette(groups(cx, &rig), super::scope_of(&query).1);
         assert!(matches!(
             shown[0].entries[0].target,
             PaletteTarget::SlashCommand { ref name, .. } if name == "compact"
@@ -2350,9 +2642,13 @@ mod tests {
         .unwrap()
     }
 
+    /// Open (or close) the palette in the command scope, where the
+    /// palette tests' rows are.
     fn open_palette(cx: &mut TestAppContext, rig: &Rig) {
         cx.update_window(rig.handle, |_, window, cx| {
-            rig.app.update(cx, |app, cx| app.toggle_palette(window, cx));
+            rig.app.update(cx, |app, cx| {
+                app.toggle_palette(super::Scope::Commands, window, cx)
+            });
             window.render_frame(cx);
         })
         .unwrap();
@@ -2694,7 +2990,7 @@ mod tests {
         assert_eq!(shown(cx), id("one-dark"));
         rig_dark.app.read_with(cx, |app, _| {
             assert!(!app.palette_open);
-            assert_eq!(app.palette_mode, PaletteMode::Commands);
+            assert_eq!(app.palette_mode, PaletteMode::Search);
         });
 
         // System mode: the theme of the desktop's appearance. The test
@@ -2764,7 +3060,9 @@ mod tests {
                 }
                 "toggle" => cx
                     .update_window(rig.handle, |_, window, cx| {
-                        rig.app.update(cx, |app, cx| app.toggle_palette(window, cx))
+                        rig.app.update(cx, |app, cx| {
+                            app.toggle_palette(super::Scope::Commands, window, cx)
+                        })
                     })
                     .unwrap(),
                 _ => VisualTestContext::from_window(rig.handle, cx)
@@ -2776,7 +3074,7 @@ mod tests {
             assert_eq!(pref(cx, &rig), before, "{closer}: nothing saved");
             rig.app.read_with(cx, |app, _| {
                 assert!(!app.palette_open, "{closer}: closed");
-                assert_eq!(app.palette_mode, PaletteMode::Commands, "{closer}");
+                assert_eq!(app.palette_mode, PaletteMode::Search, "{closer}");
             });
         }
     }
@@ -2844,5 +3142,907 @@ mod tests {
         confirm(cx, &rig);
         assert!(is_blue(cx), "blue after confirming");
         assert_eq!(pref(cx, &rig).3, "blue");
+    }
+
+    // ---- scopes: `command-palette` and the `slash-commands` delta ----
+
+    use super::{Scope, scope_of};
+    use crate::session::open::SessionKey;
+    use crate::store::SessionSummary;
+
+    #[test]
+    fn scope_of_cases() {
+        let cases = [
+            ("", Scope::Sessions, ""),
+            ("foo", Scope::Sessions, "foo"),
+            (">", Scope::Commands, ""),
+            (">foo", Scope::Commands, "foo"),
+            (" > foo", Scope::Commands, "foo"),
+            ("/", Scope::Slash, ""),
+            ("/foo", Scope::Slash, "foo"),
+            ("> /foo", Scope::Slash, "foo"),
+            (">/", Scope::Slash, ""),
+            ("a>b", Scope::Sessions, "a>b"),
+            ("a/b", Scope::Sessions, "a/b"),
+        ];
+        for (query, scope, text) in cases {
+            assert_eq!(scope_of(query), (scope, text), "{query:?}");
+        }
+    }
+
+    /// A top-level, open session of "test-agent" in `/work/<ws>`.
+    fn summary(id: &str, title: &str, ws: &str, updated: &str) -> SessionSummary {
+        SessionSummary {
+            agent_id: "test-agent".into(),
+            id: id.into(),
+            cwd: format!("/work/{ws}"),
+            title: title.into(),
+            updated_at: updated.into(),
+            phase: "idle".into(),
+            root: true,
+            open: true,
+            lifecycle_known: true,
+            ..Default::default()
+        }
+    }
+
+    /// A rig with the key bindings and `sessions` listed by "test-agent".
+    fn rig_with(
+        cx: &mut TestAppContext,
+        page: Page,
+        view: Option<SessionView>,
+        sessions: Vec<SessionSummary>,
+    ) -> Rig {
+        cx.update(super::bind_keys);
+        rig(cx, page, view, |store| {
+            store.runtime_mut_for_test("test-agent").sessions = sessions;
+        })
+    }
+
+    /// Press the palette shortcut of the platform: Cmd/Ctrl+P, with Shift
+    /// for the command scope.
+    fn press_shortcut(cx: &mut TestAppContext, rig: &Rig, commands: bool) {
+        let main = if cx.update(|cx| cx.platform_info().is_mac()) {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        let keys = if commands {
+            format!("{main}-shift-p")
+        } else {
+            format!("{main}-p")
+        };
+        VisualTestContext::from_window(rig.handle, cx).simulate_keystrokes(&keys);
+        cx.run_until_parked();
+        render(cx, rig);
+    }
+
+    fn type_text(cx: &mut TestAppContext, rig: &Rig, text: &str) {
+        VisualTestContext::from_window(rig.handle, cx).simulate_input(text);
+        cx.run_until_parked();
+        render(cx, rig);
+    }
+
+    fn keys(cx: &mut TestAppContext, rig: &Rig, keys: &str) {
+        VisualTestContext::from_window(rig.handle, cx).simulate_keystrokes(keys);
+        cx.run_until_parked();
+        render(cx, rig);
+    }
+
+    fn query_of(cx: &mut TestAppContext, rig: &Rig) -> String {
+        rig.app
+            .read_with(cx, |app, cx| app.palette.read(cx).query(cx).to_string())
+    }
+
+    fn is_open(cx: &mut TestAppContext, rig: &Rig) -> bool {
+        rig.app.read_with(cx, |app, _| app.palette_open)
+    }
+
+    /// The groups the open palette shows for its search.
+    fn shown_groups(cx: &mut TestAppContext, rig: &Rig) -> Vec<PaletteGroup> {
+        rig.app.read_with(cx, |app, cx| {
+            let query = app.palette.read(cx).query(cx).to_string();
+            app.scoped_groups(&query, cx)
+        })
+    }
+
+    /// Every shown row's label, group by group.
+    fn shown_labels(cx: &mut TestAppContext, rig: &Rig) -> Vec<String> {
+        shown_groups(cx, rig)
+            .iter()
+            .flat_map(|g| g.entries.iter().map(|e| e.label.to_string()))
+            .collect()
+    }
+
+    /// Label of the highlighted row.
+    fn highlighted_label(cx: &mut TestAppContext, rig: &Rig) -> Option<String> {
+        let ix = rig
+            .app
+            .read_with(cx, |app, cx| app.palette.read(cx).selected_index())?;
+        shown_groups(cx, rig)
+            .get(ix.section)?
+            .entries
+            .get(ix.row)
+            .map(|e| e.label.to_string())
+    }
+
+    fn drawn_rows(cx: &mut TestAppContext, rig: &Rig) -> usize {
+        rig.app
+            .read_with(cx, |app, cx| app.palette.read(cx).matched_count())
+    }
+
+    fn selector_shown(cx: &mut TestAppContext, rig: &Rig, selector: &'static str) -> bool {
+        VisualTestContext::from_window(rig.handle, cx)
+            .debug_bounds(selector)
+            .is_some()
+    }
+
+    /// The empty-state line the footer shows (`palette-empty`).
+    fn empty_text(cx: &mut TestAppContext, rig: &Rig) -> Option<&'static str> {
+        rig.app.read_with(cx, |app, cx| {
+            let query = app.palette.read(cx).query(cx).to_string();
+            let (scope, text) = scope_of(&query);
+            let has_rows = !app.scoped_groups(&query, cx).is_empty();
+            app.empty_line(scope, text, has_rows, cx)
+        })
+    }
+
+    fn main_session(cx: &mut TestAppContext, rig: &Rig) -> Option<SessionKey> {
+        rig.app.read_with(cx, |app, cx| app.main_key(cx))
+    }
+
+    /// Show `id` in the main window, as the sidebar or the palette does.
+    fn show(cx: &mut TestAppContext, rig: &Rig, id: &str) {
+        cx.update_window(rig.handle, |_, window, cx| {
+            rig.app.update(cx, |app, cx| {
+                app.open_session("test-agent", id, "/work/w", id, cx)
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        render(cx, rig);
+    }
+
+    fn go_to(cx: &mut TestAppContext, rig: &Rig, page: Page) {
+        cx.update_window(rig.handle, |_, window, cx| {
+            rig.app.update(cx, |app, cx| app.go(page, cx));
+            window.render_frame(cx);
+        })
+        .unwrap();
+        render(cx, rig);
+    }
+
+    fn is_session_group(groups: &[PaletteGroup]) -> bool {
+        groups.iter().all(|g| g.label == "Sessions")
+            && groups
+                .iter()
+                .flat_map(|g| &g.entries)
+                .all(|e| matches!(e.target, PaletteTarget::Session(_)))
+    }
+
+    #[gpui_kit::test]
+    fn open_the_session_scope(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Start,
+            None,
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        assert!(is_open(cx, &rig));
+        assert_eq!(query_of(cx, &rig), "");
+        let groups = shown_groups(cx, &rig);
+        assert_eq!(group_labels(&groups), ["Sessions"]);
+        assert!(is_session_group(&groups));
+        assert_eq!(drawn_rows(cx, &rig), 1);
+    }
+
+    #[gpui_kit::test]
+    fn open_the_command_scope(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Start,
+            None,
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, true);
+        assert!(is_open(cx, &rig));
+        assert_eq!(query_of(cx, &rig), ">");
+        assert_eq!(group_labels(&shown_groups(cx, &rig)), ["Actions", "Go to"]);
+        // The cursor is after the `>` with nothing selected: typing goes
+        // after it (task 1.3).
+        type_text(cx, &rig, "side");
+        assert_eq!(query_of(cx, &rig), ">side");
+    }
+
+    #[gpui_kit::test]
+    fn same_shortcut_closes_the_palette(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Session,
+            Some(session_with(two_commands())),
+            Vec::new(),
+        );
+        press_shortcut(cx, &rig, true);
+        assert!(is_open(cx, &rig));
+        assert!(!prompt_focused(cx, &rig));
+        press_shortcut(cx, &rig, true);
+        assert!(!is_open(cx, &rig));
+        assert!(prompt_focused(cx, &rig), "the composer has the keyboard");
+        // The session shortcut closes its own scope too.
+        press_shortcut(cx, &rig, false);
+        assert!(is_open(cx, &rig));
+        press_shortcut(cx, &rig, false);
+        assert!(!is_open(cx, &rig));
+        assert!(prompt_focused(cx, &rig));
+    }
+
+    #[gpui_kit::test]
+    fn other_shortcut_switches_the_scope(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Start,
+            None,
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, true);
+        type_text(cx, &rig, "side");
+        assert_eq!(query_of(cx, &rig), ">side");
+        press_shortcut(cx, &rig, false);
+        assert!(is_open(cx, &rig), "the palette stays open");
+        assert_eq!(query_of(cx, &rig), "");
+        assert!(is_session_group(&shown_groups(cx, &rig)));
+        // And back: the command scope with only its prefix.
+        press_shortcut(cx, &rig, true);
+        assert!(is_open(cx, &rig));
+        assert_eq!(query_of(cx, &rig), ">");
+    }
+
+    #[gpui_kit::test]
+    fn shortcut_closes_the_theme_list(cx: &mut TestAppContext) {
+        for commands in [false, true] {
+            let rig = rig_with(cx, Page::Start, None, Vec::new());
+            set_prefs(cx, &rig, |p| {
+                p.dark = Some(true);
+                p.theme_dark = "tokyo-night".into();
+            });
+            open_themes(cx, &rig);
+            highlight(cx, &rig, id("ayu-mirage"));
+            assert_eq!(shown(cx), id("ayu-mirage"), "previewed");
+            press_shortcut(cx, &rig, commands);
+            assert!(!is_open(cx, &rig), "commands={commands}: closed");
+            assert_eq!(shown(cx), id("tokyo-night"), "commands={commands}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn typing_the_command_prefix(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Start,
+            None,
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        assert!(is_session_group(&shown_groups(cx, &rig)));
+        type_text(cx, &rig, ">");
+        let groups = shown_groups(cx, &rig);
+        assert_eq!(group_labels(&groups), ["Actions", "Go to"]);
+        assert!(!entry_labels(&groups, "Actions").is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn deleting_the_prefix_returns_to_sessions(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Start,
+            None,
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, true);
+        assert_eq!(group_labels(&shown_groups(cx, &rig)), ["Actions", "Go to"]);
+        keys(cx, &rig, "backspace");
+        assert_eq!(query_of(cx, &rig), "");
+        assert!(is_session_group(&shown_groups(cx, &rig)));
+        assert_eq!(shown_labels(cx, &rig), ["Alpha"]);
+    }
+
+    #[gpui_kit::test]
+    fn slash_after_the_command_prefix(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Session,
+            Some(session_with(two_commands())),
+            vec![summary("a", "compact notes", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, true);
+        type_text(cx, &rig, " /comp");
+        assert_eq!(query_of(cx, &rig), "> /comp");
+        let groups = shown_groups(cx, &rig);
+        assert_eq!(group_labels(&groups), ["Slash commands"]);
+        assert_eq!(entry_labels(&groups, "Slash commands")[0], "compact");
+    }
+
+    #[gpui_kit::test]
+    fn the_prefix_is_not_matched(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Start,
+            None,
+            vec![summary("a", "A > B comparison", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, ">sidebar");
+        let groups = shown_groups(cx, &rig);
+        assert_eq!(group_labels(&groups)[0], "Actions");
+        assert_eq!(groups[0].entries[0].label.as_ref(), "Toggle sidebar");
+        assert!(!group_labels(&groups).contains(&"Sessions"));
+    }
+
+    #[gpui_kit::test]
+    fn a_session_title_does_not_hide_a_command(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Session,
+            Some(session_with(worktree_commands())),
+            vec![summary(
+                "a",
+                "create worktree for the parser",
+                "w",
+                "2026-01-01",
+            )],
+        );
+        press_shortcut(cx, &rig, true);
+        type_text(cx, &rig, "worktree create");
+        let groups = shown_groups(cx, &rig);
+        assert_eq!(groups[0].entries[0].label.as_ref(), "worktree create…");
+        assert!(!group_labels(&groups).contains(&"Sessions"));
+    }
+
+    #[gpui_kit::test]
+    fn a_session_never_outranks_a_command(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Session,
+            Some(session_with(two_commands())),
+            vec![summary("a", "compact the journal", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, true);
+        type_text(cx, &rig, "compact");
+        let groups = shown_groups(cx, &rig);
+        assert_eq!(group_labels(&groups)[0], "Slash commands");
+        assert_eq!(groups[0].entries[0].label.as_ref(), "compact");
+        assert!(!group_labels(&groups).contains(&"Sessions"));
+    }
+
+    #[gpui_kit::test]
+    fn command_scope_with_no_search(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Session,
+            Some(session_with(two_commands())),
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, true);
+        assert_eq!(
+            group_labels(&shown_groups(cx, &rig)),
+            ["Actions", "Slash commands", "Go to"]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn slash_scope_lists_commands_only(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Session,
+            Some(session_with(two_commands())),
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "/");
+        let groups = shown_groups(cx, &rig);
+        assert_eq!(group_labels(&groups), ["Slash commands"]);
+        let labels = shown_labels(cx, &rig);
+        assert!(labels.contains(&"compact".to_string()));
+        assert!(!labels.contains(&"New session".to_string()));
+        assert!(!labels.contains(&"Agents".to_string()));
+        assert!(!labels.contains(&"Alpha".to_string()));
+    }
+
+    #[gpui_kit::test]
+    fn subcommand_found_by_its_words(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Session,
+            Some(session_with(worktree_commands())),
+            vec![summary("a", "create worktree", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "/worktree cre");
+        assert_eq!(
+            highlighted_label(cx, &rig).as_deref(),
+            Some("worktree create…")
+        );
+        keys(cx, &rig, "enter");
+        assert!(!is_open(cx, &rig), "the palette closes");
+        assert_eq!(prompt_value(cx, &rig).0, "/worktree create ");
+        assert!(prompt_focused(cx, &rig));
+    }
+
+    #[gpui_kit::test]
+    fn palette_rows_are_built_once_per_frame(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            Page::Session,
+            Some(session_with(two_commands())),
+            |_| {},
+        );
+        open_palette(cx, &rig);
+        render(cx, &rig);
+        let builds = || super::PALETTE_BUILDS.with(|n| n.get());
+        // One frame builds the rows once.
+        let before = builds();
+        cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        assert_eq!(builds(), before + 1, "one build per frame");
+        // One keystroke, then Tab: Tab and the theme preview read the rows
+        // of the last frame and build nothing.
+        type_text(cx, &rig, "c");
+        let typed = builds();
+        assert!(typed > before);
+        rig.app.update(cx, |app, cx| {
+            let _ = app.highlighted_target(cx);
+            app.sync_theme_preview(cx);
+        });
+        assert_eq!(builds(), typed, "no build outside a frame");
+        press_tab(cx, &rig);
+        assert!(builds() <= typed + 2, "Tab costs at most its frames");
+    }
+
+    #[gpui_kit::test]
+    fn slash_scope_without_a_session(cx: &mut TestAppContext) {
+        let rig = rig_with(cx, Page::Start, None, Vec::new());
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "/");
+        assert_eq!(
+            empty_text(cx, &rig),
+            Some("Slash commands need an open session.")
+        );
+        assert!(selector_shown(cx, &rig, "palette-empty"));
+        assert_eq!(drawn_rows(cx, &rig), 0);
+    }
+
+    #[gpui_kit::test]
+    fn slash_scope_with_a_session_without_commands(cx: &mut TestAppContext) {
+        let rig = rig_with(cx, Page::Session, Some(session_with(json!([]))), Vec::new());
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "/");
+        assert_eq!(empty_text(cx, &rig), Some("This session has no commands."));
+        assert!(selector_shown(cx, &rig, "palette-empty"));
+        assert_eq!(drawn_rows(cx, &rig), 0);
+    }
+
+    // ---- the session scope ----
+
+    #[gpui_kit::test]
+    fn sessions_only(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Session,
+            Some(session_with(two_commands())),
+            vec![
+                summary("a", "Alpha", "w", "2026-01-01"),
+                summary("b", "Beta", "w", "2026-01-02"),
+            ],
+        );
+        press_shortcut(cx, &rig, false);
+        assert!(is_session_group(&shown_groups(cx, &rig)));
+        let labels = shown_labels(cx, &rig);
+        assert!(!labels.contains(&"New session".to_string()));
+        assert!(!labels.contains(&"compact".to_string()));
+        assert_eq!(drawn_rows(cx, &rig), labels.len());
+    }
+
+    #[gpui_kit::test]
+    fn session_outside_the_sidebar_is_listed(cx: &mut TestAppContext) {
+        // The sidebar lists pinned and open sessions; a resolved one is not
+        // among them.
+        let mut resolved = summary("a", "Quarterly roadmap", "w", "2026-01-01");
+        resolved.open = false;
+        resolved.resolved = true;
+        let rig = rig_with(cx, Page::Start, None, vec![resolved]);
+        let in_sidebar = rig
+            .app
+            .read_with(cx, |app, cx| app.sidebar_sessions(cx).len());
+        assert_eq!(in_sidebar, 0, "the sidebar does not show it");
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "roadm");
+        assert_eq!(shown_labels(cx, &rig), ["Quarterly roadmap"]);
+    }
+
+    #[gpui_kit::test]
+    fn archived_session_is_marked(cx: &mut TestAppContext) {
+        let mut old = summary("a", "Old spike", "w", "2026-01-01");
+        old.open = false;
+        old.archived = true;
+        let mut done = summary("b", "Done spike", "w", "2026-01-02");
+        done.open = false;
+        done.resolved = true;
+        let rig = rig_with(cx, Page::Start, None, vec![old, done]);
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "spike");
+        let groups = shown_groups(cx, &rig);
+        let mark = |title: &str| {
+            groups[0]
+                .entries
+                .iter()
+                .find(|e| e.label.as_ref() == title)
+                .and_then(|e| e.mark.clone())
+                .map(|m| m.to_string())
+        };
+        assert_eq!(mark("Old spike").as_deref(), Some("Archived"));
+        assert_eq!(mark("Done spike").as_deref(), Some("Resolved"));
+        assert!(groups[0].entries.iter().all(|e| !e.dim), "rows open");
+    }
+
+    #[gpui_kit::test]
+    fn agent_named_with_two_agents(cx: &mut TestAppContext) {
+        cx.update(super::bind_keys);
+        let rig = rig(cx, Page::Start, None, |store| {
+            store.runtime_mut_for_test("test-agent").sessions =
+                vec![summary("a", "First", "querymt", "2026-01-01")];
+            store.configs.push(crate::store::AgentConfig {
+                id: "second".into(),
+                name: "Second agent".into(),
+                endpoint: crate::store::Endpoint::Process {
+                    command: String::new(),
+                },
+                auto_start: false,
+                host_managed: false,
+            });
+            let rt = store.runtime_mut_for_test("second");
+            rt.state = crate::store::ConnState::Connected;
+            let mut other = summary("b", "Second", "querymt", "2026-01-02");
+            other.agent_id = "second".into();
+            rt.sessions = vec![other];
+        });
+        press_shortcut(cx, &rig, false);
+        let groups = shown_groups(cx, &rig);
+        let described: Vec<String> = groups[0]
+            .entries
+            .iter()
+            .map(|e| e.description.clone().unwrap().to_string())
+            .collect();
+        assert_eq!(described.len(), 2);
+        assert!(described.contains(&"querymt · Test agent".to_string()));
+        assert!(described.contains(&"querymt · Second agent".to_string()));
+    }
+
+    /// With one agent the description is the workspace alone.
+    #[gpui_kit::test]
+    fn one_agent_is_not_named(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Start,
+            None,
+            vec![summary("a", "First", "querymt", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        let entry = &shown_groups(cx, &rig)[0].entries[0];
+        assert_eq!(entry.description.as_deref(), Some("querymt"));
+    }
+
+    #[gpui_kit::test]
+    fn most_recently_shown_first(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![
+                summary("a", "Alpha", "w", "2026-01-01"),
+                summary("b", "Beta", "w", "2026-01-02"),
+                summary("c", "Gamma", "w", "2026-01-03"),
+            ],
+        );
+        show(cx, &rig, "a");
+        show(cx, &rig, "b");
+        show(cx, &rig, "a");
+        go_to(cx, &rig, Page::Sessions);
+        press_shortcut(cx, &rig, false);
+        let labels = shown_labels(cx, &rig);
+        assert_eq!(&labels[..2], ["Alpha", "Beta"], "{labels:?}");
+        assert_eq!(labels[2], "Gamma");
+    }
+
+    #[gpui_kit::test]
+    fn order_after_a_restart(cx: &mut TestAppContext) {
+        cx.update(super::bind_keys);
+        let rig = rig(cx, Page::Sessions, None, |store| {
+            store.runtime_mut_for_test("test-agent").sessions = vec![
+                summary("a", "Alpha", "w", "2026-01-04"),
+                summary("b", "Beta", "w", "2026-01-03"),
+                summary("c", "Gamma", "w", "2026-01-02"),
+                summary("d", "Delta", "w", "2026-01-01"),
+            ];
+            store.prefs.recent_sessions = vec![
+                ("test-agent".into(), "c".into()),
+                ("test-agent".into(), "d".into()),
+            ];
+        });
+        press_shortcut(cx, &rig, false);
+        assert_eq!(
+            shown_labels(cx, &rig),
+            ["Gamma", "Delta", "Alpha", "Beta"],
+            "recent list first, then the last update"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn open_sessions_precede_archived_ones(cx: &mut TestAppContext) {
+        let mut archived = summary("a", "Alpha", "w", "2026-01-09");
+        archived.open = false;
+        archived.archived = true;
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![archived, summary("b", "Beta", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        assert_eq!(shown_labels(cx, &rig), ["Beta", "Alpha"]);
+    }
+
+    #[gpui_kit::test]
+    fn more_sessions_than_rows(cx: &mut TestAppContext) {
+        let sessions = (0..80)
+            .map(|i| {
+                summary(
+                    &format!("s{i:02}"),
+                    &format!("Task number{i:02}"),
+                    "w",
+                    &format!("2026-02-{:02}", 80 - i),
+                )
+            })
+            .collect();
+        let rig = rig_with(cx, Page::Sessions, None, sessions);
+        press_shortcut(cx, &rig, false);
+        assert_eq!(shown_labels(cx, &rig).len(), 50);
+        // The oldest session is not among them, and a search finds it.
+        assert!(!shown_labels(cx, &rig).contains(&"Task number79".to_string()));
+        type_text(cx, &rig, "number79");
+        assert_eq!(shown_labels(cx, &rig)[0], "Task number79");
+    }
+
+    #[gpui_kit::test]
+    fn title_before_workspace(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![
+                summary("a", "Landing page", "mesh", "2026-01-09"),
+                summary("b", "Fix the mesh relay", "website", "2026-01-01"),
+            ],
+        );
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "mesh");
+        assert_eq!(
+            shown_labels(cx, &rig),
+            ["Fix the mesh relay", "Landing page"]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn equal_matches_keep_the_recent_order(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![
+                summary("a", "Review A", "w", "2026-01-09"),
+                summary("b", "Review B", "w", "2026-01-01"),
+            ],
+        );
+        show(cx, &rig, "b");
+        go_to(cx, &rig, Page::Sessions);
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "review");
+        assert_eq!(shown_labels(cx, &rig), ["Review B", "Review A"]);
+    }
+
+    #[gpui_kit::test]
+    fn no_session_matches(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "zzzqqq");
+        assert_eq!(drawn_rows(cx, &rig), 0);
+        let line = empty_text(cx, &rig).expect("an empty-state line");
+        assert!(line.contains("No session matches") && line.contains('>'));
+        assert!(selector_shown(cx, &rig, "palette-empty"));
+    }
+
+    #[gpui_kit::test]
+    fn return_to_the_previous_session(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![
+                summary("a", "Alpha", "w", "2026-01-01"),
+                summary("b", "Beta", "w", "2026-01-02"),
+            ],
+        );
+        show(cx, &rig, "a");
+        show(cx, &rig, "b");
+        assert_eq!(
+            main_session(cx, &rig),
+            Some(SessionKey::new("test-agent", "b"))
+        );
+        press_shortcut(cx, &rig, false);
+        assert_eq!(highlighted_label(cx, &rig).as_deref(), Some("Alpha"));
+        keys(cx, &rig, "enter");
+        assert!(!is_open(cx, &rig));
+        assert_eq!(
+            main_session(cx, &rig),
+            Some(SessionKey::new("test-agent", "a"))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn no_session_shown(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![
+                summary("a", "Alpha", "w", "2026-01-01"),
+                summary("b", "Beta", "w", "2026-01-02"),
+            ],
+        );
+        show(cx, &rig, "b");
+        go_to(cx, &rig, Page::Start);
+        press_shortcut(cx, &rig, false);
+        assert_eq!(highlighted_label(cx, &rig).as_deref(), Some("Beta"));
+    }
+
+    #[gpui_kit::test]
+    fn only_the_shown_session(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        show(cx, &rig, "a");
+        press_shortcut(cx, &rig, false);
+        assert_eq!(highlighted_label(cx, &rig).as_deref(), Some("Alpha"));
+    }
+
+    #[gpui_kit::test]
+    fn a_search_highlights_the_first_row(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![
+                summary("a", "Review one", "w", "2026-01-01"),
+                summary("b", "Review two", "w", "2026-01-02"),
+            ],
+        );
+        show(cx, &rig, "b");
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "review");
+        assert_eq!(highlighted_label(cx, &rig).as_deref(), Some("Review two"));
+    }
+
+    #[gpui_kit::test]
+    fn hint_in_the_session_scope(cx: &mut TestAppContext) {
+        let rig = rig_with(cx, Page::Start, None, Vec::new());
+        press_shortcut(cx, &rig, false);
+        assert_eq!(
+            super::placeholder(false, Scope::Sessions),
+            "Search sessions…"
+        );
+        assert!(selector_shown(cx, &rig, "palette-scope-hint"));
+    }
+
+    #[gpui_kit::test]
+    fn hint_line_follows_the_scope(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Start,
+            None,
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        assert!(selector_shown(cx, &rig, "palette-scope-hint"));
+        type_text(cx, &rig, ">");
+        assert!(!selector_shown(cx, &rig, "palette-scope-hint"));
+        keys(cx, &rig, "backspace");
+        assert!(selector_shown(cx, &rig, "palette-scope-hint"));
+        // The placeholder names what each scope searches.
+        for (scope, text) in [
+            (Scope::Sessions, "Search sessions…"),
+            (Scope::Commands, "Search actions, commands and pages…"),
+            (Scope::Slash, "Search slash commands…"),
+        ] {
+            assert_eq!(super::placeholder(false, scope), text);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn pick_a_session_with_enter(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        assert_eq!(highlighted_label(cx, &rig).as_deref(), Some("Alpha"));
+        keys(cx, &rig, "enter");
+        assert!(!is_open(cx, &rig));
+        assert_eq!(
+            main_session(cx, &rig),
+            Some(SessionKey::new("test-agent", "a"))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn tab_on_a_session_row(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![
+                summary("a", "Alpha", "w", "2026-01-02"),
+                summary("b", "Beta", "w", "2026-01-01"),
+            ],
+        );
+        press_shortcut(cx, &rig, false);
+        keys(cx, &rig, "down");
+        let before = highlighted_label(cx, &rig);
+        assert_eq!(before.as_deref(), Some("Beta"));
+        press_tab(cx, &rig);
+        assert!(is_open(cx, &rig));
+        assert_eq!(highlighted_label(cx, &rig), before);
+        assert!(!prompt_focused(cx, &rig), "the search field keeps focus");
+    }
+
+    /// Task 3.6: one build and filter of the session scope for a
+    /// three-word search over 5,000 sessions. Run with `--run-ignored only`
+    /// (in a release build for the 4 ms budget).
+    #[gpui_kit::test]
+    #[ignore = "timing"]
+    fn session_scope_with_5000_sessions(cx: &mut TestAppContext) {
+        let sessions = (0..5000)
+            .map(|i| {
+                summary(
+                    &format!("s{i}"),
+                    &format!("Refactor the parser module number {i}"),
+                    &format!("project{}", i % 40),
+                    &format!("2026-01-{:02}", i % 28 + 1),
+                )
+            })
+            .collect();
+        let rig = rig_with(cx, Page::Sessions, None, sessions);
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "refactor parser 4999");
+        let runs = 20;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            rig.app.read_with(cx, |app, cx| {
+                let query = app.palette.read(cx).query(cx).to_string();
+                std::hint::black_box(app.scoped_groups(&query, cx));
+            });
+        }
+        let per_build = started.elapsed() / runs;
+        println!("session scope, 5000 sessions, 3 words: {per_build:?} per build and filter");
     }
 }

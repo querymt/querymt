@@ -280,10 +280,32 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
 - **Keys** (`src/ui/keys.rs`): actions (`NewSession`, `ToggleCommandPalette`,
   `UndoWorkspace`, `OpenModelPicker`, `OpenSidebarSession { index }`, …) bound with no key
   context so they reach `QmtApp`'s root even with nothing focused; Cmd on macOS, Ctrl
-  elsewhere. Text inputs keep their own deeper bindings. The command palette's entries
+  elsewhere. Text inputs keep their own deeper bindings. The palette's entries
   are `PaletteTarget`s; on a session page it offers "Show tools"
   (`PaletteTarget::ShowTools(key)`, keywords mcp / servers / inventory) when
   `session_tools::offered_for` allows, which opens the session's tools sheet.
+- **Palette scopes** (`src/ui/keys.rs`): one overlay, three scopes chosen by the search's
+  first character through the pure `scope_of(query) -> (Scope, text)`; nothing is stored,
+  so deleting the prefix returns to sessions. No prefix: sessions (Cmd/Ctrl+P,
+  `ToggleSessionSwitcher`). `>`: commands, i.e. Actions, Slash commands, Go to
+  (Cmd/Ctrl+Shift+P, `ToggleCommandPalette`, which opens with `>`). `/` or `>/`: the open
+  session's slash commands only (`slash_group`, shared with the command scope). Spaces before
+  a prefix and between `>` and `/` are ignored; the prefix is not matched. A shortcut pressed
+  while the palette shows its scope closes it, in another scope switches to it, over the theme
+  list closes it (`toggle_palette(scope, …)`). Escape with only a prefix typed closes (the
+  kit's Escape would clear it first). The session scope (`session_rows`, `session_groups`)
+  lists top-level sessions of connected agents (not only the sidebar's), ordered by
+  `Nav::shown` (the sessions the main window showed since start, latest first, at most 100,
+  kept by `sync_route`), then `Prefs::recent_sessions`, then open before resolved or
+  archived, then `updated_at` newest first; at most 50 rows, a search ranks all sessions
+  (`rank_tiered`: title, then workspace and agent as keywords) before the cut. Resolved and
+  archived rows carry a mark. With an empty search the highlight starts on the first session
+  that is not the one shown (`palette_highlight`, applied by the next `render_palette`, as the
+  theme list's is). Rows are built and filtered once per frame in `render_palette` (`scoped_groups`)
+  and their targets kept in `palette_rows`, which Tab (`highlighted_target`) and the theme
+  preview read. The footer shows, in this order: the Enter/Tab hint, the scope's empty-state
+  line (`palette-empty`), the prefix line in the session scope with an empty search
+  (`palette-scope-hint`). Tab does nothing on a session row.
 - **Search** (`src/search.rs`): one frizbee-based fuzzy matcher for every search box. Every
   query word must match within one field (its characters in order, gaps allowed);
   different words may match different fields, and a match in a secondary field
@@ -369,7 +391,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/start.rs` | Start page composer and launch; the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |
 | `../src/ui/model_picker.rs` | Shared model picker with reasoning effort. |
-| `../src/ui/keys.rs` | Key bindings and the command palette. |
+| `../src/ui/keys.rs` | Key bindings and the palette (session, command and slash scopes). |
 | `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |

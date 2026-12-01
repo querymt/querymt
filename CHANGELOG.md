@@ -335,6 +335,18 @@
   the quick panel's model swaps to the mode's previous model. No agent, ACP or
   config change.
 
+- **QueryMT Desktop's palette is split into sessions and commands
+  (**BREAKING**, keyboard, app only).** Cmd/Ctrl+P now switches sessions: it
+  lists the top-level sessions of every connected agent (not only the
+  sidebar's), most recently shown first, with the highlight on the previous
+  session, so Cmd/Ctrl+P, Enter returns to it. Cmd/Ctrl+Shift+P (or typing `>`)
+  runs commands: Actions, Slash commands and Go to, never sessions. `/` lists
+  the open session's slash commands and subcommands only. The search's first
+  character sets the scope; a hint line names the prefixes. Cmd/Ctrl+P no
+  longer lists actions, pages or slash commands until `>` or `/` is typed. On
+  the web a browser may keep Ctrl+Shift+P; commands stay reachable with
+  Ctrl+P and `>`. No agent, ACP or config change.
+
 ### Behavior changes
 
 - **MCP servers a client attaches are no longer hidden by the agent's `tools`

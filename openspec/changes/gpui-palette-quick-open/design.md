@@ -62,6 +62,8 @@ flowchart LR
 
 `set_query(">")` must leave the cursor after the `>`. Task 1.3 checks this against the kit and, if the kit selects or places the cursor at 0, moves it with the input's own API in the same update.
 
+Escape with only a prefix typed (`>`, `> `, `>/`, `/`; the text `scope_of` leaves to match is empty) closes the palette: a `capture_action` for the kit's `Cancel` on the palette card does it, because the kit's Escape would first clear the `>` and leave the palette open in the session scope. A longer search keeps the kit's two-step Escape; the theme list is unchanged (DEV-2).
+
 ### D3. Rows are built per scope, once per frame
 
 `palette_groups` is split by scope:
@@ -70,13 +72,15 @@ flowchart LR
 - `Scope::Slash`: the Slash commands group only, built by the same code (extract the group into `slash_group(&self, cx) -> Option<PaletteGroup>`), so labels, marks, dimming, Tab and unavailable reasons cannot drift.
 - `Scope::Sessions`: one group, see D4.
 
+In code, `palette_groups(cx)` keeps its signature and returns the command scope's groups (or the theme list); `scoped_groups(query, cx)` picks the scope from the query and filters, with `session_groups` building the session scope (DEV-5).
+
 `render_palette` (which has `&mut self`) builds and filters the groups once, and keeps the result's targets in a new field `QmtApp::palette_rows: Rc<Vec<Vec<PaletteTarget>>>`. `palette_view` takes the groups as an argument; `highlighted_target` and `sync_theme_preview` read `palette_rows` instead of rebuilding. The `on_query` callback already notifies, so the cache is always one frame fresh, which is what `on_confirm` already relies on.
 
 *Alternative:* a cache keyed by the query string. Store changes (a session finishing, a command becoming available) would need their own invalidation; rebuilding once per frame is simpler and already cheap.
 
 ### D4. Session rows
 
-`QmtApp::session_rows(&self, cx) -> Vec<SessionSummary>` returns `AgentsStore::all_sessions()` filtered by `SessionSummary::root`, in the order of D5. Each becomes a `PaletteEntry`:
+`QmtApp::session_rows(&self, cx) -> Vec<&SessionSummary>` (borrowed, so no summary is cloned per frame; DEV-5) returns `AgentsStore::all_sessions()` filtered by `SessionSummary::root`, in the order of D5. Each becomes a `PaletteEntry`:
 
 - label: `display_title()`;
 - description: `workspace_name(&s.cwd)`, plus ` · <agent name>` when `AgentsStore::connected_ids().len() > 1`;
@@ -113,8 +117,8 @@ With a search, nothing is set and the kit's own reset to the first row applies.
 
 ### D7. Placeholder, hint line and empty states
 
-- Placeholder by scope: "Search sessions…", "Search actions, commands and pages…", "Search slash commands…". The theme list keeps its own.
-- The footer closure in `palette_view` already draws the Enter/Tab hint. It gains two cases, in this priority: the Enter/Tab hint; the empty-state line for the scope (no session matches and `>` searches commands; slash commands need an open session; the session has no commands); the prefix line (`>` commands · `/` slash commands) in the session scope with an empty search. Each has a `debug_selector` for tests (`palette-key-hint` exists; add `palette-empty`, `palette-scope-hint`).
+- Placeholder by scope: "Search sessions…", "Search actions, commands and pages…", "Search slash commands…". The theme list, which had shared the commands placeholder, reads "Search themes…" (DEV-3).
+- The footer closure in `palette_view` already draws the Enter/Tab hint. It gains two cases, in this priority: the Enter/Tab hint; the empty-state line for the scope (no session matches and `>` searches commands; slash commands need an open session; the session has no commands; the two slash lines show whenever the slash scope has no Slash commands group, whatever follows `/`, DEV-6); the prefix line (`>` commands · `/` slash commands) in the session scope with an empty search. Each has a `debug_selector` for tests (`palette-key-hint` exists; add `palette-empty`, `palette-scope-hint`).
 
 The footer is used rather than the kit's empty slot so that the three lines share one place and one text style.
 
