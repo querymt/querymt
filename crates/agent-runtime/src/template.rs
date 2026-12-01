@@ -18,8 +18,14 @@
 use anyhow::{Result, anyhow};
 use gix;
 use minijinja::{Environment, context};
-use std::collections::HashSet;
+use parking_lot::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use querymt::LLMParams;
 
@@ -53,7 +59,26 @@ pub const KNOWN_TEMPLATE_VARS: &[&str] = &[
     "has_mesh",
 ];
 
+/// All template function names that are allowed in system prompts.
+///
+/// - `available_commands(["rg", ...])` returns the names that **are** found
+///   on the shell's `PATH`.
+/// - `missing_commands(["gh", ...])` returns the names that are **definitely
+///   not** found.
+///
+/// If the probe itself fails (shell cannot be spawned, timeout), a name is in
+/// neither list, so templates never claim a tool is absent without evidence.
+pub const KNOWN_TEMPLATE_FUNCTIONS: &[&str] = &["available_commands", "missing_commands"];
+
+/// Upper bound for one shell probe (a login shell may source slow rc files).
+const COMMAND_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Validate that a template string only references known variables.
+/// Known template functions are accepted as well, and so are the engine's
+/// built-in global functions (`range`, `dict`, `namespace`, ...): the
+/// variable check is a syntax-only pass that cannot tell them apart from
+/// variables. Filters (`| join`, `| default(...)`) and tests (`is defined`)
+/// are not variables and need no allowance.
 ///
 /// Called at config load time.  Does **not** resolve values — templates stay
 /// as literal strings in `LLMParams`.
@@ -70,7 +95,13 @@ pub fn validate_template(content: &str) -> Result<()> {
         .template_from_str(content)
         .map_err(|e| anyhow!("Template syntax error in system prompt: {e}"))?;
 
-    let known: HashSet<&str> = KNOWN_TEMPLATE_VARS.iter().copied().collect();
+    let builtin_globals: Vec<&str> = env.globals().map(|(name, _)| name).collect();
+    let known: HashSet<&str> = KNOWN_TEMPLATE_VARS
+        .iter()
+        .chain(KNOWN_TEMPLATE_FUNCTIONS)
+        .copied()
+        .chain(builtin_globals.iter().copied())
+        .collect();
     let unknown: Vec<_> = tmpl
         .undeclared_variables(true)
         .into_iter()
@@ -81,13 +112,14 @@ pub fn validate_template(content: &str) -> Result<()> {
         let mut unknown = unknown;
         unknown.sort();
         return Err(anyhow!(
-            "Unknown template variable(s): {}. Known: {}",
+            "Unknown template variable(s): {}. Known: {}. Known functions: {}",
             unknown
                 .iter()
                 .map(|v| format!("{{{{ {v} }}}}"))
                 .collect::<Vec<_>>()
                 .join(", "),
             KNOWN_TEMPLATE_VARS.join(", "),
+            KNOWN_TEMPLATE_FUNCTIONS.join(", "),
         ));
     }
 
@@ -130,6 +162,10 @@ pub struct SessionTemplateContext {
     pub agent_id: String,
     // Mesh
     pub has_mesh: String,
+    /// Memoised `command -v` results (`true` = found, `false` = not found),
+    /// shared by `available_commands` / `missing_commands` so a session
+    /// probes each tool name at most once.
+    command_cache: Arc<Mutex<HashMap<String, bool>>>,
 }
 
 impl SessionTemplateContext {
@@ -147,7 +183,8 @@ impl SessionTemplateContext {
             return Ok(content.to_string());
         }
 
-        let env = Environment::new();
+        let mut env = Environment::new();
+        self.register_functions(&mut env);
         let tmpl = env.template_from_str(content)?;
         Ok(tmpl.render(context! {
             cwd        => &self.cwd,
@@ -169,6 +206,24 @@ impl SessionTemplateContext {
             agent_id   => &self.agent_id,
             has_mesh   => &self.has_mesh,
         })?)
+    }
+
+    /// Register the template functions listed in [`KNOWN_TEMPLATE_FUNCTIONS`].
+    ///
+    /// Probing is lazy: the shell is only consulted when a template actually
+    /// calls one of the functions.
+    fn register_functions(&self, env: &mut Environment<'_>) {
+        let probe = CommandProbe {
+            cwd: self.cwd.clone(),
+            cache: Arc::clone(&self.command_cache),
+        };
+        let available = probe.clone();
+        env.add_function("available_commands", move |names: Vec<String>| {
+            available.lookup(&names, true)
+        });
+        env.add_function("missing_commands", move |names: Vec<String>| {
+            probe.lookup(&names, false)
+        });
     }
 
     /// Clone an `LLMParams` with all system prompt strings rendered.
@@ -350,6 +405,7 @@ impl SessionTemplateContextBuilder {
             model: self.model.unwrap_or_else(|| "unknown".to_string()),
             agent_id: self.agent_id.unwrap_or_else(|| "agent".to_string()),
             has_mesh: if self.has_mesh { "yes" } else { "no" }.to_string(),
+            command_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
@@ -412,6 +468,158 @@ fn get_os_version() -> String {
     {
         std::env::consts::OS.to_string()
     }
+}
+
+// ============================================================================
+// Command availability probe
+// ============================================================================
+
+/// Backs the `available_commands` / `missing_commands` template functions.
+///
+/// Availability is determined the same way the `shell` tool would run a
+/// command (`sh -lc`), so the answer reflects what the agent can actually
+/// execute — not just the `PATH` of the agent process.
+#[derive(Clone)]
+struct CommandProbe {
+    cwd: String,
+    cache: Arc<Mutex<HashMap<String, bool>>>,
+}
+
+impl CommandProbe {
+    /// Return the entries of `names` whose cached availability equals
+    /// `present`, probing the shell first for names not seen before.
+    ///
+    /// Invalid names (anything but `[A-Za-z0-9._+-]`, or a leading `-`) are
+    /// never probed and appear in neither result. If the probe fails, the
+    /// affected names stay unknown and appear in neither result.
+    fn lookup(&self, names: &[String], present: bool) -> Vec<String> {
+        let mut cache = self.cache.lock();
+
+        let mut unknown: Vec<&str> = names
+            .iter()
+            .map(String::as_str)
+            .filter(|n| is_valid_command_name(n) && !cache.contains_key(*n))
+            .collect();
+        unknown.sort_unstable();
+        unknown.dedup();
+
+        if !unknown.is_empty()
+            && let Some(found) = probe_commands(&unknown, &self.cwd)
+        {
+            for name in unknown {
+                cache.insert(name.to_string(), found.contains(name));
+            }
+        }
+
+        names
+            .iter()
+            .filter(|n| cache.get(n.as_str()) == Some(&present))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Command names are passed to a shell, so only a conservative character set
+/// is accepted.
+fn is_valid_command_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+}
+
+/// Ask the shell which of `names` resolve to a command.
+///
+/// Returns `None` when the probe could not be completed (spawn failure,
+/// timeout, abnormal exit) so callers do not treat that as "not installed".
+fn probe_commands(names: &[&str], cwd: &str) -> Option<HashSet<String>> {
+    let in_cwd = |cmd: &mut Command| {
+        if !cwd.is_empty() && Path::new(cwd).is_dir() {
+            cmd.current_dir(cwd);
+        }
+    };
+
+    if cfg!(windows) {
+        // `cmd` has no `command -v`; `where` exits 0 when the name resolves.
+        let mut found = HashSet::new();
+        for name in names {
+            let mut cmd = Command::new("where");
+            cmd.arg(name);
+            in_cwd(&mut cmd);
+            let (ok, _) = run_probe(cmd, COMMAND_PROBE_TIMEOUT)?;
+            if ok {
+                found.insert((*name).to_string());
+            }
+        }
+        return Some(found);
+    }
+
+    // Names are passed as positional parameters, never interpolated into the
+    // script. A login shell (`-l`) matches how the `shell` tool starts.
+    let mut cmd = Command::new("sh");
+    cmd.args([
+        "-lc",
+        r#"for c in "$@"; do command -v "$c" >/dev/null 2>&1 && printf '%s\n' "$c"; done; exit 0"#,
+        "sh",
+    ]);
+    cmd.args(names);
+    in_cwd(&mut cmd);
+
+    let (ok, stdout) = run_probe(cmd, COMMAND_PROBE_TIMEOUT)?;
+    if !ok {
+        return None;
+    }
+    // Only requested names count; anything else a login shell prints (rc-file
+    // banners, ...) is ignored.
+    let wanted: HashSet<&str> = names.iter().copied().collect();
+    Some(
+        stdout
+            .lines()
+            .map(str::trim)
+            .filter(|l| wanted.contains(l))
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// Run `cmd` with a deadline, returning `(exit_success, stdout)`.
+///
+/// Returns `None` on spawn failure or timeout (the child is killed). stdout is
+/// drained on a helper thread so a chatty rc file can never fill the pipe and
+/// deadlock the child.
+fn run_probe(mut cmd: Command, timeout: Duration) -> Option<(bool, String)> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+
+    // A background process spawned by an rc file may keep the pipe open after
+    // the shell exits; do not wait for it indefinitely.
+    let stdout = rx.recv_timeout(Duration::from_millis(500)).ok()?;
+    Some((status.success(), stdout))
 }
 
 // ============================================================================
@@ -564,6 +772,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_validate_accepts_builtin_filters_tests_and_globals() {
+        for tmpl in [
+            r#"{{ model | upper }} {{ available_commands(["rg"]) | join(", ") }}"#,
+            r#"{{ locale | default("en_US", true) }}"#,
+            r#"{% if shell is defined and shell | length > 0 %}{{ shell }}{% endif %}"#,
+            r#"{% for i in range(3) %}{{ i }}{% endfor %}"#,
+            r#"{% set ns = namespace(n=0) %}{{ dict(a=1).a }}{{ ns.n }}"#,
+        ] {
+            assert!(
+                validate_template(tmpl).is_ok(),
+                "{tmpl} should pass: {:?}",
+                validate_template(tmpl).err()
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_still_rejects_unknown_var_in_filter_args() {
+        let err = validate_template(r#"{{ model | default(fallback) }}"#).unwrap_err();
+        assert!(err.to_string().contains("fallback"), "{err}");
+    }
+
     // -- builder --------------------------------------------------------------
 
     fn make_ctx() -> SessionTemplateContext {
@@ -706,6 +937,146 @@ mod tests {
         let tmpl = r#"{% if has_mesh == "yes" %}connected{% else %}local{% endif %}"#;
         assert_eq!(ctx_mesh.render(tmpl).unwrap().trim(), "connected");
         assert_eq!(ctx_no_mesh.render(tmpl).unwrap().trim(), "local");
+    }
+
+    // -- command availability functions ---------------------------------------
+
+    #[test]
+    fn test_validate_accepts_command_functions() {
+        let tmpl = r#"{% set t = ["rg", "gh"] %}{% set p = available_commands(t) %}{% if "rg" in p %}x{% endif %}{{ missing_commands(t) }}"#;
+        assert!(validate_template(tmpl).is_ok());
+    }
+
+    #[test]
+    fn test_validate_rejects_unknown_function() {
+        let err = validate_template(r#"{{ run_anything("ls") }}"#).unwrap_err();
+        assert!(
+            err.to_string().contains("run_anything"),
+            "error should name the unknown function: {err}"
+        );
+    }
+
+    #[test]
+    fn test_is_valid_command_name() {
+        for ok in ["rg", "ast-grep", "python3.12", "g++", "cargo_nextest"] {
+            assert!(is_valid_command_name(ok), "{ok} should be valid");
+        }
+        for bad in [
+            "",
+            "-rf",
+            "a b",
+            "a;b",
+            "$(x)",
+            "a/b",
+            "a\nb",
+            &"x".repeat(65),
+        ] {
+            assert!(!is_valid_command_name(bad), "{bad:?} should be invalid");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_available_and_missing_commands() {
+        let ctx = make_ctx();
+        let out = ctx
+            .render(
+                r#"{% for c in available_commands(["sh", "qmt-no-such-cmd-xyz"]) %}A:{{ c }} {% endfor %}{% for c in missing_commands(["sh", "qmt-no-such-cmd-xyz"]) %}M:{{ c }} {% endfor %}"#,
+            )
+            .unwrap();
+        assert_eq!(out.trim(), "A:sh M:qmt-no-such-cmd-xyz");
+    }
+
+    #[test]
+    fn test_render_builtin_filters_and_globals() {
+        let ctx = make_ctx();
+        let out = ctx
+            .render(
+                r#"{{ provider | upper }}|{{ ["a", "b"] | join(", ") }}|{{ "" | default("none", true) }}|{% for i in range(2) %}{{ i }}{% endfor %}|{{ git_tree is defined }}"#,
+            )
+            .unwrap();
+        // Booleans print Jinja2-style.
+        assert_eq!(out, "ANTHROPIC|a, b|none|01|True");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_list_joins_with_a_filter() {
+        let ctx = make_ctx();
+        let out = ctx
+            .render(r#"{{ available_commands(["sh", "qmt-no-such-cmd-xyz"]) | join(", ") }}"#)
+            .unwrap();
+        assert_eq!(out, "sh");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_functions_ignore_invalid_names() {
+        let ctx = make_ctx();
+        let marker = TempDir::new().unwrap().path().join("pwned");
+        let evil = format!("a b; touch {}", marker.display());
+        let tmpl = format!(
+            r#"{{% for c in available_commands(["{evil}", "-x"]) %}}A{{% endfor %}}{{% for c in missing_commands(["{evil}", "-x"]) %}}M{{% endfor %}}"#
+        );
+        let rendered = ctx.render(&tmpl).unwrap();
+        assert_eq!(rendered, "", "invalid names must be in neither list");
+        assert!(
+            ctx.command_cache.lock().is_empty(),
+            "invalid names are never probed"
+        );
+        assert!(!marker.exists(), "nothing may have been executed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_probe_is_cached_per_session() {
+        let ctx = make_ctx();
+        let tmpl = r#"{% for c in available_commands(["sh"]) %}{{ c }}{% endfor %}"#;
+        assert_eq!(ctx.render(tmpl).unwrap(), "sh");
+        assert_eq!(ctx.command_cache.lock().get("sh"), Some(&true));
+
+        // Poison the cache: a second render must answer from it, not the shell.
+        ctx.command_cache.lock().insert("sh".to_string(), false);
+        assert_eq!(ctx.render(tmpl).unwrap(), "");
+        // Clones share the cache.
+        let clone = ctx.clone();
+        assert_eq!(clone.command_cache.lock().get("sh"), Some(&false));
+    }
+
+    #[test]
+    fn test_command_functions_not_probed_unless_called() {
+        let ctx = make_ctx();
+        ctx.render("{{ model }}").unwrap();
+        assert!(ctx.command_cache.lock().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_probe_commands_reports_found_and_tolerates_missing_cwd() {
+        let found =
+            probe_commands(&["sh", "qmt-no-such-cmd-xyz"], "/definitely/not/a/dir").unwrap();
+        assert!(found.contains("sh"));
+        assert!(!found.contains("qmt-no-such-cmd-xyz"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_times_out_and_kills_child() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 30"]);
+        let started = Instant::now();
+        assert!(run_probe(cmd, Duration::from_millis(100)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_failed_exit_is_reported() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo hi; exit 3"]);
+        let (ok, out) = run_probe(cmd, Duration::from_secs(5)).unwrap();
+        assert!(!ok);
+        assert_eq!(out.trim(), "hi");
     }
 
     // -- resolve_params -------------------------------------------------------

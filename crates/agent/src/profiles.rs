@@ -2209,6 +2209,29 @@ system = [{ file = "../prompts/default_system.txt", cache = { ephemeral = { ttl_
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn code_meta_prompt_validates_and_renders_shell_tools() {
+        let tmpl = include_str!("../examples/prompts/code_meta.jinja2");
+        crate::template::validate_template(tmpl).expect("code_meta must pass validation");
+
+        let ctx = crate::template::SessionTemplateContext::builder()
+            .provider("anthropic")
+            .model("claude")
+            .build();
+        let out = ctx.render(tmpl).expect("code_meta must render");
+
+        assert!(out.starts_with("You are powered by anthropic/claude."));
+        // Which tools exist depends on the machine, so only assert structure:
+        // no leaked template syntax, and the block is balanced when emitted.
+        assert!(!out.contains("{%") && !out.contains("{{"), "{out}");
+        assert_eq!(
+            out.contains("<shell-tools>"),
+            out.contains("</shell-tools>"),
+            "{out}"
+        );
+    }
+
     #[test]
     fn embedded_prompt_asset_key_rejects_path_escape() {
         assert!(embedded_prompt_asset_key("../../outside.txt").is_none());

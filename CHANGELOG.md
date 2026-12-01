@@ -4,6 +4,20 @@
 
 ### Added
 
+- **System prompt templates can ask which shell tools exist:
+  `available_commands([...])` and `missing_commands([...])`.** Each takes a
+  list of command names and returns the ones found (or definitely not found)
+  by the same login shell (`sh -lc`) the `shell` tool uses, so the answer
+  matches what the agent can actually run. Names are probed once per session,
+  only when a template calls the functions, with a 5 s timeout; a probe that
+  fails or times out puts a name in neither list, so a prompt never claims a
+  tool is absent without evidence. Names outside `[A-Za-z0-9._+-]` are ignored.
+  The standard `code_meta.jinja2` uses them to say which of `rg`, `fd`, `jq`,
+  `ast-grep`, `gh`, `timeout`/`gtimeout`, `uv`, `sqlite3` and `docker` are
+  installed, to prefer `rg`/`fd`/`jq` over `grep -r`/`find`/python one-liners,
+  and to list the tools not to call. New: `template::KNOWN_TEMPLATE_FUNCTIONS`;
+  `validate_template` accepts these function names.
+
 - **`[agent.workspace] after_accept` retires a merged delegate worktree.**
   `"keep"` (default, unchanged), `"archive"` or `"remove"`. After
   `accept_delegation_result` integrated a result (or found it already

@@ -9,3 +9,33 @@ You are powered by {{ provider }}/{{ model }}.
 {{ git_tree }}
 </directories>
 {% endif %}
+{#- Shell tool availability, probed once per session through the same `sh -lc` the shell tool uses. A tool that could not be probed is listed nowhere, so nothing is claimed without evidence. #}
+{%- set tools = ["rg", "fd", "jq", "ast-grep", "gh", "timeout", "gtimeout", "uv", "sqlite3", "docker"] %}
+{%- set present = available_commands(tools) %}
+{%- set absent = missing_commands(tools) %}
+{%- if present or absent %}
+
+<shell-tools>
+{%- if present %}
+  Available in the shell: {% for c in present %}{{ c }}{% if not loop.last %}, {% endif %}{% endfor %}
+{%- endif %}
+{%- if "rg" in present %}
+  Prefer `rg` over `grep -r` or `find | xargs grep` when searching files: it is much faster and respects .gitignore. Plain `grep` is fine for filtering piped output.
+{%- endif %}
+{%- if "fd" in present %}
+  Prefer `fd` over `find` to locate files by name.
+{%- endif %}
+{%- if "jq" in present %}
+  Use `jq` to query or reshape JSON instead of python one-liners.
+{%- endif %}
+{%- if "ast-grep" in present %}
+  `ast-grep run -p '<pattern>' -l <lang>` does syntax-aware search and rewrites that a regex cannot express reliably. For ordinary code navigation keep using the built-in index, get_symbol and search_text tools.
+{%- endif %}
+{%- if "timeout" in absent and "gtimeout" in present %}
+  `timeout` is not installed; use `gtimeout` to bound long-running commands.
+{%- endif %}
+{%- if absent %}
+  Not installed (do not call): {% for c in absent %}{{ c }}{% if not loop.last %}, {% endif %}{% endfor %}
+{%- endif %}
+</shell-tools>
+{%- endif %}
