@@ -37,7 +37,7 @@ All paths are relative to `crates/querymt-gpui`. Tests run with `cargo t-gpui -E
 ## 5. Integration
 
 - [x] 5.1 Build the web target, which shares the bindings: `cargo check -p querymt-gpui --target wasm32-unknown-unknown`. No other package depends on the changed code (`cargo tree -i querymt-gpui --workspace --depth 1`).
-- [ ] 5.2 By hand in `cargo r-gpui` against a local `qmtcode`:
+- [x] 5.2 By hand in `cargo r-gpui` against a local `qmtcode`:
   - Cmd+P, Enter toggles between the last two sessions;
   - Cmd+P, `/worktree cre`, Enter prefills the composer while a session titled "create worktree" exists;
   - Cmd+Shift+P, type `theme`, Enter, Esc restores the theme;
