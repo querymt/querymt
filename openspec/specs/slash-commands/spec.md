@@ -192,7 +192,7 @@ While a session is open and its agent advertises commands, the command palette S
 - **THEN** `compact` is the first row and the one Enter runs, and "Schedule a prompt…" is still listed below it
 
 ### Requirement: Palette groups follow the best match
-While the command palette has a search, its groups SHALL be ordered by the best match each contains, best first, so the first row is the best match of the whole palette. Groups whose best matches are equal SHALL keep their usual order (Actions, Slash commands, Go to, Sessions). With no search, the usual order applies.
+While the command palette has a search, its groups SHALL be ordered by the best match each contains, best first, so the first row is the best match of the whole palette. Groups whose best matches are equal SHALL keep their usual order (Actions, Slash commands, Go to). With no search, the usual order applies. Sessions are not a group of the command palette: they have a scope of their own (command-palette).
 
 #### Scenario: A command outranks an action
 - **GIVEN** a session that advertises `compact`
@@ -211,6 +211,11 @@ While the command palette has a search, its groups SHALL be ordered by the best 
 #### Scenario: No session open
 - **WHEN** the command palette is opened on the Start page
 - **THEN** no slash command group is shown
+
+#### Scenario: A session never outranks a command
+- **GIVEN** a session that advertises `compact`, and another session titled "compact the journal"
+- **WHEN** the user types `compact` in the command palette
+- **THEN** `compact` is the first row and no session is listed
 
 ### Requirement: Running a command from the palette
 Picking an available command whose input is `none` or `optional` SHALL submit `/name` to the open session and close the palette. Picking one whose input is `required` SHALL put it in the session composer, focus the composer with the cursor at the end, and show the command's hint until arguments are typed. A draft already in the composer SHALL be kept as the command's arguments.
