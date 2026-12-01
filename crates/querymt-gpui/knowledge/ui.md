@@ -26,7 +26,8 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   32 physical pixels or less, otherwise the light or dark stencil.
 - Navigation (`src/ui/nav.rs`): a `Route` (page, Sessions tab, Settings section, or a
   session's agent and id) and a back/forward `History`. Code keeps changing the page
-  as before (`go`, `open_ref`, tabs); `QmtApp::sync_route`, called at the top of
+  as before (`go`, `open_ref`, tabs). The initial desktop route comes from `QMT_SESSION`,
+  then `--page` or its `QMT_PAGE` fallback. `QmtApp::sync_route`, called at the top of
   `render`, reads the route back and records it when it changed, so every way of getting
   somewhere is a history step. Setup and a session still starting are not recorded.
   Travel (`navigate`, `show_route`) marks the entry as restoring: the route it lands on
