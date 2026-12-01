@@ -2036,7 +2036,7 @@
 <ol>
 <li><strong><code>account_request(input: Json&lt;ExtismAccountRequest&gt;) -&gt; Result&lt;Json&lt;Option&lt;SerializableHttpRequest&gt;&gt;, Error&gt;</code></strong>: Builds the account request for the resolved configuration, or <code>null</code> when this credential has no account data.</li>
 <li><strong><code>parse_account_response(input: Json&lt;ExtismAccountParseRequest&gt;) -&gt; Result&lt;Json&lt;ProviderAccount&gt;, Error&gt;</code></strong>: Maps the success response to a snapshot.</li>
-<li><strong><code>account_hosts() -&gt; Json&lt;Vec&lt;String&gt;&gt;</code></strong>: Hosts besides the base-URL host that account requests may target.</li>
+<li><strong><code>account_hosts() -&gt; Json&lt;Vec&lt;String&gt;&gt;</code></strong>: Hosts besides the base-URL host that account requests may target. Initial account requests must use HTTPS, unless they target the exact origin of an explicitly configured HTTP <code>base_url</code>.</li>
 </ol>
 <p>See <a href="../data_structures/">Data Structures</a> for details on the <code>Extism*</code> request/response types.</p>
 <h2 id="3-account-snapshots">3. Account snapshots</h2>

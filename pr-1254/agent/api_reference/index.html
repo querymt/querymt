@@ -2031,6 +2031,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#mesh-provider-account-usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Mesh provider account usage
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3189,11 +3200,13 @@
 </code></pre></div></td></tr></table></div>
 <ul>
 <li><code>status</code> is <code>ok</code> (with <code>account</code>), <code>unsupported</code> (this provider or credential has no account data, for example most API keys and local models), <code>unauthenticated</code> (no usable credential; a failed OAuth refresh that needs a new login carries its message in <code>error</code>) or <code>error</code> (with <code>error</code>). <code>fetched_at</code> (Unix seconds) is present for <code>ok</code> and <code>unsupported</code>.</li>
-<li>Credentials are resolved as for model listing. Providers are queried concurrently; each credential resolution plus account request is bounded by 10 seconds, and one failing provider never fails the call.</li>
-<li><code>ok</code> and <code>unsupported</code> answers are cached per provider for 60 seconds; login, logout and the other <code>querymt/auth/*</code> mutations clear the cache. A credential changed elsewhere (environment, config) is picked up when the entry expires or with <code>refresh</code>.</li>
+<li>Credentials are resolved as for model listing, using the existing OAuth refresh timeout. A refresh failure that does not require signing in again is an <code>error</code>, not <code>unauthenticated</code>. Each account request has a separate 10-second timeout. One failing provider does not fail the call.</li>
+<li>Concurrent reads for a provider share one query. <code>ok</code> and <code>unsupported</code> are cached for 60 seconds; failed reads are cached for 10 seconds. Auth mutations invalidate stored and in-flight results. An out-of-band credential change takes effect when the entry expires or with <code>refresh</code>; a refresh can still join a query in progress.</li>
 <li>The method is pull-only. A client that shows usage should re-pull with <code>refresh: true</code> after a turn ends. Status messages never contain the credential, the request path or the response body.</li>
 <li>The <code>account</code> shape is described in <a href="../../plugins/interface_spec/#3-account-snapshots">Account snapshots</a>.</li>
 </ul>
+<h3 id="mesh-provider-account-usage">Mesh provider account usage</h3>
+<p>If <code>querymt/capabilities</code> advertises <code>querymt/mesh/providerAccountUsage</code>, clients can read the hosting peer's provider-wide limits with params <code>node_id</code> (peer ID), <code>provider_id</code>, and <code>model_id</code> (a model the peer lets this node use). The response echoes those three fields and may include <code>usage</code> with <code>fetched_at</code> (Unix seconds), <code>limits</code>, and an optional <code>plan</code>. A denied read, unavailable or older host, or missing snapshot omits <code>usage</code>; the agent never substitutes local account data. The response excludes credits, credential identifiers and upstream error text. Mesh grant quotas are separate from host account limits.</p>
 <h2 id="delegation">Delegation</h2>
 <h3 id="delegation_1">Delegation</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-22-1"> 1</a></span>
