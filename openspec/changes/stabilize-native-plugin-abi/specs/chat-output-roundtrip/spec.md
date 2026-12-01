@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Compatibility failures are explicit
-Old serialized histories without structured output SHALL remain readable and SHALL normalize at the load boundary. Peers SHALL advertise support before an operation sends semantics that require the item-aware contract; use of the canonical output type alone SHALL NOT require item-aware negotiation when all retained semantics have a lossless legacy representation. An incompatible peer SHALL reject fidelity-requiring operation instead of silently dropping data. Native plugin compatibility SHALL be checked by the exact native plugin ABI version handshake before any provider operation, and structured output SHALL cross the native plugin boundary in the same canonical serialized form used by other transports.
+Old serialized histories without structured output SHALL remain readable and SHALL normalize at the load boundary. Peers SHALL advertise support before an operation sends semantics that require the item-aware contract; use of the canonical output type alone SHALL NOT require item-aware negotiation when all retained semantics have a lossless legacy representation. An incompatible peer SHALL reject fidelity-requiring operation instead of silently dropping data.
 
 #### Scenario: Older remote or plugin peer
 - **WHEN** an item-aware operation targets a peer without support for its contract version
@@ -23,6 +23,11 @@ Old serialized histories without structured output SHALL remain readable and SHA
 #### Scenario: Item-aware state targets an older peer
 - **WHEN** canonical output contains ordering, identity, opaque, or continuation semantics that the legacy wire contract cannot preserve
 - **THEN** the operation fails before generation with an explicit compatibility error.
+
+## ADDED Requirements
+
+### Requirement: Native plugin compatibility is checked by the ABI handshake
+Native plugin compatibility SHALL be checked by the exact native plugin ABI version handshake before any provider operation; it SHALL NOT be assumed from a coordinated build or from JSON compatibility. Structured output SHALL cross the native plugin boundary in the same canonical serialized form used by other transports.
 
 #### Scenario: Structured output through a native plugin
 - **WHEN** a native plugin built for the host's ABI version returns item-aware structured output with reasoning, function-call items, opaque fields and provenance
