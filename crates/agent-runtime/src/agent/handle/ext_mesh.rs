@@ -1,7 +1,8 @@
 use super::utils::ext_json_response;
 use super::*;
 
-pub(super) const ACCESS_METHODS: [&str; 5] = [
+pub(super) const ACCESS_METHODS: [&str; 6] = [
+    "querymt/mesh/providerAccountUsage",
     "querymt/mesh/getPeerAccess",
     "querymt/mesh/setPeerAccess",
     "querymt/mesh/clearPeerAccess",
@@ -405,6 +406,7 @@ mod access {
         }
     }
 
+    mod account_usage;
     mod watchers;
 
     type Catalog = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
@@ -486,6 +488,7 @@ mod access {
         let notifications = handle.ext_notifications.clone();
         let inventory = handle.model_inventory.clone();
         watchers::spawn(&store, actor, &inventory, &notifications, mesh);
+        account_usage::register(router, actor, handle, store.clone());
 
         router
             .register::<crate::agent::remote::RemoteNodeManager, PeerAccessInvalidated, _, _, _, _>(
@@ -773,6 +776,9 @@ mod access {
         agent: &LocalAgentHandle,
         req: ExtRequest,
     ) -> Result<ExtResponse, Error> {
+        if req.method.as_ref() == "querymt/mesh/providerAccountUsage" {
+            return account_usage::read(agent, req).await;
+        }
         let (version, peer_id, edit) = match req.method.as_ref() {
             "querymt/mesh/getPeerAccess" => {
                 let GetMeshPeerAccessRequest { version, peer_id } = parse(&req)?;

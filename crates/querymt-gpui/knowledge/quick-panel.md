@@ -110,7 +110,8 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   replaces the white top highlight; without modes the highlight stays). There are no model or
   mode chips. The model sheet (`PickerFrame::Sheet`) is the search field and the list only:
   no title, reasoning footer, close button or Done; the reasoning effort changes by
-  Cmd/Ctrl+T or the header.
+  Cmd/Ctrl+T or the header. A new Quick Chat launches locally, so its picker shows
+  the primary agent's applicable mesh usage regardless of the Start page destination.
 - **Edge light** (D14): `activity.rs` turns what the shown session does into an
   `Activity` whose `phase` is a `Phase` (Running, Waiting, Error, Done, Idle; Done/Error
   are transitions only).

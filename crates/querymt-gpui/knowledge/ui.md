@@ -222,8 +222,14 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
 - **Model picker** (`src/ui/model_picker.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For
   `Target::Session` the picker has already set the session's model; for
-  `Target::Launch { agent }` the event is all that happens and the caller decides (Start
-  writes the launch preference, the quick panel keeps it for its next chat).
+  `Target::Launch { agent, local }` the caller handles the event (Start writes the
+  launch preference; the quick panel keeps it for its next chat). The launch's
+  placement determines whether the agent's mesh usage applies. The picker shows
+  remote host and provider-wide grant usage once per provider and peer, and
+  model-specific quotas on their rows. If Recent absorbs the whole provider
+  group, its first matching row shows the shared usage instead. Visible surfaces
+  request these reads after rendering. One wakeup per agent tracks the earliest
+  reset, expiry or retry, rather than notifying the whole store every second.
   `PickerFrame::Card` (the main window's modal) has the title, reasoning footer, close
   button and Done; `PickerFrame::Sheet` (the quick panel) is the search row and the list.
   In a compact `SessionPane` the model and effort are the panel header's text and the mode

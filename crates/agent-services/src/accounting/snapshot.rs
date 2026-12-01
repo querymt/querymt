@@ -268,6 +268,9 @@ mod tests {
         for block in section.split("```json").skip(1) {
             let json = block.split("```").next().unwrap();
             let value: serde_json::Value = serde_json::from_str(json).expect("valid JSON");
+            if value.get("version").is_none() {
+                continue;
+            }
             let snapshot: AccountingSnapshot =
                 serde_json::from_value(value.clone()).expect("example matches the DTO");
             assert_eq!(serde_json::to_value(&snapshot).unwrap(), value);

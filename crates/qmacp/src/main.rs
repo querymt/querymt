@@ -1,5 +1,6 @@
 mod commands;
 mod mesh;
+mod models_usage;
 
 use qmacp::{client, error, output, policy, url};
 

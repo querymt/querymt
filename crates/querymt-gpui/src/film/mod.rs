@@ -953,3 +953,28 @@ end = true
     });
     assert!(found, "try_find(\"composer-input\") after one frame");
 }
+
+/// Capture the real picker with grant-only, host-only, combined and blocked rows.
+#[test]
+#[ignore = "writes review screenshots"]
+fn remote_usage_previews() {
+    for theme in ["dark", "light"] {
+        let scene = format!(
+            "version=1\nname=\"remote-usage\"\nsize=[960,690]\ntheme=\"{theme}\"\n[world]\ncwd=\"/fixture\"\n[[step]]\nat=1.0\nend=true"
+        );
+        let mut film = open(&scene::parse(&scene, None).unwrap());
+        film.store.update(&mut film.cx, |s, cx| {
+            crate::store::remote_usage::fixtures::seed(s, AGENT, crate::util::now_ms());
+            cx.notify();
+        });
+        film.draw(film.main);
+        film.with_window(film.main, |w, cx| w.press("ctrl-m", cx));
+        film.draw(film.main);
+        film.draw(film.main);
+        let dir = scene_path("target/account-ui-preview");
+        std::fs::create_dir_all(&dir).unwrap();
+        let shot = film.capture(film.main);
+        assert!(shot.width <= 2000 && shot.height <= 2000);
+        write_png(&dir.join(format!("remote-picker-{theme}.png")), &shot);
+    }
+}

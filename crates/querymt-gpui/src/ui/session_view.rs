@@ -37,7 +37,6 @@ use crate::session::{
     COMPACTING_LABEL, Compaction, CompactionStatus, Diff, Item, ItemKind, SelectOption,
     SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
 };
-use crate::store::Model;
 use crate::store::worktree::WorktreeAction;
 use crate::theme::Palette;
 use crate::usage::{self, TokenKey};
@@ -4581,9 +4580,25 @@ impl SessionPane {
             .map(|r| (r.current_label(), r.current))
             .filter(|(label, _)| !label.is_empty());
         let pending = view.is_some_and(|v| v.pending_options.contains("model"));
-        let tip = model.as_ref().map(Model::describe);
+        let (tip, usage) = super::start::model_tip_and_usage(
+            store,
+            view.map(|v| v.agent_id.as_ref()),
+            model.as_ref(),
+            view.and_then(|v| store.session_summary(&v.agent_id, &v.session_id))
+                .is_some_and(|s| s.remote.is_none()),
+            p,
+        );
+        if let Some(v) = view
+            && let Some(m) = model.as_ref().filter(|m| m.node_id.is_some())
+            && store
+                .session_summary(&v.agent_id, &v.session_id)
+                .is_some_and(|s| s.remote.is_none())
+        {
+            let (store, agent, model) = (self.store.clone(), v.agent_id.clone(), m.clone());
+            cx.defer(move |cx| store.update(cx, |s, cx| s.load_remote_usage(&agent, &[model], cx)));
+        }
         let button =
-            super::start::model_toolbar_button("s-model", label, model.as_ref(), pending, p)
+            super::start::model_toolbar_button("s-model", label, model.as_ref(), pending, usage, p)
                 .when_some(tip, |el, tip| {
                     el.tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
                 })

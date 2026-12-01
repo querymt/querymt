@@ -783,7 +783,8 @@ impl QuickPanel {
         let target = match self.pane.read(cx).session().cloned() {
             Some(session) => Target::Session(session),
             None => match self.store.read(cx).primary_agent() {
-                Some(agent) => Target::Launch { agent },
+                // A new Quick Chat always launches with local placement.
+                Some(agent) => Target::Launch { agent, local: true },
                 None => {
                     self.error = Some(LaunchError::NotConnected.to_string());
                     cx.notify();

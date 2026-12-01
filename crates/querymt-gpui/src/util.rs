@@ -39,7 +39,7 @@ pub fn rfc3339_now() -> String {
 }
 
 /// Epoch seconds as RFC 3339 UTC (civil from days, Howard Hinnant).
-fn format_rfc3339(secs: i64) -> String {
+pub(crate) fn format_rfc3339(secs: i64) -> String {
     let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
     let z = days + 719468;
     let era = z.div_euclid(146097);
