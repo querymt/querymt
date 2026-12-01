@@ -2020,6 +2020,28 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#provider-accounts-acp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Provider accounts (ACP)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mesh-provider-account-usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Mesh provider account usage
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3139,48 +3161,54 @@
 <li>Existing sessions keep their history. Local generation recorded before accounting has no basis and is reported as <code>unaccountedGenerations</code>, so such a session never claims a complete total, and no historical rates are applied.</li>
 <li>Rollback needs matching binaries and a database copy taken before the upgrade. Do not run an older event decoder against a journal containing the new events, and do not delete accounting events to make a rollback succeed.</li>
 </ul>
+<h3 id="provider-accounts-acp">Provider accounts (ACP)</h3>
+<p><code>querymt/auth/account</code> reports what each provider says about the credential QueryMT uses for it: an optional plan, usage limits and credits. This is provider-reported data (for example a subscription's weekly window), not QueryMT's own cost accounting. Servers that support it list the method under <code>methods</code> in <code>querymt/capabilities</code> and set <code>features.auth_account: true</code>.</p>
+<p>Request params are optional: <code>provider</code> limits the answer to one configured provider (an unknown name is an invalid-params error) and <code>refresh: true</code> ignores cached answers.</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-20-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1"></a><span class="p">{</span><span class="nt">"method"</span><span class="p">:</span><span class="w"> </span><span class="s2">"querymt/auth/account"</span><span class="p">,</span><span class="w"> </span><span class="nt">"params"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"codex"</span><span class="p">}}</span>
+</code></pre></div></td></tr></table></div>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-21-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-21-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-21-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-21-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-21-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-21-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-21-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-21-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-21-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-21-10">10</a></span>
+<span class="normal"><a href="#__codelineno-21-11">11</a></span>
+<span class="normal"><a href="#__codelineno-21-12">12</a></span>
+<span class="normal"><a href="#__codelineno-21-13">13</a></span>
+<span class="normal"><a href="#__codelineno-21-14">14</a></span>
+<span class="normal"><a href="#__codelineno-21-15">15</a></span>
+<span class="normal"><a href="#__codelineno-21-16">16</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1"></a><span class="p">{</span>
+<a id="__codelineno-21-2" name="__codelineno-21-2"></a><span class="w">  </span><span class="nt">"accounts"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-21-3" name="__codelineno-21-3"></a><span class="w">    </span><span class="p">{</span>
+<a id="__codelineno-21-4" name="__codelineno-21-4"></a><span class="w">      </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"codex"</span><span class="p">,</span>
+<a id="__codelineno-21-5" name="__codelineno-21-5"></a><span class="w">      </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ok"</span><span class="p">,</span>
+<a id="__codelineno-21-6" name="__codelineno-21-6"></a><span class="w">      </span><span class="nt">"fetched_at"</span><span class="p">:</span><span class="w"> </span><span class="mi">1795739430</span><span class="p">,</span>
+<a id="__codelineno-21-7" name="__codelineno-21-7"></a><span class="w">      </span><span class="nt">"account"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-21-8" name="__codelineno-21-8"></a><span class="w">        </span><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pro"</span><span class="p">,</span>
+<a id="__codelineno-21-9" name="__codelineno-21-9"></a><span class="w">        </span><span class="nt">"limits"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-21-10" name="__codelineno-21-10"></a><span class="w">          </span><span class="p">{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"primary"</span><span class="p">,</span><span class="w"> </span><span class="nt">"used_percent"</span><span class="p">:</span><span class="w"> </span><span class="mf">99.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"window_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mi">604800</span><span class="p">,</span><span class="w"> </span><span class="nt">"resets_at"</span><span class="p">:</span><span class="w"> </span><span class="mi">1795798468</span><span class="p">,</span><span class="w"> </span><span class="nt">"reached"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">}</span>
+<a id="__codelineno-21-11" name="__codelineno-21-11"></a><span class="w">        </span><span class="p">],</span>
+<a id="__codelineno-21-12" name="__codelineno-21-12"></a><span class="w">        </span><span class="nt">"credits"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"balance"</span><span class="p">:</span><span class="w"> </span><span class="s2">"12701.63"</span><span class="p">,</span><span class="w"> </span><span class="nt">"unlimited"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">}</span>
+<a id="__codelineno-21-13" name="__codelineno-21-13"></a><span class="w">      </span><span class="p">}</span>
+<a id="__codelineno-21-14" name="__codelineno-21-14"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-21-15" name="__codelineno-21-15"></a><span class="w">  </span><span class="p">]</span>
+<a id="__codelineno-21-16" name="__codelineno-21-16"></a><span class="p">}</span>
+</code></pre></div></td></tr></table></div>
+<ul>
+<li><code>status</code> is <code>ok</code> (with <code>account</code>), <code>unsupported</code> (this provider or credential has no account data, for example most API keys and local models), <code>unauthenticated</code> (no usable credential; a failed OAuth refresh that needs a new login carries its message in <code>error</code>) or <code>error</code> (with <code>error</code>). <code>fetched_at</code> (Unix seconds) is present for <code>ok</code> and <code>unsupported</code>.</li>
+<li>Credentials are resolved as for model listing, using the existing OAuth refresh timeout. A refresh failure that does not require signing in again is an <code>error</code>, not <code>unauthenticated</code>. Each account request has a separate 10-second timeout. One failing provider does not fail the call.</li>
+<li>Concurrent reads for a provider share one query. <code>ok</code> and <code>unsupported</code> are cached for 60 seconds; failed reads are cached for 10 seconds. Auth mutations invalidate stored and in-flight results. An out-of-band credential change takes effect when the entry expires or with <code>refresh</code>; a refresh can still join a query in progress.</li>
+<li>The method is pull-only. A client that shows usage should re-pull with <code>refresh: true</code> after a turn ends. Status messages never contain the credential, the request path or the response body.</li>
+<li>The <code>account</code> shape is described in <a href="../../plugins/interface_spec/#3-account-snapshots">Account snapshots</a>.</li>
+</ul>
+<h3 id="mesh-provider-account-usage">Mesh provider account usage</h3>
+<p>If <code>querymt/capabilities</code> advertises <code>querymt/mesh/providerAccountUsage</code>, clients can read the hosting peer's provider-wide limits with params <code>node_id</code> (peer ID), <code>provider_id</code>, and <code>model_id</code> (a model the peer lets this node use). The response echoes those three fields and may include <code>usage</code> with <code>fetched_at</code> (Unix seconds), <code>limits</code>, and an optional <code>plan</code>. A denied read, unavailable or older host, or missing snapshot omits <code>usage</code>; the agent never substitutes local account data. The response excludes credits, credential identifiers and upstream error text. Mesh grant quotas are separate from host account limits.</p>
 <h2 id="delegation">Delegation</h2>
 <h3 id="delegation_1">Delegation</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-20-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-20-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-20-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-20-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-20-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-20-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-20-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-20-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-20-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-20-10">10</a></span>
-<span class="normal"><a href="#__codelineno-20-11">11</a></span>
-<span class="normal"><a href="#__codelineno-20-12">12</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">Delegation</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-20-2" name="__codelineno-20-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">public_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-20-3" name="__codelineno-20-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">target_agent_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-20-4" name="__codelineno-20-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">objective</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-20-5" name="__codelineno-20-5"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">context</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-20-6" name="__codelineno-20-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">constraints</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-20-7" name="__codelineno-20-7"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">expected_output</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-20-8" name="__codelineno-20-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">task_id</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-20-9" name="__codelineno-20-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">planning_summary</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-20-10" name="__codelineno-20-10"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">verification_spec</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">VerificationSpec</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-20-11" name="__codelineno-20-11"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">isolation</span><span class="p">:</span><span class="w"> </span><span class="nc">DelegationIsolation</span><span class="p">,</span><span class="w"> </span><span class="c1">// Inherit (default) | Shared | Isolated</span>
-<a id="__codelineno-20-12" name="__codelineno-20-12"></a><span class="p">}</span>
-</code></pre></div></td></tr></table></div>
-<h3 id="delegationstatus">DelegationStatus</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-21-1">1</a></span>
-<span class="normal"><a href="#__codelineno-21-2">2</a></span>
-<span class="normal"><a href="#__codelineno-21-3">3</a></span>
-<span class="normal"><a href="#__codelineno-21-4">4</a></span>
-<span class="normal"><a href="#__codelineno-21-5">5</a></span>
-<span class="normal"><a href="#__codelineno-21-6">6</a></span>
-<span class="normal"><a href="#__codelineno-21-7">7</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">DelegationStatus</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-21-2" name="__codelineno-21-2"></a><span class="w">    </span><span class="n">Pending</span><span class="p">,</span>
-<a id="__codelineno-21-3" name="__codelineno-21-3"></a><span class="w">    </span><span class="n">Running</span><span class="p">,</span>
-<a id="__codelineno-21-4" name="__codelineno-21-4"></a><span class="w">    </span><span class="n">Complete</span><span class="p">,</span>
-<a id="__codelineno-21-5" name="__codelineno-21-5"></a><span class="w">    </span><span class="n">Failed</span><span class="p">,</span>
-<a id="__codelineno-21-6" name="__codelineno-21-6"></a><span class="w">    </span><span class="n">Cancelled</span><span class="p">,</span>
-<a id="__codelineno-21-7" name="__codelineno-21-7"></a><span class="p">}</span>
-</code></pre></div></td></tr></table></div>
-<h3 id="verificationspec">VerificationSpec</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-22-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-22-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-22-3"> 3</a></span>
@@ -3191,90 +3219,60 @@
 <span class="normal"><a href="#__codelineno-22-8"> 8</a></span>
 <span class="normal"><a href="#__codelineno-22-9"> 9</a></span>
 <span class="normal"><a href="#__codelineno-22-10">10</a></span>
-<span class="normal"><a href="#__codelineno-22-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">VerificationSpec</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-22-2" name="__codelineno-22-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">verification_type</span><span class="p">:</span><span class="w"> </span><span class="nc">VerificationType</span><span class="p">,</span>
-<a id="__codelineno-22-3" name="__codelineno-22-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">parameters</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-22-4" name="__codelineno-22-4"></a><span class="p">}</span>
-<a id="__codelineno-22-5" name="__codelineno-22-5"></a>
-<a id="__codelineno-22-6" name="__codelineno-22-6"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">VerificationType</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-22-7" name="__codelineno-22-7"></a><span class="w">    </span><span class="n">ShellCommand</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">command</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-22-8" name="__codelineno-22-8"></a><span class="w">    </span><span class="n">FileExists</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-22-9" name="__codelineno-22-9"></a><span class="w">    </span><span class="n">FileContains</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">content</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-22-10" name="__codelineno-22-10"></a><span class="w">    </span><span class="n">Custom</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">spec</span><span class="p">:</span><span class="w"> </span><span class="nc">serde_json</span><span class="p">::</span><span class="n">Value</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-22-11" name="__codelineno-22-11"></a><span class="p">}</span>
+<span class="normal"><a href="#__codelineno-22-11">11</a></span>
+<span class="normal"><a href="#__codelineno-22-12">12</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">Delegation</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-22-2" name="__codelineno-22-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">public_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-22-3" name="__codelineno-22-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">target_agent_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-22-4" name="__codelineno-22-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">objective</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-22-5" name="__codelineno-22-5"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">context</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-22-6" name="__codelineno-22-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">constraints</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-22-7" name="__codelineno-22-7"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">expected_output</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-22-8" name="__codelineno-22-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">task_id</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-22-9" name="__codelineno-22-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">planning_summary</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-22-10" name="__codelineno-22-10"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">verification_spec</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">VerificationSpec</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-22-11" name="__codelineno-22-11"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">isolation</span><span class="p">:</span><span class="w"> </span><span class="nc">DelegationIsolation</span><span class="p">,</span><span class="w"> </span><span class="c1">// Inherit (default) | Shared | Isolated</span>
+<a id="__codelineno-22-12" name="__codelineno-22-12"></a><span class="p">}</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="delegationstatus">DelegationStatus</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-23-1">1</a></span>
+<span class="normal"><a href="#__codelineno-23-2">2</a></span>
+<span class="normal"><a href="#__codelineno-23-3">3</a></span>
+<span class="normal"><a href="#__codelineno-23-4">4</a></span>
+<span class="normal"><a href="#__codelineno-23-5">5</a></span>
+<span class="normal"><a href="#__codelineno-23-6">6</a></span>
+<span class="normal"><a href="#__codelineno-23-7">7</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">DelegationStatus</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-23-2" name="__codelineno-23-2"></a><span class="w">    </span><span class="n">Pending</span><span class="p">,</span>
+<a id="__codelineno-23-3" name="__codelineno-23-3"></a><span class="w">    </span><span class="n">Running</span><span class="p">,</span>
+<a id="__codelineno-23-4" name="__codelineno-23-4"></a><span class="w">    </span><span class="n">Complete</span><span class="p">,</span>
+<a id="__codelineno-23-5" name="__codelineno-23-5"></a><span class="w">    </span><span class="n">Failed</span><span class="p">,</span>
+<a id="__codelineno-23-6" name="__codelineno-23-6"></a><span class="w">    </span><span class="n">Cancelled</span><span class="p">,</span>
+<a id="__codelineno-23-7" name="__codelineno-23-7"></a><span class="p">}</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="verificationspec">VerificationSpec</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-24-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-24-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-24-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-24-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-24-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-24-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-24-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-24-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-24-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-24-10">10</a></span>
+<span class="normal"><a href="#__codelineno-24-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">VerificationSpec</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-24-2" name="__codelineno-24-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">verification_type</span><span class="p">:</span><span class="w"> </span><span class="nc">VerificationType</span><span class="p">,</span>
+<a id="__codelineno-24-3" name="__codelineno-24-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">parameters</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-24-4" name="__codelineno-24-4"></a><span class="p">}</span>
+<a id="__codelineno-24-5" name="__codelineno-24-5"></a>
+<a id="__codelineno-24-6" name="__codelineno-24-6"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">VerificationType</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-24-7" name="__codelineno-24-7"></a><span class="w">    </span><span class="n">ShellCommand</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">command</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-24-8" name="__codelineno-24-8"></a><span class="w">    </span><span class="n">FileExists</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-24-9" name="__codelineno-24-9"></a><span class="w">    </span><span class="n">FileContains</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">content</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-24-10" name="__codelineno-24-10"></a><span class="w">    </span><span class="n">Custom</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">spec</span><span class="p">:</span><span class="w"> </span><span class="nc">serde_json</span><span class="p">::</span><span class="n">Value</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-24-11" name="__codelineno-24-11"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <h2 id="middleware">Middleware</h2>
 <h3 id="middleware-and-turnmiddleware">Middleware and TurnMiddleware</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-23-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-23-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-23-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-23-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-23-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-23-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-23-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-23-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-23-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-23-10">10</a></span>
-<span class="normal"><a href="#__codelineno-23-11">11</a></span>
-<span class="normal"><a href="#__codelineno-23-12">12</a></span>
-<span class="normal"><a href="#__codelineno-23-13">13</a></span>
-<span class="normal"><a href="#__codelineno-23-14">14</a></span>
-<span class="normal"><a href="#__codelineno-23-15">15</a></span>
-<span class="normal"><a href="#__codelineno-23-16">16</a></span>
-<span class="normal"><a href="#__codelineno-23-17">17</a></span>
-<span class="normal"><a href="#__codelineno-23-18">18</a></span>
-<span class="normal"><a href="#__codelineno-23-19">19</a></span>
-<span class="normal"><a href="#__codelineno-23-20">20</a></span>
-<span class="normal"><a href="#__codelineno-23-21">21</a></span>
-<span class="normal"><a href="#__codelineno-23-22">22</a></span>
-<span class="normal"><a href="#__codelineno-23-23">23</a></span>
-<span class="normal"><a href="#__codelineno-23-24">24</a></span>
-<span class="normal"><a href="#__codelineno-23-25">25</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1"></a><span class="sd">/// Agent-scoped: configuration and shared services.</span>
-<a id="__codelineno-23-2" name="__codelineno-23-2"></a><span class="k">pub</span><span class="w"> </span><span class="k">trait</span><span class="w"> </span><span class="n">Middleware</span><span class="p">:</span><span class="w"> </span><span class="nb">Send</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="nb">Sync</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-23-3" name="__codelineno-23-3"></a><span class="w">    </span><span class="k">fn</span><span class="w"> </span><span class="nf">name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="o">'</span><span class="nb">static</span><span class="w"> </span><span class="kt">str</span><span class="p">;</span>
-<a id="__codelineno-23-4" name="__codelineno-23-4"></a><span class="w">    </span><span class="k">fn</span><span class="w"> </span><span class="nf">begin_turn</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">TurnInfo</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Box</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">TurnMiddleware</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-23-5" name="__codelineno-23-5"></a><span class="w">    </span><span class="k">fn</span><span class="w"> </span><span class="nf">bind_agent</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">registry</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">ToolRegistry</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">events</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">EventSink</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
-<a id="__codelineno-23-6" name="__codelineno-23-6"></a><span class="w">    </span><span class="k">fn</span><span class="w"> </span><span class="nf">limits</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">SessionLimits</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nb">None</span><span class="w"> </span><span class="p">}</span>
-<a id="__codelineno-23-7" name="__codelineno-23-7"></a><span class="w">    </span><span class="k">fn</span><span class="w"> </span><span class="nf">budget_pricing</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">ModelPricing</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nb">None</span><span class="w"> </span><span class="p">}</span>
-<a id="__codelineno-23-8" name="__codelineno-23-8"></a><span class="p">}</span>
-<a id="__codelineno-23-9" name="__codelineno-23-9"></a>
-<a id="__codelineno-23-10" name="__codelineno-23-10"></a><span class="sd">/// One per run; all run state lives in `self`.</span>
-<a id="__codelineno-23-11" name="__codelineno-23-11"></a><span class="cp">#[async_trait]</span>
-<a id="__codelineno-23-12" name="__codelineno-23-12"></a><span class="k">pub</span><span class="w"> </span><span class="k">trait</span><span class="w"> </span><span class="n">TurnMiddleware</span><span class="p">:</span><span class="w"> </span><span class="nb">Send</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-23-13" name="__codelineno-23-13"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_turn_start</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">StepVerdict</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-23-14" name="__codelineno-23-14"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_step_start</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">StepVerdict</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-23-15" name="__codelineno-23-15"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_after_llm</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">reply</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">LlmResponse</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">ReplyVerdict</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-23-16" name="__codelineno-23-16"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_prepared_tool_calls</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">batch</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">PreparedBatch</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span>
-<a id="__codelineno-23-17" name="__codelineno-23-17"></a><span class="w">        </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">PreparedCallVerdict</span><span class="o">&gt;&gt;</span><span class="p">;</span>
-<a id="__codelineno-23-18" name="__codelineno-23-18"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_turn_end</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">EndVerdict</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-23-19" name="__codelineno-23-19"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_stopped</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">stop</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Stop</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">StopVerdict</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-23-20" name="__codelineno-23-20"></a><span class="p">}</span>
-<a id="__codelineno-23-21" name="__codelineno-23-21"></a>
-<a id="__codelineno-23-22" name="__codelineno-23-22"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">StepVerdict</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">Proceed</span><span class="p">,</span><span class="w"> </span><span class="n">Stop</span><span class="p">(</span><span class="n">Stop</span><span class="p">)</span><span class="w"> </span><span class="p">}</span>
-<a id="__codelineno-23-23" name="__codelineno-23-23"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ReplyVerdict</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">Proceed</span><span class="p">,</span><span class="w"> </span><span class="n">Stop</span><span class="p">(</span><span class="n">Stop</span><span class="p">),</span><span class="w"> </span><span class="n">Retry</span><span class="w"> </span><span class="p">}</span>
-<a id="__codelineno-23-24" name="__codelineno-23-24"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">EndVerdict</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">Finish</span><span class="p">,</span><span class="w"> </span><span class="n">Continue</span><span class="p">,</span><span class="w"> </span><span class="n">Stop</span><span class="p">(</span><span class="n">Stop</span><span class="p">)</span><span class="w"> </span><span class="p">}</span>
-<a id="__codelineno-23-25" name="__codelineno-23-25"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">StopVerdict</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">Pass</span><span class="p">,</span><span class="w"> </span><span class="n">Recover</span><span class="w"> </span><span class="p">}</span>
-</code></pre></div></td></tr></table></div>
-<p>See the <a href="../middleware/">Middleware guide</a> for what each hook may decide and for examples.</p>
-<h3 id="compositedriver">CompositeDriver</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-24-1">1</a></span>
-<span class="normal"><a href="#__codelineno-24-2">2</a></span>
-<span class="normal"><a href="#__codelineno-24-3">3</a></span>
-<span class="normal"><a href="#__codelineno-24-4">4</a></span>
-<span class="normal"><a href="#__codelineno-24-5">5</a></span>
-<span class="normal"><a href="#__codelineno-24-6">6</a></span>
-<span class="normal"><a href="#__codelineno-24-7">7</a></span>
-<span class="normal"><a href="#__codelineno-24-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">CompositeDriver</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-24-2" name="__codelineno-24-2"></a><span class="w">    </span><span class="c1">// The agent's middleware, in configured order</span>
-<a id="__codelineno-24-3" name="__codelineno-24-3"></a><span class="p">}</span>
-<a id="__codelineno-24-4" name="__codelineno-24-4"></a>
-<a id="__codelineno-24-5" name="__codelineno-24-5"></a><span class="k">impl</span><span class="w"> </span><span class="n">CompositeDriver</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-24-6" name="__codelineno-24-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">middleware</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">Middleware</span><span class="o">&gt;&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span><span class="p">;</span>
-<a id="__codelineno-24-7" name="__codelineno-24-7"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">begin_turn</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">info</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">TurnInfo</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">TurnStack</span><span class="p">;</span><span class="w"> </span><span class="c1">// the state of one run</span>
-<a id="__codelineno-24-8" name="__codelineno-24-8"></a><span class="p">}</span>
-</code></pre></div></td></tr></table></div>
-<h2 id="tools">Tools</h2>
-<h3 id="toolregistry">ToolRegistry</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-25-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-25-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-25-3"> 3</a></span>
@@ -3284,16 +3282,86 @@
 <span class="normal"><a href="#__codelineno-25-7"> 7</a></span>
 <span class="normal"><a href="#__codelineno-25-8"> 8</a></span>
 <span class="normal"><a href="#__codelineno-25-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-25-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ToolRegistry</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-25-2" name="__codelineno-25-2"></a><span class="w">    </span><span class="c1">// Registered tools</span>
-<a id="__codelineno-25-3" name="__codelineno-25-3"></a><span class="p">}</span>
-<a id="__codelineno-25-4" name="__codelineno-25-4"></a>
-<a id="__codelineno-25-5" name="__codelineno-25-5"></a><span class="k">impl</span><span class="w"> </span><span class="n">ToolRegistry</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-25-6" name="__codelineno-25-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">find</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">Tool</span><span class="o">&gt;&gt;</span><span class="p">;</span>
-<a id="__codelineno-25-7" name="__codelineno-25-7"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">names</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-25-8" name="__codelineno-25-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">definitions</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">chat</span><span class="p">::</span><span class="n">Tool</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-25-9" name="__codelineno-25-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">register</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">tool</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">Tool</span><span class="o">&gt;</span><span class="p">);</span>
-<a id="__codelineno-25-10" name="__codelineno-25-10"></a><span class="p">}</span>
+<span class="normal"><a href="#__codelineno-25-10">10</a></span>
+<span class="normal"><a href="#__codelineno-25-11">11</a></span>
+<span class="normal"><a href="#__codelineno-25-12">12</a></span>
+<span class="normal"><a href="#__codelineno-25-13">13</a></span>
+<span class="normal"><a href="#__codelineno-25-14">14</a></span>
+<span class="normal"><a href="#__codelineno-25-15">15</a></span>
+<span class="normal"><a href="#__codelineno-25-16">16</a></span>
+<span class="normal"><a href="#__codelineno-25-17">17</a></span>
+<span class="normal"><a href="#__codelineno-25-18">18</a></span>
+<span class="normal"><a href="#__codelineno-25-19">19</a></span>
+<span class="normal"><a href="#__codelineno-25-20">20</a></span>
+<span class="normal"><a href="#__codelineno-25-21">21</a></span>
+<span class="normal"><a href="#__codelineno-25-22">22</a></span>
+<span class="normal"><a href="#__codelineno-25-23">23</a></span>
+<span class="normal"><a href="#__codelineno-25-24">24</a></span>
+<span class="normal"><a href="#__codelineno-25-25">25</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1"></a><span class="sd">/// Agent-scoped: configuration and shared services.</span>
+<a id="__codelineno-25-2" name="__codelineno-25-2"></a><span class="k">pub</span><span class="w"> </span><span class="k">trait</span><span class="w"> </span><span class="n">Middleware</span><span class="p">:</span><span class="w"> </span><span class="nb">Send</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="nb">Sync</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-25-3" name="__codelineno-25-3"></a><span class="w">    </span><span class="k">fn</span><span class="w"> </span><span class="nf">name</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="o">'</span><span class="nb">static</span><span class="w"> </span><span class="kt">str</span><span class="p">;</span>
+<a id="__codelineno-25-4" name="__codelineno-25-4"></a><span class="w">    </span><span class="k">fn</span><span class="w"> </span><span class="nf">begin_turn</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">TurnInfo</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Box</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">TurnMiddleware</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-25-5" name="__codelineno-25-5"></a><span class="w">    </span><span class="k">fn</span><span class="w"> </span><span class="nf">bind_agent</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">registry</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">ToolRegistry</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">events</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">EventSink</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">{}</span>
+<a id="__codelineno-25-6" name="__codelineno-25-6"></a><span class="w">    </span><span class="k">fn</span><span class="w"> </span><span class="nf">limits</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">SessionLimits</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nb">None</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-25-7" name="__codelineno-25-7"></a><span class="w">    </span><span class="k">fn</span><span class="w"> </span><span class="nf">budget_pricing</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">ModelPricing</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nb">None</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-25-8" name="__codelineno-25-8"></a><span class="p">}</span>
+<a id="__codelineno-25-9" name="__codelineno-25-9"></a>
+<a id="__codelineno-25-10" name="__codelineno-25-10"></a><span class="sd">/// One per run; all run state lives in `self`.</span>
+<a id="__codelineno-25-11" name="__codelineno-25-11"></a><span class="cp">#[async_trait]</span>
+<a id="__codelineno-25-12" name="__codelineno-25-12"></a><span class="k">pub</span><span class="w"> </span><span class="k">trait</span><span class="w"> </span><span class="n">TurnMiddleware</span><span class="p">:</span><span class="w"> </span><span class="nb">Send</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-25-13" name="__codelineno-25-13"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_turn_start</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">StepVerdict</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-25-14" name="__codelineno-25-14"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_step_start</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">StepVerdict</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-25-15" name="__codelineno-25-15"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_after_llm</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">reply</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">LlmResponse</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">ReplyVerdict</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-25-16" name="__codelineno-25-16"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_prepared_tool_calls</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">batch</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">PreparedBatch</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span>
+<a id="__codelineno-25-17" name="__codelineno-25-17"></a><span class="w">        </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">PreparedCallVerdict</span><span class="o">&gt;&gt;</span><span class="p">;</span>
+<a id="__codelineno-25-18" name="__codelineno-25-18"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_turn_end</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">EndVerdict</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-25-19" name="__codelineno-25-19"></a><span class="w">    </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">on_stopped</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">cx</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">mut</span><span class="w"> </span><span class="n">HookCx</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">stop</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Stop</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">StopVerdict</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-25-20" name="__codelineno-25-20"></a><span class="p">}</span>
+<a id="__codelineno-25-21" name="__codelineno-25-21"></a>
+<a id="__codelineno-25-22" name="__codelineno-25-22"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">StepVerdict</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">Proceed</span><span class="p">,</span><span class="w"> </span><span class="n">Stop</span><span class="p">(</span><span class="n">Stop</span><span class="p">)</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-25-23" name="__codelineno-25-23"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ReplyVerdict</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">Proceed</span><span class="p">,</span><span class="w"> </span><span class="n">Stop</span><span class="p">(</span><span class="n">Stop</span><span class="p">),</span><span class="w"> </span><span class="n">Retry</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-25-24" name="__codelineno-25-24"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">EndVerdict</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">Finish</span><span class="p">,</span><span class="w"> </span><span class="n">Continue</span><span class="p">,</span><span class="w"> </span><span class="n">Stop</span><span class="p">(</span><span class="n">Stop</span><span class="p">)</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-25-25" name="__codelineno-25-25"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">StopVerdict</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">Pass</span><span class="p">,</span><span class="w"> </span><span class="n">Recover</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div></td></tr></table></div>
+<p>See the <a href="../middleware/">Middleware guide</a> for what each hook may decide and for examples.</p>
+<h3 id="compositedriver">CompositeDriver</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-26-1">1</a></span>
+<span class="normal"><a href="#__codelineno-26-2">2</a></span>
+<span class="normal"><a href="#__codelineno-26-3">3</a></span>
+<span class="normal"><a href="#__codelineno-26-4">4</a></span>
+<span class="normal"><a href="#__codelineno-26-5">5</a></span>
+<span class="normal"><a href="#__codelineno-26-6">6</a></span>
+<span class="normal"><a href="#__codelineno-26-7">7</a></span>
+<span class="normal"><a href="#__codelineno-26-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">CompositeDriver</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-26-2" name="__codelineno-26-2"></a><span class="w">    </span><span class="c1">// The agent's middleware, in configured order</span>
+<a id="__codelineno-26-3" name="__codelineno-26-3"></a><span class="p">}</span>
+<a id="__codelineno-26-4" name="__codelineno-26-4"></a>
+<a id="__codelineno-26-5" name="__codelineno-26-5"></a><span class="k">impl</span><span class="w"> </span><span class="n">CompositeDriver</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-26-6" name="__codelineno-26-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">new</span><span class="p">(</span><span class="n">middleware</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">Middleware</span><span class="o">&gt;&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">Self</span><span class="p">;</span>
+<a id="__codelineno-26-7" name="__codelineno-26-7"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">begin_turn</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">info</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">TurnInfo</span><span class="o">&lt;'</span><span class="nb">_</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">TurnStack</span><span class="p">;</span><span class="w"> </span><span class="c1">// the state of one run</span>
+<a id="__codelineno-26-8" name="__codelineno-26-8"></a><span class="p">}</span>
+</code></pre></div></td></tr></table></div>
+<h2 id="tools">Tools</h2>
+<h3 id="toolregistry">ToolRegistry</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-27-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-27-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-27-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-27-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-27-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-27-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-27-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-27-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-27-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-27-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ToolRegistry</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-27-2" name="__codelineno-27-2"></a><span class="w">    </span><span class="c1">// Registered tools</span>
+<a id="__codelineno-27-3" name="__codelineno-27-3"></a><span class="p">}</span>
+<a id="__codelineno-27-4" name="__codelineno-27-4"></a>
+<a id="__codelineno-27-5" name="__codelineno-27-5"></a><span class="k">impl</span><span class="w"> </span><span class="n">ToolRegistry</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-27-6" name="__codelineno-27-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">find</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">Tool</span><span class="o">&gt;&gt;</span><span class="p">;</span>
+<a id="__codelineno-27-7" name="__codelineno-27-7"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">names</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-27-8" name="__codelineno-27-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">definitions</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">chat</span><span class="p">::</span><span class="n">Tool</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-27-9" name="__codelineno-27-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">register</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">tool</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">Tool</span><span class="o">&gt;</span><span class="p">);</span>
+<a id="__codelineno-27-10" name="__codelineno-27-10"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <h3 id="built-in-tools">Built-in Tools</h3>
 <table>
@@ -3360,76 +3428,37 @@
 </table>
 <h2 id="configuration-types">Configuration Types</h2>
 <h3 id="agentconfig">AgentConfig</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-26-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-26-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-26-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-26-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-26-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-26-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-26-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-26-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-26-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-26-10">10</a></span>
-<span class="normal"><a href="#__codelineno-26-11">11</a></span>
-<span class="normal"><a href="#__codelineno-26-12">12</a></span>
-<span class="normal"><a href="#__codelineno-26-13">13</a></span>
-<span class="normal"><a href="#__codelineno-26-14">14</a></span>
-<span class="normal"><a href="#__codelineno-26-15">15</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">AgentConfig</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-26-2" name="__codelineno-26-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">provider</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">SessionProvider</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-26-3" name="__codelineno-26-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">event_sink</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">EventSink</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-26-4" name="__codelineno-26-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">agent_registry</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">AgentRegistry</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-26-5" name="__codelineno-26-5"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">default_mode</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">Mutex</span><span class="o">&lt;</span><span class="n">AgentMode</span><span class="o">&gt;&gt;</span><span class="p">,</span>
-<a id="__codelineno-26-6" name="__codelineno-26-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">tool_config</span><span class="p">:</span><span class="w"> </span><span class="nc">ToolConfig</span><span class="p">,</span>
-<a id="__codelineno-26-7" name="__codelineno-26-7"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">tool_registry</span><span class="p">:</span><span class="w"> </span><span class="nc">ToolRegistry</span><span class="p">,</span>
-<a id="__codelineno-26-8" name="__codelineno-26-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">middleware_drivers</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">Middleware</span><span class="o">&gt;&gt;</span><span class="p">,</span>
-<a id="__codelineno-26-9" name="__codelineno-26-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">mcp_servers</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">McpServerConfig</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-26-10" name="__codelineno-26-10"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">max_steps</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">usize</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-26-11" name="__codelineno-26-11"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">snapshot_policy</span><span class="p">:</span><span class="w"> </span><span class="nc">SnapshotPolicy</span><span class="p">,</span>
-<a id="__codelineno-26-12" name="__codelineno-26-12"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">permissions</span><span class="p">:</span><span class="w"> </span><span class="nc">Permissions</span><span class="p">,</span><span class="w"> </span><span class="c1">// ask / always_ask / timeout</span>
-<a id="__codelineno-26-13" name="__codelineno-26-13"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">execution_policy</span><span class="p">:</span><span class="w"> </span><span class="nc">RuntimeExecutionPolicy</span><span class="p">,</span>
-<a id="__codelineno-26-14" name="__codelineno-26-14"></a><span class="w">    </span><span class="c1">// ... more fields</span>
-<a id="__codelineno-26-15" name="__codelineno-26-15"></a><span class="p">}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-28-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-28-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-28-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-28-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-28-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-28-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-28-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-28-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-28-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-28-10">10</a></span>
+<span class="normal"><a href="#__codelineno-28-11">11</a></span>
+<span class="normal"><a href="#__codelineno-28-12">12</a></span>
+<span class="normal"><a href="#__codelineno-28-13">13</a></span>
+<span class="normal"><a href="#__codelineno-28-14">14</a></span>
+<span class="normal"><a href="#__codelineno-28-15">15</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">AgentConfig</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-28-2" name="__codelineno-28-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">provider</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">SessionProvider</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-28-3" name="__codelineno-28-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">event_sink</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">EventSink</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-28-4" name="__codelineno-28-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">agent_registry</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">AgentRegistry</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-28-5" name="__codelineno-28-5"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">default_mode</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">Mutex</span><span class="o">&lt;</span><span class="n">AgentMode</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+<a id="__codelineno-28-6" name="__codelineno-28-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">tool_config</span><span class="p">:</span><span class="w"> </span><span class="nc">ToolConfig</span><span class="p">,</span>
+<a id="__codelineno-28-7" name="__codelineno-28-7"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">tool_registry</span><span class="p">:</span><span class="w"> </span><span class="nc">ToolRegistry</span><span class="p">,</span>
+<a id="__codelineno-28-8" name="__codelineno-28-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">middleware_drivers</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Arc</span><span class="o">&lt;</span><span class="k">dyn</span><span class="w"> </span><span class="n">Middleware</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+<a id="__codelineno-28-9" name="__codelineno-28-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">mcp_servers</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">McpServerConfig</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-28-10" name="__codelineno-28-10"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">max_steps</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">usize</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-28-11" name="__codelineno-28-11"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">snapshot_policy</span><span class="p">:</span><span class="w"> </span><span class="nc">SnapshotPolicy</span><span class="p">,</span>
+<a id="__codelineno-28-12" name="__codelineno-28-12"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">permissions</span><span class="p">:</span><span class="w"> </span><span class="nc">Permissions</span><span class="p">,</span><span class="w"> </span><span class="c1">// ask / always_ask / timeout</span>
+<a id="__codelineno-28-13" name="__codelineno-28-13"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">execution_policy</span><span class="p">:</span><span class="w"> </span><span class="nc">RuntimeExecutionPolicy</span><span class="p">,</span>
+<a id="__codelineno-28-14" name="__codelineno-28-14"></a><span class="w">    </span><span class="c1">// ... more fields</span>
+<a id="__codelineno-28-15" name="__codelineno-28-15"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <h3 id="toolconfig">ToolConfig</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-27-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-27-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-27-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-27-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-27-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-27-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-27-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-27-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-27-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-27-10">10</a></span>
-<span class="normal"><a href="#__codelineno-27-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ToolConfig</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-27-2" name="__codelineno-27-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">policy</span><span class="p">:</span><span class="w"> </span><span class="nc">ToolPolicy</span><span class="p">,</span>
-<a id="__codelineno-27-3" name="__codelineno-27-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">allowlist</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;</span><span class="p">,</span>
-<a id="__codelineno-27-4" name="__codelineno-27-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">denylist</span><span class="p">:</span><span class="w"> </span><span class="nc">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-27-5" name="__codelineno-27-5"></a><span class="p">}</span>
-<a id="__codelineno-27-6" name="__codelineno-27-6"></a>
-<a id="__codelineno-27-7" name="__codelineno-27-7"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ToolPolicy</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-27-8" name="__codelineno-27-8"></a><span class="w">    </span><span class="n">BuiltInOnly</span><span class="p">,</span>
-<a id="__codelineno-27-9" name="__codelineno-27-9"></a><span class="w">    </span><span class="n">ProviderOnly</span><span class="p">,</span>
-<a id="__codelineno-27-10" name="__codelineno-27-10"></a><span class="w">    </span><span class="n">BuiltInAndProvider</span><span class="p">,</span>
-<a id="__codelineno-27-11" name="__codelineno-27-11"></a><span class="p">}</span>
-</code></pre></div></td></tr></table></div>
-<h3 id="executionpolicy">ExecutionPolicy</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-28-1">1</a></span>
-<span class="normal"><a href="#__codelineno-28-2">2</a></span>
-<span class="normal"><a href="#__codelineno-28-3">3</a></span>
-<span class="normal"><a href="#__codelineno-28-4">4</a></span>
-<span class="normal"><a href="#__codelineno-28-5">5</a></span>
-<span class="normal"><a href="#__codelineno-28-6">6</a></span>
-<span class="normal"><a href="#__codelineno-28-7">7</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ExecutionPolicy</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-28-2" name="__codelineno-28-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">tool_output</span><span class="p">:</span><span class="w"> </span><span class="nc">ToolOutputConfig</span><span class="p">,</span>
-<a id="__codelineno-28-3" name="__codelineno-28-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">pruning</span><span class="p">:</span><span class="w"> </span><span class="nc">PruningConfig</span><span class="p">,</span>
-<a id="__codelineno-28-4" name="__codelineno-28-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">compaction</span><span class="p">:</span><span class="w"> </span><span class="nc">CompactionConfig</span><span class="p">,</span>
-<a id="__codelineno-28-5" name="__codelineno-28-5"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">snapshot</span><span class="p">:</span><span class="w"> </span><span class="nc">SnapshotBackendConfig</span><span class="p">,</span>
-<a id="__codelineno-28-6" name="__codelineno-28-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">rate_limit</span><span class="p">:</span><span class="w"> </span><span class="nc">RateLimitConfig</span><span class="p">,</span>
-<a id="__codelineno-28-7" name="__codelineno-28-7"></a><span class="p">}</span>
-</code></pre></div></td></tr></table></div>
-<h2 id="error-handling">Error Handling</h2>
-<h3 id="agenterror">AgentError</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-29-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-29-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-29-3"> 3</a></span>
@@ -3440,69 +3469,35 @@
 <span class="normal"><a href="#__codelineno-29-8"> 8</a></span>
 <span class="normal"><a href="#__codelineno-29-9"> 9</a></span>
 <span class="normal"><a href="#__codelineno-29-10">10</a></span>
-<span class="normal"><a href="#__codelineno-29-11">11</a></span>
-<span class="normal"><a href="#__codelineno-29-12">12</a></span>
-<span class="normal"><a href="#__codelineno-29-13">13</a></span>
-<span class="normal"><a href="#__codelineno-29-14">14</a></span>
-<span class="normal"><a href="#__codelineno-29-15">15</a></span>
-<span class="normal"><a href="#__codelineno-29-16">16</a></span>
-<span class="normal"><a href="#__codelineno-29-17">17</a></span>
-<span class="normal"><a href="#__codelineno-29-18">18</a></span>
-<span class="normal"><a href="#__codelineno-29-19">19</a></span>
-<span class="normal"><a href="#__codelineno-29-20">20</a></span>
-<span class="normal"><a href="#__codelineno-29-21">21</a></span>
-<span class="normal"><a href="#__codelineno-29-22">22</a></span>
-<span class="normal"><a href="#__codelineno-29-23">23</a></span>
-<span class="normal"><a href="#__codelineno-29-24">24</a></span>
-<span class="normal"><a href="#__codelineno-29-25">25</a></span>
-<span class="normal"><a href="#__codelineno-29-26">26</a></span>
-<span class="normal"><a href="#__codelineno-29-27">27</a></span>
-<span class="normal"><a href="#__codelineno-29-28">28</a></span>
-<span class="normal"><a href="#__codelineno-29-29">29</a></span>
-<span class="normal"><a href="#__codelineno-29-30">30</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">AgentError</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-29-2" name="__codelineno-29-2"></a><span class="w">    </span><span class="c1">// Core errors</span>
-<a id="__codelineno-29-3" name="__codelineno-29-3"></a><span class="w">    </span><span class="n">InternalError</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-4" name="__codelineno-29-4"></a><span class="w">    </span><span class="n">InvalidConfig</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-5" name="__codelineno-29-5"></a><span class="w">    </span><span class="n">NotFound</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<span class="normal"><a href="#__codelineno-29-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ToolConfig</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-29-2" name="__codelineno-29-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">policy</span><span class="p">:</span><span class="w"> </span><span class="nc">ToolPolicy</span><span class="p">,</span>
+<a id="__codelineno-29-3" name="__codelineno-29-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">allowlist</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+<a id="__codelineno-29-4" name="__codelineno-29-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">denylist</span><span class="p">:</span><span class="w"> </span><span class="nc">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-29-5" name="__codelineno-29-5"></a><span class="p">}</span>
 <a id="__codelineno-29-6" name="__codelineno-29-6"></a>
-<a id="__codelineno-29-7" name="__codelineno-29-7"></a><span class="w">    </span><span class="c1">// Session errors</span>
-<a id="__codelineno-29-8" name="__codelineno-29-8"></a><span class="w">    </span><span class="n">SessionNotFound</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-9" name="__codelineno-29-9"></a><span class="w">    </span><span class="n">SessionNotActive</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-10" name="__codelineno-29-10"></a><span class="w">    </span><span class="n">SessionLimitReached</span><span class="p">,</span>
-<a id="__codelineno-29-11" name="__codelineno-29-11"></a>
-<a id="__codelineno-29-12" name="__codelineno-29-12"></a><span class="w">    </span><span class="c1">// Tool errors</span>
-<a id="__codelineno-29-13" name="__codelineno-29-13"></a><span class="w">    </span><span class="n">ToolNotFound</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-14" name="__codelineno-29-14"></a><span class="w">    </span><span class="n">ToolPermissionDenied</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-15" name="__codelineno-29-15"></a><span class="w">    </span><span class="n">ToolExecutionFailed</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-16" name="__codelineno-29-16"></a>
-<a id="__codelineno-29-17" name="__codelineno-29-17"></a><span class="w">    </span><span class="c1">// LLM errors</span>
-<a id="__codelineno-29-18" name="__codelineno-29-18"></a><span class="w">    </span><span class="n">LLMProviderError</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-19" name="__codelineno-29-19"></a><span class="w">    </span><span class="n">LLMRateLimit</span><span class="p">,</span>
-<a id="__codelineno-29-20" name="__codelineno-29-20"></a><span class="w">    </span><span class="n">LLMContextExceeded</span><span class="p">,</span>
-<a id="__codelineno-29-21" name="__codelineno-29-21"></a>
-<a id="__codelineno-29-22" name="__codelineno-29-22"></a><span class="w">    </span><span class="c1">// Delegation errors</span>
-<a id="__codelineno-29-23" name="__codelineno-29-23"></a><span class="w">    </span><span class="n">DelegationNotFound</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-24" name="__codelineno-29-24"></a><span class="w">    </span><span class="n">DelegationFailed</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-25" name="__codelineno-29-25"></a><span class="w">    </span><span class="n">VerificationFailed</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-26" name="__codelineno-29-26"></a>
-<a id="__codelineno-29-27" name="__codelineno-29-27"></a><span class="w">    </span><span class="c1">// Permission errors</span>
-<a id="__codelineno-29-28" name="__codelineno-29-28"></a><span class="w">    </span><span class="n">PermissionDenied</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
-<a id="__codelineno-29-29" name="__codelineno-29-29"></a><span class="w">    </span><span class="n">PermissionCancelled</span><span class="p">,</span>
-<a id="__codelineno-29-30" name="__codelineno-29-30"></a><span class="p">}</span>
+<a id="__codelineno-29-7" name="__codelineno-29-7"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ToolPolicy</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-29-8" name="__codelineno-29-8"></a><span class="w">    </span><span class="n">BuiltInOnly</span><span class="p">,</span>
+<a id="__codelineno-29-9" name="__codelineno-29-9"></a><span class="w">    </span><span class="n">ProviderOnly</span><span class="p">,</span>
+<a id="__codelineno-29-10" name="__codelineno-29-10"></a><span class="w">    </span><span class="n">BuiltInAndProvider</span><span class="p">,</span>
+<a id="__codelineno-29-11" name="__codelineno-29-11"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
-<h2 id="acp-agent-client-protocol">ACP (Agent Client Protocol)</h2>
-<h3 id="transport">Transport</h3>
+<h3 id="executionpolicy">ExecutionPolicy</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-30-1">1</a></span>
 <span class="normal"><a href="#__codelineno-30-2">2</a></span>
 <span class="normal"><a href="#__codelineno-30-3">3</a></span>
 <span class="normal"><a href="#__codelineno-30-4">4</a></span>
-<span class="normal"><a href="#__codelineno-30-5">5</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1"></a><span class="c1">// Stdio transport</span>
-<a id="__codelineno-30-2" name="__codelineno-30-2"></a><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">serve_stdio</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">LocalAgentHandle</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-30-3" name="__codelineno-30-3"></a>
-<a id="__codelineno-30-4" name="__codelineno-30-4"></a><span class="c1">// WebSocket transport</span>
-<a id="__codelineno-30-5" name="__codelineno-30-5"></a><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">serve_websocket</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">LocalAgentHandle</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">addr</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="p">;</span>
+<span class="normal"><a href="#__codelineno-30-5">5</a></span>
+<span class="normal"><a href="#__codelineno-30-6">6</a></span>
+<span class="normal"><a href="#__codelineno-30-7">7</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ExecutionPolicy</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-30-2" name="__codelineno-30-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">tool_output</span><span class="p">:</span><span class="w"> </span><span class="nc">ToolOutputConfig</span><span class="p">,</span>
+<a id="__codelineno-30-3" name="__codelineno-30-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">pruning</span><span class="p">:</span><span class="w"> </span><span class="nc">PruningConfig</span><span class="p">,</span>
+<a id="__codelineno-30-4" name="__codelineno-30-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">compaction</span><span class="p">:</span><span class="w"> </span><span class="nc">CompactionConfig</span><span class="p">,</span>
+<a id="__codelineno-30-5" name="__codelineno-30-5"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">snapshot</span><span class="p">:</span><span class="w"> </span><span class="nc">SnapshotBackendConfig</span><span class="p">,</span>
+<a id="__codelineno-30-6" name="__codelineno-30-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">rate_limit</span><span class="p">:</span><span class="w"> </span><span class="nc">RateLimitConfig</span><span class="p">,</span>
+<a id="__codelineno-30-7" name="__codelineno-30-7"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
-<h3 id="rpc-messages">RPC Messages</h3>
+<h2 id="error-handling">Error Handling</h2>
+<h3 id="agenterror">AgentError</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-31-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-31-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-31-3"> 3</a></span>
@@ -3513,17 +3508,90 @@
 <span class="normal"><a href="#__codelineno-31-8"> 8</a></span>
 <span class="normal"><a href="#__codelineno-31-9"> 9</a></span>
 <span class="normal"><a href="#__codelineno-31-10">10</a></span>
-<span class="normal"><a href="#__codelineno-31-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RpcRequest</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-31-2" name="__codelineno-31-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-31-3" name="__codelineno-31-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">method</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-31-4" name="__codelineno-31-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">params</span><span class="p">:</span><span class="w"> </span><span class="nc">serde_json</span><span class="p">::</span><span class="n">Value</span><span class="p">,</span>
-<a id="__codelineno-31-5" name="__codelineno-31-5"></a><span class="p">}</span>
+<span class="normal"><a href="#__codelineno-31-11">11</a></span>
+<span class="normal"><a href="#__codelineno-31-12">12</a></span>
+<span class="normal"><a href="#__codelineno-31-13">13</a></span>
+<span class="normal"><a href="#__codelineno-31-14">14</a></span>
+<span class="normal"><a href="#__codelineno-31-15">15</a></span>
+<span class="normal"><a href="#__codelineno-31-16">16</a></span>
+<span class="normal"><a href="#__codelineno-31-17">17</a></span>
+<span class="normal"><a href="#__codelineno-31-18">18</a></span>
+<span class="normal"><a href="#__codelineno-31-19">19</a></span>
+<span class="normal"><a href="#__codelineno-31-20">20</a></span>
+<span class="normal"><a href="#__codelineno-31-21">21</a></span>
+<span class="normal"><a href="#__codelineno-31-22">22</a></span>
+<span class="normal"><a href="#__codelineno-31-23">23</a></span>
+<span class="normal"><a href="#__codelineno-31-24">24</a></span>
+<span class="normal"><a href="#__codelineno-31-25">25</a></span>
+<span class="normal"><a href="#__codelineno-31-26">26</a></span>
+<span class="normal"><a href="#__codelineno-31-27">27</a></span>
+<span class="normal"><a href="#__codelineno-31-28">28</a></span>
+<span class="normal"><a href="#__codelineno-31-29">29</a></span>
+<span class="normal"><a href="#__codelineno-31-30">30</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">AgentError</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-31-2" name="__codelineno-31-2"></a><span class="w">    </span><span class="c1">// Core errors</span>
+<a id="__codelineno-31-3" name="__codelineno-31-3"></a><span class="w">    </span><span class="n">InternalError</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-4" name="__codelineno-31-4"></a><span class="w">    </span><span class="n">InvalidConfig</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-5" name="__codelineno-31-5"></a><span class="w">    </span><span class="n">NotFound</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
 <a id="__codelineno-31-6" name="__codelineno-31-6"></a>
-<a id="__codelineno-31-7" name="__codelineno-31-7"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RpcResponse</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-31-8" name="__codelineno-31-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-31-9" name="__codelineno-31-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">result</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">serde_json</span><span class="p">::</span><span class="n">Value</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-31-10" name="__codelineno-31-10"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">error</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">RpcError</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-31-11" name="__codelineno-31-11"></a><span class="p">}</span>
+<a id="__codelineno-31-7" name="__codelineno-31-7"></a><span class="w">    </span><span class="c1">// Session errors</span>
+<a id="__codelineno-31-8" name="__codelineno-31-8"></a><span class="w">    </span><span class="n">SessionNotFound</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-9" name="__codelineno-31-9"></a><span class="w">    </span><span class="n">SessionNotActive</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-10" name="__codelineno-31-10"></a><span class="w">    </span><span class="n">SessionLimitReached</span><span class="p">,</span>
+<a id="__codelineno-31-11" name="__codelineno-31-11"></a>
+<a id="__codelineno-31-12" name="__codelineno-31-12"></a><span class="w">    </span><span class="c1">// Tool errors</span>
+<a id="__codelineno-31-13" name="__codelineno-31-13"></a><span class="w">    </span><span class="n">ToolNotFound</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-14" name="__codelineno-31-14"></a><span class="w">    </span><span class="n">ToolPermissionDenied</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-15" name="__codelineno-31-15"></a><span class="w">    </span><span class="n">ToolExecutionFailed</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-16" name="__codelineno-31-16"></a>
+<a id="__codelineno-31-17" name="__codelineno-31-17"></a><span class="w">    </span><span class="c1">// LLM errors</span>
+<a id="__codelineno-31-18" name="__codelineno-31-18"></a><span class="w">    </span><span class="n">LLMProviderError</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-19" name="__codelineno-31-19"></a><span class="w">    </span><span class="n">LLMRateLimit</span><span class="p">,</span>
+<a id="__codelineno-31-20" name="__codelineno-31-20"></a><span class="w">    </span><span class="n">LLMContextExceeded</span><span class="p">,</span>
+<a id="__codelineno-31-21" name="__codelineno-31-21"></a>
+<a id="__codelineno-31-22" name="__codelineno-31-22"></a><span class="w">    </span><span class="c1">// Delegation errors</span>
+<a id="__codelineno-31-23" name="__codelineno-31-23"></a><span class="w">    </span><span class="n">DelegationNotFound</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-24" name="__codelineno-31-24"></a><span class="w">    </span><span class="n">DelegationFailed</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-25" name="__codelineno-31-25"></a><span class="w">    </span><span class="n">VerificationFailed</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-26" name="__codelineno-31-26"></a>
+<a id="__codelineno-31-27" name="__codelineno-31-27"></a><span class="w">    </span><span class="c1">// Permission errors</span>
+<a id="__codelineno-31-28" name="__codelineno-31-28"></a><span class="w">    </span><span class="n">PermissionDenied</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<a id="__codelineno-31-29" name="__codelineno-31-29"></a><span class="w">    </span><span class="n">PermissionCancelled</span><span class="p">,</span>
+<a id="__codelineno-31-30" name="__codelineno-31-30"></a><span class="p">}</span>
+</code></pre></div></td></tr></table></div>
+<h2 id="acp-agent-client-protocol">ACP (Agent Client Protocol)</h2>
+<h3 id="transport">Transport</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-32-1">1</a></span>
+<span class="normal"><a href="#__codelineno-32-2">2</a></span>
+<span class="normal"><a href="#__codelineno-32-3">3</a></span>
+<span class="normal"><a href="#__codelineno-32-4">4</a></span>
+<span class="normal"><a href="#__codelineno-32-5">5</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1"></a><span class="c1">// Stdio transport</span>
+<a id="__codelineno-32-2" name="__codelineno-32-2"></a><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">serve_stdio</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">LocalAgentHandle</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-32-3" name="__codelineno-32-3"></a>
+<a id="__codelineno-32-4" name="__codelineno-32-4"></a><span class="c1">// WebSocket transport</span>
+<a id="__codelineno-32-5" name="__codelineno-32-5"></a><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">serve_websocket</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="nc">Arc</span><span class="o">&lt;</span><span class="n">LocalAgentHandle</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">addr</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="p">;</span>
+</code></pre></div></td></tr></table></div>
+<h3 id="rpc-messages">RPC Messages</h3>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-33-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-33-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-33-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-33-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-33-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-33-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-33-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-33-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-33-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-33-10">10</a></span>
+<span class="normal"><a href="#__codelineno-33-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RpcRequest</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-33-2" name="__codelineno-33-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-33-3" name="__codelineno-33-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">method</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-33-4" name="__codelineno-33-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">params</span><span class="p">:</span><span class="w"> </span><span class="nc">serde_json</span><span class="p">::</span><span class="n">Value</span><span class="p">,</span>
+<a id="__codelineno-33-5" name="__codelineno-33-5"></a><span class="p">}</span>
+<a id="__codelineno-33-6" name="__codelineno-33-6"></a>
+<a id="__codelineno-33-7" name="__codelineno-33-7"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RpcResponse</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-33-8" name="__codelineno-33-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-33-9" name="__codelineno-33-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">result</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">serde_json</span><span class="p">::</span><span class="n">Value</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-33-10" name="__codelineno-33-10"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">error</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">RpcError</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-33-11" name="__codelineno-33-11"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <h3 id="turn-usage-on-sessionprompt">Turn usage on <code>session/prompt</code></h3>
 <p>The <code>session/prompt</code> response carries <code>usage</code> with the token counts of the execution cycle that answered the prompt:</p>
@@ -3567,27 +3635,27 @@
 <li><strong>Every stop reason.</strong> The field is set for end of turn, cancelled, refusal, budget or price limit, and compaction-only (<code>/compact</code>) responses, and counts what was incurred up to that point (a cancelled turn reports the requests that had already settled).</li>
 <li>The counts come from the cycle's settled accounting attempts (the same ledger as the cost accounting above), so they agree with the cycle's recorded spend.</li>
 </ul>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-32-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-32-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-32-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-32-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-32-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-32-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-32-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-32-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-32-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-32-10">10</a></span>
-<span class="normal"><a href="#__codelineno-32-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1"></a><span class="p">{</span>
-<a id="__codelineno-32-2" name="__codelineno-32-2"></a><span class="w">  </span><span class="nt">"stopReason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"end_turn"</span><span class="p">,</span>
-<a id="__codelineno-32-3" name="__codelineno-32-3"></a><span class="w">  </span><span class="nt">"usage"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-32-4" name="__codelineno-32-4"></a><span class="w">    </span><span class="nt">"totalTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">1800</span><span class="p">,</span>
-<a id="__codelineno-32-5" name="__codelineno-32-5"></a><span class="w">    </span><span class="nt">"inputTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">1500</span><span class="p">,</span>
-<a id="__codelineno-32-6" name="__codelineno-32-6"></a><span class="w">    </span><span class="nt">"outputTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">300</span><span class="p">,</span>
-<a id="__codelineno-32-7" name="__codelineno-32-7"></a><span class="w">    </span><span class="nt">"thoughtTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
-<a id="__codelineno-32-8" name="__codelineno-32-8"></a><span class="w">    </span><span class="nt">"cachedReadTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
-<a id="__codelineno-32-9" name="__codelineno-32-9"></a><span class="w">    </span><span class="nt">"cachedWriteTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span>
-<a id="__codelineno-32-10" name="__codelineno-32-10"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-32-11" name="__codelineno-32-11"></a><span class="p">}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-34-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-34-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-34-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-34-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-34-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-34-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-34-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-34-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-34-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-34-10">10</a></span>
+<span class="normal"><a href="#__codelineno-34-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1"></a><span class="p">{</span>
+<a id="__codelineno-34-2" name="__codelineno-34-2"></a><span class="w">  </span><span class="nt">"stopReason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"end_turn"</span><span class="p">,</span>
+<a id="__codelineno-34-3" name="__codelineno-34-3"></a><span class="w">  </span><span class="nt">"usage"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-34-4" name="__codelineno-34-4"></a><span class="w">    </span><span class="nt">"totalTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">1800</span><span class="p">,</span>
+<a id="__codelineno-34-5" name="__codelineno-34-5"></a><span class="w">    </span><span class="nt">"inputTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">1500</span><span class="p">,</span>
+<a id="__codelineno-34-6" name="__codelineno-34-6"></a><span class="w">    </span><span class="nt">"outputTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">300</span><span class="p">,</span>
+<a id="__codelineno-34-7" name="__codelineno-34-7"></a><span class="w">    </span><span class="nt">"thoughtTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-34-8" name="__codelineno-34-8"></a><span class="w">    </span><span class="nt">"cachedReadTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-34-9" name="__codelineno-34-9"></a><span class="w">    </span><span class="nt">"cachedWriteTokens"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span>
+<a id="__codelineno-34-10" name="__codelineno-34-10"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-34-11" name="__codelineno-34-11"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <h3 id="session-cursors-and-fork-at-a-cursor">Session cursors and fork at a cursor</h3>
 <p>A client that advertises <code>clientCapabilities.session.cursors</code> receives a <code>cursor_update</code> for each position it can address in a session's timeline. Clients that omit the capability (or send <code>null</code>) receive none, live or replayed.</p>
@@ -3664,28 +3732,28 @@
 <p><strong>Remote-hosted sessions.</strong> When the source session is hosted on another mesh node, that node creates the fork (so the fork is hosted there) and the forking node records it as a remote session, so <code>session/load</code> works on the returned id. The target rules are the same, and a rejected request creates no session on either node. The owner's refusals keep their error code and data: <code>-32602</code> for an invalid target, <code>-32600</code> with <code>code</code> <code>owner_transferred</code> or <code>workspace_archived</code> for a read-only source.</p>
 <p>Of the request's <code>_meta</code>, only <code>querymt.message_id</code> is forwarded. Workspace options (<code>querymt.sessionWorkspace</code>) are not: such a request fails with <code>-32602</code> (<code>data.code</code> <code>remote_fork_workspace_options</code>) and creates nothing, instead of forking without the requested isolation. The owner applies its own workspace policy, so a source that is managed there stays isolated.</p>
 <p>Once the owner has created the fork it is a session there, as a local fork is. If the forking node cannot attach it right away, the request still succeeds and <code>session/load</code> connects it from the recorded bookmark.</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-33-1">1</a></span>
-<span class="normal"><a href="#__codelineno-33-2">2</a></span>
-<span class="normal"><a href="#__codelineno-33-3">3</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1"></a><span class="p">{</span><span class="nt">"sessionUpdate"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cursor_update"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cursorId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;opaque&gt;"</span><span class="p">,</span>
-<a id="__codelineno-33-2" name="__codelineno-33-2"></a><span class="w"> </span><span class="nt">"anchor"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent_message"</span><span class="p">,</span><span class="w"> </span><span class="nt">"messageId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"position"</span><span class="p">:</span><span class="w"> </span><span class="s2">"after"</span><span class="p">},</span>
-<a id="__codelineno-33-3" name="__codelineno-33-3"></a><span class="w"> </span><span class="nt">"capabilities"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"fork"</span><span class="p">:</span><span class="w"> </span><span class="p">{}}}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-35-1">1</a></span>
+<span class="normal"><a href="#__codelineno-35-2">2</a></span>
+<span class="normal"><a href="#__codelineno-35-3">3</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1"></a><span class="p">{</span><span class="nt">"sessionUpdate"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cursor_update"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cursorId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;opaque&gt;"</span><span class="p">,</span>
+<a id="__codelineno-35-2" name="__codelineno-35-2"></a><span class="w"> </span><span class="nt">"anchor"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"agent_message"</span><span class="p">,</span><span class="w"> </span><span class="nt">"messageId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"position"</span><span class="p">:</span><span class="w"> </span><span class="s2">"after"</span><span class="p">},</span>
+<a id="__codelineno-35-3" name="__codelineno-35-3"></a><span class="w"> </span><span class="nt">"capabilities"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"fork"</span><span class="p">:</span><span class="w"> </span><span class="p">{}}}</span>
 </code></pre></div></td></tr></table></div>
 <p><strong>Snapshots and history pages.</strong> The <code>querymt/sessionLoadSnapshot.v1</code> object in a <code>session/load</code> response and each <code>querymt/session/history</code> response carry <code>cursorUpdates</code>: the same cursors, with the same ids, that replaying the events they hold announces, each once, in event order. Each element is a <code>cursor_update</code> without the <code>sessionUpdate</code> tag. A load replaces a client's cursors with its list; a page adds its own. A client that did not advertise <code>session.cursors</code> receives no <code>cursorUpdates</code>, and one that did not advertise <code>compaction</code> receives no compaction cursors (it was never sent the compactions they follow).</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-34-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1"></a><span class="p">{</span><span class="nt">"method"</span><span class="p">:</span><span class="w"> </span><span class="s2">"session/fork"</span><span class="p">,</span><span class="w"> </span><span class="nt">"params"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"sessionId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cwd"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/work"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cursorId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;opaque&gt;"</span><span class="p">}}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-36-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1"></a><span class="p">{</span><span class="nt">"method"</span><span class="p">:</span><span class="w"> </span><span class="s2">"session/fork"</span><span class="p">,</span><span class="w"> </span><span class="nt">"params"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"sessionId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cwd"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/work"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cursorId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;opaque&gt;"</span><span class="p">}}</span>
 </code></pre></div></td></tr></table></div>
 <h3 id="subagent-updates-for-delegations">Subagent updates for delegations</h3>
 <p>A client that advertises the top-level <code>clientCapabilities.subagents</code> capability (omitted or <code>null</code> means unsupported) receives each delegated child session as a <code>subagent_update</code> sent on the <strong>parent</strong> session. See <a href="../delegation/#subagents-over-acp">Delegation</a> for the lifecycle and the full mapping.</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-35-1">1</a></span>
-<span class="normal"><a href="#__codelineno-35-2">2</a></span>
-<span class="normal"><a href="#__codelineno-35-3">3</a></span>
-<span class="normal"><a href="#__codelineno-35-4">4</a></span>
-<span class="normal"><a href="#__codelineno-35-5">5</a></span>
-<span class="normal"><a href="#__codelineno-35-6">6</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1"></a><span class="p">{</span><span class="nt">"sessionUpdate"</span><span class="p">:</span><span class="w"> </span><span class="s2">"subagent_update"</span><span class="p">,</span><span class="w"> </span><span class="nt">"sessionId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;child session id&gt;"</span><span class="p">,</span>
-<a id="__codelineno-35-2" name="__codelineno-35-2"></a><span class="w"> </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"coder"</span><span class="p">,</span><span class="w"> </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"fix the build"</span><span class="p">,</span>
-<a id="__codelineno-35-3" name="__codelineno-35-3"></a><span class="w"> </span><span class="nt">"state"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"state"</span><span class="p">:</span><span class="w"> </span><span class="s2">"running"</span><span class="p">},</span>
-<a id="__codelineno-35-4" name="__codelineno-35-4"></a><span class="w"> </span><span class="nt">"capabilities"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"cancel"</span><span class="p">:</span><span class="w"> </span><span class="p">{}},</span>
-<a id="__codelineno-35-5" name="__codelineno-35-5"></a><span class="w"> </span><span class="nt">"_meta"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"querymt"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"delegationId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"stage"</span><span class="p">:</span><span class="w"> </span><span class="s2">"verifying"</span><span class="p">,</span><span class="w"> </span><span class="nt">"modelId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpt-5"</span><span class="p">,</span>
-<a id="__codelineno-35-6" name="__codelineno-35-6"></a><span class="w">                       </span><span class="nt">"providerNodeId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpu-node"</span><span class="p">,</span><span class="w"> </span><span class="nt">"requestedAt"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"forkedAt"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"updatedAt"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">}}}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-37-1">1</a></span>
+<span class="normal"><a href="#__codelineno-37-2">2</a></span>
+<span class="normal"><a href="#__codelineno-37-3">3</a></span>
+<span class="normal"><a href="#__codelineno-37-4">4</a></span>
+<span class="normal"><a href="#__codelineno-37-5">5</a></span>
+<span class="normal"><a href="#__codelineno-37-6">6</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1"></a><span class="p">{</span><span class="nt">"sessionUpdate"</span><span class="p">:</span><span class="w"> </span><span class="s2">"subagent_update"</span><span class="p">,</span><span class="w"> </span><span class="nt">"sessionId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;child session id&gt;"</span><span class="p">,</span>
+<a id="__codelineno-37-2" name="__codelineno-37-2"></a><span class="w"> </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"coder"</span><span class="p">,</span><span class="w"> </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"fix the build"</span><span class="p">,</span>
+<a id="__codelineno-37-3" name="__codelineno-37-3"></a><span class="w"> </span><span class="nt">"state"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"state"</span><span class="p">:</span><span class="w"> </span><span class="s2">"running"</span><span class="p">},</span>
+<a id="__codelineno-37-4" name="__codelineno-37-4"></a><span class="w"> </span><span class="nt">"capabilities"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"cancel"</span><span class="p">:</span><span class="w"> </span><span class="p">{}},</span>
+<a id="__codelineno-37-5" name="__codelineno-37-5"></a><span class="w"> </span><span class="nt">"_meta"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"querymt"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"delegationId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"stage"</span><span class="p">:</span><span class="w"> </span><span class="s2">"verifying"</span><span class="p">,</span><span class="w"> </span><span class="nt">"modelId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpt-5"</span><span class="p">,</span>
+<a id="__codelineno-37-6" name="__codelineno-37-6"></a><span class="w">                       </span><span class="nt">"providerNodeId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gpu-node"</span><span class="p">,</span><span class="w"> </span><span class="nt">"requestedAt"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"forkedAt"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"updatedAt"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">}}}</span>
 </code></pre></div></td></tr></table></div>
 <ul>
 <li><strong>Ordering.</strong> The announcement arrives before any live event of the child and before any update that references the child. A child event that reaches the connection first is preceded by the announcement.</li>
@@ -3698,21 +3766,21 @@
 <p>Clients without the capability receive no <code>subagent_update</code>, no session reference and no failed status update. They still receive the delegate tool call and the child session's events.</p>
 <h3 id="session-plans-in-sessionlist">Session plans in <code>session/list</code></h3>
 <p>A session picker can show each session's todo progress without loading the session. <code>session/list</code> entries for local sessions carry the session's current plans under the top-level <code>_meta</code> key <code>querymt/plans</code>, an array of ACP plan content objects. Today it holds one <code>items</code> plan, the todo list:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-36-1">1</a></span>
-<span class="normal"><a href="#__codelineno-36-2">2</a></span>
-<span class="normal"><a href="#__codelineno-36-3">3</a></span>
-<span class="normal"><a href="#__codelineno-36-4">4</a></span>
-<span class="normal"><a href="#__codelineno-36-5">5</a></span>
-<span class="normal"><a href="#__codelineno-36-6">6</a></span>
-<span class="normal"><a href="#__codelineno-36-7">7</a></span>
-<span class="normal"><a href="#__codelineno-36-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1"></a><span class="p">{</span><span class="nt">"sessionId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span>
-<a id="__codelineno-36-2" name="__codelineno-36-2"></a><span class="w"> </span><span class="nt">"_meta"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-36-3" name="__codelineno-36-3"></a><span class="w">   </span><span class="nt">"querymt/plans"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-36-4" name="__codelineno-36-4"></a><span class="w">     </span><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"items"</span><span class="p">,</span><span class="w"> </span><span class="nt">"planId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"querymt-todos"</span><span class="p">,</span>
-<a id="__codelineno-36-5" name="__codelineno-36-5"></a><span class="w">      </span><span class="nt">"entries"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Add table"</span><span class="p">,</span><span class="w"> </span><span class="nt">"priority"</span><span class="p">:</span><span class="w"> </span><span class="s2">"high"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"completed"</span><span class="p">},</span>
-<a id="__codelineno-36-6" name="__codelineno-36-6"></a><span class="w">                  </span><span class="p">{</span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Wire list query"</span><span class="p">,</span><span class="w"> </span><span class="nt">"priority"</span><span class="p">:</span><span class="w"> </span><span class="s2">"medium"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"in_progress"</span><span class="p">}]}</span>
-<a id="__codelineno-36-7" name="__codelineno-36-7"></a><span class="w">   </span><span class="p">]</span>
-<a id="__codelineno-36-8" name="__codelineno-36-8"></a><span class="w"> </span><span class="p">}}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-38-1">1</a></span>
+<span class="normal"><a href="#__codelineno-38-2">2</a></span>
+<span class="normal"><a href="#__codelineno-38-3">3</a></span>
+<span class="normal"><a href="#__codelineno-38-4">4</a></span>
+<span class="normal"><a href="#__codelineno-38-5">5</a></span>
+<span class="normal"><a href="#__codelineno-38-6">6</a></span>
+<span class="normal"><a href="#__codelineno-38-7">7</a></span>
+<span class="normal"><a href="#__codelineno-38-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1"></a><span class="p">{</span><span class="nt">"sessionId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span>
+<a id="__codelineno-38-2" name="__codelineno-38-2"></a><span class="w"> </span><span class="nt">"_meta"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-38-3" name="__codelineno-38-3"></a><span class="w">   </span><span class="nt">"querymt/plans"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-38-4" name="__codelineno-38-4"></a><span class="w">     </span><span class="p">{</span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"items"</span><span class="p">,</span><span class="w"> </span><span class="nt">"planId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"querymt-todos"</span><span class="p">,</span>
+<a id="__codelineno-38-5" name="__codelineno-38-5"></a><span class="w">      </span><span class="nt">"entries"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Add table"</span><span class="p">,</span><span class="w"> </span><span class="nt">"priority"</span><span class="p">:</span><span class="w"> </span><span class="s2">"high"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"completed"</span><span class="p">},</span>
+<a id="__codelineno-38-6" name="__codelineno-38-6"></a><span class="w">                  </span><span class="p">{</span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Wire list query"</span><span class="p">,</span><span class="w"> </span><span class="nt">"priority"</span><span class="p">:</span><span class="w"> </span><span class="s2">"medium"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"in_progress"</span><span class="p">}]}</span>
+<a id="__codelineno-38-7" name="__codelineno-38-7"></a><span class="w">   </span><span class="p">]</span>
+<a id="__codelineno-38-8" name="__codelineno-38-8"></a><span class="w"> </span><span class="p">}}</span>
 </code></pre></div></td></tr></table></div>
 <ul>
 <li><strong>Same entries as <code>plan_update</code>.</strong> The entries are what a <code>plan_update</code> for the same todo list carries: same order, <code>content</code>, <code>priority</code> and <code>status</code>. <code>cancelled</code> todos and todos with an unknown status are left out.</li>
@@ -3780,52 +3848,52 @@
 <p><strong><code>querymt/session/toolsChanged</code>.</strong> A notification with params <code>{ "session_id": "…" }</code>, sent to every client of the session (the event behind it, <code>tools_changed</code>, is ephemeral). It is a hint to read the inventory again, and it may repeat for one change. It is sent when a <code>session/resume</code> changed the session's MCP servers, when one of its MCP servers announced a changed tool list and the new list was read (no prompt needed), and when a turn offers a different tool set than the session's previous turn (the first turn after the session was started or loaded has no previous set and sends none). It is not sent for a resume that changed no server or for a turn that offers the same tools as the previous one.</p>
 <h2 id="remotemesh-api">Remote/Mesh API</h2>
 <h3 id="mesh-configuration">Mesh Configuration</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-37-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-37-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-37-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-37-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-37-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-37-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-37-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-37-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-37-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-37-10">10</a></span>
-<span class="normal"><a href="#__codelineno-37-11">11</a></span>
-<span class="normal"><a href="#__codelineno-37-12">12</a></span>
-<span class="normal"><a href="#__codelineno-37-13">13</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">MeshConfig</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-37-2" name="__codelineno-37-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">listen</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-37-3" name="__codelineno-37-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">discovery</span><span class="p">:</span><span class="w"> </span><span class="nc">MeshDiscovery</span><span class="p">,</span>
-<a id="__codelineno-37-4" name="__codelineno-37-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">bootstrap_peers</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
-<a id="__codelineno-37-5" name="__codelineno-37-5"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">directory</span><span class="p">:</span><span class="w"> </span><span class="nc">DirectoryMode</span><span class="p">,</span>
-<a id="__codelineno-37-6" name="__codelineno-37-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">request_timeout</span><span class="p">:</span><span class="w"> </span><span class="nc">Duration</span><span class="p">,</span>
-<a id="__codelineno-37-7" name="__codelineno-37-7"></a><span class="p">}</span>
-<a id="__codelineno-37-8" name="__codelineno-37-8"></a>
-<a id="__codelineno-37-9" name="__codelineno-37-9"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">MeshDiscovery</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-37-10" name="__codelineno-37-10"></a><span class="w">    </span><span class="n">Mdns</span><span class="p">,</span>
-<a id="__codelineno-37-11" name="__codelineno-37-11"></a><span class="w">    </span><span class="n">Kademlia</span><span class="p">,</span>
-<a id="__codelineno-37-12" name="__codelineno-37-12"></a><span class="w">    </span><span class="nb">None</span><span class="p">,</span>
-<a id="__codelineno-37-13" name="__codelineno-37-13"></a><span class="p">}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-39-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-39-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-39-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-39-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-39-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-39-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-39-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-39-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-39-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-39-10">10</a></span>
+<span class="normal"><a href="#__codelineno-39-11">11</a></span>
+<span class="normal"><a href="#__codelineno-39-12">12</a></span>
+<span class="normal"><a href="#__codelineno-39-13">13</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-39-1" name="__codelineno-39-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">MeshConfig</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-39-2" name="__codelineno-39-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">listen</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-39-3" name="__codelineno-39-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">discovery</span><span class="p">:</span><span class="w"> </span><span class="nc">MeshDiscovery</span><span class="p">,</span>
+<a id="__codelineno-39-4" name="__codelineno-39-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">bootstrap_peers</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<a id="__codelineno-39-5" name="__codelineno-39-5"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">directory</span><span class="p">:</span><span class="w"> </span><span class="nc">DirectoryMode</span><span class="p">,</span>
+<a id="__codelineno-39-6" name="__codelineno-39-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">request_timeout</span><span class="p">:</span><span class="w"> </span><span class="nc">Duration</span><span class="p">,</span>
+<a id="__codelineno-39-7" name="__codelineno-39-7"></a><span class="p">}</span>
+<a id="__codelineno-39-8" name="__codelineno-39-8"></a>
+<a id="__codelineno-39-9" name="__codelineno-39-9"></a><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">MeshDiscovery</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-39-10" name="__codelineno-39-10"></a><span class="w">    </span><span class="n">Mdns</span><span class="p">,</span>
+<a id="__codelineno-39-11" name="__codelineno-39-11"></a><span class="w">    </span><span class="n">Kademlia</span><span class="p">,</span>
+<a id="__codelineno-39-12" name="__codelineno-39-12"></a><span class="w">    </span><span class="nb">None</span><span class="p">,</span>
+<a id="__codelineno-39-13" name="__codelineno-39-13"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <h3 id="remote-session">Remote Session</h3>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-38-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-38-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-38-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-38-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-38-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-38-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-38-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-38-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-38-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-38-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RemoteSession</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-38-2" name="__codelineno-38-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">peer_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-38-3" name="__codelineno-38-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">session_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-38-4" name="__codelineno-38-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">agent_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-<a id="__codelineno-38-5" name="__codelineno-38-5"></a><span class="p">}</span>
-<a id="__codelineno-38-6" name="__codelineno-38-6"></a>
-<a id="__codelineno-38-7" name="__codelineno-38-7"></a><span class="k">impl</span><span class="w"> </span><span class="n">RemoteSession</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-38-8" name="__codelineno-38-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">create</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Agent</span><span class="p">,</span><span class="w"> </span><span class="n">peer_id</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">config</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-38-9" name="__codelineno-38-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">attach</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Agent</span><span class="p">,</span><span class="w"> </span><span class="n">remote</span><span class="p">:</span><span class="w"> </span><span class="nc">RemoteSession</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">AgentSession</span><span class="o">&gt;</span><span class="p">;</span>
-<a id="__codelineno-38-10" name="__codelineno-38-10"></a><span class="p">}</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-40-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-40-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-40-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-40-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-40-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-40-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-40-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-40-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-40-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-40-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">RemoteSession</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-40-2" name="__codelineno-40-2"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">peer_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-40-3" name="__codelineno-40-3"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">session_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-40-4" name="__codelineno-40-4"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">agent_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<a id="__codelineno-40-5" name="__codelineno-40-5"></a><span class="p">}</span>
+<a id="__codelineno-40-6" name="__codelineno-40-6"></a>
+<a id="__codelineno-40-7" name="__codelineno-40-7"></a><span class="k">impl</span><span class="w"> </span><span class="n">RemoteSession</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-40-8" name="__codelineno-40-8"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">create</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Agent</span><span class="p">,</span><span class="w"> </span><span class="n">peer_id</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">config</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-40-9" name="__codelineno-40-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">attach</span><span class="p">(</span><span class="n">agent</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">Agent</span><span class="p">,</span><span class="w"> </span><span class="n">remote</span><span class="p">:</span><span class="w"> </span><span class="nc">RemoteSession</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">AgentSession</span><span class="o">&gt;</span><span class="p">;</span>
+<a id="__codelineno-40-10" name="__codelineno-40-10"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <h2 id="examples">Examples</h2>
 <p>See <code>examples/</code> directory for complete usage examples:</p>

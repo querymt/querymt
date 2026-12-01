@@ -1915,6 +1915,7 @@
 <li><code>chat()</code> (uses <code>$ConfigType::chat_request()</code> and <code>$ConfigType::parse_chat()</code>)</li>
 <li><code>embed()</code> (uses <code>$ConfigType::embed_request()</code> and <code>$ConfigType::parse_embed()</code>)</li>
 <li><code>complete()</code> (uses <code>$ConfigType::complete_request()</code> and <code>$ConfigType::parse_complete()</code>)</li>
+<li><code>account_request()</code>, <code>parse_account_response()</code> and <code>account_hosts()</code> (delegate to <code>$FactoryType</code>'s account methods, whose defaults report no account data; see <a href="../interface_spec/#3-account-snapshots">Account snapshots</a>)</li>
 </ul>
 </li>
 <li><strong>Requirements for <code>$ConfigType</code></strong>:<ul>
