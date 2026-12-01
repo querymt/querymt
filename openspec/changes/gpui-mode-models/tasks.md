@@ -64,7 +64,7 @@ All paths are relative to `crates/querymt-gpui`. Tests run with `cargo t-gpui -E
 ## 7. Integration
 
 - [x] 7.1 Build the web target, which shares everything but the quick panel: `cargo check -p querymt-gpui --target wasm32-unknown-unknown`. No other package depends on the changed code (`cargo tree -i querymt-gpui --workspace --depth 1`).
-- [ ] 7.2 By hand in `cargo r-gpui` against a local `qmtcode` with an existing preferences file:
+- [x] 7.2 By hand in `cargo r-gpui` against a local `qmtcode` with an existing preferences file:
   - first run after the upgrade: every mode starts on the previous launch model and "Recent" shows the previous recent models;
   - pick a Plan model on Start, start a session, Tab through the modes and back, send a prompt in each, restart the app, and check the Start page per mode;
   - Cmd+M, Enter swaps between the last two models of the mode; search `sonnet` lists the recent Sonnet first;
