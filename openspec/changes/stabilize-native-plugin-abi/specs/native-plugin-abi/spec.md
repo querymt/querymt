@@ -46,6 +46,10 @@ A native plugin built for the host's ABI version SHALL load and behave identical
 - **WHEN** a host built with one Rust compiler release loads a plugin built from the same source with a different release
 - **THEN** the plugin loads, and chat, streaming, error and log behavior match the same plugin built with the host's compiler.
 
+#### Scenario: Plugin built with randomized type layout
+- **WHEN** a host loads a plugin built from the same source by a compiler that randomizes the layout of Rust types
+- **THEN** the plugin loads, and chat, streaming, error and log behavior match the same plugin built with the host's compiler.
+
 ### Requirement: Factory operations are available through the native interface
 The host SHALL expose the plugin's factory name, JSON config schema, custom-model support flag and model listing, and SHALL create provider instances from a JSON config. Errors from these operations SHALL reach the caller as the error the plugin returned. For locked provider entries the factory name SHALL equal the expected factory or loading fails.
 
@@ -62,7 +66,7 @@ The host SHALL expose the plugin's factory name, JSON config schema, custom-mode
 - **THEN** loading fails with an error naming both factory names.
 
 ### Requirement: Provider operations round-trip losslessly
-The host SHALL forward chat, streamed chat, completion, embedding, transcription, speech and provider tool calls to the plugin, and SHALL report the plugin's tools and chat capabilities. Requests and results SHALL arrive unchanged, including structured output items, binary attachments and audio. An operation the plugin does not implement SHALL fail with a not-implemented error.
+The host SHALL forward chat, streamed chat, completion, embedding, transcription, speech and provider tool calls to the plugin. It SHALL report the plugin's tools, chat capabilities and output provenance as the plugin stated them when the provider was created. Requests and results SHALL arrive unchanged, including structured output items, binary attachments and audio. An operation the plugin does not implement SHALL fail with a not-implemented error.
 
 #### Scenario: Chat result matches the in-process provider
 - **WHEN** the same chat request is sent to a provider through the native interface and to the same provider linked into the host
@@ -72,9 +76,18 @@ The host SHALL forward chat, streamed chat, completion, embedding, transcription
 - **WHEN** a transcription request carries audio bytes and a speech response carries audio bytes
 - **THEN** the plugin receives exactly the request bytes and the host receives exactly the response bytes.
 
+#### Scenario: Inline media and cloned-voice audio cross the interface unchanged
+- **WHEN** a chat request carries an inline image attachment and a speech request carries cloned-voice reference audio
+- **THEN** the plugin receives exactly the attachment bytes and exactly the reference audio bytes.
+
 #### Scenario: Operation not implemented by the plugin
 - **WHEN** the host calls an operation, such as embedding, that the plugin's provider does not implement
 - **THEN** the call fails with a not-implemented error and the provider remains usable.
+
+#### Scenario: Output provenance is reported
+- **WHEN** a plugin's provider states an output provenance (provider, protocol, model and endpoint) when it is created
+- **THEN** the host's provider reports an equal output provenance
+- **AND** a provider that states none reports none.
 
 ### Requirement: Streams are ordered and cancellable
 Streamed chat SHALL deliver the plugin's chunks in production order and end after the plugin's terminal chunk or error. When the host drops a stream or an in-flight call, the host SHALL signal the plugin to stop, and the plugin's call SHALL observe cancellation at its next produced chunk. Waiting for plugin results SHALL NOT block host async executor threads.
@@ -95,6 +108,26 @@ Streamed chat SHALL deliver the plugin's chunks in production order and end afte
 - **WHEN** a plugin call takes several seconds on a host whose async runtime has one worker thread
 - **THEN** other tasks on that runtime keep making progress during the call.
 
+### Requirement: Every call ends exactly once
+Each call the host issues SHALL end exactly once: with a result, an error, a panic report or a cancellation, even when the host drops the call at the moment it completes. After a call has ended, the plugin SHALL keep no state for it.
+
+#### Scenario: Dropped calls leave no bookkeeping behind
+- **WHEN** the host issues 10 000 chat calls and streams and drops each one at a different point, from before it starts to after it completes
+- **THEN** every call the plugin started has ended, and the plugin reports no calls in flight
+- **AND** a following chat call to the same provider is served normally.
+
+### Requirement: Streams are flow-controlled
+The host SHALL hold at most 1024 undelivered chunks per stream. When a consumer falls that far behind, the host SHALL pause the plugin's stream, and SHALL resume it once 256 or fewer chunks remain undelivered. A paused stream SHALL produce no chunks, SHALL stay cancellable, and SHALL lose or reorder nothing.
+
+#### Scenario: Slow consumer pauses the plugin stream
+- **WHEN** a plugin streams 100 000 chunks and the host reads none of them
+- **THEN** the host holds no more than 1024 undelivered chunks and the plugin stops producing chunks
+- **AND** when the host then reads the stream to its end, it receives all 100 000 chunks in order, followed by the terminal chunk.
+
+#### Scenario: Paused stream is cancelled
+- **WHEN** the host drops a stream that is paused
+- **THEN** the plugin's call observes cancellation and produces no further chunks.
+
 ### Requirement: Plugin errors keep their details
 Errors returned by plugin operations SHALL reach the host with the same error kind and the details that kind carries, including message, HTTP status, provider failure kind and code, and retry-after delay.
 
@@ -114,15 +147,26 @@ A panic in plugin code during any factory, provider or stream operation SHALL fa
 - **WHEN** a provider panics after producing two stream chunks
 - **THEN** the host stream yields the two chunks, then a plugin error containing the panic message, and then ends.
 
+### Requirement: Host failures while handling plugin output are contained
+A panic in host code that handles a chunk, a result or a log record delivered by a plugin SHALL NOT unwind into the plugin or abort the host process. A log record whose handling panics SHALL be dropped. A chunk or result whose handling panics SHALL fail that call with a plugin error.
+
+#### Scenario: Host logger panics on a plugin record
+- **WHEN** the host logger panics while handling a log record forwarded from a plugin
+- **THEN** the host process keeps running and the plugin call that logged the record completes normally.
+
 ### Requirement: Plugin code has its own async runtime
-Provider operations SHALL run on an async runtime owned by the plugin. Provider code that spawns tasks or needs the current runtime SHALL work whichever host thread, or non-runtime thread, issued the call.
+Provider operations SHALL run on an async runtime owned by the plugin. Provider code that spawns tasks or needs the current runtime SHALL work whichever host thread, or non-runtime thread, issued the call. The runtime SHALL use at most four worker threads, and fewer on machines with fewer CPUs, unless the plugin's author sets another count.
 
 #### Scenario: Provider spawns async tasks
 - **WHEN** a provider operation spawns a task on the current async runtime and awaits its result
 - **THEN** the operation completes successfully when called from a host async task and when called from a plain host thread.
 
+#### Scenario: Plugin runtime worker count is capped
+- **WHEN** a plugin exported with default settings is loaded
+- **THEN** its runtime has four worker threads, or as many as the machine has CPUs when that is fewer.
+
 ### Requirement: Plugin log records reach the host logger
-Log records emitted by plugin code SHALL be forwarded to the host logger with their level, target and message. The host's maximum log level, as set when the plugin is loaded, SHALL limit which records the plugin forwards.
+Log records emitted by plugin code SHALL be forwarded to the host logger with their level, target and message. The host's maximum log level SHALL limit which records the plugin forwards: the level in effect when the plugin is loaded, and any level the host sets for native plugins afterwards.
 
 #### Scenario: Plugin warning appears in host logs
 - **WHEN** plugin code logs a warning with target `llama_cpp::model` and the host's maximum level is info
@@ -131,6 +175,10 @@ Log records emitted by plugin code SHALL be forwarded to the host logger with th
 #### Scenario: Records above the host level are not forwarded
 - **WHEN** plugin code logs a trace record and the host's maximum level is info
 - **THEN** the host logger receives no record for it.
+
+#### Scenario: Host raises the plugin log level after load
+- **WHEN** a plugin was loaded while the host's maximum level was info, and the host then sets the native plugin log level to debug
+- **THEN** a debug record the plugin logs afterwards reaches the host logger.
 
 ### Requirement: Native plugin libraries are never unloaded
 A loaded native plugin library SHALL stay mapped until the host process exits, so that providers, in-flight calls and streams created from it never outlive its code. Loading the same library file again in the same process SHALL reuse the loaded library and SHALL NOT initialize it again.
@@ -142,3 +190,15 @@ A loaded native plugin library SHALL stay mapped until the host process exits, s
 #### Scenario: Same library configured twice
 - **WHEN** two provider entries point at the same native library file
 - **THEN** both providers load and the library's one-time initialization runs once.
+
+### Requirement: Dropping a provider releases it without blocking the host
+When the host drops a provider, the plugin SHALL release that provider's resources on its own runtime. The drop SHALL return without waiting for the release. Calls and streams still running on that provider SHALL finish normally.
+
+#### Scenario: Dropping a provider does not block the host thread
+- **WHEN** the host drops a provider whose release takes two seconds, on a host whose async runtime has one worker thread
+- **THEN** the drop returns at once and other tasks on that runtime keep making progress
+- **AND** the plugin reports the provider as released afterwards.
+
+#### Scenario: Stream outlives its dropped provider
+- **WHEN** the host drops a provider while one of its streams is still delivering chunks
+- **THEN** the stream yields its remaining chunks and its terminal chunk.

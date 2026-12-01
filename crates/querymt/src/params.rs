@@ -339,6 +339,7 @@ mod cache_tests {
             }
         }
     }
+    #[cfg(feature = "plugin_host")]
     #[test]
     fn instruction_hints_round_trip_and_legacy_strings_stay_strings() {
         let value = serde_json::json!({"system": ["legacy", {"text": "stable", "cache": {"ephemeral": {"ttl_seconds": 1800}}}]});

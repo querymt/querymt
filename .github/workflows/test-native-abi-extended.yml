@@ -1,0 +1,147 @@
+name: Test native plugin ABI (extended)
+
+# The slow checks of the native plugin interface, kept off ordinary pull
+# requests (test-native-abi.yml has the fast ones):
+#
+#   * a plugin built by another compiler release (beta) must load and work;
+#   * a plugin built with randomized type layout (nightly) must load and work;
+#   * the benchmark's cases still run, in quick mode (no timing);
+#   * Miri checks the unsafe code of the plugin function table.
+#
+# Triggers
+# --------
+#   * push to main/master when something that crosses the interface changes;
+#   * every Monday, which also runs the fixture tests so that a change that
+#     comes in through Cargo.lock is noticed;
+#   * workflow_dispatch;
+#   * a pull request carrying the label "test-native" (the label that
+#     test-providers-native.yml uses), so a change to the interface can be
+#     checked before it is merged.
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'crates/querymt/src/plugin/**'
+      - 'crates/querymt/src/chat/**'
+      - 'crates/querymt/src/completion/**'
+      - 'crates/querymt/src/embedding/**'
+      - 'crates/querymt/src/stt/**'
+      - 'crates/querymt/src/tts/**'
+      - 'crates/querymt/src/error.rs'
+      - 'crates/querymt/Cargo.toml'
+      - 'crates/native-plugin-fixture/**'
+      - '.github/workflows/test-native-abi-extended.yml'
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+  # `paths:` is not applied when `types:` is given, so a pull request is gated
+  # by its label alone (see the `if` of each job).
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+# The label name is part of the group: adding an unrelated label starts a run
+# that the `if` below skips, and it must not cancel a run that is in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fixture-extended:
+    name: Other compilers and benchmark
+    runs-on: ubuntu-latest
+    if: >-
+      github.actor != 'renovate[bot]' &&
+      (github.event_name != 'pull_request' ||
+       contains(github.event.pull_request.labels.*.name, 'test-native'))
+    env:
+      FIXTURE_LIB: libquerymt_native_plugin_fixture.so
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          cache-key: querymt-native-abi-extended
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      # The tests start a nested `cargo build` of the fixture on first use. On a
+      # fresh runner that build outlasts nextest's 120 s limit, so both the
+      # unoptimized and the optimized (benchmark) plugin are built first.
+      - name: Build the fixture plugin
+        run: |
+          cargo build -p querymt-native-plugin-fixture --lib
+          cargo build -p querymt-native-plugin-fixture --lib --release
+
+      # Pull requests and pushes run these in test-native-abi.yml.
+      - name: Fixture tests
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: cargo nextest run --profile ci -p querymt-native-plugin-fixture --features bench-support
+
+      - name: Benchmark, quick mode
+        run: cargo bench -p querymt-native-plugin-fixture --features bench-support --bench native_abi -- --test
+
+      # A plugin built by another compiler release must load and work.
+      - name: Install beta
+        uses: dtolnay/rust-toolchain@beta
+
+      - name: Build the fixture with beta
+        run: cargo +beta build -p querymt-native-plugin-fixture --release --target-dir target/beta
+
+      - name: Load the beta-built plugin under stable
+        env:
+          QMT_NATIVE_FIXTURE_PATH: ${{ github.workspace }}/target/beta/release/${{ env.FIXTURE_LIB }}
+        run: >
+          cargo +stable nextest run --profile ci -p querymt-native-plugin-fixture
+          --features bench-support --run-ignored only
+          -E 'test(/plugin_built_with_a_different_compiler_release/)'
+
+      # A plugin with randomized type layout must load and work.
+      - name: Install nightly
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Build the fixture with randomized layout
+        env:
+          RUSTFLAGS: -Zrandomize-layout
+        run: cargo +nightly build -p querymt-native-plugin-fixture --release --target-dir target/randomized
+
+      - name: Load the randomized-layout plugin under stable
+        env:
+          QMT_NATIVE_FIXTURE_PATH: ${{ github.workspace }}/target/randomized/release/${{ env.FIXTURE_LIB }}
+        run: >
+          cargo +stable nextest run --profile ci -p querymt-native-plugin-fixture
+          --features bench-support --run-ignored only
+          -E 'test(/plugin_built_with_randomized_type_layout/)'
+
+  # Miri checks the unsafe code of the plugin table against the host proxies.
+  miri:
+    name: Miri
+    runs-on: ubuntu-latest
+    if: >-
+      github.actor != 'renovate[bot]' &&
+      (github.event_name != 'pull_request' ||
+       contains(github.event.pull_request.labels.*.name, 'test-native'))
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install nightly with Miri
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri, rust-src
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      # The plugin keeps its runtime thread for the life of the process, as a
+      # loaded library does; Miri would report it as a leaked thread at exit.
+      - name: Run the table tests under Miri
+        env:
+          MIRIFLAGS: -Zmiri-ignore-leaks
+        run: >
+          cargo +nightly miri nextest run -p querymt
+          --no-default-features --features native,native-plugin
+          -E 'test(/native_table_/)'

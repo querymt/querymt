@@ -1396,6 +1396,46 @@ mod tests {
         );
     }
 
+    /// chat-output-roundtrip / Older remote or plugin peer
+    #[test]
+    fn older_remote_or_plugin_peer() {
+        use crate::chat::{ChatMessage, ChatOutput, ChatOutputItem, ChatReasoningItem};
+
+        // A plugin that does not export the item-aware contract version.
+        let provider = provider_over(wat_plugin(&[]));
+        let item_aware = [ChatMessage::from_assistant_output(ChatOutput {
+            items: vec![ChatOutputItem::Reasoning(ChatReasoningItem {
+                encrypted_content: Some("opaque continuation".into()),
+                id: Some("reasoning_1".into()),
+                summary: vec![],
+                content: vec![],
+                signature: None,
+                status: None,
+                extensions: Default::default(),
+            })],
+            ..Default::default()
+        })];
+
+        let error = provider
+            .validate_item_aware_messages(&item_aware)
+            .expect_err("an item-aware operation needs the contract");
+        let message = error.to_string();
+        assert!(
+            message.contains("does not support item-aware chat contract version"),
+            "{message}"
+        );
+        assert!(message.contains("advertised version: none"), "{message}");
+
+        // Legacy operations remain available on the same plugin.
+        let legacy = [ChatMessage::user().text("hi").build()];
+        assert_eq!(
+            provider
+                .validate_item_aware_messages(&legacy)
+                .expect("legacy messages need no contract"),
+            None
+        );
+    }
+
     #[test]
     fn capabilities_come_from_the_plugin_export() {
         let caps = r#"{"streaming":true,"options":{"max_tokens":true,"reasoning_effort":false}}"#;

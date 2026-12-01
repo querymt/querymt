@@ -21,6 +21,7 @@ members = [
     "crates/qmcp",
     "crates/providers/*",
     "crates/querymt-extism-macros",
+    "crates/native-plugin-fixture",
     "crates/querymt-mobile-ffi",
     "crates/py/querymt-py",
     "crates/py/querymt-agent-py",

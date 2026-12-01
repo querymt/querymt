@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct SttRequest {
+    #[serde(with = "serde_bytes")]
     pub audio: Vec<u8>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]

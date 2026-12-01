@@ -382,12 +382,6 @@ pub fn create_http_factory() -> Arc<dyn HTTPLLMProviderFactory> {
     Arc::new(OpenRouterFactory)
 }
 
-#[cfg(feature = "native")]
-#[unsafe(no_mangle)]
-pub extern "C" fn plugin_http_factory() -> *mut dyn HTTPLLMProviderFactory {
-    Box::into_raw(Box::new(OpenRouterFactory)) as *mut _
-}
-
 #[cfg(feature = "extism")]
 mod extism_exports {
     use super::{OpenRouter, OpenRouterFactory};

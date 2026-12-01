@@ -1105,6 +1105,42 @@
 
 ### Breaking
 
+- **BREAKING (mesh wire): binary payload fields are sent as MessagePack `bin`.**
+  Inline media (`MediaSource::Inline`), transcription audio, speech audio and
+  cloned-voice reference audio were integer arrays and are now `bin`. A mesh peer
+  built before this change cannot decode inline media or cloned-voice audio sent
+  by a new peer; no negotiation is added, so upgrade all peers of a mesh
+  together. JSON payloads (Extism, stored session history) keep their shape.
+- **BREAKING (native plugins): new native plugin interface, ABI 3.** Native
+  plugins export `querymt_native_plugin_abi` and `querymt_native_plugin` (a
+  versioned C table; payloads are MessagePack) instead of Rust trait objects, so a
+  plugin no longer has to be built by the host's compiler. Use
+  `querymt::export_native_plugin!` (feature `querymt/native-plugin`) and rebuild
+  every native plugin (llama.cpp, mistral.rs, izwi) against this release. The host
+  accepts exactly `NATIVE_PLUGIN_ABI` 3; a configured `plugin_api` must equal it.
+  Removed: `plugin_factory`, `plugin_init_logging`, `querymt_plugin_api`,
+  `querymt_plugin_name`, `FactoryCtor`, `LogCallbackFn`, `PluginInitLoggingFn`,
+  `plugin_log` and `NATIVE_PLUGIN_API`. Plugins need `panic = "unwind"` (the
+  default); streams are flow-controlled (1024 chunks). Dropping the host's last
+  factory of a library calls `close(0)`: the plugin waits for the providers closed
+  earlier, drops its factory (freeing what it caches, such as a loaded model)
+  before the call returns, and creates a new factory on the next factory call. A
+  process therefore no longer exits with a model still on the GPU (on Metal this
+  aborted with `GGML_ASSERT([rsets->data count] == 0)`).
+- **BREAKING (native HTTP providers): `plugin_http_factory` is removed.** The 14 HTTP
+  providers (anthropic, openai, ...) are no longer built as native plugins. Use the
+  Wasm plugins, or link a provider statically with
+  `PluginRegistry::register_static_http`.
+- **BREAKING (plugin tags): version tags are written by releases only, and the
+  unversioned per-platform tags are retired.** `<version>`, `<version>-<feature>`
+  and `stable*` are written by `v*` release builds. A build of `main` writes
+  `<version>-dev.<sha7>*` and `latest*`, so it can no longer overwrite a release.
+  The tags `<os>-<arch>-<feature>` (e.g. `darwin-arm64-metal`) are no longer
+  published; use `<version>-<os>-<arch>-<feature>`. Native manifests carry
+  `mt.query.plugin.api` (the native plugin ABI) and `mt.query.plugin.revision`
+  (the commit); the host checks the ABI before it downloads a plugin, pulls a
+  cached plugin for another ABI again, and keeps the cached plugin when an update
+  fails. The documented recipes and `providers.example.toml` use `stable*`.
 - **BREAKING: `SessionRegistry::resume_session`, `materialize_session_actor` and
   `merged_mcp_servers` are removed.** Every resume goes through
   `SessionMaterializer`, which records which servers the client supplied; the

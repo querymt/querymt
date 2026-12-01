@@ -273,12 +273,6 @@ pub fn create_http_factory() -> Arc<dyn HTTPLLMProviderFactory> {
     Arc::new(DeepseekFactory)
 }
 
-#[cfg(feature = "native")]
-#[unsafe(no_mangle)]
-pub extern "C" fn plugin_http_factory() -> *mut dyn HTTPLLMProviderFactory {
-    Box::into_raw(Box::new(DeepseekFactory)) as *mut _
-}
-
 #[cfg(test)]
 mod tests {
     use super::Deepseek;

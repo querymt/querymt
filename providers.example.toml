@@ -13,75 +13,76 @@
 
 [[providers]]
 name = "alibaba"
-path = "oci://ghcr.io/querymt/alibaba:latest"
+path = "oci://ghcr.io/querymt/alibaba:stable"
 
 [[providers]]
 name = "anthropic"
-path = "oci://ghcr.io/querymt/anthropic:latest"
+path = "oci://ghcr.io/querymt/anthropic:stable"
 
 [[providers]]
 name = "codex"
-path = "oci://ghcr.io/querymt/codex:latest"
+path = "oci://ghcr.io/querymt/codex:stable"
 
 [[providers]]
 name = "google"
-path = "oci://ghcr.io/querymt/google:latest"
+path = "oci://ghcr.io/querymt/google:stable"
 
 [[providers]]
 name = "groq"
-path = "oci://ghcr.io/querymt/groq:latest"
+path = "oci://ghcr.io/querymt/groq:stable"
 
 [[providers]]
 name = "kimi-code"
-path = "oci://ghcr.io/querymt/kimi-code:latest"
+path = "oci://ghcr.io/querymt/kimi-code:stable"
 
 [[providers]]
 name = "mistral"
-path = "oci://ghcr.io/querymt/mistral:latest"
+path = "oci://ghcr.io/querymt/mistral:stable"
 
 [[providers]]
 name = "moonshot"
-path = "oci://ghcr.io/querymt/moonshot:latest"
+path = "oci://ghcr.io/querymt/moonshot:stable"
 
 [[providers]]
 name = "ollama"
-path = "oci://ghcr.io/querymt/ollama:latest"
+path = "oci://ghcr.io/querymt/ollama:stable"
 
 [[providers]]
 name = "openai"
-path = "oci://ghcr.io/querymt/openai:latest"
+path = "oci://ghcr.io/querymt/openai:stable"
 
 [[providers]]
 name = "openrouter"
-path = "oci://ghcr.io/querymt/openrouter:latest"
+path = "oci://ghcr.io/querymt/openrouter:stable"
 
 [[providers]]
 name = "xai"
-path = "oci://ghcr.io/querymt/xai:latest"
+path = "oci://ghcr.io/querymt/xai:stable"
 
 # ─── Native Providers (local inference, platform-specific) ────────────────────
-# Native providers run models locally on your hardware. The `latest` tag selects
-# the CPU-only build; use feature tags for GPU acceleration (Metal, CUDA, Vulkan).
+# Native providers run models locally on your hardware. The `stable` tag selects
+# the CPU-only build of the newest release (`latest` is the newest `main` build, for
+# nightly hosts; pin a release with `:0.6.0` or `:0.6.0-metal`); use feature tags for GPU acceleration (Metal, CUDA, Vulkan).
 # See https://docs.query.mt/latest/core/available-providers/#native-providers for the
 # full list of feature tags and a GPU-to-SM mapping table.
 
 [[providers]]
 name = "llama-cpp"
-path = "oci://ghcr.io/querymt/llama-cpp:latest"
-# GPU variants: latest-metal  latest-vulkan  latest-cuda12.9
+path = "oci://ghcr.io/querymt/llama-cpp:stable"
+# GPU variants: stable-metal  stable-vulkan  stable-cuda12.9
 [providers.config]
 model = "/path/to/model.gguf"
 
 [[providers]]
 name = "izwi"
-path = "oci://ghcr.io/querymt/izwi:latest"
-# GPU variants: latest-metal  latest-accelerate  latest-cuda12.9-sm{80,86,87,89,120}
+path = "oci://ghcr.io/querymt/izwi:stable"
+# GPU variants: stable-metal  stable-accelerate  stable-cuda12.9-sm{80,86,87,89,120}
 [providers.config]
 model = "/path/to/model"
 
 [[providers]]
 name = "mrs"
-path = "oci://ghcr.io/querymt/mrs:latest"
-# GPU variants: latest-metal  latest-accelerate  latest-cuda12.9-sm{80,86,87,89,120}
+path = "oci://ghcr.io/querymt/mrs:stable"
+# GPU variants: stable-metal  stable-accelerate  stable-cuda12.9-sm{80,86,87,89,120}
 [providers.config]
 model = "/path/to/model"

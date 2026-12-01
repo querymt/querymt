@@ -1,0 +1,53 @@
+[package]
+name = "querymt-native-plugin-fixture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Deterministic native plugin for testing and benchmarking the native plugin ABI"
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Case tables, payload builders, the codec-only path and report rendering used by
+# the benchmark, the report example and the benchmark tests. It pulls in the host
+# loader, which the plugin library itself never contains.
+bench-support = ["querymt/native"]
+
+[dependencies]
+querymt = { path = "../querymt", default-features = false, features = ["native-plugin"] }
+async-trait.workspace = true
+base64.workspace = true
+futures = "0.3"
+log.workspace = true
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { version = "1.0", features = ["rt", "time", "sync"] }
+querymt-workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+criterion = { version = "0.8", features = ["async_tokio"] }
+querymt = { path = "../querymt", default-features = false, features = ["native"] }
+tokio = { version = "1.0", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tempfile = "3.0"
+
+[[bench]]
+name = "native_abi"
+harness = false
+required-features = ["bench-support"]
+
+[[example]]
+name = "native_abi_report"
+required-features = ["bench-support"]
+
+[[test]]
+name = "bench_cases"
+required-features = ["bench-support"]
+
+[[test]]
+name = "native_abi"
+required-features = ["bench-support"]

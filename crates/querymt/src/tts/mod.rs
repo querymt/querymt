@@ -10,6 +10,7 @@ pub enum VoiceConfig {
     /// Clone a voice from a reference audio clip and its transcript.
     Clone {
         /// Raw reference audio bytes (5-30 s, single speaker).
+        #[serde(with = "serde_bytes")]
         reference_audio: Vec<u8>,
         /// Transcript of the reference audio.
         reference_text: String,
@@ -103,6 +104,7 @@ impl TtsRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct TtsResponse {
+    #[serde(with = "serde_bytes")]
     pub audio: Vec<u8>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]

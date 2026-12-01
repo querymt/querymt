@@ -772,6 +772,79 @@ pub(crate) mod tests {
         assert_eq!(*seen.lock(), [GenerationOptions::NONE]);
     }
 
+    /// A history whose assistant turn carries an opaque reasoning continuation, which the
+    /// legacy wire contract cannot preserve.
+    fn item_aware_history() -> Vec<querymt::chat::ChatMessage> {
+        use querymt::chat::{ChatMessage, ChatOutputItem, ChatReasoningItem};
+
+        vec![ChatMessage::from_assistant_output(ChatOutput {
+            items: vec![ChatOutputItem::Reasoning(ChatReasoningItem {
+                encrypted_content: Some("opaque continuation".into()),
+                id: Some("reasoning_1".into()),
+                summary: vec![],
+                content: vec![],
+                signature: None,
+                status: None,
+                extensions: Default::default(),
+            })],
+            ..Default::default()
+        })]
+    }
+
+    /// chat-output-roundtrip / Older remote or plugin peer
+    #[tokio::test]
+    async fn older_remote_or_plugin_peer() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let actor = ProviderHostActor::spawn(ProviderHostActor::new(Arc::new(RecordingBackend {
+            seen: seen.clone(),
+        })));
+
+        // An item-aware operation from a peer that advertises no contract version.
+        let mut item_aware = chat_request(None);
+        item_aware.messages = item_aware_history();
+        let result = actor.ask(item_aware).await;
+        let Err(kameo::error::SendError::HandlerError(RemoteProviderHostError::ProviderChat {
+            operation,
+            ..
+        })) = result
+        else {
+            panic!("the item-aware operation must fail with a compatibility error");
+        };
+        assert_eq!(operation, "contract_check");
+        assert!(
+            seen.lock().is_empty(),
+            "the failure must precede generation"
+        );
+
+        // A legacy operation from the same peer still works.
+        actor
+            .ask(chat_request(None))
+            .await
+            .expect("legacy operations remain available");
+        assert_eq!(seen.lock().len(), 1);
+    }
+
+    /// chat-output-roundtrip / Item-aware state targets an older peer
+    #[test]
+    fn item_aware_state_targets_an_older_peer() {
+        let history = item_aware_history();
+        assert!(
+            querymt::chat::messages_require_item_aware_contract(&history),
+            "opaque continuation state has no lossless legacy representation"
+        );
+        for advertised in [None, Some(ITEM_AWARE_CHAT_CONTRACT_VERSION - 1)] {
+            let error = validate_item_aware_request(&history, advertised)
+                .expect_err("an older peer must be rejected");
+            let message = querymt::error::LLMError::from_payload(error.to_payload()).to_string();
+            assert!(
+                message.contains("item-aware history requires contract version"),
+                "{message}"
+            );
+        }
+        validate_item_aware_request(&history, Some(ITEM_AWARE_CHAT_CONTRACT_VERSION))
+            .expect("a peer with the contract accepts the history");
+    }
+
     #[tokio::test]
     async fn contract_info_reports_the_built_providers_capabilities() {
         let seen = Arc::new(Mutex::new(Vec::new()));

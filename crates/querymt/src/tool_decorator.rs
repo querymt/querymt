@@ -171,7 +171,7 @@ impl LLMProvider for ToolEnabledProvider {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "plugin_host"))]
 mod tests {
     use super::*;
     use crate::chat::{GenerationOptionSupport, GenerationOptions};

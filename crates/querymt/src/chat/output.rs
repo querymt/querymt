@@ -485,6 +485,7 @@ pub enum MediaKind {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MediaSource {
     Inline {
+        #[serde(with = "serde_bytes")]
         data: Vec<u8>,
     },
     DataUrl {

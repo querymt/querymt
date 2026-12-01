@@ -6,7 +6,12 @@ This guide provides instructions for developing both **Native** and **Extism (Wa
 
 ## Developing Native Plugins
 
-Native plugins offer the best performance by running as shared libraries directly within the host process. They are recommended for trusted, performance-critical integrations.
+Native plugins are shared libraries (`cdylib`) that run inside the host process. They are meant for providers that cannot be written as Wasm: local inference engines with GPU access (llama.cpp, mistral.rs) and other trusted, performance-critical integrations.
+
+Only serialized data and C function pointers cross the boundary between host and plugin (native plugin **ABI 3**). Host and plugin share no Rust type layout, allocator, standard library instance or async runtime state, so a plugin works with any host of the same ABI version, whichever Rust compiler built either side. A mismatch is a clean load error, never undefined behavior.
+
+!!! note "HTTP providers are Wasm or statically linked"
+    Native plugins no longer export `plugin_http_factory`. A provider that only talks HTTP ships as an [Extism (Wasm) plugin](#developing-extism-wasm-plugins) or is linked into the host statically (`PluginRegistry::register_static_http`). See [HTTP providers](#http-providers-wasm-or-statically-linked).
 
 ### 1. Prerequisites
 
@@ -21,34 +26,149 @@ Native plugins offer the best performance by running as shared libraries directl
     ```
 
 2.  **Update `Cargo.toml`**:
-    Configure the crate to build a dynamic system library (`cdylib`).
 
     ```toml
     [package]
     name = "my_native_plugin"
     version = "0.1.0"
-    edition = "2021"
+    edition = "2024"
 
     [lib]
     crate-type = ["cdylib"] # Important for shared libraries
 
+    [features]
+    default = ["native"]
+    native = ["querymt/native-plugin"]
+
     [dependencies]
-    querymt = { path = "../../..", features = ["http-client"] } # Adjust path
+    querymt = { version = "0.6", default-features = false }
+    async-trait = "0.1"
     serde = { version = "1.0", features = ["derive"] }
     serde_json = "1.0"
-    schemars = "0.8"
-    http = "0.2"
-    # Add any other dependencies your provider needs
     ```
-    *Note: The `querymt` dependency does **not** use the `extism_plugin` feature.*
+
+3.  **Keep `panic = "unwind"`** (the default). The plugin shim catches a panic in provider code and reports it as a plugin error for that one call. A plugin built with `panic = "abort"` gets no containment: a panic aborts the host process.
 
 ### 3. Implementing the Plugin
 
-You will implement the `HTTPLLMProviderFactory` trait and export it via the `plugin_http_factory` function.
+Implement `LLMProviderFactory` and the provider traits as for a statically linked provider, then export the factory with `export_native_plugin!`. The macro generates the two exports `querymt_native_plugin_abi` and `querymt_native_plugin`, and everything behind them: the plugin's own async runtime, call bookkeeping, cancellation, flow control, panic containment and log forwarding.
 
 ```rust
 // src/lib.rs
-use querymt::plugin::http::{HTTPLLMProviderFactory, HTTPFactoryCtor};
+use async_trait::async_trait;
+use querymt::chat::{ChatCall, ChatCapabilities, ChatOutput, ChatProvider, FinishReason};
+use querymt::completion::{CompletionProvider, CompletionRequest, CompletionResponse};
+use querymt::embedding::EmbeddingProvider;
+use querymt::error::LLMError;
+use querymt::plugin::{Fut, LLMProviderFactory};
+use querymt::LLMProvider;
+
+pub struct MyFactory;
+
+impl LLMProviderFactory for MyFactory {
+    fn name(&self) -> &str { "my_provider" }
+
+    fn config_schema(&self) -> String {
+        r#"{"type":"object","properties":{"model":{"type":"string"}}}"#.to_string()
+    }
+
+    fn from_config(&self, _cfg: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
+        Ok(Box::new(MyProvider))
+    }
+
+    fn list_models<'a>(&'a self, _cfg: &str) -> Fut<'a, Result<Vec<String>, LLMError>> {
+        Box::pin(async { Ok(vec!["my-model".to_string()]) })
+    }
+}
+
+pub struct MyProvider;
+
+#[async_trait]
+impl ChatProvider for MyProvider {
+    async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
+        let text = call.messages.last().map(|m| m.text()).unwrap_or_default();
+        Ok(ChatOutput::from_projections(None, Some(format!("echo: {text}")), None, None, Some(FinishReason::Stop)))
+    }
+
+    fn capabilities(&self) -> ChatCapabilities { ChatCapabilities::NONE }
+}
+
+#[async_trait]
+impl CompletionProvider for MyProvider {
+    async fn complete(&self, _req: &CompletionRequest) -> Result<CompletionResponse, LLMError> {
+        Err(LLMError::NotImplemented("completion".into()))
+    }
+}
+
+#[async_trait]
+impl EmbeddingProvider for MyProvider {
+    async fn embed(&self, _input: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
+        Err(LLMError::NotImplemented("embeddings".into()))
+    }
+}
+
+impl LLMProvider for MyProvider {}
+
+// Export the factory. `MyFactory` is created once, when the host loads the library.
+#[cfg(feature = "native")]
+querymt::export_native_plugin!(MyFactory);
+```
+
+`export_native_plugin!(MyFactory, worker_threads = 2)` sets the worker count of the plugin's runtime (see below). The expression is evaluated once per loaded library.
+
+### 4. What the Interface Guarantees
+
+-   **ABI 3, exact match.** The host loads a library only when `querymt_native_plugin_abi()` returns the host's `NATIVE_PLUGIN_ABI` (3). Every other version, and every library without that export, is rejected with an error naming the path and both versions. There is no compatibility window: rebuild plugins against the `querymt` release of the host. A library built for the previous interface (`plugin_factory`, `plugin_http_factory`, `querymt_plugin_api`) is recognised and rejected with a hint to install a plugin built for this host or, for HTTP providers, to use the Wasm plugin.
+-   **Own runtime.** Provider operations run on a tokio runtime that belongs to the plugin, so `tokio::spawn` and `Handle::current()` work whichever host thread issued the call. The runtime has at most four worker threads (fewer on machines with fewer CPUs). Use `worker_threads = N` for another count. Blocking work such as model loading runs through `spawn_blocking` (`from_config` does so automatically).
+-   **Streams are flow-controlled.** The host holds at most 1024 undelivered chunks per stream. When a consumer falls that far behind, the plugin stops polling the provider's stream until the host has read it down to 256 chunks. A paused stream stays cancellable and loses or reorders nothing. A provider that produces into its own unbounded channel keeps buffering inside the plugin while the stream is paused.
+-   **Cancellation.** Dropping a stream or an in-flight call on the host drops the provider's future or stream at its next `.await`. A blocking call that never awaits cannot be cancelled.
+-   **Panics are contained.** A panic in a future or stream poll fails that one call with a plugin error that contains the panic message, and the provider stays usable. Panics on threads that the provider spawns itself are outside the shim; the stream then ends with a plugin error.
+-   **Providers are released off the host thread.** Dropping a provider on the host returns at once; its destructor runs on the plugin's runtime.
+-   **Logging.** `log` records of the plugin are forwarded to the host logger with their level, target and message, limited by the host's maximum level at load time and by `set_plugin_max_log_level`. Do not install your own logger in the plugin.
+-   **Never unloaded.** A loaded library stays mapped until the process exits, and loading the same file twice reuses it without a second initialization.
+
+Payloads cross as MessagePack with named fields; binary fields (audio, inline media) travel as MessagePack `bin`. See the [Plugin Interface Specification](interface_spec.md#1-native-plugin-interface) for the details.
+
+### 5. Building the Plugin
+
+Compile your Rust library into a shared object:
+```bash
+cargo build --release
+```
+The compiled library will be at `target/release/libmy_native_plugin.so` (or `.dll`/`.dylib`). This is the file you configure in `providers.toml`. A configured `plugin_api` must equal the host's ABI version (see [Configuration](configuration.md)).
+
+### 6. Measuring the Native Interface
+
+The workspace crate `crates/native-plugin-fixture` holds a deterministic test plugin and a benchmark of the native interface. It needs no model files, GPU, network access or credentials, and runs on Linux, macOS and Windows. Every case runs on three paths with the same provider and payloads: `in_process` (called directly), `codec_only` (every request, result and chunk encoded and decoded as the native interface does) and `native` (the plugin library loaded through `PluginRegistry` and `NativeLoader`). The cost of serialization is `codec_only` minus `in_process`; the cost of the channel is `native` minus `codec_only`.
+
+Run the benchmark (criterion; `-- --test` runs every case once, with the result equality checks, without timing):
+
+```sh
+cargo bench -p querymt-native-plugin-fixture --features bench-support --bench native_abi
+```
+
+Print tail latency (p50, p90, p99 and maximum over 1000 calls) and bandwidth (MiB/s) as Markdown tables:
+
+```sh
+cargo run --release -p querymt-native-plugin-fixture --features bench-support --example native_abi_report
+```
+
+Both commands time only a plugin built with optimizations and stop with an error that names the plugin file otherwise. They build the plugin themselves; set `QMT_NATIVE_FIXTURE_PATH` to time a plugin you built yourself (`cargo build --release -p querymt-native-plugin-fixture`).
+
+---
+
+## HTTP Providers: Wasm or Statically Linked
+
+A provider that only builds HTTP requests and parses responses implements `HTTPLLMProviderFactory` and the `HTTP*Provider` traits. It reaches the host in one of two ways:
+
+-   as an [Extism (Wasm) plugin](#developing-extism-wasm-plugins), with the `impl_extism_http_plugin!` macro;
+-   statically linked into the host, registered with `PluginRegistry::register_static_http` (the `create_http_factory()` function of the provider crates).
+
+The provider crates keep a `native` feature for the static-link tests; it exports nothing.
+
+```rust
+// src/lib.rs
+use querymt::plugin::http::HTTPLLMProviderFactory;
 use querymt::chat::http::HTTPChatProvider;
 use querymt::completion::http::HTTPCompletionProvider;
 use querymt::embedding::http::HTTPEmbeddingProvider;
@@ -119,11 +239,6 @@ impl HTTPLLMProviderFactory for MyFactory {
     fn parse_list_models(&self, resp: http::Response<Vec<u8>>) -> Result<Vec<String>, Box<dyn Error>> { Ok(vec![]) }
 }
 
-// 5. Export the factory constructor function. This is the entry point for the host.
-#[no_mangle]
-pub unsafe extern "C" fn plugin_http_factory() -> *mut dyn HTTPLLMProviderFactory {
-    Box::into_raw(Box::new(MyFactory))
-}
 ```
 
 #### Honouring per-request generation options (optional)
@@ -169,16 +284,6 @@ Guidelines:
 #### Extism plugin contract
 
 Extism plugins built with `impl_extism_http_plugin!` export `prepare_chat_request`, `parse_chat_response`, the stream-parser functions and `capabilities`. The host checks `prepared_chat_contract_version`; a plugin built against an older contract fails with "rebuild the plugin". Rebuild plugins after upgrading `querymt`.
-
-### 4. Building the Plugin
-
-Compile your Rust library into a shared object:
-```bash
-cargo build --release
-```
-The compiled library will be at `target/release/libmy_native_plugin.so` (or `.dll`/`.dylib`). This is the file you configure in `plugins.toml`.
-
----
 
 ## Developing Extism (Wasm) Plugins
 

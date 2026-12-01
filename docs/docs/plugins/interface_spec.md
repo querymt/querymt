@@ -6,57 +6,73 @@ To be compatible with QueryMT, a plugin must conform to a specific interface. Th
 
 ## 1. Native Plugin Interface
 
-Native plugins are Rust `cdylib` crates that implement traits from the `querymt` library and export a factory function with a C ABI. This allows the host to load the library and construct a provider instance with type safety and high performance.
+Native plugins are Rust `cdylib` crates (any language that can export C symbols works in principle) that export a **versioned C function table**. Only integers, pointers and `extern "C"` function pointers cross the boundary; requests, results and stream chunks travel as MessagePack bytes. Host and plugin therefore share no Rust type layout, allocator or runtime, and the host can load a plugin built by any compiler release.
 
-### Core Traits
+Plugin authors do not write these exports by hand: `querymt::export_native_plugin!` generates them (see the [Development Guide](development.md#developing-native-plugins)). This section describes what the generated code and the host agree on.
 
-Your plugin must implement one of the following factory traits:
+### The ABI rule
 
--   **`querymt::plugin::http::HTTPLLMProviderFactory`**: The **recommended** and simplest approach for providers that communicate over HTTP. The host will wrap this in an adapter to handle the async HTTP calls.
--   **`querymt::plugin::LLMProviderFactory`**: A more advanced, fully async trait for providers that have non-standard communication needs or do not use HTTP.
+The ABI version is `NATIVE_PLUGIN_ABI` (**3**), defined in `crates/querymt/src/plugin/mod.rs`. Host and plugin must report exactly the same version; there is no compatibility window. The version is bumped whenever the function table, an operation, a status or `emit` code, or the meaning of any payload changes so that an existing peer can no longer decode it. A new optional field does not require a bump. The test `native_wire_encoding_snapshot` pins the wire encoding and fails on any change.
 
-### Exported Factory Function
+### Exports
 
-Your library **must** export one of the following C-ABI functions. The host looks for these in order.
+A native plugin exports exactly two symbols:
 
-1.  **`plugin_http_factory`** (if you implement `HTTPLLMProviderFactory`)
-    ```rust
-    use querymt::plugin::http::{HTTPLLMProviderFactory, HTTPFactoryCtor};
+```rust
+extern "C" fn querymt_native_plugin_abi() -> u32;                  // == NATIVE_PLUGIN_ABI
+extern "C" fn querymt_native_plugin() -> *const QmtNativePlugin; // static table
+```
 
-    struct MyFactory;
-    // ... impl HTTPLLMProviderFactory for MyFactory ...
+The host reads the ABI version first and calls nothing else of a library that reports another version (or none). It then reads the table's size, rejects a table smaller than its own, and calls `init` once per process and library file.
 
-    #[no_mangle]
-    pub unsafe extern "C" fn plugin_http_factory() -> *mut dyn HTTPLLMProviderFactory {
-        Box::into_raw(Box::new(MyFactory))
-    }
-    ```
+| Table entry | Purpose |
+|---|---|
+| `init(host)` | Hands the plugin the host's log callback and maximum log level; builds the plugin runtime. |
+| `call(target, op, call_id, request, sink)` | Starts an operation. `target` is `0` for the factory, otherwise a provider handle returned by `OPEN`. |
+| `cancel(call_id)` | Cancels a running call. Unknown IDs are ignored. |
+| `resume(call_id)` | Resumes a paused stream. Unknown IDs are ignored. |
+| `close(provider)` | Releases a provider; returns at once and drops it on the plugin's runtime. |
+| `set_max_log_level(level)` | Changes the level up to which the plugin forwards log records. |
 
-2.  **`plugin_factory`** (if you implement `LLMProviderFactory`)
-    ```rust
-    use querymt::plugin::{LLMProviderFactory, FactoryCtor};
+Operations: `DESCRIBE`, `LIST_MODELS`, `OPEN` (factory) and `CHAT`, `CHAT_STREAM`, `COMPLETE`, `EMBED`, `TRANSCRIBE`, `SPEECH`, `CALL_TOOL` (provider). An unknown operation completes with a not-implemented error.
 
-    struct MyAsyncFactory;
-    // ... impl LLMProviderFactory for MyAsyncFactory ...
+### Calls and callbacks
 
-    #[no_mangle]
-    pub unsafe extern "C" fn plugin_factory() -> *mut dyn LLMProviderFactory {
-        Box::into_raw(Box::new(MyAsyncFactory))
-    }
-    ```
+Every `QmtBytes` (pointer and length) is borrowed for the duration of the call or callback that receives it; each side decodes what it keeps, so no memory is ever freed across the boundary. A call reports through its sink:
+
+-   `emit(ctx, item) -> u32` delivers one stream item. It returns `0` to continue, `1` to stop (the plugin cancels the call) or `2` to pause (the item was accepted; the plugin delivers nothing more until `resume`).
+-   `done(ctx, status, payload)` ends the call **exactly once**: `OK` (payload is the result), `ERROR` (an `LLMErrorPayload`), `PANIC` (the panic message) or `CANCELLED`. `done` may run before `call` returns.
+
+Callbacks may run on any plugin thread and never block or unwind.
+
+### Streams are flow-controlled
+
+The host holds at most 1024 undelivered chunks per stream. At that point `emit` returns `2`, and the plugin stops producing for that call. The host calls `resume` once 256 or fewer chunks remain. A paused call stays cancellable.
+
+### Errors, panics and logs
+
+-   Errors keep their kind and details (message, HTTP status, provider failure kind and code, retry-after delay) as `LLMErrorPayload`.
+-   Plugins are built with `panic = "unwind"`. The shim catches a panic in any entry point or provider future and reports it as `PANIC`; a panic never unwinds into the host. The host likewise catches panics in its callbacks.
+-   Log records are forwarded as level, target and message through the host's log callback.
+
+### Factory and provider traits
+
+The exported factory implements `querymt::plugin::LLMProviderFactory`; its providers implement `querymt::LLMProvider`. HTTP-shaped providers (`HTTPLLMProviderFactory`) are **not** native plugins any more: ship them as Wasm plugins (section 2) or link them statically.
+
+---
 
 ### `HTTPLLMProviderFactory` Trait Methods
 
-When using the recommended HTTP-based approach, you need to implement these methods:
+HTTP providers (Wasm or statically linked) implement these methods:
 
 -   `name() -> &str`: Returns the display name of the provider.
--   `config_schema() -> Value`: Returns a `serde_json::Value` representing the JSON schema for the plugin's configuration.
+-   `config_schema() -> Value`: Returns a `serde_json::Value` representing the JSON schema for the provider's configuration.
 -   `from_config(&Value) -> Result<Box<dyn HTTPLLMProvider>, Box<dyn Error>>`: Validates the user's configuration and creates an instance of your provider struct that implements the `HTTPLLMProvider` trait.
 -   `list_models_request(&Value) -> Result<Request<Vec<u8>>, LLMError>`: Constructs an `http::Request` to fetch the list of available models.
 -   `parse_list_models(Response<Vec<u8>>) -> Result<Vec<String>, Box<dyn Error>>`: Parses the `http::Response` from the models list request into a vector of model names.
 -   `api_key_name() -> Option<String>`: (Optional) Returns the name of an environment variable for an API key.
 
-Your provider struct created in `from_config` will then need to implement `HTTPChatProvider`, `HTTPEmbeddingProvider`, and `HTTPCompletionProvider`. See the [Native Plugin Development Guide](development.md#developing-native-plugins) for a full example.
+Your provider struct created in `from_config` will then need to implement `HTTPChatProvider`, `HTTPEmbeddingProvider`, and `HTTPCompletionProvider`. See the [Development Guide](development.md#http-providers-wasm-or-statically-linked) for a full example.
 
 ---
 

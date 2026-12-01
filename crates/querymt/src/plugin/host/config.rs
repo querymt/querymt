@@ -105,3 +105,52 @@ impl PluginConfig {
         Self::from_path(path)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn providers_toml(plugin_api: &str) -> String {
+        format!(
+            "[[providers]]\nname = \"fixture\"\npath = \"/tmp/libfixture.so\"\nplugin_api = {plugin_api}\n"
+        )
+    }
+
+    #[test]
+    fn configured_abi_is_not_an_unsigned_integer() {
+        for value in ["-1", "\"3\""] {
+            let error = toml::from_str::<PluginConfig>(&providers_toml(value))
+                .expect_err("a non-unsigned plugin_api must fail to load");
+            let message = error.to_string();
+            assert!(
+                message.contains("plugin_api"),
+                "error for plugin_api = {value} must name the key: {message}"
+            );
+        }
+
+        let config = toml::from_str::<PluginConfig>(&providers_toml("3"))
+            .expect("an unsigned integer is accepted");
+        assert_eq!(config.providers[0].plugin_api, Some(3));
+    }
+
+    #[test]
+    fn providers_example_config_parses() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../providers.example.toml");
+        let config = PluginConfig::from_path(&path).expect("providers.example.toml loads");
+        assert!(!config.providers.is_empty());
+        for provider in &config.providers {
+            assert!(
+                provider.path.starts_with("oci://ghcr.io/querymt/"),
+                "{} points outside the querymt registry: {}",
+                provider.name,
+                provider.path
+            );
+            assert!(
+                provider.path.ends_with(":stable") || provider.path.contains(":stable-"),
+                "{} must use the stable channel, got {}",
+                provider.name,
+                provider.path
+            );
+        }
+    }
+}

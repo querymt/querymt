@@ -494,12 +494,12 @@ pub(crate) fn paged_attn_config(
         .map(paged_cache_type_from_config)
         .unwrap_or(PagedCacheType::Auto);
 
-    if let Some(usage) = cfg.paged_attn_gpu_mem_usage {
-        if !usage.is_finite() || usage <= 0.0 || usage > 1.0 {
-            return Err(LLMError::InvalidRequest(format!(
-                "paged_attn_gpu_mem_usage must be a fraction in (0, 1], got {usage}"
-            )));
-        }
+    if let Some(usage) = cfg.paged_attn_gpu_mem_usage
+        && (!usage.is_finite() || usage <= 0.0 || usage > 1.0)
+    {
+        return Err(LLMError::InvalidRequest(format!(
+            "paged_attn_gpu_mem_usage must be a fraction in (0, 1], got {usage}"
+        )));
     }
 
     let mem_goal = match (
