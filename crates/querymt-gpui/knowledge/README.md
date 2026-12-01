@@ -54,7 +54,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape. |
 | `../src/rpc.rs` | JSON-RPC 2.0 client: requests, responses, inbound requests/notifications. |
 | `../src/rpc_log.rs` | Per-agent JSON-RPC recorder for the debug events viewer (Developer mode); redacts `mcpServers` secrets. |
-| `../src/store.rs` | `AgentsStore`: configs, prefs, saved MCP servers, connections, catalog, requests, open-session hub. |
+| `../src/store.rs` | `AgentsStore`: configs, prefs (including each mode's recent models), saved MCP servers, connections, catalog, requests, open-session hub; recording model use and choosing the model a session or launch starts on per mode. |
 | `../src/session.rs` | The `SessionView` struct, transcript display types (`Item`, `ToolCall`, …) and the session module root. |
 | `../src/search.rs` | One fuzzy matcher (frizbee) behind every search box. |
 | `../src/theme/mod.rs` | Theme module root: QueryMT design tokens applied to the kit theme, the `Palette` global, `apply`/`apply_with`. |
@@ -91,9 +91,22 @@ Which change a citation means, by topic:
   accepted spec `openspec/specs/desktop-themes/spec.md`): vendored kit themes and the
   catalogue D1, kit theme to `Palette` D4, kit theme to `HighlightTheme` D5, accent presets
   D6, `apply` takes an `Appearance` D7, the themes converted from Zed
-  (`assets/themes/extra/`) D11. Cited from
-  `src/theme/catalogue.rs`, `src/theme/accent.rs` and `src/theme/mod.rs` (D4, D7; its D17
-  is the quick panel's).
+  (`assets/themes/extra/`) D11, the theme list in the palette D12. Cited from
+  `src/theme/catalogue.rs`, `src/theme/accent.rs`, `src/theme/mod.rs` (D4, D7; its D17
+  is the quick panel's) and `src/ui/keys.rs` (D12).
+- **`gpui-palette-quick-open`** (archived,
+  `openspec/changes/archive/2026-12-01-gpui-palette-quick-open/design.md`; accepted spec
+  `openspec/specs/command-palette/spec.md`): scope from the search text D1, two shortcuts
+  and one handler D2, rows built once per frame D3, session rows D4, session order D5, the
+  highlight on the previous session D6, placeholder, hint and empty lines D7. Cited from
+  `src/ui/keys.rs`, beside D4, D5 and D6 of the slash-command changes and D12 of desktop
+  themes: a D2, D3, D5, D6 or D7 about scopes, sessions or the footer is this change's;
+  one about palette entries, subcommands or Tab is the slash commands'.
+- **`gpui-mode-models`** (`openspec/changes/gpui-mode-models/design.md`): models per agent
+  mode, the picker's "Recent in <Mode>", a session's model following its mode, serialized
+  model changes, Shift+click in the quick panel. The code cites it by name ("mode-models",
+  `gpui-mode-models`), not by Dn: `src/store.rs`, `src/ui/model_picker.rs`,
+  `src/ui/start.rs`, `src/quick/mod.rs`, `src/quick/panel.rs`.
 - **`bundle-qmtcode-and-self-update`**
   (`openspec/changes/bundle-qmtcode-and-self-update/design.md`): bare `qmtcode`
   resolution D4, build channel D6, signed manifest D7, update state machine D8, install
@@ -117,8 +130,8 @@ Which change a citation means, by topic:
   [mcp-servers.md](mcp-servers.md).
 
 Other changes with their own D1…: in flight (`openspec/changes/`) `add-session-find`
-(cited from `src/ui/find.rs`), `add-slash-command-replies`, `gpui-session-family-navigation`,
-`quick-panel-status-and-keys` and `quick-picker-progress`; archived
+(cited from `src/ui/find.rs`), `add-slash-command-replies`, `quick-panel-status-and-keys`
+and `quick-picker-progress`; archived
 (`openspec/changes/archive/<date>-<name>/`) `slash-command-actions`,
 `slash-command-transcript` and `add-palette-subcommands`. When a citation does not fit
 the decision you find, check the change whose topic matches; a change that is not in

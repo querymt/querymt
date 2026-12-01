@@ -27,7 +27,10 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
   `AgentRuntime`) and an `McpSnapshot`: the session's attached MCP servers, the saved list,
   the agent's connectors, the secrets cache and whether the session is remote, which the
   store hands it at `adopt` and replaces with `set_mcp` whenever they change (see
-  [mcp-servers.md](mcp-servers.md)).
+  [mcp-servers.md](mcp-servers.md)). It also holds `mode_models` (mode id -> model selection
+  key, in memory only: the model the session last had, or was asked to have, in each mode
+  since it was opened; the store writes it) and `model_wanted`, a model change waiting for an
+  unconfirmed one (see "Options" below).
 - `AgentsStore::open(SessionRef)` returns the live entity from the store's hub
   (`HashMap<SessionKey, WeakEntity<OpenSession>>`) or creates one and starts `session/load`.
   A session whose last load failed is reloaded when opened again.
@@ -45,8 +48,9 @@ GPUI panics on re-entrant entity updates, so:
   connect/disconnect, `reload`).
 - An `OpenSession` never reads or updates `AgentsStore`. It talks to the agent through its
   `Link`, and anything the store must do afterwards leaves as an `OpenSessionEvent`
-  (`TurnFinished`, `Loaded { skipped_mcp }`, `Cancelled`, `Idle`, `McpLeftOut`), delivered
-  after the update ends and handled in `AgentsStore::on_session_event`.
+  (`TurnFinished`, `Loaded { skipped_mcp }`, `Cancelled`, `Idle`, `McpLeftOut`,
+  `ModeChanged { mode }`), delivered after the update ends and handled in
+  `AgentsStore::on_session_event`.
 - That is also why the session carries an `McpSnapshot` instead of reading the saved servers:
   the store keeps it current. `Idle` is emitted by `note_run_state` when `view.running()`
   turns false (after a flush, a load, a prompt's start and end, a steer or queue answer);
@@ -105,6 +109,30 @@ GPUI panics on re-entrant entity updates, so:
   refreshes the undo stack and emits `TurnFinished`.
 - Steer/queue inputs get a local id and are re-keyed to the agent's id from the submit
   response; `session/inputState` updates that arrive earlier are buffered.
+- `AgentsStore::send_prompt` counts the session's model as used in the session's mode
+  (`note_model_use`, agent-wide when the session has no mode) before handing the text to
+  `OpenSession::send`, for every delivery.
+
+## Options
+
+- `OpenSession::set_option(config_id, value, model, follow)` sends
+  `session/set_config_option` (an empty `config_id` is the mode of an agent that only has
+  `session/set_mode`). For `model`, `value` is a selection key and `model` its catalog
+  entry: the model's id goes on the wire and the entry (without `availability`) in
+  `_meta.querymt.modelEntry`, so the model on the chosen mesh node is sent. The option is
+  in `view.pending_options` until the agent answers; a failure adds a "Could not change …"
+  notice.
+- **Model changes are serialized per session.** While `model` is pending,
+  `set_option("model", …)` only stores `model_wanted` (the last one wins). When the pending
+  change ends, success or not, `send_model_wanted` sends it unless the session already has
+  that model (id and node).
+- `follow = true` marks a mode change the user made in this app. Only when the agent
+  confirms it does the session emit `ModeChanged { mode }`; `apply_config`,
+  `current_mode_update` and loads never do, so a mode change from the agent or another
+  client never switches the model.
+- The store side (`AgentsStore::set_session_option`, `remember_leaving_model`,
+  `apply_session_model`, `follow_mode`) decides which model a mode change switches to; see
+  "A session follows its mode" in [ui.md](ui.md).
 
 ## Turns, undo and fork
 
@@ -121,14 +149,19 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
 - `src/session/view_tests.rs`: input wiring and turn tables.
 - `src/store/open_tests.rs`: several sessions open at once, routing, sharing, lifetime,
   reconnects (spec `open-sessions`, still a delta spec in
-  `openspec/changes/add-quick-session-panel/specs/`, not yet in `openspec/specs/`).
+  `openspec/changes/add-quick-session-panel/specs/`, not yet in `openspec/specs/`), and
+  which model uses are recorded per mode (a pick, a launch, a prompt; opening records
+  nothing).
+- `src/session/open.rs` (its own tests): model changes asked for during a pending one.
+- `src/ui/mode_follow_tests.rs`: a session's model follows its mode, driven through
+  `SessionPane::cycle_session_mode` against the store's fake RPC (change `gpui-mode-models`).
 
 ## Files
 
 | File | Purpose |
 |------|---------|
 | `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind`, `ToolCall`) and the session module root. |
-| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`. |
+| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes. |
 | `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, turn tables; `next_client_id`. |
 | `../src/session/projection.rs` | Incremental projection of `SessionCore` turns into `Item` rows. |
 | `../src/session/overlay.rs` | Client-only session state the reducer leaves out. |
