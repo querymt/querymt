@@ -1209,6 +1209,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#native-plugin-abi-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Native Plugin ABI Check
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Native Plugin ABI Check">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cached-artifacts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cached artifacts
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#signature-verification-sigstore-cosign" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1861,68 +1889,80 @@
     c.  Store the extracted Wasm file in the cache directory.
 5.  Load the Wasm plugin from the cached file.</p>
 <p>This means subsequent loads of the same plugin version will be much faster as they use the local cache.</p>
+<h2 id="native-plugin-abi-check">Native Plugin ABI Check</h2>
+<p>A native plugin artifact carries the annotation <code>mt.query.plugin.api</code> with the native plugin ABI it was built for (see the <a href="../interface_spec/">interface specification</a>). The host reads it from the platform manifest <strong>before it downloads anything</strong>, and refuses an artifact whose ABI is not its own (currently 3) or that has no such annotation. The error names the reference, the artifact's ABI (or says it declares none), the host's ABI and the release tag of the host's own version, for example:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-1-1">1</a></span>
+<span class="normal"><a href="#__codelineno-1-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1"></a>native plugin ghcr.io/querymt/llama-cpp:stable-metal declares native plugin ABI 4, but this host uses
+<a id="__codelineno-1-2" name="__codelineno-1-2"></a>native plugin ABI 3; pin ghcr.io/querymt/llama-cpp:0.6.0-metal, the plugin of this host's release, or update the host
+</code></pre></div></td></tr></table></div>
+<p>Pin that tag (<code>path = "oci://ghcr.io/querymt/llama-cpp:0.6.0-metal"</code>) to keep using a plugin that matches your host, or update the host. A plugin with a feature tag (<code>-metal</code>, <code>-cuda12.9</code>, ...) is named with its feature; one without a feature is named <code>:&lt;version&gt;</code>. Wasm artifacts are not subject to this check.</p>
+<h3 id="cached-artifacts">Cached artifacts</h3>
+<ul>
+<li>A cached native artifact whose ABI is not the host's is never loaded. The host pulls the reference again; if the registry is reachable the new artifact replaces the cached one, and if the pull fails the error is the ABI mismatch above, with the pull failure.</li>
+<li>A failed update keeps the cached plugin. The cache entry of a reference changes only after the ABI check and the whole download have succeeded, so a registry that serves an artifact for another ABI, or a download that breaks halfway, leaves the cached plugin and its metadata as they were.</li>
+</ul>
 <h2 id="signature-verification-sigstore-cosign">Signature Verification (Sigstore Cosign)</h2>
 <p>For enhanced security, QueryMT can verify OCI image signatures using <a href="https://www.sigstore.dev/">Sigstore Cosign</a> before pulling and extracting the plugin. This helps ensure the plugin's authenticity and integrity.</p>
 <p>Signature verification is configured in the optional <code>[oci]</code> section of the <code>plugins.toml</code> file:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-1-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-1-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-1-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-1-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-1-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-1-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-1-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-1-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-1-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-1-10">10</a></span>
-<span class="normal"><a href="#__codelineno-1-11">11</a></span>
-<span class="normal"><a href="#__codelineno-1-12">12</a></span>
-<span class="normal"><a href="#__codelineno-1-13">13</a></span>
-<span class="normal"><a href="#__codelineno-1-14">14</a></span>
-<span class="normal"><a href="#__codelineno-1-15">15</a></span>
-<span class="normal"><a href="#__codelineno-1-16">16</a></span>
-<span class="normal"><a href="#__codelineno-1-17">17</a></span>
-<span class="normal"><a href="#__codelineno-1-18">18</a></span>
-<span class="normal"><a href="#__codelineno-1-19">19</a></span>
-<span class="normal"><a href="#__codelineno-1-20">20</a></span>
-<span class="normal"><a href="#__codelineno-1-21">21</a></span>
-<span class="normal"><a href="#__codelineno-1-22">22</a></span>
-<span class="normal"><a href="#__codelineno-1-23">23</a></span>
-<span class="normal"><a href="#__codelineno-1-24">24</a></span>
-<span class="normal"><a href="#__codelineno-1-25">25</a></span>
-<span class="normal"><a href="#__codelineno-1-26">26</a></span>
-<span class="normal"><a href="#__codelineno-1-27">27</a></span>
-<span class="normal"><a href="#__codelineno-1-28">28</a></span>
-<span class="normal"><a href="#__codelineno-1-29">29</a></span>
-<span class="normal"><a href="#__codelineno-1-30">30</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1"></a><span class="k">[oci]</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2"></a><span class="c1"># If 'true', skips signature verification. Defaults to 'false'.</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3"></a><span class="c1"># Not recommended for production environments.</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4"></a><span class="n">insecure_skip_signature</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5"></a>
-<a id="__codelineno-1-6" name="__codelineno-1-6"></a><span class="c1"># If 'true' (default), uses the official Sigstore TUF root to fetch trusted</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7"></a><span class="c1"># Fulcio root certificates and Rekor transparency log public keys.</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8"></a><span class="n">use_sigstore_tuf_data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
-<a id="__codelineno-1-9" name="__codelineno-1-9"></a>
-<a id="__codelineno-1-10" name="__codelineno-1-10"></a><span class="c1"># --- Manual Trust Configuration (if 'use_sigstore_tuf_data' is false or for specific overrides) ---</span>
-<a id="__codelineno-1-11" name="__codelineno-1-11"></a>
-<a id="__codelineno-1-12" name="__codelineno-1-12"></a><span class="c1"># Path to a file containing Rekor public keys (PEM encoded).</span>
-<a id="__codelineno-1-13" name="__codelineno-1-13"></a><span class="c1"># rekor_pub_keys = "/etc/querymt/security/rekor.pub"</span>
-<a id="__codelineno-1-14" name="__codelineno-1-14"></a>
-<a id="__codelineno-1-15" name="__codelineno-1-15"></a><span class="c1"># Path to a file containing Fulcio root certificates (PEM encoded).</span>
-<a id="__codelineno-1-16" name="__codelineno-1-16"></a><span class="c1"># fulcio_certs = "/etc/querymt/security/fulcio.crt"</span>
-<a id="__codelineno-1-17" name="__codelineno-1-17"></a>
-<a id="__codelineno-1-18" name="__codelineno-1-18"></a><span class="c1"># --- Verification Constraints ---</span>
-<a id="__codelineno-1-19" name="__codelineno-1-19"></a><span class="c1"># These act as policies for signature validation.</span>
-<a id="__codelineno-1-20" name="__codelineno-1-20"></a>
-<a id="__codelineno-1-21" name="__codelineno-1-21"></a><span class="c1"># Verify the signer's certificate was issued to this specific email address.</span>
-<a id="__codelineno-1-22" name="__codelineno-1-22"></a><span class="c1"># cert_email = "signer@example.com"</span>
-<a id="__codelineno-1-23" name="__codelineno-1-23"></a>
-<a id="__codelineno-1-24" name="__codelineno-1-24"></a><span class="c1"># Verify the signer's certificate was issued by this specific OIDC issuer.</span>
-<a id="__codelineno-1-25" name="__codelineno-1-25"></a><span class="c1"># Often used with cert_email or cert_url.</span>
-<a id="__codelineno-1-26" name="__codelineno-1-26"></a><span class="c1"># Example: "https://github.com/login/oauth" for GitHub OIDC, or "https://accounts.google.com" for Google.</span>
-<a id="__codelineno-1-27" name="__codelineno-1-27"></a><span class="c1"># cert_issuer = "https://oidc.issuer.example.com"</span>
-<a id="__codelineno-1-28" name="__codelineno-1-28"></a>
-<a id="__codelineno-1-29" name="__codelineno-1-29"></a><span class="c1"># Verify the signer's certificate SAN (Subject Alternative Name) matches this URL.</span>
-<a id="__codelineno-1-30" name="__codelineno-1-30"></a><span class="c1"># cert_url = "https://github.com/my-org/my-repo/.github/workflows/release.yml@refs/tags/v1.0.0"</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-2-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-2-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-2-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-2-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-2-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-2-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-2-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-2-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-2-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-2-10">10</a></span>
+<span class="normal"><a href="#__codelineno-2-11">11</a></span>
+<span class="normal"><a href="#__codelineno-2-12">12</a></span>
+<span class="normal"><a href="#__codelineno-2-13">13</a></span>
+<span class="normal"><a href="#__codelineno-2-14">14</a></span>
+<span class="normal"><a href="#__codelineno-2-15">15</a></span>
+<span class="normal"><a href="#__codelineno-2-16">16</a></span>
+<span class="normal"><a href="#__codelineno-2-17">17</a></span>
+<span class="normal"><a href="#__codelineno-2-18">18</a></span>
+<span class="normal"><a href="#__codelineno-2-19">19</a></span>
+<span class="normal"><a href="#__codelineno-2-20">20</a></span>
+<span class="normal"><a href="#__codelineno-2-21">21</a></span>
+<span class="normal"><a href="#__codelineno-2-22">22</a></span>
+<span class="normal"><a href="#__codelineno-2-23">23</a></span>
+<span class="normal"><a href="#__codelineno-2-24">24</a></span>
+<span class="normal"><a href="#__codelineno-2-25">25</a></span>
+<span class="normal"><a href="#__codelineno-2-26">26</a></span>
+<span class="normal"><a href="#__codelineno-2-27">27</a></span>
+<span class="normal"><a href="#__codelineno-2-28">28</a></span>
+<span class="normal"><a href="#__codelineno-2-29">29</a></span>
+<span class="normal"><a href="#__codelineno-2-30">30</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1"></a><span class="k">[oci]</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2"></a><span class="c1"># If 'true', skips signature verification. Defaults to 'false'.</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3"></a><span class="c1"># Not recommended for production environments.</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4"></a><span class="n">insecure_skip_signature</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5"></a>
+<a id="__codelineno-2-6" name="__codelineno-2-6"></a><span class="c1"># If 'true' (default), uses the official Sigstore TUF root to fetch trusted</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7"></a><span class="c1"># Fulcio root certificates and Rekor transparency log public keys.</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8"></a><span class="n">use_sigstore_tuf_data</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9"></a>
+<a id="__codelineno-2-10" name="__codelineno-2-10"></a><span class="c1"># --- Manual Trust Configuration (if 'use_sigstore_tuf_data' is false or for specific overrides) ---</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11"></a>
+<a id="__codelineno-2-12" name="__codelineno-2-12"></a><span class="c1"># Path to a file containing Rekor public keys (PEM encoded).</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13"></a><span class="c1"># rekor_pub_keys = "/etc/querymt/security/rekor.pub"</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14"></a>
+<a id="__codelineno-2-15" name="__codelineno-2-15"></a><span class="c1"># Path to a file containing Fulcio root certificates (PEM encoded).</span>
+<a id="__codelineno-2-16" name="__codelineno-2-16"></a><span class="c1"># fulcio_certs = "/etc/querymt/security/fulcio.crt"</span>
+<a id="__codelineno-2-17" name="__codelineno-2-17"></a>
+<a id="__codelineno-2-18" name="__codelineno-2-18"></a><span class="c1"># --- Verification Constraints ---</span>
+<a id="__codelineno-2-19" name="__codelineno-2-19"></a><span class="c1"># These act as policies for signature validation.</span>
+<a id="__codelineno-2-20" name="__codelineno-2-20"></a>
+<a id="__codelineno-2-21" name="__codelineno-2-21"></a><span class="c1"># Verify the signer's certificate was issued to this specific email address.</span>
+<a id="__codelineno-2-22" name="__codelineno-2-22"></a><span class="c1"># cert_email = "signer@example.com"</span>
+<a id="__codelineno-2-23" name="__codelineno-2-23"></a>
+<a id="__codelineno-2-24" name="__codelineno-2-24"></a><span class="c1"># Verify the signer's certificate was issued by this specific OIDC issuer.</span>
+<a id="__codelineno-2-25" name="__codelineno-2-25"></a><span class="c1"># Often used with cert_email or cert_url.</span>
+<a id="__codelineno-2-26" name="__codelineno-2-26"></a><span class="c1"># Example: "https://github.com/login/oauth" for GitHub OIDC, or "https://accounts.google.com" for Google.</span>
+<a id="__codelineno-2-27" name="__codelineno-2-27"></a><span class="c1"># cert_issuer = "https://oidc.issuer.example.com"</span>
+<a id="__codelineno-2-28" name="__codelineno-2-28"></a>
+<a id="__codelineno-2-29" name="__codelineno-2-29"></a><span class="c1"># Verify the signer's certificate SAN (Subject Alternative Name) matches this URL.</span>
+<a id="__codelineno-2-30" name="__codelineno-2-30"></a><span class="c1"># cert_url = "https://github.com/my-org/my-repo/.github/workflows/release.yml@refs/tags/v1.0.0"</span>
 </code></pre></div></td></tr></table></div>
 <h3 id="how-verification-works">How Verification Works:</h3>
 <ol>
@@ -1949,9 +1989,9 @@
 1.  Ensure your Wasm module is named <code>plugin.wasm</code> (or be prepared for users to configure a custom extraction path if QueryMT supports it in the future).
 2.  Create a simple <code>Dockerfile</code> or use a tool like <code>crane</code> or <code>oras</code> to package <code>plugin.wasm</code> into an OCI image layer.
     Example <code>Dockerfile</code> (very basic, might need adjustment for media types if your registry is strict):
-    <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-2-1">1</a></span>
-<span class="normal"><a href="#__codelineno-2-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1"></a><span class="k">FROM</span><span class="w"> </span><span class="s">scratch</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2"></a><span class="k">COPY</span><span class="w"> </span>plugin.wasm<span class="w"> </span>/plugin.wasm
+    <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-3-1">1</a></span>
+<span class="normal"><a href="#__codelineno-3-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1"></a><span class="k">FROM</span><span class="w"> </span><span class="s">scratch</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2"></a><span class="k">COPY</span><span class="w"> </span>plugin.wasm<span class="w"> </span>/plugin.wasm
 </code></pre></div></td></tr></table></div>
 3.  Build and push the image to your chosen OCI registry.
 4.  <strong>Sign your image</strong> using <code>cosign sign &lt;your-image-ref&gt;</code>. This is crucial for users who want to verify plugin authenticity.</p>

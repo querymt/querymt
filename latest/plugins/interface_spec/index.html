@@ -1100,10 +1100,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#core-traits" class="md-nav__link">
+  <a href="#the-abi-rule" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Core Traits
+        The ABI rule
       </span>
     </span>
   </a>
@@ -1111,10 +1111,54 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#exported-factory-function" class="md-nav__link">
+  <a href="#exports" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Exported Factory Function
+        Exports
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#calls-and-callbacks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Calls and callbacks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#streams-are-flow-controlled" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Streams are flow-controlled
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#errors-panics-and-logs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Errors, panics and logs
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#factory-and-provider-traits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Factory and provider traits
       </span>
     </span>
   </a>
@@ -1860,70 +1904,81 @@
 <p>To be compatible with QueryMT, a plugin must conform to a specific interface. The interface differs depending on whether you are building a <strong>Native Plugin</strong> (a shared library) or an <strong>Extism Plugin</strong> (a Wasm module).</p>
 <hr />
 <h2 id="1-native-plugin-interface">1. Native Plugin Interface</h2>
-<p>Native plugins are Rust <code>cdylib</code> crates that implement traits from the <code>querymt</code> library and export a factory function with a C ABI. This allows the host to load the library and construct a provider instance with type safety and high performance.</p>
-<h3 id="core-traits">Core Traits</h3>
-<p>Your plugin must implement one of the following factory traits:</p>
+<p>Native plugins are Rust <code>cdylib</code> crates (any language that can export C symbols works in principle) that export a <strong>versioned C function table</strong>. Only integers, pointers and <code>extern "C"</code> function pointers cross the boundary; requests, results and stream chunks travel as MessagePack bytes. Host and plugin therefore share no Rust type layout, allocator or runtime, and the host can load a plugin built by any compiler release.</p>
+<p>Plugin authors do not write these exports by hand: <code>querymt::export_native_plugin!</code> generates them (see the <a href="../development/#developing-native-plugins">Development Guide</a>). This section describes what the generated code and the host agree on.</p>
+<h3 id="the-abi-rule">The ABI rule</h3>
+<p>The ABI version is <code>NATIVE_PLUGIN_ABI</code> (<strong>3</strong>), defined in <code>crates/querymt/src/plugin/mod.rs</code>. Host and plugin must report exactly the same version; there is no compatibility window. The version is bumped whenever the function table, an operation, a status or <code>emit</code> code, or the meaning of any payload changes so that an existing peer can no longer decode it. A new optional field does not require a bump. The test <code>native_wire_encoding_snapshot</code> pins the wire encoding and fails on any change.</p>
+<h3 id="exports">Exports</h3>
+<p>A native plugin exports exactly two symbols:</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1">1</a></span>
+<span class="normal"><a href="#__codelineno-0-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="k">extern</span><span class="w"> </span><span class="s">"C"</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">querymt_native_plugin_abi</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">u32</span><span class="p">;</span><span class="w">                  </span><span class="c1">// == NATIVE_PLUGIN_ABI</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2"></a><span class="k">extern</span><span class="w"> </span><span class="s">"C"</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">querymt_native_plugin</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="o">*</span><span class="k">const</span><span class="w"> </span><span class="n">QmtNativePlugin</span><span class="p">;</span><span class="w"> </span><span class="c1">// static table</span>
+</code></pre></div></td></tr></table></div>
+<p>The host reads the ABI version first and calls nothing else of a library that reports another version (or none). It then reads the table's size, rejects a table smaller than its own, and calls <code>init</code> once per process and library file.</p>
+<table>
+<thead>
+<tr>
+<th>Table entry</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>init(host)</code></td>
+<td>Hands the plugin the host's log callback and maximum log level; builds the plugin runtime.</td>
+</tr>
+<tr>
+<td><code>call(target, op, call_id, request, sink)</code></td>
+<td>Starts an operation. <code>target</code> is <code>0</code> for the factory, otherwise a provider handle returned by <code>OPEN</code>.</td>
+</tr>
+<tr>
+<td><code>cancel(call_id)</code></td>
+<td>Cancels a running call. Unknown IDs are ignored.</td>
+</tr>
+<tr>
+<td><code>resume(call_id)</code></td>
+<td>Resumes a paused stream. Unknown IDs are ignored.</td>
+</tr>
+<tr>
+<td><code>close(provider)</code></td>
+<td>Releases a provider; returns at once and drops it on the plugin's runtime.</td>
+</tr>
+<tr>
+<td><code>set_max_log_level(level)</code></td>
+<td>Changes the level up to which the plugin forwards log records.</td>
+</tr>
+</tbody>
+</table>
+<p>Operations: <code>DESCRIBE</code>, <code>LIST_MODELS</code>, <code>OPEN</code> (factory) and <code>CHAT</code>, <code>CHAT_STREAM</code>, <code>COMPLETE</code>, <code>EMBED</code>, <code>TRANSCRIBE</code>, <code>SPEECH</code>, <code>CALL_TOOL</code> (provider). An unknown operation completes with a not-implemented error.</p>
+<h3 id="calls-and-callbacks">Calls and callbacks</h3>
+<p>Every <code>QmtBytes</code> (pointer and length) is borrowed for the duration of the call or callback that receives it; each side decodes what it keeps, so no memory is ever freed across the boundary. A call reports through its sink:</p>
 <ul>
-<li><strong><code>querymt::plugin::http::HTTPLLMProviderFactory</code></strong>: The <strong>recommended</strong> and simplest approach for providers that communicate over HTTP. The host will wrap this in an adapter to handle the async HTTP calls.</li>
-<li><strong><code>querymt::plugin::LLMProviderFactory</code></strong>: A more advanced, fully async trait for providers that have non-standard communication needs or do not use HTTP.</li>
+<li><code>emit(ctx, item) -&gt; u32</code> delivers one stream item. It returns <code>0</code> to continue, <code>1</code> to stop (the plugin cancels the call) or <code>2</code> to pause (the item was accepted; the plugin delivers nothing more until <code>resume</code>).</li>
+<li><code>done(ctx, status, payload)</code> ends the call <strong>exactly once</strong>: <code>OK</code> (payload is the result), <code>ERROR</code> (an <code>LLMErrorPayload</code>), <code>PANIC</code> (the panic message) or <code>CANCELLED</code>. <code>done</code> may run before <code>call</code> returns.</li>
 </ul>
-<h3 id="exported-factory-function">Exported Factory Function</h3>
-<p>Your library <strong>must</strong> export one of the following C-ABI functions. The host looks for these in order.</p>
-<ol>
-<li>
-<p><strong><code>plugin_http_factory</code></strong> (if you implement <code>HTTPLLMProviderFactory</code>)
-    <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-0-1">1</a></span>
-<span class="normal"><a href="#__codelineno-0-2">2</a></span>
-<span class="normal"><a href="#__codelineno-0-3">3</a></span>
-<span class="normal"><a href="#__codelineno-0-4">4</a></span>
-<span class="normal"><a href="#__codelineno-0-5">5</a></span>
-<span class="normal"><a href="#__codelineno-0-6">6</a></span>
-<span class="normal"><a href="#__codelineno-0-7">7</a></span>
-<span class="normal"><a href="#__codelineno-0-8">8</a></span>
-<span class="normal"><a href="#__codelineno-0-9">9</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1"></a><span class="k">use</span><span class="w"> </span><span class="n">querymt</span><span class="p">::</span><span class="n">plugin</span><span class="p">::</span><span class="n">http</span><span class="p">::{</span><span class="n">HTTPLLMProviderFactory</span><span class="p">,</span><span class="w"> </span><span class="n">HTTPFactoryCtor</span><span class="p">};</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2"></a>
-<a id="__codelineno-0-3" name="__codelineno-0-3"></a><span class="k">struct</span><span class="w"> </span><span class="nc">MyFactory</span><span class="p">;</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4"></a><span class="c1">// ... impl HTTPLLMProviderFactory for MyFactory ...</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5"></a>
-<a id="__codelineno-0-6" name="__codelineno-0-6"></a><span class="cp">#[no_mangle]</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7"></a><span class="k">pub</span><span class="w"> </span><span class="k">unsafe</span><span class="w"> </span><span class="k">extern</span><span class="w"> </span><span class="s">"C"</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">plugin_http_factory</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="o">*</span><span class="k">mut</span><span class="w"> </span><span class="k">dyn</span><span class="w"> </span><span class="n">HTTPLLMProviderFactory</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8"></a><span class="w">    </span><span class="nb">Box</span><span class="p">::</span><span class="n">into_raw</span><span class="p">(</span><span class="nb">Box</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="n">MyFactory</span><span class="p">))</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9"></a><span class="p">}</span>
-</code></pre></div></td></tr></table></div></p>
-</li>
-<li>
-<p><strong><code>plugin_factory</code></strong> (if you implement <code>LLMProviderFactory</code>)
-    <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-1-1">1</a></span>
-<span class="normal"><a href="#__codelineno-1-2">2</a></span>
-<span class="normal"><a href="#__codelineno-1-3">3</a></span>
-<span class="normal"><a href="#__codelineno-1-4">4</a></span>
-<span class="normal"><a href="#__codelineno-1-5">5</a></span>
-<span class="normal"><a href="#__codelineno-1-6">6</a></span>
-<span class="normal"><a href="#__codelineno-1-7">7</a></span>
-<span class="normal"><a href="#__codelineno-1-8">8</a></span>
-<span class="normal"><a href="#__codelineno-1-9">9</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1"></a><span class="k">use</span><span class="w"> </span><span class="n">querymt</span><span class="p">::</span><span class="n">plugin</span><span class="p">::{</span><span class="n">LLMProviderFactory</span><span class="p">,</span><span class="w"> </span><span class="n">FactoryCtor</span><span class="p">};</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2"></a>
-<a id="__codelineno-1-3" name="__codelineno-1-3"></a><span class="k">struct</span><span class="w"> </span><span class="nc">MyAsyncFactory</span><span class="p">;</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4"></a><span class="c1">// ... impl LLMProviderFactory for MyAsyncFactory ...</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5"></a>
-<a id="__codelineno-1-6" name="__codelineno-1-6"></a><span class="cp">#[no_mangle]</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7"></a><span class="k">pub</span><span class="w"> </span><span class="k">unsafe</span><span class="w"> </span><span class="k">extern</span><span class="w"> </span><span class="s">"C"</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">plugin_factory</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="o">*</span><span class="k">mut</span><span class="w"> </span><span class="k">dyn</span><span class="w"> </span><span class="n">LLMProviderFactory</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8"></a><span class="w">    </span><span class="nb">Box</span><span class="p">::</span><span class="n">into_raw</span><span class="p">(</span><span class="nb">Box</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="n">MyAsyncFactory</span><span class="p">))</span>
-<a id="__codelineno-1-9" name="__codelineno-1-9"></a><span class="p">}</span>
-</code></pre></div></td></tr></table></div></p>
-</li>
-</ol>
+<p>Callbacks may run on any plugin thread and never block or unwind.</p>
+<h3 id="streams-are-flow-controlled">Streams are flow-controlled</h3>
+<p>The host holds at most 1024 undelivered chunks per stream. At that point <code>emit</code> returns <code>2</code>, and the plugin stops producing for that call. The host calls <code>resume</code> once 256 or fewer chunks remain. A paused call stays cancellable.</p>
+<h3 id="errors-panics-and-logs">Errors, panics and logs</h3>
+<ul>
+<li>Errors keep their kind and details (message, HTTP status, provider failure kind and code, retry-after delay) as <code>LLMErrorPayload</code>.</li>
+<li>Plugins are built with <code>panic = "unwind"</code>. The shim catches a panic in any entry point or provider future and reports it as <code>PANIC</code>; a panic never unwinds into the host. The host likewise catches panics in its callbacks.</li>
+<li>Log records are forwarded as level, target and message through the host's log callback.</li>
+</ul>
+<h3 id="factory-and-provider-traits">Factory and provider traits</h3>
+<p>The exported factory implements <code>querymt::plugin::LLMProviderFactory</code>; its providers implement <code>querymt::LLMProvider</code>. HTTP-shaped providers (<code>HTTPLLMProviderFactory</code>) are <strong>not</strong> native plugins any more: ship them as Wasm plugins (section 2) or link them statically.</p>
+<hr />
 <h3 id="httpllmproviderfactory-trait-methods"><code>HTTPLLMProviderFactory</code> Trait Methods</h3>
-<p>When using the recommended HTTP-based approach, you need to implement these methods:</p>
+<p>HTTP providers (Wasm or statically linked) implement these methods:</p>
 <ul>
 <li><code>name() -&gt; &amp;str</code>: Returns the display name of the provider.</li>
-<li><code>config_schema() -&gt; Value</code>: Returns a <code>serde_json::Value</code> representing the JSON schema for the plugin's configuration.</li>
+<li><code>config_schema() -&gt; Value</code>: Returns a <code>serde_json::Value</code> representing the JSON schema for the provider's configuration.</li>
 <li><code>from_config(&amp;Value) -&gt; Result&lt;Box&lt;dyn HTTPLLMProvider&gt;, Box&lt;dyn Error&gt;&gt;</code>: Validates the user's configuration and creates an instance of your provider struct that implements the <code>HTTPLLMProvider</code> trait.</li>
 <li><code>list_models_request(&amp;Value) -&gt; Result&lt;Request&lt;Vec&lt;u8&gt;&gt;, LLMError&gt;</code>: Constructs an <code>http::Request</code> to fetch the list of available models.</li>
 <li><code>parse_list_models(Response&lt;Vec&lt;u8&gt;&gt;) -&gt; Result&lt;Vec&lt;String&gt;, Box&lt;dyn Error&gt;&gt;</code>: Parses the <code>http::Response</code> from the models list request into a vector of model names.</li>
 <li><code>api_key_name() -&gt; Option&lt;String&gt;</code>: (Optional) Returns the name of an environment variable for an API key.</li>
 </ul>
-<p>Your provider struct created in <code>from_config</code> will then need to implement <code>HTTPChatProvider</code>, <code>HTTPEmbeddingProvider</code>, and <code>HTTPCompletionProvider</code>. See the <a href="../development/#developing-native-plugins">Native Plugin Development Guide</a> for a full example.</p>
+<p>Your provider struct created in <code>from_config</code> will then need to implement <code>HTTPChatProvider</code>, <code>HTTPEmbeddingProvider</code>, and <code>HTTPCompletionProvider</code>. See the <a href="../development/#http-providers-wasm-or-statically-linked">Development Guide</a> for a full example.</p>
 <hr />
 <h2 id="2-extism-wasm-plugin-interface">2. Extism (Wasm) Plugin Interface</h2>
 <p>Extism plugins are Wasm modules that export a set of functions that the host calls. Data is passed between the host and plugin as JSON-encoded byte arrays. The <code>impl_extism_http_plugin!</code> macro can generate all of these exports for you.</p>
