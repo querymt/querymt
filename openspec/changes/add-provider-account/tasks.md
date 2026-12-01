@@ -66,4 +66,4 @@ Do not start implementation until the proposal has been reviewed. Scenario label
 - [x] 7.1 Select incoming provider and model quotas, with fixture coverage for source selection, access, freshness and payer scope.
 - [x] 7.2 Implement guarded host projection, policy recheck and bound ACP routing. Test the guard with isolated identities and older or unavailable methods with mock clients.
 - [x] 7.3 Integrate both sources in the picker and composers. Validate native/wasm GPUI and capture dark/light picker fixtures.
-- [ ] Follow-up: verify mixed-version routing end to end using two separate fixture hosts.
+- [x] Follow-up: verify mixed-version routing end to end using two separate fixture hosts.
