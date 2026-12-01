@@ -1273,6 +1273,9 @@ impl GrantDraft {
 /// Sharing state of one peer on one agent.
 #[derive(Clone, Debug, Default)]
 pub struct PeerSharing {
+    pub(super) verified_at_ms: Option<f64>,
+    pub(super) last_attempt_ms: Option<f64>,
+    pub(super) host_usage: super::remote_usage::HostCache,
     /// Last read; writes update `outgoing` in place.
     pub access: Option<PeerAccess>,
     pub loading: bool,
@@ -1296,6 +1299,9 @@ pub struct PeerSharing {
 pub(super) fn connection_replaced(sharing: &mut SharingMap) {
     for s in sharing.values_mut() {
         s.loading = false;
+        s.verified_at_ms = None;
+        s.last_attempt_ms = None;
+        s.host_usage.clear();
         s.reread = false;
         s.refresh_scheduled = false;
         if s.access.is_some() {
@@ -1413,6 +1419,7 @@ impl AgentsStore {
             return;
         }
         sharing.loading = true;
+        sharing.last_attempt_ms = Some(crate::util::now_ms());
         let writes = sharing.writes;
         sharing.started += 1;
         let number = sharing.started;
@@ -1432,12 +1439,16 @@ impl AgentsStore {
                     .map_err(|e| AccessError::from_rpc(&e).message())
                     .and_then(parse_access)
                 {
-                    Ok(access) if !outdated => {
+                    Ok(access) if !outdated && access.peer_id == peer => {
+                        if !sharing.reread {
+                            sharing.verified_at_ms = Some(crate::util::now_ms());
+                        }
                         sharing.read_from = number;
                         sharing.access = Some(access);
                         sharing.error = None;
                     }
-                    Ok(_) => sharing.reread = true,
+                    Ok(_) if outdated => sharing.reread = true,
+                    Ok(_) => sharing.error = Some("Wrong peer in sharing response".into()),
                     Err(err) => sharing.error = Some(err),
                 }
                 let again = std::mem::take(&mut sharing.reread);
@@ -1557,6 +1568,15 @@ impl AgentsStore {
             rt.managed_peers.push(hint.peer_id.clone());
         }
         let sharing = rt.sharing.entry(hint.peer_id.clone()).or_default();
+        if hint.direction == "incoming" {
+            sharing.verified_at_ms = None;
+            if hint.reason != "quota" {
+                sharing.host_usage.clear();
+            }
+            if sharing.loading {
+                sharing.reread = true;
+            }
+        }
         if sharing.refresh_scheduled {
             return;
         }
@@ -2427,5 +2447,55 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(peer_ids(&rt), vec![("a".into(), true), ("b".into(), false)]);
+    }
+
+    /// A reply about another peer is never filed under the one asked about,
+    /// and is not treated as a current grant.
+    #[gpui_kit::test]
+    fn a_reply_about_another_peer_is_rejected(cx: &mut gpui_kit::TestAppContext) {
+        let h = Harness::new(cx);
+        h.store.update(cx, |s, cx| {
+            s.load_peer_sharing("test-agent", "12D3KooWPeer", cx)
+        });
+        cx.run_until_parked();
+        let read = h.next();
+        let mut other = reply();
+        other["peer_id"] = json!("12D3KooWOther");
+        h.reply(&read, other, cx);
+        let sharing = h.sharing(cx);
+        assert!(sharing.access.is_none());
+        assert!(sharing.verified_at_ms.is_none());
+        assert!(sharing.error.is_some());
+    }
+
+    /// An incoming change makes the grant unverified until it is read again.
+    /// Only a policy change can alter what the host shares; a quota change
+    /// keeps the host's account usage.
+    #[gpui_kit::test]
+    fn incoming_hints_invalidate_the_grant_and_policy_hints_the_host_usage(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let h = Harness::new(cx);
+        h.load(cx);
+        assert!(h.sharing(cx).verified_at_ms.is_some());
+        let key = "openai".to_string();
+        h.store.update(cx, |s, _| {
+            s.runtime_mut_for_test("test-agent")
+                .sharing
+                .get_mut("12D3KooWPeer")
+                .unwrap()
+                .host_usage
+                .insert(key.clone(), Default::default());
+        });
+        let hint = |reason: &str| {
+            json!({ "version": 1, "peer_id": "12D3KooWPeer",
+                    "direction": "incoming", "reason": reason })
+        };
+        h.notify(hint("quota"), cx);
+        let sharing = h.sharing(cx);
+        assert!(sharing.verified_at_ms.is_none());
+        assert!(sharing.host_usage.contains_key(&key));
+        h.notify(hint("policy"), cx);
+        assert!(h.sharing(cx).host_usage.is_empty());
     }
 }

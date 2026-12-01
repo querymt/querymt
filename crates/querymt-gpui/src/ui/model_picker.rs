@@ -59,10 +59,14 @@ pub(crate) enum Target {
     /// The model of this session: the picker sets it.
     Session(Entity<OpenSession>),
     /// The model of a session about to start on `agent`: the picker only
-    /// reports the choice.
-    /// `mode` is the launch mode, `None` where no mode applies (a
-    /// delegate's route).
-    Launch { agent: String, mode: Option<String> },
+    /// reports the choice. `local` when that session runs on `agent`'s own
+    /// node, so its accounts and mesh grants pay for the model. `mode` is
+    /// the launch mode, `None` where no mode applies (a delegate's route).
+    Launch {
+        agent: String,
+        local: bool,
+        mode: Option<String>,
+    },
 }
 
 impl Target {
@@ -174,6 +178,11 @@ struct Heading {
     /// Provider whose icon it shows; `None`: the Recent group.
     provider: Option<String>,
     count: usize,
+    /// The provider's account, when it reported one and the group lists the
+    /// agent's own models (a mesh peer's run on the peer's account).
+    account: Option<querymt::plugin::ProviderAccount>,
+    /// A mesh peer's group, when this machine pays: what all its models share.
+    remote: Option<crate::store::remote_usage::RemoteUsage>,
 }
 
 /// What a group of the list holds.
@@ -216,6 +225,8 @@ struct RowShape<'a> {
     /// The key shown as chosen, and the key the highlight is on.
     selected: Option<&'a str>,
     cursor: Option<&'a str>,
+    /// The usage meter at the row's end, when the row carries one.
+    usage: Option<AnyElement>,
 }
 
 /// A row that can be highlighted.
@@ -321,8 +332,23 @@ impl ModelPicker {
         self.target.as_ref().map(|t| t.agent(cx))
     }
 
+    fn direct_payer(target: &Target, store: &AgentsStore, cx: &App) -> bool {
+        match target {
+            Target::Launch { local, .. } => *local,
+            Target::Session(session) => {
+                let v = &session.read(cx).view;
+                store
+                    .session_summary(&v.agent_id, &v.session_id)
+                    .is_some_and(|s| s.remote.is_none())
+            }
+        }
+    }
+
     /// Open the picker on `target` with an empty search.
     pub(crate) fn open(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        let agent = target.agent(cx);
+        self.store
+            .update(cx, |s, cx| s.load_accounts(&agent, false, cx));
         self.target = Some(target);
         self.open = true;
         *self.cursor.get_mut() = None;
@@ -733,6 +759,25 @@ impl ModelPicker {
         let Some(agent) = self.agent(cx) else {
             return Vec::new();
         };
+        let direct = self
+            .target
+            .as_ref()
+            .is_some_and(|t| Self::direct_payer(t, self.store.read(cx), cx));
+        if direct {
+            let remote: Vec<_> = groups
+                .iter()
+                .flat_map(|g| &g.shown)
+                .filter(|m| m.node_id.is_some())
+                .cloned()
+                .collect();
+            if !remote.is_empty() {
+                let store = self.store.clone();
+                let agent = agent.clone();
+                cx.defer(move |cx| {
+                    store.update(cx, |s, cx| s.load_remote_usage(&agent, &remote, cx))
+                });
+            }
+        }
         // The list is built once per frame; the rows, the highlight and its
         // reveal all read this one copy.
         let pickable = Self::pickable_of(&groups);
@@ -762,6 +807,17 @@ impl ModelPicker {
         let selected = self.selected_key(&agent, cx);
         let total = pickable.len();
 
+        // Recent and the flat search list have no provider heading of their
+        // own. Where a provider's heading is missing, its shared budget goes
+        // on just its first row.
+        let mut shared_usage_shown: std::collections::HashSet<_> = groups
+            .iter()
+            .filter(|g| g.kind == Kind::Provider)
+            .map(|g| {
+                let m = &g.shown[0];
+                (m.provider.clone(), m.node_id.clone())
+            })
+            .collect();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut headings = Vec::new();
         let mut models_listed = 0;
@@ -774,17 +830,71 @@ impl ModelPicker {
             hidden,
         } in groups
         {
+            // Only a provider group has a heading usage; the flat search
+            // list may be empty.
+            let provider = (kind == Kind::Provider).then(|| models[0].provider.clone());
+            let node_id = models.first().and_then(|m| m.node_id.clone());
+            let account = provider
+                .as_ref()
+                .filter(|_| node_id.is_none())
+                .and_then(|provider| {
+                    self.store
+                        .read(cx)
+                        .runtime(&agent)?
+                        .accounts
+                        .account(provider)
+                        .cloned()
+                });
+            let remote = provider
+                .as_ref()
+                .filter(|_| direct)
+                .zip(node_id.as_deref())
+                .and_then(|(provider, peer)| {
+                    self.store
+                        .read(cx)
+                        .remote_provider_usage(&agent, peer, provider)
+                });
             if kind != Kind::Flat {
                 let heading = Heading {
                     row: rows.len(),
                     label: label.clone(),
-                    provider: (kind == Kind::Provider).then(|| models[0].provider.clone()),
+                    provider,
                     count: models.len() + hidden,
+                    account,
+                    remote,
                 };
                 rows.push(Self::heading(&heading, &p).into_any_element());
                 headings.push(heading);
             }
+            let shared = kind != Kind::Provider;
             for (m, other_mode) in models.iter().zip(modes) {
+                let row_key = format!("{label}:{}", m.key());
+                let store = self.store.read(cx);
+                let usage = if m.node_id.is_none() {
+                    if shared && shared_usage_shown.insert((m.provider.clone(), None)) {
+                        store
+                            .runtime(&agent)
+                            .and_then(|rt| rt.accounts.account(&m.provider))
+                            .and_then(|account| Self::usage_indicator(&row_key, account, &p))
+                    } else {
+                        None
+                    }
+                } else if direct {
+                    let remote = if shared
+                        && shared_usage_shown.insert((m.provider.clone(), m.node_id.clone()))
+                    {
+                        store.remote_usage(&agent, m)
+                    } else {
+                        store.remote_model_usage(&agent, m)
+                    };
+                    remote.and_then(|usage| {
+                        let id = kit::keyed("remote-usage", row_key.clone());
+                        let selector = format!("remote-usage:{}", m.id);
+                        Some(Self::remote_meter(usage, id, selector, 24., &p)?.into_any_element())
+                    })
+                } else {
+                    None
+                };
                 rows.push(self.model_row(
                     m,
                     &label,
@@ -793,6 +903,7 @@ impl ModelPicker {
                         show_provider: kind == Kind::Flat,
                         selected: selected.as_deref(),
                         cursor: cursor.as_deref(),
+                        usage,
                     },
                     &p,
                     cx,
@@ -857,6 +968,7 @@ impl ModelPicker {
             show_provider,
             selected,
             cursor,
+            usage,
         } = shape;
         let is_selected = selected == Some(id.as_str());
         let is_cursor = cursor == Some(id.as_str());
@@ -922,14 +1034,15 @@ impl ModelPicker {
             )
             .child(
                 v_flex()
-                    .flex_none()
                     .items_end()
                     .gap_1()
+                    .flex_none()
                     .text_xs()
                     .text_color(detail_color)
                     .child(
                         h_flex()
                             .gap_2p5()
+                            .children(usage)
                             .when_some(mode_word, |el, (word, tone)| {
                                 el.child(div().text_color(tone).child(word))
                             })
@@ -946,7 +1059,11 @@ impl ModelPicker {
                                     h_flex()
                                         .gap_1()
                                         .child(kit::icon(IconName::Network, 11., detail_color))
-                                        .child(node),
+                                        .child(div().max_w(px(88.)).truncate().child(node.clone()))
+                                        .id(kit::keyed("model-node", row_key.clone()))
+                                        .tooltip(move |w, cx| {
+                                            kit::wrap_tip(node.clone()).build(w, cx)
+                                        }),
                                 )
                             })
                             .child(
@@ -1016,6 +1133,107 @@ impl ModelPicker {
             .child(icon)
             .child(h.label.clone())
             .child(div().text_color(p.border_strong).child(h.count.to_string()))
+            .children(
+                h.account
+                    .as_ref()
+                    .and_then(|account| Self::usage_indicator(h.provider.as_deref()?, account, p)),
+            )
+            .children(h.remote.clone().and_then(|usage| {
+                let id = kit::keyed("remote-heading-usage", h.label.clone());
+                let selector = format!("remote-heading-usage:{}", h.label);
+                Some(
+                    Self::remote_meter(usage, id, selector, 40., p)?
+                        .ml_auto()
+                        .font_normal(),
+                )
+            }))
+    }
+
+    /// A remote budget's busiest limit: a short bar and its percentage, or an
+    /// alert icon once a limit blocks. Sources, limits and resets are in the
+    /// tooltip.
+    fn remote_meter(
+        usage: crate::store::remote_usage::RemoteUsage,
+        id: ElementId,
+        selector: String,
+        bar: f32,
+        p: &Palette,
+    ) -> Option<Stateful<Div>> {
+        use crate::store::accounts::{UsageLevel, percent_label};
+        let (_, limit) = usage.headline?;
+        let level = UsageLevel::of(&limit);
+        let color = kit::usage_color(level, p);
+        let tip = usage.details.join("\n");
+        let state = if limit.reached { "blocked" } else { "meter" };
+        let selector = format!("{selector}:{state}");
+        Some(
+            h_flex()
+                .id(id)
+                .debug_selector(move || selector.clone())
+                .gap_1p5()
+                .whitespace_nowrap()
+                .when(limit.reached, |el| {
+                    el.child(kit::icon(IconName::CircleAlert, 13., color))
+                })
+                .when(!limit.reached, |el| {
+                    el.child(
+                        div()
+                            .w(px(bar))
+                            .child(kit::usage_bar(limit.used_percent, color, p)),
+                    )
+                    .child(
+                        div()
+                            .text_color(if level == UsageLevel::Normal {
+                                p.dim
+                            } else {
+                                color
+                            })
+                            .child(percent_label(limit.used_percent)),
+                    )
+                })
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx)),
+        )
+    }
+
+    /// The provider's busiest limit at the heading's end, coloured as it
+    /// nears or reaches its cap; the whole snapshot in its tooltip.
+    fn usage_indicator(
+        key: &str,
+        account: &querymt::plugin::ProviderAccount,
+        p: &Palette,
+    ) -> Option<AnyElement> {
+        use crate::store::accounts::{
+            UsageLevel, headline_limit, now_secs, percent_label, summary_lines,
+        };
+        let limit = headline_limit(account)?;
+        let level = UsageLevel::of(limit);
+        let color = kit::usage_color(level, p);
+        let tip = summary_lines(account, now_secs()).join("\n");
+        let key = key.to_owned();
+        Some(
+            h_flex()
+                .id(kit::keyed("model-usage", key.clone()))
+                .debug_selector(move || format!("model-usage:{key}"))
+                .ml_auto()
+                .gap_1p5()
+                .font_normal()
+                .child(
+                    div()
+                        .w(px(40.))
+                        .child(kit::usage_bar(limit.used_percent, color, p)),
+                )
+                .child(
+                    div()
+                        .text_color(if level == UsageLevel::Normal {
+                            p.dim
+                        } else {
+                            color
+                        })
+                        .child(percent_label(limit.used_percent)),
+                )
+                .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+                .into_any_element(),
+        )
     }
 
     /// The heading of the group under the list's top edge once its own has
@@ -1779,6 +1997,162 @@ mod tests {
         assert!(!seen.contains("bulk/m44"));
     }
 
+    /// A mesh peer's provider shares its host account and provider-wide
+    /// quotas on the heading, once; a row shows only a quota set on that
+    /// model, and an alert icon once it blocks. The search list has no
+    /// headings: the shared budget goes on the provider's first row.
+    /// Launching on another node: that node pays, so neither shows this
+    /// machine's budget.
+    #[gpui_kit::test]
+    fn remote_usage_sits_on_the_provider_unless_set_per_model(cx: &mut TestAppContext) {
+        const HEADING: &str = "remote-heading-usage:provider \u{b7} \
+            inference-gpu-worker-07.eu-central-1.research.example.test:meter";
+        const SHOWN: [&str; 2] = [
+            "remote-usage:provider/model-0:meter",
+            "remote-usage:provider/model-2:blocked",
+        ];
+        const HIDDEN: [&str; 3] = [
+            "remote-usage:provider/model-1:meter",
+            "remote-usage:provider/model-1:blocked",
+            "remote-usage:provider/model-2:meter",
+        ];
+        let rig = rig(cx, 0, Page::Start, |s| {
+            crate::store::remote_usage::fixtures::seed(s, "test-agent", crate::util::now_ms())
+        });
+        let shown = |cx: &mut TestAppContext, selector: &'static str| {
+            VisualTestContext::from_window(rig.handle, cx)
+                .debug_bounds(selector)
+                .is_some()
+        };
+        assert!(shown(cx, HEADING), "the provider heading carries it");
+        for selector in SHOWN {
+            assert!(shown(cx, selector), "{selector}");
+        }
+        for selector in HIDDEN {
+            assert!(!shown(cx, selector), "{selector}");
+        }
+
+        // Searching: no heading, so the provider's first row carries what
+        // the heading did; the other rows keep only their own quotas.
+        search(cx, &rig, "provider/model");
+        assert!(!shown(cx, HEADING), "the search list has no headings");
+        let first = listed(cx, &rig)[0].clone();
+        assert_eq!(first, "provider/model-1");
+        for selector in SHOWN {
+            assert!(shown(cx, selector), "{selector}");
+        }
+        assert!(shown(cx, "remote-usage:provider/model-1:meter"));
+        for selector in &HIDDEN[1..] {
+            assert!(!shown(cx, selector), "{selector}");
+        }
+
+        cx.update_window(rig.handle, |_, window, cx| {
+            rig.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| {
+                    s.set_launch_target("test-agent", Some("thor-id".into()), cx)
+                });
+                app.open_model_picker(window, cx);
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        search(cx, &rig, "provider/model");
+        assert_eq!(listed(cx, &rig).len(), 3, "the rows are still listed");
+        for selector in SHOWN {
+            assert!(!shown(cx, selector), "{selector} while another node pays");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn recent_keeps_one_shared_budget_when_the_provider_heading_is_gone(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |s| {
+            crate::store::remote_usage::fixtures::seed(s, "test-agent", crate::util::now_ms());
+        });
+        let store = rig.app.read_with(cx, |app, _| app.store.clone());
+        let recent = store.read_with(cx, |store, _| {
+            let models = store.models("test-agent");
+            ["model-1", "model-0", "model-2"]
+                .map(|id| models.iter().find(|m| m.model == id).unwrap().key())
+        });
+        let set_recent = |cx: &mut TestAppContext, count| {
+            cx.update_window(rig.handle, |_, window, cx| {
+                store.update(cx, |s, cx| {
+                    s.prefs
+                        .recent_models
+                        .insert("test-agent".into(), recent[..count].to_vec());
+                    cx.notify();
+                });
+                window.render_frame(cx);
+            })
+            .unwrap();
+        };
+        const SHARED: &str = "remote-usage:provider/model-1:meter";
+        const HEADING: &str = "remote-heading-usage:provider \u{b7} \
+            inference-gpu-worker-07.eu-central-1.research.example.test:meter";
+        set_recent(cx, 1);
+        let mut visual = VisualTestContext::from_window(rig.handle, cx);
+        assert!(visual.debug_bounds(HEADING).is_some());
+        assert!(visual.debug_bounds(SHARED).is_none());
+
+        set_recent(cx, 3);
+        let mut visual = VisualTestContext::from_window(rig.handle, cx);
+        assert!(visual.debug_bounds(HEADING).is_none());
+        assert!(visual.debug_bounds(SHARED).is_some());
+        assert!(
+            visual
+                .debug_bounds("remote-usage:provider/model-2:blocked")
+                .is_some()
+        );
+    }
+
+    #[gpui_kit::test]
+    fn local_account_usage_moves_from_heading_to_first_recent_row(cx: &mut TestAppContext) {
+        use crate::store::accounts::AccountEntry;
+        use querymt::plugin::{ProviderAccount, UsageLimit};
+
+        const FIRST: &str = "anthropic/claude-sonnet-4-5";
+        const SECOND: &str = "anthropic/claude-haiku-4-5";
+        const HEADING: &str = "model-usage:anthropic";
+        const FIRST_ROW: &str = "model-usage:Recent in Build:anthropic/claude-sonnet-4-5";
+        const SECOND_ROW: &str = "model-usage:Recent in Build:anthropic/claude-haiku-4-5";
+        let rig = rig(cx, 0, Page::Start, |store| {
+            let mut account = ProviderAccount::new();
+            account.push_limit(UsageLimit::new("weekly", 100.));
+            store
+                .runtime_mut_for_test("test-agent")
+                .accounts
+                .by_provider
+                .insert("anthropic".into(), AccountEntry::Ok(account));
+            store
+                .prefs
+                .recent_models
+                .insert("test-agent".into(), vec![FIRST.into()]);
+        });
+        let shown = |cx: &mut TestAppContext, selector| {
+            VisualTestContext::from_window(rig.handle, cx)
+                .debug_bounds(selector)
+                .is_some()
+        };
+        assert!(shown(cx, HEADING));
+        assert!(!shown(cx, FIRST_ROW));
+
+        cx.update_window(rig.handle, |_, window, cx| {
+            let store = rig.app.read(cx).store.clone();
+            store.update(cx, |store, cx| {
+                store
+                    .prefs
+                    .recent_models
+                    .insert("test-agent".into(), vec![FIRST.into(), SECOND.into()]);
+                cx.notify();
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert!(!shown(cx, HEADING));
+        assert!(shown(cx, FIRST_ROW));
+        assert!(!shown(cx, SECOND_ROW));
+    }
+
     #[gpui_kit::test]
     fn a_nameless_node_shows_its_short_peer_id(cx: &mut TestAppContext) {
         let peer = "12D3KooWAbCdEfGhIjKlMnOpQrStUvWxYz1234";
@@ -2141,6 +2515,7 @@ mod tests {
         picker(cx, &rig).update(cx, |picker, _| {
             picker.set_target(Some(super::Target::Launch {
                 agent: "test-agent".into(),
+                local: true,
                 mode: None,
             }));
             picker.set_overrides(Some(models), Some(Some(MINI.into())));

@@ -13,6 +13,7 @@ const CLEAR: &str = "querymt/mesh/clearPeerAccess";
 const SET_QUOTA: &str = "querymt/mesh/setPeerQuota";
 const RESET_QUOTA: &str = "querymt/mesh/resetPeerQuota";
 const CHANGED: &str = "querymt/mesh/peerAccessChanged";
+const ACCOUNT_USAGE: &str = "querymt/mesh/providerAccountUsage";
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum MeshCommand {
@@ -65,6 +66,17 @@ pub(crate) enum MeshCommand {
         expected_revision: String,
         #[command(flatten)]
         scope: ScopeArgs,
+    },
+    /// Read the host account usage a peer shares for one of its providers.
+    /// `usage` is absent when the peer shares none (no access to the model,
+    /// no account data, or an older peer).
+    AccountUsage {
+        peer_id: String,
+        #[arg(long)]
+        provider: String,
+        /// A model of that provider the peer lets this node use.
+        #[arg(long)]
+        model: String,
     },
     /// Wait for one peer sharing invalidation, then exit. Use get to refresh.
     Watch {
@@ -181,13 +193,32 @@ pub(crate) async fn run(client: &AcpClient, command: MeshCommand) -> Result<Valu
             params["scope"] = scope.params()?;
             (RESET_QUOTA, params)
         }
+        MeshCommand::AccountUsage {
+            peer_id,
+            provider,
+            model,
+        } => {
+            nonempty(&peer_id, "peer ID")?;
+            nonempty(&provider, "provider ID")?;
+            nonempty(&model, "model ID")?;
+            (
+                ACCOUNT_USAGE,
+                json!({"node_id": peer_id, "provider_id": provider, "model_id": model}),
+            )
+        }
         MeshCommand::Watch { .. } => {
             return Err(CliError::Usage(
                 "mesh watch must be run outside exec".into(),
             ));
         }
     };
-    require_capability(client, "methods", method, method != NODES).await?;
+    require_capability(
+        client,
+        "methods",
+        method,
+        !matches!(method, NODES | ACCOUNT_USAGE),
+    )
+    .await?;
     if method == SET_QUOTA && params["operation"] == "update" && params["limit"]["window"].is_null()
     {
         require_capability(client, "methods", GET, true).await?;
@@ -228,6 +259,16 @@ pub(crate) async fn run(client: &AcpClient, command: MeshCommand) -> Result<Valu
             }
         })?;
     let result = extension_payload(&response);
+    if method == ACCOUNT_USAGE {
+        // The answer must be about the peer, provider and model asked about.
+        let bound = ["node_id", "provider_id", "model_id"]
+            .iter()
+            .all(|key| result.get(*key).is_some() && result[*key] == params[*key]);
+        if !bound {
+            return Err(CliError::rpc("invalid mesh account usage response"));
+        }
+        return Ok(result);
+    }
     if !result.is_object() || (method != NODES && result["version"].as_u64() != Some(VERSION)) {
         let mut error = CliError::rpc("invalid mesh method response");
         if params.get("expected_revision").is_some() {

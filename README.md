@@ -116,6 +116,27 @@ The assets are embedded gzipped (about 7 MiB) and served with `ETag` revalidatio
 By default it reads config from `examples/confs/coder_agent.toml`.
 You can also pass your own config path before the mode flag.
 
+### Nix
+
+The flake provides `qmt`, `qmtcode`, `qmacp`, `qmcp`, and `querymt-gpui` packages (`nix run github:querymt/querymt#qmtcode -- --help`). It also provides `nixosModules.qmtcode` and `homeManagerModules.qmtcode`, which run `qmtcode` as a systemd user service:
+
+```nix
+{
+  imports = [ inputs.querymt.nixosModules.qmtcode ];
+  services.qmtcode = {
+    enable = true;
+    user = "alice";               # NixOS only: the unit runs for this user, with lingering
+    bind = "0.0.0.0:42069";       # --dashboard=0.0.0.0:42069
+    mesh.enable = true;
+    mesh.bind = "/ip4/0.0.0.0/tcp/9001";
+    openFirewall = true;          # NixOS only: opens 42069 and 9001/tcp
+    secretStore = "systemd";      # persistent credentials without a desktop keyring
+  };
+}
+```
+
+The service uses the user's `~/.qmt`. Store API keys with `qmt secrets set` using the same credential store (`QMT_SECRET_STORE=systemd qmt secrets set ...`, or put `systemd` in `~/.qmt/secret-store`). See `nix/modules/qmtcode.nix` for all options.
+
 ### macOS Silicon releases
 
 macOS Silicon users who download the `qmtcode` release binary need to clear the quarantine flag before running it:

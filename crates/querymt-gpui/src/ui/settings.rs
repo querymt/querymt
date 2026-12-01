@@ -424,6 +424,12 @@ impl QmtApp {
                             if t == SettingsTab::Profiles {
                                 this.refresh_templates();
                             }
+                            if t == SettingsTab::Providers
+                                && let Some(agent) = this.store.read(cx).primary_agent()
+                            {
+                                this.store
+                                    .update(cx, |s, cx| s.load_accounts(&agent, false, cx));
+                            }
                             cx.notify();
                         }))
                 }),
@@ -469,7 +475,11 @@ impl QmtApp {
                                 .child(
                                     v_flex()
                                         .child(div().text_lg().font_semibold().child(title))
-                                        .child(div().text_sm().text_color(p.muted).child(desc)),
+                                        .when(tab != SettingsTab::Providers, |el| {
+                                            el.child(
+                                                div().text_sm().text_color(p.muted).child(desc),
+                                            )
+                                        }),
                                 )
                                 .when(tab == SettingsTab::Profiles, |el| {
                                     el.child(
@@ -493,9 +503,11 @@ impl QmtApp {
                                     |el| {
                                         let store = self.store.read(cx);
                                         let agent = store.primary_agent();
-                                        let loading = agent
-                                            .as_ref()
-                                            .is_some_and(|a| store.is_pending(a, "extras"));
+                                        let loading = agent.as_ref().is_some_and(|a| {
+                                            store.is_pending(a, "extras")
+                                                || (tab == SettingsTab::Providers
+                                                    && store.accounts_loading(a))
+                                        });
                                         el.child(
                                             kit::loading_icon_button(
                                                 "prov-refresh",
@@ -509,13 +521,7 @@ impl QmtApp {
                                                 32.,
                                             )
                                             .on_click(
-                                                cx.listener(move |this, _, _, cx| {
-                                                    if let Some(a) = agent.clone() {
-                                                        this.store.update(cx, |s, cx| {
-                                                            s.refresh_extras(&a, cx)
-                                                        });
-                                                    }
-                                                }),
+                                                cx.listener(|this, _, _, cx| this.refresh_page(cx)),
                                             ),
                                         )
                                     },
@@ -1388,6 +1394,7 @@ impl QmtApp {
                 })
         });
         let oauth = rt.oauth.clone();
+        let accounts = rt.accounts.clone();
         let error = rt.action_error.clone();
         let maintenance = rt.maintenance.clone();
         let failed = rt.failed_plugins.clone();
@@ -1415,6 +1422,7 @@ impl QmtApp {
             store.is_pending(&agent, "plugins"),
         );
         let sign_in_locked = oauth.is_some();
+        let usage_failed = !list_only && accounts.failed && !store.accounts_loading(&agent);
 
         let (subtle_border, subtle_surface) = subtle(p);
 
@@ -1428,54 +1436,32 @@ impl QmtApp {
             .filter(|pr| provider_state(pr) == ProviderState::Attention)
             .count();
         let setup = providers.len() - connected - attention;
-        let stat = |label: &'static str, value: usize, color: Hsla, first: bool| {
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .px_4()
-                .py(px(12.8))
-                .when(!first, |el| el.border_l_1().border_color(subtle_border))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(kit::rpx(11.5))
-                        .text_color(p.muted)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .mt(px(3.8))
-                        .font_family(kit::mono_family(cx))
-                        .text_size(kit::rpx(15.2))
-                        .line_height(kit::rpx(19.))
-                        .text_color(color)
-                        .child(value.to_string()),
-                )
-        };
         let overview = h_flex()
-            .rounded(px(12.))
-            .overflow_hidden()
-            .bg(p.card)
-            .child(stat(
-                "Connected",
-                connected,
-                if connected > 0 { p.success } else { p.text },
-                true,
-            ))
-            .child(stat("Needs setup", setup, p.text, false))
-            .child(stat(
-                "Needs attention",
-                attention,
-                if attention > 0 { p.warn } else { p.text },
-                false,
-            ))
-            .child(stat("Models", model_count, p.text, false));
+            .gap_2()
+            .text_sm()
+            .text_color(p.muted)
+            .child(format!("{connected} connected · {model_count} models"))
+            .when(setup > 0, |el| {
+                el.child(kit::chip(format!("{setup} need setup"), p))
+            })
+            .when(attention > 0, |el| {
+                el.child(kit::tone_chip(
+                    format!("{attention} need attention"),
+                    p.warn,
+                ))
+            });
 
         // ---- provider rows (desktop `ProviderConnectionRow`)
         let count = providers.len();
         let mut rows: Vec<AnyElement> = Vec::new();
         for (ix, pr) in providers.iter().enumerate() {
             let state = provider_state(pr);
+            let entry = (!list_only)
+                .then(|| accounts.by_provider.get(&pr.provider))
+                .flatten();
+            let account = (!list_only)
+                .then(|| accounts.account(&pr.provider))
+                .flatten();
             let (pending, method_pending) = busy[ix];
             let pkey: SharedString = pr.provider.clone().into();
             let open = self.provider_open.contains(&pr.provider);
@@ -1826,49 +1812,38 @@ impl QmtApp {
                             .relative()
                             .min_w_0()
                             .gap_3()
-                            .pl(px(18.))
-                            .pr(px(10.))
-                            .py(px(12.))
+                            .px_3()
+                            .py_2()
                             .cursor_pointer()
                             .when(first, |el| el.rounded_t(px(12.)))
                             .when(last && !has_body, |el| el.rounded_b(px(12.)))
                             .hover(move |s| s.bg(hover))
-                            // Status as a short rounded bar at the leading edge
-                            // (desktop draws a 2px inset strip).
-                            .when_some(strip, |el, color| {
-                                el.child(
-                                    div()
-                                        .absolute()
-                                        .left(px(7.))
-                                        .top(px(14.))
-                                        .bottom(px(14.))
-                                        .w(px(3.))
-                                        .rounded_full()
-                                        .bg(color),
-                                )
-                            })
+                            .child(kit::dot(strip.unwrap_or(p.status_muted)))
                             .child(
-                                v_flex()
+                                h_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .overflow_hidden()
+                                    .gap_2()
                                     .child(
                                         div()
-                                            .truncate()
-                                            .text_size(kit::rpx(13.4))
                                             .font_semibold()
-                                            .text_color(p.text)
+                                            .text_sm()
+                                            .truncate()
                                             .child(pr.display_name.clone()),
                                     )
-                                    .child(
-                                        div()
-                                            .mt(px(3.2))
-                                            .truncate()
-                                            .text_size(kit::rpx(12.))
-                                            .text_color(p.muted)
-                                            .child(provider_summary(pr)),
+                                    .child(kit::chip(provider_summary(pr), p))
+                                    .when_some(
+                                        account.and_then(|a| a.plan.as_deref()),
+                                        |el, plan| el.child(kit::chip(capitalize(plan), p)),
                                     ),
                             )
+                            .when(!open, |el| {
+                                el.children(
+                                    account
+                                        .and_then(crate::store::accounts::headline_limit)
+                                        .map(|limit| kit::account_meter(limit, false, p)),
+                                )
+                            })
                             .child(primary_el)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.provider_open.remove(&prov) {
@@ -1885,6 +1860,7 @@ impl QmtApp {
                                 .gap(px(7.2))
                                 .px(px(12.))
                                 .pb(px(12.))
+                                .children(entry.and_then(|entry| provider_usage(Some(entry), p)))
                                 .children(oauth_box)
                                 .children(details),
                         )
@@ -1909,9 +1885,8 @@ impl QmtApp {
         };
 
         // ---- Advanced maintenance (desktop `ProviderMaintenance`)
-        let maint_open = self.maintenance_open;
-        let content =
-            maint_open.then(|| {
+        let maintenance_el =
+            {
                 let (a, a2) = (agent.clone(), agent.clone());
                 let refresh = flat_btn("maint-refresh", !refreshing_models, false, p)
                     .child(if refreshing_models {
@@ -1922,7 +1897,7 @@ impl QmtApp {
                     .child(if refreshing_models {
                         "Refreshing…"
                     } else {
-                        "Refresh"
+                        "Refresh models"
                     })
                     .when(!refreshing_models, |el| {
                         el.on_click(cx.listener(move |this, _, _, cx| {
@@ -1937,17 +1912,13 @@ impl QmtApp {
                     .child(if updating_plugins {
                         "Updating…"
                     } else {
-                        "Update"
+                        "Update plugins"
                     })
                     .when(!updating_plugins, |el| {
                         el.on_click(cx.listener(move |this, _, _, cx| {
                             this.store.update(cx, |s, cx| s.update_plugins(&a2, cx))
                         }))
                     });
-                let models_desc = format!(
-                    "{model_count} available {} for the selected agent.",
-                    if model_count == 1 { "model" } else { "models" }
-                );
                 // Desktop `provider-maintenance-progress`.
                 let progress_box = plugin_progress.clone().map(|pr| {
                     v_flex()
@@ -2060,15 +2031,24 @@ impl QmtApp {
                                 ))
                             })
                     });
-                settings_card(p)
-                    .child(simple_row("Models", models_desc, refresh, true, p))
-                    .child(simple_row(
-                        "Plugins",
-                        "Update installed provider integrations.",
-                        update,
-                        false,
-                        p,
-                    ))
+                v_flex()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .border_t_1()
+                            .border_color(subtle_border)
+                            .pt_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child("Maintenance"),
+                            )
+                            .child(refresh)
+                            .child(update),
+                    )
                     .children(progress_box)
                     .when_some(maintenance.clone(), |el, (msg, is_err)| {
                         let color = if is_err { p.danger } else { p.success };
@@ -2086,23 +2066,19 @@ impl QmtApp {
                         )
                     })
                     .children(failed_box)
-            });
-        let maintenance_el = disclosure(
-            "maint-trigger",
-            "Advanced maintenance",
-            "Refresh model availability and update provider plugins.",
-            maint_open,
-            cx.listener(|this, _, _, cx| {
-                this.maintenance_open = !this.maintenance_open;
-                cx.notify();
-            }),
-            content,
-            p,
-        );
+            };
 
         v_flex()
             .gap(px(12.8))
             .when(!list_only, |el| el.child(overview))
+            .when(usage_failed, |el| {
+                el.child(
+                    div()
+                        .text_sm()
+                        .text_color(p.muted)
+                        .child("Usage unavailable"),
+                )
+            })
             .when_some(error, |el, err| {
                 let a = agent.clone();
                 el.child(
@@ -2417,21 +2393,55 @@ fn provider_state(pr: &ProviderAuth) -> ProviderState {
     }
 }
 
-/// Desktop `providerConnectionSummary`.
-fn provider_summary(pr: &ProviderAuth) -> String {
-    match pr.oauth_status.as_deref() {
-        Some("connected") => "Connected with OAuth".into(),
-        _ if pr.has_stored_api_key => "Using a stored API key".into(),
-        _ if pr.has_env_api_key => pr
-            .env_var_name
-            .as_ref()
-            .map_or("Using an environment key".into(), |v| format!("Using {v}")),
-        Some("expired") => "OAuth connection expired".into(),
-        _ => match (&pr.preferred_method, &pr.env_var_name) {
-            (Some(m), Some(v)) if m == "env_var" => format!("Set {v} to connect"),
-            _ => "Authentication required".into(),
-        },
+/// What the provider reports about its account, under the row's summary:
+/// limits, plan and credits; a short line when the query failed. Nothing for
+/// providers without account data or credential (the summary says why).
+fn provider_usage(
+    entry: Option<&crate::store::accounts::AccountEntry>,
+    p: &Palette,
+) -> Option<AnyElement> {
+    use crate::store::accounts::AccountEntry;
+    match entry? {
+        AccountEntry::Ok(account)
+            if !account.limits.is_empty()
+                || account
+                    .credits
+                    .as_ref()
+                    .and_then(crate::store::accounts::credits_label)
+                    .is_some() =>
+        {
+            Some(kit::account_summary(account, p).into_any_element())
+        }
+        AccountEntry::Error => Some(
+            div()
+                .text_size(kit::rpx(11.5))
+                .text_color(p.dim)
+                .child("Usage unavailable")
+                .into_any_element(),
+        ),
+        _ => None,
     }
+}
+
+/// Desktop `providerConnectionSummary`.
+fn provider_summary(pr: &ProviderAuth) -> &'static str {
+    match pr.preferred_method.as_deref() {
+        Some("env_var") if pr.has_env_api_key => "Env key",
+        Some("api_key") if pr.has_stored_api_key => "API key",
+        _ if pr.oauth_status.as_deref() == Some("connected") => "OAuth",
+        _ if pr.has_stored_api_key => "API key",
+        _ if pr.has_env_api_key => "Env key",
+        _ if pr.oauth_status.as_deref() == Some("expired") => "Expired",
+        _ => "Needs setup",
+    }
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -2439,6 +2449,26 @@ mod tests {
     use super::SettingsTab;
     use crate::ui::{Page, QmtApp};
     use gpui_kit::AppContext as _;
+
+    /// A provider row shows usage only when there is some to show, or a
+    /// short line when the query failed; never for API keys without account
+    /// data or a missing credential (the row's summary says that already).
+    #[test]
+    fn provider_rows_show_usage_only_when_reported() {
+        use crate::store::accounts::AccountEntry;
+        use querymt::plugin::{ProviderAccount, UsageLimit};
+        let p = crate::theme::Palette::dark();
+        let mut account = ProviderAccount::new();
+        account.push_limit(UsageLimit::new("primary", 40.));
+
+        assert!(super::provider_usage(None, &p).is_none());
+        assert!(
+            super::provider_usage(Some(&AccountEntry::Ok(ProviderAccount::new())), &p).is_none(),
+            "an empty snapshot has nothing to show"
+        );
+        assert!(super::provider_usage(Some(&AccountEntry::Ok(account)), &p).is_some());
+        assert!(super::provider_usage(Some(&AccountEntry::Error), &p).is_some());
+    }
     use gpui_kit::test::TestWindowExt as _;
     use serde_json::{Value, json};
 
@@ -2483,6 +2513,46 @@ mod tests {
         // The row with the recorder is on the page.
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         assert!(vcx.debug_bounds("quick-record").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn collapsed_provider_renders_only_its_busiest_limit(cx: &mut gpui_kit::TestAppContext) {
+        use crate::store::{ProviderAuth, accounts::AccountEntry};
+        use querymt::plugin::{ProviderAccount, UsageLimit};
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        let rt = store.runtime_mut_for_test("test-agent");
+        rt.providers.push(ProviderAuth {
+            provider: "test".into(),
+            display_name: "Test provider".into(),
+            ..Default::default()
+        });
+        let mut account = ProviderAccount::new();
+        account.push_limit(UsageLimit::new("quiet", 7.));
+        account.push_limit(UsageLimit::new("busy", 85.));
+        rt.accounts
+            .by_provider
+            .insert("test".into(), AccountEntry::Ok(account));
+        let (handle, app) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+            let store = cx.new(|_| store);
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| QmtApp::new(store, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.page = Page::Settings;
+                app.settings_tab = SettingsTab::Providers;
+                cx.notify();
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("account-meter-busy").is_some());
+        assert!(vcx.debug_bounds("account-meter-quiet").is_none());
     }
 
     #[gpui_kit::test]
@@ -2591,7 +2661,6 @@ mod tests {
             app.update(cx, |app, cx| {
                 app.go(Page::Settings, cx);
                 app.settings_tab = SettingsTab::Providers;
-                app.maintenance_open = true;
             });
             window.render_frame(cx);
         })

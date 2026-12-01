@@ -696,7 +696,14 @@ impl QmtApp {
                     self.refresh_templates();
                 }
                 if let Some(agent) = primary {
-                    self.store.update(cx, |s, cx| s.refresh_extras(&agent, cx));
+                    let providers =
+                        self.page == Page::Settings && self.settings_tab == SettingsTab::Providers;
+                    self.store.update(cx, |s, cx| {
+                        s.refresh_extras(&agent, cx);
+                        if providers {
+                            s.load_accounts(&agent, true, cx);
+                        }
+                    });
                 }
             }
             Page::Start | Page::Inbox | Page::Sessions | Page::Workspaces | Page::Agents => {

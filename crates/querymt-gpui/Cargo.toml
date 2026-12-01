@@ -32,6 +32,9 @@ two-face = { version = "0.4.5", default-features = false, features = ["syntect-f
 # Session reducer, from the same workspace: changes to it are tested against
 # this app in the same pull request (the tests replay its golden cases).
 querymt-agent-session-core = { path = "../agent-session-core" }
+# Provider account snapshot types (`querymt/auth/account`); already in the
+# build through the session core, and `default-features = false` as there.
+querymt = { path = "../querymt", default-features = false }
 async-channel = "2"
 futures.workspace = true
 serde.workspace = true

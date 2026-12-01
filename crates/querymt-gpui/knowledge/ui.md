@@ -222,7 +222,7 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
 - **Model picker** (`src/ui/model_picker.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For
   `Target::Session` the picker has already set the session's model; for
-  `Target::Launch { agent, mode }` the event is all that happens and the caller decides
+  `Target::Launch { agent, local, mode }` the event is all that happens and the caller decides
   (Start and setup call `choose_launch_model` with the launch mode, the quick panel with
   its `mode_now`; a delegate route has `mode: None` and writes no mode's list).
   `Target::mode(cx)` is the session's `SessionView::mode` or the launch mode. A pick with
@@ -251,6 +251,13 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     candidates as the recent group, `AgentsStore::recent_keys`). The bonus
     is proportional so a scattered match cannot overtake a contiguous one; `gpt5` scores
     75 on `gpt-5` and 67 on `gemini-pro-t5`, which caps `MODE_BONUS` below 12.
+  - *Usage*: the launch's placement (`local`) determines whether the agent's mesh usage
+    applies. The picker shows remote host and provider-wide grant usage once per provider
+    and peer, on the provider heading, and model-specific quotas on their rows. Where no
+    heading shows the provider (Recent absorbed the whole group, or the flat search list),
+    its first matching row shows the shared usage instead. Visible surfaces request these
+    reads after rendering. One wakeup per agent tracks the earliest reset, expiry or retry,
+    rather than notifying the whole store every second.
 - **Models per mode** (`src/store.rs`): `Prefs::mode_models` (agent -> mode -> keys, five,
   newest first) and `Prefs::mode_switches_model` (`None` is on; Settings > General "Switch
   model with the mode"). `recent_models` (agent-wide recency) and `launch_models` (the model

@@ -976,6 +976,66 @@ mod tests {
         .unwrap();
     }
 
+    /// A delegate runs where its owning session runs, so only a local owner
+    /// pays for remote models; the start page's placement plays no part.
+    #[gpui_kit::test]
+    fn delegate_route_payer_follows_the_owning_session(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::model_picker::Target;
+        use gpui_kit::AppContext as _;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let (handle, app) = cx.update(|cx| {
+            let store = cx.new(|cx| {
+                let mut store = crate::store::automations::schedule_ui_fixture();
+                store.install_main_for_test(
+                    crate::session::SessionView::new("test-agent", "s", "/w", "Session"),
+                    cx,
+                );
+                store
+            });
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| QmtApp::new(store, window, cx))
+            })
+            .unwrap()
+        });
+        let local_target = |remote: Option<crate::store::RemoteOwner>,
+                            cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(handle, |_, _, cx| {
+                app.update(cx, |app, cx| {
+                    app.store.update(cx, |s, _| {
+                        s.runtime_mut_for_test("test-agent").sessions =
+                            vec![crate::store::SessionSummary {
+                                agent_id: "test-agent".into(),
+                                id: "s".into(),
+                                remote,
+                                ..Default::default()
+                            }];
+                    });
+                    app.go(Page::Session, cx);
+                    app.delegates.picking = Some("coder".into());
+                    match app.picker_target(cx) {
+                        Some(Target::Launch { agent, local, .. }) => {
+                            assert_eq!(agent, "test-agent");
+                            local
+                        }
+                        _ => panic!("a delegate route is chosen like a launch"),
+                    }
+                })
+            })
+            .unwrap()
+        };
+        assert!(local_target(None, cx));
+        let owner = crate::store::RemoteOwner {
+            node_id: "peer-a-id".into(),
+            label: Some("peer-a".into()),
+            connected: true,
+        };
+        assert!(!local_target(Some(owner), cx));
+    }
+
     #[gpui_kit::test]
     fn enter_in_delegate_dialog_routes_the_delegate(cx: &mut gpui_kit::TestAppContext) {
         enter_in_the_dialog(cx);

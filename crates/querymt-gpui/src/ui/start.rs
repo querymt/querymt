@@ -572,6 +572,7 @@ pub(super) fn model_toolbar_button(
     label: String,
     model: Option<&Model>,
     pending: bool,
+    usage: Option<Hsla>,
     p: &Palette,
 ) -> Stateful<Div> {
     toolbar_button(id, p)
@@ -610,8 +611,43 @@ pub(super) fn model_toolbar_button(
                 .child(div().min_w_0().truncate().child(label))
                 .when(model.is_some_and(|m| m.node.is_some()), |el| {
                     el.child(kit::icon(IconName::Network, 12., p.dim))
+                })
+                // The provider's usage nears or reached its limit.
+                .when_some(usage, |el, color| {
+                    el.child(div().flex_none().size(px(6.)).rounded_full().bg(color))
                 }),
         )
+}
+
+/// The model pill's tooltip and usage dot: the model's description, then
+/// its provider's plan, limits and credits; a dot only when a limit nears or
+/// reached its cap.
+pub(super) fn model_tip_and_usage(
+    store: &crate::store::AgentsStore,
+    agent: Option<&str>,
+    model: Option<&Model>,
+    direct_payer: bool,
+    p: &Palette,
+) -> (Option<String>, Option<Hsla>) {
+    use crate::store::accounts::UsageLevel;
+    let Some(model) = model else {
+        return (None, None);
+    };
+    let mut tip = model.describe();
+    let mut dot = None;
+    let usage = agent.and_then(|a| match model.node_id {
+        Some(_) if direct_payer => store.remote_usage(a, model).map(|u| (u.level(), u.details)),
+        Some(_) => None,
+        None => store.model_usage(a, model),
+    });
+    if let Some((level, lines)) = usage {
+        tip.push_str("\n\n");
+        tip.push_str(&lines.join("\n"));
+        dot = level
+            .filter(|l| *l != UsageLevel::Normal)
+            .map(|l| kit::usage_color(l, p));
+    }
+    (Some(tip), dot)
 }
 
 impl QmtApp {
@@ -663,8 +699,23 @@ impl QmtApp {
             _ => "No model".into(),
         };
         let level = store.prefs.reasoning().to_string();
-        let tip = model.as_ref().map(Model::describe);
-        let button = model_toolbar_button("model-button", label, model.as_ref(), false, p)
+        let (tip, usage) = model_tip_and_usage(
+            store,
+            agent.as_deref(),
+            model.as_ref(),
+            store.placement().target.is_none(),
+            p,
+        );
+        if store.placement().target.is_none()
+            && let (Some(agent), Some(m)) = (
+                agent.as_deref(),
+                model.as_ref().filter(|m| m.node_id.is_some()),
+            )
+        {
+            let (store, agent, model) = (self.store.clone(), agent.to_owned(), m.clone());
+            cx.defer(move |cx| store.update(cx, |s, cx| s.load_remote_usage(&agent, &[model], cx)));
+        }
+        let button = model_toolbar_button("model-button", label, model.as_ref(), false, usage, p)
             .when_some(tip, |el, tip| {
                 el.tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
             })
@@ -681,18 +732,27 @@ impl QmtApp {
         if self.page == Page::Session {
             if self.delegates.picking.is_some() {
                 // The route is reported, not applied to the session.
-                let owner = self.main_key(cx)?.agent.to_string();
+                // The delegate runs where the owning session runs.
+                let key = self.main_key(cx)?;
+                let local = self
+                    .store
+                    .read(cx)
+                    .session_summary(key.agent.as_str(), key.session.as_str())
+                    .is_some_and(|s| s.remote.is_none());
                 return Some(Target::Launch {
-                    agent: owner,
+                    agent: key.agent.to_string(),
+                    local,
                     mode: None,
                 });
             }
             return self.pane.read(cx).session().cloned().map(Target::Session);
         }
         let store = self.store.read(cx);
+        let local = store.placement().target.is_none();
         let mode = store.prefs.mode().to_string();
         store.primary_agent().map(|agent| Target::Launch {
             agent,
+            local,
             mode: Some(mode),
         })
     }

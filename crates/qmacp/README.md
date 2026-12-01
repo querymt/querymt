@@ -48,7 +48,9 @@ Explicit `--cwd` values must be absolute paths on the QueryMT host. POSIX and Wi
 
 ## Commands
 
-Discover: `caps`, `profiles`, `models`
+Discover: `caps`, `profiles`, `models`, `account`
+
+Account: `account [--provider <name>] [--refresh]` prints `querymt/auth/account`: one entry per provider with `status` (`ok`, `unsupported`, `unauthenticated`, `error`) and, for `ok`, the provider-reported `plan`, usage `limits` (percent used, window, reset time, scope) and `credits`. It fails explicitly when the server does not advertise `auth_account`.
 
 Sessions: `new`, `sessions`, `find`, `inspect`, `status`, `close`
 
@@ -78,7 +80,21 @@ qmacp --quiet mesh set "$PEER_ID" --expected-revision "$REV" --grant '{"mode":"n
 qmacp --quiet mesh clear "$PEER_ID" --expected-revision "$REV"   # back to host defaults
 qmacp --quiet mesh reset-quota "$PEER_ID" --expected-revision "$REV" --provider "$PROVIDER_ID"
 qmacp --quiet mesh watch "$PEER_ID" --timeout 30
+qmacp --quiet mesh account-usage "$PEER_ID" --provider "$PROVIDER_ID" --model "$MODEL_ID"
 ```
+
+`models --usage` adds the usage behind the listed models, grouped as the
+desktop model picker groups it. `providerUsage` has one entry per provider:
+this node's `account`, or for a mesh peer's provider (`nodeId`) its
+`hostAccount` and provider-wide `grantQuotas`. A model's own `modelUsage` is
+only a grant quota set on that model. Anything a server or peer does not offer,
+such as an older install, is listed in `usageUnavailable` instead; the model
+list is never withheld.
+
+`mesh account-usage` reads the plan, usage limits and resets of the peer's own
+account for one provider, as the peer shares them with nodes that may use
+`--model`. Any model of that provider works: the account is the provider's.
+`usage` is absent when the peer shares none.
 
 `--tokens` takes a positive whole-token count up to `9223372036854775807`. Use a bare
 integer (`2500000`) or decimal notation with `k` (thousands) or `M` (millions),

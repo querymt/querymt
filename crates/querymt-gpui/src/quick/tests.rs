@@ -1196,6 +1196,28 @@ fn pick_model(
 }
 
 #[gpui_kit::test]
+fn quick_chat_picker_shows_usage_even_when_start_targets_another_peer(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    cx.update(|cx| {
+        rig.store.update(cx, |store, cx| {
+            crate::store::remote_usage::fixtures::seed(store, "test-agent", crate::util::now_ms());
+            store.set_launch_target("test-agent", Some("other-peer".into()), cx);
+        });
+    });
+    let (handle, panel) = rig.open_panel(cx);
+    cx.update_window(handle, |_, window, cx| {
+        panel.update(cx, |p, cx| p.open_model_picker(window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert!(
+        VisualTestContext::from_window(handle, cx)
+            .debug_bounds("remote-usage:provider/model-0:meter")
+            .is_some()
+    );
+}
+
+#[gpui_kit::test]
 fn panel_model_choice_starts_the_quick_chat_on_it_and_becomes_the_launch_model(
     cx: &mut TestAppContext,
 ) {

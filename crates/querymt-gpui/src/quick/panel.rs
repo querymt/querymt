@@ -790,8 +790,10 @@ impl QuickPanel {
         let target = match self.pane.read(cx).session().cloned() {
             Some(session) => Target::Session(session),
             None => match self.store.read(cx).primary_agent() {
+                // A new Quick Chat always launches with local placement.
                 Some(agent) => Target::Launch {
                     agent,
+                    local: true,
                     mode: Some(self.mode_now(cx)),
                 },
                 None => {

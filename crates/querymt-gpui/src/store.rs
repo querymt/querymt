@@ -4,6 +4,7 @@
 //! Mirrors `querymt-desktop/src/lib/stores/agents.svelte.ts` at the scope of
 //! those two pages. Views observe the entity and re-render on `cx.notify()`.
 
+pub(crate) mod accounts;
 pub(crate) mod agent_log;
 pub(crate) mod automations;
 pub(crate) mod delegates;
@@ -21,6 +22,7 @@ mod mesh_live;
 mod pins;
 mod plans;
 pub(crate) mod plugins;
+pub(crate) mod remote_usage;
 pub(crate) mod setup;
 pub(crate) mod sidebar;
 #[cfg(not(target_family = "wasm"))]
@@ -1236,6 +1238,7 @@ pub struct AgentRuntime {
     pub managed_peers: Vec<String>,
     /// Peer id -> what this machine and the peer share with each other.
     pub sharing: mesh_access::SharingMap,
+    remote_usage_wake: Option<(f64, Task<()>)>,
     /// Peer id -> its last known node label, so a peer that went offline
     /// keeps its name while the app runs.
     pub peer_labels: HashMap<String, String>,
@@ -1250,6 +1253,8 @@ pub struct AgentRuntime {
     pub providers_loaded: bool,
     /// Why the last `_querymt/auth/status` failed.
     pub providers_error: Option<String>,
+    /// Plan, usage limits and credits per provider (`querymt/auth/account`).
+    pub accounts: accounts::Accounts,
     /// `_querymt/models` answered (or failed) since connecting.
     pub models_loaded: bool,
     pub profiles: Vec<Profile>,
@@ -2966,6 +2971,13 @@ impl AgentsStore {
         rt.tasks.push(task);
     }
 
+    /// A credential changed: re-read the auth state, and every provider's
+    /// account (the agent dropped its cached answers).
+    pub fn after_auth_change(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.refresh_extras(id, cx);
+        self.reload_accounts_after_auth_change(id, cx);
+    }
+
     /// Re-fetch mesh, providers and profiles (not sessions/models).
     pub fn refresh_extras(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(rt) = self.runtime.get_mut(id) else {
@@ -3052,7 +3064,7 @@ impl AgentsStore {
             "_querymt/auth/setApiToken",
             params,
             cx,
-            |s, id, _, cx| s.refresh_extras(id, cx),
+            |s, id, _, cx| s.after_auth_change(id, cx),
         );
     }
 
@@ -3064,7 +3076,7 @@ impl AgentsStore {
             "_querymt/auth/clearApiToken",
             params,
             cx,
-            |s, id, _, cx| s.refresh_extras(id, cx),
+            |s, id, _, cx| s.after_auth_change(id, cx),
         );
     }
 
@@ -3083,7 +3095,7 @@ impl AgentsStore {
             "_querymt/auth/setMethod",
             params,
             cx,
-            |s, id, _, cx| s.refresh_extras(id, cx),
+            |s, id, _, cx| s.after_auth_change(id, cx),
         );
     }
 
@@ -3095,7 +3107,7 @@ impl AgentsStore {
             "_querymt/auth/logout",
             params,
             cx,
-            |s, id, _, cx| s.refresh_extras(id, cx),
+            |s, id, _, cx| s.after_auth_change(id, cx),
         );
     }
 
@@ -3150,7 +3162,7 @@ impl AgentsStore {
                 {
                     rt.oauth = None;
                 }
-                s.refresh_extras(id, cx);
+                s.after_auth_change(id, cx);
             },
         );
     }
@@ -3182,6 +3194,7 @@ impl AgentsStore {
         rt.generation += 1;
         // Actions in flight belonged to the old connection.
         rt.pending.clear();
+        rt.remote_usage_wake = None;
         let generation = rt.generation;
         rt.schedules = Default::default();
         rt.providers_loaded = false;
@@ -3339,6 +3352,7 @@ impl AgentsStore {
             rt.generation += 1;
             // Actions in flight belonged to the old connection.
             rt.pending.clear();
+            rt.remote_usage_wake = None;
             rt.reconnect_attempt = 0;
             if let Some(rpc) = rt.rpc.take() {
                 rpc.close();
@@ -5070,6 +5084,8 @@ async fn load_details(
             rt.log_warn(format!("Older sessions unavailable: {err}"));
         }
     });
+    // Separate from the extras: one provider may take seconds to answer.
+    let _ = this.update(cx, |s, cx| s.load_accounts(&id, false, cx));
     if let Ok(Some(count)) =
         this.read_with(cx, |s, _| s.runtime.get(&id).map(|rt| rt.sessions.len()))
     {

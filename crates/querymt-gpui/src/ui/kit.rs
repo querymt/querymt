@@ -547,6 +547,155 @@ pub fn segment_bar(p: &Palette) -> Div {
         .bg(p.chip)
 }
 
+/// The colour of a provider usage limit: the accent, the warning colour once
+/// it is close to running out, the danger colour when it blocks requests.
+pub fn usage_color(level: crate::store::accounts::UsageLevel, p: &Palette) -> Hsla {
+    use crate::store::accounts::UsageLevel;
+    match level {
+        UsageLevel::Normal => p.muted,
+        UsageLevel::Warning => p.warn,
+        UsageLevel::Reached => p.danger,
+    }
+}
+
+/// A thin horizontal meter, filled to `used_percent` (capped at 100).
+pub fn usage_bar(used_percent: f64, color: Hsla, p: &Palette) -> Div {
+    let fraction = (used_percent / 100.).clamp(0., 1.) as f32;
+    div()
+        .relative()
+        .h(px(4.))
+        .w_full()
+        .rounded_full()
+        .bg(p.chip)
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(relative(fraction))
+                .rounded_full()
+                .bg(color),
+        )
+}
+
+/// One provider's snapshot as compact rows: one per limit (name, meter,
+/// percentage, time to reset), then the plan and credits on one line.
+pub fn account_summary(account: &querymt::plugin::ProviderAccount, p: &Palette) -> Div {
+    use crate::store::accounts::credits_label;
+    v_flex()
+        .gap_2()
+        .children((!account.limits.is_empty()).then(|| {
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .children(account.limits.iter().map(|l| account_meter(l, true, p)))
+        }))
+        .when_some(
+            account
+                .credits
+                .as_ref()
+                .and_then(|c| Some((credits_label(c)?, c.balance.clone()))),
+            |el, (label, exact)| {
+                el.child(
+                    h_flex().child(
+                        chip(label, p)
+                            .id("account-credits")
+                            .when_some(exact, |el, value| {
+                                el.tooltip(move |w, cx| wrap_tip(value.clone()).build(w, cx))
+                            }),
+                    ),
+                )
+            },
+        )
+}
+
+pub fn account_meter(limit: &querymt::plugin::UsageLimit, expanded: bool, p: &Palette) -> Div {
+    use crate::store::accounts::{
+        UsageLevel, limit_label, now_secs, percent_label, reset_countdown,
+    };
+    let full = limit_label(limit);
+    let meter_id = SharedString::from(limit.id.clone());
+    let name = limit
+        .scope
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| match limit.window_seconds {
+            Some(18_000) => "5h",
+            Some(604_800) => "Week",
+            _ => match limit.id.as_str() {
+                "five_hour" => "5h",
+                "weekly" | "seven_day" => "Week",
+                _ => &full,
+            },
+        });
+    let level = UsageLevel::of(limit);
+    let color = usage_color(level, p);
+    let reset = limit
+        .resets_at
+        .and_then(|s| crate::util::absolute_time(&crate::util::format_rfc3339(s)));
+    let tip = reset.map_or_else(|| full.clone(), |r| format!("{full} · Resets {r}"));
+    let label = div().truncate().text_color(p.muted).child(name.to_owned());
+    let percent = div()
+        .w(px(36.))
+        .text_right()
+        .font_semibold()
+        .text_color(if level == UsageLevel::Normal {
+            p.muted
+        } else {
+            color
+        })
+        .child(percent_label(limit.used_percent));
+    let time = h_flex()
+        .gap_1()
+        .w(px(66.))
+        .text_color(p.dim)
+        .when_some(reset_countdown(limit.resets_at, now_secs()), |el, t| {
+            el.child(icon(IconName::RefreshCw, 11., p.dim)).child(t)
+        });
+    let bar = |width| {
+        div()
+            .w(px(width))
+            .child(usage_bar(limit.used_percent, color, p))
+    };
+    let content = if expanded {
+        v_flex()
+            .gap_1()
+            .w(px(166.))
+            .rounded_md()
+            .bg(p.bg)
+            .px_2()
+            .py_1()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap_1()
+                    .child(label)
+                    .child(time.flex_none()),
+            )
+            .child(h_flex().gap_2().child(bar(110.)).child(percent))
+    } else {
+        h_flex()
+            .gap_2()
+            .child(div().w(px(65.)).child(label))
+            .child(bar(54.))
+            .child(percent)
+            .child(time)
+    };
+    div()
+        .text_xs()
+        .when(limit.used_percent == 0. && !limit.reached, |el| {
+            el.opacity(0.65)
+        })
+        .child(
+            content
+                .id(meter_id.clone())
+                .debug_selector(move || format!("account-meter-{meter_id}"))
+                .tooltip(move |w, cx| wrap_tip(tip.clone()).build(w, cx)),
+        )
+}
+
 /// One option of a segmented picker. The selected option gets a clearly
 /// raised fill and full-strength text; the others use muted text.
 pub fn segment(id: impl Into<ElementId>, selected: bool, p: &Palette) -> Button {
@@ -605,6 +754,7 @@ pub fn shortcut_label(action: &dyn Action, window: &Window) -> Option<SharedStri
 }
 
 /// A [`wrap_tip`] that also shows the key bound to `action`.
+#[cfg(not(target_family = "wasm"))]
 pub fn tip_with_key(
     text: impl Into<SharedString>,
     action: &dyn Action,
