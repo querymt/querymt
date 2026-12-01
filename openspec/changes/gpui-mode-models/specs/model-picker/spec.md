@@ -3,15 +3,15 @@
 ## MODIFIED Requirements
 
 ### Requirement: Highlighted model row
-The model picker SHALL highlight one selectable model row at a time, shown apart from the current-model mark. When the picker opens, the highlight SHALL be on the first recent row that is not the current model, else on the current model if it is listed, else on the first model, and that row SHALL be scrolled into view. When the search text changes, the highlight SHALL move to the first model of the new results. Group headings and "more" lines SHALL never be highlighted.
+The model picker SHALL highlight one selectable model row at a time, shown apart from the current-model mark. When the picker opens, the highlight SHALL be on the first "Recent" row that is not the current model, else on the current model if it is listed, else on the first model, and that row SHALL be scrolled into view. When the search text changes, the highlight SHALL move to the first model of the new results. Group headings and "more" lines SHALL never be highlighted.
 
 #### Scenario: Picker opens on the current model
-- **GIVEN** the session uses `claude-sonnet-4-5` and no other model was used recently
+- **GIVEN** the session uses `claude-sonnet-4-5` and no other model was picked recently
 - **WHEN** the user opens the model picker
 - **THEN** the `claude-sonnet-4-5` row is highlighted and scrolled into view
 
 #### Scenario: Picker opens on the previous model
-- **GIVEN** a session in Build mode on `inkling-2`, whose mode's recent models are `inkling-2` and `claude-sonnet-4-5`
+- **GIVEN** a session on `inkling-2`, and the agent's recent picks are `inkling-2` and `claude-sonnet-4-5`
 - **WHEN** the user opens the model picker and presses Enter
 - **THEN** the `claude-sonnet-4-5` row was highlighted, and it becomes the session's model
 
@@ -25,7 +25,7 @@ The model picker SHALL highlight one selectable model row at a time, shown apart
 - **THEN** the first model of the results is highlighted
 
 ### Requirement: What a pick changes
-Picking a model, by click or Enter, SHALL change the route of the delegate being edited while the delegate dialog is editing one. Otherwise it SHALL change the open session's model on the session page, and, on the Start page and in setup, the model that new sessions in the launch mode start on (mode-models). A pick for a session or for new sessions SHALL count as a use of that model in the current mode.
+Picking a model, by click or Enter, SHALL change the route of the delegate being edited while the delegate dialog is editing one. Otherwise it SHALL change the open session's model on the session page, and the model for new sessions on the Start page and in setup. A pick for a session or for new sessions SHALL become the current mode's model (mode-models) and the first of the agent's recent picks.
 
 #### Scenario: Enter in the delegate dialog
 - **GIVEN** the delegate dialog is editing delegate `coder` in an open session
@@ -35,15 +35,15 @@ Picking a model, by click or Enter, SHALL change the route of the delegate being
 #### Scenario: Enter on the Start page
 - **GIVEN** the Start page is in Plan mode
 - **WHEN** the user picks a model with Enter
-- **THEN** it becomes the model for new sessions in Plan mode
+- **THEN** it becomes the model for new sessions in Plan mode and the first of the agent's recent picks
 
 #### Scenario: Delegate pick is not a mode's model
 - **GIVEN** the delegate dialog is editing delegate `coder` in a session in Build mode
 - **WHEN** the user picks `gpt-5` for the delegate
-- **THEN** Build mode's recent models are unchanged
+- **THEN** Build mode's model and the agent's recent picks are unchanged
 
 ### Requirement: Searching models
-The model search SHALL match against each model's name, id, provider and serving node together, following the app's search rules (picker-search). While searching, the picker SHALL list every match in one list, best first, without group headings, each row naming its provider and, for a mesh node's model, the node.
+The model search SHALL match against each model's name, id, provider and serving node together, following the app's search rules (picker-search). While searching, the picker SHALL list every match in one list without group headings, ordered by match quality alone, each row naming its provider and, for a mesh node's model, the node. Whether a model was picked recently SHALL NOT change its place in the results.
 
 #### Scenario: Words across fields
 - **WHEN** the user searches `anthropic sonnet`
@@ -62,53 +62,43 @@ The model search SHALL match against each model's name, id, provider and serving
 - **WHEN** the user searches `sonnet 4 5`
 - **THEN** both `claude-sonnet-4-5` rows are the first two rows, each naming its provider, and no group heading is shown
 
-## ADDED Requirements
-
-### Requirement: Recent models rank first among similar matches
-While searching, recently used models SHALL rank above other matches of similar quality, and the current mode's recent models above those of other modes. A recent model that matches only with gaps or typos SHALL NOT be listed before a model whose name contains the search contiguously.
-
-#### Scenario: Recent model first among similar matches
-- **GIVEN** the models `claude-sonnet-4` and `claude-sonnet-4-5`, of which only `claude-sonnet-4-5` is a recent model of the current mode
-- **WHEN** the user searches `sonnet`
-- **THEN** `claude-sonnet-4-5` is the first row
-
-#### Scenario: Current mode's recent model before another mode's
-- **GIVEN** `claude-sonnet-4` is a recent model of Plan mode only, `claude-sonnet-4-5` of Build mode only, and the picker is open for a session in Plan mode
-- **WHEN** the user searches `sonnet`
-- **THEN** `claude-sonnet-4` is listed before `claude-sonnet-4-5`
-
-#### Scenario: A loose recent match does not overtake
-- **GIVEN** the model `gpt-5`, not recent, and the recent model `gemini-pro-t5`
+#### Scenario: A recent pick does not move up
+- **GIVEN** the models `gpt-5`, not picked recently, and `gemini-pro-t5`, the agent's most recent pick
 - **WHEN** the user searches `gpt5`
 - **THEN** `gpt-5` is listed before `gemini-pro-t5`
 
-### Requirement: Recent group follows the mode
-With no search, the picker's first group SHALL list at most five models: the current model first, then the current mode's recently used models, newest first, then models recently used in other modes. Its heading SHALL read "Recent in ‹Mode›", or "Recent" where no mode applies (the delegate dialog). A row taken from another mode SHALL name that mode. A model listed in this group SHALL NOT be listed again under its provider. The group SHALL be left out when it would be empty.
+## ADDED Requirements
 
-#### Scenario: Recent group in Plan mode
-- **GIVEN** a session in Plan mode on `inkling-2`, with Plan mode's recent models `claude-opus-5` and `gpt-5`, and Build mode's `inkling-2` and `qwen3`
+### Requirement: Recent group
+With no search, the picker's first group SHALL be headed "Recent" and SHALL list at most five models: the current model first, then the agent's recent picks, newest first. The agent's recent picks SHALL be the last five models picked for a session or for new sessions on that agent, from any surface, kept in the preferences as `recent_models`. A model listed in this group SHALL NOT be listed again under its provider. The group SHALL be left out when it would be empty.
+
+#### Scenario: Recent group in a session
+- **GIVEN** a session on `inkling-2`, and the agent's recent picks are `claude-opus-5`, `inkling-2` and `gpt-5`
 - **WHEN** the user opens the model picker
-- **THEN** the first group is headed "Recent in Plan" and lists `inkling-2` (marked current), `claude-opus-5`, `gpt-5` and `qwen3`, the last named "Build", and the highlight is on `claude-opus-5`
+- **THEN** the first group is headed "Recent" and lists `inkling-2` (marked current), `claude-opus-5` and `gpt-5`, and the highlight is on `claude-opus-5`
 
-#### Scenario: Recent group on the Start page
-- **GIVEN** the Start page in Review mode, where Review mode has no recorded model, `gpt-5` was last chosen for new sessions, and Build mode's recent model is `inkling-2`
-- **WHEN** the user opens the model picker
-- **THEN** the first group is headed "Recent in Review" and lists `gpt-5`, marked current, then `inkling-2`, named "Build"
-
-#### Scenario: Recent group in the delegate dialog
-- **GIVEN** the delegate dialog edits a delegate with its own recent models
-- **WHEN** the list is shown
-- **THEN** the first group is headed "Recent" and lists the delegate's route first, then that delegate's recent models, none of them naming a mode
+#### Scenario: Quick panel pick is a recent pick
+- **GIVEN** the user picked `gpt-5` in the quick panel
+- **WHEN** the user opens the model picker in the main window for the same agent
+- **THEN** `gpt-5` is in the "Recent" group
 
 #### Scenario: Recent model is not repeated under its provider
-- **GIVEN** `claude-opus-5` is in the recent group
+- **GIVEN** `claude-opus-5` is in the "Recent" group
 - **WHEN** the user scrolls to the Anthropic group
 - **THEN** `claude-opus-5` is not listed there
 
 #### Scenario: No recent group
-- **GIVEN** an agent that has just connected, with no model chosen or used and a session whose model is unknown
+- **GIVEN** an agent that has just connected, with no model picked and a session whose model is unknown
 - **WHEN** the user opens the model picker
 - **THEN** the first group is a provider's
+
+### Requirement: Recent group in the delegate dialog
+In the delegate dialog the "Recent" group SHALL list the delegate's route first, then that delegate's own recent models, and SHALL NOT list the agent's recent picks.
+
+#### Scenario: Recent group in the delegate dialog
+- **GIVEN** the delegate dialog edits a delegate with its own recent models
+- **WHEN** the list is shown
+- **THEN** the first group is headed "Recent" and lists the delegate's route first, then that delegate's recent models
 
 ### Requirement: The mouse moves the highlight
 Moving the mouse over a model row SHALL move the highlight to that row, so that no second row looks highlighted and Enter picks the row the mouse is on. The list scrolling under a resting mouse SHALL NOT move the highlight.

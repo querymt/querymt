@@ -2479,7 +2479,8 @@ impl AgentsStore {
     /// (true recency across modes, and the only list of older preferences),
     /// then what the other modes' lists still hold, in `LAUNCH_MODES` order
     /// and then by name. Each other row names the first other mode, in that
-    /// order, whose list holds it. Mode lists hold selection keys and resolve
+    /// order, whose list holds it nearest the top (a tie goes to the first
+    /// in that order). Mode lists hold selection keys and resolve
     /// exactly, so a model whose machine is gone is skipped rather than
     /// replaced by its copy on another machine; the agent-wide list may hold
     /// bare ids from older builds and resolves as [`find_model`] does.
@@ -2502,11 +2503,14 @@ impl AgentsStore {
             let at = LAUNCH_MODES.iter().position(|(id, ..)| id == m);
             (at.unwrap_or(LAUNCH_MODES.len()), *m)
         });
+        // The mode whose list holds `key` nearest its top; on a tie the
+        // first in `others` (`min_by_key` keeps the first minimum).
         let named = |key: &str| {
             others
                 .iter()
-                .find(|(_, keys)| keys.iter().any(|k| k == key))
-                .map(|(m, _)| *m)
+                .filter_map(|(m, keys)| Some((keys.iter().position(|k| k == key)?, *m)))
+                .min_by_key(|(at, _)| *at)
+                .map(|(_, m)| m)
         };
         let mut seen = std::collections::HashSet::new();
         let own: Vec<&Model> = mode
@@ -5932,11 +5936,18 @@ mod tests {
                 want("m1", Some("build")),
             ]
         );
-        // A model used in two other modes names the first in LAUNCH_MODES order.
+        // A model used in two other modes at the same place in both lists
+        // names the first in LAUNCH_MODES order.
         store.note_model_use("a", Some("review"), "m2");
         let rows = store.mode_recent_models("a", Some("plan"));
         let named = rows.iter().find(|(m, _)| m.id == "m2").unwrap().1;
         assert_eq!(named, Some("build"));
+        // Higher in one list than in the other: that mode is named, however
+        // the modes are ordered (review [m1, m2, m3] and build [m2, m1]).
+        store.note_model_use("a", Some("review"), "m1");
+        let rows = store.mode_recent_models("a", Some("plan"));
+        let named = rows.iter().find(|(m, _)| m.id == "m1").unwrap().1;
+        assert_eq!(named, Some("review"), "m1 tops review, trails build");
         // A key is listed once, whichever lists hold it; the picker caps.
         for id in ["m6", "m7"] {
             store.note_model_use("a", Some("plan"), id);

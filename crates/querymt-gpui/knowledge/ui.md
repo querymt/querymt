@@ -232,7 +232,8 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     override or `AgentsStore::mode_recent_models(agent, mode)` (uncapped: the mode's list,
     the agent-wide list, then what other modes' lists still hold), five rows at most, headed
     `Recent in <Mode>` (`Recent` without a mode); other modes' rows carry their mode's
-    name (`Group::modes`, drawn dim in `model_row` with `kit::mode_tone`). A listed model
+    name (`Group::modes`, drawn dim in `model_row` with `kit::mode_tone`): the other mode
+    whose list holds the model nearest its top, `LAUNCH_MODES` order on a tie. A listed model
     is not repeated under its provider (`Kind::{Recent, Provider, Flat}`).
   - *Highlight* is a selection key (`cursor: RefCell<Option<String>>`), resolved against
     `pickable()` at every use, so a refresh or a node leaving cannot move it. `rows()` pins
