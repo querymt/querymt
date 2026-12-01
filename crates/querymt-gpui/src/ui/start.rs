@@ -708,9 +708,8 @@ impl QmtApp {
                 model.as_ref().filter(|m| m.node_id.is_some()),
             )
         {
-            self.store.update(cx, |s, cx| {
-                s.load_remote_usage(agent, std::slice::from_ref(m), cx)
-            });
+            let (store, agent, model) = (self.store.clone(), agent.to_owned(), m.clone());
+            cx.defer(move |cx| store.update(cx, |s, cx| s.load_remote_usage(&agent, &[model], cx)));
         }
         let button = model_toolbar_button("model-button", label, model.as_ref(), false, usage, p)
             .when_some(tip, |el, tip| {

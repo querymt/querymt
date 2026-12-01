@@ -354,17 +354,35 @@ impl ExtismFactory {
     /// The host runs account requests itself, outside the plugin's HTTP host
     /// functions, so it applies the allow-list here: a request goes only to an
     /// allowed host or one the plugin declared at load.
-    fn check_account_host(&self, req: &http::Request<Vec<u8>>) -> Result<(), LLMError> {
-        let host = req.uri().host().unwrap_or_default();
-        if host_is_allowed(&self.allowed_hosts, host)
-            || self.account_hosts.iter().any(|h| h == host)
+    fn check_account_host(
+        &self,
+        uri: &http::Uri,
+        base_url: Option<&http::Uri>,
+    ) -> Result<(), LLMError> {
+        let Some(host) = uri.host().filter(|host| !host.is_empty()) else {
+            return Err(LLMError::InvalidRequest(
+                "Account request requires an absolute URL".into(),
+            ));
+        };
+        let allowed = |hosts: &[String]| hosts.iter().any(|h| h.eq_ignore_ascii_case(host));
+        if !self.allowed_hosts.is_empty()
+            && !allowed(&self.allowed_hosts)
+            && !allowed(&self.account_hosts)
         {
-            return Ok(());
+            return Err(LLMError::InvalidRequest(format!(
+                "Provider '{}' account request host '{}' is not allowed by the loaded plugin manifest. Add it to [providers.config].allowed_hosts.",
+                self.name, host
+            )));
         }
-        Err(LLMError::InvalidRequest(format!(
-            "Provider '{}' account request host '{}' is not allowed by the loaded plugin manifest. Add it to [providers.config].allowed_hosts.",
-            self.name, host
-        )))
+        match uri.scheme_str() {
+            Some("https") => Ok(()),
+            Some("http") if base_url.is_some_and(|base| base.scheme_str() == Some("http")
+                    && base.host().is_some_and(|h| h.eq_ignore_ascii_case(host))
+                    && base.port_u16().unwrap_or(80) == uri.port_u16().unwrap_or(80)) => Ok(()),
+            _ => Err(LLMError::InvalidRequest(
+                "Account request requires HTTPS unless it targets the configured HTTP base URL origin".into(),
+            )),
+        }
     }
 
     fn validate_plugin_config(&self, cfg: &Value) -> Result<(), LLMError> {
@@ -677,6 +695,10 @@ impl HTTPLLMProviderFactory for ExtismFactory {
     fn account_request(&self, cfg: &str) -> Result<Option<http::Request<Vec<u8>>>, LLMError> {
         let cfg_value = parse_config_json(cfg)?;
         self.validate_runtime_base_url(&cfg_value)?;
+        let base_url = cfg_value
+            .get("base_url")
+            .and_then(Value::as_str)
+            .and_then(|url| url.parse::<http::Uri>().ok());
 
         let req = {
             let mut plug = self.plugin.lock().unwrap();
@@ -692,7 +714,7 @@ impl HTTPLLMProviderFactory for ExtismFactory {
             out.0.map(|wire| wire.req)
         };
         if let Some(req) = &req {
-            self.check_account_host(req)?;
+            self.check_account_host(req.uri(), base_url.as_ref())?;
         }
         Ok(req)
     }
@@ -1987,9 +2009,17 @@ mod tests {
                 &[],
             );
 
-            let report = LLMProviderFactory::account(&factory, "{}")
+            let error = LLMProviderFactory::account(&factory, "{}")
                 .await
-                .expect("account");
+                .unwrap_err();
+            assert!(matches!(error, LLMError::InvalidRequest(_)));
+            assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+            let gateway: SerializableHttpRequest = serde_json::from_str(&request).unwrap();
+            let config = serde_json::json!({"base_url": gateway.req.uri().to_string()});
+            let report = LLMProviderFactory::account(&factory, &config.to_string())
+                .await
+                .expect("account from the configured HTTP gateway");
 
             let AccountReport::Account(account) = report else {
                 panic!("expected a snapshot, got {report:?}");
@@ -1998,24 +2028,27 @@ mod tests {
             assert_eq!(hits.load(Ordering::SeqCst), 1);
         }
 
-        #[tokio::test]
-        async fn declared_account_host_needs_no_configuration() {
-            let (request, hits) = snapshot_server().await;
-            let factory = account_factory(
-                &[
-                    ("account_request", &request),
-                    ("parse_account_response", SNAPSHOT),
-                ],
-                &["api.x.ai"],
-                &["127.0.0.1"],
+        #[test]
+        fn declared_account_hosts_use_https_unless_the_http_origin_is_configured() {
+            let factory = account_factory(&[], &["api.x.ai"], &["Usage.Example.com"]);
+            let https = "https://usage.example.com/usage".parse().unwrap();
+            let http = "http://usage.example.com/usage".parse().unwrap();
+            assert!(factory.check_account_host(&https, None).is_ok());
+            assert!(factory.check_account_host(&http, None).is_err());
+            assert!(factory.check_account_host(&http, Some(&https)).is_err());
+            assert!(factory.check_account_host(&http, Some(&http)).is_ok());
+            let other_port = "http://usage.example.com:8080/usage".parse().unwrap();
+            assert!(
+                factory
+                    .check_account_host(&other_port, Some(&http))
+                    .is_err()
             );
-
-            let report = LLMProviderFactory::account(&factory, "{}")
-                .await
-                .expect("account");
-
-            assert!(matches!(report, AccountReport::Account(_)), "{report:?}");
-            assert_eq!(hits.load(Ordering::SeqCst), 1);
+            let unrestricted = account_factory(&[], &[], &[]);
+            assert!(
+                unrestricted
+                    .check_account_host(&"/usage".parse().unwrap(), None)
+                    .is_err()
+            );
         }
 
         #[test]

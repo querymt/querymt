@@ -227,7 +227,9 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   placement determines whether the agent's mesh usage applies. The picker shows
   remote host and provider-wide grant usage once per provider and peer, and
   model-specific quotas on their rows. If Recent absorbs the whole provider
-  group, its first matching row shows the shared usage instead.
+  group, its first matching row shows the shared usage instead. Visible surfaces
+  request these reads after rendering. One wakeup per agent tracks the earliest
+  reset, expiry or retry, rather than notifying the whole store every second.
   `PickerFrame::Card` (the main window's modal) has the title, reasoning footer, close
   button and Done; `PickerFrame::Sheet` (the quick panel) is the search row and the list.
   In a compact `SessionPane` the model and effort are the panel header's text and the mode

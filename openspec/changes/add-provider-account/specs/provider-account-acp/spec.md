@@ -24,7 +24,7 @@ The method SHALL accept optional params `provider` (string) and `refresh` (boole
 
 ### Requirement: The response carries one status entry per provider
 
-The response SHALL be `{ "accounts": [ … ] }` with one entry per provider carrying `provider`, `status` (`ok`, `unsupported`, `unauthenticated` or `error`), `account` (the snapshot, only for `ok`), `fetched_at` (Unix seconds, for `ok` and `unsupported`) and `error` (a message, only for `error`).
+The response SHALL be `{ "accounts": [ … ] }` with one entry per provider carrying `provider`, `status` (`ok`, `unsupported`, `unauthenticated` or `error`), `account` (the snapshot, only for `ok`), `fetched_at` (Unix seconds, for `ok` and `unsupported`) and `error` (a message for `error`, or re-login guidance for `unauthenticated` when sign-in is required).
 
 #### Scenario: Every configured provider gets one entry
 - **WHEN** a client calls the method without params on an agent with three configured providers, one of which reports a snapshot, one of which declines, and one of which has no credential
@@ -52,7 +52,7 @@ A provider with no usable credential SHALL be reported as `unauthenticated`; an 
 
 ### Requirement: Snapshot failures are reported per provider
 
-A factory error (HTTP failure, classified status, parse failure, timeout) SHALL make that provider's entry `error` with a message, and SHALL NOT fail the whole call or affect other providers' entries. Each provider's credential resolution plus account request SHALL be bounded by a 10-second timeout (loading the provider plugin is not counted) and providers SHALL be queried concurrently.
+A factory error (HTTP failure, classified status, parse failure, timeout) SHALL make that provider's entry `error` with a message, and SHALL NOT fail the whole call or affect other providers' entries. Each provider's account request SHALL be bounded by 10 seconds after credential resolution. A caller stopping its wait SHALL NOT cancel the shared read, and different providers SHALL be queried concurrently.
 
 #### Scenario: One failing provider does not hide the others
 - **WHEN** two providers are queried and one endpoint answers 503 while the other returns a snapshot
@@ -64,7 +64,7 @@ A factory error (HTTP failure, classified status, parse failure, timeout) SHALL 
 
 ### Requirement: Results are cached briefly and invalidated by auth changes
 
-The agent SHALL cache `ok` and `unsupported` entries per provider for 60 seconds and serve them without querying the provider; `fetched_at` SHALL be the time of the underlying fetch. `unauthenticated` and `error` entries SHALL NOT be cached. `refresh: true` SHALL bypass the cache for the requested providers. Any auth mutation (`querymt/auth/complete`, `logout`, `setApiToken`, `clearApiToken`, `setMethod`) SHALL clear the cache.
+The agent SHALL cache `ok` and `unsupported` entries per provider for 60 seconds and serve them without querying the provider; `fetched_at` SHALL be the time of the underlying fetch. `unauthenticated` and `error` entries SHALL be cached for a 10-second cooldown. `refresh: true` SHALL bypass the cache. Concurrent reads SHALL share one in-flight query per provider and auth generation. An auth mutation SHALL invalidate stored entries and prevent older in-flight reads from repopulating the cache.
 
 #### Scenario: Second call within the TTL is served from cache
 - **WHEN** a client calls the method twice within 60 seconds for a provider that returned `ok`

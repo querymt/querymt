@@ -60,7 +60,7 @@ A Wasm (Extism) HTTP plugin built with the plugin macro SHALL export `account_re
 
 ### Requirement: Wasm account requests go only to allowed or declared hosts
 
-For a Wasm plugin the host SHALL issue the request built by `account_request` only when its host is one of the allowed hosts the plugin was loaded with or one of the account hosts the plugin declares; an empty allowed-hosts list SHALL allow every host, as for plugin-initiated HTTP. A request to any other host SHALL NOT be issued and SHALL fail with an invalid-request error naming the host and the `allowed_hosts` configuration key.
+The host SHALL allow only configured or plugin-declared account hosts, unless the configured allow-list is empty. A refused host SHALL produce an invalid-request error naming the host and `allowed_hosts`. The initial request SHALL be an absolute HTTPS URL, unless it targets the exact origin of an explicitly configured HTTP `base_url`.
 
 #### Scenario: Account request to a host outside the allow-list is refused
 - **WHEN** a Wasm plugin loaded with allowed hosts `api.example.com` that declares no account hosts builds an account request for `other.example.net`
@@ -160,4 +160,4 @@ Anthropic SHALL parse `five_hour` and `seven_day` as limits with those ids (`use
 
 #### Scenario: Claude usage body becomes a snapshot
 - **WHEN** the usage endpoint returns `five_hour` at 24 percent and `seven_day` at 40 percent with RFC 3339 reset times, a `limits[]` entry `weekly_scoped` at 10 percent scoped to model display name `Fable`, and no spend balance
-- **THEN** the snapshot has limits `five_hour` (24, 18000, the converted epoch second), `seven_day` (40, 604800, the converted epoch second), and `weekly_scoped` (10, scope `Fable`), none reached, no credits and no plan
+- **THEN** the snapshot has limits `five_hour` (24, 18000, the converted epoch second), `seven_day` (40, 604800, the converted epoch second), and `weekly_scoped:Fable` (10, scope `Fable`), none reached, no credits and no plan

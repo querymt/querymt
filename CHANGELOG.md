@@ -75,9 +75,12 @@
   says about the credential QueryMT uses: an optional plan, usage limits
   (percent used, window, reset time, scope) and credits, with a status of
   `ok`, `unsupported`, `unauthenticated` or `error`. Credentials are resolved
-  as for model listing, providers are queried concurrently with a 10 s bound
-  each, and `ok`/`unsupported` answers are cached for 60 s (`refresh: true`
-  bypasses the cache; auth mutations clear it). Codex reports the ChatGPT
+  as for model listing, with a separate 10 s bound on each account request.
+  Concurrent reads for a provider share one query. Successful and unsupported
+  answers are cached for 60 s, failed reads for 10 s, and auth mutations
+  invalidate older reads. `querymt/mesh/providerAccountUsage` lets permitted
+  peers see a host's applicable limits and plan, without credits or raw errors.
+  Codex reports the ChatGPT
   plan, weekly window and credits; xAI (Grok OAuth logins) the weekly credit
   pool and per-product usage; Anthropic (Claude OAuth logins) the five-hour and
   seven-day windows and model-scoped limits. API keys report `unsupported`.

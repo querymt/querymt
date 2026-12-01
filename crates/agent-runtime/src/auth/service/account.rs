@@ -2,8 +2,8 @@
 //!
 //! For each configured provider the credential is resolved as for model
 //! listing and the factory's account query is run; the outcome is reported as
-//! one [`ProviderAccountStatus`]. `ok` and `unsupported` entries are cached
-//! briefly; auth mutations clear the cache.
+//! one [`ProviderAccountStatus`]. Concurrent reads are shared and recent
+//! results are cached; auth mutations clear the cache.
 
 use super::{OAuthService, auth_provider_names, validate_provider_configured};
 use crate::session::error::SessionError;
@@ -18,8 +18,9 @@ use typeshare::typeshare;
 
 /// How long `ok` and `unsupported` entries are served from the cache.
 const ACCOUNT_CACHE_TTL: Duration = Duration::from_secs(60);
-/// Bound on one provider's credential resolution plus account request (plugin
-/// loading is not counted).
+/// Short cooldown for failed reads, including rejected credentials.
+const ACCOUNT_FAILURE_TTL: Duration = Duration::from_secs(10);
+/// Bound on the account request itself, not credential resolution.
 const ACCOUNT_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Outcome of one provider's account query.
@@ -96,11 +97,13 @@ impl ProviderAccountStatus {
         }
     }
 
-    fn is_cacheable(&self) -> bool {
-        matches!(
-            self.status,
-            ProviderAccountState::Ok | ProviderAccountState::Unsupported
-        )
+    fn cache_ttl(&self) -> Duration {
+        match self.status {
+            ProviderAccountState::Ok | ProviderAccountState::Unsupported => ACCOUNT_CACHE_TTL,
+            ProviderAccountState::Error | ProviderAccountState::Unauthenticated => {
+                ACCOUNT_FAILURE_TTL
+            }
+        }
     }
 }
 
@@ -109,33 +112,26 @@ struct CachedAccount {
     status: ProviderAccountStatus,
 }
 
-/// Per-provider cache of `ok` and `unsupported` entries, keyed by provider
-/// name only: a credential changed outside the auth methods (environment,
-/// reloaded config) is picked up on expiry or with `refresh`.
+type AccountRead = tokio::sync::watch::Receiver<Option<ProviderAccountStatus>>;
+
+#[derive(Default)]
+struct AccountCacheState {
+    generation: u64,
+    entries: HashMap<String, CachedAccount>,
+    in_flight: HashMap<String, AccountRead>,
+}
+
+/// Results and in-flight reads are keyed by provider and invalidated together
+/// on auth mutations. The generation also fences off late replies.
 #[derive(Clone, Default)]
-pub(super) struct AccountCache(Arc<parking_lot::Mutex<HashMap<String, CachedAccount>>>);
+pub(super) struct AccountCache(Arc<parking_lot::Mutex<AccountCacheState>>);
 
 impl AccountCache {
-    fn fresh(&self, provider: &str) -> Option<ProviderAccountStatus> {
-        let cache = self.0.lock();
-        cache
-            .get(provider)
-            .filter(|entry| entry.stored.elapsed() < ACCOUNT_CACHE_TTL)
-            .map(|entry| entry.status.clone())
-    }
-
-    fn store(&self, status: &ProviderAccountStatus) {
-        self.0.lock().insert(
-            status.provider.clone(),
-            CachedAccount {
-                stored: Instant::now(),
-                status: status.clone(),
-            },
-        );
-    }
-
     pub(super) fn clear(&self) {
-        self.0.lock().clear();
+        let mut cache = self.0.lock();
+        cache.generation += 1;
+        cache.entries.clear();
+        cache.in_flight.clear();
     }
 }
 
@@ -166,8 +162,9 @@ fn client_message(error: &LLMError) -> String {
 impl OAuthService {
     /// Account snapshots for every configured provider, or for `provider` only.
     ///
-    /// Providers are queried concurrently, each bounded by a 10 s timeout. With
-    /// `refresh`, cached entries for the requested providers are ignored.
+    /// Providers are queried concurrently. Credential resolution uses its own
+    /// timeout; the account request is bounded separately. `refresh` bypasses
+    /// cached results but can join an in-flight read.
     ///
     /// # Errors
     ///
@@ -191,11 +188,63 @@ impl OAuthService {
     }
 
     async fn provider_account(&self, provider: &str, refresh: bool) -> ProviderAccountStatus {
-        if !refresh && let Some(hit) = self.account_cache.fresh(provider) {
-            return hit;
+        let (generation, mut result) = {
+            let mut cache = self.account_cache.0.lock();
+            let generation = cache.generation;
+            if let Some(result) = cache
+                .in_flight
+                .get(provider)
+                .filter(|r| r.has_changed().is_ok())
+            {
+                (generation, result.clone())
+            } else if let Some(hit) = cache
+                .entries
+                .get(provider)
+                .filter(|entry| !refresh && entry.stored.elapsed() < entry.status.cache_ttl())
+            {
+                return hit.status.clone();
+            } else {
+                let (send, receive) = tokio::sync::watch::channel(None);
+                cache.in_flight.insert(provider.to_owned(), receive.clone());
+                let service = self.clone();
+                let provider = provider.to_owned();
+                // A caller timing out (including over the mesh) must not cancel
+                // a credential refresh before the rotated token is persisted.
+                tokio::spawn(async move {
+                    let status = service.fetch_provider_account(&provider).await;
+                    let mut cache = service.account_cache.0.lock();
+                    if cache.generation == generation {
+                        cache.entries.insert(
+                            provider.clone(),
+                            CachedAccount {
+                                stored: Instant::now(),
+                                status: status.clone(),
+                            },
+                        );
+                        cache.in_flight.remove(&provider);
+                        send.send_replace(Some(status));
+                    }
+                });
+                (generation, receive)
+            }
+        };
+        let status = result
+            .wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|value| value.clone());
+        if self.account_cache.0.lock().generation != generation {
+            return ProviderAccountStatus::failed(
+                provider,
+                "Provider credentials changed during the account query".into(),
+            );
         }
-        // Loading the provider plugin (and compiling a Wasm module) happens
-        // before the timeout starts: it is not the provider being slow.
+        status.unwrap_or_else(|| {
+            ProviderAccountStatus::failed(provider, "Provider account query failed".into())
+        })
+    }
+
+    async fn fetch_provider_account(&self, provider: &str) -> ProviderAccountStatus {
         let binding = match self
             .config
             .provider
@@ -207,42 +256,10 @@ impl OAuthService {
             Err(error) => return ProviderAccountStatus::failed(provider, client_message(&error)),
         };
         if binding.factory.as_http().is_none() {
-            return self.remember(ProviderAccountStatus::unsupported(provider));
+            return ProviderAccountStatus::unsupported(provider);
         }
-        let status = match tokio::time::timeout(
-            ACCOUNT_QUERY_TIMEOUT,
-            self.fetch_account(provider, &binding),
-        )
-        .await
-        {
-            Ok(status) => status,
-            Err(_) => ProviderAccountStatus::failed(
-                provider,
-                format!(
-                    "Account query timed out after {} s",
-                    ACCOUNT_QUERY_TIMEOUT.as_secs()
-                ),
-            ),
-        };
-        self.remember(status)
-    }
-
-    fn remember(&self, status: ProviderAccountStatus) -> ProviderAccountStatus {
-        if status.is_cacheable() {
-            self.account_cache.store(&status);
-        }
-        status
-    }
-
-    /// Resolves the credential and runs the factory's account query; bounded
-    /// by the caller's timeout.
-    async fn fetch_account(
-        &self,
-        provider: &str,
-        binding: &querymt::plugin::host::ProviderBinding,
-    ) -> ProviderAccountStatus {
         let resolved = match resolve_provider_config(
-            binding,
+            &binding,
             self.config.provider.initial_config(),
             ProviderConfigMode::CatalogListing,
         )
@@ -271,10 +288,22 @@ impl OAuthService {
                 );
             }
         };
-        match binding.factory.account(&resolved.pruned_config_str).await {
-            Ok(AccountReport::Account(account)) => ProviderAccountStatus::ok(provider, account),
-            Ok(AccountReport::Unsupported) => ProviderAccountStatus::unsupported(provider),
-            Err(error) => {
+        match tokio::time::timeout(
+            ACCOUNT_QUERY_TIMEOUT,
+            binding.factory.account(&resolved.pruned_config_str),
+        )
+        .await
+        {
+            Err(_) => ProviderAccountStatus::failed(
+                provider,
+                format!(
+                    "Account query timed out after {} s",
+                    ACCOUNT_QUERY_TIMEOUT.as_secs()
+                ),
+            ),
+            Ok(Ok(AccountReport::Account(account))) => ProviderAccountStatus::ok(provider, account),
+            Ok(Ok(AccountReport::Unsupported)) => ProviderAccountStatus::unsupported(provider),
+            Ok(Err(error)) => {
                 let message = client_message(&error);
                 log::debug!("Account query for provider '{provider}' failed: {message}");
                 ProviderAccountStatus::failed(provider, message)
@@ -301,6 +330,7 @@ mod tests {
     enum Reply {
         Snapshot,
         Unavailable,
+        Gated,
         Hang,
     }
 
@@ -308,6 +338,8 @@ mod tests {
     struct Endpoint {
         url: String,
         hits: Arc<AtomicUsize>,
+        requested: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
     }
 
     async fn endpoint(reply: Reply) -> Endpoint {
@@ -315,13 +347,20 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let hits = Arc::new(AtomicUsize::new(0));
         let served = Arc::clone(&hits);
+        let requested = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (seen, gate) = (requested.clone(), release.clone());
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
                 let mut request = [0; 4096];
                 let _ = socket.read(&mut request).await;
                 served.fetch_add(1, Ordering::SeqCst);
                 let response: &[u8] = match reply {
-                    Reply::Snapshot => {
+                    Reply::Snapshot | Reply::Gated => {
+                        if matches!(reply, Reply::Gated) {
+                            seen.notify_one();
+                            gate.notified().await;
+                        }
                         b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
                     }
                     Reply::Unavailable => {
@@ -341,6 +380,8 @@ mod tests {
         Endpoint {
             url: format!("http://{addr}/usage"),
             hits,
+            requested,
+            release,
         }
     }
 
@@ -725,7 +766,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failures_are_not_cached() {
+    async fn failed_reads_are_cached_until_the_cooldown_expires() {
         let down = endpoint(Reply::Unavailable).await;
         let fixture = fixture(
             &[("acct-down", Some("k"))],
@@ -745,7 +786,59 @@ mod tests {
             .await
             .unwrap();
 
+        assert_eq!(down.hits.load(Ordering::SeqCst), 1);
+        fixture
+            .service
+            .account_cache
+            .0
+            .lock()
+            .entries
+            .get_mut("acct-down")
+            .unwrap()
+            .stored -= ACCOUNT_FAILURE_TTL;
+        let next = fixture.service.provider_account("acct-down", false).await;
+        assert_eq!(next.status, ProviderAccountState::Error);
         assert_eq!(down.hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_callers_share_the_read_even_if_the_first_caller_leaves() {
+        let server = endpoint(Reply::Gated).await;
+        let fixture = fixture(
+            &[("acct-ok", Some("k"))],
+            vec![AccountProvider::new("acct-ok", Some(&server.url))],
+            None,
+        )
+        .await;
+        let mut first = Box::pin(fixture.service.provider_account("acct-ok", false));
+        assert!(futures_util::poll!(&mut first).is_pending());
+        server.requested.notified().await;
+        drop(first);
+        let second = fixture.service.provider_account("acct-ok", true);
+        tokio::pin!(second);
+        assert!(futures_util::poll!(&mut second).is_pending());
+        server.release.notify_one();
+        assert_eq!(second.await.status, ProviderAccountState::Ok);
+        assert_eq!(server.hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_in_flight_reply_cannot_repopulate_the_cache_after_an_auth_change() {
+        let server = endpoint(Reply::Gated).await;
+        let fixture = fixture(
+            &[("acct-ok", Some("k"))],
+            vec![AccountProvider::new("acct-ok", Some(&server.url))],
+            None,
+        )
+        .await;
+        let first = fixture.service.provider_account("acct-ok", false);
+        tokio::pin!(first);
+        assert!(futures_util::poll!(&mut first).is_pending());
+        server.requested.notified().await;
+        fixture.service.account_cache.clear();
+        server.release.notify_one();
+        assert_eq!(first.await.status, ProviderAccountState::Error);
+        assert!(fixture.service.account_cache.0.lock().entries.is_empty());
     }
 
     /// Deletes the test-owned secret-store key on drop.

@@ -55,7 +55,8 @@ fn claude_usage_body_becomes_a_snapshot() {
             {"kind": "session", "percent": 24, "resets_at": "2026-11-25T22:09:59.989045+00:00", "scope": null},
             {"kind": "weekly_scoped", "group": "weekly", "percent": 10, "severity": "normal",
              "resets_at": "2026-11-29T03:59:59.989197+00:00",
-             "scope": {"model": {"id": null, "display_name": "Fable"}, "surface": null}}
+             "scope": {"model": {"id": null, "display_name": "Fable"}, "surface": null}},
+            {"kind": "weekly_scoped", "percent": 20, "scope": {"model": {"display_name": "Opus"}}}
         ],
         "spend": {"used": {"amount_minor": 0, "currency": "USD", "exponent": 2}, "balance": null}
     }"#;
@@ -73,9 +74,10 @@ fn claude_usage_body_becomes_a_snapshot() {
             UsageLimit::new("seven_day", 40.0)
                 .with_window_seconds(604_800)
                 .with_resets_at(seven_day_reset),
-            UsageLimit::new("weekly_scoped", 10.0)
+            UsageLimit::new("weekly_scoped:Fable", 10.0)
                 .with_scope("Fable")
                 .with_resets_at(seven_day_reset),
+            UsageLimit::new("weekly_scoped:Opus", 20.0).with_scope("Opus"),
         ]
     );
     assert!(account.limits.iter().all(|limit| !limit.reached));

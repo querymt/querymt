@@ -170,6 +170,48 @@ fn select(
     }
     (!out.details.is_empty()).then_some(out)
 }
+const MIN_READ_INTERVAL_MS: f64 = 3_000.;
+
+fn next_grant_read(sharing: &PeerSharing) -> f64 {
+    if sharing.loading {
+        return f64::INFINITY;
+    }
+    let last_attempt = sharing.last_attempt_ms.unwrap_or(f64::NEG_INFINITY);
+    if sharing.error.is_some() {
+        return last_attempt + STALE_AFTER_MS;
+    }
+    let Some(verified) = sharing.verified_at_ms else {
+        return last_attempt + MIN_READ_INTERVAL_MS;
+    };
+    let expiry = verified + STALE_AFTER_MS;
+    let resets = match sharing.access.as_ref().and_then(|a| a.incoming.as_ref()) {
+        Some(Incoming::Granted { quotas, .. }) => quotas.as_slice(),
+        _ => &[],
+    };
+    resets
+        .iter()
+        .filter(|q| q.active)
+        .filter_map(|q| q.usage.next_reset_at.as_deref().and_then(parse_rfc3339_ms))
+        .filter(|&reset| reset > verified)
+        .fold(expiry, f64::min)
+        .max(last_attempt + MIN_READ_INTERVAL_MS)
+}
+
+fn next_host_read(cached: &CachedHost) -> f64 {
+    let Some(usage) = &cached.value else {
+        return cached.requested + STALE_AFTER_MS;
+    };
+    let fetched = usage.fetched_at as f64 * 1000.;
+    let expiry = fetched.min(cached.requested) + STALE_AFTER_MS;
+    usage
+        .limits
+        .iter()
+        .filter_map(|limit| limit.resets_at.map(|reset| reset as f64 * 1000.))
+        .filter(|&reset| reset > cached.requested)
+        .fold(expiry, f64::min)
+        .max(cached.requested + MIN_READ_INTERVAL_MS)
+}
+
 impl AgentsStore {
     fn remote(&self, agent: &str, peer: &str, provider: &str, part: Part) -> Option<RemoteUsage> {
         if !self.runtime(agent)?.is_connected() {
@@ -207,36 +249,18 @@ impl AgentsStore {
         if !models.iter().any(|m| m.node_id.is_some()) || !self.mesh_access_supported(id) {
             return;
         }
-        // Wake observers, not the network: only surfaces still displaying remote
-        // models request another read. One timer serves all rows on this agent.
-        const WAKE: &str = "remote-usage-clock";
-        if let Some(rt) = self.runtime.get_mut(id)
-            && rt.is_connected()
-            && rt.pending.insert(WAKE.into())
-        {
-            let (id, generation) = (id.to_owned(), rt.generation);
-            rt.tasks.push(cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(1))
-                    .await;
-                let _ = this.update(cx, |s, cx| {
-                    if let Some(rt) = s.live(&id, generation) {
-                        rt.pending.remove(WAKE);
-                        cx.notify();
-                    }
-                });
-            }));
-            rt.tasks.retain(|t| !t.is_ready());
-        }
+        let mut next = f64::INFINITY;
         for m in models {
             let Some(peer) = m.node_id.as_deref() else {
                 continue;
             };
-            if !self
+            let grant = self
                 .peer_sharing(id, peer)
-                .is_some_and(|s| s.loading || s.last_attempt_ms.is_some_and(|at| now-at<3000.) || s.verified_at_ms.is_some_and(|t| fresh(t, now)) && !s.access.as_ref().and_then(|a|a.incoming.as_ref()).is_some_and(|a|matches!(a,Incoming::Granted{quotas,..} if quotas.iter().any(|q| q.active && q.usage.next_reset_at.as_deref().and_then(parse_rfc3339_ms).is_some_and(|end| end<=now && end>s.verified_at_ms.unwrap_or_default())))))
-            {
+                .map_or(f64::NEG_INFINITY, next_grant_read);
+            if grant <= now {
                 self.load_peer_sharing(id, peer, cx);
+            } else {
+                next = next.min(grant);
             }
             let Some(rt) = self.runtime.get_mut(id) else {
                 continue;
@@ -250,21 +274,8 @@ impl AgentsStore {
             let host = &mut rt.sharing.entry(peer.into()).or_default().host_usage;
             // One read per provider: its account is the same for every model.
             let key = (m.provider.clone(), m.model.clone());
-            if host.get(&key.0).is_some_and(|c| {
-                now - c.requested < 3000.
-                    || c.value.as_ref().map_or_else(
-                        || fresh(c.requested, now),
-                        |v| {
-                            fresh(v.fetched_at as f64 * 1000., now)
-                                && !v.limits.iter().any(|l| {
-                                    l.resets_at.is_some_and(|end| {
-                                        (end as f64 * 1000.) <= now
-                                            && (end as f64 * 1000.) > c.requested
-                                    })
-                                })
-                        },
-                    )
-            }) {
+            if let Some(at) = host.get(&key.0).map(next_host_read).filter(|&at| at > now) {
+                next = next.min(at);
                 continue;
             }
             host.insert(
@@ -304,6 +315,29 @@ impl AgentsStore {
             });
             rt.tasks.push(task);
             rt.tasks.retain(|t| !t.is_ready());
+        }
+        // Wake at the first reset, expiry or retry, not on a UI tick. The wake
+        // itself never reads the network; only a still-visible surface can do so.
+        if next.is_finite()
+            && let Some(rt) = self.runtime.get_mut(id)
+            && rt.is_connected()
+            && rt
+                .remote_usage_wake
+                .as_ref()
+                .is_none_or(|(at, _)| next < *at)
+        {
+            let (id, generation) = (id.to_owned(), rt.generation);
+            let delay = std::time::Duration::from_millis((next - now).ceil() as u64);
+            let task = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |store, cx| {
+                    if let Some(rt) = store.live(&id, generation) {
+                        rt.remote_usage_wake = None;
+                        cx.notify();
+                    }
+                });
+            });
+            rt.remote_usage_wake = Some((next, task));
         }
     }
 }
@@ -432,6 +466,25 @@ pub(crate) mod fixtures {
         assert!(select(s, "other", "provider", Part::Provider, now).is_none());
         assert!(select(s, PEER, "other", Part::Provider, now).is_none());
         assert!(select(s, PEER, "provider", Part::Provider, now + STALE_AFTER_MS).is_none());
+    }
+
+    #[test]
+    fn refresh_waits_for_expiry_reset_or_failure_cooldown() {
+        let mut store = super::super::automations::schedule_ui_fixture();
+        let now = 1_000_000.;
+        seed(&mut store, "test-agent", now);
+        let rt = store.runtime_mut_for_test("test-agent");
+        let sharing = rt.sharing.get_mut(PEER).unwrap();
+        assert_eq!(next_grant_read(sharing), now + STALE_AFTER_MS);
+        let host = sharing.host_usage.get_mut("provider").unwrap();
+        assert_eq!(next_host_read(host), now + STALE_AFTER_MS);
+        host.value.as_mut().unwrap().limits[0].resets_at = Some(1_025);
+        assert_eq!(next_host_read(host), now + 25_000.);
+        sharing.last_attempt_ms = Some(now + 4_000.);
+        sharing.error = Some("peer unavailable".into());
+        assert_eq!(next_grant_read(sharing), now + 4_000. + STALE_AFTER_MS);
+        sharing.loading = true;
+        assert_eq!(next_grant_read(sharing), f64::INFINITY);
     }
 
     #[test]

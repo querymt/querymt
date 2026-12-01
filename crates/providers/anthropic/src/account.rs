@@ -155,7 +155,7 @@ pub(crate) fn parse_account(resp: &Response<Vec<u8>>) -> Result<ProviderAccount,
         let (Some(kind), Some(percent)) = (scoped.kind, scoped.percent) else {
             continue;
         };
-        let mut limit = UsageLimit::new(kind, percent).with_scope(model);
+        let mut limit = UsageLimit::new(format!("{kind}:{model}"), percent).with_scope(model);
         if let Some(reset) = scoped.resets_at.as_deref().and_then(parse_rfc3339_utc) {
             limit = limit.with_resets_at(reset);
         }

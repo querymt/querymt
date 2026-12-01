@@ -1231,6 +1231,7 @@ pub struct AgentRuntime {
     pub managed_peers: Vec<String>,
     /// Peer id -> what this machine and the peer share with each other.
     pub sharing: mesh_access::SharingMap,
+    remote_usage_wake: Option<(f64, Task<()>)>,
     /// Peer id -> its last known node label, so a peer that went offline
     /// keeps its name while the app runs.
     pub peer_labels: HashMap<String, String>,
@@ -3025,6 +3026,7 @@ impl AgentsStore {
         rt.generation += 1;
         // Actions in flight belonged to the old connection.
         rt.pending.clear();
+        rt.remote_usage_wake = None;
         let generation = rt.generation;
         rt.schedules = Default::default();
         rt.providers_loaded = false;
@@ -3182,6 +3184,7 @@ impl AgentsStore {
             rt.generation += 1;
             // Actions in flight belonged to the old connection.
             rt.pending.clear();
+            rt.remote_usage_wake = None;
             rt.reconnect_attempt = 0;
             if let Some(rpc) = rt.rpc.take() {
                 rpc.close();

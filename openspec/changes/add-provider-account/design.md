@@ -150,11 +150,11 @@ sequenceDiagram
     loop each configured provider (concurrently)
         S->>S: cache hit and !refresh? return entry
         S->>S: resolve binding (loads the plugin; not timed)
-        S->>R: CatalogListing (OAuth refresh / stored key / env), 10 s bound starts
+        S->>R: CatalogListing (OAuth refresh / stored key / env)
         alt no credential
             R-->>S: Err → status unauthenticated
         else
-            S->>F: account(pruned cfg)
+            S->>F: account(pruned cfg) with a 10 s timeout
             F-->>S: Unsupported → unsupported / Account → ok / Err → error
         end
     end
@@ -173,12 +173,12 @@ pub struct ProviderAccountStatus {
     pub account: Option<ProviderAccount>,  // ok only
     #[typeshare(serialized_as = "Option<number>")]
     pub fetched_at: Option<i64>,           // ok and unsupported; unix seconds
-    pub error: Option<String>,             // error only
+    pub error: Option<String>,             // error or re-login guidance
 }
 ```
 
-- Cache: `parking_lot::Mutex<HashMap<String, (Instant, ProviderAccountStatus)>>` on `OAuthService` (short critical sections, never held across an `.await`; the same choice as `ModelInventory`'s caches, while `OAuthService`'s existing `tokio::sync::Mutex` guards awaited flows), TTL 60 s for `ok` and `unsupported`; `unauthenticated` and `error` are never cached. `invalidate_auth_caches` clears it, so login, logout, token changes and method changes take effect on the next call. `refresh: true` ignores the cache for the requested providers. The cache key is the provider name only, so a credential changed outside the ACP auth methods (an environment variable, a reloaded config `api_key`) is picked up when the entry expires or on `refresh: true`.
-- Errors: `SessionError::CredentialRefresh` and missing-credential errors map to `unauthenticated`; `LLMError` from the factory maps to `error` with `Display` text and no secrets (request paths, queries and bodies are not echoed; a refused-host error names the host only).
+- Cache: the service shares one in-flight read per provider and auth generation. It caches `ok` and `unsupported` for 60 s and failures for 10 s. Auth mutations invalidate both the cache and older reads; a late result cannot repopulate the cache. `refresh: true` bypasses stored results but can join an in-flight read. Out-of-band credential changes are picked up when the entry expires or on `refresh: true`.
+- Credentials: let a started read finish independently of its callers, so a mesh deadline or cancellation does not interrupt credential refresh. Keep the 10 s timeout on the factory account query itself. Missing credentials and OAuth failures that require signing in again map to `unauthenticated`. Transient credential failures and factory failures map to `error` with sanitized messages.
 
 ## D6: What stays out of the plugin trait on purpose
 

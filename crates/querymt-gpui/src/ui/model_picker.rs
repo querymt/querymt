@@ -552,8 +552,11 @@ impl ModelPicker {
                 .cloned()
                 .collect();
             if !remote.is_empty() {
-                self.store
-                    .update(cx, |s, cx| s.load_remote_usage(&agent, &remote, cx));
+                let store = self.store.clone();
+                let agent = agent.clone();
+                cx.defer(move |cx| {
+                    store.update(cx, |s, cx| s.load_remote_usage(&agent, &remote, cx))
+                });
             }
         }
         let pickable = self.pickable(cx);
