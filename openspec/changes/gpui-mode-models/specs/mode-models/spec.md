@@ -93,7 +93,7 @@ Picking a model for a new session, on the Start page, in setup or in the quick p
 - **THEN** the Start page shows `claude-opus-5` in Plan mode and `inkling-2` in Build mode
 
 ### Requirement: A session's model follows its mode
-After the agent confirms a mode change the user made in this app, the app SHALL change the session's model to the model that session last had in the new mode since it was opened, else to the new mode's most recently used model the agent offers, else it SHALL send no model change. The agent may move the session to its own model for that mode; the app SHALL show that model and SHALL NOT undo it. It SHALL NOT send its target when the agent reports the session on it, nor after a failed mode change.
+After the agent confirms a mode change the user made in this app, the app SHALL change the session's model to the model that session last had in the new mode since it was opened, else to the new mode's most recently used model the agent offers, else it SHALL send no model change. It SHALL NOT send its target when the agent reports the session on it, nor after a failed mode change.
 
 #### Scenario: Mode change switches the model
 - **GIVEN** a session in Build mode on `inkling-2`, and Plan mode's most recent model is `claude-opus-5`
@@ -114,6 +114,19 @@ After the agent confirms a mode change the user made in this app, the app SHALL 
 - **GIVEN** a session in Build mode on `inkling-2`, and Plan mode's most recent model is `claude-opus-5`
 - **WHEN** the user changes the session to Plan mode and the agent refuses
 - **THEN** the session stays in Build mode on `inkling-2` and no model change is sent
+
+### Requirement: The agent's own model for a mode
+The agent may move the session to its own model for a mode, and the app SHALL show the model the agent reports. When the setting is on and the app has a target for a mode change the user made in this app, the app SHALL send its target even when the agent reported its own model for the mode. When the app has no target, when the setting is off, or when the mode change came from elsewhere, the app SHALL NOT change the model the agent reports.
+
+#### Scenario: The app's target replaces the agent's model
+- **GIVEN** a session in Build mode on `inkling-2`, and Plan mode's most recent model is `claude-opus-5`
+- **WHEN** the user changes the session to Plan mode and the agent reports the session on `qwen3`
+- **THEN** the app sends a model change to `claude-opus-5`, and the session ends on `claude-opus-5`
+
+#### Scenario: Without a target the agent's model stays
+- **GIVEN** a session in Build mode on `inkling-2`, and Review mode has no recorded model
+- **WHEN** the user changes the session to Review mode and the agent reports the session on `qwen3`
+- **THEN** no model change is sent and the session shows `qwen3`
 
 ### Requirement: Going round the modes returns to the same model
 Changing a session's mode away and back, with no model picked in between, SHALL leave the session on the model it had before, whatever models other sessions used in the meantime.

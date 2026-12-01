@@ -16,9 +16,9 @@ The model picker SHALL highlight one selectable model row at a time, shown apart
 - **THEN** the `claude-sonnet-4-5` row was highlighted, and it becomes the session's model
 
 #### Scenario: Highlight is in view when the picker opens
-- **GIVEN** the delegate dialog edits a delegate routed to a model that is listed below the visible part of the list, with no recent models
-- **WHEN** the list is shown
-- **THEN** the list is scrolled so the highlighted row, the delegate's model, is visible
+- **GIVEN** the model picker was scrolled down the list and closed
+- **WHEN** the user opens it again
+- **THEN** the list is scrolled so the highlighted row is visible
 
 #### Scenario: Search moves the highlight to the best match
 - **WHEN** the user types a search
@@ -124,7 +124,7 @@ Moving the mouse over a model row SHALL move the highlight to that row, so that 
 - **THEN** the highlight is three models further down, not on the row under the mouse
 
 ### Requirement: The highlight stays on its model when the list changes
-When the list of models changes while the picker is open (a refresh, a mesh node joining or leaving, model details arriving), the highlight SHALL stay on the model it was on. When that model is no longer listed, the highlight SHALL return to where it starts when the picker opens.
+When the list of models changes while the picker is open (a refresh, a mesh node joining or leaving, model details arriving), the highlight SHALL stay on the model it was on. When that model is no longer listed, the highlight SHALL return to where it starts when the picker opens, and that row SHALL be scrolled into view.
 
 #### Scenario: Refresh while open
 - **GIVEN** the highlight is on `gpt-5`, the seventh model
@@ -134,4 +134,4 @@ When the list of models changes while the picker is open (a refresh, a mesh node
 #### Scenario: Highlighted model disappears
 - **GIVEN** the highlight is on a model served by the mesh node `thor`
 - **WHEN** `thor` leaves the mesh and its models are no longer listed
-- **THEN** the highlight is on the row it starts on when the picker opens
+- **THEN** the highlight is on the row it starts on when the picker opens, and that row is scrolled into view

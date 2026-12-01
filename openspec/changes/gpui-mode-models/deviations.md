@@ -25,7 +25,7 @@
 - Why: see above. `reveal_cursor` is implemented as designed (D5) and exercised by that test.
 - Contradicts a requirement or design decision: no
 - Status: accepted
-- Ruling: Under D4 the highlighted row (route or previous model) is always within the recent group at the top, so the scenario holds trivially; the reveal is still exercised by reopening a scrolled list. tasks.md 2.3 updated; the spec scenario stays valid as written.
+- Ruling: Under D4 the highlighted row (route or previous model) is always within the recent group at the top, so the scenario holds trivially; the reveal is still exercised by reopening a scrolled list. tasks.md 2.3 updated. Later (review): the scenario is rewritten to the reopened, scrolled list the test exercises, and "Highlighted model disappears" also scrolls the returned row into view (`the_returned_highlight_is_in_view`).
 
 ## DEV-4: Scenario tests that go through the picker's API or the store instead of the full host
 - Ref: tasks.md 3.2 (`recent_group_in_the_delegate_dialog`), 4.3 (`panel_pick_becomes_the_modes_model`), 5.2 and 5.3 (test locations)

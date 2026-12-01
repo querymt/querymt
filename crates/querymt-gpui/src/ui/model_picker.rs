@@ -412,9 +412,14 @@ impl ModelPicker {
     /// index of the row among the list's children (headers and "N more" rows
     /// count there).
     fn pickable(&self, cx: &App) -> Vec<Pickable> {
+        Self::pickable_of(&self.groups(cx))
+    }
+
+    /// [`Self::pickable`] of groups already built.
+    fn pickable_of(groups: &[Group]) -> Vec<Pickable> {
         let mut out = Vec::new();
         let mut child = 0;
-        for group in self.groups(cx) {
+        for group in groups {
             if group.kind != Kind::Flat {
                 child += 1; // the group's header
             }
@@ -728,10 +733,22 @@ impl ModelPicker {
         let Some(agent) = self.agent(cx) else {
             return Vec::new();
         };
-        let pickable = self.pickable(cx);
-        let cursor = pickable
-            .get(self.cursor_at(&pickable, cx))
-            .map(|row| row.key.clone());
+        // The list is built once per frame; the rows, the highlight and its
+        // reveal all read this one copy.
+        let pickable = Self::pickable_of(&groups);
+        let at = self.cursor_at(&pickable, cx);
+        // The highlighted model left the list: the highlight goes back to
+        // where it starts, and is brought into view like on opening.
+        let lost = !pickable.is_empty()
+            && self
+                .cursor
+                .borrow()
+                .as_ref()
+                .is_some_and(|key| !pickable.iter().any(|r| r.key == *key));
+        if lost {
+            self.reveal_cursor.set(true);
+        }
+        let cursor = pickable.get(at).map(|row| row.key.clone());
         // Pin the highlight to the model it is drawn on: a later change of
         // the list (a refresh, a node joining or leaving) leaves it there.
         if cursor.is_some() && *self.cursor.borrow() != cursor {
@@ -801,7 +818,7 @@ impl ModelPicker {
         *self.headings.borrow_mut() = headings;
         if self.reveal_cursor.take() {
             // Where the highlight starts: in view when the picker opens.
-            match pickable.get(self.cursor_at(&pickable, cx)) {
+            match pickable.get(at) {
                 Some(row) if row.child > SHEET_MODEL_ROWS => self.scroll.scroll_to_item(row.child),
                 _ => self.scroll.scroll_to_item(0),
             }
@@ -2293,6 +2310,40 @@ mod tests {
             })
         });
         assert_eq!(highlighted(cx, &rig), SONNET);
+    }
+
+    /// When the highlighted model leaves a scrolled list, the row the
+    /// highlight returns to is brought into view.
+    #[gpui_kit::test]
+    fn the_returned_highlight_is_in_view(cx: &mut TestAppContext) {
+        let key = crate::store::model_key("codex/remote", Some("peer-thor"));
+        let rig = rig(cx, 30, Page::Start, |store| {
+            crate::store::launch::add_models_for_test(
+                store,
+                json!([{ "id": "codex/remote", "label": "Remote", "provider": "codex",
+                         "node_id": "peer-thor", "node_label": "thor" }]),
+            )
+        });
+        picker(cx, &rig).update(cx, |picker, _| *picker.cursor.get_mut() = Some(key.clone()));
+        let scroll = picker(cx, &rig).read_with(cx, |p, _| p.scroll.clone());
+        cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        scroll.set_offset(gpui_kit::point(gpui_kit::px(0.), -gpui_kit::px(900.)));
+        rig.app.update(cx, |app, cx| {
+            app.store.update(cx, |s, cx| {
+                s.runtime_mut_for_test("test-agent")
+                    .models
+                    .retain(|m| m.node_id.is_none());
+                cx.notify();
+            })
+        });
+        cx.update_window(rig.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(highlighted(cx, &rig), SONNET);
+        assert!(row_in_view(cx, &rig));
     }
 
     /// The position (window coordinates) of the middle of the model row `n`.

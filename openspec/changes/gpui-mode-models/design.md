@@ -66,9 +66,11 @@ pub mode_switches_model: Option<bool>,
 
 ### D3. Reading the mode's models
 
-- `mode_model(agent, mode) -> Option<&Model>`: the first key of `mode_models[agent][mode]` that `find_model` resolves in the catalog. No fallback.
+- Mode lists hold selection keys and resolve exactly (`find_model_exact`): a recorded model whose machine is gone is skipped, never replaced by the same model on another machine. Only `recent_models` and `launch_models`, which older builds wrote with bare ids, resolve with `find_model`'s bare-id fallback.
+- `mode_model(agent, mode) -> Option<&Model>`: the first key of `mode_models[agent][mode]` that resolves in the catalog. No fallback.
 - `launch_model(agent, mode) -> Option<&Model>`: `mode_model`, else `launch_models[agent]`, else the first catalog model. `model_to_launch(agent, mode, choice)` keeps its explicit choice first (automations and tests pass one).
-- `mode_recent_models(agent, mode: Option<&str>) -> Vec<(&Model, Option<&str>)>`: the mode's list, then `recent_models[agent]` minus those, resolved in the catalog, de-duplicated by key, five at most. The second element names the other mode a row comes from: the first mode, in `LAUNCH_MODES` order and then by name, whose list contains the key. `recent_models(agent)` becomes `mode_recent_models(agent, None)`.
+- `model_history(agent, mode)` is the one reader: the mode's list, then the others: `recent_models[agent]` (true recency across modes, and the only list of older preferences), then what the other modes' lists still hold (in `LAUNCH_MODES` order, then by name), resolved in the catalog and de-duplicated by key. The other modes' lists are needed because the agent-wide list keeps five entries: a model a mode still lists may have left it, and the picker spec offers "models recently used in other modes". Each other row names the first other mode, in that order, whose list contains it.
+- `mode_recent_models(agent, mode: Option<&str>) -> Vec<(&Model, Option<&str>)>`: `model_history` flattened, uncapped (the picker caps the group, after putting the current model first, so no recent row is lost to a double cap); without a mode no row names one. `recent_keys(agent, mode)` is the same history as keys, for the search bonus, so a model offered as another mode's recent row also ranks as one.
 
 All existing callers of `launch_model` pass the launch mode; the compiler finds them.
 
@@ -94,7 +96,7 @@ The other-mode name is drawn in `model_row` as a dim word with `kit::mode_tone`,
 - else the row of `selected_key`;
 - else 0.
 
-`move_cursor` stores the key of the row moved to. `rows()` pins the key of the row it draws the highlight on (the default included), so a later change of the list leaves the highlight on that model, and a model that disappeared and returns does not take it back. `open`, `clear_query` and `restart_highlight` (setup, when it opens) reset it. A model is listed once (D4.4), so a key identifies one row.
+`move_cursor` stores the key of the row moved to. `rows()` builds the groups once per frame and derives the pickable rows and the cursor from that copy, then pins the key of the row it draws the highlight on (the default included), so a later change of the list leaves the highlight on that model, and a model that disappeared and returns does not take it back. `open`, `clear_query` and `restart_highlight` (setup, when it opens) reset it. When the stored key no longer resolves, `rows()` sets `reveal_cursor`, so the row the highlight returns to is scrolled into view. A model is listed once (D4.4), so a key identifies one row.
 
 Mouse: `model_row` gets `on_mouse_move` (not `on_hover`, which fires when rows scroll under a resting pointer) that sets `cursor` to the row's key and notifies when it differs. The `.hover()` fill is removed, so the keyboard fill is the only highlight.
 
@@ -133,7 +135,7 @@ sequenceDiagram
     end
 ```
 
-- `OpenSession` gains `mode_models: HashMap<String, String>` (mode id -> selection key), in memory. `AgentsStore::set_session_option` recognises the mode option (`config_id` empty, or equal to `SessionView::mode_option().id`) and, before sending, stores the leaving mode's current key (`session_model_key`). It also stores the key under the current mode whenever a model pick is confirmed, so the memory follows picks.
+- `OpenSession` gains `mode_models: HashMap<String, String>` (mode id -> selection key), in memory, private to it (`mode_model`, `leave_mode`). `AgentsStore::set_session_option` recognises the mode option (`config_id` empty, or equal to `SessionView::mode_option().id`) and, before sending, calls `leave_mode` with the session's current key (`session_model_key`); with a model change pending the session is on no settled model and nothing is written. `OpenSession::set_option` writes the key under the mode the model change was asked in when the agent confirms it, never for a request, so a refused model is never remembered and the memory follows confirmed picks and switches.
 - `OpenSession::set_option` gets a `follow` flag and, in its success branch only, emits the new `OpenSessionEvent::ModeChanged { mode }`. Changes that arrive by `apply_config`, `current_mode_update` or a load never emit it, which is the rule "the app does not switch the model on mode changes from elsewhere" (the agent may still move the model itself).
 - `AgentsStore::on_session_event` handles `ModeChanged`: it returns when `Prefs::mode_switches_model` is `Some(false)`, when `SessionView::mode` is no longer that mode, or when the session has no connection. It resolves the target as in the diagram, skipping keys `find_model` cannot resolve, and returns when the target equals `session_model_key` and no model change is pending. While one is pending, the target goes through `apply_session_model` even when it equals the confirmed model, so it supersedes the pending and the waiting change (D8 sends it only if the session does not end on it anyway).
 - The agent's bindings (Context) are accepted, not fought. The app compares its target with the model the agent reports after the mode change (`OpenSession::set_option` applies the response's `configOptions` through `SessionView::apply_config`), so with a target it sends a model change unless the agent already put the session on it, and the session ends on the target after a short window on the agent's binding. With no target, with the setting off, and for mode changes from elsewhere it sends nothing, and the session shows the agent's model for the new mode (the model last set in that mode in the session, else the profile's starting model).
@@ -143,11 +145,11 @@ sequenceDiagram
 
 ### D8. Model changes are serialized
 
-`OpenSession` gains `model_wanted: Option<Model>`. `set_option` for `model`:
+`OpenSession` gains `model_wanted: Option<WantedModel>` (selection key, catalog entry and the session's mode when it was asked for). `set_option` for `model`:
 
 - no model change pending: send, as today;
-- one pending: store the model in `model_wanted` (replacing any earlier one) and return;
-- on any completion of a model change (success or error): take `model_wanted`; if it is set and differs from the model now current, send it.
+- one pending: store it in `model_wanted` (replacing any earlier one) and return;
+- on any completion of a model change (success or error): take `model_wanted`; drop it when the session has left the mode it was asked in (so a mode-follow target or a pick never lands in a mode without a target of its own); else send it if it differs from the model now current.
 
 Picks and switches share this path, so the last request wins whoever made it. `SessionView::pending_options` keeps `model` set until the queue is empty, so the model pill's spinner covers the whole sequence.
 

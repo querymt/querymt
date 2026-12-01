@@ -121,6 +121,10 @@ impl Rig {
         let sent = self.sent(cx);
         let mode = mode_requests(&sent);
         assert_eq!(mode.len(), 1, "one mode request: {sent:?}");
+        assert!(
+            model_requests(&sent).is_empty(),
+            "the model waits for the mode: {sent:?}"
+        );
         self.reply(cx, &mode[0], Ok(json!({})));
         self.sent(cx)
     }
@@ -230,6 +234,11 @@ fn another_sessions_use_does_not_leak_in(cx: &mut TestAppContext) {
     }
     assert_eq!(rig.mode(cx).as_deref(), Some("build"));
     assert_eq!(rig.model(cx).as_deref(), Some("inkling-2"));
+    // Restoring the session's own model is not a use.
+    assert_eq!(
+        rig.mode_list(cx, "build").first().map(String::as_str),
+        Some("qwen3")
+    );
 }
 
 #[gpui_kit::test]
@@ -300,6 +309,7 @@ fn mode_change_fails(cx: &mut TestAppContext) {
     let sent = rig.sent(cx);
     let mode = mode_requests(&sent);
     assert_eq!(mode.len(), 1);
+    assert!(model_requests(&sent).is_empty(), "{sent:?}");
     rig.reply(cx, &mode[0], Err("refused"));
     assert_eq!(rig.mode(cx).as_deref(), Some("build"));
     assert_eq!(rig.model(cx).as_deref(), Some("inkling-2"));
@@ -330,18 +340,117 @@ fn agent_reports_a_mode_change(cx: &mut TestAppContext) {
     );
     assert_eq!(rig.mode(cx).as_deref(), Some("plan"));
     assert_eq!(rig.model(cx).as_deref(), Some("inkling-2"));
+    // Review has a target, and the agent reports its own model for it.
+    cx.update(|cx| rig.store.update(cx, |s, _| used(s, "review", "gpt-5")));
     notify(
         cx,
         json!({ "sessionUpdate": "config_option_update",
-                "configOptions": [mode_option("review"), model_option("inkling-2")] }),
+                "configOptions": [mode_option("review"), model_option("qwen3")] }),
     );
-    // The shown mode (the composer's mode option) is Review now.
+    // The shown mode (the composer's mode option) is Review now, on the
+    // agent's model, not the app's target.
     let shown = rig
         .session
         .read_with(cx, |o, _| o.view.mode_option().map(|m| m.current));
     assert_eq!(shown.as_deref(), Some("review"));
-    assert_eq!(rig.model(cx).as_deref(), Some("inkling-2"));
+    assert_eq!(rig.model(cx).as_deref(), Some("qwen3"));
     assert!(rig.sent(cx).is_empty(), "no request of any kind");
+}
+
+/// Tab, and the agent confirms the mode with its own model for it; returns
+/// what was sent after the confirmation.
+fn tab_with_agent_model(rig: &Rig, cx: &mut TestAppContext, mode: &str, model: &str) -> Vec<Value> {
+    rig.tab(cx);
+    let sent = rig.sent(cx);
+    let request = mode_requests(&sent);
+    assert_eq!(request.len(), 1, "{sent:?}");
+    let options = json!({ "configOptions": [mode_option(mode), model_option(model)] });
+    rig.reply(cx, &request[0], Ok(options));
+    rig.sent(cx)
+}
+
+// mode-models / The app's target replaces the agent's model.
+#[gpui_kit::test]
+fn the_apps_target_replaces_the_agents_model(cx: &mut TestAppContext) {
+    let rig = rig(cx, |s| used(s, "plan", "claude-opus-5"));
+    let sent = tab_with_agent_model(&rig, cx, "plan", "qwen3");
+    let model = model_requests(&sent);
+    assert_eq!(model.len(), 1, "{sent:?}");
+    assert_eq!(value_of(&model[0]), "claude-opus-5");
+    rig.reply(cx, &model[0], Ok(json!({})));
+    assert_eq!(rig.model(cx).as_deref(), Some("claude-opus-5"));
+}
+
+// mode-models / Without a target the agent's model stays.
+#[gpui_kit::test]
+fn without_a_target_the_agents_model_stays(cx: &mut TestAppContext) {
+    let rig = rig(cx, |_| {});
+    // Build -> Plan -> Review, none with a target.
+    tab_with_agent_model(&rig, cx, "plan", "inkling-2");
+    let sent = tab_with_agent_model(&rig, cx, "review", "qwen3");
+    assert!(model_requests(&sent).is_empty(), "{sent:?}");
+    assert_eq!(rig.model(cx).as_deref(), Some("qwen3"));
+}
+
+/// A model change queued for one mode is dropped once the session has moved
+/// to a mode with no target of its own.
+#[gpui_kit::test]
+fn a_queued_model_does_not_follow_into_another_mode(cx: &mut TestAppContext) {
+    let rig = rig(cx, |s| {
+        used(s, "plan", "claude-opus-5");
+        used(s, "review", "gpt-5");
+    });
+    // A pick in Build is in flight; another pick waits behind it.
+    cx.update(|cx| {
+        rig.store.update(cx, |s, cx| {
+            s.set_session_option(&rig.session, "model", "qwen3", cx);
+            s.set_session_option(&rig.session, "model", "gpt-5", cx);
+        })
+    });
+    let held = model_requests(&rig.sent(cx));
+    assert_eq!(held.len(), 1);
+    assert_eq!(value_of(&held[0]), "qwen3");
+    // The mode moves on to Plan, whose target supersedes the waiting pick,
+    // then the setting is turned off and the session moves to Review.
+    assert!(model_requests(&rig.tab_and_confirm(cx)).is_empty());
+    cx.update(|cx| {
+        rig.store
+            .update(cx, |s, _| s.prefs.mode_switches_model = Some(false))
+    });
+    assert!(model_requests(&rig.tab_and_confirm(cx)).is_empty());
+    assert_eq!(rig.mode(cx).as_deref(), Some("review"));
+    // The slow confirmation arrives: Plan's waiting model is not sent in Review.
+    rig.reply(cx, &held[0], Ok(json!({})));
+    assert!(model_requests(&rig.sent(cx)).is_empty());
+    assert_eq!(rig.model(cx).as_deref(), Some("qwen3"));
+}
+
+/// A model the agent refuses is not remembered for the mode: coming back
+/// returns to the model the session had.
+#[gpui_kit::test]
+fn a_refused_model_is_not_remembered(cx: &mut TestAppContext) {
+    let rig = rig(cx, |_| {});
+    // Round the modes once: the session remembers `inkling-2` for Build.
+    for _ in 0..3 {
+        assert!(model_requests(&rig.tab_and_confirm(cx)).is_empty());
+    }
+    // A pick in Build, and on to Plan before the agent answers it.
+    cx.update(|cx| {
+        rig.store.update(cx, |s, cx| {
+            s.set_session_option(&rig.session, "model", "qwen3", cx)
+        })
+    });
+    let pick = model_requests(&rig.sent(cx));
+    assert_eq!(pick.len(), 1);
+    assert!(model_requests(&rig.tab_and_confirm(cx)).is_empty());
+    rig.reply(cx, &pick[0], Err("refused"));
+    assert_eq!(rig.model(cx).as_deref(), Some("inkling-2"));
+    // Plan -> Review -> Build: back on the model Build had, nothing sent.
+    for _ in 0..2 {
+        assert!(model_requests(&rig.tab_and_confirm(cx)).is_empty());
+    }
+    assert_eq!(rig.mode(cx).as_deref(), Some("build"));
+    assert_eq!(rig.model(cx).as_deref(), Some("inkling-2"));
 }
 
 #[gpui_kit::test]

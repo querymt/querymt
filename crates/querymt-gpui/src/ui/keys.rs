@@ -569,6 +569,8 @@ impl QmtApp {
         let query = self.palette.read(cx).query(cx);
         let (scope, text) = scope_of(&query);
         if scope != Scope::Sessions || !text.trim().is_empty() {
+            // A highlight not yet drawn was for the empty session scope.
+            self.palette_highlight = None;
             return;
         }
         let rows = self.session_rows(cx);
@@ -2115,16 +2117,14 @@ mod tests {
         cx.update_window(rig.handle, |_, window, cx| {
             rig.app.update(cx, |app, cx| {
                 app.palette
-                    .update(cx, |s, cx| s.set_query("worktree", window, cx))
+                    .update(cx, |s, cx| s.set_query(">worktree", window, cx))
             });
         })
         .unwrap();
         cx.run_until_parked();
         render(cx, &rig);
-        let query = rig
-            .app
-            .read_with(cx, |app, cx| app.palette.read(cx).query(cx).to_string());
-        let shown = filter_palette(groups(cx, &rig), &query);
+        // The row the command scope shows for the search.
+        let shown = shown_groups(cx, &rig);
         assert_eq!(shown[0].entries[0].label.as_ref(), "worktree…");
         let target = shown[0].entries[0].target.clone();
         pick(cx, &rig, target);
@@ -3922,6 +3922,28 @@ mod tests {
         show(cx, &rig, "a");
         press_shortcut(cx, &rig, false);
         assert_eq!(highlighted_label(cx, &rig).as_deref(), Some("Alpha"));
+    }
+
+    /// A session-row highlight not drawn yet does not carry over when the
+    /// search leaves the empty session scope before the next frame.
+    #[gpui_kit::test]
+    fn a_pending_session_highlight_does_not_carry_over(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            Page::Sessions,
+            None,
+            vec![summary("a", "Alpha", "w", "2026-01-01")],
+        );
+        press_shortcut(cx, &rig, false);
+        cx.update_window(rig.handle, |_, window, cx| {
+            rig.app.update(cx, |app, cx| {
+                app.set_palette_query("", window, cx);
+                assert!(app.palette_highlight.is_some(), "set for the empty scope");
+                app.set_palette_query(">", window, cx);
+                assert_eq!(app.palette_highlight, None, "dropped on leaving it");
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

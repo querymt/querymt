@@ -199,11 +199,18 @@ pub(crate) const HYDRATE_BYTES: usize = 256 * 1024;
 
 const REMOTE_MODEL_KEY: &str = "querymt:model:";
 
+/// The model of `models` whose selection key is exactly `key`: a bare id
+/// names the agent's own model only, never a mesh node's copy. For lists
+/// written with selection keys (the mode histories, a session's memory).
+pub fn find_model_exact<'a>(models: &'a [Model], key: &str) -> Option<&'a Model> {
+    models.iter().find(|m| m.key() == key)
+}
+
 /// The model of `models` a selection key names (desktop
 /// `findModelBySelectionKey`). A bare id saved before keys carried the node
 /// prefers the agent's own model.
 pub fn find_model<'a>(models: &'a [Model], key: &str) -> Option<&'a Model> {
-    models.iter().find(|m| m.key() == key).or_else(|| {
+    find_model_exact(models, key).or_else(|| {
         let mut same = models.iter().filter(|m| m.id == key);
         let first = same.next()?;
         Some(
@@ -2309,7 +2316,7 @@ impl AgentsStore {
             .get(agent_id)?
             .get(mode)?
             .iter()
-            .find_map(|key| find_model(models, key))
+            .find_map(|key| find_model_exact(models, key))
     }
 
     /// The model a new session in `mode` starts on: the mode's own, else the
@@ -2442,86 +2449,95 @@ impl AgentsStore {
         cx.notify();
     }
 
-    /// Recently used models, newest first, each machine's copy distinct.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn recent_models(&self, agent_id: &str) -> Vec<&Model> {
-        self.mode_recent_models(agent_id, None)
-            .into_iter()
-            .map(|(m, _)| m)
-            .collect()
-    }
-
-    /// What the picker's recent group offers: `mode`'s models, then the
-    /// agent's other recently used models, five at most. The second element
-    /// names the other mode a row comes from (the first mode, in
-    /// `LAUNCH_MODES` order and then by name, whose list holds the model).
+    /// What the picker's recent group offers, before its cap: `mode`'s
+    /// models, then the agent's other recently used models (see
+    /// [`Self::model_history`]). The second element names the other mode a
+    /// row comes from; without a mode, no row names one.
     pub fn mode_recent_models(
         &self,
         agent_id: &str,
         mode: Option<&str>,
     ) -> Vec<(&Model, Option<&str>)> {
+        let (own, others) = self.model_history(agent_id, mode);
+        own.into_iter()
+            .map(|m| (m, None))
+            .chain(
+                others
+                    .into_iter()
+                    .map(|(m, other)| (m, other.filter(|_| mode.is_some()))),
+            )
+            .collect()
+    }
+
+    /// The models used on the agent, resolved in its catalog, each once:
+    /// `mode`'s own list, newest first, then the others: the agent-wide list
+    /// (true recency across modes, and the only list of older preferences),
+    /// then what the other modes' lists still hold, in `LAUNCH_MODES` order
+    /// and then by name. Each other row names the first other mode, in that
+    /// order, whose list holds it. Mode lists hold selection keys and resolve
+    /// exactly, so a model whose machine is gone is skipped rather than
+    /// replaced by its copy on another machine; the agent-wide list may hold
+    /// bare ids from older builds and resolves as [`find_model`] does.
+    fn model_history(
+        &self,
+        agent_id: &str,
+        mode: Option<&str>,
+    ) -> (Vec<&Model>, Vec<(&Model, Option<&str>)>) {
         let models = self.models(agent_id);
-        let by_mode = self.prefs.mode_models.get(agent_id);
-        let own = mode.and_then(|m| by_mode?.get(m));
-        let other_mode = |key: &str| -> Option<&str> {
-            let by_mode = by_mode?;
-            let mut names: Vec<&str> = by_mode
+        let mut others: Vec<(&str, &Vec<String>)> = self
+            .prefs
+            .mode_models
+            .get(agent_id)
+            .into_iter()
+            .flatten()
+            .filter(|(m, _)| Some(m.as_str()) != mode)
+            .map(|(m, keys)| (m.as_str(), keys))
+            .collect();
+        others.sort_by_key(|(m, _)| {
+            let at = LAUNCH_MODES.iter().position(|(id, ..)| id == m);
+            (at.unwrap_or(LAUNCH_MODES.len()), *m)
+        });
+        let named = |key: &str| {
+            others
                 .iter()
-                .filter(|(m, keys)| Some(m.as_str()) != mode && keys.iter().any(|k| k == key))
-                .map(|(m, _)| m.as_str())
-                .collect();
-            names.sort_by_key(|m| {
-                (
-                    LAUNCH_MODES
-                        .iter()
-                        .position(|(id, ..)| id == m)
-                        .unwrap_or(LAUNCH_MODES.len()),
-                    *m,
-                )
-            });
-            names.first().copied()
+                .find(|(_, keys)| keys.iter().any(|k| k == key))
+                .map(|(m, _)| *m)
         };
         let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
-        let own_keys = own.into_iter().flatten();
-        let all = self.prefs.recent_models.get(agent_id).into_iter().flatten();
-        for (i, key) in own_keys.chain(all).enumerate() {
-            let in_own = own.is_some_and(|o| i < o.len());
-            let Some(model) = find_model(models, key) else {
-                continue;
-            };
-            if !seen.insert(model.key()) {
-                continue;
-            }
-            // Without a mode, no row names one.
-            let named = if in_own || mode.is_none() {
-                None
-            } else {
-                other_mode(key)
-            };
-            out.push((model, named));
-            if out.len() == RECENT_MODELS {
-                break;
-            }
-        }
-        out
+        let own: Vec<&Model> = mode
+            .and_then(|m| self.prefs.mode_models.get(agent_id)?.get(m))
+            .into_iter()
+            .flatten()
+            .filter_map(|key| find_model_exact(models, key))
+            .filter(|m| seen.insert(m.key()))
+            .collect();
+        let wide = self
+            .prefs
+            .recent_models
+            .get(agent_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|key| find_model(models, key));
+        let listed = others
+            .iter()
+            .flat_map(|(_, keys)| keys.iter())
+            .filter_map(|key| find_model_exact(models, key));
+        let rest = wide
+            .chain(listed)
+            .filter(|m| seen.insert(m.key()))
+            .map(|m| (m, named(&m.key())))
+            .collect();
+        (own, rest)
     }
 
     /// The keys of the models used in `mode`, and of those used on the agent
     /// in any mode, newest first, resolved in the catalog (what the
     /// picker's search ranks recent models by).
     pub fn recent_keys(&self, agent_id: &str, mode: Option<&str>) -> (Vec<String>, Vec<String>) {
-        let models = self.models(agent_id);
-        let resolve = |list: Option<&Vec<String>>| -> Vec<String> {
-            list.into_iter()
-                .flatten()
-                .filter_map(|key| find_model(models, key).map(Model::key))
-                .collect()
-        };
-        let own = mode.and_then(|m| self.prefs.mode_models.get(agent_id)?.get(m));
+        let (own, others) = self.model_history(agent_id, mode);
         (
-            resolve(own),
-            resolve(self.prefs.recent_models.get(agent_id)),
+            own.into_iter().map(Model::key).collect(),
+            others.into_iter().map(|(m, _)| m.key()).collect(),
         )
     }
 
@@ -2529,6 +2545,13 @@ impl AgentsStore {
     /// list and, when a mode is given, in that mode's list. Saves only when a
     /// list changed.
     pub fn note_model_use(&mut self, agent_id: &str, mode: Option<&str>, key: &str) {
+        if self.record_model_use(agent_id, mode, key) {
+            self.save();
+        }
+    }
+
+    /// [`Self::note_model_use`] without saving; true when a list changed.
+    fn record_model_use(&mut self, agent_id: &str, mode: Option<&str>, key: &str) -> bool {
         fn front(list: &mut Vec<String>, key: &str) -> bool {
             if list.first().is_some_and(|k| k == key) {
                 return false;
@@ -2556,9 +2579,7 @@ impl AgentsStore {
                 key,
             );
         }
-        if changed {
-            self.save();
-        }
+        changed
     }
 
     pub fn set_launch_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
@@ -2742,7 +2763,7 @@ impl AgentsStore {
         key: String,
         cx: &mut Context<Self>,
     ) {
-        self.note_model_use(agent_id, Some(mode), &key);
+        self.record_model_use(agent_id, Some(mode), &key);
         self.prefs.launch_models.insert(agent_id.to_string(), key);
         self.save();
         cx.notify();
@@ -3917,12 +3938,7 @@ impl AgentsStore {
             return;
         }
         let model = (config_id == "model")
-            .then(|| {
-                self.runtime
-                    .get(&agent_id)
-                    .and_then(|rt| find_model(&rt.models, value))
-                    .cloned()
-            })
+            .then(|| find_model(self.models(&agent_id), value).cloned())
             .flatten();
         if let Some(model) = model {
             // A pick: the mode's model, and what this session has in its mode.
@@ -3945,26 +3961,12 @@ impl AgentsStore {
 
     /// Before the user changes the session's mode: keep the model the session
     /// has in the mode it leaves, to return to it. A model change still
-    /// unconfirmed leaves what was asked for as it is.
+    /// unconfirmed records itself when the agent confirms it.
     fn remember_leaving_model(&mut self, session: &Entity<OpenSession>, cx: &mut Context<Self>) {
-        let (mode, key, pending) = {
-            let o = session.read(cx);
-            (
-                o.view.mode.clone(),
-                self.session_model_key(&o.view),
-                o.view.pending_options.contains("model"),
-            )
-        };
-        let (Some(mode), Some(key)) = (mode, key) else {
+        let Some(key) = self.session_model_key(&session.read(cx).view) else {
             return;
         };
-        session.update(cx, |o, _| {
-            if pending {
-                o.mode_models.entry(mode).or_insert(key);
-            } else {
-                o.mode_models.insert(mode, key);
-            }
-        });
+        session.update(cx, |o, _| o.leave_mode(key));
     }
 
     /// Change a session's model. `record`: it is a pick, so it counts as a
@@ -3978,16 +3980,15 @@ impl AgentsStore {
         record: bool,
         cx: &mut Context<Self>,
     ) {
-        let agent_id = session.read(cx).key.agent.to_string();
-        let mode = session.read(cx).view.mode.clone();
         let key = model.key();
         if record {
+            let o = session.read(cx);
+            let (agent_id, mode) = (o.key.agent.to_string(), o.view.mode.clone());
             self.note_model_use(&agent_id, mode.as_deref(), &key);
         }
+        // The session's memory of the mode takes the model once the agent
+        // confirms it (`OpenSession::set_option`).
         session.update(cx, |o, cx| {
-            if let Some(mode) = mode {
-                o.mode_models.insert(mode, key.clone());
-            }
             o.set_option("model", &key, Some(model), false, cx)
         });
     }
@@ -3999,28 +4000,22 @@ impl AgentsStore {
         if !self.prefs.switches_model_with_mode() {
             return;
         }
-        let (agent_id, current, remembered, pending) = {
-            let o = session.read(cx);
-            if o.view.mode.as_deref() != Some(mode) || o.link().rpc.is_none() {
-                return;
-            }
-            (
-                o.key.agent.to_string(),
-                self.session_model_key(&o.view),
-                o.mode_models.get(mode).cloned(),
-                o.view.pending_options.contains("model"),
-            )
-        };
-        let target = remembered
-            .and_then(|key| find_model(self.models(&agent_id), &key).cloned())
-            .or_else(|| self.mode_model(&agent_id, mode).cloned());
+        let o = session.read(cx);
+        if o.view.mode.as_deref() != Some(mode) || o.link().rpc.is_none() {
+            return;
+        }
+        let agent_id = o.key.agent.to_string();
+        let current = self.session_model_key(&o.view);
+        let pending = o.view.pending_options.contains("model");
+        let target = o
+            .mode_model(mode)
+            .and_then(|key| find_model_exact(self.models(&agent_id), key))
+            .or_else(|| self.mode_model(&agent_id, mode))
+            .cloned();
         let Some(target) = target else { return };
         // With a model change still unconfirmed, the target must supersede
         // it (it waits and is sent unless the session ends on it anyway).
         if !pending && current.as_deref() == Some(target.key().as_str()) {
-            session.update(cx, |o, _| {
-                o.mode_models.insert(mode.to_string(), target.key());
-            });
             return;
         }
         self.apply_session_model(session, target, false, cx);
@@ -5727,7 +5722,11 @@ mod tests {
         store.runtime.entry("a".into()).or_default().models = models.clone();
         store.note_model_use("a", None, &remote.key());
         store.note_model_use("a", None, &local.key());
-        let recent: Vec<String> = store.recent_models("a").iter().map(|m| m.key()).collect();
+        let recent: Vec<String> = store
+            .mode_recent_models("a", None)
+            .iter()
+            .map(|(m, _)| m.key())
+            .collect();
         assert_eq!(recent, [local.key(), remote.key()]);
     }
 
@@ -5922,14 +5921,14 @@ mod tests {
         let rows = store.mode_recent_models("a", Some("plan"));
         let named = rows.iter().find(|(m, _)| m.id == "m2").unwrap().1;
         assert_eq!(named, Some("build"));
-        // The cap is five, whatever the lists hold, and a key is listed once.
+        // A key is listed once, whichever lists hold it; the picker caps.
         for id in ["m6", "m7"] {
             store.note_model_use("a", Some("plan"), id);
         }
         let rows = store.mode_recent_models("a", Some("plan"));
-        assert_eq!(rows.len(), 5);
         let keys: std::collections::HashSet<_> = rows.iter().map(|(m, _)| m.key()).collect();
-        assert_eq!(keys.len(), 5);
+        assert_eq!(keys.len(), rows.len());
+        assert_eq!(rows.len(), 7, "every model still in a list");
         // Without a mode, no row names one.
         assert!(
             store
@@ -5937,6 +5936,45 @@ mod tests {
                 .iter()
                 .all(|(_, o)| o.is_none())
         );
+    }
+
+    /// A model a mode used is offered from that mode's own list once the
+    /// agent-wide list has moved past it (model-picker "Recent group follows
+    /// the mode").
+    #[test]
+    fn other_modes_lists_fill_the_recent_group() {
+        let ids = ["x", "p1", "p2", "p3", "p4", "p5"];
+        let mut store = model_store(&ids);
+        store.note_model_use("a", Some("build"), "x");
+        for id in ["p1", "p2", "p3", "p4", "p5"] {
+            store.note_model_use("a", Some("plan"), id);
+        }
+        assert!(!store.prefs.recent_models["a"].iter().any(|k| k == "x"));
+        let rows = store.mode_recent_models("a", Some("review"));
+        let x = rows
+            .iter()
+            .find(|(m, _)| m.id == "x")
+            .expect("x is offered");
+        assert_eq!(x.1, Some("build"));
+        let (_, others) = store.recent_keys("a", Some("review"));
+        assert!(others.iter().any(|k| k == "x"), "x ranks as recent");
+    }
+
+    /// A mode's model whose machine is gone is skipped, not replaced by the
+    /// same model on another machine.
+    #[test]
+    fn a_mode_model_on_a_gone_machine_is_not_replaced() {
+        let mut store = model_store(&["qwen3", "thor/qwen3", "m1"]);
+        store.note_model_use("a", Some("build"), "m1");
+        store.note_model_use("a", Some("build"), "qwen3");
+        let all = store.runtime["a"].models.clone();
+        store.runtime.get_mut("a").unwrap().models = all[1..].to_vec();
+        assert_eq!(
+            store.mode_model("a", "build").map(Model::key).as_deref(),
+            Some("m1")
+        );
+        let (own, _) = store.recent_keys("a", Some("build"));
+        assert_eq!(own, ["m1"]);
     }
 
     #[gpui_kit::test]

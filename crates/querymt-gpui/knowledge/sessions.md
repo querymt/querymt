@@ -28,9 +28,11 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
   the agent's connectors, the secrets cache and whether the session is remote, which the
   store hands it at `adopt` and replaces with `set_mcp` whenever they change (see
   [mcp-servers.md](mcp-servers.md)). It also holds `mode_models` (mode id -> model selection
-  key, in memory only: the model the session last had, or was asked to have, in each mode
-  since it was opened; the store writes it) and `model_wanted`, a model change waiting for an
-  unconfirmed one (see "Options" below).
+  key, in memory only: the model the session last had in each mode since it was opened;
+  written by `leave_mode` when the user leaves a mode with no model change pending, and by
+  `set_option` when the agent confirms a model change, for the mode it was asked in; read
+  through `mode_model`) and `model_wanted`, a model change waiting for an unconfirmed one
+  (see "Options" below).
 - `AgentsStore::open(SessionRef)` returns the live entity from the store's hub
   (`HashMap<SessionKey, WeakEntity<OpenSession>>`) or creates one and starts `session/load`.
   A session whose last load failed is reloaded when opened again.
@@ -123,9 +125,10 @@ GPUI panics on re-entrant entity updates, so:
   in `view.pending_options` until the agent answers; a failure adds a "Could not change …"
   notice.
 - **Model changes are serialized per session.** While `model` is pending,
-  `set_option("model", …)` only stores `model_wanted` (the last one wins). When the pending
-  change ends, success or not, `send_model_wanted` sends it unless the session already has
-  that model (id and node).
+  `set_option("model", …)` only stores `model_wanted` (`WantedModel`: key, catalog entry and
+  the session's mode; the last one wins). When the pending change ends, success or not,
+  `send_model_wanted` sends it unless the session has left that mode or already has that
+  model (id and node).
 - `follow = true` marks a mode change the user made in this app. Only when the agent
   confirms it does the session emit `ModeChanged { mode }`; `apply_config`,
   `current_mode_update` and loads never do, so a mode change from the agent or another

@@ -225,12 +225,23 @@ pub(crate) struct OpenSession {
     load_seq: u64,
     /// `view.running()` at the last [`Self::note_run_state`].
     was_running: bool,
-    /// The model (selection key) this session last had, or was last asked to
-    /// have, in each mode (mode id -> key), since it was opened.
-    pub(crate) mode_models: HashMap<String, String>,
-    /// A model change asked for while another is unconfirmed: the selection
-    /// key and catalog entry. Only the last one waiting is sent.
-    model_wanted: Option<(String, Option<Model>)>,
+    /// The model (selection key) this session last had in each mode (mode
+    /// id -> key), since it was opened: written when the user leaves a mode
+    /// and when the agent confirms a model change, never for a request.
+    mode_models: HashMap<String, String>,
+    /// A model change asked for while another is unconfirmed. Only the last
+    /// one waiting is sent, and only while the session is still in its mode.
+    model_wanted: Option<WantedModel>,
+}
+
+/// A model change waiting for the one in flight.
+struct WantedModel {
+    /// Selection key.
+    key: String,
+    /// Catalog entry, when the key resolves.
+    model: Option<Model>,
+    /// The session's mode when it was asked for.
+    mode: Option<String>,
 }
 
 impl EventEmitter<OpenSessionEvent> for OpenSession {}
@@ -246,6 +257,23 @@ impl OpenSession {
             load_seq: 0,
             mode_models: HashMap::new(),
             model_wanted: None,
+        }
+    }
+
+    /// The model (selection key) the session last had in `mode`.
+    pub(crate) fn mode_model(&self, mode: &str) -> Option<&str> {
+        self.mode_models.get(mode).map(String::as_str)
+    }
+
+    /// The user is leaving the current mode on `key`: remember it, to come
+    /// back to it. With a model change unconfirmed the session is on no
+    /// settled model; that change records itself when it is confirmed.
+    pub(crate) fn leave_mode(&mut self, key: String) {
+        if self.view.pending_options.contains("model") {
+            return;
+        }
+        if let Some(mode) = self.view.mode.clone() {
+            self.mode_models.insert(mode, key);
         }
     }
 
@@ -1050,11 +1078,23 @@ impl OpenSession {
         let Some(rpc) = self.link.rpc.clone() else {
             return;
         };
-        if config_id == "model" && self.view.pending_options.contains("model") {
-            self.model_wanted = Some((value.to_string(), model));
-            cx.notify();
-            return;
-        }
+        // A model change is for the mode the session is in when it is asked
+        // for: confirmed, it becomes that mode's model in this session.
+        let for_mode = if config_id == "model" {
+            if self.view.pending_options.contains("model") {
+                self.model_wanted = Some(WantedModel {
+                    key: value.to_string(),
+                    model,
+                    mode: self.view.mode.clone(),
+                });
+                cx.notify();
+                return;
+            }
+            self.view.mode.clone()
+        } else {
+            None
+        };
+        let selection = value.to_string();
         let session_id = self.key.session.to_string();
         let key = if config_id.is_empty() {
             "mode".to_string()
@@ -1134,6 +1174,9 @@ impl OpenSession {
                             true,
                         ),
                     }
+                    if ok && let Some(mode) = for_mode {
+                        o.mode_models.insert(mode, selection);
+                    }
                     if ok && follow {
                         let mode = wire.clone();
                         cx.emit(OpenSessionEvent::ModeChanged { mode });
@@ -1148,20 +1191,26 @@ impl OpenSession {
     }
 
     /// After a model change ended, success or not: send the one that waited,
-    /// unless the session already has that model.
+    /// unless the session left the mode it was asked for in, or already has
+    /// that model.
     fn send_model_wanted(&mut self, cx: &mut Context<Self>) {
-        let Some((value, model)) = self.model_wanted.take() else {
+        let Some(wanted) = self.model_wanted.take() else {
             return;
         };
-        let has = match &model {
-            Some(m) => {
-                self.view.model.as_deref() == Some(m.id.as_str())
-                    && self.view.model_node == m.node_id
-            }
-            None => self.view.model.as_deref() == Some(value.as_str()),
-        };
-        if !has {
-            self.set_option("model", &value, model, false, cx);
+        if wanted.mode != self.view.mode || wanted.is_on(&self.view) {
+            return;
+        }
+        self.set_option("model", &wanted.key, wanted.model, false, cx);
+    }
+}
+
+impl WantedModel {
+    /// Whether `view` is on this model already (on its machine, when the
+    /// catalog entry names one).
+    fn is_on(&self, view: &SessionView) -> bool {
+        match &self.model {
+            Some(m) => view.model.as_deref() == Some(m.id.as_str()) && view.model_node == m.node_id,
+            None => view.model.as_deref() == Some(self.key.as_str()),
         }
     }
 }
