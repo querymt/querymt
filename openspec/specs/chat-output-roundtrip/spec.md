@@ -15,7 +15,7 @@ Item-aware native, plugin, remote, and persisted history paths SHALL preserve or
 - **AND** each result references its original call ID with no duplicate projected items.
 
 ### Requirement: Compatibility failures are explicit
-Old serialized histories without structured output SHALL remain readable and SHALL normalize at the load boundary. Peers SHALL advertise support before an operation sends semantics that require the item-aware contract; use of the canonical output type alone SHALL NOT require item-aware negotiation when all retained semantics have a lossless legacy representation. An incompatible peer SHALL reject fidelity-requiring operation instead of silently dropping data. Native plugin compatibility SHALL be checked under the coordinated build/version contract rather than assumed from JSON compatibility.
+Old serialized histories without structured output SHALL remain readable and SHALL normalize at the load boundary. Peers SHALL advertise support before an operation sends semantics that require the item-aware contract; use of the canonical output type alone SHALL NOT require item-aware negotiation when all retained semantics have a lossless legacy representation. An incompatible peer SHALL reject fidelity-requiring operation instead of silently dropping data.
 
 #### Scenario: Older remote or plugin peer
 - **WHEN** an item-aware operation targets a peer without support for its contract version
@@ -93,3 +93,10 @@ Encrypted continuation, signatures, and opaque replay payloads SHALL be retained
 - **WHEN** a response is logged or exported using ordinary display-oriented tooling
 - **THEN** visible summary text can be shown but opaque continuation is redacted
 - **AND** the authorized stored record still contains the continuation needed for replay.
+
+### Requirement: Native plugin compatibility is checked by the ABI handshake
+Native plugin compatibility SHALL be checked by the exact native plugin ABI version handshake before any provider operation; it SHALL NOT be assumed from a coordinated build or from JSON compatibility. Structured output SHALL cross the native plugin boundary in the same canonical serialized form used by other transports.
+
+#### Scenario: Structured output through a native plugin
+- **WHEN** a native plugin built for the host's ABI version returns item-aware structured output with reasoning, function-call items, opaque fields and provenance
+- **THEN** the host receives output equal to what the same provider returns when linked into the host, with item order, IDs and raw arguments preserved.
