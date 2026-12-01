@@ -53,3 +53,55 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: accepted (recorded by the reviewer). The Miri job runs the tests, where the function exists. design §4 updated.
+
+## DEV-7: Task 8.1 was implemented before 6.4 to 7.4
+- Ref: tasks.md 8.1 (task order)
+- Planned: tasks are done in order, 6.4 before 7.x before 8.x.
+- Implemented: 8.1 was written and verified while the full benchmark of 6.4 was running, because that benchmark needs a quiet machine for about an hour and only edits (no builds) could run beside it. 6.4, 6.5 and 7.1 to 7.4 are still open; 8.1 is ticked because its own verify command and the group's fmt and clippy checks for `querymt` pass.
+- Why: the machine could not be used for builds without spoiling the measurements; the OCI code does not depend on 6.4 to 7.4.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. The task order is no requirement, and 8.1 only touches `oci.rs` and its tests, which need nothing from 6.4 to 7.4. The statement that 6.4 and 6.5 are open is out of date: both were finished afterwards (design.md "Results of the first full run"; the fixture's fmt and clippy pass). Checked in review: the 8.1 verify command (10 tests), `cargo fmt -p querymt -- --check` and `cargo clippy -p querymt --all-targets --all-features -- -D warnings` pass. tasks.md and design.md prescribe no dependency between these tasks, so neither needs a change.
+
+## DEV-8: API shape of the 8.1 functions differs from design §7
+- Ref: design §7 (`check_native_manifest_abi`, `artifact_from_cache_or_registry`, `store_pulled_artifact`), tasks.md 8.1
+- Planned: `check_native_manifest_abi(annotations)`, `artifact_from_cache_or_registry(plugin_type, cached_annotations, load_cached, pull)`, `store_pulled_artifact(cache_path, metadata_path, manifest_digest, plugin_type, annotations, fetch)`; `AbiMismatch` is a thiserror type that carries the reference.
+- Implemented:
+  - `check_native_manifest_abi(reference, annotations)` and the other two functions also take the parsed `Reference`, because the error must name it and the release tag is built from its registry and repository. A private `check_abi(reference, annotations, host_abi, host_version)` takes the host's ABI and version as parameters, so the tests can use host version `0.6.0`.
+  - `AbiMismatch` is an enum: `Registry` (the manifest the registry serves) and `Cached` (the cached artifact, with the failure of the fresh pull).
+  - `pull_and_extract` is split into `pull_and_extract` (decision), `load_cached_or_pull` (the fast cache path, or the pull with the cache entry as the fallback) and `pull_from_registry` (the former network part, unchanged apart from the store step), sharing a `PullJob` struct. The cache choice thereby covers the three cache-hit paths: before the network, when the digest is up to date, and when the registry is unreachable. An incompatible cache entry is treated as absent in all three.
+  - The cache metadata of a reference is written through a temporary file and a rename (`write_cache_metadata`) instead of `fs::write`, so a failed write cannot leave a truncated entry that would break "a failed update keeps the cached plugin".
+- Why: the signatures in the design cannot produce the error contents the specification requires; the split keeps the long function testable with the closures the tasks ask for.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. The `Reference` parameter is what lets the error name the reference and the release tag (plugin-artifact-distribution "ABI mismatch errors name the release tag to pin"). The host version is a parameter of the tag builder, as 8.1 asks. The enum is a `thiserror` type, and its `Cached` variant carries the failed pull that "Cached artifact from an older host" needs. Checked in `pull_and_extract`, `load_cached_or_pull` and `pull_from_registry`: an incompatible cache entry counts as absent on all three cache-hit paths. The store step keeps the order check, fetch, store, metadata, and a forced update with an incompatible manifest returns the mismatch before the offline fallback. In review, `persist_with_fallback` was also changed (a CodeRabbit finding): a cross-device move now copies to a temporary file next to the target and renames it, so a failed copy cannot truncate a blob that another reference with the same digest uses. design §7 updated to the implemented signatures, the enum and the split.
+
+## DEV-9: Rule 2 of the benchmark-driven decisions is decided by a bound, not an A/B run
+- Ref: design.md "Benchmark-driven decisions" (reuse the request buffer per provider proxy), tasks.md 6.4
+- Planned: "Apply if an A/B run improves the case by 5 % or more."
+- Implemented: no A/B run was made. `history/native/messages_1000` takes 532 µs and `codec_only`, which already reuses one encode buffer and does the same encoding and decoding, takes 509 µs. Everything the native path adds to `codec_only` (buffer allocation, FFI call, hop to the plugin runtime, wake-ups) is 23 µs, 4.3 % of the case, so no change to the buffer can reach the 5 % of the rule. The outcome "not applied" and these numbers are recorded in design.md.
+- Why: the bound settles the rule without a code change and two more benchmark runs; the session budget was used up by the full run.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. The bound is sound. `codec_only` does the same encoding and decoding with a buffer it already reuses, so all that a reused buffer could save on the `native` path lies inside `native` minus `codec_only`: 22.9 µs mean (4.3 %), 14.6 µs p50 (2.8 %). The reviewer's report run on the same machine gives a p50 of 536.7 against 525.1 µs (2.2 %). No A/B run can reach the 5 % of the rule, so "not applied" is the outcome the rule gives. The rules change no spec (design: "None changes the specs"), and design.md records the bound and this entry in the outcomes table.
+
+## DEV-10: The 5.7 verify commands select no test
+- Ref: tasks.md 5.7 (verify commands), 10.1
+- Planned: `QMT_NATIVE_FIXTURE_PATH=<artifact> cargo +stable nextest run -p querymt-native-plugin-fixture --run-ignored only -E 'test(/different_compiler_release/)'` (likewise `randomized_type_layout`), after `cargo +beta build -p querymt-native-plugin-fixture --release`.
+- Implemented: the integration test targets have `required-features = ["bench-support"]`. Without `--features bench-support` nextest builds none of them and stops with `error: no tests to run` (exit 4). With the feature, both ignored tests run and pass: a beta 1.101.0 plugin under a stable 1.100.0 host, and a nightly plugin built with `-Zrandomize-layout`. The beta plugin is built into `target/beta`, as the nightly one goes to `target/randomized`, so it does not replace the stable plugin in `target/release` that the benchmark and the report use.
+- Why: found in review; the planned commands could not verify the task.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted (raised by the reviewer). tasks.md 5.7 commands corrected; the CI job of 10.1 should use them.
+
+## DEV-11: `fixture_library()` lives in `bench_support`
+- Ref: tasks.md 5.4, design §9 ("Locating the library")
+- Planned: `tests/support/mod.rs` `fixture_library()` locates the plugin for the tests and the benchmark.
+- Implemented: the lookup is `bench_support::fixture_library()`, because the benchmark and the report example cannot include `tests/support`. `tests/support/mod.rs` `fixture_library()` wraps it. Changed in review:
+  - The nested `cargo build` no longer inherits the variables that cargo and nextest set for the running crate (`OUT_DIR`, `CARGO_MANIFEST_DIR`, `CARGO_PKG_*`, ...). ring's build script declares them with `rerun-if-env-changed`. With the inherited values, the nested build and the outer build rebuilt ring and about 35 dependent crates for each other on every run: 7 to 10 s in debug, while every other test process waited on the target-directory lock.
+  - The nested build runs from the fixture's directory. It fails, naming the cause and `QMT_NATIVE_FIXTURE_PATH`, after 180 s of waiting for a lock that another cargo process holds, or after 15 minutes in all. Before, it could wait for ever.
+  - Waits on plugin calls, streams and untimed case runs in the tests and in `check_case` are bounded by `CALL_TIME_LIMIT` (60 s).
+- Why: the benchmark needs the same lookup as the tests; the review changes make a hung build, call or stream fail instead of hanging.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted (raised by the reviewer). design §9 updated.

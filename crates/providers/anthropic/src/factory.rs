@@ -106,13 +106,6 @@ impl HTTPLLMProviderFactory for AnthropicFactory {
     }
 }
 
-#[cfg(feature = "native")]
-#[unsafe(no_mangle)]
-#[allow(improper_ctypes_definitions)]
-pub extern "C" fn plugin_http_factory() -> *mut dyn HTTPLLMProviderFactory {
-    Box::into_raw(Box::new(AnthropicFactory)) as *mut _
-}
-
 #[cfg(feature = "extism")]
 mod extism_exports {
     use super::{Anthropic, AnthropicFactory};

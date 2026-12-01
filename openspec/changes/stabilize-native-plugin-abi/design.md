@@ -255,17 +255,17 @@ The 14 HTTP providers drop their `plugin_http_factory` export. Their `native` fe
 ### 7. OCI: ABI check before download, stale cache and failed updates
 
 - **References are pulled as written.** No tag is derived from the host's version or from `features`, and a reference without a tag keeps meaning `latest`. `PluginRegistry`, `qmt update` and `update_all_plugins` (`crates/agent-runtime/src/plugin_update.rs`) keep passing the configured `path`.
-- **ABI check.** A new function `check_native_manifest_abi(annotations: &BTreeMap<String, String>) -> Result<(), AbiMismatch>` in `oci.rs`. `pull_and_extract` calls it for `PluginType::Native` after selecting `image_manifest` and before `extract_file_and_content`. Wasm is skipped.
-- **Mismatch error.** `AbiMismatch` is a `thiserror` type. It carries the reference, the artifact's ABI or its absence, the host's ABI, and the release tag for the host's version.
+- **ABI check.** A new function `check_native_manifest_abi(reference: &Reference, annotations: &BTreeMap<String, String>) -> Result<(), AbiMismatch>` in `oci.rs`. The reference names the artifact in the error and gives the registry and repository of the release tag (DEV-8). It delegates to a private `check_abi(reference, annotations, host_abi, host_version)`, so tests can use another host version. `pull_and_extract` calls it for `PluginType::Native` after selecting `image_manifest` and before `extract_file_and_content`. Wasm is skipped.
+- **Mismatch error.** `AbiMismatch` is a `thiserror` enum: `Registry` for the manifest the registry serves, and `Cached` for a cached artifact whose fresh pull failed, which also carries that failure. Both carry the reference, the artifact's ABI or its absence, the host's ABI, and the release tag for the host's version.
   - The tag is `<registry>/<repository>:<version>-<feature>`. `<version>` is the major, minor and patch of `querymt`'s `CARGO_PKG_VERSION`. `<feature>` is the artifact's `mt.query.plugin.feature` annotation; without it the tag is `<registry>/<repository>:<version>`.
   - `querymt` and the plugin crates share the workspace version, and the publish fails when a release tag differs from it (§8). The named tag is therefore the plugin of the host's own release, with the host's ABI.
   - The message says to update the host or to pin that tag. On a host built from `main` before its version is released, the tag does not exist yet; updating the host is then the way out.
   - No build script is needed for this.
-- **Stale cache.** `pull_and_extract` applies the same check to `CacheMetadata::annotations` before it takes the cache-hit path. On a mismatch it skips the cache and pulls as if nothing were cached. When that pull fails, the error carries the cached artifact's mismatch.
+- **Stale cache.** `pull_and_extract` applies the same check to `CacheMetadata::annotations` before it takes the cache-hit path. On a mismatch it skips the cache and pulls as if nothing were cached. When that pull fails, the error carries the cached artifact's mismatch. The function is split into `pull_and_extract` (the cache choice), `load_cached_or_pull` and `pull_from_registry` (DEV-8), so an incompatible cache entry counts as absent on all three cache-hit paths: before any network access, when the digest is up to date, and when the registry is unreachable.
 - **Failed updates.** A cache entry is one metadata file per reference plus the plugin file stored under its manifest digest. The check runs before the download, the download before the file is stored, and the metadata is written last. A failure at any of these steps therefore leaves the previous entry as it was, and the next load uses it.
 - **Testing without a registry.** `OciDownloader` has no plain-HTTP or mock-registry mode. Two small functions make the decisions testable:
-  - `artifact_from_cache_or_registry(plugin_type, cached_annotations, load_cached, pull)`, which receives the cache load and the pull as closures. Unit tests prove that a cached artifact for another ABI is never loaded, that the pulled artifact is the result when the pull succeeds, and that the error names the cached ABI when the pull fails.
-  - `store_pulled_artifact(cache_path, metadata_path, manifest_digest, plugin_type, annotations, fetch)`, which runs the check, the download (the `fetch` closure), the store and the metadata write in that order. Unit tests prove that an incompatible manifest returns the error without ever calling `fetch`, and that a failed check or a failed `fetch` leaves an existing cache entry byte-identical and loadable. `pull_and_extract` passes `extract_file_and_content` as the closure.
+  - `artifact_from_cache_or_registry(reference, plugin_type, cached_annotations, load_cached, pull)`, which receives the cache load and the pull as closures. Unit tests prove that a cached artifact for another ABI is never loaded, that the pulled artifact is the result when the pull succeeds, and that the error names the cached ABI when the pull fails.
+  - `store_pulled_artifact(reference, cache_path, metadata_path, manifest_digest, plugin_type, annotations, fetch)`, which runs the check, the download (the `fetch` closure), the store and the metadata write in that order. Unit tests prove that an incompatible manifest returns the error without ever calling `fetch`, and that a failed check or a failed `fetch` leaves an existing cache entry byte-identical and loadable. `pull_and_extract` passes `extract_file_and_content` as the closure. The metadata is written through a temporary file and a rename (`write_cache_metadata`), and a plugin file that cannot be renamed across file systems is copied to a temporary file next to its target and renamed there, so no step leaves a partly written file behind.
 
 ```mermaid
 flowchart TD
@@ -307,11 +307,14 @@ New workspace member `crates/native-plugin-fixture` (package `querymt-native-plu
   - `embed` is not implemented;
   - config keys `slow_drop_ms` (the provider's destructor sleeps) and `provenance` (the provider states an output provenance).
 - **Build evidence.** `build.rs` records `rustc -V` as `FIXTURE_RUSTC`, the optimization level as `FIXTURE_OPT_LEVEL`, and whether the encoded `RUSTFLAGS` contain `randomize-layout` as `FIXTURE_RANDOMIZED_LAYOUT`. `stats` returns all three. One build-time value thus serves both the cdylib and the test binary, each built by its own compiler.
-- **Locating the library.** Tests and benchmark find the cdylib with `tests/support/mod.rs` `fixture_library()`: it uses `QMT_NATIVE_FIXTURE_PATH` when set, otherwise runs `cargo build -p querymt-native-plugin-fixture --lib --message-format=json` and picks the `cdylib` artifact. It adds `--release` when the caller itself is optimized, so the benchmark gets an optimized plugin.
+- **Locating the library.** Tests, benchmark and report find the cdylib with `bench_support::fixture_library()`; the tests call it through `tests/support/mod.rs` `fixture_library()` (DEV-11). It uses `QMT_NATIVE_FIXTURE_PATH` when set, otherwise runs `cargo build -p querymt-native-plugin-fixture --lib --message-format=json` from the fixture's directory and picks the `cdylib` artifact. It adds `--release` when the caller itself is optimized, so the benchmark gets an optimized plugin.
+  - The nested cargo does not inherit the variables cargo sets for the running crate (`OUT_DIR`, `CARGO_MANIFEST_DIR`, `CARGO_PKG_*`, ...). Build scripts declare some of them with `rerun-if-env-changed` (ring does), so inherited values would make the nested and the outer build rebuild the same dependencies for each other.
+  - The build fails, naming the cause and `QMT_NATIVE_FIXTURE_PATH`, after 180 s of waiting for a lock that another cargo process holds, or after 15 minutes in all.
 - **Tests.**
   - Integration tests: `tests/native_abi.rs`. nextest runs each test in its own process, so tests that install a capturing `log::Log` do not interfere.
   - Host handshake edge cases (wrong ABI, old interface): unit tests in `plugin/host/native.rs`, compiling one-line `rustc` fixtures as the current tests there do.
   - Table-level tests (`native_table_*`) in `plugin/host/native.rs`: a minimal factory exported with the macro inside the test module, driven through `LoadedLibrary::from_table`. They cover the callback contract without `dlopen`.
+  - Waits on plugin calls, streams and untimed case runs are bounded (`bench_support::CALL_TIME_LIMIT`, 60 s), so a lost `done` or `resume` fails the test, the benchmark's equality check or the report with a message instead of hanging it. Timed iterations carry no timer.
 - **Benchmark paths.** Case definitions, payload builders and the equality check live in `src/bench_support.rs` (compiled only with the `bench-support` feature), so tests can assert the case list and the equality check without running timings.
   - `in_process`: the provider from `create_factory()`, called directly.
   - `codec_only`: `CodecOnlyProvider`, a wrapper around that provider that encodes and decodes every request, result and chunk with the `native_abi` helpers. It adds no thread hop and no FFI call.
@@ -406,6 +409,105 @@ Four optimizations are left out of the first implementation. Each has a measurem
 | Reuse the request buffer per provider proxy | `history/native/messages_1000` | Apply if an A/B run improves the case by 5 % or more. |
 | Copy requests above a size threshold and decode them on the plugin runtime | `call_return/native/history_1000` | Apply, with a 64 KiB threshold, if the p50 exceeds 1 ms. |
 | Keep MessagePack | `codec/*/encode_history_1000`, `codec/*/decode_history_1000` | Keep unless JSON is faster on both. A codec switch would be decided with the user before the first ABI 3 release. |
+
+### Results of the first full run (task 6.4)
+
+**Machine and conditions.** Apple M4 Pro (10 performance and 4 efficiency cores, 14 CPUs), 48 GiB, macOS 27.0.1 (arm64), rustc 1.100.0 stable, on AC power. The benchmark used the default `bench` profile (inherits `release`) and built the plugin itself with `--release` (opt-level 3, read back through `stats`). The machine was not dedicated: a user-run `qmtcode` and a `querymt-gpui` used about 20 % of a core each during the run, so the numbers show orders of magnitude and ratios, not reference values.
+
+The full run covered all 124 cases (108 on three paths, 16 codec cases). Two parts of it were repeated on a quiet machine and the table uses the repeat:
+- `concurrent_stream/*/streams_4` and `streams_16`: the first run had outliers there (`native/streams_4` mean 44.5 ms against a median of 31.8 ms), and the run was paused for about two minutes (to compile) while `codec_only/streams_16` was sampling (mean 199 ms, median 10 ms). The repeat gives `native/streams_4` 7.3 ms and `codec_only/streams_16` 10.3 ms.
+
+**Report** (`native_abi_report`, 1000 calls per latency case and path, same machine):
+
+#### Latency
+
+| case (p50 / p90 / p99 / max) | in_process | codec_only | native |
+|---|---|---|---|
+| latency/chat_small | 416 ns / 417 ns / 500 ns / 584 ns | 1.8 µs / 1.8 µs / 2.0 µs / 2.2 µs | 10.5 µs / 12.4 µs / 15.3 µs / 24.8 µs |
+| latency/stream_first_chunk | 167 ns / 208 ns / 209 ns / 250 ns | 917 ns / 959 ns / 1.0 µs / 1.1 µs | 9.9 µs / 14.9 µs / 16.9 µs / 20.6 µs |
+| latency/not_implemented | 84 ns / 125 ns / 125 ns / 167 ns | 208 ns / 209 ns / 250 ns / 334 ns | 8.2 µs / 11.7 µs / 15.2 µs / 21.3 µs |
+| latency/open_close | 42 ns / 84 ns / 84 ns / 125 ns | 542 ns / 584 ns / 625 ns / 667 ns | 18.6 µs / 22.8 µs / 25.3 µs / 44.1 µs |
+| history/messages_10 | 334 ns / 375 ns / 375 ns / 417 ns | 6.9 µs / 7.1 µs / 10.2 µs / 19.3 µs | 16.9 µs / 18.4 µs / 23.0 µs / 28.4 µs |
+| history/messages_100 | 333 ns / 334 ns / 375 ns / 459 ns | 54.3 µs / 57.5 µs / 61.8 µs / 85.7 µs | 61.2 µs / 66.5 µs / 73.4 µs / 116.2 µs |
+| history/messages_1000 | 333 ns / 375 ns / 375 ns / 459 ns | 506.2 µs / 520.7 µs / 551.3 µs / 625.2 µs | 520.8 µs / 539.2 µs / 573.6 µs / 648.5 µs |
+| call_return/history_10 | 167 ns / 167 ns / 209 ns / 417 ns | 6.0 µs / 6.1 µs / 6.8 µs / 8.7 µs | 6.1 µs / 6.5 µs / 7.8 µs / 9.2 µs |
+| call_return/history_100 | 167 ns / 167 ns / 209 ns / 334 ns | 53.2 µs / 54.5 µs / 62.9 µs / 98.1 µs | 51.7 µs / 57.2 µs / 63.5 µs / 144.0 µs |
+| call_return/history_1000 | 167 ns / 209 ns / 209 ns / 334 ns | 509.0 µs / 521.4 µs / 549.4 µs / 597.5 µs | 474.0 µs / 486.5 µs / 505.5 µs / 527.1 µs |
+
+#### Bandwidth
+
+| case (MiB/s) | in_process | codec_only | native |
+|---|---|---|---|
+| bandwidth/request_text_1KiB | 2732.1 MiB/s | 675.6 MiB/s | 93.6 MiB/s |
+| bandwidth/request_text_64KiB | 14221.5 MiB/s | 7605.9 MiB/s | 3618.8 MiB/s |
+| bandwidth/request_text_1MiB | 17450.0 MiB/s | 8470.6 MiB/s | 8571.6 MiB/s |
+| bandwidth/request_text_16MiB | 16927.6 MiB/s | 9005.1 MiB/s | 8748.5 MiB/s |
+| bandwidth/response_text_1KiB | 1598.3 MiB/s | 538.8 MiB/s | 93.8 MiB/s |
+| bandwidth/response_text_64KiB | 2292.6 MiB/s | 1781.3 MiB/s | 1458.1 MiB/s |
+| bandwidth/response_text_1MiB | 2283.0 MiB/s | 1909.6 MiB/s | 1878.7 MiB/s |
+| bandwidth/response_text_16MiB | 2328.6 MiB/s | 1890.4 MiB/s | 1911.8 MiB/s |
+| bandwidth/request_binary_1KiB | 4338.7 MiB/s | 2310.0 MiB/s | 118.7 MiB/s |
+| bandwidth/request_binary_64KiB | 5990.7 MiB/s | 4666.3 MiB/s | 3024.6 MiB/s |
+| bandwidth/request_binary_1MiB | 6078.6 MiB/s | 5228.1 MiB/s | 4887.8 MiB/s |
+| bandwidth/request_binary_16MiB | 6082.8 MiB/s | 5084.6 MiB/s | 5060.1 MiB/s |
+| bandwidth/response_binary_1KiB | 2475.3 MiB/s | 1421.1 MiB/s | 108.0 MiB/s |
+| bandwidth/response_binary_64KiB | 3068.2 MiB/s | 2748.5 MiB/s | 1865.1 MiB/s |
+| bandwidth/response_binary_1MiB | 3090.3 MiB/s | 2701.7 MiB/s | 2628.3 MiB/s |
+| bandwidth/response_binary_16MiB | 3080.2 MiB/s | 2790.6 MiB/s | 2775.3 MiB/s |
+
+**Criterion means** (mean time per iteration, throughput in brackets; `stream` and `concurrent_*` count chunks or calls, `history` counts encoded request bytes):
+
+| stream case | in_process | codec_only | native |
+|---|---|---|---|
+| chunks_100 | 6.3 µs (15.86 Melem/s) | 13.9 µs (7.21 Melem/s) | 37.4 µs (2.67 Melem/s) |
+| chunks_10000 | 591.6 µs (16.90 Melem/s) | 1.26 ms (7.96 Melem/s) | 2.60 ms (3.84 Melem/s) |
+| chunks_100000 | 5.80 ms (17.23 Melem/s) | 12.50 ms (8.00 Melem/s) | 25.48 ms (3.92 Melem/s) |
+| chunks_10000_1KiB | 15.39 ms (0.65 Melem/s) | 16.89 ms (0.59 Melem/s) | 26.42 ms (0.38 Melem/s) |
+
+| concurrent_stream case | in_process | codec_only | native |
+|---|---|---|---|
+| streams_1 | 536.4 µs (18.64 Melem/s) | 1.18 ms (8.50 Melem/s) | 2.56 ms (3.91 Melem/s) |
+| streams_4 | 1.76 ms (22.75 Melem/s) | 2.69 ms (14.85 Melem/s) | 7.27 ms (5.50 Melem/s) |
+| streams_16 | 8.96 ms (17.85 Melem/s) | 10.34 ms (15.47 Melem/s) | 25.72 ms (6.22 Melem/s) |
+
+| concurrent_calls case | in_process | codec_only | native |
+|---|---|---|---|
+| calls_1 | 7.9 µs (0.13 Melem/s) | 9.9 µs (0.10 Melem/s) | 20.1 µs (0.05 Melem/s) |
+| calls_8 | 11.5 µs (0.70 Melem/s) | 18.6 µs (0.43 Melem/s) | 36.4 µs (0.22 Melem/s) |
+| calls_64 | 36.7 µs (1.74 Melem/s) | 58.3 µs (1.10 Melem/s) | 174.7 µs (0.37 Melem/s) |
+
+| history case | in_process | codec_only | native |
+|---|---|---|---|
+| messages_10 | 278 ns (4412 MiB/s) | 6.3 µs (194 MiB/s) | 16.5 µs (74 MiB/s) |
+| messages_100 | 277 ns (45821 MiB/s) | 53.1 µs (239 MiB/s) | 62.8 µs (202 MiB/s) |
+| messages_1000 | 300 ns (430917 MiB/s) | 509.3 µs (254 MiB/s) | 532.2 µs (243 MiB/s) |
+
+`codec` group (bytes are the unencoded payload):
+
+| codec case | msgpack | json |
+|---|---|---|
+| decode_binary_1MiB | 12.9 µs (77517 MiB/s) | 380.0 µs (2632 MiB/s) |
+| decode_history_1000 | 416.9 µs (310 MiB/s) | 558.5 µs (232 MiB/s) |
+| decode_stream_chunk | 39 ns (390 MiB/s) | 63 ns (242 MiB/s) |
+| decode_text_1MiB | 32.5 µs (30751 MiB/s) | 90.8 µs (11018 MiB/s) |
+| encode_binary_1MiB | 26.0 µs (38457 MiB/s) | 645.4 µs (1549 MiB/s) |
+| encode_history_1000 | 101.1 µs (1280 MiB/s) | 129.5 µs (999 MiB/s) |
+| encode_stream_chunk | 53 ns (286 MiB/s) | 30 ns (510 MiB/s) |
+| encode_text_1MiB | 12.9 µs (77334 MiB/s) | 292.5 µs (3419 MiB/s) |
+
+**Outcomes.** The thresholds are starting values; this run gives no reason to revise them.
+
+| Optimization | Measured | Outcome |
+|---|---|---|
+| Batch several chunks into one `emit` | `stream/native/chunks_100000`: 3.92 Melem/s (25.5 ms for 100 000 chunks). `concurrent_stream/native/streams_16`: 6.22 Melem/s in total. | **Not applied.** One native stream sustains about 39 times the 100 000 chunks/s of the rule. The wire snapshot and `native_wire_v3.txt` are unchanged. |
+| Reuse the request buffer per provider proxy | `history/native/messages_1000`: 532 µs mean (report p50 520.8 µs). `codec_only`, which already reuses one encode buffer, takes 509 µs (p50 506.2 µs). | **Not applied.** The native path adds 23 µs (p50 14.6 µs) to `codec_only`, which is 4.3 % (2.8 %) of the case, and that sum holds the FFI call, the hop to the plugin runtime and the wake-ups as well as the allocation of the request buffer (about 130 KB). A free buffer cannot reach the 5 % of the rule, so the A/B run was not made (DEV-9). |
+| Copy large requests and decode them on the plugin runtime | `call_return/native/history_1000`: p50 474.0 µs (p99 505.5 µs, max 527.1 µs); criterion mean 484 µs. Host thread time grows with the history: 6.1 µs for 10 messages, 51.7 µs for 100. | **Not applied.** The p50 is below the 1 ms of the rule. |
+| Keep MessagePack | `encode_history_1000`: msgpack 101.1 µs, JSON 129.5 µs. `decode_history_1000`: msgpack 416.9 µs, JSON 558.5 µs. | **Kept.** JSON is slower on both. For binary payloads msgpack is 25 to 30 times faster (1 MiB: encode 26.0 µs against 645.4 µs, decode 12.9 µs against 380.0 µs); for 1 MiB of text it is 22 times faster to encode and 2.8 times to decode. JSON encodes a small stream chunk faster (30 ns against 53 ns), which the rule does not weigh. |
+
+Other readings from the run:
+- The fixed cost of the channel is about 9 µs per call: `latency/chat_small` p50 is 10.5 µs native, 1.8 µs `codec_only` and 0.42 µs in process; `open_close` is 18.6 µs native. A model call is many orders of magnitude longer.
+- Small payloads are bound by that fixed cost (1 KiB native: 94 to 119 MiB/s). From 1 MiB on, native bandwidth is within 7 % of `codec_only` (within 3 % in seven of eight cases; the largest gap is `request_binary_1MiB`, 4888 against 5228 MiB/s), so the channel adds no per-byte cost.
+- Per chunk, a native stream costs about 255 ns (`stream/native/chunks_100000`: 25.5 ms for 100 000 chunks), against 125 ns for `codec_only` and 58 ns in process.
 
 ## Open Questions
 

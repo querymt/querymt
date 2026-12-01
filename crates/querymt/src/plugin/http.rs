@@ -35,9 +35,6 @@ pub trait HTTPLLMProviderFactory: Send + Sync {
     fn from_config(&self, cfg: &str) -> Result<Box<dyn HTTPLLMProvider>, LLMError>;
 }
 
-#[allow(improper_ctypes_definitions)]
-pub type HTTPFactoryCtor = unsafe extern "C" fn() -> *mut dyn HTTPLLMProviderFactory;
-
 /// Classify a non-success HTTP response with the **generic** status classifier
 /// (legacy [`crate::error::LLMError`] variants).
 ///

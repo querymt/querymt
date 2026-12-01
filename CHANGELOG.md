@@ -1111,6 +1111,21 @@
   built before this change cannot decode inline media or cloned-voice audio sent
   by a new peer; no negotiation is added, so upgrade all peers of a mesh
   together. JSON payloads (Extism, stored session history) keep their shape.
+- **BREAKING (native plugins): new native plugin interface, ABI 3.** Native
+  plugins export `querymt_native_plugin_abi` and `querymt_native_plugin` (a
+  versioned C table; payloads are MessagePack) instead of Rust trait objects, so a
+  plugin no longer has to be built by the host's compiler. Use
+  `querymt::export_native_plugin!` (feature `querymt/native-plugin`) and rebuild
+  every native plugin (llama.cpp, mistral.rs, izwi) against this release. The host
+  accepts exactly `NATIVE_PLUGIN_ABI` 3; a configured `plugin_api` must equal it.
+  Removed: `plugin_factory`, `plugin_init_logging`, `querymt_plugin_api`,
+  `querymt_plugin_name`, `FactoryCtor`, `LogCallbackFn`, `PluginInitLoggingFn`,
+  `plugin_log` and `NATIVE_PLUGIN_API`. Plugins need `panic = "unwind"` (the
+  default); streams are flow-controlled (1024 chunks).
+- **BREAKING (native HTTP providers): `plugin_http_factory` is removed.** The 14 HTTP
+  providers (anthropic, openai, ...) are no longer built as native plugins. Use the
+  Wasm plugins, or link a provider statically with
+  `PluginRegistry::register_static_http`.
 - **BREAKING: `SessionRegistry::resume_session`, `materialize_session_actor` and
   `merged_mcp_servers` are removed.** Every resume goes through
   `SessionMaterializer`, which records which servers the client supplied; the

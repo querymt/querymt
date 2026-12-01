@@ -118,7 +118,7 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - added in review: `panic_while_opening_a_provider_is_reported` (a panic outside the provider's future is reported as a panic, not a cancellation) and `opening_a_provider_inside_an_executor_does_not_panic` (`from_config` waits without entering an executor).
 
   These are the tests Miri runs in 10.2 (the filter matches the `native_table_tests` module). Verify with `QM -E 'test(/native_table_/)'`.
-- [ ] 5.4 Add `crates/native-plugin-fixture/tests/support/mod.rs` with `fixture_library()` (honoring `QMT_NATIVE_FIXTURE_PATH`, adding `--release` when the caller is optimized). In `tests/native_abi.rs`, add one test per scenario, loading through `PluginRegistry` and `NativeLoader`:
+- [x] 5.4 Add `crates/native-plugin-fixture/tests/support/mod.rs` with `fixture_library()` (honoring `QMT_NATIVE_FIXTURE_PATH`, adding `--release` when the caller is optimized). In `tests/native_abi.rs`, add one test per scenario, loading through `PluginRegistry` and `NativeLoader`:
   - native-plugin-abi / Plugin built for the host ABI loads (`plugin_built_for_the_host_abi_loads`);
   - native-plugin-abi / Configured ABI equals the host ABI (`configured_abi_equals_the_host_abi`);
   - native-plugin-abi / Provider is created from a valid config (`provider_is_created_from_a_valid_config`);
@@ -132,7 +132,7 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - chat-output-roundtrip / Structured output through a native plugin (`structured_output_through_a_native_plugin`).
 
   Verify with `FX -E 'test(/host_abi_loads|configured_abi_equals|valid_config|rejects_a_provider_config|different_factory_name|in_process_provider|binary_audio|inline_media_and_cloned|not_implemented_by|output_provenance|structured_output_through/)'`.
-- [ ] 5.5 Add stream, cancellation, flow-control, error and runtime tests to `tests/native_abi.rs`:
+- [x] 5.5 Add stream, cancellation, flow-control, error and runtime tests to `tests/native_abi.rs`:
   - native-plugin-abi / Stream delivers chunks in order (`stream_delivers_chunks_in_order`);
   - native-plugin-abi / Dropping a stream stops plugin generation (`dropping_a_stream_stops_plugin_generation`; `stats` shows the cancellation);
   - native-plugin-abi / Dropping an in-flight call cancels it (`dropping_an_in_flight_call_cancels_it`);
@@ -147,7 +147,7 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - native-plugin-abi / Plugin runtime worker count is capped (`plugin_runtime_worker_count_is_capped`: `stats` reports `min(4, available_parallelism)`).
 
   Verify with `FX -E 'test(/chunks_in_order|stops_plugin_generation|in_flight_call|block_the_host_executor|no_bookkeeping|pauses_the_plugin_stream|paused_stream_is_cancelled|retry_delay|panicking_chat|panic_while_streaming|spawns_async_tasks|worker_count_is_capped/)'`.
-- [ ] 5.6 Add logging and lifetime tests to `tests/native_abi.rs`:
+- [x] 5.6 Add logging and lifetime tests to `tests/native_abi.rs`:
   - native-plugin-abi / Plugin warning appears in host logs (`plugin_warning_appears_in_host_logs`, with a capturing `log::Log`);
   - native-plugin-abi / Records above the host level are not forwarded (`records_above_the_host_level_are_not_forwarded`);
   - native-plugin-abi / Host raises the plugin log level after load (`host_raises_the_plugin_log_level_after_load`, through `set_plugin_max_log_level`);
@@ -158,26 +158,26 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - native-plugin-abi / Stream outlives its dropped provider (`stream_outlives_its_dropped_provider`).
 
   Verify with `FX -E 'test(/host_logs|above_the_host_level|log_level_after_load|host_logger_panics|outlives_its_factory|configured_twice|does_not_block_the_host_thread|outlives_its_dropped_provider/)'`.
-- [ ] 5.7 Add the two ignored tests that need `QMT_NATIVE_FIXTURE_PATH`. Each runs a chat, a stream, an error and a log through the plugin:
+- [x] 5.7 Add the two ignored tests that need `QMT_NATIVE_FIXTURE_PATH`. Each runs a chat, a stream, an error and a log through the plugin:
   - `plugin_built_with_a_different_compiler_release`, covering native-plugin-abi / Plugin built with a different compiler release. It asserts that the plugin's `FIXTURE_RUSTC` differs from the test binary's.
   - `plugin_built_with_randomized_type_layout`, covering native-plugin-abi / Plugin built with randomized type layout. It asserts the plugin's `FIXTURE_RANDOMIZED_LAYOUT`.
 
-  Verify locally with:
+  Verify locally with (the test targets require `bench-support`, and the beta build gets its own target directory so it does not replace the stable plugin in `target/release`, DEV-10):
 
   ```
-  cargo +beta build -p querymt-native-plugin-fixture --release
-  QMT_NATIVE_FIXTURE_PATH=<artifact> cargo +stable nextest run -p querymt-native-plugin-fixture --run-ignored only -E 'test(/different_compiler_release/)'
+  cargo +beta build -p querymt-native-plugin-fixture --release --target-dir target/beta
+  QMT_NATIVE_FIXTURE_PATH=<artifact> cargo +stable nextest run -p querymt-native-plugin-fixture --features bench-support --run-ignored only -E 'test(/different_compiler_release/)'
   RUSTFLAGS=-Zrandomize-layout cargo +nightly build -p querymt-native-plugin-fixture --release --target-dir target/randomized
-  QMT_NATIVE_FIXTURE_PATH=<artifact> cargo +stable nextest run -p querymt-native-plugin-fixture --run-ignored only -E 'test(/randomized_type_layout/)'
+  QMT_NATIVE_FIXTURE_PATH=<artifact> cargo +stable nextest run -p querymt-native-plugin-fixture --features bench-support --run-ignored only -E 'test(/randomized_type_layout/)'
   ```
 
   CI runs both in 10.1.
-- [ ] 5.8 Run `cargo fmt -p querymt -p querymt-native-plugin-fixture -- --check`, `cargo clippy -p querymt --all-targets --all-features -- -D warnings` and `cargo clippy -p querymt-native-plugin-fixture --all-targets --features bench-support -- -D warnings`.
+- [x] 5.8 Run `cargo fmt -p querymt -p querymt-native-plugin-fixture -- --check`, `cargo clippy -p querymt --all-targets --all-features -- -D warnings` and `cargo clippy -p querymt-native-plugin-fixture --all-targets --features bench-support -- -D warnings`.
 
 ## 6. Benchmark through the native interface
 
-- [ ] 6.1 Add the `native` path to `benches/native_abi.rs` for every group outside `codec`, and make each case call `check_paths_equal` on all three paths before timing. Make the benchmark stop with an error when `stats` reports `FIXTURE_OPT_LEVEL` 0. Verify with `BENCH -- --test`.
-- [ ] 6.2 Add tests in `tests/bench_cases.rs`:
+- [x] 6.1 Add the `native` path to `benches/native_abi.rs` for every group outside `codec`, and make each case call `check_paths_equal` on all three paths before timing. Make the benchmark stop with an error when `stats` reports `FIXTURE_OPT_LEVEL` 0. Verify with `BENCH -- --test`.
+- [x] 6.2 Add tests in `tests/bench_cases.rs`:
   - native-plugin-benchmarks / Benchmark runs offline without models (`benchmark_runs_offline_without_models`: every case runs once on all three paths using only the fixture, with no model, network or GPU code);
   - native-plugin-benchmarks / Paths are reported side by side (`paths_are_reported_side_by_side`: every case outside `codec` yields exactly the three IDs);
   - native-plugin-benchmarks / Paths return identical results (`paths_return_identical_results`: a deliberately mismatched result makes `check_paths_equal` fail, naming the case and the path);
@@ -195,9 +195,9 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - native-plugin-benchmarks / Bandwidth of a large text response (`bandwidth_of_a_large_text_response`: the host receives the 16 MiB unchanged).
 
   Verify with `FX -E 'test(/offline_without_models|side_by_side|identical_results|unoptimized_plugin|latency_of|latency_to|round_trip_with|host_thread_time|throughput_of|bandwidth_of/)'`.
-- [ ] 6.3 Add `examples/native_abi_report.rs` (`required-features = ["bench-support"]`) and the percentile and table rendering in `bench_support.rs`. Add test `report_prints_tail_latency_and_bandwidth` in `tests/bench_cases.rs`, covering native-plugin-benchmarks / Report prints tail latency and bandwidth: rendering fixed samples yields one row per case with the three paths, p50/p90/p99/max for latency rows and MiB/s for bandwidth rows. Document both commands in `docs/docs/plugins/development.md`. Verify with `FX -E 'test(/report_prints_tail/)'` and by running `cargo run --release -p querymt-native-plugin-fixture --features bench-support --example native_abi_report`.
-- [ ] 6.4 Run the full benchmark (`BENCH`) and the report once on one machine. Record in design.md ("Benchmark-driven decisions"): the machine, the report tables, and for each of the four optimizations the measured value and the outcome under its rule. Implement each optimization whose rule applies, re-run its deciding case, and record the before and after numbers; update `testdata/native_wire_v3.txt` if chunk batching is added. Verify that design.md contains the tables and four recorded outcomes, and that `FX` and `QM -E 'test(/native_wire/)'` pass after any optimization.
-- [ ] 6.5 Run `cargo fmt -p querymt-native-plugin-fixture -- --check` and `cargo clippy -p querymt-native-plugin-fixture --all-targets --features bench-support -- -D warnings`.
+- [x] 6.3 Add `examples/native_abi_report.rs` (`required-features = ["bench-support"]`) and the percentile and table rendering in `bench_support.rs`. Add test `report_prints_tail_latency_and_bandwidth` in `tests/bench_cases.rs`, covering native-plugin-benchmarks / Report prints tail latency and bandwidth: rendering fixed samples yields one row per case with the three paths, p50/p90/p99/max for latency rows and MiB/s for bandwidth rows. Document both commands in `docs/docs/plugins/development.md`. Verify with `FX -E 'test(/report_prints_tail/)'` and by running `cargo run --release -p querymt-native-plugin-fixture --features bench-support --example native_abi_report`.
+- [x] 6.4 Run the full benchmark (`BENCH`) and the report once on one machine. Record in design.md ("Benchmark-driven decisions"): the machine, the report tables, and for each of the four optimizations the measured value and the outcome under its rule. Implement each optimization whose rule applies, re-run its deciding case, and record the before and after numbers; update `testdata/native_wire_v3.txt` if chunk batching is added. Verify that design.md contains the tables and four recorded outcomes, and that `FX` and `QM -E 'test(/native_wire/)'` pass after any optimization.
+- [x] 6.5 Run `cargo fmt -p querymt-native-plugin-fixture -- --check` and `cargo clippy -p querymt-native-plugin-fixture --all-targets --features bench-support -- -D warnings`.
 
 ## 7. Migrate providers and remove the old surface
 
@@ -220,7 +220,7 @@ This group makes the benchmark runnable before the host loader exists, so serial
 
 ## 8. Host ABI pre-check and plugin cache
 
-- [ ] 8.1 In `oci.rs`, add (design §7):
+- [x] 8.1 In `oci.rs`, add (design §7):
   - `check_native_manifest_abi` and the `AbiMismatch` error, which carries the reference, the artifact's ABI or its absence, the host's ABI and the release tag for the host's version (the host version is a parameter of the function that builds the tag);
   - `store_pulled_artifact(…, fetch)`: check, download through the `fetch` closure, store the file, then write the cache metadata;
   - `artifact_from_cache_or_registry(…, load_cached, pull)`: chooses between the cached artifact and a fresh pull.

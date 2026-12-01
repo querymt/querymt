@@ -45,44 +45,8 @@ impl LLMProviderFactory for IzwiFactory {
     }
 }
 
+/// Native plugin exports (`querymt_native_plugin_abi`, `querymt_native_plugin`).
 #[cfg(feature = "native")]
-#[unsafe(no_mangle)]
-pub extern "C" fn querymt_plugin_api() -> u32 {
-    querymt::plugin::NATIVE_PLUGIN_API
-}
-
-#[cfg(feature = "native")]
-#[unsafe(no_mangle)]
-// SAFETY: While trait objects aren't technically FFI-safe, this is a well-established
-// plugin pattern where both sides of the FFI boundary are Rust code compiled with the
-// same ABI. The host process will cast this back to `Box<dyn LLMProviderFactory>` using
-// the same vtable layout. This pattern is used throughout the plugin system.
-#[allow(improper_ctypes_definitions)]
-pub extern "C" fn plugin_factory() -> *mut dyn LLMProviderFactory {
-    Box::into_raw(Box::new(IzwiFactory {
-        runtime_cache: std::sync::Mutex::new(None),
-    })) as *mut _
-}
-
-/// Initialize logging from the host process.
-///
-/// This function is called by the host after loading the plugin via dlopen.
-/// It sets up a logger that forwards all `log` crate calls from this plugin
-/// back to the host's logger, enabling `RUST_LOG` filtering to work for the plugin.
-///
-/// # Safety
-///
-/// This function is unsafe because:
-/// - The `callback` function pointer must remain valid for the lifetime of the plugin
-/// - This should only be called once per plugin load (the host ensures this)
-/// - The callback must be thread-safe
-#[cfg(feature = "native")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn plugin_init_logging(
-    callback: querymt::plugin::LogCallbackFn,
-    max_level: usize,
-) {
-    unsafe {
-        querymt::plugin::plugin_log::init_from_host(callback, max_level);
-    }
-}
+querymt::export_native_plugin!(IzwiFactory {
+    runtime_cache: std::sync::Mutex::new(None),
+});

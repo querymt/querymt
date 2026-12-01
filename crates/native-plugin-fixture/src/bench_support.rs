@@ -13,8 +13,12 @@
 //! cost of the channel.
 
 use std::future::Future;
-use std::sync::Arc;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -26,6 +30,9 @@ use querymt::chat::{
 use querymt::completion::{CompletionProvider, CompletionRequest, CompletionResponse};
 use querymt::embedding::EmbeddingProvider;
 use querymt::error::LLMError;
+use querymt::plugin::host::PluginRegistry;
+use querymt::plugin::host::ProviderConfig;
+use querymt::plugin::host::native::NativeLoader;
 use querymt::plugin::native_abi::{
     self, CallToolRequest, ChatRequestOwned, ChatRequestRef, OpenResult, StreamItem,
 };
@@ -35,7 +42,7 @@ use querymt::tts::{TtsRequest, TtsResponse};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::{checksum, create_factory};
+use crate::{Stats, checksum, create_factory};
 
 // ---- paths -----------------------------------------------------------------------------------
 
@@ -116,6 +123,314 @@ impl Target {
             }),
         )
     }
+
+    /// The `native` target: the plugin library at `plugin`, loaded through the
+    /// [`PluginRegistry`] and [`NativeLoader`] like any configured native provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns the loader's error when the library is rejected, or the factory's error when
+    /// it cannot open a provider.
+    pub async fn native(plugin: &Path) -> Result<Self, LLMError> {
+        let factory = load_native_factory(plugin).await?;
+        Self::new(BenchPath::Native, factory)
+    }
+}
+
+/// Loads the plugin at `plugin` through a [`PluginRegistry`] with a [`NativeLoader`], from a
+/// providers entry built the way a config file would.
+///
+/// # Errors
+///
+/// Returns the loader's error.
+pub async fn load_native_factory(plugin: &Path) -> Result<Arc<dyn LLMProviderFactory>, LLMError> {
+    let entry: ProviderConfig = serde_json::from_value(serde_json::json!({
+        "name": crate::FACTORY_NAME,
+        "path": plugin.to_string_lossy(),
+    }))
+    .map_err(|err| LLMError::InvalidRequest(err.to_string()))?;
+    let mut registry = PluginRegistry::empty();
+    registry.register_loader(Box::new(NativeLoader));
+    registry.load_and_process_plugin(&entry).await
+}
+
+/// The three targets of a run, in report order, with the plugin at `plugin` as the native one.
+///
+/// # Errors
+///
+/// Returns a message naming the path that could not be set up.
+pub async fn all_targets(plugin: &Path) -> Result<Vec<Target>, String> {
+    Ok(vec![
+        Target::in_process().map_err(|err| format!("in_process target: {err}"))?,
+        Target::codec_only().map_err(|err| format!("codec_only target: {err}"))?,
+        Target::native(plugin)
+            .await
+            .map_err(|err| format!("native target ({}): {err}", plugin.display()))?,
+    ])
+}
+
+// ---- locating and vetting the plugin ---------------------------------------------------------------
+
+/// The command that builds the plugin the way the benchmark needs it.
+pub const OPTIMIZED_BUILD_COMMAND: &str = "cargo build --release -p querymt-native-plugin-fixture";
+
+/// Finds the plugin library: `QMT_NATIVE_FIXTURE_PATH` when set, otherwise the `cdylib` of a
+/// nested `cargo build`. The build is optimized (`--release`) when this crate itself is, so the
+/// benchmark and the report get an optimized plugin.
+///
+/// # Errors
+///
+/// Returns a message when the variable names no file, the build fails or it produces no library.
+pub fn fixture_library() -> Result<PathBuf, String> {
+    static LIBRARY: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    LIBRARY.get_or_init(locate_fixture_library).clone()
+}
+
+/// How long the nested build may wait for the lock of the target directory while another cargo
+/// process holds it. Past this it fails instead of waiting for ever.
+const LOCK_WAIT_LIMIT: Duration = Duration::from_secs(180);
+
+/// How long the nested build may take in all. A first build compiles the plugin's own feature
+/// set of `querymt`; later builds only find everything fresh.
+const BUILD_TIME_LIMIT: Duration = Duration::from_secs(15 * 60);
+
+/// Whether cargo (or nextest) sets `name` for the running test, benchmark or example. The
+/// nested cargo must not inherit these: build scripts that declare them with
+/// `rerun-if-env-changed` (ring declares `OUT_DIR`, `CARGO_MANIFEST_DIR` and `CARGO_PKG_NAME`)
+/// would see other values than in the outer build, and the two builds would keep rebuilding the
+/// same dependencies for each other.
+fn set_for_the_running_crate(name: &str) -> bool {
+    matches!(
+        name,
+        "OUT_DIR"
+            | "CARGO_MANIFEST_DIR"
+            | "CARGO_MANIFEST_PATH"
+            | "CARGO_MANIFEST_LINKS"
+            | "CARGO_CRATE_NAME"
+            | "CARGO_BIN_NAME"
+            | "CARGO_PRIMARY_PACKAGE"
+            | "CARGO_TARGET_TMPDIR"
+            | "CARGO_RUSTC_CURRENT_DIR"
+    ) || name.starts_with("CARGO_PKG_")
+        || name.starts_with("CARGO_BIN_EXE_")
+}
+
+fn locate_fixture_library() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("QMT_NATIVE_FIXTURE_PATH") {
+        let path = PathBuf::from(path);
+        return if path.is_file() {
+            Ok(path)
+        } else {
+            Err(format!(
+                "QMT_NATIVE_FIXTURE_PATH names {}, which is not a file",
+                path.display()
+            ))
+        };
+    }
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut command = Command::new(cargo);
+    command
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "build",
+            "-p",
+            "querymt-native-plugin-fixture",
+            "--lib",
+            "--message-format=json",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if !cfg!(debug_assertions) {
+        command.arg("--release");
+    }
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(set_for_the_running_crate) {
+            command.env_remove(&name);
+        }
+    }
+    let stdout = run_bounded_build(command)?;
+    cdylib_from_cargo_messages(&String::from_utf8_lossy(&stdout))
+        .ok_or_else(|| "cargo built no cdylib for querymt-native-plugin-fixture".to_string())
+}
+
+/// Runs the nested build within [`BUILD_TIME_LIMIT`], and within [`LOCK_WAIT_LIMIT`] while cargo
+/// reports that it waits for a lock. Returns the JSON messages cargo wrote to stdout.
+///
+/// Both pipes are drained on their own threads, so cargo never blocks on a full pipe. A build
+/// that fails or runs out of time is reported with cargo's stderr.
+fn run_bounded_build(mut command: Command) -> Result<Vec<u8>, String> {
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("cannot run cargo to build the fixture plugin: {err}"))?;
+    // cargo's stderr, and since when its last line says it waits for a lock.
+    let progress = Arc::new(Mutex::new((String::new(), None::<Instant>)));
+    let stderr_reader = child.stderr.take().map(|stderr| {
+        let progress = Arc::clone(&progress);
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                let mut progress = progress.lock().unwrap_or_else(PoisonError::into_inner);
+                progress.1 = line
+                    .contains("Blocking waiting for file lock")
+                    .then(Instant::now);
+                progress.0.push_str(&line);
+                progress.0.push('\n');
+            }
+        })
+    });
+    let stdout_reader = child.stdout.take().map(|mut stdout| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            // A read error leaves the messages read so far; the cdylib lookup reports the rest.
+            let _ = stdout.read_to_end(&mut bytes);
+            bytes
+        })
+    });
+    let started = Instant::now();
+    let outcome = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(err) => break Err(format!("waiting for cargo failed: {err}")),
+        }
+        let blocked_since = progress.lock().unwrap_or_else(PoisonError::into_inner).1;
+        if blocked_since.is_some_and(|since| since.elapsed() > LOCK_WAIT_LIMIT) {
+            break Err(format!(
+                "building the fixture plugin waited more than {} s for a lock that another \
+                 cargo process holds",
+                LOCK_WAIT_LIMIT.as_secs()
+            ));
+        }
+        if started.elapsed() > BUILD_TIME_LIMIT {
+            break Err(format!(
+                "building the fixture plugin took more than {} s",
+                BUILD_TIME_LIMIT.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if outcome.is_err() {
+        // Ends the build, which closes its pipes and lets the readers finish.
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    if let Some(reader) = stderr_reader {
+        let _ = reader.join();
+    }
+    let stdout = stdout_reader
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    let stderr = std::mem::take(&mut progress.lock().unwrap_or_else(PoisonError::into_inner).0);
+    match outcome {
+        Ok(status) if status.success() => Ok(stdout),
+        Ok(status) => Err(format!(
+            "building the fixture plugin failed ({status}):\n{stderr}"
+        )),
+        Err(reason) => Err(format!(
+            "{reason}; build it with `cargo build -p querymt-native-plugin-fixture --lib` (add \
+             `--release` for the benchmark) and set QMT_NATIVE_FIXTURE_PATH to the library, or \
+             retry when no other cargo command uses the target directory:\n{stderr}"
+        )),
+    }
+}
+
+/// The fixture's shared library named by the last matching `compiler-artifact` message.
+fn cdylib_from_cargo_messages(stdout: &str) -> Option<PathBuf> {
+    stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["reason"] == "compiler-artifact")
+        .filter(|message| {
+            message["package_id"]
+                .as_str()
+                .is_some_and(|id| id.contains("querymt-native-plugin-fixture"))
+                && message["target"]["crate_types"]
+                    .as_array()
+                    .is_some_and(|types| types.iter().any(|t| t == "cdylib"))
+        })
+        .filter_map(|message| {
+            message["filenames"].as_array()?.iter().find_map(|name| {
+                let name = Path::new(name.as_str()?);
+                (name.extension()? == std::env::consts::DLL_EXTENSION).then(|| name.to_path_buf())
+            })
+        })
+        .next_back()
+}
+
+/// Refuses a plugin built without optimizations.
+///
+/// # Errors
+///
+/// Returns a message naming the plugin file and the build command when `opt_level` is `0`.
+pub fn refuse_unoptimized(plugin: &Path, opt_level: &str) -> Result<(), String> {
+    if opt_level == "0" {
+        Err(format!(
+            "refusing to time {}: the plugin was built without optimizations (opt-level 0); \
+             build it with `{OPTIMIZED_BUILD_COMMAND}` and point QMT_NATIVE_FIXTURE_PATH at the \
+             result, or unset the variable to let the benchmark build it",
+            plugin.display()
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Longest time one untimed case run or `stats` read may take. A call or stream that never ends
+/// (a lost `done` or `resume`) then fails with a message naming it, instead of hanging the
+/// benchmark, the report or a test. The slowest run, a 16 MiB case in a debug build, takes a few
+/// seconds.
+pub const CALL_TIME_LIMIT: Duration = Duration::from_secs(60);
+
+/// Awaits `future` for at most [`CALL_TIME_LIMIT`]. Timed loops do not use it, because the timer
+/// would be part of the measurement.
+///
+/// # Errors
+///
+/// Returns the error of `future`, or an [`LLMError::GenericError`] naming `what` when the limit
+/// passes first.
+pub async fn within_call_time_limit<T>(
+    what: impl FnOnce() -> String,
+    future: impl Future<Output = Result<T, LLMError>>,
+) -> Result<T, LLMError> {
+    tokio::time::timeout(CALL_TIME_LIMIT, future)
+        .await
+        .unwrap_or_else(|_| {
+            Err(LLMError::GenericError(format!(
+                "{} did not finish within {} s",
+                what(),
+                CALL_TIME_LIMIT.as_secs()
+            )))
+        })
+}
+
+/// The counters of the plugin that `provider` talks to, read through its `stats` command.
+///
+/// # Errors
+///
+/// Returns the provider's error, a plugin error when the answer is not [`Stats`] JSON, or an
+/// error when the call takes longer than [`CALL_TIME_LIMIT`].
+pub async fn plugin_stats(provider: &dyn LLMProvider) -> Result<Stats, LLMError> {
+    let messages = text_request("stats");
+    let output = within_call_time_limit(
+        || "the stats call".to_string(),
+        provider.chat(&ChatCall::new(&messages)),
+    )
+    .await?;
+    serde_json::from_str(&output.text().unwrap_or_default())
+        .map_err(|err| LLMError::PluginError(format!("stats answer is not JSON: {err}")))
+}
+
+/// Stops with an error unless the plugin behind `target` (loaded from `plugin`) was built with
+/// optimizations. Benchmarks and the report call it before timing anything.
+///
+/// # Errors
+///
+/// Returns the message of [`refuse_unoptimized`], or the failure to read the plugin's stats.
+pub async fn require_optimized_plugin(target: &Target, plugin: &Path) -> Result<(), String> {
+    let stats = plugin_stats(&*target.provider)
+        .await
+        .map_err(|err| format!("cannot read stats of {}: {err}", plugin.display()))?;
+    refuse_unoptimized(plugin, &stats.opt_level)
 }
 
 // ---- codec-only path ---------------------------------------------------------------------------
@@ -850,24 +1165,30 @@ pub async fn execute_prepared(
     }
 }
 
-/// Builds the payload and runs `workload` once on `target`.
+/// Builds the payload and runs `workload` once on `target`, within [`CALL_TIME_LIMIT`].
 ///
 /// # Errors
 ///
-/// Same as [`execute_prepared`].
+/// Same as [`execute_prepared`], or an error when the run takes longer than [`CALL_TIME_LIMIT`].
 pub async fn execute(
     workload: Workload,
     target: &Target,
     verify: bool,
 ) -> Result<CaseRun, LLMError> {
-    execute_prepared(workload, &workload.prepare(), target, verify).await
+    let payload = workload.prepare();
+    within_call_time_limit(
+        || format!("{workload:?} on path {}", target.path.name()),
+        execute_prepared(workload, &payload, target, verify),
+    )
+    .await
 }
 
 /// Runs `case` once on `target` with full verification.
 ///
 /// # Errors
 ///
-/// Returns the provider's error.
+/// Returns the provider's error, or an error when the run takes longer than
+/// [`CALL_TIME_LIMIT`].
 pub async fn run_case_once(case: &Case, target: &Target) -> Result<CaseRun, LLMError> {
     execute(case.workload, target, true).await
 }
@@ -1141,4 +1462,256 @@ impl CodecFixture {
             }
         }
     }
+}
+
+// ---- report ---------------------------------------------------------------------------------------------
+
+/// Number of calls the report times per latency case and path.
+pub const REPORT_CALLS: usize = 1000;
+
+/// Tail latency of one case on one path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Summary {
+    /// Median.
+    pub p50: Duration,
+    /// 90th percentile.
+    pub p90: Duration,
+    /// 99th percentile.
+    pub p99: Duration,
+    /// Slowest sample.
+    pub max: Duration,
+}
+
+/// The nearest-rank percentile `percent` (0 to 100) of `sorted`, which must be sorted ascending.
+///
+/// # Panics
+///
+/// Panics when `sorted` is empty.
+#[must_use]
+pub fn percentile(sorted: &[Duration], percent: f64) -> Duration {
+    assert!(!sorted.is_empty(), "no samples");
+    let rank = ((percent / 100.0) * sorted.len() as f64).ceil() as usize;
+    sorted[rank.clamp(1, sorted.len()) - 1]
+}
+
+/// Sorts `samples` and returns their percentiles.
+///
+/// # Panics
+///
+/// Panics when `samples` is empty.
+#[must_use]
+pub fn summarize(samples: &mut [Duration]) -> Summary {
+    samples.sort_unstable();
+    Summary {
+        p50: percentile(samples, 50.0),
+        p90: percentile(samples, 90.0),
+        p99: percentile(samples, 99.0),
+        max: samples[samples.len() - 1],
+    }
+}
+
+/// Mebibytes per second for `bytes` moved in `elapsed`.
+#[must_use]
+pub fn mib_per_second(bytes: u64, elapsed: Duration) -> f64 {
+    bytes as f64 / f64::from(1u32 << 20) / elapsed.as_secs_f64()
+}
+
+fn format_duration(duration: Duration) -> String {
+    let nanos = duration.as_nanos();
+    if nanos < 1_000 {
+        format!("{nanos} ns")
+    } else if nanos < 1_000_000 {
+        format!("{:.1} µs", nanos as f64 / 1e3)
+    } else if nanos < 1_000_000_000 {
+        format!("{:.2} ms", nanos as f64 / 1e6)
+    } else {
+        format!("{:.2} s", nanos as f64 / 1e9)
+    }
+}
+
+fn table(header: &str, rows: impl Iterator<Item = (String, [String; 3])>) -> String {
+    let mut out = format!("| {header} | in_process | codec_only | native |\n|---|---|---|---|\n");
+    for (label, [in_process, codec_only, native]) in rows {
+        out.push_str(&format!(
+            "| {label} | {in_process} | {codec_only} | {native} |\n"
+        ));
+    }
+    out
+}
+
+/// Markdown table of latency rows: one row per case, the three paths side by side, each cell
+/// `p50 / p90 / p99 / max`. Rows are `(case label, summaries in `BenchPath::ALL` order)`.
+#[must_use]
+pub fn render_latency_table(rows: &[(String, [Summary; 3])]) -> String {
+    table(
+        "case (p50 / p90 / p99 / max)",
+        rows.iter().map(|(label, summaries)| {
+            (
+                label.clone(),
+                summaries.map(|s| {
+                    format!(
+                        "{} / {} / {} / {}",
+                        format_duration(s.p50),
+                        format_duration(s.p90),
+                        format_duration(s.p99),
+                        format_duration(s.max)
+                    )
+                }),
+            )
+        }),
+    )
+}
+
+/// Markdown table of bandwidth rows: one row per case, the three paths side by side, in MiB/s.
+/// Rows are `(case label, MiB/s in `BenchPath::ALL` order)`.
+#[must_use]
+pub fn render_bandwidth_table(rows: &[(String, [f64; 3])]) -> String {
+    table(
+        "case (MiB/s)",
+        rows.iter()
+            .map(|(label, values)| (label.clone(), values.map(|v| format!("{v:.1} MiB/s")))),
+    )
+}
+
+/// Whether the report shows `case` as tail latency (rather than bandwidth).
+fn is_latency_case(case: &Case) -> bool {
+    matches!(case.group, "latency" | "history" | "call_return")
+}
+
+/// Times `calls` runs of `case` on `target`, one sample per call. For `call_return` the sample
+/// is the time of the first poll; otherwise the time of the whole round trip.
+///
+/// # Errors
+///
+/// Returns the provider's error.
+pub async fn measure_latency(
+    case: &Case,
+    target: &Target,
+    calls: usize,
+) -> Result<Vec<Duration>, LLMError> {
+    let payload = case.workload.prepare();
+    let mut samples = Vec::with_capacity(calls);
+    // Warm-up: first calls pay for lazily created threads and buffers.
+    for _ in 0..(calls / 20).max(5) {
+        execute_prepared(case.workload, &payload, target, false).await?;
+    }
+    for _ in 0..calls {
+        let start = std::time::Instant::now();
+        match (case.workload, &payload) {
+            (Workload::CallReturn { .. }, Payload::Messages(messages)) => {
+                let chat_call = ChatCall::new(messages);
+                let future = target.provider.chat(&chat_call);
+                let mut future = std::pin::pin!(future);
+                let pending = poll_once_is_pending(&mut future);
+                samples.push(start.elapsed());
+                std::hint::black_box(pending);
+            }
+            _ => {
+                std::hint::black_box(
+                    execute_prepared(case.workload, &payload, target, false).await?,
+                );
+                samples.push(start.elapsed());
+            }
+        }
+    }
+    Ok(samples)
+}
+
+/// MiB per second of `case` on `target`: it repeats the case for about `budget` (at least
+/// three runs) and divides the payload bytes by the elapsed time.
+///
+/// # Errors
+///
+/// Returns the provider's error.
+pub async fn measure_bandwidth(
+    case: &Case,
+    target: &Target,
+    budget: Duration,
+) -> Result<f64, LLMError> {
+    let Some(CaseThroughput::Bytes(bytes)) = case.throughput() else {
+        return Err(LLMError::InvalidRequest(format!(
+            "{} has no byte throughput",
+            case.label()
+        )));
+    };
+    let payload = case.workload.prepare();
+    execute_prepared(case.workload, &payload, target, false).await?;
+    let start = std::time::Instant::now();
+    let mut runs = 0u64;
+    while runs < 3 || start.elapsed() < budget {
+        std::hint::black_box(execute_prepared(case.workload, &payload, target, false).await?);
+        runs += 1;
+    }
+    Ok(mib_per_second(bytes * runs, start.elapsed()))
+}
+
+/// Runs the report cases on all three paths and renders the Markdown report: a header naming
+/// the plugin and the machine, the latency table and the bandwidth table.
+///
+/// # Errors
+///
+/// Returns a message when the plugin cannot be loaded, was built without optimizations, a
+/// path disagrees with another on a case, or a measurement fails.
+pub async fn run_report(plugin: &Path, calls: usize) -> Result<String, String> {
+    let targets = all_targets(plugin).await?;
+    let native = targets.last().ok_or("no native target")?;
+    require_optimized_plugin(native, plugin).await?;
+    let stats = plugin_stats(&*native.provider)
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let mut latency_rows = Vec::new();
+    let mut bandwidth_rows = Vec::new();
+    for case in cases() {
+        let is_latency = is_latency_case(&case);
+        if !is_latency && case.group != "bandwidth" {
+            continue;
+        }
+        // The same equality check as the benchmark, before timing the case.
+        check_case(&case, &targets).await?;
+        if is_latency {
+            let mut summaries = Vec::new();
+            for target in &targets {
+                let mut samples = measure_latency(&case, target, calls)
+                    .await
+                    .map_err(|err| format!("{} on {}: {err}", case.label(), target.path.name()))?;
+                summaries.push(summarize(&mut samples));
+            }
+            let summaries: [Summary; 3] = summaries
+                .try_into()
+                .map_err(|_| "expected three paths".to_string())?;
+            latency_rows.push((case.label(), summaries));
+        } else {
+            let mut values = Vec::new();
+            for target in &targets {
+                values.push(
+                    measure_bandwidth(&case, target, Duration::from_millis(500))
+                        .await
+                        .map_err(|err| {
+                            format!("{} on {}: {err}", case.label(), target.path.name())
+                        })?,
+                );
+            }
+            let values: [f64; 3] = values
+                .try_into()
+                .map_err(|_| "expected three paths".to_string())?;
+            bandwidth_rows.push((case.label(), values));
+        }
+    }
+
+    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    Ok(format!(
+        "# Native plugin interface report\n\n\
+         - plugin: `{}`\n- plugin compiler: `{}`, opt-level {}\n- host: {} {}, {} CPUs\n\
+         - calls per latency case and path: {calls}\n\n\
+         ## Latency\n\n{}\n## Bandwidth\n\n{}",
+        plugin.display(),
+        stats.rustc,
+        stats.opt_level,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        cpus,
+        render_latency_table(&latency_rows),
+        render_bandwidth_table(&bandwidth_rows),
+    ))
 }

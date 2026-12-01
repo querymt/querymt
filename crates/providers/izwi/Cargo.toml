@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 default = ["native"]
-native = ["querymt", "querymt/tracing"]
+native = ["querymt", "querymt/tracing", "querymt/native-plugin"]
 cuda = ["izwi-core/cuda"]
 metal = ["izwi-core/metal"]
 accelerate = ["izwi-core/accelerate"]

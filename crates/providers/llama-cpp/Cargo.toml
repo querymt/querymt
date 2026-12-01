@@ -15,7 +15,7 @@ type = "native"
 [features]
 default = ["native"]
 api = ["querymt", "querymt/tracing"]
-native = ["api", "common", "openmp"]
+native = ["api", "common", "openmp", "querymt/native-plugin"]
 common = ["llama-cpp-2/common", "llama-cpp-2/mtmd", "llama-cpp-2/llguidance", "dep:llguidance", "dep:toktrie"]
 llguidance = ["common"]
 cuda = ["api", "common", "llama-cpp-2/cuda"]

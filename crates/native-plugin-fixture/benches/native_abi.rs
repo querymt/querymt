@@ -15,8 +15,9 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 use querymt::LLMProvider;
 use querymt::chat::ChatCall;
 use querymt_native_plugin_fixture::bench_support::{
-    CODEC_PAYLOADS, Case, CaseThroughput, CodecFixture, CodecOp, Format, Target, Workload, cases,
-    check_case, execute_prepared, history, poll_once_is_pending,
+    CODEC_PAYLOADS, Case, CaseThroughput, CodecFixture, CodecOp, Format, Target, Workload,
+    all_targets, cases, check_case, execute_prepared, fixture_library, history,
+    poll_once_is_pending, require_optimized_plugin,
 };
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -27,12 +28,22 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("benchmark runtime")
 }
 
-/// One target per path, in report order.
+/// Stops the run with a message; a benchmark that cannot be trusted reports no timings.
+fn stop(message: &str) -> ! {
+    eprintln!("error: {message}");
+    std::process::exit(1);
+}
+
+/// One target per path, in report order. Stops when the plugin cannot be found or loaded, or
+/// was built without optimizations.
 async fn build_targets() -> Vec<Target> {
-    vec![
-        Target::in_process().expect("in-process target"),
-        Target::codec_only().expect("codec-only target"),
-    ]
+    let plugin = fixture_library().unwrap_or_else(|err| stop(&err));
+    let targets = all_targets(&plugin).await.unwrap_or_else(|err| stop(&err));
+    let native = targets.last().expect("the native target is last");
+    if let Err(err) = require_optimized_plugin(native, &plugin).await {
+        stop(&err);
+    }
+    targets
 }
 
 /// Time on the calling thread until a chat call first yields, summed over `iters` calls.
@@ -61,9 +72,10 @@ fn bench_cases(c: &mut Criterion, rt: &tokio::runtime::Runtime, targets: &[Targe
     for group_name in groups {
         let mut group = c.benchmark_group(group_name);
         for case in all.iter().filter(|case| case.group == group_name) {
-            // The equality check runs before any timing: a path that disagrees aborts the run.
+            // The equality check runs on all three paths before any timing: a path that
+            // disagrees aborts the run.
             if let Err(err) = rt.block_on(check_case(case, targets)) {
-                panic!("{err}");
+                stop(&err);
             }
             match case.throughput() {
                 Some(CaseThroughput::Elements(n)) => group.throughput(Throughput::Elements(n)),

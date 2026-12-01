@@ -15,7 +15,7 @@ type = "native"
 [features]
 default = ["native"]
 api = ["querymt", "querymt/tracing"]
-native = ["api"]
+native = ["api", "querymt/native-plugin"]
 cuda = ["mistralrs/cuda"]
 cudnn = ["mistralrs/cudnn"]
 metal = ["mistralrs/metal"]

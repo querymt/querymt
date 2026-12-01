@@ -58,16 +58,8 @@ impl LLMProviderFactory for MistralRSFactory {
     }
 }
 
+/// Native plugin exports (`querymt_native_plugin_abi`, `querymt_native_plugin`).
 #[cfg(feature = "native")]
-#[unsafe(no_mangle)]
-pub extern "C" fn querymt_plugin_api() -> u32 {
-    querymt::plugin::NATIVE_PLUGIN_API
-}
-
-#[cfg(feature = "native")]
-#[unsafe(no_mangle)]
-pub extern "C" fn plugin_factory() -> *mut dyn LLMProviderFactory {
-    Box::into_raw(Box::new(MistralRSFactory {
-        model_cache: std::sync::Mutex::new(None),
-    })) as *mut _
-}
+querymt::export_native_plugin!(MistralRSFactory {
+    model_cache: std::sync::Mutex::new(None),
+});

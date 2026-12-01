@@ -1,4 +1,5 @@
 use crate::error::LLMError;
+use crate::plugin::NATIVE_PLUGIN_ABI;
 use anyhow::anyhow;
 use docker_credential::{CredentialRetrievalError, DockerCredential};
 use futures::StreamExt;
@@ -25,6 +26,7 @@ use sigstore::trust::{ManualTrustRoot, TrustRoot};
 use std::collections::BTreeMap;
 use std::env::consts::{ARCH, OS};
 use std::fs;
+use std::future::Future;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -117,6 +119,277 @@ fn eligible_cached_blob(cache_path: &Path, metadata: &CacheMetadata) -> Option<P
     cache_metadata_has_integrity_digest(metadata)
         .then(|| get_blob_path(cache_path, &metadata.manifest_digest, &metadata.filename))
         .filter(|path| path.exists())
+}
+
+// ── Native plugin ABI check ───────────────────────────────────────────────────
+
+/// Annotation that names the native plugin ABI version a published native artifact was built for.
+const PLUGIN_API_ANNOTATION: &str = "mt.query.plugin.api";
+
+/// Annotation that names the feature tag (`metal`, `cuda`, ...) of a published native artifact.
+const PLUGIN_FEATURE_ANNOTATION: &str = "mt.query.plugin.feature";
+
+/// A native artifact that declares another native plugin ABI than the host's, or none.
+///
+/// The host raises it before it downloads the library layer, so a plugin it cannot call is
+/// never stored or loaded. Both variants name the reference, the artifact's ABI (or its
+/// absence), the host's ABI and the release tag for the host's own version, and say that
+/// updating the host is the alternative to pinning that tag.
+#[derive(Debug, thiserror::Error)]
+pub enum AbiMismatch {
+    /// The manifest the registry serves declares another ABI, or none.
+    #[error(
+        "native plugin {reference} {}, but this host uses native plugin ABI {host_abi}; pin \
+         {release_tag}, the plugin of this host's release, or update the host",
+        declared_abi_text(.artifact_abi.as_deref())
+    )]
+    Registry {
+        /// The OCI reference as pulled.
+        reference: String,
+        /// The `mt.query.plugin.api` value, or `None` when the annotation is missing.
+        artifact_abi: Option<String>,
+        /// The native plugin ABI of this host.
+        host_abi: u32,
+        /// The release tag of the host's own version, for the artifact's feature.
+        release_tag: String,
+    },
+    /// The cached artifact declares another ABI, or none, and pulling the reference again failed.
+    #[error(
+        "the cached native plugin for {reference} {}, but this host uses native plugin ABI \
+         {host_abi}, and pulling it again failed ({pull_failure}); pin {release_tag}, the plugin \
+         of this host's release, or update the host",
+        declared_abi_text(.artifact_abi.as_deref())
+    )]
+    Cached {
+        /// The OCI reference as pulled.
+        reference: String,
+        /// The `mt.query.plugin.api` value of the cached artifact, or `None` when it has none.
+        artifact_abi: Option<String>,
+        /// The native plugin ABI of this host.
+        host_abi: u32,
+        /// The release tag of the host's own version, for the artifact's feature.
+        release_tag: String,
+        /// Why pulling the reference again failed.
+        pull_failure: String,
+    },
+}
+
+impl AbiMismatch {
+    /// The mismatch of a cached artifact, reported because pulling the reference again failed.
+    fn after_failed_pull(self, pull_failure: &dyn std::error::Error) -> Self {
+        let (Self::Registry {
+            reference,
+            artifact_abi,
+            host_abi,
+            release_tag,
+        }
+        | Self::Cached {
+            reference,
+            artifact_abi,
+            host_abi,
+            release_tag,
+            ..
+        }) = self;
+        Self::Cached {
+            reference,
+            artifact_abi,
+            host_abi,
+            release_tag,
+            pull_failure: pull_failure.to_string(),
+        }
+    }
+}
+
+fn declared_abi_text(abi: Option<&str>) -> String {
+    match abi {
+        Some(abi) => format!("declares native plugin ABI {abi}"),
+        None => "declares no native plugin ABI".to_string(),
+    }
+}
+
+/// The release tag of `host_version` for an artifact with `feature`:
+/// `<registry>/<repository>:<X.Y.Z>-<feature>`, or `<registry>/<repository>:<X.Y.Z>` without a
+/// feature. `X.Y.Z` is `host_version` without pre-release and build parts.
+fn release_tag(reference: &Reference, feature: Option<&str>, host_version: &str) -> String {
+    let version = host_version
+        .split(['-', '+'])
+        .next()
+        .unwrap_or(host_version);
+    let repository = format!("{}/{}", reference.registry(), reference.repository());
+    match feature.filter(|feature| !feature.is_empty()) {
+        Some(feature) => format!("{repository}:{version}-{feature}"),
+        None => format!("{repository}:{version}"),
+    }
+}
+
+fn check_abi(
+    reference: &Reference,
+    annotations: &BTreeMap<String, String>,
+    host_abi: u32,
+    host_version: &str,
+) -> Result<(), AbiMismatch> {
+    let declared = annotations.get(PLUGIN_API_ANNOTATION).map(String::as_str);
+    if declared == Some(host_abi.to_string().as_str()) {
+        return Ok(());
+    }
+    let feature = annotations
+        .get(PLUGIN_FEATURE_ANNOTATION)
+        .map(String::as_str);
+    Err(AbiMismatch::Registry {
+        reference: reference.whole(),
+        artifact_abi: declared.map(str::to_owned),
+        host_abi,
+        release_tag: release_tag(reference, feature, host_version),
+    })
+}
+
+/// Checks that a native artifact declares the host's native plugin ABI.
+///
+/// `annotations` are those of the platform manifest, or of the cache entry made from it. The
+/// caller skips Wasm artifacts, which are not subject to this check.
+///
+/// # Errors
+///
+/// Returns [`AbiMismatch`] when the `mt.query.plugin.api` annotation is missing or names
+/// another ABI.
+pub fn check_native_manifest_abi(
+    reference: &Reference,
+    annotations: &BTreeMap<String, String>,
+) -> Result<(), AbiMismatch> {
+    check_abi(
+        reference,
+        annotations,
+        NATIVE_PLUGIN_ABI,
+        env!("CARGO_PKG_VERSION"),
+    )
+}
+
+/// Chooses between a cached artifact and a fresh pull of `reference`.
+///
+/// A cached native artifact whose ABI is not the host's is never loaded: `pull` runs as if
+/// nothing were cached, and when it fails the error is the cached artifact's [`AbiMismatch`],
+/// carrying the failure. Any other cached artifact (Wasm, or native for the host's ABI) is
+/// handled by `load_cached`.
+///
+/// # Errors
+///
+/// Returns the error of `load_cached`, or of `pull` when the cache is not usable and the pull
+/// fails, in which case it is an [`AbiMismatch`].
+async fn artifact_from_cache_or_registry<L, LF, P, PF>(
+    reference: &Reference,
+    plugin_type: PluginType,
+    cached_annotations: &BTreeMap<String, String>,
+    load_cached: L,
+    pull: P,
+) -> Result<ProviderPlugin, Box<dyn std::error::Error>>
+where
+    L: FnOnce() -> LF,
+    LF: Future<Output = Result<ProviderPlugin, Box<dyn std::error::Error>>>,
+    P: FnOnce() -> PF,
+    PF: Future<Output = Result<ProviderPlugin, Box<dyn std::error::Error>>>,
+{
+    let mismatch = match plugin_type {
+        PluginType::Native => check_native_manifest_abi(reference, cached_annotations).err(),
+        PluginType::Wasm => None,
+    };
+    match mismatch {
+        None => load_cached().await,
+        Some(mismatch) => {
+            log::info!(
+                "Cached plugin for {} is for another native plugin ABI; pulling it again.",
+                reference.whole()
+            );
+            pull()
+                .await
+                .map_err(|failure| mismatch.after_failed_pull(&*failure).into())
+        }
+    }
+}
+
+/// Stores a pulled artifact in the plugin cache and returns it.
+///
+/// The steps run in an order that leaves the cache entry of the reference as it was when any
+/// of them fails: the ABI check of a native manifest, the download (`fetch` returns the file
+/// name and a temporary file), the move of the file under its manifest digest, and last the
+/// metadata of the reference.
+///
+/// # Errors
+///
+/// Returns an [`AbiMismatch`] before `fetch` runs when a native manifest declares another ABI,
+/// or the error of `fetch`, of the file move, of hashing or of the metadata write.
+async fn store_pulled_artifact<F, Fut>(
+    reference: &Reference,
+    cache_path: &Path,
+    metadata_path: &Path,
+    manifest_digest: &str,
+    plugin_type: PluginType,
+    annotations: &BTreeMap<String, String>,
+    fetch: F,
+) -> Result<ProviderPlugin, Box<dyn std::error::Error>>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<(String, NamedTempFile), Box<dyn std::error::Error>>>,
+{
+    if plugin_type == PluginType::Native {
+        check_native_manifest_abi(reference, annotations)?;
+    }
+
+    let (filename, temp_file) = fetch().await?;
+
+    let blob_path = get_blob_path(cache_path, manifest_digest, &filename);
+    let blob_dir = blob_path
+        .parent()
+        .ok_or("cache blob path has no parent directory")?;
+    fs::create_dir_all(blob_dir)?;
+
+    // Move the temp file to the final blob cache location
+    // Uses atomic rename when possible, falls back to copy for cross-device scenarios
+    persist_with_fallback(temp_file, &blob_path)?;
+
+    log::debug!("Populated OCI blob cache at: {}", blob_path.display());
+
+    let hash_path = blob_path.clone();
+    let file_sha256 = tokio::task::spawn_blocking(move || {
+        sha256_file(&hash_path).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("OCI plugin hashing task failed: {error}"))?
+    .map_err(|error| format!("Failed to hash OCI plugin: {error}"))?;
+
+    let metadata = CacheMetadata {
+        manifest_digest: manifest_digest.to_string(),
+        filename,
+        plugin_type_str: match plugin_type {
+            PluginType::Wasm => "extism".to_string(),
+            PluginType::Native => "native".to_string(),
+        },
+        file_sha256: Some(file_sha256.clone()),
+        annotations: annotations.clone(),
+        retrieved_at_unix: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+    };
+    write_cache_metadata(metadata_path, &metadata)?;
+
+    Ok(ProviderPlugin {
+        plugin_type,
+        file_path: blob_path,
+        manifest_digest: Some(manifest_digest.to_string()),
+        file_sha256: Some(file_sha256),
+        annotations: annotations.clone(),
+    })
+}
+
+/// Writes the metadata of a reference through a temporary file and a rename, so a failed write
+/// never leaves a truncated entry behind.
+fn write_cache_metadata(
+    metadata_path: &Path,
+    metadata: &CacheMetadata,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = metadata_path
+        .parent()
+        .ok_or("cache metadata path has no parent directory")?;
+    let mut temp_file = NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut temp_file, &serde_json::to_vec(metadata)?)?;
+    persist_with_fallback(temp_file, metadata_path)
 }
 
 fn build_auth(reference: &Reference) -> RegistryAuth {
@@ -539,8 +812,15 @@ fn persist_with_fallback(
                 log::debug!("Cross-device persist failed, falling back to copy");
                 // Get the temp file back from the error
                 let temp_file = persist_error.file;
-                // Copy to the target location
-                fs::copy(temp_file.path(), target)?;
+                // Copy into a temporary file next to the target and rename that into place, so
+                // a failed copy never leaves a partly written file at `target` (which can be the
+                // cached blob of another reference with the same digest).
+                let dir = target
+                    .parent()
+                    .ok_or("persist target has no parent directory")?;
+                let mut staged = NamedTempFile::new_in(dir)?;
+                std::io::copy(&mut fs::File::open(temp_file.path())?, &mut staged)?;
+                staged.persist(target)?;
                 // temp_file drops here, cleaning up the temporary file
                 Ok(())
             } else {
@@ -686,6 +966,18 @@ pub struct OciDownloader {
     trust_root: tokio::sync::OnceCell<Box<dyn TrustRoot + Send + Sync>>,
 }
 
+/// What one pull of a reference needs besides its cache entry.
+#[derive(Clone, Copy)]
+struct PullJob<'a> {
+    image_reference: &'a str,
+    reference: &'a Reference,
+    target_file_path: Option<&'a str>,
+    cache_path: &'a Path,
+    metadata_path: &'a Path,
+    verify_cached_file: bool,
+    progress: &'a OciProgressCallback,
+}
+
 impl OciDownloader {
     pub fn new(config: Option<OciDownloaderConfig>) -> Self {
         Self {
@@ -738,24 +1030,60 @@ impl OciDownloader {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
 
-        if !force_update
-            && let Some(meta) = &local_metadata
-            && cache_metadata_has_integrity_digest(meta)
-        {
-            let blob_path = get_blob_path(cache_path, &meta.manifest_digest, &meta.filename);
+        let job = PullJob {
+            image_reference,
+            reference: &reference,
+            target_file_path,
+            cache_path,
+            metadata_path: &metadata_path,
+            verify_cached_file,
+            progress: &progress,
+        };
+        let Some(meta) = local_metadata else {
+            return self.pull_from_registry(job, None).await;
+        };
+
+        // A cached native artifact for another ABI is never loaded: the reference is pulled as
+        // if nothing were cached, and a failed pull reports the cached artifact's ABI.
+        let plugin_type = match meta.plugin_type_str.as_str() {
+            "native" => PluginType::Native,
+            // An invalid type is reported by `load_from_cache`, as before.
+            _ => PluginType::Wasm,
+        };
+        let annotations = meta.annotations.clone();
+        artifact_from_cache_or_registry(
+            &reference,
+            plugin_type,
+            &annotations,
+            || self.load_cached_or_pull(job, meta, force_update),
+            || self.pull_from_registry(job, None),
+        )
+        .await
+    }
+
+    /// Returns the cached artifact when nothing calls for a pull, otherwise pulls with the cache
+    /// entry as the fallback for an up-to-date or unreachable registry.
+    async fn load_cached_or_pull(
+        &self,
+        job: PullJob<'_>,
+        meta: CacheMetadata,
+        force_update: bool,
+    ) -> Result<ProviderPlugin, Box<dyn std::error::Error>> {
+        if !force_update && cache_metadata_has_integrity_digest(&meta) {
+            let blob_path = get_blob_path(job.cache_path, &meta.manifest_digest, &meta.filename);
             if blob_path.exists() {
+                let verify_cached_file = job.verify_cached_file;
                 if verify_cached_file {
                     log::debug!("Found cached OCI plugin; verifying cached file SHA-256.");
                 } else {
                     log::debug!("Found cached OCI plugin; using fast cache validation.");
                 }
-                progress(OciDownloadProgress {
+                (job.progress)(OciDownloadProgress {
                     phase: OciDownloadPhase::Completed,
                     bytes_downloaded: 0,
                     bytes_total: None,
                     percent: Some(100.0),
                 });
-                let meta = meta.clone();
                 let cached = tokio::task::spawn_blocking(move || {
                     load_from_cache(&meta, &blob_path, verify_cached_file)
                         .map_err(|error| error.to_string())
@@ -765,13 +1093,33 @@ impl OciDownloader {
                 return cached.map_err(Into::into);
             }
         }
+        self.pull_from_registry(job, Some(meta)).await
+    }
+
+    /// Pulls the manifest of the reference and, unless the cache entry is up to date, downloads
+    /// and stores its plugin. `local_metadata` is the cache entry that may stand in for an
+    /// up-to-date or unreachable registry; `None` pulls as if nothing were cached.
+    async fn pull_from_registry(
+        &self,
+        job: PullJob<'_>,
+        local_metadata: Option<CacheMetadata>,
+    ) -> Result<ProviderPlugin, Box<dyn std::error::Error>> {
+        let PullJob {
+            image_reference,
+            reference,
+            target_file_path,
+            cache_path,
+            metadata_path,
+            verify_cached_file,
+            progress,
+        } = job;
 
         log::info!("Pulling {} ...", image_reference);
 
         let client_config = oci_client::client::ClientConfig::default();
         let client = Client::new(client_config);
 
-        let auth = build_auth(&reference);
+        let auth = build_auth(reference);
 
         // --- Signature verification phase ---
         if !self.config.insecure_skip_signature {
@@ -817,7 +1165,7 @@ impl OciDownloader {
             log::warn!("Signature verification disabled for {}", image_reference);
         }
 
-        match client.pull_manifest(&reference, &auth).await {
+        match client.pull_manifest(reference, &auth).await {
             Ok((live_manifest, live_digest)) => {
                 if let Some(meta) = &local_metadata
                     && cache_metadata_has_integrity_digest(meta)
@@ -939,53 +1287,39 @@ impl OciDownloader {
                     }
                 }
 
-                // --- Downloading phase (delegated to extract_file_and_content) ---
-                let (filename, temp_file) = extract_file_and_content(
-                    &client,
-                    &reference,
-                    &image_manifest,
+                // --- ABI check, download, persist and cache metadata ---
+                // The ABI of a native manifest is checked before anything is downloaded.
+                let annotations = image_manifest.annotations.clone().unwrap_or_default();
+                let plugin = store_pulled_artifact(
+                    reference,
+                    cache_path,
+                    metadata_path,
+                    &live_digest,
                     discovered_type,
-                    target_file_path,
-                    &progress,
+                    &annotations,
+                    || async {
+                        // --- Downloading phase (delegated to extract_file_and_content) ---
+                        let downloaded = extract_file_and_content(
+                            &client,
+                            reference,
+                            &image_manifest,
+                            discovered_type,
+                            target_file_path,
+                            progress,
+                        )
+                        .await?;
+
+                        // --- Persisting phase ---
+                        progress(OciDownloadProgress {
+                            phase: OciDownloadPhase::Persisting,
+                            bytes_downloaded: 0,
+                            bytes_total: None,
+                            percent: None,
+                        });
+                        Ok(downloaded)
+                    },
                 )
                 .await?;
-
-                // --- Persisting phase ---
-                progress(OciDownloadProgress {
-                    phase: OciDownloadPhase::Persisting,
-                    bytes_downloaded: 0,
-                    bytes_total: None,
-                    percent: None,
-                });
-
-                let blob_path = get_blob_path(cache_path, &live_digest, &filename);
-                fs::create_dir_all(blob_path.parent().unwrap())?;
-
-                // Move the temp file to the final blob cache location
-                // Uses atomic rename when possible, falls back to copy for cross-device scenarios
-                persist_with_fallback(temp_file, &blob_path)?;
-
-                log::debug!("Populated OCI blob cache at: {}", blob_path.display());
-
-                let hash_path = blob_path.clone();
-                let file_sha256 = tokio::task::spawn_blocking(move || {
-                    sha256_file(&hash_path).map_err(|error| error.to_string())
-                })
-                .await
-                .map_err(|error| format!("OCI plugin hashing task failed: {error}"))?
-                .map_err(|error| format!("Failed to hash OCI plugin: {error}"))?;
-                let new_metadata = CacheMetadata {
-                    manifest_digest: live_digest.clone(),
-                    filename: filename.clone(),
-                    plugin_type_str: match discovered_type {
-                        PluginType::Wasm => "extism".to_string(),
-                        PluginType::Native => "native".to_string(),
-                    },
-                    file_sha256: Some(file_sha256.clone()),
-                    annotations: image_manifest.annotations.clone().unwrap_or_default(),
-                    retrieved_at_unix: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-                };
-                fs::write(metadata_path, serde_json::to_vec(&new_metadata)?)?;
 
                 // --- Completed ---
                 progress(OciDownloadProgress {
@@ -995,13 +1329,7 @@ impl OciDownloader {
                     percent: Some(100.0),
                 });
 
-                Ok(ProviderPlugin {
-                    plugin_type: discovered_type,
-                    file_path: blob_path,
-                    manifest_digest: Some(live_digest.clone()),
-                    file_sha256: Some(file_sha256),
-                    annotations: image_manifest.annotations.clone().unwrap_or_default(),
-                })
+                Ok(plugin)
             }
             Err(e) => {
                 match e {
@@ -1187,7 +1515,7 @@ mod tests {
             filename: "plugin.so".to_string(),
             plugin_type_str: "native".to_string(),
             file_sha256: None,
-            annotations: BTreeMap::new(),
+            annotations: native_annotations(Some(&NATIVE_PLUGIN_ABI.to_string()), None),
             retrieved_at_unix: 1234567890,
         };
 
@@ -1199,6 +1527,7 @@ mod tests {
 
         assert!(matches!(result.plugin_type, PluginType::Native));
         assert_eq!(result.file_path, blob_path);
+        assert_eq!(result.annotations[PLUGIN_API_ANNOTATION], "3");
     }
 
     #[test]
@@ -1732,5 +2061,303 @@ B1jWUwVphCeKZF4rxpWioIOV2xqiOQGtE0D26WZ0pJsrCR75mQ8g276Y+A==
             issuer: "https://token.actions.githubusercontent.com".to_string(),
         };
         assert!(!vc.verify(&sl).unwrap());
+    }
+
+    // ── Native plugin ABI check ───────────────────────────────────────────────
+
+    type FetchResult = Result<(String, NamedTempFile), Box<dyn std::error::Error>>;
+    type PluginResult = Result<ProviderPlugin, Box<dyn std::error::Error>>;
+
+    fn llama_reference(tag: &str) -> Reference {
+        Reference::try_from(format!("ghcr.io/querymt/llama-cpp:{tag}")).unwrap()
+    }
+
+    /// Annotations of a native manifest, with the given ABI and feature when present.
+    fn native_annotations(api: Option<&str>, feature: Option<&str>) -> BTreeMap<String, String> {
+        let mut annotations = BTreeMap::new();
+        annotations.insert(PLUGIN_TYPE_ANNOTATION.to_string(), "native".to_string());
+        if let Some(api) = api {
+            annotations.insert(PLUGIN_API_ANNOTATION.to_string(), api.to_string());
+        }
+        if let Some(feature) = feature {
+            annotations.insert(PLUGIN_FEATURE_ANNOTATION.to_string(), feature.to_string());
+        }
+        annotations
+    }
+
+    /// A `fetch` that must not run: the library layer is never downloaded.
+    fn fetch_must_not_run() -> std::future::Ready<FetchResult> {
+        panic!("the library layer must not be downloaded")
+    }
+
+    /// A `load_cached` or `pull` that must not run.
+    fn plugin_must_not_run() -> std::future::Ready<PluginResult> {
+        panic!("this closure must not run")
+    }
+
+    fn plugin_file(name: &str, content: &[u8]) -> FetchResult {
+        let mut file = NamedTempFile::new().unwrap();
+        file.write_all(content).unwrap();
+        Ok((name.to_string(), file))
+    }
+
+    /// Stores `llama-cpp:stable-metal` for ABI 3 under `cache`, as an earlier successful pull
+    /// would have, and returns the path of its metadata.
+    async fn seed_cache(cache: &Path) -> PathBuf {
+        let metadata_path = cache.join("manifests").join("llama-cpp.json");
+        fs::create_dir_all(metadata_path.parent().unwrap()).unwrap();
+        store_pulled_artifact(
+            &llama_reference("stable-metal"),
+            cache,
+            &metadata_path,
+            "sha256:old",
+            PluginType::Native,
+            &native_annotations(Some("3"), Some("metal")),
+            || std::future::ready(plugin_file("libllama.so", b"abi 3 plugin")),
+        )
+        .await
+        .expect("seeding the cache");
+        metadata_path
+    }
+
+    /// What a following load sees: the cache entry of the reference and the file it names.
+    fn load_cached(cache: &Path, metadata_path: &Path) -> ProviderPlugin {
+        let meta: CacheMetadata =
+            serde_json::from_slice(&fs::read(metadata_path).unwrap()).unwrap();
+        let blob = eligible_cached_blob(cache, &meta).expect("the cached file exists");
+        load_from_cache(&meta, &blob, true).expect("the cached plugin loads")
+    }
+
+    fn assert_cache_entry_unchanged(cache: &Path, metadata_path: &Path, before: &[u8]) {
+        assert_eq!(fs::read(metadata_path).unwrap(), before);
+        let cached = load_cached(cache, metadata_path);
+        assert_eq!(fs::read(&cached.file_path).unwrap(), b"abi 3 plugin");
+        assert_eq!(cached.annotations[PLUGIN_API_ANNOTATION], "3");
+    }
+
+    #[tokio::test]
+    async fn artifact_built_for_another_abi() {
+        let cache = tempfile::tempdir().unwrap();
+        let metadata_path = cache.path().join("llama-cpp.json");
+
+        let error = store_pulled_artifact(
+            &llama_reference("stable-metal"),
+            cache.path(),
+            &metadata_path,
+            "sha256:new",
+            PluginType::Native,
+            &native_annotations(Some("2"), Some("metal")),
+            fetch_must_not_run,
+        )
+        .await
+        .unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            message.contains("ghcr.io/querymt/llama-cpp:stable-metal"),
+            "{message}"
+        );
+        assert!(message.contains("ABI 2"), "{message}");
+        assert!(message.contains("ABI 3"), "{message}");
+        assert!(!metadata_path.exists());
+    }
+
+    #[tokio::test]
+    async fn native_artifact_without_an_abi_annotation() {
+        let cache = tempfile::tempdir().unwrap();
+        let metadata_path = cache.path().join("llama-cpp.json");
+
+        let error = store_pulled_artifact(
+            &llama_reference("stable-metal"),
+            cache.path(),
+            &metadata_path,
+            "sha256:new",
+            PluginType::Native,
+            &native_annotations(None, Some("metal")),
+            fetch_must_not_run,
+        )
+        .await
+        .unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            message.contains("declares no native plugin ABI"),
+            "{message}"
+        );
+        assert!(!metadata_path.exists());
+    }
+
+    #[test]
+    fn release_host_on_the_stable_alias_after_an_abi_bump() {
+        let tag_of = |reference: &str, feature: Option<&str>, host_version: &str| {
+            let reference = Reference::try_from(reference).unwrap();
+            let annotations = native_annotations(Some("4"), feature);
+            match check_abi(&reference, &annotations, 3, host_version).unwrap_err() {
+                AbiMismatch::Registry {
+                    release_tag,
+                    host_abi: 3,
+                    ..
+                } => release_tag,
+                other => panic!("unexpected error {other:?}"),
+            }
+        };
+
+        assert_eq!(
+            tag_of(
+                "ghcr.io/querymt/llama-cpp:stable-metal",
+                Some("metal"),
+                "0.6.0"
+            ),
+            "ghcr.io/querymt/llama-cpp:0.6.0-metal"
+        );
+        assert_eq!(
+            tag_of("ghcr.io/querymt/llama-cpp:stable", None, "0.6.0"),
+            "ghcr.io/querymt/llama-cpp:0.6.0"
+        );
+        // Only the X.Y.Z part of the host's version names the release.
+        assert_eq!(
+            tag_of(
+                "ghcr.io/querymt/llama-cpp:latest-cuda",
+                Some("cuda"),
+                "0.6.1-rc.2"
+            ),
+            "ghcr.io/querymt/llama-cpp:0.6.1-cuda"
+        );
+
+        let message = check_abi(
+            &llama_reference("stable-metal"),
+            &native_annotations(Some("4"), Some("metal")),
+            3,
+            "0.6.0",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains("update the host"), "{message}");
+        assert!(
+            message.contains("ghcr.io/querymt/llama-cpp:0.6.0-metal"),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn cached_artifact_from_an_older_host() {
+        let error = artifact_from_cache_or_registry(
+            &llama_reference("stable-metal"),
+            PluginType::Native,
+            &native_annotations(Some("2"), Some("metal")),
+            plugin_must_not_run,
+            || std::future::ready(Err("registry unreachable".into())),
+        )
+        .await
+        .unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            message.contains("ghcr.io/querymt/llama-cpp:stable-metal"),
+            "{message}"
+        );
+        assert!(message.contains("ABI 2"), "{message}");
+        assert!(message.contains("ABI 3"), "{message}");
+        assert!(message.contains("registry unreachable"), "{message}");
+        assert!(matches!(
+            error.downcast_ref::<AbiMismatch>(),
+            Some(AbiMismatch::Cached { host_abi: 3, .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn stale_cached_artifact_is_replaced_when_the_registry_is_reachable() {
+        let pulled = ProviderPlugin {
+            plugin_type: PluginType::Native,
+            file_path: PathBuf::from("/cache/blobs/sha256_new/libllama.so"),
+            manifest_digest: Some("sha256:new".to_string()),
+            file_sha256: Some("hash".to_string()),
+            annotations: native_annotations(Some("3"), Some("metal")),
+        };
+
+        let result = artifact_from_cache_or_registry(
+            &llama_reference("stable-metal"),
+            PluginType::Native,
+            &native_annotations(Some("2"), Some("metal")),
+            plugin_must_not_run,
+            || std::future::ready(Ok(pulled.clone())),
+        )
+        .await
+        .expect("the pull succeeds");
+
+        assert_eq!(result.file_path, pulled.file_path);
+        assert_eq!(result.annotations[PLUGIN_API_ANNOTATION], "3");
+    }
+
+    #[tokio::test]
+    async fn cached_wasm_and_current_abi_artifacts_are_loaded_without_a_pull() {
+        // Wasm artifacts are not subject to the ABI check, whatever they are annotated with.
+        for (plugin_type, annotations) in [
+            (PluginType::Wasm, BTreeMap::new()),
+            (PluginType::Native, native_annotations(Some("3"), None)),
+        ] {
+            let cached = ProviderPlugin {
+                plugin_type,
+                file_path: PathBuf::from("/cache/plugin"),
+                manifest_digest: None,
+                file_sha256: None,
+                annotations: annotations.clone(),
+            };
+            let result = artifact_from_cache_or_registry(
+                &llama_reference("stable"),
+                plugin_type,
+                &annotations,
+                || std::future::ready(Ok(cached.clone())),
+                plugin_must_not_run,
+            )
+            .await
+            .expect("the cached artifact is used");
+            assert_eq!(result.file_path, cached.file_path);
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_update_keeps_the_cached_plugin() {
+        let cache = tempfile::tempdir().unwrap();
+        let metadata_path = seed_cache(cache.path()).await;
+        let before = fs::read(&metadata_path).unwrap();
+
+        // The registry now serves the tag for ABI 4.
+        let error = store_pulled_artifact(
+            &llama_reference("stable-metal"),
+            cache.path(),
+            &metadata_path,
+            "sha256:new",
+            PluginType::Native,
+            &native_annotations(Some("4"), Some("metal")),
+            fetch_must_not_run,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(error.downcast_ref::<AbiMismatch>().is_some(), "{error}");
+        assert_cache_entry_unchanged(cache.path(), &metadata_path, &before);
+    }
+
+    #[tokio::test]
+    async fn update_whose_download_fails_keeps_the_cached_plugin() {
+        let cache = tempfile::tempdir().unwrap();
+        let metadata_path = seed_cache(cache.path()).await;
+        let before = fs::read(&metadata_path).unwrap();
+
+        let error = store_pulled_artifact(
+            &llama_reference("stable-metal"),
+            cache.path(),
+            &metadata_path,
+            "sha256:new",
+            PluginType::Native,
+            &native_annotations(Some("3"), Some("metal")),
+            || std::future::ready(Err("connection reset".into())),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(error.to_string().contains("connection reset"), "{error}");
+        assert_cache_entry_unchanged(cache.path(), &metadata_path, &before);
     }
 }
