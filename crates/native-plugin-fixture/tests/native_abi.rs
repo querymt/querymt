@@ -707,6 +707,35 @@ async fn dropping_the_last_factory_releases_it() {
     assert_eq!(after.init_calls, before.init_calls + 1);
 }
 
+/// A cancelled stream that holds the last reference to a closed provider is drained by the
+/// factory release: the provider's destructor has run before the factory drop returns.
+#[tokio::test]
+async fn dropping_the_last_factory_drains_cancelled_streams() {
+    let factory = load_factory().await;
+    // Long enough that reading the stats below beats the destructor unless the release waited.
+    let slow = factory.from_config(r#"{"slow_drop_ms": 2000}"#).unwrap();
+    let before = stats(&*slow).await;
+    let mut chunks = stream(&*slow, "stream:100000").await.unwrap();
+    assert!(bounded("the first chunk", chunks.next()).await.is_some());
+
+    drop(slow);
+    // Let the plugin release its registry reference, so the stream's job is the last owner.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Dropping the unfinished stream cancels it; its job still owns the provider.
+    drop(chunks);
+    drop(factory);
+
+    let factory = load_factory().await;
+    let provider = open(&*factory, "{}");
+    let after = stats(&*provider).await;
+    assert_eq!(
+        after.providers_released,
+        before.providers_released + 1,
+        "the provider held by the cancelled stream was released before the factory"
+    );
+    assert_eq!(after.factories_released, before.factories_released + 1);
+}
+
 #[tokio::test]
 async fn same_library_configured_twice() {
     let path = fixture_library();

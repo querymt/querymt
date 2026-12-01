@@ -1,0 +1,72 @@
+name: Test native plugin ABI
+
+# The fast check of the native plugin interface: the fixture plugin is loaded
+# through the real host loader (chat, streaming, cancellation, panics, ABI
+# mismatch, ...). It runs only when something that crosses the interface can
+# have changed. Slower checks (other compilers, Miri, the benchmark) are in
+# test-native-abi-extended.yml.
+#
+# The path list is deliberately narrower than the other test workflows: it
+# leaves out Cargo.toml and Cargo.lock, which would start this job on every
+# dependency bump. The extended workflow runs the same tests weekly and so
+# catches drift that comes in through the lockfile.
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'crates/querymt/src/plugin/**'
+      # Types that are serialized across the interface.
+      - 'crates/querymt/src/chat/**'
+      - 'crates/querymt/src/completion/**'
+      - 'crates/querymt/src/embedding/**'
+      - 'crates/querymt/src/stt/**'
+      - 'crates/querymt/src/tts/**'
+      - 'crates/querymt/src/error.rs'
+      - 'crates/querymt/Cargo.toml'
+      - 'crates/native-plugin-fixture/**'
+      - '.github/actions/rust-setup/**'
+      - '.github/workflows/test-native-abi.yml'
+  pull_request:
+    paths:
+      - 'crates/querymt/src/plugin/**'
+      # Types that are serialized across the interface.
+      - 'crates/querymt/src/chat/**'
+      - 'crates/querymt/src/completion/**'
+      - 'crates/querymt/src/embedding/**'
+      - 'crates/querymt/src/stt/**'
+      - 'crates/querymt/src/tts/**'
+      - 'crates/querymt/src/error.rs'
+      - 'crates/querymt/Cargo.toml'
+      - 'crates/native-plugin-fixture/**'
+      - '.github/actions/rust-setup/**'
+      - '.github/workflows/test-native-abi.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fixture:
+    name: Fixture tests
+    runs-on: ubuntu-latest
+    if: github.actor != 'renovate[bot]'  # handled by renovate-hakari.yml
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          cache-key: querymt-native-abi
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      # The tests start a nested `cargo build` of the fixture on first use. On a
+      # fresh runner that build outlasts nextest's 120 s limit, so build it first.
+      - name: Build the fixture plugin
+        run: cargo build -p querymt-native-plugin-fixture --lib
+
+      - name: Fixture tests
+        run: cargo nextest run --profile ci -p querymt-native-plugin-fixture --features bench-support

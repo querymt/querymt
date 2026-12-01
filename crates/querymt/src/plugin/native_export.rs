@@ -50,6 +50,11 @@ macro_rules! export_native_plugin {
             ::std::sync::Arc::new($factory)
         }
 
+        // Evaluated by `init` inside its panic boundary, like the factory.
+        fn __qmt_native_worker_override() -> ::std::option::Option<usize> {
+            $workers
+        }
+
         unsafe extern "C" fn __qmt_native_init(
             host: *const $crate::plugin::native_abi::QmtHost,
         ) -> u32 {
@@ -59,7 +64,7 @@ macro_rules! export_native_plugin {
                     &__QMT_NATIVE_STATE,
                     host,
                     __qmt_native_make_factory,
-                    $workers,
+                    __qmt_native_worker_override,
                 )
             }
         }
@@ -334,6 +339,65 @@ pub mod __private {
     struct CallControl {
         cancel: Option<oneshot::Sender<()>>,
         resume: Arc<Notify>,
+        /// Set by `cancel`: releasing the factory waits until the cancelled job has ended and
+        /// released what it held.
+        drain: Option<PendingDrop>,
+    }
+
+    /// A provider opened by the factory. Sized, so its last owner can take it out of the `Arc`
+    /// and hand its destructor to the blocking pool.
+    struct ProviderBox(Box<dyn LLMProvider>);
+
+    impl std::ops::Deref for ProviderBox {
+        type Target = dyn LLMProvider;
+
+        fn deref(&self) -> &Self::Target {
+            &*self.0
+        }
+    }
+
+    /// Drops `owner`. When it was the provider's last owner, the destructor runs on the
+    /// blocking pool, counted in [`Shared::pending_drops`] until it has finished. Returns at
+    /// once.
+    fn release_provider(
+        handle: &tokio::runtime::Handle,
+        shared: &Arc<Shared>,
+        owner: Arc<ProviderBox>,
+    ) {
+        if let Some(provider) = Arc::into_inner(owner) {
+            let pending = PendingDrop::new(shared);
+            drop(handle.spawn_blocking(move || {
+                let _pending = pending;
+                drop(provider);
+            }));
+        }
+    }
+
+    /// The provider a running job uses. Dropping it releases the provider with
+    /// [`release_provider`], so a job that outlives `close` of its handle neither destroys the
+    /// provider on a runtime worker nor escapes the factory release.
+    struct ProviderLease {
+        provider: Option<Arc<ProviderBox>>,
+        shared: Arc<Shared>,
+        handle: tokio::runtime::Handle,
+    }
+
+    impl std::ops::Deref for ProviderLease {
+        type Target = ProviderBox;
+
+        fn deref(&self) -> &Self::Target {
+            self.provider
+                .as_deref()
+                .expect("the provider is present until drop")
+        }
+    }
+
+    impl Drop for ProviderLease {
+        fn drop(&mut self) {
+            if let Some(provider) = self.provider.take() {
+                release_provider(&self.handle, &self.shared, provider);
+            }
+        }
     }
 
     /// Shared plugin state, owned by an `Arc` so tasks can outlive a `call`.
@@ -342,11 +406,11 @@ pub mod __private {
         /// The next factory call creates a new one with `make_factory`.
         factory: Mutex<Option<Arc<dyn LLMProviderFactory>>>,
         make_factory: fn() -> Arc<dyn LLMProviderFactory>,
-        providers: Mutex<HashMap<u64, Arc<dyn LLMProvider>>>,
+        providers: Mutex<HashMap<u64, Arc<ProviderBox>>>,
         next_handle: AtomicU64,
         calls: Mutex<HashMap<u64, CallControl>>,
-        /// Providers handed to `spawn_blocking(drop)` by `close` whose destructor has not
-        /// finished yet. Releasing the factory waits for them.
+        /// Provider destructors handed to the blocking pool that have not finished yet, plus
+        /// cancelled calls that have not ended yet. Releasing the factory waits for them.
         pending_drops: Mutex<usize>,
         drops_finished: Condvar,
     }
@@ -358,8 +422,8 @@ pub mod __private {
         }
     }
 
-    /// Counts one provider destructor in [`Shared::pending_drops`] until it is dropped, also
-    /// when the destructor panics.
+    /// Counts one provider destructor or cancelled call in [`Shared::pending_drops`] until it is
+    /// dropped, also when the destructor panics.
     struct PendingDrop(Arc<Shared>);
 
     impl PendingDrop {
@@ -388,7 +452,9 @@ pub mod __private {
 
     impl DoneGuard {
         fn finish(&self, outcome: Finish) {
-            lock(&self.shared.calls).remove(&self.call_id);
+            // Dropping the control releases its drain count; the job has already been dropped.
+            let control = lock(&self.shared.calls).remove(&self.call_id);
+            drop(control);
             match outcome {
                 Finish::Ok(bytes) => self.sink.done(CallStatus::Ok, &bytes),
                 Finish::Error(error) => match encode(&error.to_payload()) {
@@ -480,7 +546,7 @@ pub mod __private {
         state: &'static State,
         host: *const QmtHost,
         make_factory: fn() -> Arc<dyn LLMProviderFactory>,
-        worker_override: Option<usize>,
+        worker_override: fn() -> Option<usize>,
     ) -> u32 {
         // SAFETY: the caller guarantees `host` is null or valid for this call.
         let host = unsafe { host.as_ref() };
@@ -500,7 +566,7 @@ pub mod __private {
 
             let factory = make_factory();
             let available = std::thread::available_parallelism().map_or(1, usize::from);
-            let workers = worker_count(available, worker_override);
+            let workers = worker_count(available, worker_override());
             let Ok((handle, runtime)) = build_runtime(factory.name(), workers) else {
                 return 3;
             };
@@ -587,6 +653,11 @@ pub mod __private {
                 .ok_or_else(|| {
                     LLMError::InvalidRequest(format!("unknown native provider handle {target}"))
                 })?;
+            let provider = ProviderLease {
+                provider: Some(provider),
+                shared: Arc::clone(&shared),
+                handle: export.handle.clone(),
+            };
             provider_job(provider, op, request, Arc::clone(sink), Arc::clone(&resume))?
         };
 
@@ -597,6 +668,7 @@ pub mod __private {
             CallControl {
                 cancel: Some(cancel_tx),
                 resume,
+                drain: None,
             },
         );
         let guard = DoneGuard {
@@ -611,6 +683,7 @@ pub mod __private {
             outcome.unwrap_or_else(|payload| Finish::Panic(panic_message(&*payload)))
         });
         export.handle.spawn(async move {
+            let mut job = job;
             let cancelled = async {
                 if cancel_rx.await.is_err() {
                     std::future::pending::<()>().await;
@@ -619,8 +692,11 @@ pub mod __private {
             let outcome = tokio::select! {
                 biased;
                 () = cancelled => Finish::Cancelled,
-                outcome = job => outcome,
+                outcome = &mut job => outcome,
             };
+            // Release the provider (or factory) the job holds before the call ends, so a
+            // factory release waiting on this cancelled call also covers that release.
+            drop(job);
             guard.finish(outcome);
         });
         Ok(())
@@ -680,7 +756,7 @@ pub mod __private {
                         Ok(Err(payload)) => return Finish::Panic(panic_message(&*payload)),
                         Err(join) => return Finish::Panic(join.to_string()),
                     };
-                    let provider: Arc<dyn LLMProvider> = Arc::from(provider);
+                    let provider = Arc::new(ProviderBox(provider));
                     let tools = provider.tools().map(<[crate::chat::Tool]>::to_vec);
                     let tool_servers = tools
                         .iter()
@@ -715,7 +791,7 @@ pub mod __private {
     }
 
     fn provider_job(
-        provider: Arc<dyn LLMProvider>,
+        provider: ProviderLease,
         op: NativeOp,
         request: &[u8],
         sink: Arc<SinkHandle>,
@@ -738,13 +814,13 @@ pub mod __private {
             NativeOp::Complete => {
                 let req: CompletionRequest = decode_request(request)?;
                 Ok(unary(async move {
-                    crate::completion::CompletionProvider::complete(&*provider, &req).await
+                    crate::completion::CompletionProvider::complete(&**provider, &req).await
                 }))
             }
             NativeOp::Embed => {
                 let input: Vec<String> = decode_request(request)?;
                 Ok(unary(async move {
-                    crate::embedding::EmbeddingProvider::embed(&*provider, input).await
+                    crate::embedding::EmbeddingProvider::embed(&**provider, input).await
                 }))
             }
             NativeOp::Transcribe => {
@@ -768,7 +844,7 @@ pub mod __private {
     }
 
     fn stream_job(
-        provider: Arc<dyn LLMProvider>,
+        provider: ProviderLease,
         req: ChatRequestOwned,
         sink: Arc<SinkHandle>,
         resume: Arc<Notify>,
@@ -815,10 +891,13 @@ pub mod __private {
             let Some(export) = state.0.get() else {
                 return;
             };
-            let sender = lock(&export.shared.calls)
-                .get_mut(&call_id)
-                .and_then(|control| control.cancel.take());
-            if let Some(sender) = sender {
+            let mut calls = lock(&export.shared.calls);
+            if let Some(control) = calls.get_mut(&call_id)
+                && let Some(sender) = control.cancel.take()
+            {
+                // The entry exists until the job has been dropped, so a factory release
+                // waits for the cancelled job and the provider it may be the last owner of.
+                control.drain = Some(PendingDrop::new(&export.shared));
                 let _ = sender.send(());
             }
         }));
@@ -844,9 +923,11 @@ pub mod __private {
     /// For a provider handle: releases the provider on the plugin runtime without waiting for
     /// its destructor.
     ///
-    /// For [`native_abi::FACTORY_TARGET`]: releases the factory. It waits until the destructors
-    /// of the providers closed earlier have finished, drops the factory on the plugin runtime and
-    /// returns once that destructor has finished. The host calls it when it drops its last
+    /// For [`native_abi::FACTORY_TARGET`]: releases the factory. It waits until the calls
+    /// cancelled earlier have ended and the destructors of the providers closed earlier (also
+    /// those a cancelled call held last) have finished, drops the factory on the plugin runtime
+    /// and returns once that destructor has finished. Calls the host still consumes are not
+    /// waited for; a provider they keep alive is destroyed when they end. The host calls it when it drops its last
     /// factory proxy, so resources the factory owns (a model cache, for example) are freed
     /// before the process exits, as they were when the host owned the factory.
     pub fn close(state: &State, target: u64) {
@@ -860,11 +941,7 @@ pub mod __private {
             }
             let removed = lock(&export.shared.providers).remove(&target);
             if let Some(removed) = removed {
-                let pending = PendingDrop::new(&export.shared);
-                drop(export.handle.spawn_blocking(move || {
-                    let _pending = pending;
-                    drop(removed);
-                }));
+                release_provider(&export.handle, &export.shared, removed);
             }
         }));
     }

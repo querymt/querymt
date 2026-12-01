@@ -206,6 +206,27 @@ runs:
         ABI="$(scripts/release/native-plugin-abi.sh)"
         echo "PLATFORM_TAG=${PLATFORM_TAG}" >> "$GITHUB_ENV"
 
+        # The platform tag is immutable: an existing tag is never overwritten. A
+        # rerun that built the identical artifact from the same commit reuses it;
+        # anything else fails. (The manifest digest itself differs on every push
+        # because of its creation-time annotation, so the layer digest and the
+        # revision are compared.)
+        if existing=$(oras manifest fetch "${IMAGE_BASE}:${PLATFORM_TAG}" 2>fetch.err); then
+          existing_layer=$(jq -r '.layers[0].digest // empty' <<< "$existing")
+          existing_revision=$(jq -r '.annotations["mt.query.plugin.revision"] // empty' <<< "$existing")
+          local_layer="sha256:$(sha256sum "${PLUGIN_TAR}" | cut -d' ' -f1)"
+          if [[ "$existing_layer" != "$local_layer" || "$existing_revision" != "$GITHUB_SHA" ]]; then
+            echo "::error::${IMAGE_BASE}:${PLATFORM_TAG} already exists with a different artifact (layer ${existing_layer}, revision ${existing_revision}); refusing to overwrite it" >&2
+            exit 1
+          fi
+          echo "${IMAGE_BASE}:${PLATFORM_TAG} already holds this artifact; not pushing it again"
+          exit 0
+        elif ! grep -qiE 'not ?found|manifest unknown' fetch.err; then
+          cat fetch.err >&2
+          echo "::error::cannot tell whether ${IMAGE_BASE}:${PLATFORM_TAG} exists" >&2
+          exit 1
+        fi
+
         echo "Pushing native artifact to ${IMAGE_BASE}:${PLATFORM_TAG} (native plugin ABI ${ABI})"
 
         oras push "${IMAGE_BASE}:${PLATFORM_TAG}" \

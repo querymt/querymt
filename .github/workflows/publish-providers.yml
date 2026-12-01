@@ -275,15 +275,40 @@ jobs:
           fi
 
           # Release builds write <version> and stable, main builds write
-          # <version>-dev.<sha7> and latest; plugin-tags.sh decides.
-          TAGS="$(scripts/release/plugin-tags.sh "$CHANNEL" "${{ env.VERSION }}" "${GITHUB_SHA}" wasm | paste -sd, -)"
-
-          echo "Pushing Wasm artifact to ${IMAGE_BASE} with tags ${TAGS}"
+          # <version>-dev.<sha7> and latest; plugin-tags.sh decides. Only the
+          # first (versioned) tag is pushed here: the signing step moves the
+          # aliases once that digest is signed and verified.
+          TAGS_OUT=$(scripts/release/plugin-tags.sh "$CHANNEL" "${{ env.VERSION }}" "${GITHUB_SHA}" wasm)
+          mapfile -t TAGS <<< "$TAGS_OUT"
+          VERSION_TAG="${TAGS[0]}"
 
           WASM_NAME=$(echo "qmt_${{ matrix.crate }}" | tr '-' '_')
           cp "target/wasm32-wasip1/release/${WASM_NAME}.wasm" "plugin.wasm"
 
-          oras push "${IMAGE_BASE}:${TAGS}" \
+          # The versioned tag is immutable: an existing tag is never overwritten.
+          # A rerun that built the identical artifact from the same commit reuses
+          # it; anything else fails. (The manifest digest itself differs on every
+          # push because of its creation-time annotation, so the layer digest and
+          # revision are compared.)
+          if existing=$(oras manifest fetch "${IMAGE_BASE}:${VERSION_TAG}" 2>fetch.err); then
+            existing_layer=$(jq -r '.layers[0].digest // empty' <<< "$existing")
+            existing_revision=$(jq -r '.annotations["mt.query.plugin.revision"] // empty' <<< "$existing")
+            local_layer="sha256:$(sha256sum plugin.wasm | cut -d' ' -f1)"
+            if [[ "$existing_layer" != "$local_layer" || "$existing_revision" != "$GITHUB_SHA" ]]; then
+              echo "::error::${IMAGE_BASE}:${VERSION_TAG} already exists with a different artifact (layer ${existing_layer}, revision ${existing_revision}); refusing to overwrite it" >&2
+              exit 1
+            fi
+            echo "${IMAGE_BASE}:${VERSION_TAG} already holds this artifact; not pushing it again"
+            exit 0
+          elif ! grep -qiE 'not ?found|manifest unknown' fetch.err; then
+            cat fetch.err >&2
+            echo "::error::cannot tell whether ${IMAGE_BASE}:${VERSION_TAG} exists" >&2
+            exit 1
+          fi
+
+          echo "Pushing Wasm artifact to ${IMAGE_BASE}:${VERSION_TAG}"
+
+          oras push "${IMAGE_BASE}:${VERSION_TAG}" \
             --config wasm-config.json:application/vnd.wasm.v1.config+json \
             --annotation "mt.query.plugin.type=extism" \
             --annotation "mt.query.plugin.revision=${GITHUB_SHA}" \
@@ -308,12 +333,23 @@ jobs:
             CHANNEL=main
           fi
 
-          # Every tag plugin-tags.sh lists points at the digest just pushed. Sign
-          # that digest once, then verify each listed tag.
-          mapfile -t TAGS < <(scripts/release/plugin-tags.sh "$CHANNEL" "${{ env.VERSION }}" "${GITHUB_SHA}" wasm)
+          # Only the first tag plugin-tags.sh lists was pushed. Sign and verify
+          # its digest, then point the aliases at it, so a signing failure leaves
+          # the previously signed aliases unchanged. Finally verify each tag.
+          TAGS_OUT=$(scripts/release/plugin-tags.sh "$CHANNEL" "${{ env.VERSION }}" "${GITHUB_SHA}" wasm)
+          mapfile -t TAGS <<< "$TAGS_OUT"
           DIGEST=$(oras resolve "${IMAGE_BASE}:${TAGS[0]}")
           echo "Signing digest: ${DIGEST}"
           cosign sign --yes "${IMAGE_BASE}@${DIGEST}"
+          cosign verify \
+            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "${IMAGE_BASE}@${DIGEST}" >/dev/null
+
+          if [[ ${#TAGS[@]} -gt 1 ]]; then
+            echo "Tagging ${IMAGE_BASE}@${DIGEST} as ${TAGS[*]:1}"
+            oras tag "${IMAGE_BASE}@${DIGEST}" "${TAGS[@]:1}"
+          fi
 
           for tag in "${TAGS[@]}"; do
             echo "Verifying: ${IMAGE_BASE}:${tag}"

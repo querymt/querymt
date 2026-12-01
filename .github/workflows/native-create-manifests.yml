@@ -337,11 +337,14 @@ jobs:
 
             # Every index tag of this (provider, feature) comes from plugin-tags.sh:
             # release builds write the version and stable tags, main builds the
-            # -dev.<sha7> and latest tags, never the other channel's.
-            mapfile -t index_tags < <(scripts/release/plugin-tags.sh "$CHANNEL" "$version" "${{ github.sha }}" native "$feature_tag")
-            for index_tag in "${index_tags[@]}"; do
-              create_index "${base}:${index_tag}" "${refs[@]}" || exit 1
-            done
+            # -dev.<sha7> and latest tags, never the other channel's. The checked
+            # assignment fails the job when plugin-tags.sh fails.
+            tags_out=$(scripts/release/plugin-tags.sh "$CHANNEL" "$version" "${{ github.sha }}" native "$feature_tag")
+            mapfile -t index_tags <<< "$tags_out"
+            # Only the first (versioned) tag is written here. The signing step signs
+            # and verifies its digest before it points the remaining tags, the
+            # public aliases among them, at that digest.
+            create_index "${base}:${index_tags[0]}" "${refs[@]}" || exit 1
 
             echo ""
           done
@@ -367,17 +370,20 @@ jobs:
             CHANNEL=main
           fi
 
-          # Collect unique (provider, feature_tag) pairs and versions
+          # Collect unique (provider, feature_tag) pairs, versions and the
+          # per-platform artifacts
           declare -A provider_versions
           declare -A groups
+          platform_refs=()
 
           for data_file in manifests/*/data.txt; do
             [[ -f "$data_file" ]] || continue
-            unset PROVIDER VERSION FEATURE_TAG
+            unset PROVIDER VERSION FEATURE_TAG IMAGE_REF
             source "$data_file"
             [[ "$PROVIDER" == "noop" ]] && continue
             provider_versions[$PROVIDER]="$VERSION"
             groups["${PROVIDER}|${FEATURE_TAG}"]=1
+            platform_refs+=("$IMAGE_REF")
           done
 
           if [[ ${#groups[@]} -eq 0 ]]; then
@@ -385,25 +391,40 @@ jobs:
             exit 0
           fi
 
-          sign_tag() {
-            local tag="$1"
-            echo "  Signing: ${tag}"
-            local digest
-            digest=$(oras resolve "$tag")
-            # Extract the repository portion (everything before the tag)
-            local repo="${tag%:*}"
+          # Signs <repo>@<digest> and verifies that signature.
+          sign_digest() {
+            local repo="$1" digest="$2"
+            echo "  Signing: ${repo}@${digest}"
             cosign sign --yes "${repo}@${digest}"
+            cosign verify \
+              --certificate-identity-regexp "^https://github.com/${{ github.repository }}/" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "${repo}@${digest}" >/dev/null
           }
 
-          # Every tag plugin-tags.sh lists is signed; a tag that cannot be
-          # resolved fails the job.
+          # The per-platform artifacts (PLATFORM_TAG of native-publish) are public
+          # tags too; sign each of their digests.
+          for ref in "${platform_refs[@]}"; do
+            digest=$(oras resolve "$ref")
+            sign_digest "${ref%:*}" "$digest"
+          done
+
+          # The index was pushed only to the first tag plugin-tags.sh lists. Sign
+          # and verify its digest, then point the remaining tags (the stable or
+          # latest aliases among them) at it, so a signing failure leaves the
+          # previously signed aliases in place.
           for group_key in "${!groups[@]}"; do
             IFS='|' read -r provider feature_tag <<< "$group_key"
             base="ghcr.io/${{ github.repository_owner }}/${provider}"
             version="${provider_versions[$provider]}"
-            while IFS= read -r index_tag; do
-              sign_tag "${base}:${index_tag}"
-            done < <(scripts/release/plugin-tags.sh "$CHANNEL" "$version" "${{ github.sha }}" native "$feature_tag")
+            tags_out=$(scripts/release/plugin-tags.sh "$CHANNEL" "$version" "${{ github.sha }}" native "$feature_tag")
+            mapfile -t index_tags <<< "$tags_out"
+            digest=$(oras resolve "${base}:${index_tags[0]}")
+            sign_digest "$base" "$digest"
+            if [[ ${#index_tags[@]} -gt 1 ]]; then
+              echo "  Tagging ${base}@${digest} as ${index_tags[*]:1}"
+              oras tag "${base}@${digest}" "${index_tags[@]:1}"
+            fi
           done
 
           echo "=== Signing complete ==="
@@ -454,6 +475,7 @@ jobs:
             IFS='|' read -r provider feature_tag <<< "$key"
             base="ghcr.io/${{ github.repository_owner }}/${provider}"
             version="${provider_versions[$provider]}"
+            tags_out=$(scripts/release/plugin-tags.sh "$CHANNEL" "$version" "${{ github.sha }}" native "$feature_tag")
 
             while IFS= read -r index_tag; do
             tag="${base}:${index_tag}"
@@ -500,7 +522,7 @@ jobs:
               echo "  All platform fields validated successfully"
             fi
             echo ""
-            done < <(scripts/release/plugin-tags.sh "$CHANNEL" "$version" "${{ github.sha }}" native "$feature_tag")
+            done <<< "$tags_out"
           done
 
           if [[ "$validation_failed" == "true" ]]; then
@@ -523,14 +545,16 @@ jobs:
 
           declare -A provider_versions
           declare -A groups
+          platform_refs=()
 
           for data_file in manifests/*/data.txt; do
             [[ -f "$data_file" ]] || continue
-            unset PROVIDER VERSION FEATURE_TAG
+            unset PROVIDER VERSION FEATURE_TAG IMAGE_REF
             source "$data_file"
             [[ "$PROVIDER" == "noop" ]] && continue
             provider_versions[$PROVIDER]="$VERSION"
             groups["${PROVIDER}|${FEATURE_TAG}"]=1
+            platform_refs+=("$IMAGE_REF")
           done
 
           if [[ ${#groups[@]} -eq 0 ]]; then
@@ -538,17 +562,26 @@ jobs:
             exit 0
           fi
 
+          verify_ref() {
+            echo "  Verifying: $1"
+            cosign verify \
+              --certificate-identity-regexp "^https://github.com/${{ github.repository }}/" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "$1" >/dev/null
+          }
+
+          for ref in "${platform_refs[@]}"; do
+            verify_ref "$ref"
+          done
+
           for group_key in "${!groups[@]}"; do
             IFS='|' read -r provider feature_tag <<< "$group_key"
             base="ghcr.io/${{ github.repository_owner }}/${provider}"
             version="${provider_versions[$provider]}"
+            tags_out=$(scripts/release/plugin-tags.sh "$CHANNEL" "$version" "${{ github.sha }}" native "$feature_tag")
             while IFS= read -r index_tag; do
-              echo "  Verifying: ${base}:${index_tag}"
-              cosign verify \
-                --certificate-identity-regexp "^https://github.com/${{ github.repository }}/" \
-                --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-                "${base}:${index_tag}" >/dev/null
-            done < <(scripts/release/plugin-tags.sh "$CHANNEL" "$version" "${{ github.sha }}" native "$feature_tag")
+              verify_ref "${base}:${index_tag}"
+            done <<< "$tags_out"
           done
 
           echo "Every published tag has a valid signature"

@@ -1037,6 +1037,30 @@ async fn consume_stream(
     Ok((received, hash))
 }
 
+/// Runs `count` futures from `make` as tasks and returns their results in spawn order. The first
+/// error, or dropping the returned future (a timeout), aborts every task still running instead of
+/// leaving it detached.
+async fn join_in_order<T, F>(
+    count: usize,
+    mut make: impl FnMut(usize) -> F,
+) -> Result<Vec<T>, LLMError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, LLMError>> + Send + 'static,
+{
+    let mut tasks = tokio::task::JoinSet::new();
+    for index in 0..count {
+        let future = make(index);
+        tasks.spawn(async move { (index, future.await) });
+    }
+    let mut results: Vec<Option<T>> = (0..count).map(|_| None).collect();
+    while let Some(joined) = tasks.join_next().await {
+        let (index, result) = joined.map_err(|err| LLMError::PluginError(err.to_string()))?;
+        results[index] = Some(result?);
+    }
+    Ok(results.into_iter().flatten().collect())
+}
+
 fn wrong_payload(workload: Workload) -> LLMError {
     LLMError::InvalidRequest(format!("payload does not match workload {workload:?}"))
 }
@@ -1114,23 +1138,17 @@ pub async fn execute_prepared(
         }
         Workload::ConcurrentStreams { streams, .. } => {
             let messages = messages.ok_or_else(|| wrong_payload(workload))?;
-            let mut tasks = Vec::with_capacity(streams);
-            for _ in 0..streams {
+            let results = join_in_order(streams, |_| {
                 let provider = Arc::clone(&target.provider);
                 let messages = Arc::clone(messages);
-                tasks.push(tokio::spawn(async move {
-                    consume_stream(&*provider, &messages, verify).await
-                }));
-            }
-            let mut total = 0;
-            let mut digests = Vec::new();
-            for task in tasks {
-                let (received, hash) = task
-                    .await
-                    .map_err(|err| LLMError::PluginError(err.to_string()))??;
-                total += received;
-                digests.push(format!("{received}:{hash:016x}"));
-            }
+                async move { consume_stream(&*provider, &messages, verify).await }
+            })
+            .await?;
+            let total = results.iter().map(|(received, _)| received).sum();
+            let mut digests: Vec<String> = results
+                .iter()
+                .map(|(received, hash)| format!("{received}:{hash:016x}"))
+                .collect();
             digests.dedup();
             Ok(CaseRun {
                 digest: digests.join(","),
@@ -1139,21 +1157,13 @@ pub async fn execute_prepared(
         }
         Workload::ConcurrentCalls { calls } => {
             let messages = messages.ok_or_else(|| wrong_payload(workload))?;
-            let mut tasks = Vec::with_capacity(calls);
-            for _ in 0..calls {
+            let outputs = join_in_order(calls, |_| {
                 let provider = Arc::clone(&target.provider);
                 let messages = Arc::clone(messages);
-                tasks.push(tokio::spawn(async move {
-                    provider.chat(&ChatCall::new(&messages)).await
-                }));
-            }
-            let mut digests = Vec::new();
-            for task in tasks {
-                let output = task
-                    .await
-                    .map_err(|err| LLMError::PluginError(err.to_string()))??;
-                digests.push(describe_output(&output));
-            }
+                async move { provider.chat(&ChatCall::new(&messages)).await }
+            })
+            .await?;
+            let mut digests: Vec<String> = outputs.iter().map(describe_output).collect();
             let items = digests.len() as u64;
             digests.dedup();
             Ok(CaseRun {
