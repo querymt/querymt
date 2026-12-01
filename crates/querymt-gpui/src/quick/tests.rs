@@ -1196,31 +1196,23 @@ fn pick_model(
 }
 
 #[gpui_kit::test]
-fn panel_model_choice_starts_the_quick_chat_on_it_without_changing_the_launch_default(
+fn panel_model_choice_starts_the_quick_chat_on_it_and_becomes_the_launch_model(
     cx: &mut TestAppContext,
 ) {
     let rig = rig(cx);
     with_models(&rig, cx);
-    let default_before = rig
-        .store
-        .read_with(cx, |s, _| s.prefs.launch_models.clone());
     let (window, panel) = rig.open_panel(cx);
     pick_model(cx, window, &panel, "m-b");
 
-    // The panel remembers it, the picker closed, the start page's default is untouched.
-    assert_eq!(
-        panel
-            .read_with(cx, |p, _| p.model_for_test().map(str::to_owned))
-            .as_deref(),
-        Some("m-b")
-    );
+    // It is the mode's model now, the picker closed, and the launch default
+    // for new sessions is the same pick (mode-models).
+    assert_eq!(picked_model(cx, &panel).as_deref(), Some("m-b"));
     let picker = panel.read_with(cx, |p, _| p.models_for_test().clone());
     assert!(!picker.read_with(cx, |p, _| p.is_open()));
-    assert_eq!(
-        rig.store
-            .read_with(cx, |s, _| s.prefs.launch_models.clone()),
-        default_before
-    );
+    let launch = rig
+        .store
+        .read_with(cx, |s, _| s.prefs.launch_models.get("test-agent").cloned());
+    assert_eq!(launch.as_deref(), Some("m-b"));
 
     type_draft(cx, window, &panel, "hello");
     cx.update_window(window, |_, window, cx| {
@@ -1233,12 +1225,6 @@ fn panel_model_choice_starts_the_quick_chat_on_it_without_changing_the_launch_de
         .find(|r| r["method"] == "session/set_config_option" && r["params"]["configId"] == "model")
         .expect("the session starts on a model");
     assert_eq!(set["params"]["value"], "m-b");
-    assert_eq!(
-        rig.store
-            .read_with(cx, |s, _| s.prefs.launch_models.clone()),
-        default_before,
-        "still the start page's default"
-    );
 }
 
 #[gpui_kit::test]
@@ -1252,16 +1238,8 @@ fn panel_model_choice_is_kept_while_the_panel_is_closed(cx: &mut TestAppContext)
     })
     .unwrap();
     cx.run_until_parked();
-    rig.host.read_with(cx, |h, _| {
-        assert_eq!(h.state().picks.model.as_deref(), Some("m-b"))
-    });
     let (_, panel) = rig.open_panel(cx);
-    assert_eq!(
-        panel
-            .read_with(cx, |p, _| p.model_for_test().map(str::to_owned))
-            .as_deref(),
-        Some("m-b")
-    );
+    assert_eq!(picked_model(cx, &panel).as_deref(), Some("m-b"));
 }
 
 #[gpui_kit::test]
@@ -1283,11 +1261,9 @@ fn panel_model_choice_inside_a_session_sets_the_session_option(cx: &mut TestAppC
     assert_eq!(set["params"]["sessionId"], "a");
     assert_eq!(set["params"]["configId"], "model");
     assert_eq!(set["params"]["value"], "m-b");
-    // That is the session's model: nothing is kept for the next quick chat.
-    assert_eq!(
-        panel.read_with(cx, |p, _| p.model_for_test().map(str::to_owned)),
-        None
-    );
+    // That is the session's model: the next quick chat's is unchanged, as a
+    // session with no mode records no mode's model.
+    assert_eq!(picked_model(cx, &panel).as_deref(), Some("m-a"));
 }
 
 #[gpui_kit::test]
@@ -1482,7 +1458,7 @@ fn bind_keys(cx: &mut TestAppContext) {
 }
 
 fn picked_model(cx: &mut TestAppContext, panel: &Entity<QuickPanel>) -> Option<String> {
-    panel.read_with(cx, |p, _| p.model_for_test().map(str::to_owned))
+    panel.read_with(cx, |p, cx| p.model_for_test(cx))
 }
 
 fn open_models(cx: &mut TestAppContext, window: AnyWindowHandle, panel: &Entity<QuickPanel>) {
@@ -4194,4 +4170,184 @@ fn panel_follows_the_theme_accent(cx: &mut TestAppContext) {
         (hud.accent.h - orange.h).abs() > 0.01,
         "not QueryMT's orange"
     );
+}
+
+// ---- models per mode (change `gpui-mode-models`) -------------------------------
+
+/// Record that `model` was used in `mode`, oldest first.
+fn used_in(rig: &Rig, cx: &mut TestAppContext, uses: &[(&str, &str)]) {
+    cx.update(|cx| {
+        rig.store.update(cx, |s, _| {
+            for (mode, model) in uses {
+                s.note_model_use("test-agent", Some(mode), model);
+            }
+        })
+    });
+}
+
+fn label(cx: &mut TestAppContext, panel: &Entity<QuickPanel>) -> String {
+    panel.read_with(cx, |p, cx| p.model_label_for_test(cx))
+}
+
+fn shift_click(cx: &mut TestAppContext, window: AnyWindowHandle, selector: &str) {
+    let at = centre(bounds_dyn(cx, window, selector.into()).expect(selector));
+    VisualTestContext::from_window(window, cx).simulate_click(at, gpui_kit::Modifiers::shift());
+    cx.run_until_parked();
+}
+
+fn picker_open(cx: &mut TestAppContext, panel: &Entity<QuickPanel>) -> bool {
+    let picker = panel.read_with(cx, |p, _| p.models_for_test().clone());
+    picker.read_with(cx, |p, _| p.is_open())
+}
+
+// quick-panel / Model label follows the quick chat's mode.
+#[gpui_kit::test]
+fn model_label_follows_the_quick_chats_mode(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    used_in(&rig, cx, &[("build", "m-a"), ("plan", "m-b")]);
+    cx.update(|cx| {
+        rig.store
+            .update(cx, |s, _| s.prefs.launch_mode = "build".into())
+    });
+    let (window, panel) = rig.open_panel(cx);
+    settle(cx, window);
+    assert_eq!(label(cx, &panel), "Model A");
+
+    press(cx, window, "tab");
+    settle(cx, window);
+    assert_eq!(label(cx, &panel), "Model B");
+
+    type_draft(cx, window, &panel, "plan it");
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |p, cx| p.submit(window, cx))
+    })
+    .unwrap();
+    let sent = rig.pump(cx);
+    let set = sent
+        .iter()
+        .find(|r| r["method"] == "session/set_config_option" && r["params"]["configId"] == "model")
+        .expect("the session starts on a model");
+    assert_eq!(set["params"]["value"], "m-b");
+    let started = pane_entity(cx, &panel).expect("the quick chat started");
+    assert_eq!(
+        started.read_with(cx, |o, _| (o.view.mode.clone(), o.view.model.clone())),
+        (Some("plan".into()), Some("m-b".into()))
+    );
+}
+
+// quick-panel / Panel pick becomes the mode's model.
+#[gpui_kit::test]
+fn panel_pick_becomes_the_modes_model(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    cx.update(|cx| {
+        rig.store
+            .update(cx, |s, _| s.prefs.launch_mode = "build".into())
+    });
+    let (window, panel) = rig.open_panel(cx);
+    settle(cx, window);
+    press(cx, window, "tab");
+    settle(cx, window);
+    pick_model(cx, window, &panel, "m-b");
+    assert_eq!(label(cx, &panel), "Model B");
+
+    // The main window's Start page, over the same store, in Plan mode.
+    cx.update(|cx| rig.store.update(cx, |s, cx| s.set_launch_mode("plan", cx)));
+    rig.store.read_with(cx, |store, _| {
+        let shown = store.launch_model("test-agent", store.prefs.mode());
+        assert_eq!(shown.map(|m| m.label.as_str()), Some("Model B"));
+    });
+}
+
+// quick-panel / Panel pick leaves other modes alone.
+#[gpui_kit::test]
+fn panel_pick_leaves_other_modes_alone(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    used_in(&rig, cx, &[("build", "m-a")]);
+    cx.update(|cx| {
+        rig.store
+            .update(cx, |s, _| s.prefs.launch_mode = "build".into())
+    });
+    let (window, panel) = rig.open_panel(cx);
+    settle(cx, window);
+    press(cx, window, "tab");
+    settle(cx, window);
+    pick_model(cx, window, &panel, "m-b");
+    press(cx, window, "shift-tab");
+    settle(cx, window);
+    assert_eq!(label(cx, &panel), "Model A");
+}
+
+// quick-panel / Shift+click in a conversation.
+#[gpui_kit::test]
+fn shift_click_in_a_conversation(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    used_in(&rig, cx, &[("build", "m-b"), ("build", "m-a")]);
+    let (window, panel) = rig.open_panel(cx);
+    let session = show_view(cx, &rig, &panel, view_running_with("chat", "build", None));
+    settle(cx, window);
+    let model = |cx: &mut TestAppContext| session.read_with(cx, |o, _| o.view.model.clone());
+    assert_eq!(model(cx).as_deref(), Some("m-a"));
+
+    for want in ["m-b", "m-a"] {
+        shift_click(cx, window, "quick-run-model");
+        let sent = rig.sent(cx);
+        let set = sent
+            .iter()
+            .find(|r| {
+                r["method"] == "session/set_config_option" && r["params"]["configId"] == "model"
+            })
+            .expect("the model is changed");
+        assert_eq!(set["params"]["value"], want);
+        rig.reply(cx, set, json!({}));
+        settle(cx, window);
+        assert_eq!(model(cx).as_deref(), Some(want));
+        assert!(!picker_open(cx, &panel), "the picker stays closed");
+    }
+}
+
+// quick-panel / Shift+click before the first prompt.
+#[gpui_kit::test]
+fn shift_click_before_the_first_prompt(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    used_in(&rig, cx, &[("plan", "m-b"), ("plan", "m-a")]);
+    cx.update(|cx| {
+        rig.store
+            .update(cx, |s, _| s.prefs.launch_mode = "plan".into())
+    });
+    let (window, panel) = rig.open_panel(cx);
+    settle(cx, window);
+    assert_eq!(label(cx, &panel), "Model A");
+    shift_click(cx, window, "quick-model");
+    settle(cx, window);
+    assert_eq!(label(cx, &panel), "Model B");
+    assert!(!picker_open(cx, &panel));
+}
+
+// quick-panel / Shift+click with no other recent model.
+#[gpui_kit::test]
+fn shift_click_with_no_other_recent_model(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    used_in(&rig, cx, &[("build", "m-a")]);
+    let (window, panel) = rig.open_panel(cx);
+    let session = show_view(cx, &rig, &panel, view_running_with("chat", "build", None));
+    settle(cx, window);
+    rig.sent(cx);
+    shift_click(cx, window, "quick-run-model");
+    assert!(rig.sent(cx).is_empty(), "no request");
+    assert_eq!(
+        session
+            .read_with(cx, |o, _| o.view.model.clone())
+            .as_deref(),
+        Some("m-a")
+    );
+    assert!(!picker_open(cx, &panel));
 }

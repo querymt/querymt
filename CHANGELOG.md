@@ -309,6 +309,30 @@
   `false`. `AgentBuilder::strict_tools` and
   `AgentConfigBuilder::with_strict_mcp_tools` set it from code.
 
+### Changed
+
+- **QueryMT Desktop keeps models per agent mode (**BREAKING**, behavior, app
+  only).** Per agent and mode the app remembers the five most recently used
+  models (`mode_models` in the app's preferences, next to the unchanged
+  `recent_models` and `launch_models`; `mode_switches_model` is the setting's
+  key). A model counts as used when it is picked, when a session starts on it
+  and when a prompt is sent from the app; opening a session records nothing.
+  The Start page, its header and the quick panel show and launch the launch
+  mode's model, and change it when the mode changes. Changing a session's mode
+  in the app switches the session to the model it last had in that mode, else
+  the mode's most recent one (Settings -> General, "Switch model with the
+  mode", on by default; the next prompt after a switch is sent without the
+  previous model's cache). A mode change made by the agent or another client
+  does not switch the model. A model used in a session, or picked in the quick
+  panel, is now the default for new sessions in that mode; before, only a pick
+  on the Start page or in setup was, and the quick panel's pick was the
+  panel's own. The model picker lists "Recent in <Mode>" (current model first,
+  then the mode's, then other modes' naming the mode), starts on the previous
+  model, keeps the highlight on its model when the list changes, follows the
+  mouse, and searches as one flat list with recent models first. Shift+click on
+  the quick panel's model swaps to the mode's previous model. No agent, ACP or
+  config change.
+
 ### Behavior changes
 
 - **MCP servers a client attaches are no longer hidden by the agent's `tools`

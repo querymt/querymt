@@ -93,7 +93,7 @@ The other-mode name is drawn in `model_row` as a dim word with `kit::mode_tone`,
 - else the row of `selected_key`;
 - else 0.
 
-`move_cursor` stores the key of the row moved to. A model is listed once (D4.4), so a key identifies one row.
+`move_cursor` stores the key of the row moved to. `rows()` pins the key of the row it draws the highlight on (the default included), so a later change of the list leaves the highlight on that model, and a model that disappeared and returns does not take it back. `open`, `clear_query` and `restart_highlight` (setup, when it opens) reset it. A model is listed once (D4.4), so a key identifies one row.
 
 Mouse: `model_row` gets `on_mouse_move` (not `on_hover`, which fires when rows scroll under a resting pointer) that sets `cursor` to the row's key and notifies when it differs. The `.hover()` fill is removed, so the keyboard fill is the only highlight.
 
@@ -105,10 +105,10 @@ With a search, `sections` returns one section without a heading. `rows()` skips 
 
 Ranking: `rank_tiered` as today, then each score is scaled before the final stable sort:
 
-- current mode's recent models: `score * (100 + B1 - 2 * position) / 100`;
+- current mode's recent models: `score * (100 + B1 - position) / 100`;
 - other recent models: `score * (100 + B2) / 100`;
 
-with `B1 = 15`, `B2 = 6` as starting values. The bonus is proportional because `frizbee` scores grow with the length of the match, so a scattered match (a much lower score) cannot overtake a contiguous one on the bonus alone. Task 3.5 fixes the constants against the three ranking scenarios of the spec and the existing `model_search_cases` table, lowering them if a scattered recent match overtakes a contiguous one. The scaling lives in `ModelPicker`, not in `search.rs`.
+with `B1 = 10`, `B2 = 5` as the final values (task 3.5; the position step is 1, not 2, so the current mode's bonus, 10 down to 6, always exceeds another mode's). The bonus is proportional because `frizbee` scores grow with the length of the match, so a scattered match (a much lower score) cannot overtake a contiguous one on the bonus alone. Task 3.5 fixed the constants against the three ranking scenarios of the spec and the existing `model_search_cases` table: `gpt5` scores 75 on `gpt-5` and 67 on `gemini-pro-t5`, so `B1 = 15` let the loose recent match overtake; `B1` must stay below 12. The scaling lives in `ModelPicker`, not in `search.rs`.
 
 ### D7. A session follows its mode
 
@@ -133,7 +133,7 @@ sequenceDiagram
 
 - `OpenSession` gains `mode_models: HashMap<String, String>` (mode id -> selection key), in memory. `AgentsStore::set_session_option` recognises the mode option (`config_id` empty, or equal to `SessionView::mode_option().id`) and, before sending, stores the leaving mode's current key (`session_model_key`). It also stores the key under the current mode whenever a model pick is confirmed, so the memory follows picks.
 - `OpenSession::set_option` gets a `follow` flag and, in its success branch only, emits the new `OpenSessionEvent::ModeChanged { mode }`. Changes that arrive by `apply_config`, `current_mode_update` or a load never emit it, which is the rule "mode changes from elsewhere do not switch the model".
-- `AgentsStore::on_session_event` handles `ModeChanged`: it returns when `Prefs::mode_switches_model` is `Some(false)`, when `SessionView::mode` is no longer that mode, or when the session has no connection. It resolves the target as in the diagram, skipping keys `find_model` cannot resolve, and returns when the target equals `session_model_key`.
+- `AgentsStore::on_session_event` handles `ModeChanged`: it returns when `Prefs::mode_switches_model` is `Some(false)`, when `SessionView::mode` is no longer that mode, or when the session has no connection. It resolves the target as in the diagram, skipping keys `find_model` cannot resolve, and returns when the target equals `session_model_key` and no model change is pending. While one is pending, the target goes through `apply_session_model` even when it equals the confirmed model, so it supersedes the pending and the waiting change (D8 sends it only if the session does not end on it anyway).
 - The switch goes through a shared internal `apply_session_model(session, model, record)`; a pick passes `record = true` (D2), the switch `false`. A switch that only restores the session's own model must not reorder the mode's list.
 
 *Alternatives:* sending the mode and the model together would change the model even when the mode change fails. Using only the global list (no per-session memory) breaks the round trip: another session's use would change what Tab, Tab, Tab returns to. Both rejected.
@@ -161,7 +161,7 @@ Picks and switches share this path, so the last request wins whoever made it. `S
 
 ### D11. Settings
 
-One `kit::switch` row in `QmtApp::settings_general` (`src/ui/settings.rs`, the General tab: "Sidebar, prompts and app data"), beside the image-send row, built with `simple_row` like the "Fade in streamed text" row of the Appearance tab and using the same `Option<bool>` pattern with `AgentsStore::update_prefs`. Label "Switch model with the mode", help "Changing a session's mode changes its model to the one last used in that mode. The next prompt is sent without the previous model's cache."
+One `kit::switch` row in `QmtApp::settings_general` (`src/ui/settings.rs`, the General tab: "Sidebar, prompts and app data"), in a card of its own after the sidebar card (the image-send row is inside the collapsed "Advanced" section, where the setting would be hidden), built with `simple_row` like the "Fade in streamed text" row of the Appearance tab and using the same `Option<bool>` pattern with `AgentsStore::update_prefs`. Label "Switch model with the mode", help "Changing a session's mode changes its model to the one last used in that mode. The next prompt is sent without the previous model's cache."
 
 ## Risks / Trade-offs
 

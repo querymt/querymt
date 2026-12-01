@@ -16,6 +16,8 @@ mod mcp_composer;
 mod mcp_servers;
 mod md;
 #[cfg(test)]
+mod mode_follow_tests;
+#[cfg(test)]
 pub(crate) use md::view_style;
 mod mermaid;
 mod mesh;

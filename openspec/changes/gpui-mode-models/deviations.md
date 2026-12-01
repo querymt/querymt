@@ -1,0 +1,64 @@
+# Deviations
+
+## DEV-1: Delegate dialog Enter test changes its expected model
+- Ref: tasks.md 3.6 ("the delegate dialog's existing Enter test passes unchanged"); `src/ui/delegates.rs` test `enter_in_delegate_dialog_routes_the_delegate`
+- Planned: the existing test passes unchanged.
+- Implemented: the test still starts on the delegate's route `o3` and presses Down, Enter, but now expects `anthropic/claude-sonnet-4-5` instead of `google/gemini-2.5-pro`.
+- Why: design D4.4 lists the current model once, in the recent group, and removes it from its provider group. `o3` is therefore no longer the last row of the OpenAI group, and the row below it is the first row of the first provider group. The behaviour the test guards (Enter routes the delegate, the session's own model request is not sent) is unchanged. design.md Risks already notes that delegate rows now start with the route.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: D4.4 lists the route once, in the recent group, so the row below it is the first provider group's first model; the guarded behaviour (Enter routes the delegate, no session model request) is unchanged. tasks.md 3.6 updated.
+
+## DEV-2: Final search bonus constants and position step
+- Ref: design D6; tasks.md 3.5
+- Planned: `B1 = 15`, `B2 = 6` as starting values, `score * (100 + B1 - 2 * position) / 100`; task 3.5 fixes the final values and records them in D6.
+- Implemented: `B1 = 10`, `B2 = 5`, position step 1: `score * (100 + B1 - position) / 100` (`MODE_BONUS`, `OTHER_MODE_BONUS` in `src/ui/model_picker.rs`). design.md D6 is updated with the values.
+- Why: with the starting values the scenario "A loose recent match does not overtake" fails (`gpt5` scores 75 on `gpt-5` and 67 on `gemini-pro-t5`; 67 * 1.15 > 75, so `B1` must stay below 12). The step is 1 so that the current mode's bonus (10 down to 6) always exceeds another mode's (5), as the spec requires ("the current mode's first").
+- Contradicts a requirement or design decision: no (task 3.5 asks for exactly this adjustment; the step change is a small addition)
+- Status: accepted
+- Ruling: Task 3.5 asks to fix the constants against the spec scenarios; B1 = 10, B2 = 5 with a step of 1 satisfy all three ranking scenarios and keep the current mode's bonus (10..6) above another mode's (5). design.md D6 records the values.
+
+## DEV-3: Scenario "Highlight is in view when the picker opens" is tested without a row below the fold
+- Ref: specs/model-picker/spec.md "Highlight is in view when the picker opens"; tasks.md 2.3 (`highlight_is_in_view_when_the_picker_opens`, delegate dialog rig)
+- Planned: the delegate dialog's route is a row below the fold, with no recent models, and the list is scrolled to it after the first frame.
+- Implemented: the scenario cannot arise as written. Under design D4 the current model (the delegate's route) is always the first row of the recent group, so it is never below the fold. The test `highlight_is_in_view_when_the_picker_opens` instead scrolls the list down, closes and reopens the picker, and asserts the highlighted row is in view and the list is back at the top (`reveal_cursor`); `picker_opens_on_the_current_model` and `the_current_model_is_in_view_when_the_picker_opens` assert the row is in view. It runs on the main window's picker rig, not the delegate dialog's.
+- Why: see above. `reveal_cursor` is implemented as designed (D5) and exercised by that test.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: Under D4 the highlighted row (route or previous model) is always within the recent group at the top, so the scenario holds trivially; the reveal is still exercised by reopening a scrolled list. tasks.md 2.3 updated; the spec scenario stays valid as written.
+
+## DEV-4: Scenario tests that go through the picker's API or the store instead of the full host
+- Ref: tasks.md 3.2 (`recent_group_in_the_delegate_dialog`), 4.3 (`panel_pick_becomes_the_modes_model`), 5.2 and 5.3 (test locations)
+- Planned: `recent_group_in_the_delegate_dialog` through the delegate dialog; `panel_pick_becomes_the_modes_model` with "a `QmtApp` over the same store shows it on Start in Plan mode"; the 5.x tests in the store's tests.
+- Implemented: `recent_group_in_the_delegate_dialog` sets the same target (`mode: None`) and overrides (`set_overrides`) the dialog sets, on the picker of a main-window rig; the dialog's own wiring (route as chosen row, Enter routes the delegate, no mode list written) is covered by the existing `enter_in_delegate_dialog_routes_the_delegate` and the new `delegate_pick_is_not_a_modes_model` in `src/ui/delegates.rs`. `panel_pick_becomes_the_modes_model` reads `launch_model(agent, prefs.mode())` from the shared store, which is what the Start page reads (`QmtApp::start_model`, tested in `src/ui/start.rs` `mode_model_tests`); `QmtApp::store` is private to `ui`, so the quick tests cannot reach the app. The 5.2/5.3 tests live in `src/ui/mode_follow_tests.rs` (they drive `SessionPane::cycle_session_mode`, which is `pub(super)` to `ui`), and `pick_during_a_switch` and `a_failed_model_change_still_sends_the_waiting_one` in `src/session/open.rs` as planned.
+- Why: reachability of the private pieces, and avoiding a second copy of the delegate rig.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: Test placement and reach only; each scenario is still covered on the production path (picker API with the dialog's target/overrides, the store the Start page reads, SessionPane::cycle_session_mode on the fake RPC). tasks.md 4.3 and 5.3 updated.
+
+## DEV-5: "Switch model with the mode" is in its own card, not beside the image-send row
+- Ref: design D11
+- Planned: a `simple_row` beside the image-send row of the General tab.
+- Implemented: the image-send row is inside the collapsed "Advanced" disclosure, so the row is in a card of its own between the sidebar card and the quick-panel card, still on the General tab, built with `simple_row` and `kit::switch` and the same `Option<bool>` pattern.
+- Why: the setting should be visible without opening "Advanced".
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: Placement detail of D11 only; the label, help text, default and behaviour match the spec. design.md D11 updated.
+
+## DEV-6: Verify of task 6.2 cannot pass as written
+- Ref: tasks.md 6.2
+- Planned: `openspec validate add-quick-session-panel --strict` passes and `rg -n "started elsewhere use" openspec/changes openspec/specs` finds nothing.
+- Implemented: the three edits to `openspec/changes/add-quick-session-panel/specs/quick-panel/spec.md` are made. `openspec validate add-quick-session-panel --strict` exits 1 with the same warnings before and after the edits (long requirement text in "Quick chat" and "Compact conversation", a task-number warning, and an info about `session-transcript`), none from this change. `rg` finds the phrase only where tasks.md 6.2 quotes it. `openspec validate gpui-mode-models --strict` passes. Task 6.2 is left unticked for that reason.
+- Why: pre-existing warnings of the other change, which strict mode treats as errors; the quotation in tasks.md.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: The three edits are made; the strict failures of add-quick-session-panel are pre-existing (the "Quick chat" text was already 635 characters, over the 500 limit) and the phrase only remains as a quotation in this change's own tasks.md/deviations.md. tasks.md 6.2 Verify reworded and ticked.
+
+## DEV-7: Setup's model list does not scroll to the highlight when its step is shown
+- Ref: design D5 ("Hosts that draw `rows()` in their own scroller (setup, delegate dialog) get the same behaviour through `scroll_handle()`")
+- Planned: the same reveal on opening in every host.
+- Implemented: `reveal_cursor` is set by `open`, `clear_query` and a search change. The delegate dialog calls `clear_query` when it shows its list, so it reveals; setup never opens the picker (it only draws `rows()`), so it does not reveal when its step is shown. The highlight itself (default row, key, mouse) works there.
+- Why: setup has no open event of its own and the highlight starts within the first rows (recent group) anyway.
+- Contradicts a requirement or design decision: no
+- Status: resolved
+- Ruling: Setup did reveal on step changes already (setup_go calls clear_query, which sets reveal_cursor and setup tracks the picker's scroll handle). Added ModelPicker::restart_highlight, called from QmtApp::open_setup, so opening setup directly on the Model step also starts on the default row and scrolls it into view.

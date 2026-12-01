@@ -222,8 +222,52 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
 - **Model picker** (`src/ui/model_picker.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For
   `Target::Session` the picker has already set the session's model; for
-  `Target::Launch { agent }` the event is all that happens and the caller decides (Start
-  writes the launch preference, the quick panel keeps it for its next chat).
+  `Target::Launch { agent, mode }` the event is all that happens and the caller decides
+  (Start and setup call `choose_launch_model` with the launch mode, the quick panel with
+  its `mode_now`; a delegate route has `mode: None` and writes no mode's list).
+  `Target::mode(cx)` is the session's `SessionView::mode` or the launch mode.
+  - *Recent group* (no search): `sections` lists the current model, then the delegate's
+    override or `AgentsStore::mode_recent_models(agent, mode)`, five rows at most, headed
+    `Recent in <Mode>` (`Recent` without a mode); other modes' rows carry their mode's
+    name (`Group::modes`, drawn dim in `model_row` with `kit::mode_tone`). A listed model
+    is not repeated under its provider (`Kind::{Recent, Provider, Flat}`).
+  - *Highlight* is a selection key (`cursor: RefCell<Option<String>>`), resolved against
+    `pickable()` at every use, so a refresh or a node leaving cannot move it. `rows()` pins
+    the key it draws the highlight on (the default too), so a reordered list or a model
+    coming back does not move it either. The default
+    (`cursor_at`): first row of the search, else the first recent row that is not the
+    current model, else the current model, else the first row. `model_row` moves it on
+    `on_mouse_move` (not `on_hover`, which fires when rows scroll under a resting pointer);
+    the row has no hover fill of its own. `open`, `clear_query`, `restart_highlight` (setup
+    opening) and a search change clear the key and set `reveal_cursor`, which the next `rows()` turns into a scroll to the default row.
+  - *Search* is one `Kind::Flat` section with no heading and the provider on each row.
+    `rank_tiered` scores are scaled for recent models: `MODE_BONUS` percent (10, less 1
+    per place) for the current mode's, `OTHER_MODE_BONUS` (5) for other modes'. The bonus
+    is proportional so a scattered match cannot overtake a contiguous one; `gpt5` scores
+    75 on `gpt-5` and 67 on `gemini-pro-t5`, which caps `MODE_BONUS` below 12.
+- **Models per mode** (`src/store.rs`): `Prefs::mode_models` (agent -> mode -> keys, five,
+  newest first) and `Prefs::mode_switches_model` (`None` is on; Settings > General "Switch
+  model with the mode"). `recent_models` (agent-wide recency) and `launch_models` (the model
+  last chosen for new sessions) stay and are still written, so an older build reads the
+  file. `AgentsStore::note_model_use(agent, mode, key)` is the one recording function (saves
+  only when a list changed); callers: `choose_launch_model` (Start, setup, quick panel
+  before the first prompt), `apply_session_model` with `record = true` (a pick in a
+  session), `launch` (after the session is adopted) and `send_prompt`. Opening a session
+  records nothing. `launch_model(agent, mode)` is the mode's first offered model, else
+  `launch_models[agent]`, else the first catalog model; Start, its header, the picker and
+  the quick panel's label all read it, so a mode change shows at once.
+- **A session follows its mode** (`src/session/open.rs`, `AgentsStore::follow_mode`):
+  `set_session_option` recognises the mode option, stores the model the session leaves
+  behind in `OpenSession::mode_models` (mode -> key, in memory), and passes `follow = true`
+  to `OpenSession::set_option`, which emits `OpenSessionEvent::ModeChanged` only when the
+  agent confirmed that change. `apply_config`, `current_mode_update` and loads never emit
+  it, so a mode change from elsewhere never switches the model. `follow_mode` picks the
+  session's own memory, else `mode_model`, skips what the catalog cannot resolve, sends
+  nothing when the session already has it and no model change is pending (a pending one is
+  superseded, so Tab back before it is confirmed still returns), and records no use. Model changes are serialized
+  per session: while `model` is in `pending_options`, `set_option("model", …)` only stores
+  `model_wanted` (the last wins) and `send_model_wanted` sends it when the pending one ends,
+  success or not. A mode change during a running turn sends the same requests as an idle one.
   `PickerFrame::Card` (the main window's modal) has the title, reasoning footer, close
   button and Done; `PickerFrame::Sheet` (the quick panel) is the search row and the list.
   In a compact `SessionPane` the model and effort are the panel header's text and the mode

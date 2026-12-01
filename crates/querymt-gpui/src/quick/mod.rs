@@ -63,10 +63,9 @@ pub(crate) const RELEASE_AFTER: Duration = Duration::from_secs(15 * 60);
 
 /// What the user chose in the panel for its next quick chat. These are the
 /// panel's own: the start page's launch defaults are not changed by them.
+/// The model is not among them: it is the mode's model (mode-models).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Picks {
-    /// Model, by selection key.
-    pub(crate) model: Option<String>,
     /// Working folder.
     pub(crate) cwd: Option<String>,
     /// Reasoning effort.
