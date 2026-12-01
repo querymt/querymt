@@ -1,10 +1,12 @@
 # User service for the existing qmtcode package.
 #
-# This does not package provider plugins or add a headless secret backend.
-# API keys still come from the user's Secret Service session. A graphical
-# login, or an already unlocked keyring, is required before the service can
-# read them. Linger only keeps the user manager running; it does not unlock
-# the keyring.
+# One file, two module systems: `scope = "nixos"` declares a NixOS user unit,
+# `scope = "home"` declares the same unit through Home Manager, whose
+# `systemd.user.services` takes raw `Unit`/`Service`/`Install` sections.
+#
+# This does not package provider plugins. API keys come from the credential
+# store qmtcode selects at runtime (Secret Service, systemd Credentials, then
+# kernel keyutils); see {option}`services.qmtcode.secretStore`.
 {
   self,
   scope,
@@ -63,7 +65,8 @@
     then meshTcpPort cfg.mesh.bind
     else null;
 
-  firewallPorts = lib.optionals cfg.openFirewall (
+  # Only NixOS declares `openFirewall`.
+  firewallPorts = lib.optionals (nixos && cfg.openFirewall) (
     lib.unique (
       lib.optional (openable servicePort) servicePort
       ++ lib.optional (openable lanMeshPort) lanMeshPort
@@ -95,6 +98,9 @@
       # PATH does not include it, and a missing binary becomes "unknown".
       HOSTNAME = "%H";
     }
+    // lib.optionalAttrs (cfg.secretStore != null) {
+      QMT_SECRET_STORE = cfg.secretStore;
+    }
     // lib.optionalAttrs (cfg.configFile != null) {
       QMTCODE_CONFIG_FILE = toString cfg.configFile;
     }
@@ -106,16 +112,174 @@
     }
     // profileDirEnv
     // cfg.environment;
+
+  # systemd expands specifiers in Environment= and WorkingDirectory=, not
+  # inside this script. The script therefore reads the expanded variables
+  # instead of embedding paths.
+  launcher = pkgs.writeShellScript "qmtcode-start" ''
+    set -eu
+    mkdir -p "$QMT_HOME"
+    if [ -n "''${QMT_SESSIONS_DB:-}" ]; then
+      mkdir -p "$(dirname "$QMT_SESSIONS_DB")"
+    fi
+    args=()
+    if [ -n "''${QMTCODE_CONFIG_FILE:-}" ]; then
+      args+=("$QMTCODE_CONFIG_FILE")
+    fi
+    if [ -n "''${QMTCODE_PROFILE:-}" ]; then
+      args+=(--profile "$QMTCODE_PROFILE")
+    fi
+    i=0
+    while true; do
+      var="QMTCODE_PROFILES_DIR_$i"
+      value="''${!var-}"
+      if [ -z "$value" ]; then
+        break
+      fi
+      args+=(--profiles-dir "$value")
+      i=$((i + 1))
+    done
+    if [ -n "''${QMT_SESSIONS_DB:-}" ]; then
+      args+=(--db "$QMT_SESSIONS_DB")
+    fi
+    case "$QMTCODE_MODE" in
+      dashboard) args+=(--dashboard="$QMTCODE_BIND") ;;
+      api) args+=(--api="$QMTCODE_BIND") ;;
+      acp-ws) args+=(--acp-ws="$QMTCODE_BIND") ;;
+      mesh) ;;
+      *)
+        echo "unsupported qmtcode mode: $QMTCODE_MODE" >&2
+        exit 1
+        ;;
+    esac
+    if [ "$QMTCODE_MESH" = 1 ]; then
+      args+=(--mesh="$QMTCODE_MESH_BIND")
+      if [ "$QMTCODE_MESH_NO_LAN" = 1 ]; then
+        args+=(--mesh-no-lan)
+      fi
+    fi
+    ${lib.optionalString (cfg.extraArgs != []) ''
+      args+=(${lib.escapeShellArgs cfg.extraArgs})
+    ''}
+    exec ${lib.escapeShellArg (lib.getExe cfg.package)} "''${args[@]}"
+  '';
+
+  serviceConfig = {
+    ExecStart = "${launcher}";
+    WorkingDirectory = cfg.workingDirectory;
+    Restart = "on-failure";
+    RestartSec = 5;
+    TimeoutStopSec = 20;
+    KillMode = "mixed";
+    SyslogIdentifier = "qmtcode";
+  };
+
+  description = "QueryMT coding agent";
+  documentation = ["https://docs.query.mt"];
+
+  # Home Manager writes each list entry as its own `Environment=` line.
+  # Quote every assignment so values may contain spaces; `%` is left alone so
+  # systemd specifiers still expand.
+  quoteEnv = name: value: let
+    escaped = lib.replaceStrings ["\\" "\""] ["\\\\" "\\\""] "${name}=${value}";
+  in "\"${escaped}\"";
+
+  homeEnv =
+    serviceEnv
+    // {
+      PATH = lib.makeBinPath cfg.path;
+    };
+
+  common = {
+    assertions = [
+      {
+        assertion = !(cfg.configFile != null && cfg.profile != null);
+        message = "services.qmtcode.configFile and services.qmtcode.profile are mutually exclusive.";
+      }
+      {
+        assertion = cfg.stateDir != "";
+        message = "services.qmtcode.stateDir must not be empty.";
+      }
+      {
+        assertion = cfg.mode == "mesh" || cfg.bind != "";
+        message = "services.qmtcode.bind must not be empty.";
+      }
+      {
+        assertion = !cfg.mesh.noLan || meshOn;
+        message = "services.qmtcode.mesh.noLan requires mesh.enable or mode = \"mesh\".";
+      }
+    ];
+  };
+
+  nixosConfig = [
+    {
+      systemd.user.services.qmtcode = {
+        inherit description documentation serviceConfig;
+        wantedBy = ["default.target"];
+        after = ["dbus.socket"];
+        environment = serviceEnv;
+        path = cfg.path;
+      };
+
+      warnings =
+        lib.optional (cfg.user == null) ''
+          services.qmtcode.user is unset, so the user unit starts in every user session.
+          Set services.qmtcode.user to run it for one account and enable lingering.
+        ''
+        ++ lib.optional (cfg.openFirewall && firewallPorts == []) ''
+          services.qmtcode.openFirewall is set, but no public TCP port could be derived.
+          Localhost binds and mesh port 0 are not opened. Iroh still uses UDP, which this option does not open.
+        '';
+
+      assertions = [
+        {
+          assertion = let
+            user = config.users.users.${cfg.user};
+          in
+            cfg.user
+            == null
+            || user.isNormalUser
+            || (user.home != null && user.home != "/var/empty");
+          message = "services.qmtcode.user must name a declared users.users entry with a home directory.";
+        }
+      ];
+    }
+    (lib.mkIf (cfg.user != null) {
+      users.users.${cfg.user}.linger = lib.mkDefault true;
+      systemd.user.services.qmtcode.unitConfig.ConditionUser = cfg.user;
+    })
+    (lib.mkIf (firewallPorts != []) {
+      networking.firewall.allowedTCPPorts = firewallPorts;
+    })
+  ];
+
+  homeConfig = [
+    {
+      systemd.user.services.qmtcode = {
+        Unit = {
+          Description = description;
+          Documentation = documentation;
+          After = ["dbus.socket"];
+        };
+        Service =
+          serviceConfig
+          // {
+            Environment = lib.mapAttrsToList quoteEnv homeEnv;
+          };
+        Install.WantedBy = ["default.target"];
+      };
+    }
+  ];
 in {
   options.services.qmtcode =
     {
       enable = lib.mkEnableOption ''
         the qmtcode user service.
 
-        The unit runs as the selected user so it can use that account's
-        ~/.qmt state and D-Bus Secret Service. It does not install provider
-        plugins; those are still loaded from the user's provider config or
-        pulled from their configured OCI registry.
+        The unit runs as the selected user so it uses that account's ~/.qmt
+        state and credential store. It does not install provider plugins;
+        those are still loaded from the user's provider config or pulled from
+        their configured OCI registry.
       '';
 
       package = lib.mkOption {
@@ -161,9 +325,28 @@ in {
         example = "%h/.qmt";
         description = ''
           Value of `QMT_HOME` and `QMT_CONFIG_DIR`. The default is the user's
-          existing QueryMT directory, so sessions, profiles, mesh identity, and
-          provider config stay where the CLI already looks. systemd specifiers
+          existing QueryMT directory, so sessions, profiles, mesh identity,
+          provider config, the `secret-store` preference, and systemd
+          credentials stay where `qmt` already looks. If you change it, run
+          `qmt secrets set` with the same `QMT_CONFIG_DIR`. systemd specifiers
           are expanded. This directory is created on start.
+        '';
+      };
+
+      secretStore = lib.mkOption {
+        type = lib.types.nullOr (lib.types.enum ["auto" "secret-service" "systemd" "keyutils"]);
+        default = null;
+        example = "systemd";
+        description = ''
+          Credential store, exported as `QMT_SECRET_STORE`. When unset,
+          qmtcode reads the `secret-store` file in
+          {option}`services.qmtcode.stateDir`, then falls back to `auto`,
+          which tries Secret Service, systemd Credentials, then kernel
+          keyutils. On a headless host use `systemd` (systemd 256 or newer):
+          it persists across reboots and does not need a desktop keyring.
+          Keyutils loses secrets on reboot. An explicit store must be
+          available; it does not fall back. Credentials are not copied between
+          stores, so `qmt secrets set` must use the same store.
         '';
       };
 
@@ -224,7 +407,7 @@ in {
         example = lib.literalExpression "[ pkgs.bash pkgs.git pkgs.python3 pkgs.nodejs ]";
         description = ''
           Packages placed on the service `PATH`. A user service does not
-          inherit `/run/current-system/sw/bin`. The shell tool and hooks need
+          inherit the login shell's `PATH`. The shell tool and hooks need
           `sh`; some worktree paths still invoke `git`. Add `python3` and
           `nodejs` when profiles use slash-command scripts or MCP servers.
         '';
@@ -234,12 +417,11 @@ in {
         type = lib.types.attrsOf lib.types.str;
         default = {};
         example = {
-          QMT_NO_TELEMETRY = "1";
+          QMT_MESH_LAN_ACCESS = "none";
         };
         description = ''
-          Extra environment variables. Do not put API keys here; qmtcode reads
-          those from the user Secret Service. Values may contain systemd
-          specifiers.
+          Extra environment variables. Do not put API keys here; store them
+          with `qmt secrets set`. Values may contain systemd specifiers.
         '';
       };
 
@@ -295,9 +477,10 @@ in {
         description = ''
           Account that should run qmtcode. When set, the unit is conditioned
           on that user and lingering is enabled so the user manager starts at
-          boot. Lingering does not unlock the Secret Service keyring. When
-          unset, the unit is installed for every user session. Home Manager
-          does not have this option; that import already runs as one user.
+          boot. Lingering does not unlock a desktop keyring; on a headless host
+          set {option}`services.qmtcode.secretStore` to `systemd`. When unset,
+          the unit is installed for every user session. Home Manager does not
+          have this option; that import already runs as one user.
         '';
       };
 
@@ -307,130 +490,18 @@ in {
         description = ''
           Open the dashboard, API, or ACP port, and the mesh TCP port when it
           is fixed and not zero. Localhost binds are not opened. Iroh uses UDP,
-          which this option does not open.
+          which this option does not open. The dashboard has no access control
+          yet; open it only on a trusted network.
         '';
       };
     };
 
-  config = lib.mkIf cfg.enable (lib.mkMerge [
-    {
-      assertions = [
-        {
-          assertion = !(cfg.configFile != null && cfg.profile != null);
-          message = "services.qmtcode.configFile and services.qmtcode.profile are mutually exclusive.";
-        }
-        {
-          assertion = cfg.stateDir != "";
-          message = "services.qmtcode.stateDir must not be empty.";
-        }
-        {
-          assertion = cfg.mode == "mesh" || cfg.bind != "";
-          message = "services.qmtcode.bind must not be empty.";
-        }
-        {
-          assertion = !cfg.mesh.noLan || meshOn;
-          message = "services.qmtcode.mesh.noLan requires mesh.enable or mode = \"mesh\".";
-        }
-      ];
-
-      systemd.user.services.qmtcode = {
-        description = "QueryMT coding agent";
-        documentation = ["https://docs.query.mt"];
-        wantedBy = ["default.target"];
-        wants = ["network-online.target"];
-        after = ["network-online.target" "dbus.socket"];
-        environment = serviceEnv;
-        path = cfg.path;
-        serviceConfig = {
-          WorkingDirectory = cfg.workingDirectory;
-          Restart = "on-failure";
-          RestartSec = 5;
-          TimeoutStopSec = 20;
-          KillMode = "mixed";
-          SyslogIdentifier = "qmtcode";
-        };
-        # Specifiers are expanded in Environment= and WorkingDirectory=, not
-        # inside this script text. The script therefore reads the expanded
-        # variables instead of embedding paths.
-        script = ''
-          set -eu
-          mkdir -p "$QMT_HOME"
-          if [ -n "''${QMT_SESSIONS_DB:-}" ]; then
-            mkdir -p "$(dirname "$QMT_SESSIONS_DB")"
-          fi
-          args=()
-          if [ -n "''${QMTCODE_CONFIG_FILE:-}" ]; then
-            args+=("$QMTCODE_CONFIG_FILE")
-          fi
-          if [ -n "''${QMTCODE_PROFILE:-}" ]; then
-            args+=(--profile "$QMTCODE_PROFILE")
-          fi
-          i=0
-          while true; do
-            var="QMTCODE_PROFILES_DIR_$i"
-            value="''${!var-}"
-            if [ -z "$value" ]; then
-              break
-            fi
-            args+=(--profiles-dir "$value")
-            i=$((i + 1))
-          done
-          if [ -n "''${QMT_SESSIONS_DB:-}" ]; then
-            args+=(--db "$QMT_SESSIONS_DB")
-          fi
-          case "$QMTCODE_MODE" in
-            dashboard) args+=(--dashboard="$QMTCODE_BIND") ;;
-            api) args+=(--api="$QMTCODE_BIND") ;;
-            acp-ws) args+=(--acp-ws="$QMTCODE_BIND") ;;
-            mesh) ;;
-            *)
-              echo "unsupported qmtcode mode: $QMTCODE_MODE" >&2
-              exit 1
-              ;;
-          esac
-          if [ "$QMTCODE_MESH" = 1 ]; then
-            args+=(--mesh="$QMTCODE_MESH_BIND")
-            if [ "$QMTCODE_MESH_NO_LAN" = 1 ]; then
-              args+=(--mesh-no-lan)
-            fi
-          fi
-          ${lib.optionalString (cfg.extraArgs != []) ''
-            args+=(${lib.escapeShellArgs cfg.extraArgs})
-          ''}
-          exec ${lib.escapeShellArg (lib.getExe cfg.package)} "''${args[@]}"
-        '';
-      };
-    }
-    (lib.mkIf nixos {
-      warnings =
-        lib.optional (cfg.user == null) ''
-          services.qmtcode.user is unset, so the user unit starts in every user session.
-          Set services.qmtcode.user to run it for one account and enable lingering.
-        ''
-        ++ lib.optional (cfg.openFirewall && firewallPorts == []) ''
-          services.qmtcode.openFirewall is set, but no public TCP port could be derived.
-          Localhost binds and mesh port 0 are not opened. Iroh still uses UDP, which this option does not open.
-        '';
-
-      assertions = [
-        {
-          assertion = let
-            user = config.users.users.${cfg.user};
-          in
-            cfg.user
-            == null
-            || user.isNormalUser
-            || (user.home != null && user.home != "/var/empty");
-          message = "services.qmtcode.user must name a declared users.users entry with a home directory.";
-        }
-      ];
-    })
-    (lib.mkIf (nixos && cfg.user != null) {
-      users.users.${cfg.user}.linger = lib.mkDefault true;
-      systemd.user.services.qmtcode.unitConfig.ConditionUser = cfg.user;
-    })
-    (lib.mkIf (nixos && cfg.openFirewall && firewallPorts != []) {
-      networking.firewall.allowedTCPPorts = firewallPorts;
-    })
-  ]);
+  # Build the definition list per scope so Home Manager never sees NixOS-only
+  # options (users, networking, unitConfig), even under a false mkIf.
+  config = lib.mkIf cfg.enable (lib.mkMerge ([common]
+    ++ (
+      if nixos
+      then nixosConfig
+      else homeConfig
+    )));
 }
