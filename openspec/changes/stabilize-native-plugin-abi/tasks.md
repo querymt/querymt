@@ -37,7 +37,7 @@ All new code follows design §10 (code rules). Each group's clippy run is what e
 
   Covers native-plugin-abi / Binary audio crosses the interface unchanged and native-plugin-abi / Inline media and cloned-voice audio cross the interface unchanged (encoding part). Add the mesh-wire **BREAKING** entry under "Unreleased" in `CHANGELOG.md`. Verify with `QM -E 'test(/inline_media_bytes|binary_fields_encode|tagged_enum_bytes/)'`, then `cargo nextest run -p querymt-remote --all-features -E 'test(/provider_protocol/)'`.
 - [x] 2.2 In `plugin/native_abi.rs`, add:
-  - the `#[repr(C)]` types `QmtBytes` (with `as_slice`), `QmtSink`, `QmtHostV3` and `QmtNativePluginV3` (including `resume` and `set_max_log_level`), with `const` size assertions;
+  - the `#[repr(C)]` types `QmtBytes` (with `as_slice`), `QmtSink`, `QmtHost` and `QmtNativePlugin` (including `resume` and `set_max_log_level`), with `const` size assertions;
   - the newtypes `CallId` and `ProviderHandle`, and the enums `NativeOp`, `CallStatus` and `EmitControl` with `TryFrom<u32>`;
   - the payload types `ChatRequestRef`/`ChatRequestOwned`, `OpenResult` (with `output_provenance`), `Describe` and `StreamItem`;
   - the `encode`/`decode` helpers over `rmp_serde` with named fields, including an `encode_into(&mut Vec<u8>, …)` form that reuses a buffer.
@@ -201,15 +201,15 @@ This group makes the benchmark runnable before the host loader exists, so serial
 
 ## 7. Migrate providers and remove the old surface
 
-- [ ] 7.1 In `crates/providers/{llama-cpp,mrs,izwi}`:
+- [x] 7.1 In `crates/providers/{llama-cpp,mrs,izwi}`:
   - replace the hand-written exports with `querymt::export_native_plugin!(…)`;
   - remove `plugin_init_logging`;
   - make each `native` feature enable `querymt/native-plugin`.
 
   Verify with `cargo check -p qmt-<name> --no-default-features --features native` for each provider, the `nm` export check from 4.1 on `cargo build -p qmt-llama-cpp --release`, and `cargo clippy -p qmt-<name> --all-targets --no-default-features --features native -- -D warnings`. mrs tests are not run because they download models.
-- [ ] 7.2 Remove the `plugin_http_factory` exports from the 14 HTTP provider crates (alibaba, anthropic, codex, deepseek, google, groq, kimi-code, mistral, moonshot, ollama, openai, openrouter, xai, zai). Verify with `cargo check -p qmt-<name> --no-default-features --features native` and `cargo build -p qmt-<name> --release --target wasm32-wasip1` for each, and with `cargo nextest run -p qmt-openai --no-default-features --features native` (statically linked tests still pass).
-- [ ] 7.3 Delete from `querymt::plugin`: `FactoryCtor`, `HTTPFactoryCtor`, `LogCallbackFn`, `PluginInitLoggingFn`, the `plugin_log` module, `NativeFactoryWrapper` and `NATIVE_PLUGIN_API`. Verify that `rg 'plugin_http_factory|plugin_init_logging|querymt_plugin_api|NATIVE_PLUGIN_API|FactoryCtor' crates docs` returns only the old-interface probe and its test in `plugin/host/native.rs`, then run `cargo check -p querymt --all-features`.
-- [ ] 7.4 Rewrite the native sections of `docs/docs/plugins/interface_spec.md` and `docs/docs/plugins/development.md` around `export_native_plugin!`:
+- [x] 7.2 Remove the `plugin_http_factory` exports from the 14 HTTP provider crates (alibaba, anthropic, codex, deepseek, google, groq, kimi-code, mistral, moonshot, ollama, openai, openrouter, xai, zai). Verify with `cargo check -p qmt-<name> --no-default-features --features native` and `cargo build -p qmt-<name> --release --target wasm32-wasip1` for each, and with `cargo nextest run -p qmt-openai --no-default-features --features native` (statically linked tests still pass).
+- [x] 7.3 Delete from `querymt::plugin`: `FactoryCtor`, `HTTPFactoryCtor`, `LogCallbackFn`, `PluginInitLoggingFn`, the `plugin_log` module, `NativeFactoryWrapper` and `NATIVE_PLUGIN_API`. Verify that `rg 'plugin_http_factory|plugin_init_logging|querymt_plugin_api|NATIVE_PLUGIN_API|FactoryCtor' crates docs` returns only the old-interface probe and its test in `plugin/host/native.rs`, then run `cargo check -p querymt --all-features`.
+- [x] 7.4 Rewrite the native sections of `docs/docs/plugins/interface_spec.md` and `docs/docs/plugins/development.md` around `export_native_plugin!`:
   - the ABI 3 rule;
   - `panic = "unwind"` is required;
   - the runtime's worker cap and the `worker_threads` argument;
@@ -235,22 +235,22 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - plugin-artifact-distribution / Update whose download fails keeps the cached plugin (`update_whose_download_fails_keeps_the_cached_plugin`: the same setup with a `fetch` closure that fails).
 
   Update `test_load_from_cache_native` with an ABI 3 annotation. Verify with `QM -E 'test(/another_abi|without_an_abi_annotation|stable_alias_after|older_host|stale_cached_artifact|keeps_the_cached_plugin|load_from_cache/)'`.
-- [ ] 8.2 Add tests for native-plugin-abi / Configured ABI is not an unsigned integer (`configured_abi_is_not_an_unsigned_integer`), covering `-1` and `"3"`:
+- [x] 8.2 Add tests for native-plugin-abi / Configured ABI is not an unsigned integer (`configured_abi_is_not_an_unsigned_integer`), covering `-1` and `"3"`:
   - in `crates/querymt/src/plugin/host/config.rs`, for `[[providers]] plugin_api`;
   - in `crates/agent-runtime/src/profile_host.rs`, for `[profile.providers.<name>] plugin_api` (`ProfileProviderRequirement`).
 
   Verify with `QM -E 'test(/configured_abi_is_not/)'` and `RT -E 'test(/configured_abi_is_not/)'`.
-- [ ] 8.3 In `docs/docs/plugins/configuration.md` and `docs/docs/plugins/oci_plugins.md`, document:
+- [x] 8.3 In `docs/docs/plugins/configuration.md` and `docs/docs/plugins/oci_plugins.md`, document:
   - `plugin_api` (type, default, allowed value 3, error on mismatch);
   - the ABI check before download, the mismatch error and the tag it tells the user to pin;
   - that a cached artifact for another ABI is pulled again, and that a failed update keeps the cached plugin.
 
   Verify with `mkdocs build --strict` from `docs/`.
-- [ ] 8.4 Run `cargo fmt -p querymt -p querymt-agent-runtime -- --check`, `cargo clippy -p querymt --all-targets --all-features -- -D warnings` and `cargo cl-runtime`.
+- [x] 8.4 Run `cargo fmt -p querymt -p querymt-agent-runtime -- --check`, `cargo clippy -p querymt --all-targets --all-features -- -D warnings` and `cargo cl-runtime`.
 
 ## 9. Publishing: tags and annotations
 
-- [ ] 9.1 Add the scripts `scripts/release/plugin-tags.sh` (including `--check-release-ref`) and `native-plugin-abi.sh`, with cases in `scripts/release/test-release-scripts.sh`:
+- [x] 9.1 Add the scripts `scripts/release/plugin-tags.sh` (including `--check-release-ref`) and `native-plugin-abi.sh`, with cases in `scripts/release/test-release-scripts.sh`:
   - plugin-artifact-distribution / Native release build tags (`native_release_build_tags`);
   - plugin-artifact-distribution / Wasm release build tags (`wasm_release_build_tags`);
   - plugin-artifact-distribution / Release tag does not match the crate version (`release_tag_does_not_match_the_crate_version`);
@@ -261,8 +261,8 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - plugin-artifact-distribution / Annotations match the built library (`annotations_match_the_built_library`: `native-plugin-abi.sh` prints 3 for the real `plugin/mod.rs` and fails on a file without the constant).
 
   Verify with `scripts/release/test-release-scripts.sh`.
-- [ ] 9.2 Rewire `.github/actions/native-publish/action.yml`, `.github/workflows/native-create-manifests.yml` (index creation, signing, validation, plus a final `cosign verify` of every listed tag) and `.github/workflows/publish-providers.yml` (Wasm push and signing; the provider index step stays as it is) to `plugin-tags.sh`. Add the annotations `mt.query.plugin.api=$(native-plugin-abi.sh)` and `mt.query.plugin.revision=${GITHUB_SHA}`. Add a test-release-scripts case, `workflows_take_tags_from_the_script`, that fails if one of the three files still builds a tag from the crate version itself or pushes the unversioned per-platform tag. Verify with `scripts/release/test-release-scripts.sh`. plugin-artifact-distribution / Development tags are signed is verified by the `cosign verify` step on the first `main` run after merge; record the run URL in the PR.
-- [ ] 9.3 Update `docs/docs/core/available-providers.md` and `docs/docs/core/providers.md`:
+- [x] 9.2 Rewire `.github/actions/native-publish/action.yml`, `.github/workflows/native-create-manifests.yml` (index creation, signing, validation, plus a final `cosign verify` of every listed tag) and `.github/workflows/publish-providers.yml` (Wasm push and signing; the provider index step stays as it is) to `plugin-tags.sh`. Add the annotations `mt.query.plugin.api=$(native-plugin-abi.sh)` and `mt.query.plugin.revision=${GITHUB_SHA}`. Add a test-release-scripts case, `workflows_take_tags_from_the_script`, that fails if one of the three files still builds a tag from the crate version itself or pushes the unversioned per-platform tag. Verify with `scripts/release/test-release-scripts.sh`. plugin-artifact-distribution / Development tags are signed is verified by the `cosign verify` step on the first `main` run after merge; record the run URL in the PR.
+- [x] 9.3 Update `docs/docs/core/available-providers.md` and `docs/docs/core/providers.md`:
   - the channel text: `stable*` is the newest release and the recommendation for release hosts; `latest*` is the newest `main` build, for nightly hosts; `<version>*` names one release for good; `<version>-dev.<sha7>*` names one `main` commit;
   - how to pin a release (`:0.6.0-metal`);
   - the recipes, which use `latest*` today, switch to `stable*`, and so does `providers.example.toml`.
@@ -278,18 +278,24 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - installs nightly, builds the fixture with `RUSTFLAGS=-Zrandomize-layout` into its own target directory, and runs `plugin_built_with_randomized_type_layout` under stable with `QMT_NATIVE_FIXTURE_PATH`.
 
   Verify on the PR run that the job is green, and that a deliberately broken bench case (a local experiment, not committed) turns it red.
+
+  Status: the workflow is written. Its commands passed locally on macOS: `FX` (50 passed, 2 ignored), `BENCH -- --test`, the beta-built plugin test and the randomized-layout plugin test (1 passed each). Still open: the PR run, which cannot run from this session.
 - [ ] 10.2 Add a `native-abi-miri` job to the same workflow: nightly with the `miri` component, then `cargo +nightly miri nextest run -p querymt --no-default-features --features native,native-plugin -E 'test(/native_table_/)'`. Verify on the PR run that the job is green and that it ran the seven tests of the `native_table_tests` module.
+
+  Status: the job is written. Locally, `cargo +nightly miri nextest run … -E 'test(/native_table_/)'` ran the seven tests and passed with `MIRIFLAGS=-Zmiri-ignore-leaks` (macOS, aarch64). Getting there needed three changes: the tests of the `native,native-plugin` feature set now compile (the OCI tests in `host/mod.rs` are gated on `extism_host`, and `tempfile` is a dev-dependency); the Miri runtime enables only the time driver (`kqueue` is not available in Miri); and the flag above, because the plugin's runtime thread lives for the whole process. Still open: the PR run.
 
 ## 11. Unchanged chat-output-roundtrip scenarios and integration
 
-- [ ] 11.1 Confirm that the unchanged scenarios of the modified requirement still pass with their existing tests:
+- [x] 11.1 Confirm that the unchanged scenarios of the modified requirement still pass with their existing tests:
   - chat-output-roundtrip / Older remote or plugin peer (`requests_advertise_item_aware_contract_only_when_needed` in querymt-remote, and `plugin_built_against_the_previous_contract_asks_for_a_rebuild` in querymt);
   - chat-output-roundtrip / Existing stored history (`complete_old_history_normalizes_resaves_and_exports_without_hidden_state`, `old_message_json_normalizes_to_canonical_payload`);
   - chat-output-roundtrip / Canonical portable history targets an older peer (`portable_output_strips_native_state_but_keeps_call_identity`);
   - chat-output-roundtrip / Item-aware state targets an older peer (`requests_advertise_item_aware_contract_only_when_needed`).
 
   If reading one of these tests shows it does not assert the scenario's THEN outcome, add a test named after the scenario next to it. Verify with `QM -E 'test(/previous_contract_asks|complete_old_history|old_message_json|portable_output_strips/)'` and `cargo nextest run -p querymt-remote --all-features -E 'test(/requests_advertise_item_aware/)'`.
-- [ ] 11.2 Check the downstream packages from `cargo tree -i querymt --workspace --depth 1`:
+
+  Result: the cited tests for the stored-history and portable-history scenarios assert their THEN outcomes. `requests_advertise_item_aware_contract_only_when_needed` asserts only the advertised version, and the plugin test asserts only the rejection, so two scenario-named tests were added: `older_remote_or_plugin_peer` (querymt `plugin::extism_impl::host` and querymt-remote `provider_host_actor`: the item-aware operation fails before generation, the legacy one still works) and `item_aware_state_targets_an_older_peer` (querymt-remote `provider_host_actor`: opaque continuation state is rejected for no or an older advertised version, accepted for the current one).
+- [x] 11.2 Check the downstream packages from `cargo tree -i querymt --workspace --depth 1`:
   - `cargo check` for `querymt-remote`, `querymt-cli`, `querymt-mobile-ffi` and `querymt-extism-macros`;
   - `cargo check` for `querymt-py` with `PYO3_PYTHON` set to Python 3.10 or newer;
   - `RT --no-run` and `AGT --no-run`;
@@ -297,7 +303,9 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - `cargo build --release --target wasm32-wasip1` for `qmt-openai` and `qmt-anthropic`.
 
   No workspace-wide runs.
-- [ ] 11.3 Run `openspec validate stabilize-native-plugin-abi --strict` and confirm it reports the change as valid.
+
+  Result: `cargo check` passed for querymt-remote, querymt-cli, querymt-mobile-ffi, querymt-extism-macros, querymt-py and querymt-agent-py (`PYO3_PYTHON=/opt/homebrew/bin/python3.14`); `cargo t-runtime --no-run` and `cargo t-agent --no-run` built; `qmt-openai` and `qmt-anthropic` build for `wasm32-wasip1`; `cargo nextest run -p querymt-remote --all-features` passed 314 of 314. The first run failed `encoded_envelope_size_matches_the_real_cbor_codec`: its two images were sized to cross the 1 MiB legacy limit as integer arrays, and 2.1 makes them `bytes`, which are about half the size. The test now uses two 540 kB images.
+- [x] 11.3 Run `openspec validate stabilize-native-plugin-abi --strict` and confirm it reports the change as valid.
 
 ## Workflow follow-up
 

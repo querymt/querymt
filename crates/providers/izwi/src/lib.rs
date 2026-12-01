@@ -45,7 +45,7 @@ impl LLMProviderFactory for IzwiFactory {
     }
 }
 
-/// Native plugin exports (`querymt_native_plugin_abi`, `querymt_native_plugin`).
+// Native plugin exports (`querymt_native_plugin_abi`, `querymt_native_plugin`).
 #[cfg(feature = "native")]
 querymt::export_native_plugin!(IzwiFactory {
     runtime_cache: std::sync::Mutex::new(None),

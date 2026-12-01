@@ -36,6 +36,8 @@ timeout_ms = 30000
 [[providers]]
 name = "my_anthropic_native_plugin"
 path = "/path/to/anthropic_plugin.so" # On Linux. Use .dll on Windows, .dylib on macOS
+# Optional: the native plugin ABI this entry requires (must equal the host's)
+plugin_api = 3
 [providers.config]
 api_key_env = "MY_ANTHROPIC_API_KEY"
 model = "claude-3-opus-20240229"
@@ -64,4 +66,5 @@ Each object in the `providers` array defines a single plugin instance:
     -   A local file system path to a native shared library (e.g., `/path/to/plugin.so`, `C:\plugins\plugin.dll`).
     -   An HTTP/HTTPS URL (e.g., `https://example.com/plugin.wasm`).
     -   An OCI image reference (e.g., `oci://ghcr.io/user/plugin:latest`).
+-   `plugin_api` (Unsigned integer, Optional, no default): The native plugin ABI version this entry requires. It applies to native shared libraries and native OCI artifacts. When absent, the host's own ABI version is required. The only value that loads is the host's version, currently **3**; any other value makes that provider fail with an error naming the configured value and the host's version, while the other providers in the file still load. A value that is not an unsigned integer (`-1`, `"3"`) is a config load error naming `plugin_api`. The same key exists in a profile's provider requirement (`[profile.providers.<name>] plugin_api`) with the same rules. See [Development](development.md#developing-native-plugins) for the ABI rule.
 -   `config` (Object, Optional): A TOML table (or JSON object/YAML map) containing plugin-specific configuration. The structure of this object must match what the plugin expects, which can be validated against the plugin's `config_schema()`. This configuration is passed to the plugin during initialization.

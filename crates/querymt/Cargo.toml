@@ -93,6 +93,7 @@ crate-type = ["cdylib", "rlib"]
 [dev-dependencies]
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1.0", features = ["macros", "rt-multi-thread"] }
+tempfile = "3.0"
 
 # Examples load providers through the plugin registry; without these features
 # (for instance `--no-default-features --features native-plugin`) they cannot build.

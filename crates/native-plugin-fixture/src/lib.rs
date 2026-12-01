@@ -67,11 +67,13 @@ static CALLS_IN_FLIGHT: AtomicU64 = AtomicU64::new(0);
 static CHUNKS_PRODUCED: AtomicU64 = AtomicU64::new(0);
 static CANCELLATIONS: AtomicU64 = AtomicU64::new(0);
 static PROVIDERS_RELEASED: AtomicU64 = AtomicU64::new(0);
+static FACTORIES_RELEASED: AtomicU64 = AtomicU64::new(0);
 
 /// Counters of one fixture library, returned by the `stats` command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stats {
-    /// Times the factory was created in this library (one per `init`).
+    /// Times the factory was created in this library: once at `init`, and again for each
+    /// factory call after the host released the previous factory.
     pub init_calls: u64,
     /// Calls and streams that have started and not ended.
     pub calls_in_flight: u64,
@@ -81,6 +83,9 @@ pub struct Stats {
     pub cancellations: u64,
     /// Providers whose destructor ran.
     pub providers_released: u64,
+    /// Factories whose destructor ran.
+    #[serde(default)]
+    pub factories_released: u64,
     /// Worker threads of the runtime the call ran on (0 outside a runtime).
     pub worker_threads: usize,
     /// `rustc -V` of the compiler that built this library.
@@ -101,6 +106,7 @@ impl Stats {
             chunks_produced: CHUNKS_PRODUCED.load(Ordering::SeqCst),
             cancellations: CANCELLATIONS.load(Ordering::SeqCst),
             providers_released: PROVIDERS_RELEASED.load(Ordering::SeqCst),
+            factories_released: FACTORIES_RELEASED.load(Ordering::SeqCst),
             worker_threads: tokio::runtime::Handle::try_current()
                 .map_or(0, |handle| handle.metrics().num_workers()),
             rustc: FIXTURE_RUSTC.to_string(),
@@ -211,6 +217,12 @@ impl FixtureFactory {
     pub fn new() -> Self {
         INIT_CALLS.fetch_add(1, Ordering::SeqCst);
         Self
+    }
+}
+
+impl Drop for FixtureFactory {
+    fn drop(&mut self) {
+        FACTORIES_RELEASED.fetch_add(1, Ordering::SeqCst);
     }
 }
 

@@ -41,8 +41,8 @@ use crate::error::{LLMError, LLMErrorPayload};
 pub use crate::plugin::NATIVE_PLUGIN_ABI;
 use crate::plugin::native_abi::{
     self, CallId, CallStatus, CallToolRequest, ChatRequestRef, Describe, EmitControl,
-    FACTORY_TARGET, NativeCodecError, NativeOp, OpenResult, ProviderHandle, QmtBytes, QmtHostV3,
-    QmtNativePluginV3, QmtSink, StreamItem,
+    FACTORY_TARGET, NativeCodecError, NativeOp, OpenResult, ProviderHandle, QmtBytes, QmtHost,
+    QmtNativePlugin, QmtSink, StreamItem,
 };
 use crate::plugin::{
     Fut, LLMProviderFactory,
@@ -143,8 +143,11 @@ fn libraries() -> &'static LibraryMap {
 
 /// A native plugin library that passed the handshake. It is never unloaded.
 pub(crate) struct LoadedLibrary {
-    table: &'static QmtNativePluginV3,
+    table: &'static QmtNativePlugin,
     path: PathBuf,
+    /// Live [`NativeFactoryProxy`]s of this library. The last one to go releases the plugin's
+    /// factory with `close(FACTORY_TARGET)`.
+    factory_proxies: AtomicUsize,
 }
 
 impl LoadedLibrary {
@@ -156,7 +159,7 @@ impl LoadedLibrary {
     /// Fails when the table is too small or `init` reports a failure.
     #[cfg(test)]
     pub(crate) fn from_table(
-        table: &'static QmtNativePluginV3,
+        table: &'static QmtNativePlugin,
     ) -> Result<&'static LoadedLibrary, LLMError> {
         Ok(Self::init(
             table,
@@ -166,11 +169,11 @@ impl LoadedLibrary {
     }
 
     fn init(
-        table: &'static QmtNativePluginV3,
+        table: &'static QmtNativePlugin,
         path: PathBuf,
         max_log_level: u32,
     ) -> Result<&'static LoadedLibrary, NativeLoadError> {
-        let expected = std::mem::size_of::<QmtNativePluginV3>();
+        let expected = std::mem::size_of::<QmtNativePlugin>();
         if (table.size as usize) < expected {
             return Err(NativeLoadError::TableSize {
                 path,
@@ -178,18 +181,22 @@ impl LoadedLibrary {
                 expected,
             });
         }
-        let host = QmtHostV3 {
-            size: std::mem::size_of::<QmtHostV3>() as u32,
+        let host = QmtHost {
+            size: std::mem::size_of::<QmtHost>() as u32,
             max_log_level,
             log: host_log_callback,
         };
-        // SAFETY: `host` is a valid `QmtHostV3` for the duration of the call, and `table.init` is
+        // SAFETY: `host` is a valid `QmtHost` for the duration of the call, and `table.init` is
         // the function the plugin put in its table for this purpose.
         let code = unsafe { (table.init)(&host) };
         if code != 0 {
             return Err(NativeLoadError::InitFailed { path, code });
         }
-        Ok(Box::leak(Box::new(LoadedLibrary { table, path })))
+        Ok(Box::leak(Box::new(LoadedLibrary {
+            table,
+            path,
+            factory_proxies: AtomicUsize::new(0),
+        })))
     }
 
     /// Loads the library at `path`, or returns the entry loaded earlier from the same file.
@@ -237,9 +244,9 @@ impl LoadedLibrary {
     fn handshake(
         library: &Library,
         path: &Path,
-    ) -> Result<&'static QmtNativePluginV3, NativeLoadError> {
+    ) -> Result<&'static QmtNativePlugin, NativeLoadError> {
         type AbiFn = unsafe extern "C" fn() -> u32;
-        type TableFn = unsafe extern "C" fn() -> *const QmtNativePluginV3;
+        type TableFn = unsafe extern "C" fn() -> *const QmtNativePlugin;
 
         // SAFETY: the symbol is looked up by its documented name and signature.
         let abi = match unsafe { library.get::<AbiFn>(b"querymt_native_plugin_abi\0") } {
@@ -293,7 +300,7 @@ impl LoadedLibrary {
         // SAFETY: `table` is non-null and points at a plugin table whose first field is the
         // `u32` size (`#[repr(C)]`), which every table version carries.
         let size = unsafe { table.cast::<u32>().read() };
-        let expected = std::mem::size_of::<QmtNativePluginV3>();
+        let expected = std::mem::size_of::<QmtNativePlugin>();
         if (size as usize) < expected {
             return Err(NativeLoadError::TableSize {
                 path: path.to_path_buf(),
@@ -301,7 +308,7 @@ impl LoadedLibrary {
                 expected,
             });
         }
-        // SAFETY: the table is non-null and at least as large as `QmtNativePluginV3`; it is a
+        // SAFETY: the table is non-null and at least as large as `QmtNativePlugin`; it is a
         // static in the plugin and the library is never unloaded, so the reference is valid for
         // the rest of the process.
         unsafe { table.as_ref() }.ok_or_else(|| NativeLoadError::NullTable {
@@ -317,7 +324,7 @@ impl LoadedLibrary {
 pub fn set_plugin_max_log_level(level: log::LevelFilter) {
     // The map is locked only to store the level and take the tables; plugin code runs after
     // the lock is released.
-    let tables: Vec<&'static QmtNativePluginV3> = {
+    let tables: Vec<&'static QmtNativePlugin> = {
         let loaded = lock(libraries());
         PLUGIN_MAX_LOG_LEVEL.store(level as usize, Ordering::Relaxed);
         loaded.values().map(|library| library.table).collect()
@@ -783,19 +790,48 @@ async fn begin_stream(
 // ---- proxies ------------------------------------------------------------------------------------------------
 
 /// A factory backed by a native plugin.
+///
+/// Dropping the last proxy of a library releases the plugin's factory, and with it what the
+/// factory caches (a loaded model, for example). Providers opened from it stay usable.
 pub struct NativeFactoryProxy {
     library: &'static LoadedLibrary,
     describe: Describe,
+    _factory_ref: FactoryRef,
+}
+
+/// One counted reference to the plugin factory of a library.
+struct FactoryRef(&'static LoadedLibrary);
+
+impl FactoryRef {
+    fn new(library: &'static LoadedLibrary) -> Self {
+        library.factory_proxies.fetch_add(1, Ordering::AcqRel);
+        Self(library)
+    }
+}
+
+impl Drop for FactoryRef {
+    fn drop(&mut self) {
+        if self.0.factory_proxies.fetch_sub(1, Ordering::AcqRel) == 1 {
+            // SAFETY: `close` is part of the table. For the factory target it returns once the
+            // factory's destructor (and those of providers closed earlier) has run.
+            unsafe { (self.0.table.close)(FACTORY_TARGET) };
+        }
+    }
 }
 
 impl NativeFactoryProxy {
     async fn new(library: &'static LoadedLibrary) -> Result<Self, LLMError> {
+        let factory_ref = FactoryRef::new(library);
         let describe =
             begin_unary::<Describe>(library, FACTORY_TARGET, NativeOp::Describe, None, |buf| {
                 native_abi::encode_into(buf, &())
             })?
             .await?;
-        Ok(Self { library, describe })
+        Ok(Self {
+            library,
+            describe,
+            _factory_ref: factory_ref,
+        })
     }
 }
 

@@ -56,84 +56,84 @@ You only need to specify a provider if you want to override defaults or pin a ve
     ```toml
     [[providers]]
     name = "anthropic"
-    path = "oci://ghcr.io/querymt/anthropic:latest"
+    path = "oci://ghcr.io/querymt/anthropic:stable"
     ```
 
 === "openai"
     ```toml
     [[providers]]
     name = "openai"
-    path = "oci://ghcr.io/querymt/openai:latest"
+    path = "oci://ghcr.io/querymt/openai:stable"
     ```
 
 === "google"
     ```toml
     [[providers]]
     name = "google"
-    path = "oci://ghcr.io/querymt/google:latest"
+    path = "oci://ghcr.io/querymt/google:stable"
     ```
 
 === "mistral"
     ```toml
     [[providers]]
     name = "mistral"
-    path = "oci://ghcr.io/querymt/mistral:latest"
+    path = "oci://ghcr.io/querymt/mistral:stable"
     ```
 
 === "groq"
     ```toml
     [[providers]]
     name = "groq"
-    path = "oci://ghcr.io/querymt/groq:latest"
+    path = "oci://ghcr.io/querymt/groq:stable"
     ```
 
 === "ollama"
     ```toml
     [[providers]]
     name = "ollama"
-    path = "oci://ghcr.io/querymt/ollama:latest"
+    path = "oci://ghcr.io/querymt/ollama:stable"
     ```
 
 === "openrouter"
     ```toml
     [[providers]]
     name = "openrouter"
-    path = "oci://ghcr.io/querymt/openrouter:latest"
+    path = "oci://ghcr.io/querymt/openrouter:stable"
     ```
 
 === "alibaba"
     ```toml
     [[providers]]
     name = "alibaba"
-    path = "oci://ghcr.io/querymt/alibaba:latest"
+    path = "oci://ghcr.io/querymt/alibaba:stable"
     ```
 
 === "moonshot"
     ```toml
     [[providers]]
     name = "moonshot"
-    path = "oci://ghcr.io/querymt/moonshot:latest"
+    path = "oci://ghcr.io/querymt/moonshot:stable"
     ```
 
 === "kimi-code"
     ```toml
     [[providers]]
     name = "kimi-code"
-    path = "oci://ghcr.io/querymt/kimi-code:latest"
+    path = "oci://ghcr.io/querymt/kimi-code:stable"
     ```
 
 === "xai"
     ```toml
     [[providers]]
     name = "xai"
-    path = "oci://ghcr.io/querymt/xai:latest"
+    path = "oci://ghcr.io/querymt/xai:stable"
     ```
 
 === "codex"
     ```toml
     [[providers]]
     name = "codex"
-    path = "oci://ghcr.io/querymt/codex:latest"
+    path = "oci://ghcr.io/querymt/codex:stable"
     ```
 
 ---
@@ -153,23 +153,46 @@ There are three native providers:
 !!! warning "Native providers must be configured manually"
     Native providers are not included in the `repo.query.mt` provider repository. You must add them to your `~/.qmt/providers.toml` explicitly.
 
+### Tag channels and pinning
+
+Every plugin image is published under tags that name a channel:
+
+| Tag | Meaning |
+|---|---|
+| `stable*` | The newest **release**. This is the recommendation for release hosts, and what the recipes below use. |
+| `latest*` | The newest build of the `main` branch. Use it with nightly hosts. |
+| `<version>*` (e.g. `0.6.0-metal`) | One release, for good. Written by the release build only and never overwritten. |
+| `<version>-dev.<sha7>*` | One commit of `main`. |
+
+`*` stands for the feature suffix described below (`stable`, `stable-metal`, `0.6.0`, `0.6.0-metal`, ...). Builds of `main` never write a `<version>` or `stable` tag, so a release's artifacts cannot be replaced by a later commit. Tags without a version per platform (`darwin-arm64-metal`) are no longer published.
+
+A native plugin is tied to the host's native plugin ABI. After an ABI change, `stable*` moves to a plugin that older hosts reject, and the error names the release tag to pin. To keep a host on the plugin of its own release, pin the version:
+
+```toml
+[[providers]]
+name = "llama-cpp"
+path = "oci://ghcr.io/querymt/llama-cpp:0.6.0-metal"
+```
+
+See [OCI Plugins](../plugins/oci_plugins.md#native-plugin-abi-check) for the ABI check.
+
 ### Feature tags
 
 Each native provider is published with multiple OCI tags corresponding to different hardware backends. The tag you specify in `path` controls which binary is downloaded.
 
 | Tag suffix | Hardware | Availability |
 |---|---|---|
-| `latest` / `latest-default` | CPU only | Linux (x86_64, arm64), macOS (x86_64, arm64), Windows (x86_64) |
-| `latest-metal` | macOS Metal GPU | macOS (x86_64, arm64) |
-| `latest-accelerate` | macOS Accelerate framework | macOS (x86_64, arm64) — izwi, mrs only |
-| `latest-vulkan` | Vulkan GPU | Linux (x86_64, arm64), Windows (x86_64) — llama-cpp only |
-| `latest-cuda12.9` | NVIDIA CUDA 12.9 | Linux (x86_64, arm64), Windows (x86_64) — llama-cpp only |
-| `latest-rocm7.2` | AMD ROCm 7.2 | Linux x86_64 only - llama-cpp only; GPU runtime validation pending |
-| `latest-cuda12.9-sm80` | NVIDIA CUDA SM 80 | Linux x86_64 — izwi, mrs only |
-| `latest-cuda12.9-sm86` | NVIDIA CUDA SM 86 | Linux x86_64 — izwi, mrs only |
-| `latest-cuda12.9-sm87` | NVIDIA CUDA SM 87 (Jetson Orin) | Linux arm64 — izwi, mrs only |
-| `latest-cuda12.9-sm89` | NVIDIA CUDA SM 89 | Linux x86_64 — izwi, mrs only |
-| `latest-cuda12.9-sm120` | NVIDIA CUDA SM 120 | Linux x86_64 — izwi, mrs only |
+| `stable` / `stable-default` | CPU only | Linux (x86_64, arm64), macOS (x86_64, arm64), Windows (x86_64) |
+| `stable-metal` | macOS Metal GPU | macOS (x86_64, arm64) |
+| `stable-accelerate` | macOS Accelerate framework | macOS (x86_64, arm64) — izwi, mrs only |
+| `stable-vulkan` | Vulkan GPU | Linux (x86_64, arm64), Windows (x86_64) — llama-cpp only |
+| `stable-cuda12.9` | NVIDIA CUDA 12.9 | Linux (x86_64, arm64), Windows (x86_64) — llama-cpp only |
+| `stable-rocm7.2` | AMD ROCm 7.2 | Linux x86_64 only - llama-cpp only; GPU runtime validation pending |
+| `stable-cuda12.9-sm80` | NVIDIA CUDA SM 80 | Linux x86_64 — izwi, mrs only |
+| `stable-cuda12.9-sm86` | NVIDIA CUDA SM 86 | Linux x86_64 — izwi, mrs only |
+| `stable-cuda12.9-sm87` | NVIDIA CUDA SM 87 (Jetson Orin) | Linux arm64 — izwi, mrs only |
+| `stable-cuda12.9-sm89` | NVIDIA CUDA SM 89 | Linux x86_64 — izwi, mrs only |
+| `stable-cuda12.9-sm120` | NVIDIA CUDA SM 120 | Linux x86_64 — izwi, mrs only |
 
 Version-pinned variants follow the same pattern with the crate version prepended: `0.1.0-metal`, `0.1.0-cuda12.9-sm89`, etc.
 
@@ -198,7 +221,7 @@ Use this table to find the correct `cuda12.9-smXX` suffix for your GPU.
 
 ### AMD ROCm compatibility
 
-The `llama-cpp` `latest-rocm7.2` variant is built on Ubuntu 24.04 with **ROCm 7.2.1**, matching [llama.cpp's Linux ROCm Docker build](https://github.com/ggml-org/llama.cpp/blob/59d5fad7c111d30a547d690b69235ed9e05c035d/.devops/rocm.Dockerfile). One binary contains all of the upstream build's GPU targets; no per-GPU tag is needed:
+The `llama-cpp` `stable-rocm7.2` variant is built on Ubuntu 24.04 with **ROCm 7.2.1**, matching [llama.cpp's Linux ROCm Docker build](https://github.com/ggml-org/llama.cpp/blob/59d5fad7c111d30a547d690b69235ed9e05c035d/.devops/rocm.Dockerfile). One binary contains all of the upstream build's GPU targets; no per-GPU tag is needed:
 
 | GPU family | Compiled targets |
 |---|---|
@@ -213,7 +236,7 @@ The `llama-cpp` `latest-rocm7.2` variant is built on Ubuntu 24.04 with **ROCm 7.
 
 The OCI artifact contains the provider library only, **not** ROCm or GPU drivers. Use Ubuntu 24.04 or a compatible environment with the ROCm 7.2.1 HIP runtime, hipBLAS, and rocBLAS (including its GPU kernel data) installed. Follow [AMD's ROCm 7.2.1 installation instructions](https://rocm.docs.amd.com/projects/install-on-linux/en/docs-7.2.1/install/install-methods/package-manager/package-manager-ubuntu.html) and check the GPU/driver requirements for your hardware. The dynamic linker must be able to resolve `libamdhip64.so`, `libhipblas.so`, `librocblas.so`, and their dependencies. Nonstandard installations, including NixOS, require an environment providing those libraries; the downloaded artifact is not self-contained.
 
-The process also needs permission to access the AMD GPU (`/dev/kfd` and the appropriate `/dev/dri` render node). GPUs outside the compiled list can use `latest-vulkan` or a source build with a custom target list. This initial ROCm variant is not published for Windows or Linux arm64.
+The process also needs permission to access the AMD GPU (`/dev/kfd` and the appropriate `/dev/dri` render node). GPUs outside the compiled list can use `stable-vulkan` or a source build with a custom target list. This initial ROCm variant is not published for Windows or Linux arm64.
 
 ### Choosing a feature tag
 
@@ -225,24 +248,24 @@ flowchart TD
     os --> linux["Linux"]
     os --> windows["Windows"]
 
-    mac_arm --> t_metal["latest-metal"]
-    mac_intel -->|izwi / mrs| t_accel["latest-accelerate"]
-    mac_intel -->|llama-cpp| t_default["latest-default"]
+    mac_arm --> t_metal["stable-metal"]
+    mac_intel -->|izwi / mrs| t_accel["stable-accelerate"]
+    mac_intel -->|llama-cpp| t_default["stable-default"]
 
     linux --> l_nv["NVIDIA GPU"]
     linux --> l_rocm["AMD GPU + ROCm 7.2 (x86_64)"]
     linux --> l_other["Other AMD / Intel GPU"]
     linux --> l_cpu["CPU only"]
-    l_nv -->|llama-cpp| t_cuda["latest-cuda12.9"]
-    l_nv -->|izwi / mrs| t_sm["latest-cuda12.9-sm{XX} (see table above)"]
-    l_rocm --> t_rocm["latest-rocm7.2 (llama-cpp; validation pending)"]
-    l_other --> t_vulkan["latest-vulkan (llama-cpp only)"]
-    l_cpu --> t_cpu["latest (or latest-default)"]
+    l_nv -->|llama-cpp| t_cuda["stable-cuda12.9"]
+    l_nv -->|izwi / mrs| t_sm["stable-cuda12.9-sm{XX} (see table above)"]
+    l_rocm --> t_rocm["stable-rocm7.2 (llama-cpp; validation pending)"]
+    l_other --> t_vulkan["stable-vulkan (llama-cpp only)"]
+    l_cpu --> t_cpu["stable (or stable-default)"]
 
     windows --> w_nv["NVIDIA GPU"]
     windows --> w_cpu["CPU only"]
-    w_nv --> t_wcuda["latest-cuda12.9 (llama-cpp only)"]
-    w_cpu --> t_wcpu["latest"]
+    w_nv --> t_wcuda["stable-cuda12.9 (llama-cpp only)"]
+    w_cpu --> t_wcpu["stable"]
 ```
 
 ---
@@ -376,7 +399,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
     ```toml
     [[providers]]
     name = "llama-cpp"
-    path = "oci://ghcr.io/querymt/llama-cpp:latest-metal"
+    path = "oci://ghcr.io/querymt/llama-cpp:stable-metal"
 
     [providers.config]
     model = "/path/to/model.gguf"
@@ -388,7 +411,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
     ```toml
     [[providers]]
     name = "llama-cpp"
-    path = "oci://ghcr.io/querymt/llama-cpp:latest"
+    path = "oci://ghcr.io/querymt/llama-cpp:stable"
 
     [providers.config]
     model = "/path/to/model.gguf"
@@ -400,7 +423,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
     ```toml
     [[providers]]
     name = "llama-cpp"
-    path = "oci://ghcr.io/querymt/llama-cpp:latest-cuda12.9"
+    path = "oci://ghcr.io/querymt/llama-cpp:stable-cuda12.9"
 
     [providers.config]
     model = "/path/to/model.gguf"
@@ -413,7 +436,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
     ```toml
     [[providers]]
     name = "llama-cpp"
-    path = "oci://ghcr.io/querymt/llama-cpp:latest-rocm7.2"
+    path = "oci://ghcr.io/querymt/llama-cpp:stable-rocm7.2"
 
     [providers.config]
     model = "/path/to/model.gguf"
@@ -425,7 +448,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
     ```toml
     [[providers]]
     name = "llama-cpp"
-    path = "oci://ghcr.io/querymt/llama-cpp:latest-vulkan"
+    path = "oci://ghcr.io/querymt/llama-cpp:stable-vulkan"
 
     [providers.config]
     model = "/path/to/model.gguf"
@@ -437,7 +460,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
     ```toml
     [[providers]]
     name = "llama-cpp"
-    path = "oci://ghcr.io/querymt/llama-cpp:latest-cuda12.9"
+    path = "oci://ghcr.io/querymt/llama-cpp:stable-cuda12.9"
 
     [providers.config]
     model = "/path/to/model.gguf"
@@ -571,7 +594,7 @@ Wraps [izwi-core](https://github.com/agentem-ai/izwi). Efficient local inference
     ```toml
     [[providers]]
     name = "izwi"
-    path = "oci://ghcr.io/querymt/izwi:latest-metal"
+    path = "oci://ghcr.io/querymt/izwi:stable-metal"
 
     [providers.config]
     model = "/path/to/model"
@@ -581,7 +604,7 @@ Wraps [izwi-core](https://github.com/agentem-ai/izwi). Efficient local inference
     ```toml
     [[providers]]
     name = "izwi"
-    path = "oci://ghcr.io/querymt/izwi:latest-accelerate"
+    path = "oci://ghcr.io/querymt/izwi:stable-accelerate"
 
     [providers.config]
     model = "/path/to/model"
@@ -591,7 +614,7 @@ Wraps [izwi-core](https://github.com/agentem-ai/izwi). Efficient local inference
     ```toml
     [[providers]]
     name = "izwi"
-    path = "oci://ghcr.io/querymt/izwi:latest"
+    path = "oci://ghcr.io/querymt/izwi:stable"
 
     [providers.config]
     model = "/path/to/model"
@@ -602,7 +625,7 @@ Wraps [izwi-core](https://github.com/agentem-ai/izwi). Efficient local inference
     # SM 86: RTX 3060, 3070, 3080, 3090, A10, A40
     [[providers]]
     name = "izwi"
-    path = "oci://ghcr.io/querymt/izwi:latest-cuda12.9-sm86"
+    path = "oci://ghcr.io/querymt/izwi:stable-cuda12.9-sm86"
 
     [providers.config]
     model = "/path/to/model"
@@ -613,7 +636,7 @@ Wraps [izwi-core](https://github.com/agentem-ai/izwi). Efficient local inference
     # SM 89: RTX 4060, 4070, 4080, 4090, L4, L40, L40S
     [[providers]]
     name = "izwi"
-    path = "oci://ghcr.io/querymt/izwi:latest-cuda12.9-sm89"
+    path = "oci://ghcr.io/querymt/izwi:stable-cuda12.9-sm89"
 
     [providers.config]
     model = "/path/to/model"
@@ -624,7 +647,7 @@ Wraps [izwi-core](https://github.com/agentem-ai/izwi). Efficient local inference
     # SM 80: A30, A100
     [[providers]]
     name = "izwi"
-    path = "oci://ghcr.io/querymt/izwi:latest-cuda12.9-sm80"
+    path = "oci://ghcr.io/querymt/izwi:stable-cuda12.9-sm80"
 
     [providers.config]
     model = "/path/to/model"
@@ -635,7 +658,7 @@ Wraps [izwi-core](https://github.com/agentem-ai/izwi). Efficient local inference
     # SM 120: RTX 5070, 5080, 5090, B100, B200
     [[providers]]
     name = "izwi"
-    path = "oci://ghcr.io/querymt/izwi:latest-cuda12.9-sm120"
+    path = "oci://ghcr.io/querymt/izwi:stable-cuda12.9-sm120"
 
     [providers.config]
     model = "/path/to/model"
@@ -646,7 +669,7 @@ Wraps [izwi-core](https://github.com/agentem-ai/izwi). Efficient local inference
     # SM 87: Jetson AGX Orin, Orin NX, Orin Nano
     [[providers]]
     name = "izwi"
-    path = "oci://ghcr.io/querymt/izwi:latest-cuda12.9-sm87"
+    path = "oci://ghcr.io/querymt/izwi:stable-cuda12.9-sm87"
 
     [providers.config]
     model = "/path/to/model"
@@ -675,7 +698,7 @@ Wraps [mistral.rs](https://github.com/EricLBuehler/mistral.rs). High-performance
     ```toml
     [[providers]]
     name = "mrs"
-    path = "oci://ghcr.io/querymt/mrs:latest-metal"
+    path = "oci://ghcr.io/querymt/mrs:stable-metal"
 
     [providers.config]
     model = "/path/to/model"
@@ -685,7 +708,7 @@ Wraps [mistral.rs](https://github.com/EricLBuehler/mistral.rs). High-performance
     ```toml
     [[providers]]
     name = "mrs"
-    path = "oci://ghcr.io/querymt/mrs:latest-accelerate"
+    path = "oci://ghcr.io/querymt/mrs:stable-accelerate"
 
     [providers.config]
     model = "/path/to/model"
@@ -695,7 +718,7 @@ Wraps [mistral.rs](https://github.com/EricLBuehler/mistral.rs). High-performance
     ```toml
     [[providers]]
     name = "mrs"
-    path = "oci://ghcr.io/querymt/mrs:latest"
+    path = "oci://ghcr.io/querymt/mrs:stable"
 
     [providers.config]
     model = "/path/to/model"
@@ -706,7 +729,7 @@ Wraps [mistral.rs](https://github.com/EricLBuehler/mistral.rs). High-performance
     # SM 86: RTX 3060, 3070, 3080, 3090, A10, A40
     [[providers]]
     name = "mrs"
-    path = "oci://ghcr.io/querymt/mrs:latest-cuda12.9-sm86"
+    path = "oci://ghcr.io/querymt/mrs:stable-cuda12.9-sm86"
 
     [providers.config]
     model = "/path/to/model"
@@ -717,7 +740,7 @@ Wraps [mistral.rs](https://github.com/EricLBuehler/mistral.rs). High-performance
     # SM 89: RTX 4060, 4070, 4080, 4090, L4, L40, L40S
     [[providers]]
     name = "mrs"
-    path = "oci://ghcr.io/querymt/mrs:latest-cuda12.9-sm89"
+    path = "oci://ghcr.io/querymt/mrs:stable-cuda12.9-sm89"
 
     [providers.config]
     model = "/path/to/model"
@@ -728,7 +751,7 @@ Wraps [mistral.rs](https://github.com/EricLBuehler/mistral.rs). High-performance
     # SM 80: A30, A100
     [[providers]]
     name = "mrs"
-    path = "oci://ghcr.io/querymt/mrs:latest-cuda12.9-sm80"
+    path = "oci://ghcr.io/querymt/mrs:stable-cuda12.9-sm80"
 
     [providers.config]
     model = "/path/to/model"
@@ -739,7 +762,7 @@ Wraps [mistral.rs](https://github.com/EricLBuehler/mistral.rs). High-performance
     # SM 120: RTX 5070, 5080, 5090, B100, B200
     [[providers]]
     name = "mrs"
-    path = "oci://ghcr.io/querymt/mrs:latest-cuda12.9-sm120"
+    path = "oci://ghcr.io/querymt/mrs:stable-cuda12.9-sm120"
 
     [providers.config]
     model = "/path/to/model"
@@ -751,7 +774,7 @@ Wraps [mistral.rs](https://github.com/EricLBuehler/mistral.rs). High-performance
     # Note: cuDNN included; Flash Attention not available on aarch64
     [[providers]]
     name = "mrs"
-    path = "oci://ghcr.io/querymt/mrs:latest-cuda12.9-sm87"
+    path = "oci://ghcr.io/querymt/mrs:stable-cuda12.9-sm87"
 
     [providers.config]
     model = "/path/to/model"
@@ -770,15 +793,15 @@ No config needed — `repo.query.mt` handles this automatically on first run. If
 ```toml
 [[providers]]
 name = "openai"
-path = "oci://ghcr.io/querymt/openai:latest"
+path = "oci://ghcr.io/querymt/openai:stable"
 
 [[providers]]
 name = "anthropic"
-path = "oci://ghcr.io/querymt/anthropic:latest"
+path = "oci://ghcr.io/querymt/anthropic:stable"
 
 [[providers]]
 name = "google"
-path = "oci://ghcr.io/querymt/google:latest"
+path = "oci://ghcr.io/querymt/google:stable"
 ```
 
 ### Cloud + local llama-cpp on macOS Apple Silicon
@@ -786,15 +809,15 @@ path = "oci://ghcr.io/querymt/google:latest"
 ```toml
 [[providers]]
 name = "openai"
-path = "oci://ghcr.io/querymt/openai:latest"
+path = "oci://ghcr.io/querymt/openai:stable"
 
 [[providers]]
 name = "anthropic"
-path = "oci://ghcr.io/querymt/anthropic:latest"
+path = "oci://ghcr.io/querymt/anthropic:stable"
 
 [[providers]]
 name = "llama-cpp"
-path = "oci://ghcr.io/querymt/llama-cpp:latest-metal"
+path = "oci://ghcr.io/querymt/llama-cpp:stable-metal"
 
 [providers.config]
 model = "/path/to/model.gguf"
@@ -809,7 +832,7 @@ flash_attention = "auto"
 # llama-cpp: single CUDA build, all SM supported at runtime
 [[providers]]
 name = "llama-cpp"
-path = "oci://ghcr.io/querymt/llama-cpp:latest-cuda12.9"
+path = "oci://ghcr.io/querymt/llama-cpp:stable-cuda12.9"
 
 [providers.config]
 model = "/path/to/model.gguf"
@@ -820,7 +843,7 @@ flash_attention = "enabled"
 # izwi: SM 89 for RTX 4060/4070/4080/4090
 [[providers]]
 name = "izwi"
-path = "oci://ghcr.io/querymt/izwi:latest-cuda12.9-sm89"
+path = "oci://ghcr.io/querymt/izwi:stable-cuda12.9-sm89"
 
 [providers.config]
 model = "/path/to/model"
@@ -828,7 +851,7 @@ model = "/path/to/model"
 # mrs: SM 89 for RTX 4060/4070/4080/4090
 [[providers]]
 name = "mrs"
-path = "oci://ghcr.io/querymt/mrs:latest-cuda12.9-sm89"
+path = "oci://ghcr.io/querymt/mrs:stable-cuda12.9-sm89"
 
 [providers.config]
 model = "/path/to/model"
@@ -839,7 +862,7 @@ model = "/path/to/model"
 ```toml
 [[providers]]
 name = "llama-cpp"
-path = "oci://ghcr.io/querymt/llama-cpp:latest-metal"
+path = "oci://ghcr.io/querymt/llama-cpp:stable-metal"
 
 [providers.config]
 model = "/path/to/model.gguf"
@@ -848,14 +871,14 @@ n_gpu_layers = 99
 
 [[providers]]
 name = "izwi"
-path = "oci://ghcr.io/querymt/izwi:latest-metal"
+path = "oci://ghcr.io/querymt/izwi:stable-metal"
 
 [providers.config]
 model = "/path/to/model"
 
 [[providers]]
 name = "mrs"
-path = "oci://ghcr.io/querymt/mrs:latest-metal"
+path = "oci://ghcr.io/querymt/mrs:stable-metal"
 
 [providers.config]
 model = "/path/to/model"
@@ -866,7 +889,7 @@ model = "/path/to/model"
 ```toml
 [[providers]]
 name = "llama-cpp"
-path = "oci://ghcr.io/querymt/llama-cpp:latest"
+path = "oci://ghcr.io/querymt/llama-cpp:stable"
 
 [providers.config]
 model = "/path/to/model.gguf"
@@ -875,7 +898,7 @@ n_gpu_layers = 0
 
 [[providers]]
 name = "mrs"
-path = "oci://ghcr.io/querymt/mrs:latest"
+path = "oci://ghcr.io/querymt/mrs:stable"
 
 [providers.config]
 model = "/path/to/model"

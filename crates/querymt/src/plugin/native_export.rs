@@ -18,8 +18,11 @@
 /// Exports a factory as a native plugin for ABI [`NATIVE_PLUGIN_ABI`](crate::plugin::NATIVE_PLUGIN_ABI).
 ///
 /// `export_native_plugin!(expr)` evaluates `expr` (a value implementing
-/// [`LLMProviderFactory`](crate::plugin::LLMProviderFactory)) once, when the
-/// host initializes the library. `export_native_plugin!(expr, worker_threads = N)`
+/// [`LLMProviderFactory`](crate::plugin::LLMProviderFactory)) when the host
+/// initializes the library. When the host drops its last factory proxy, the
+/// factory is dropped (so the resources it caches are freed before the process
+/// exits); a later factory call evaluates `expr` again.
+/// `export_native_plugin!(expr, worker_threads = N)`
 /// overrides the default worker count of the plugin's runtime,
 /// `min(available_parallelism, 4)`.
 ///
@@ -48,9 +51,9 @@ macro_rules! export_native_plugin {
         }
 
         unsafe extern "C" fn __qmt_native_init(
-            host: *const $crate::plugin::native_abi::QmtHostV3,
+            host: *const $crate::plugin::native_abi::QmtHost,
         ) -> u32 {
-            // SAFETY: the host passes a pointer to a live `QmtHostV3` (or null).
+            // SAFETY: the host passes a pointer to a live `QmtHost` (or null).
             unsafe {
                 $crate::plugin::native_export::__private::init(
                     &__QMT_NATIVE_STATE,
@@ -68,7 +71,7 @@ macro_rules! export_native_plugin {
             request: $crate::plugin::native_abi::QmtBytes,
             sink: $crate::plugin::native_abi::QmtSink,
         ) {
-            // SAFETY: the host upholds the `QmtNativePluginV3::call` contract.
+            // SAFETY: the host upholds the `QmtNativePlugin::call` contract.
             unsafe {
                 $crate::plugin::native_export::__private::call(
                     &__QMT_NATIVE_STATE,
@@ -97,9 +100,9 @@ macro_rules! export_native_plugin {
             $crate::plugin::native_export::__private::set_max_log_level(level)
         }
 
-        static __QMT_NATIVE_TABLE: $crate::plugin::native_abi::QmtNativePluginV3 =
-            $crate::plugin::native_abi::QmtNativePluginV3 {
-                size: ::std::mem::size_of::<$crate::plugin::native_abi::QmtNativePluginV3>()
+        static __QMT_NATIVE_TABLE: $crate::plugin::native_abi::QmtNativePlugin =
+            $crate::plugin::native_abi::QmtNativePlugin {
+                size: ::std::mem::size_of::<$crate::plugin::native_abi::QmtNativePlugin>()
                     as u32,
                 init: __qmt_native_init,
                 call: __qmt_native_call,
@@ -118,7 +121,7 @@ macro_rules! export_native_plugin {
         /// Returns the function table of this native plugin.
         #[unsafe(no_mangle)]
         pub extern "C" fn querymt_native_plugin()
-            -> *const $crate::plugin::native_abi::QmtNativePluginV3
+            -> *const $crate::plugin::native_abi::QmtNativePlugin
         {
             &__QMT_NATIVE_TABLE
         }
@@ -134,8 +137,10 @@ pub mod __private {
     use std::fmt::Write as _;
     use std::future::Future;
     use std::panic::{AssertUnwindSafe, catch_unwind};
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+    #[cfg(not(miri))]
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
     use futures::future::BoxFuture;
     use futures::{FutureExt, StreamExt};
@@ -147,7 +152,7 @@ pub mod __private {
     use crate::plugin::LLMProviderFactory;
     use crate::plugin::native_abi::{
         self, CallStatus, CallToolRequest, ChatRequestOwned, Describe, EmitControl, NativeOp,
-        OpenResult, QmtBytes, QmtHostV3, QmtSink, StreamItem, decode, encode, encode_into,
+        OpenResult, QmtBytes, QmtHost, QmtSink, StreamItem, decode, encode, encode_into,
     };
     use crate::{LLMProvider, completion::CompletionRequest, stt::SttRequest, tts::TtsRequest};
 
@@ -333,10 +338,45 @@ pub mod __private {
 
     /// Shared plugin state, owned by an `Arc` so tasks can outlive a `call`.
     struct Shared {
-        factory: Arc<dyn LLMProviderFactory>,
+        /// The factory, or `None` after the host released it with `close(FACTORY_TARGET)`.
+        /// The next factory call creates a new one with `make_factory`.
+        factory: Mutex<Option<Arc<dyn LLMProviderFactory>>>,
+        make_factory: fn() -> Arc<dyn LLMProviderFactory>,
         providers: Mutex<HashMap<u64, Arc<dyn LLMProvider>>>,
         next_handle: AtomicU64,
         calls: Mutex<HashMap<u64, CallControl>>,
+        /// Providers handed to `spawn_blocking(drop)` by `close` whose destructor has not
+        /// finished yet. Releasing the factory waits for them.
+        pending_drops: Mutex<usize>,
+        drops_finished: Condvar,
+    }
+
+    impl Shared {
+        /// The current factory, created again if the host released the previous one.
+        fn factory(&self) -> Arc<dyn LLMProviderFactory> {
+            Arc::clone(lock(&self.factory).get_or_insert_with(self.make_factory))
+        }
+    }
+
+    /// Counts one provider destructor in [`Shared::pending_drops`] until it is dropped, also
+    /// when the destructor panics.
+    struct PendingDrop(Arc<Shared>);
+
+    impl PendingDrop {
+        fn new(shared: &Arc<Shared>) -> Self {
+            *lock(&shared.pending_drops) += 1;
+            Self(Arc::clone(shared))
+        }
+    }
+
+    impl Drop for PendingDrop {
+        fn drop(&mut self) {
+            let mut pending = lock(&self.0.pending_drops);
+            *pending -= 1;
+            if *pending == 0 {
+                self.0.drops_finished.notify_all();
+            }
+        }
     }
 
     /// Ends a call from a task that is dropped before its normal exit.
@@ -416,9 +456,12 @@ pub mod __private {
         #[cfg(miri)]
         {
             // Miri runs small payloads: one thread drives a current-thread runtime.
+            // Only the time driver is enabled: the I/O driver needs `kqueue`/`epoll`,
+            // which Miri does not provide on every host, and no provider under Miri
+            // opens a socket.
             let _ = workers;
             let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
+                .enable_time()
                 .build()?;
             let handle = runtime.handle().clone();
             std::thread::Builder::new()
@@ -428,14 +471,14 @@ pub mod __private {
         }
     }
 
-    /// `QmtNativePluginV3::init`.
+    /// `QmtNativePlugin::init`.
     ///
     /// # Safety
     ///
-    /// `host` must be null or point at a live `QmtHostV3` for the call.
+    /// `host` must be null or point at a live `QmtHost` for the call.
     pub unsafe fn init(
         state: &'static State,
-        host: *const QmtHostV3,
+        host: *const QmtHost,
         make_factory: fn() -> Arc<dyn LLMProviderFactory>,
         worker_override: Option<usize>,
     ) -> u32 {
@@ -445,7 +488,7 @@ pub mod __private {
             let Some(host) = host else {
                 return 1;
             };
-            if (host.size as usize) < std::mem::size_of::<QmtHostV3>() {
+            if (host.size as usize) < std::mem::size_of::<QmtHost>() {
                 return 2;
             }
             if state.0.get().is_some() {
@@ -464,10 +507,13 @@ pub mod __private {
             let export = NativeExport {
                 handle,
                 shared: Arc::new(Shared {
-                    factory,
+                    factory: Mutex::new(Some(factory)),
+                    make_factory,
                     providers: Mutex::new(HashMap::new()),
                     next_handle: AtomicU64::new(1),
                     calls: Mutex::new(HashMap::new()),
+                    pending_drops: Mutex::new(0),
+                    drops_finished: Condvar::new(),
                 }),
                 _runtime: runtime,
             };
@@ -477,7 +523,7 @@ pub mod __private {
         .unwrap_or(4)
     }
 
-    /// `QmtNativePluginV3::call`.
+    /// `QmtNativePlugin::call`.
     ///
     /// # Safety
     ///
@@ -608,7 +654,7 @@ pub mod __private {
         op: NativeOp,
         request: &[u8],
     ) -> Result<BoxFuture<'static, Finish>, LLMError> {
-        let factory = Arc::clone(&shared.factory);
+        let factory = shared.factory();
         match op {
             NativeOp::Describe => Ok(unary(async move {
                 Ok(Describe {
@@ -763,7 +809,7 @@ pub mod __private {
         .boxed()
     }
 
-    /// `QmtNativePluginV3::cancel`.
+    /// `QmtNativePlugin::cancel`.
     pub fn cancel(state: &State, call_id: u64) {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             let Some(export) = state.0.get() else {
@@ -778,7 +824,7 @@ pub mod __private {
         }));
     }
 
-    /// `QmtNativePluginV3::resume`.
+    /// `QmtNativePlugin::resume`.
     pub fn resume(state: &State, call_id: u64) {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             let Some(export) = state.0.get() else {
@@ -793,18 +839,57 @@ pub mod __private {
         }));
     }
 
-    /// `QmtNativePluginV3::close`: releases the provider on the plugin runtime
-    /// without waiting for its destructor.
-    pub fn close(state: &State, provider: u64) {
+    /// `QmtNativePlugin::close`.
+    ///
+    /// For a provider handle: releases the provider on the plugin runtime without waiting for
+    /// its destructor.
+    ///
+    /// For [`native_abi::FACTORY_TARGET`]: releases the factory. It waits until the destructors
+    /// of the providers closed earlier have finished, drops the factory on the plugin runtime and
+    /// returns once that destructor has finished. The host calls it when it drops its last
+    /// factory proxy, so resources the factory owns (a model cache, for example) are freed
+    /// before the process exits, as they were when the host owned the factory.
+    pub fn close(state: &State, target: u64) {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             let Some(export) = state.0.get() else {
                 return;
             };
-            let removed = lock(&export.shared.providers).remove(&provider);
+            if target == native_abi::FACTORY_TARGET {
+                release_factory(export);
+                return;
+            }
+            let removed = lock(&export.shared.providers).remove(&target);
             if let Some(removed) = removed {
-                drop(export.handle.spawn_blocking(move || drop(removed)));
+                let pending = PendingDrop::new(&export.shared);
+                drop(export.handle.spawn_blocking(move || {
+                    let _pending = pending;
+                    drop(removed);
+                }));
             }
         }));
+    }
+
+    /// Drops the factory after the pending provider destructors, and waits for it.
+    fn release_factory(export: &NativeExport) {
+        let shared = &export.shared;
+        drop(
+            shared
+                .drops_finished
+                .wait_while(lock(&shared.pending_drops), |pending| *pending > 0)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let Some(factory) = lock(&shared.factory).take() else {
+            return;
+        };
+        // The destructor runs on the plugin runtime, like a provider's, where
+        // `Handle::current()` works.
+        let (released_tx, released_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        drop(export.handle.spawn_blocking(move || {
+            drop(factory);
+            let _ = released_tx.send(());
+        }));
+        // Also returns when the destructor panicked: the sender is dropped while unwinding.
+        let _ = released_rx.recv();
     }
 
     #[cfg(test)]

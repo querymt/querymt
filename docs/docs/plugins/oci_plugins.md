@@ -39,6 +39,22 @@ When QueryMT encounters an `oci://` path, it will:
 
 This means subsequent loads of the same plugin version will be much faster as they use the local cache.
 
+## Native Plugin ABI Check
+
+A native plugin artifact carries the annotation `mt.query.plugin.api` with the native plugin ABI it was built for (see the [interface specification](interface_spec.md)). The host reads it from the platform manifest **before it downloads anything**, and refuses an artifact whose ABI is not its own (currently 3) or that has no such annotation. The error names the reference, the artifact's ABI (or says it declares none), the host's ABI and the release tag of the host's own version, for example:
+
+```text
+native plugin ghcr.io/querymt/llama-cpp:stable-metal declares native plugin ABI 4, but this host uses
+native plugin ABI 3; pin ghcr.io/querymt/llama-cpp:0.6.0-metal, the plugin of this host's release, or update the host
+```
+
+Pin that tag (`path = "oci://ghcr.io/querymt/llama-cpp:0.6.0-metal"`) to keep using a plugin that matches your host, or update the host. A plugin with a feature tag (`-metal`, `-cuda12.9`, ...) is named with its feature; one without a feature is named `:<version>`. Wasm artifacts are not subject to this check.
+
+### Cached artifacts
+
+-   A cached native artifact whose ABI is not the host's is never loaded. The host pulls the reference again; if the registry is reachable the new artifact replaces the cached one, and if the pull fails the error is the ABI mismatch above, with the pull failure.
+-   A failed update keeps the cached plugin. The cache entry of a reference changes only after the ABI check and the whole download have succeeded, so a registry that serves an artifact for another ABI, or a download that breaks halfway, leaves the cached plugin and its metadata as they were.
+
 ## Signature Verification (Sigstore Cosign)
 
 For enhanced security, QueryMT can verify OCI image signatures using [Sigstore Cosign](https://www.sigstore.dev/) before pulling and extracting the plugin. This helps ensure the plugin's authenticity and integrity.

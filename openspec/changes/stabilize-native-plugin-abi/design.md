@@ -61,7 +61,7 @@ A plugin exports two symbols:
 
 ```rust
 #[unsafe(no_mangle)] extern "C" fn querymt_native_plugin_abi() -> u32;                    // == NATIVE_PLUGIN_ABI (3)
-#[unsafe(no_mangle)] extern "C" fn querymt_native_plugin() -> *const QmtNativePluginV3;   // static table
+#[unsafe(no_mangle)] extern "C" fn querymt_native_plugin() -> *const QmtNativePlugin;   // static table
 ```
 
 All boundary types live in a new module `crates/querymt/src/plugin/native_abi.rs`, compiled with `native` or `native-plugin`. Each is `#[repr(C)]` and built only from integers, pointers and `extern "C"` function pointers:
@@ -73,13 +73,13 @@ All boundary types live in a new module `crates/querymt/src/plugin/native_abi.rs
     pub emit: unsafe extern "C" fn(ctx: *mut c_void, item: QmtBytes) -> u32,               // 0 = continue, 1 = stop, 2 = pause
     pub done: unsafe extern "C" fn(ctx: *mut c_void, status: u32, payload: QmtBytes),       // exactly once
 }
-#[repr(C)] pub struct QmtHostV3 {
+#[repr(C)] pub struct QmtHost {
     pub size: u32, pub max_log_level: u32,
     pub log: unsafe extern "C" fn(level: u32, target: QmtBytes, message: QmtBytes),
 }
-#[repr(C)] pub struct QmtNativePluginV3 {
+#[repr(C)] pub struct QmtNativePlugin {
     pub size: u32,
-    pub init:   unsafe extern "C" fn(host: *const QmtHostV3) -> u32,
+    pub init:   unsafe extern "C" fn(host: *const QmtHost) -> u32,
     pub call:   unsafe extern "C" fn(target: u64, op: u32, call_id: u64, request: QmtBytes, sink: QmtSink),
     pub cancel: unsafe extern "C" fn(call_id: u64),
     pub resume: unsafe extern "C" fn(call_id: u64),
@@ -144,10 +144,10 @@ Payloads are `rmp_serde` encodings with named fields of the existing serde types
 
 ### 3. Plugin shim: `export_native_plugin!` behind `querymt/native-plugin`
 
-New module `crates/querymt/src/plugin/native_export.rs` (feature `native-plugin` = `tokio`, `dep:rmp-serde`; `tokio` without `dep:` because other features already name the optional dependency that way, see DEV-1). `export_native_plugin!(expr)` expands to the two `#[unsafe(no_mangle)]` exports and a static `QmtNativePluginV3` whose function pointers go to a generic runtime, `NativeExport`. Helper items that the macro needs sit in a `#[doc(hidden)] pub mod __private`, and the macro refers to them through `$crate`.
+New module `crates/querymt/src/plugin/native_export.rs` (feature `native-plugin` = `tokio`, `dep:rmp-serde`; `tokio` without `dep:` because other features already name the optional dependency that way, see DEV-1). `export_native_plugin!(expr)` expands to the two `#[unsafe(no_mangle)]` exports and a static `QmtNativePlugin` whose function pointers go to a generic runtime, `NativeExport`. Helper items that the macro needs sit in a `#[doc(hidden)] pub mod __private`, and the macro refers to them through `$crate`.
 
 - **Runtime.** `init` builds one multi-thread tokio runtime per library, with threads named `qmt-<factory>-N`. It has `min(available_parallelism, 4)` workers. `export_native_plugin!(expr, worker_threads = N)` overrides the count. Every provider operation runs as a task on that runtime, so `tokio::spawn` and `Handle::current()` work. izwi's and mrs's fallback paths become dead code but are left in place (Non-goal).
-- **Logging.** `init` installs a `log::Log` that forwards through `QmtHostV3::log` and calls `log::set_max_level` with the host's level. `set_max_log_level` calls `log::set_max_level` again. This replaces `plugin_log.rs`.
+- **Logging.** `init` installs a `log::Log` that forwards through `QmtHost::log` and calls `log::set_max_level` with the host's level. `set_max_log_level` calls `log::set_max_level` again. This replaces `plugin_log.rs`.
   - Target and message cross as borrowed `QmtBytes`; no `CString` is built.
   - The message is formatted with `write!` into a thread-local `String` that is reused. A message without arguments (`Arguments::as_str`) is passed without formatting.
 - **Call bookkeeping.** One `Mutex<HashMap<CallId, CallControl>>`, where `CallControl` holds a cancel sender (`tokio::sync::oneshot`) and a resume `Arc<Notify>`.
@@ -164,6 +164,7 @@ New module `crates/querymt/src/plugin/native_export.rs` (feature `native-plugin`
   - Panics on threads the provider spawns itself are outside the shim. See Risks.
 - **Provider registry.** `OPEN` calls `LLMProviderFactory::from_config` inside `spawn_blocking`, because model loads block. It stores `Arc<dyn LLMProvider>` under a new handle and returns `OpenResult`. In-flight tasks hold their own `Arc`, so closing never invalidates a running call.
 - **`close`.** It removes the entry and moves the `Arc` into `spawn_blocking(drop)` on the plugin runtime, then returns. A provider's destructor (freeing a model, stopping an engine) thus never runs on the host thread that dropped the proxy, and it runs inside the plugin runtime, where `Handle::current()` works.
+- **`close(FACTORY_TARGET)`.** Releases the factory. It waits until the destructors of the providers closed earlier have finished, takes the factory out of the shim, drops it with `spawn_blocking` on the plugin runtime and returns once that destructor ran. The next factory call creates a new factory from the macro's expression. Without it the factory, kept in a `static`, was never dropped, so what it caches (llama.cpp's loaded model) was still alive when the process exited and ggml's exit-time Metal teardown aborted (`GGML_ASSERT([rsets->data count] == 0)`).
 - **Locks.** The shim's mutexes are held only for map operations, never across `.await` or provider code. Because the shim catches panics, a lock can be poisoned; the shim recovers the guard (`PoisonError::into_inner`) instead of unwrapping.
 
 The three native crates replace their hand-written exports with `querymt::export_native_plugin!(LlamaCppFactory { … })` (likewise mrs and izwi), and their `native` features enable `querymt/native-plugin`.
@@ -180,7 +181,7 @@ The three native crates replace their hand-written exports with `querymt::export
   - The first load runs the handshake: `querymt_native_plugin_abi`, then `querymt_native_plugin`, then a `size` check, then `init`. It then leaks the `Library` with `Box::leak` and caches it.
   - Later loads of the same path reuse the entry without calling `init` again (spec: "Same library configured twice").
   - If `querymt_native_plugin_abi` is missing, the loader probes for `querymt_plugin_api`, `plugin_factory` and `plugin_http_factory` without calling them, only to choose the error message.
-  - `LoadedLibrary::from_table(&'static QmtNativePluginV3)` (`pub(crate)`, compiled only under `cfg(test)` because nothing else calls it) builds an entry from a table without `dlopen`. Unit tests use it to drive the host proxies against a shim linked into the test binary; that is what lets Miri check the `unsafe` code (§9).
+  - `LoadedLibrary::from_table(&'static QmtNativePlugin)` (`pub(crate)`, compiled only under `cfg(test)` because nothing else calls it) builds an entry from a table without `dlopen`. Unit tests use it to drive the host proxies against a shim linked into the test binary; that is what lets Miri check the `unsafe` code (§9).
 - **Configured ABI.** The check against the configured `plugin_api` keeps the existing `NativeLoader::validate_descriptor` semantics, with `NATIVE_PLUGIN_ABI` (3) replacing `NATIVE_PLUGIN_API`.
 - **Errors.** Load failures are a private `thiserror` enum, `NativeLoadError`, with one variant per cause (ABI mismatch, missing symbol, old interface, table size, `init` failure). It converts into `LLMError::PluginError` at the `PluginLoader` boundary. Messages start lowercase and have no trailing punctuation.
 - **`NativeFactoryProxy: LLMProviderFactory`.**
@@ -188,6 +189,7 @@ The three native crates replace their hand-written exports with `querymt::export
   - `list_models` is an async call.
   - `from_config` is synchronous in the trait. It runs a call and waits on a `std::sync::mpsc` receiver, the same blocking profile as today's in-library model load.
   - `as_http` returns `None`. The locked factory-name check compares `DESCRIBE.name`.
+  - The library counts its live factory proxies; dropping the last one calls `close(FACTORY_TARGET)`, which blocks until the plugin's factory is dropped (§3), as dropping the factory did before ABI 3.
 - **`NativeProviderProxy`** implements `ChatProvider`, `CompletionProvider`, `EmbeddingProvider` and `LLMProvider`.
   - `tools`, `tool_server_name`, `capabilities` and `output_provenance` answer from `OpenResult`.
   - `set_key_resolver` stays the default no-op.

@@ -37,6 +37,13 @@ inputs:
 runs:
   using: composite
   steps:
+    # A release tag may only publish the crate version it names; this runs
+    # before the build and before any push. Tags come from plugin-tags.sh.
+    - name: Check the release tag matches the crate version
+      if: github.ref_type == 'tag'
+      shell: bash
+      run: scripts/release/plugin-tags.sh --check-release-ref "${GITHUB_REF_NAME}" "${VERSION}"
+
     # CUDA kernel builds (cudaforge, used by the mistral.rs/candle build scripts)
     # write all objects under one shared root and clone external deps (CUTLASS)
     # into CUDAFORGE_HOME. Point both at RUNNER_TEMP so the cache step below can
@@ -178,17 +185,34 @@ runs:
 
     - name: Push native artifact to GHCR with Oras
       shell: bash
+      env:
+        FEATURE_TAG: ${{ inputs.feature_tag }}
+        PLUGIN_OS: ${{ inputs.os }}
+        PLUGIN_ARCH: ${{ inputs.arch }}
       run: |
+        set -euo pipefail
         IMAGE_BASE="ghcr.io/${{ inputs.repository_owner }}/${{ inputs.crate }}"
-        VERSIONED="${{ env.VERSION }}-${{ inputs.os }}-${{ inputs.arch }}-${{ inputs.feature_tag }}"
-        ALIAS="${{ inputs.os }}-${{ inputs.arch }}-${{ inputs.feature_tag }}"
 
-        echo "Pushing native artifact to ${IMAGE_BASE} with tags ${VERSIONED} and ${ALIAS}"
+        if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+          CHANNEL=release
+        else
+          CHANNEL=main
+        fi
 
-        oras push "${IMAGE_BASE}:${VERSIONED},${ALIAS}" \
+        # The one immutable tag of this platform's artifact. The multi-platform
+        # tags are written by native-create-manifests.yml.
+        PLATFORM_TAG="$(scripts/release/plugin-tags.sh "$CHANNEL" "${VERSION}" "${GITHUB_SHA}" native \
+          "$FEATURE_TAG" "$PLUGIN_OS" "$PLUGIN_ARCH")"
+        ABI="$(scripts/release/native-plugin-abi.sh)"
+        echo "PLATFORM_TAG=${PLATFORM_TAG}" >> "$GITHUB_ENV"
+
+        echo "Pushing native artifact to ${IMAGE_BASE}:${PLATFORM_TAG} (native plugin ABI ${ABI})"
+
+        oras push "${IMAGE_BASE}:${PLATFORM_TAG}" \
           --config oci-config.json:application/vnd.oci.image.config.v1+json \
           --annotation "mt.query.plugin.type=native" \
-          --annotation "mt.query.plugin.api=2" \
+          --annotation "mt.query.plugin.api=${ABI}" \
+          --annotation "mt.query.plugin.revision=${GITHUB_SHA}" \
           --annotation "mt.query.plugin.feature=${{ inputs.feature_tag }}" \
           --annotation "org.opencontainers.image.version=${{ env.VERSION }}" \
           --annotation "org.opencontainers.image.os=${{ inputs.os }}" \
@@ -196,13 +220,12 @@ runs:
           ${PLUGIN_TAR}:application/vnd.oci.image.layer.v1.tar+gzip
 
         echo "Verifying manifest has platform fields..."
-        oras manifest fetch "${IMAGE_BASE}:${VERSIONED}" | jq '.'
+        oras manifest fetch "${IMAGE_BASE}:${PLATFORM_TAG}" | jq '.'
 
     - name: Save manifest data for aggregation
       shell: bash
       run: |
         IMAGE_BASE="ghcr.io/${{ inputs.repository_owner }}/${{ inputs.crate }}"
-        VERSIONED="${{ env.VERSION }}-${{ inputs.os }}-${{ inputs.arch }}-${{ inputs.feature_tag }}"
 
         mkdir -p manifest-data
         cat > manifest-data/data.txt <<EOF
@@ -211,7 +234,7 @@ runs:
         OS=${{ inputs.os }}
         ARCH=${{ inputs.arch }}
         FEATURE_TAG=${{ inputs.feature_tag }}
-        IMAGE_REF=${IMAGE_BASE}:${VERSIONED}
+        IMAGE_REF=${IMAGE_BASE}:${PLATFORM_TAG}
         EOF
 
     - name: Upload manifest data artifact

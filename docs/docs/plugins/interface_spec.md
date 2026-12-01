@@ -20,7 +20,7 @@ A native plugin exports exactly two symbols:
 
 ```rust
 extern "C" fn querymt_native_plugin_abi() -> u32;                  // == NATIVE_PLUGIN_ABI
-extern "C" fn querymt_native_plugin() -> *const QmtNativePluginV3; // static table
+extern "C" fn querymt_native_plugin() -> *const QmtNativePlugin; // static table
 ```
 
 The host reads the ABI version first and calls nothing else of a library that reports another version (or none). It then reads the table's size, rejects a table smaller than its own, and calls `init` once per process and library file.

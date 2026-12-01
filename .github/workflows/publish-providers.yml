@@ -229,6 +229,12 @@ jobs:
           echo "Resolved $pkg version: $v"
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
+      # A release tag may only publish the crate version it names. This runs
+      # before the build and before any push.
+      - name: Check the release tag matches the crate version
+        if: matrix.crate != 'noop' && github.ref_type == 'tag'
+        run: scripts/release/plugin-tags.sh --check-release-ref "${GITHUB_REF_NAME}" "${VERSION}"
+
       - name: Set up Rust toolchain
         if: matrix.crate != 'noop' && matrix.provider_type == 'wasm'
         uses: actions-rs/toolchain@v1
@@ -259,22 +265,28 @@ jobs:
       - name: Push Wasm artifact to GHCR with Oras
         if: matrix.crate != 'noop' && matrix.provider_type == 'wasm'
         run: |
+          set -euo pipefail
           IMAGE_BASE="ghcr.io/${{ github.repository_owner }}/${{ matrix.crate }}"
 
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            ALIAS_TAG="stable"
+            CHANNEL=release
           else
-            ALIAS_TAG="latest"
+            CHANNEL=main
           fi
 
-          echo "Pushing Wasm artifact to ${IMAGE_BASE} with tags ${{ env.VERSION }} and ${ALIAS_TAG}"
+          # Release builds write <version> and stable, main builds write
+          # <version>-dev.<sha7> and latest; plugin-tags.sh decides.
+          TAGS="$(scripts/release/plugin-tags.sh "$CHANNEL" "${{ env.VERSION }}" "${GITHUB_SHA}" wasm | paste -sd, -)"
+
+          echo "Pushing Wasm artifact to ${IMAGE_BASE} with tags ${TAGS}"
 
           WASM_NAME=$(echo "qmt_${{ matrix.crate }}" | tr '-' '_')
           cp "target/wasm32-wasip1/release/${WASM_NAME}.wasm" "plugin.wasm"
 
-          oras push "${IMAGE_BASE}:${{ env.VERSION }},${ALIAS_TAG}" \
+          oras push "${IMAGE_BASE}:${TAGS}" \
             --config wasm-config.json:application/vnd.wasm.v1.config+json \
             --annotation "mt.query.plugin.type=extism" \
+            --annotation "mt.query.plugin.revision=${GITHUB_SHA}" \
             --annotation "org.opencontainers.image.version=${{ env.VERSION }}" \
             plugin.wasm:application/vnd.wasm.v1.layer+wasm
 
@@ -287,12 +299,26 @@ jobs:
       - name: Sign WASM artifact with Cosign (keyless)
         if: matrix.crate != 'noop' && matrix.provider_type == 'wasm'
         run: |
+          set -euo pipefail
           IMAGE_BASE="ghcr.io/${{ github.repository_owner }}/${{ matrix.crate }}"
 
-          # Resolve the digest of the just-pushed image for deterministic signing.
-          # Both the version and stable/latest tags point to the same digest, so one
-          # signature covers both.
-          DIGEST=$(oras resolve "${IMAGE_BASE}:${{ env.VERSION }}")
-          echo "Signing digest: ${DIGEST}"
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            CHANNEL=release
+          else
+            CHANNEL=main
+          fi
 
+          # Every tag plugin-tags.sh lists points at the digest just pushed. Sign
+          # that digest once, then verify each listed tag.
+          mapfile -t TAGS < <(scripts/release/plugin-tags.sh "$CHANNEL" "${{ env.VERSION }}" "${GITHUB_SHA}" wasm)
+          DIGEST=$(oras resolve "${IMAGE_BASE}:${TAGS[0]}")
+          echo "Signing digest: ${DIGEST}"
           cosign sign --yes "${IMAGE_BASE}@${DIGEST}"
+
+          for tag in "${TAGS[@]}"; do
+            echo "Verifying: ${IMAGE_BASE}:${tag}"
+            cosign verify \
+              --certificate-identity-regexp "^https://github.com/${{ github.repository }}/" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "${IMAGE_BASE}:${tag}" >/dev/null
+          done

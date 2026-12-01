@@ -258,3 +258,31 @@ pub trait ProfileRuntimeHost: Send + Sync {
 
 /// Shared handle to the profile runtime manager.
 pub type ProfileRuntimeHandle = Arc<dyn ProfileRuntimeHost>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn requirement_toml(plugin_api: &str) -> String {
+        format!(
+            "artifact = \"ghcr.io/querymt/llama-cpp:0.6.0\"\nfactory = \"llama_cpp\"\nplugin_api = {plugin_api}\n"
+        )
+    }
+
+    #[test]
+    fn configured_abi_is_not_an_unsigned_integer() {
+        for value in ["-1", "\"3\""] {
+            let error = toml::from_str::<ProfileProviderRequirement>(&requirement_toml(value))
+                .expect_err("a non-unsigned plugin_api must fail to load");
+            let message = error.to_string();
+            assert!(
+                message.contains("plugin_api"),
+                "error for plugin_api = {value} must name the key: {message}"
+            );
+        }
+
+        let requirement = toml::from_str::<ProfileProviderRequirement>(&requirement_toml("3"))
+            .expect("an unsigned integer is accepted");
+        assert_eq!(requirement.plugin_api, Some(3));
+    }
+}

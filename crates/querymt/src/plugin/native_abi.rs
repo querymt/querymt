@@ -1,7 +1,7 @@
 //! Wire types of the native plugin ABI (version 3).
 //!
 //! A native plugin exports two C functions, `querymt_native_plugin_abi` and
-//! `querymt_native_plugin`. The second returns a static [`QmtNativePluginV3`]
+//! `querymt_native_plugin`. The second returns a static [`QmtNativePlugin`]
 //! table of `extern "C"` function pointers. Only integers, raw pointers and
 //! function pointers cross the boundary; requests and results travel as
 //! MessagePack bytes (named fields) that are borrowed for the duration of one
@@ -97,8 +97,8 @@ unsafe impl Sync for QmtSink {}
 /// Host services handed to the plugin in `init`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct QmtHostV3 {
-    /// `size_of::<QmtHostV3>()` as the host knows it.
+pub struct QmtHost {
+    /// `size_of::<QmtHost>()` as the host knows it.
     pub size: u32,
     /// Highest log level the plugin should forward (`log::LevelFilter as u32`).
     pub max_log_level: u32,
@@ -109,11 +109,11 @@ pub struct QmtHostV3 {
 /// The function table a plugin exports through `querymt_native_plugin`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct QmtNativePluginV3 {
-    /// `size_of::<QmtNativePluginV3>()` as the plugin knows it.
+pub struct QmtNativePlugin {
+    /// `size_of::<QmtNativePlugin>()` as the plugin knows it.
     pub size: u32,
     /// One-time initialization. Returns 0 on success.
-    pub init: unsafe extern "C" fn(host: *const QmtHostV3) -> u32,
+    pub init: unsafe extern "C" fn(host: *const QmtHost) -> u32,
     /// Starts one operation on `target` (0 is the factory). Decodes `request`
     /// before returning; completes through `sink`.
     pub call:
@@ -123,6 +123,11 @@ pub struct QmtNativePluginV3 {
     /// Resumes a call paused by `emit` returning 2. Unknown IDs are ignored.
     pub resume: unsafe extern "C" fn(call_id: u64),
     /// Releases a provider handle without waiting for its destructor.
+    ///
+    /// `close(0)` releases the factory instead: it waits for the destructors of
+    /// the providers closed earlier, then drops the factory and returns after its
+    /// destructor ran. The next factory call creates a new factory. The host calls
+    /// it when it drops its last factory proxy of the library.
     pub close: unsafe extern "C" fn(provider: u64),
     /// Sets the highest log level the plugin forwards.
     pub set_max_log_level: unsafe extern "C" fn(level: u32),
@@ -133,8 +138,8 @@ pub struct QmtNativePluginV3 {
 const PTR: usize = std::mem::size_of::<usize>();
 const _: () = assert!(std::mem::size_of::<QmtBytes>() == 2 * PTR);
 const _: () = assert!(std::mem::size_of::<QmtSink>() == 3 * PTR);
-const _: () = assert!(std::mem::size_of::<QmtHostV3>() == 2 * std::mem::size_of::<u32>() + PTR);
-const _: () = assert!(std::mem::size_of::<QmtNativePluginV3>() == 7 * PTR);
+const _: () = assert!(std::mem::size_of::<QmtHost>() == 2 * std::mem::size_of::<u32>() + PTR);
+const _: () = assert!(std::mem::size_of::<QmtNativePlugin>() == 7 * PTR);
 
 /// A code received from the other side that is not in the ABI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -146,7 +151,7 @@ pub struct UnknownCode {
     pub code: u32,
 }
 
-/// Operation codes of [`QmtNativePluginV3::call`].
+/// Operation codes of [`QmtNativePlugin::call`].
 ///
 /// Codes cross as `u32` and are converted with [`TryFrom`]: reading an
 /// out-of-range value straight into a `#[repr(u32)]` enum would be undefined

@@ -526,7 +526,9 @@ impl ProviderResolver for PluginRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "extism_host")]
     use std::fs;
+    #[cfg(feature = "extism_host")]
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -541,6 +543,7 @@ mod tests {
         assert!(error.contains("one scalar feature tag"));
     }
 
+    #[cfg(feature = "extism_host")]
     fn unique_tmp_path(suffix: &str) -> PathBuf {
         let pid = std::process::id();
         let now_ms = SystemTime::now()
@@ -550,6 +553,7 @@ mod tests {
         std::env::temp_dir().join(format!("querymt-test-{pid}-{now_ms}-{suffix}"))
     }
 
+    #[cfg(feature = "extism_host")]
     #[test]
     fn from_config_with_cache_path_creates_dir() {
         let cache_path = unique_tmp_path("cache-dir").join("nested");
@@ -570,6 +574,7 @@ mod tests {
         assert!(registry.config.providers.is_empty());
     }
 
+    #[cfg(feature = "extism_host")]
     #[test]
     fn from_path_parses_config_and_builds_registry() {
         let cfg_path = unique_tmp_path("providers").with_extension("toml");
@@ -587,6 +592,7 @@ mod tests {
 
     // ── Progress type re-export tests ─────────────────────────────────────────
 
+    #[cfg(feature = "extism_host")]
     #[test]
     fn oci_progress_types_are_reexported() {
         // Compile-time check: these types must be accessible from the host module.
@@ -602,6 +608,7 @@ mod tests {
 
     // ── update_oci_plugins tests ──────────────────────────────────────────────
 
+    #[cfg(feature = "extism_host")]
     #[tokio::test]
     async fn update_oci_plugins_returns_empty_for_no_oci_providers() {
         let cache_path = unique_tmp_path("update-oci-empty");
@@ -615,6 +622,7 @@ mod tests {
         assert!(results.is_empty());
     }
 
+    #[cfg(feature = "extism_host")]
     #[tokio::test]
     async fn update_oci_plugins_skips_non_oci_providers() {
         let cache_path = unique_tmp_path("update-oci-skip");
@@ -639,6 +647,7 @@ mod tests {
         assert!(results.is_empty());
     }
 
+    #[cfg(feature = "extism_host")]
     #[tokio::test]
     async fn update_oci_plugins_invokes_progress_callback_for_oci_providers() {
         use std::sync::Arc;

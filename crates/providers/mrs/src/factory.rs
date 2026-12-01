@@ -58,7 +58,7 @@ impl LLMProviderFactory for MistralRSFactory {
     }
 }
 
-/// Native plugin exports (`querymt_native_plugin_abi`, `querymt_native_plugin`).
+// Native plugin exports (`querymt_native_plugin_abi`, `querymt_native_plugin`).
 #[cfg(feature = "native")]
 querymt::export_native_plugin!(MistralRSFactory {
     model_cache: std::sync::Mutex::new(None),

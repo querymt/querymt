@@ -683,6 +683,30 @@ async fn provider_outlives_its_factory() {
     assert_eq!(items.len(), 6);
 }
 
+/// Dropping the last factory proxy frees what the plugin's factory owns before the drop
+/// returns, after the providers closed earlier, so nothing the plugin caches (a GPU model, for
+/// example) is still alive when the process exits. A later load creates a new factory.
+#[tokio::test]
+async fn dropping_the_last_factory_releases_it() {
+    let factory = load_factory().await;
+    let slow = factory.from_config(r#"{"slow_drop_ms": 300}"#).unwrap();
+    let before = stats(&*slow).await;
+
+    drop(slow);
+    drop(factory);
+
+    let factory = load_factory().await;
+    let provider = open(&*factory, "{}");
+    let after = stats(&*provider).await;
+    assert_eq!(
+        after.providers_released,
+        before.providers_released + 1,
+        "the slow provider was released before the factory"
+    );
+    assert_eq!(after.factories_released, before.factories_released + 1);
+    assert_eq!(after.init_calls, before.init_calls + 1);
+}
+
 #[tokio::test]
 async fn same_library_configured_twice() {
     let path = fixture_library();

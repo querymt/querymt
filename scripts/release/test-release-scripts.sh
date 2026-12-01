@@ -198,6 +198,140 @@ if gate v0.6.0 0.6.0 "$old" none; then
 if gate v0.6.0 0.6.0 "$old" "$tmp/missing.json"; then
   fail "gate: missing release.json path fails"; else pass "gate: missing release.json path fails"; fi
 
+# --- plugin-tags.sh -----------------------------------------------------------
+SHA=abc1234def5678abc1234def5678abc1234def56
+pt() { "$here/plugin-tags.sh" "$@"; }
+has_tag() { # list tag
+  printf '%s\n' "$1" | grep -qxF -- "$2"
+}
+
+# plugin-artifact-distribution / Native release build tags
+rel_index="$(pt release 0.6.0 "$SHA" native metal)"
+rel_platform="$(pt release 0.6.0 "$SHA" native metal darwin arm64)"
+rel_all="$(printf '%s\n%s\n' "$rel_index" "$rel_platform")"
+if has_tag "$rel_all" 0.6.0-metal && has_tag "$rel_all" stable-metal \
+  && has_tag "$rel_all" 0.6.0-darwin-arm64-metal; then
+  pass "native_release_build_tags"
+else fail "native_release_build_tags: $rel_all"; fi
+expect_eq "native_release_build_tags: default feature adds the plain tags" \
+  "0.6.0-default stable-default 0.6.0 stable" \
+  "$(pt release 0.6.0 "$SHA" native default | paste -sd' ' -)"
+
+# plugin-artifact-distribution / Wasm release build tags
+expect_eq "wasm_release_build_tags" "0.6.0 stable" \
+  "$(pt release 0.6.0 "$SHA" wasm | paste -sd' ' -)"
+
+# plugin-artifact-distribution / Release tag does not match the crate version
+if "$here/plugin-tags.sh" --check-release-ref v0.6.1 0.6.0 2>"$tmp/ref.err"; then
+  fail "release_tag_does_not_match_the_crate_version (expected failure)"
+elif grep -q "v0.6.1" "$tmp/ref.err" && grep -q "0.6.0" "$tmp/ref.err"; then
+  pass "release_tag_does_not_match_the_crate_version"
+else fail "release_tag_does_not_match_the_crate_version: $(cat "$tmp/ref.err")"; fi
+if "$here/plugin-tags.sh" --check-release-ref v0.6.0 0.6.0 2>/dev/null; then
+  pass "release tag equal to the crate version passes"
+else fail "release tag equal to the crate version passes"; fi
+if "$here/plugin-tags.sh" --check-release-ref 0.6.0 0.6.0 2>/dev/null; then
+  fail "ref without the v prefix fails (expected failure)"
+else pass "ref without the v prefix fails"; fi
+
+# plugin-artifact-distribution / Main build after a release (and before it):
+# the main channel never depends on whether a release exists.
+main_index="$(pt main 0.6.0 "$SHA" native metal)"
+main_platform="$(pt main 0.6.0 "$SHA" native metal darwin arm64)"
+main_all="$(printf '%s\n%s\n' "$main_index" "$main_platform")"
+if has_tag "$main_all" 0.6.0-dev.abc1234-metal && has_tag "$main_all" latest-metal \
+  && has_tag "$main_all" 0.6.0-dev.abc1234-darwin-arm64-metal \
+  && ! has_tag "$main_all" 0.6.0 && ! has_tag "$main_all" 0.6.0-metal \
+  && ! has_tag "$main_all" 0.6.0-darwin-arm64-metal \
+  && ! has_tag "$main_all" stable-metal && ! has_tag "$main_all" stable; then
+  pass "main_build_after_a_release"
+else fail "main_build_after_a_release: $main_all"; fi
+main_default="$(pt main 0.6.0 "$SHA" native default)"
+if has_tag "$main_default" latest && has_tag "$main_default" 0.6.0-dev.abc1234 \
+  && ! has_tag "$main_default" 0.6.0 && ! has_tag "$main_default" stable; then
+  pass "main_build_after_a_release: default feature keeps release tags out"
+else fail "main_build_after_a_release: default feature: $main_default"; fi
+# The script has no release-exists input, so the output is a function of
+# (channel, version, sha, kind, feature) alone.
+expect_eq "main_build_before_its_version_is_released" "$main_all" \
+  "$(printf '%s\n%s\n' "$(pt main 0.6.0 "$SHA" native metal)" "$(pt main 0.6.0 "$SHA" native metal darwin arm64)")"
+expect_eq "main_build_before_its_version_is_released: only the commit changes the tags" \
+  "0.6.0-dev.1111111-metal latest-metal" \
+  "$(pt main 0.6.0 1111111aaaa native metal | paste -sd' ' -)"
+
+# plugin-artifact-distribution / Wasm main build tags
+wasm_main="$(pt main 0.6.0 "$SHA" wasm)"
+if [ "$(printf '%s\n' "$wasm_main" | paste -sd' ' -)" = "0.6.0-dev.abc1234 latest" ]; then
+  pass "wasm_main_build_tags"
+else fail "wasm_main_build_tags: $wasm_main"; fi
+
+# plugin-artifact-distribution / No unversioned per-platform tag
+bad=""
+for channel in release main; do
+  for feature in metal default cuda12.9-sm80; do
+    for platform in "darwin arm64" "linux amd64" "windows amd64"; do
+      # shellcheck disable=SC2086
+      tags="$(pt "$channel" 0.6.0 "$SHA" native "$feature" $platform)"
+      os_arch="${platform// /-}-$feature"
+      if has_tag "$tags" "$os_arch"; then bad="$bad $channel/$feature/$platform"; fi
+    done
+    tags="$(pt "$channel" 0.6.0 "$SHA" native "$feature")"
+    for platform in darwin-arm64 linux-amd64 windows-amd64; do
+      if has_tag "$tags" "$platform-$feature"; then bad="$bad index:$channel/$feature/$platform"; fi
+    done
+  done
+done
+expect_eq "no_unversioned_per_platform_tag" "" "$bad"
+
+# Argument validation: a build never guesses a tag.
+if "$here/plugin-tags.sh" nightly 0.6.0 "$SHA" native metal 2>/dev/null; then
+  fail "plugin-tags rejects an unknown channel"; else pass "plugin-tags rejects an unknown channel"; fi
+if "$here/plugin-tags.sh" main 0.6 "$SHA" wasm 2>/dev/null; then
+  fail "plugin-tags rejects a non X.Y.Z version"; else pass "plugin-tags rejects a non X.Y.Z version"; fi
+if "$here/plugin-tags.sh" main 0.6.0 abc wasm 2>/dev/null; then
+  fail "plugin-tags rejects a short sha"; else pass "plugin-tags rejects a short sha"; fi
+if "$here/plugin-tags.sh" main 0.6.0 "$SHA" native 2>/dev/null; then
+  fail "plugin-tags: a native plugin needs a feature"; else pass "plugin-tags: a native plugin needs a feature"; fi
+
+# --- native-plugin-abi.sh -----------------------------------------------------
+# plugin-artifact-distribution / Annotations match the built library
+expect_eq "annotations_match_the_built_library: real plugin/mod.rs" \
+  "$(sed -n -E 's/^pub const NATIVE_PLUGIN_ABI: u32 = ([0-9]+);.*/\1/p' "$here/../../crates/querymt/src/plugin/mod.rs")" \
+  "$("$here/native-plugin-abi.sh")"
+expect_eq "annotations_match_the_built_library: value is 3" "3" "$("$here/native-plugin-abi.sh")"
+printf 'pub const OTHER: u32 = 9;\n' > "$tmp/mod_without_abi.rs"
+if "$here/native-plugin-abi.sh" "$tmp/mod_without_abi.rs" 2>/dev/null; then
+  fail "annotations_match_the_built_library: fails without the constant (expected failure)"
+else pass "annotations_match_the_built_library: fails without the constant"; fi
+printf 'pub const NATIVE_PLUGIN_ABI: u32 = 7;\n' > "$tmp/mod_abi7.rs"
+expect_eq "annotations_match_the_built_library: reads another value" "7" \
+  "$("$here/native-plugin-abi.sh" "$tmp/mod_abi7.rs")"
+
+# --- workflows take their tags from the script ---------------------------------
+# The three publishing files must call plugin-tags.sh and must not build a tag
+# from the crate version themselves or push the unversioned per-platform tag.
+repo_root="$here/../.."
+wf_files=(
+  ".github/actions/native-publish/action.yml"
+  ".github/workflows/native-create-manifests.yml"
+  ".github/workflows/publish-providers.yml"
+)
+wf_bad=""
+for f in "${wf_files[@]}"; do
+  grep -q 'plugin-tags.sh' "$repo_root/$f" || wf_bad="$wf_bad $f:no-plugin-tags.sh"
+  # <version> tags built by hand: ${VERSION}- / ${version}- / env.VERSION in a tag position
+  if grep -nE '(IMAGE_BASE|base)\}?:\$\{?(\{ env\.VERSION|VERSION|version)' "$repo_root/$f" >/dev/null; then
+    wf_bad="$wf_bad $f:version-tag"
+  fi
+  if grep -nE 'VERSIONED=|ALIAS=|ALIAS_TAG=|IMAGE_BASE\}?:[^ ]*(inputs\.os|PLUGIN_OS)' "$repo_root/$f" >/dev/null; then
+    wf_bad="$wf_bad $f:hand-built-tag"
+  fi
+done
+case "$(grep -c 'mt.query.plugin.api=${ABI}' "$repo_root/.github/actions/native-publish/action.yml")" in
+  0) wf_bad="$wf_bad native-publish:no-abi-annotation" ;;
+esac
+expect_eq "workflows_take_tags_from_the_script" "" "$wf_bad"
+
 # --- QueryMT Desktop (crates/querymt-gpui) bundle collection -----------------
 if bash "$here/../../crates/querymt-gpui/scripts/release/test-release-scripts.sh"; then
   pass "desktop: release script tests"; else fail "desktop: release script tests"; fi

@@ -36,6 +36,10 @@ You don't usually interact with these traits directly to create provider instanc
 
 This separation of concerns—the core provider traits, HTTP-specific handling, builder for configuration, and a plugin system for extensibility—makes QueryMT a flexible framework for working with a diverse range of LLMs.
 
+### Plugin tags
+
+The examples on this page load plugins from `oci://ghcr.io/querymt/<name>:stable`. `stable` is the newest release and the recommendation for release hosts. `latest` is the newest build of `main`, for nightly hosts. `<version>` (e.g. `:0.6.0`) names one release for good, and `<version>-dev.<sha7>` names one `main` commit. HTTP providers are Wasm plugins; only local-inference providers (llama-cpp, mrs, izwi) are native plugins. See [Available Providers](available-providers.md#tag-channels-and-pinning) for pinning a release.
+
 ## Z.AI Provider Notes
 
 QueryMT includes a `zai` HTTP provider (OpenAI-compatible request/response flow).
@@ -50,7 +54,7 @@ Example provider config:
 ```toml
 [[providers]]
 name = "zai"
-path = "oci://ghcr.io/querymt/zai:latest"
+path = "oci://ghcr.io/querymt/zai:stable"
 
 [providers.config]
 api_key = "${ZAI_API_KEY}"
@@ -63,7 +67,7 @@ Coding endpoint variant:
 ```toml
 [[providers]]
 name = "zai-coding"
-path = "oci://ghcr.io/querymt/zai:latest"
+path = "oci://ghcr.io/querymt/zai:stable"
 
 [providers.config]
 api_key = "${ZAI_API_KEY}"
@@ -80,7 +84,7 @@ configurations keep their endpoint and body semantics unchanged.
 ```toml
 [[providers]]
 name = "openai"
-path = "oci://ghcr.io/querymt/openai:latest"
+path = "oci://ghcr.io/querymt/openai:stable"
 
 [providers.config]
 api_key = "${OPENAI_API_KEY}"
