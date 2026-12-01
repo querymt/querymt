@@ -157,14 +157,17 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
   nothing).
 - `src/session/open.rs` (its own tests): model changes asked for during a pending one.
 - `src/ui/mode_follow_tests.rs`: a session's model follows its mode, driven through
-  `SessionPane::cycle_session_mode` against the store's fake RPC (change `gpui-mode-models`).
+  `SessionPane::cycle_session_mode` against the store's fake RPC (change `gpui-mode-models`):
+  the model request waits for the mode's confirmation, the agent's own model for a mode, a
+  waiting model change dropped once the session left its mode, and a refused model never
+  remembered for the mode.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
 | `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind`, `ToolCall`) and the session module root. |
-| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes. |
+| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes (`WantedModel`); the per-mode model memory (`mode_model`, `leave_mode`). |
 | `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, turn tables; `next_client_id`. |
 | `../src/session/projection.rs` | Incremental projection of `SessionCore` turns into `Item` rows. |
 | `../src/session/overlay.rs` | Client-only session state the reducer leaves out. |

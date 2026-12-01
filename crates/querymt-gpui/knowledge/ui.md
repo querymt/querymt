@@ -258,10 +258,12 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   file (`choose_launch_model` writes `launch_models`; `note_model_use` always fronts the key
   in `recent_models` and, with a mode, in that mode's list).
   `AgentsStore::note_model_use(agent, mode, key)` is the one recording function (saves
-  only when a list changed); callers: `choose_launch_model` (Start, setup, quick panel
-  before the first prompt), `apply_session_model` with `record = true` (a pick in a
-  session), `launch` (after the session is adopted) and `send_prompt`. Opening a session
-  records nothing. Mode lists hold selection keys and resolve exactly (`find_model_exact`):
+  only when a list changed; `record_model_use` is the same without the save, which
+  `choose_launch_model` calls so it saves once, after writing `launch_models`); callers:
+  `choose_launch_model` (Start, setup, quick panel before the first prompt),
+  `apply_session_model` with `record = true` (a pick in a session), `launch` (after the
+  session is adopted) and `send_prompt`. Opening a session, and a session returning to its
+  own model for a mode, record nothing. Mode lists hold selection keys and resolve exactly (`find_model_exact`):
   a model whose machine is gone is skipped, never replaced by its copy on another machine;
   only `recent_models` and `launch_models`, which older builds wrote with bare ids, resolve
   with `find_model`'s fallback. `AgentsStore::model_history` is the one reader behind
@@ -279,10 +281,15 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   agent confirmed that change. `apply_config`, `current_mode_update` and loads never emit
   it, so a mode change from elsewhere never switches the model. `follow_mode` does nothing
   when `Prefs::switches_model_with_mode()` is false or the session is no longer in that
-  mode; otherwise it picks the session's own memory, else `mode_model`, skips what the
-  catalog cannot resolve, sends
+  mode; otherwise it picks the session's own memory (`OpenSession::mode_model`, resolved
+  with `find_model_exact`), else `mode_model`, skips what the catalog cannot resolve, sends
   nothing when the session already has it and no model change is pending (a pending one is
-  superseded, so Tab back before it is confirmed still returns), and records no use. Model changes are serialized
+  superseded, so Tab back before it is confirmed still returns), and records no use. The
+  model request goes out only after the agent confirmed the mode. The agent may report its
+  own model for the new mode (the mode response's `configOptions`, applied through
+  `apply_config`); the app shows it, and with a target still sends the target unless the
+  agent already put the session on it. Without a target, with the setting off, or for a
+  mode change from elsewhere, the agent's model stays. Model changes are serialized
   per session: while `model` is in `pending_options`, `set_option("model", …)` only stores
   `model_wanted` (the last wins, with the mode it was asked in) and `send_model_wanted` sends
   it when the pending one ends, success or not, unless the session has left that mode. A mode change during a running turn sends the same requests as an idle one.
@@ -328,7 +335,9 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   "Resolved". With an empty search `sync_session_highlight` (on opening and on every query
   change) puts the highlight on the second row when the first is the session the main
   window shows and there is another, else on the first; it sets `palette_highlight`, which
-  the next `render_palette` applies after the frame, as the theme list's is. Rows are built
+  the next `render_palette` applies after the frame, as the theme list's is. Any other
+  scope or a non-empty search clears a `palette_highlight` not drawn yet, so a highlight
+  meant for the empty session scope never lands on another scope's rows. Rows are built
   and filtered once per frame in `render_palette` (`scoped_groups`) and their targets kept in
   `palette_rows`, which Tab (`highlighted_target`), Enter and the theme preview read. The
   footer shows one line, the first that applies: the Enter/Tab hint (`palette-key-hint`, an
@@ -419,8 +428,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |
-| `../src/ui/model_picker.rs` | Shared model picker: "Recent in <Mode>", provider groups, flat search with the recency bonus, reasoning effort. |
-| `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`). |
+| `../src/ui/model_picker.rs` | Shared model picker: "Recent in <Mode>", provider groups, flat search with the recency bonus, the highlight (kept on its model, revealed when it returns), reasoning effort. |
+| `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`), including the agent's own model for a mode, a queued model dropped when the session leaves its mode, and a refused model not remembered. |
 | `../src/ui/keys.rs` | Key bindings and the palette (session, command and slash scopes). |
 | `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |

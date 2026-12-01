@@ -63,9 +63,9 @@
     },
     "row:crates/querymt-gpui/src/store.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store.rs": "sha256-v1:2b6a80d705c2875d6c27fbee1f7b5afb60423320553e6b1ae678ade1a38f99cb"
+        "crates/querymt-gpui/src/store.rs": "sha256-v1:0ef92c1a48ec71a1e6446e69e05c3562d0181be6e83005435e0555972f18ff66"
       },
-      "text": "sha256-v1:676691456098ab91efcb1afce4dd5c3cdf79fe05a57d2019b8c7077c0ab03650"
+      "text": "sha256-v1:ccf600f78e126c1bfbb6b7bb05ff177b91c706282183a95e0380dfbc4dc666ed"
     },
     "row:crates/querymt-gpui/src/telemetry.rs": {
       "dependencies": {
@@ -119,7 +119,7 @@
       "dependencies": {
         "crates/querymt-gpui/src/main.rs": "sha256-v1:1b94ab079be333ea960e1cd6994b81b87730df1c321b4fc83bc188aff96632f4"
       },
-      "text": "sha256-v1:2c480ed1c7f669c9af8b67bfe8799e6522d26cc5860f85a693898d4c616eee7a"
+      "text": "sha256-v1:b3ce5a18368ee1e9d43f730886723d797631eaa22bfc4e070f43a0309cf8bdc5"
     },
     "section:[\"querymt-gpui repository map\",\"Where decisions are written down\"]": {
       "dependencies": {

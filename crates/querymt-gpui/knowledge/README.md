@@ -54,7 +54,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape. |
 | `../src/rpc.rs` | JSON-RPC 2.0 client: requests, responses, inbound requests/notifications. |
 | `../src/rpc_log.rs` | Per-agent JSON-RPC recorder for the debug events viewer (Developer mode); redacts `mcpServers` secrets. |
-| `../src/store.rs` | `AgentsStore`: configs, prefs (including each mode's recent models), saved MCP servers, connections, catalog, requests, open-session hub; recording model use and choosing the model a session or launch starts on per mode. |
+| `../src/store.rs` | `AgentsStore`: configs, prefs (including each mode's recent models), saved MCP servers, connections, catalog, requests, open-session hub; recording model use, reading it back (`model_history`; mode lists resolve exactly with `find_model_exact`) and choosing the model a session or launch starts on per mode. |
 | `../src/session.rs` | The `SessionView` struct, transcript display types (`Item`, `ToolCall`, …) and the session module root. |
 | `../src/search.rs` | One fuzzy matcher (frizbee) behind every search box. |
 | `../src/theme/mod.rs` | Theme module root: QueryMT design tokens applied to the kit theme, the `Palette` global, `apply`/`apply_with`. |
