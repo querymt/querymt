@@ -9,7 +9,8 @@ See proposal.md for the motivation. What exists today:
 - **Preferences** (`src/store.rs` `Prefs`): `launch_models: agent -> selection key` (one launch model per agent), `recent_models: agent -> keys` (five, newest first), `launch_mode` (`Prefs::mode()`: `build`, `plan` or `review`, from `LAUNCH_MODES`). Selection keys carry the mesh node (`model_key`, `find_model`).
 - **Launch model**: `AgentsStore::launch_model(agent)` reads `launch_models`, else the first catalog model. `AgentsStore::model_to_launch(agent, choice)` prefers an explicit choice. Readers: `QmtApp::model_picker_button` (`src/ui/start.rs`), `QmtApp::header_slot` (`src/ui/chrome.rs`), `ModelPicker::selected_key` (`src/ui/model_picker.rs`), `QuickPanel::model_label` (`src/quick/panel.rs`), `AgentsStore::launch`.
 - **Recording**: `AgentsStore::remember_model` is called by `set_launch_model` (Start page and setup picks) and by `set_session_option` for `model` (session picks). The quick panel keeps its pick in `Picks::model` (`src/quick/mod.rs`) and records nothing; `AgentsStore::launch` and `AgentsStore::send_prompt` record nothing.
-- **Session mode**: `SessionPane::cycle_session_mode` (`src/ui/session_view.rs`) and the mode menu call `SessionPane::set_option`, which calls `AgentsStore::set_session_option`, which calls `OpenSession::set_option` (`src/session/open.rs`). That sends `session/set_config_option` (or `session/set_mode` for an agent without a mode option), marks the option in `SessionView::pending_options`, and applies the response. `cycle_session_mode` refuses while the mode option is pending. Nothing links a mode change to the model. Mode changes from elsewhere arrive through `SessionView::apply_config` and `current_mode_update`.
+- **Session mode**: `SessionPane::cycle_session_mode` (`src/ui/session_view.rs`) and the mode menu call `SessionPane::set_option`, which calls `AgentsStore::set_session_option`, which calls `OpenSession::set_option` (`src/session/open.rs`). That sends `session/set_config_option` (or `session/set_mode` for an agent without a mode option), marks the option in `SessionView::pending_options`, and applies the response. `cycle_session_mode` refuses while the mode option is pending. Nothing in the app links a mode change to the model. Mode changes from elsewhere arrive through `SessionView::apply_config` and `current_mode_update`.
+- **The agent's mode bindings** (`crates/agent-runtime`, unchanged by this change): the agent keeps a per-session mode -> model map (`SessionControlState::mode_models`, table `session_mode_model_bindings`). It binds the session's creation model (the profile's starting model) to every mode, rebinds the active mode on a model change, and on every committed mode change (`session/set_mode` and `session/set_config_option` `mode` alike) moves the session to the new mode's binding and reports it (`provider_changed`, a config snapshot). Found by task 5.5 (DEV-8).
 - **Model changes** have no guard: a second `set_option("model", …)` goes out while the first is pending.
 - **Picker** (`src/ui/model_picker.rs` `ModelPicker`): `Target::Session(entity)` or `Target::Launch { agent }`; `sections` builds "Recent" (hidden while searching) and provider groups, removing recent models from the provider groups; `cursor: Option<usize>` indexes `pickable()` and is reset only by `InputEvent::Change`; `cursor_at` falls back to the chosen model; `open` and `clear_query` scroll to item 0; `model_row` paints the hover and the keyboard row with the same fill. Hosts: the main window's modal, setup and the delegate dialog (rows only, own scroller; the delegate passes `set_overrides(recent, selected)`), and the quick panel's sheet.
 - **Search**: `search::rank_tiered` (`src/search.rs`) returns `(index, score)`, summing a `frizbee` score per word, halved for secondary fields.
@@ -25,7 +26,7 @@ See proposal.md for the motivation. What exists today:
 **Non-Goals:**
 
 - Remembering a session's per-mode model across restarts.
-- Any agent-side notion of a mode's model.
+- Changing the agent's own mode bindings. The agent may move the session to its own model for the new mode on any mode change; the app accepts that (D7) and only sends a model change of its own when it has a target.
 - Changing `search::rank_tiered` for other pickers.
 
 ## Decisions
@@ -122,7 +123,8 @@ sequenceDiagram
     S->>O: remember mode_models["build"] = current model key
     S->>O: set_option(mode, "plan", follow = true)
     O->>A: session/set_config_option (or session/set_mode)
-    A-->>O: ok
+    Note over A: moves the session to its own binding for "plan"
+    A-->>O: ok (configOptions carry the agent's model)
     O-->>S: OpenSessionEvent::ModeChanged { mode: "plan" }
     S->>S: target = O.mode_models["plan"] or mode_model(agent, "plan")
     alt setting on, target offered and differs from the current model
@@ -132,8 +134,9 @@ sequenceDiagram
 ```
 
 - `OpenSession` gains `mode_models: HashMap<String, String>` (mode id -> selection key), in memory. `AgentsStore::set_session_option` recognises the mode option (`config_id` empty, or equal to `SessionView::mode_option().id`) and, before sending, stores the leaving mode's current key (`session_model_key`). It also stores the key under the current mode whenever a model pick is confirmed, so the memory follows picks.
-- `OpenSession::set_option` gets a `follow` flag and, in its success branch only, emits the new `OpenSessionEvent::ModeChanged { mode }`. Changes that arrive by `apply_config`, `current_mode_update` or a load never emit it, which is the rule "mode changes from elsewhere do not switch the model".
+- `OpenSession::set_option` gets a `follow` flag and, in its success branch only, emits the new `OpenSessionEvent::ModeChanged { mode }`. Changes that arrive by `apply_config`, `current_mode_update` or a load never emit it, which is the rule "the app does not switch the model on mode changes from elsewhere" (the agent may still move the model itself).
 - `AgentsStore::on_session_event` handles `ModeChanged`: it returns when `Prefs::mode_switches_model` is `Some(false)`, when `SessionView::mode` is no longer that mode, or when the session has no connection. It resolves the target as in the diagram, skipping keys `find_model` cannot resolve, and returns when the target equals `session_model_key` and no model change is pending. While one is pending, the target goes through `apply_session_model` even when it equals the confirmed model, so it supersedes the pending and the waiting change (D8 sends it only if the session does not end on it anyway).
+- The agent's bindings (Context) are accepted, not fought. The app compares its target with the model the agent reports after the mode change (`OpenSession::set_option` applies the response's `configOptions` through `SessionView::apply_config`), so with a target it sends a model change unless the agent already put the session on it, and the session ends on the target after a short window on the agent's binding. With no target, with the setting off, and for mode changes from elsewhere it sends nothing, and the session shows the agent's model for the new mode (the model last set in that mode in the session, else the profile's starting model).
 - The switch goes through a shared internal `apply_session_model(session, model, record)`; a pick passes `record = true` (D2), the switch `false`. A switch that only restores the session's own model must not reorder the mode's list.
 
 *Alternatives:* sending the mode and the model together would change the model even when the mode change fails. Using only the global list (no per-session memory) breaks the round trip: another session's use would change what Tab, Tab, Tab returns to. Both rejected.
@@ -165,7 +168,8 @@ One `kit::switch` row in `QmtApp::settings_general` (`src/ui/settings.rs`, the G
 
 ## Risks / Trade-offs
 
-- [A stray Tab changes the model] → Tab back restores it (D7 memory) and costs nothing unless a prompt was sent in between. The setting turns it off.
+- [A stray Tab changes the model] → Tab back restores it (D7 memory) and costs nothing unless a prompt was sent in between. The setting turns the app's switch off.
+- [The agent moves the model on every mode change (its own bindings, DEV-8)] → Accepted. A mode with no target in the app, the setting off, or a mode change from elsewhere leaves the session on the agent's model for that mode (the model last set in that mode in the session, else the profile's starting model), not on the model it had. Where the app has a target it ends on it after a short window on the agent's binding, and "Same model sends nothing" holds only when the agent reports the target already. The app's tests use a fake RPC that does not move the model; the agent's behaviour was observed by hand (task 5.5).
 - [The next prompt after a switch has no prompt cache] → Stated in the proposal and in the setting's description. Accepted by the user.
 - [A model change during a running turn] → The user reports that the agent applies it from the next turn. The app adds no guard. Task 5.5 checks this by hand against a local agent and records the result; if the running turn is affected, the switch is deferred to `OpenSessionEvent::Idle` (the store already handles that event) and the spec requirement "Mode changes while a turn runs" is revised before archive.
 - [A model used once in a session becomes the default for new sessions in that mode] → Intended ("last used wins"); the previous model is the highlighted row of the picker, one Cmd/Ctrl+M, Enter away.

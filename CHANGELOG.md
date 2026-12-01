@@ -322,8 +322,10 @@
   in the app switches the session to the model it last had in that mode, else
   the mode's most recent one (Settings -> General, "Switch model with the
   mode", on by default; the next prompt after a switch is sent without the
-  previous model's cache). A mode change made by the agent or another client
-  does not switch the model. A model used in a session, or picked in the quick
+  previous model's cache). For a mode change made by the agent or another
+  client, a mode without a model, or the setting off, the app sends no model
+  change; the agent may still move the session to its own model for that mode,
+  and the app shows it. A model used in a session, or picked in the quick
   panel, is now the default for new sessions in that mode; before, only a pick
   on the Start page or in setup was, and the quick panel's pick was the
   panel's own. The model picker lists "Recent in <Mode>" (current model first,

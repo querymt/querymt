@@ -183,7 +183,7 @@ fn mode_change_switches_the_model(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn mode_without_a_model_keeps_the_sessions_model(cx: &mut TestAppContext) {
+fn mode_without_a_model_sends_no_model_change(cx: &mut TestAppContext) {
     let rig = rig(cx, |s| used(s, "plan", "claude-opus-5"));
     // Build -> Plan -> Review: Review has no recorded model.
     let sent = rig.tab_and_confirm(cx);

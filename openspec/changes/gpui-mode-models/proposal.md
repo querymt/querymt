@@ -15,8 +15,8 @@ In QueryMT Desktop (querymt-gpui), models and modes do not know about each other
 
 - **Each mode remembers its models.** Per agent and mode, the app keeps the five most recently used models, newest first. A model counts as used in a mode when the user picks it there (Start page, setup, a session, the quick panel), starts a session in that mode, or sends a prompt in that mode. Opening a session records nothing.
 - **New sessions follow the mode.** On the Start page and in the quick panel, the model shown and launched is the mode's most recent model. Changing the launch mode changes the model shown. A mode without history uses the model chosen for new sessions so far.
-- **A session's model follows the mode.** When the user changes a session's mode in the app, the session switches to the model it last had in that mode, else to the mode's most recent model, else it keeps its model. Cycling through the modes and back returns to the same model. A mode change made by the agent or another client does not switch the model.
-- **Setting.** Settings gets "Switch model with the mode" (on by default). Off, a session keeps its model when its mode changes; the picker still orders by mode.
+- **A session's model follows the mode.** When the user changes a session's mode in the app, the session switches to the model it last had in that mode, else to the mode's most recent model, else the app sends no model change. Cycling through the modes and back returns to the same model. A mode change made by the agent or another client does not make the app switch the model. The agent may itself move the session to its own model for the new mode; the app shows that model and does not undo it.
+- **Setting.** Settings gets "Switch model with the mode" (on by default). Off, the app does not change a session's model when its mode changes (the agent may still move it to its own model for that mode); the picker still orders by mode.
 - **"Recent in ‹Mode›".** The picker's recent group lists the current model first, then the mode's models, then models recently used in other modes (each naming that mode), five rows at most. The highlight starts on the first row that is not the current model, so Cmd/Ctrl+M, Enter swaps to the previous model.
 - **Search is one flat list.** While searching, matches are listed best first without provider groups, each row naming its provider and node. Recently used models rank above equally good matches, the current mode's first.
 - **Picker fixes.** The highlight belongs to a model, not a row number, and survives list changes; moving the mouse over a row moves the highlight; the highlighted row is scrolled into view when the picker opens.
@@ -31,7 +31,8 @@ In QueryMT Desktop (querymt-gpui), models and modes do not know about each other
 - No favourites or pinned models, no way to remove a model from the recent list, no number keys for recent rows.
 - No change to the delegate dialog's own recent models, which stay per delegate and without a mode.
 - No recording of the models of sessions that are merely opened, and none for prompts sent by other clients, by automations or by delegates.
-- No model switch when the mode changes outside the app (the agent, the CLI, another window's client).
+- No model switch by the app when the mode changes outside the app (the agent, the CLI, another window's client).
+- No change to the agent's own per-session mode bindings (`session_mode_model_bindings`), which move a session to the agent's model for the new mode on a mode change; the app accepts them.
 - No change to catalog rows that stand for all of a provider's models (`provider/*`, from `crates/agent-runtime/src/model_registry.rs`), nor to custom models whose catalog id differs from the session's model id. Both need an agent-side answer first.
 - No agent, ACP or config change: the app uses the existing `session/set_config_option` and `session/set_mode` requests.
 
