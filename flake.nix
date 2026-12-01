@@ -388,6 +388,8 @@
             buildInputs = commonInputs;
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
             BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc.dev}/include";
+            # Use bundled AWS-LC, as qmtcode does, rather than requiring a system install.
+            dontCargoUseSystemLibs = true;
             # cargo-auditable currently fails on this workspace's `dep:` feature
             # metadata resolution; we can re-enable it later if embedded
             # dependency metadata in binaries becomes a requirement.
