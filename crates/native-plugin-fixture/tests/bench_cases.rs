@@ -3,14 +3,13 @@
 mod support;
 
 use std::path::PathBuf;
-use std::pin::pin;
 use std::time::Duration;
 
 use querymt::chat::ChatCall;
 use querymt_native_plugin_fixture::bench_support::{
     BenchPath, CODEC_PAYLOADS, Case, CaseRun, OPTIMIZED_BUILD_COMMAND, Target, Workload,
-    all_targets, audio, case_ids, cases, check_case, check_paths_equal, codec_cases, execute,
-    history, poll_once_is_pending, refuse_unoptimized, text_request,
+    all_targets, audio, call_return, case_ids, cases, check_case, check_paths_equal, codec_cases,
+    execute, history, refuse_unoptimized, text_request,
 };
 use querymt_native_plugin_fixture::{checksum, messages_digest};
 
@@ -164,7 +163,6 @@ async fn latency_of_a_small_chat_call() {
 async fn latency_to_the_first_stream_chunk() {
     let targets = three_targets().await;
     let native = targets.last().expect("native target");
-    let before = support::stats(&*native.provider).await;
     let mut runs = Vec::new();
     for target in &targets {
         // The future resolves with the first chunk and the rest of the stream is dropped.
@@ -175,12 +173,14 @@ async fn latency_to_the_first_stream_chunk() {
     }
     check_paths_equal(&find_case("latency", "stream_first_chunk"), &runs).unwrap();
     assert_eq!(runs[0].1.digest, format!("{:0>16}", 0));
-    // The plugin saw the other two streams (and the in-process ones) cancelled, not finished.
+    // The plugin's call ends, and the host keeps nothing of it. Whether it ended by cancellation
+    // or by finishing its 100 chunks first depends on timing, so only the end is asserted; that
+    // dropping a stream cancels it is `dropping_a_stream_stops_plugin_generation`.
     support::wait_for_stats(
         &*native.provider,
         Duration::from_secs(5),
-        "the cancelled stream",
-        |s| s.cancellations > before.cancellations && s.calls_in_flight == 0,
+        "the stream call to end",
+        |s| s.calls_in_flight == 0,
     )
     .await;
 }
@@ -233,14 +233,23 @@ async fn round_trip_with_a_long_history() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn host_thread_time_for_a_long_history() {
-    let targets = three_targets().await;
-    let native = targets.last().expect("native target");
+    // The `call_return` group's measurement, on every path: one poll issues the call, and the
+    // call then still completes with the answer for all 1000 messages. Whether that first poll
+    // is already ready is not asserted: the plugin may answer before `call` returns.
     let messages = history(1000);
-    let call = ChatCall::new(&messages);
-    let future = native.provider.chat(&call);
-    let mut future = pin!(future);
-    // One poll issues the call and yields: the plugin answers on its own runtime.
-    assert!(poll_once_is_pending(&mut future));
+    for target in three_targets().await {
+        let path = target.path.name();
+        let (_, output) = support::bounded(
+            "the chat call with 1000 messages",
+            call_return(&*target.provider, &messages, true),
+        )
+        .await;
+        let output = output
+            .expect("a finished call has a result")
+            .unwrap_or_else(|err| panic!("chat failed on {path}: {err}"));
+        let text = output.text().unwrap_or_default();
+        assert!(text.starts_with("ack:1000:"), "path {path}: {text}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

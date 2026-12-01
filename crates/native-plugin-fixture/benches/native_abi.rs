@@ -8,16 +8,14 @@
 //! Add `-- --test` to run every case once, with the result equality checks, without timing.
 
 use std::hint::black_box;
-use std::pin::pin;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use querymt::LLMProvider;
-use querymt::chat::ChatCall;
 use querymt_native_plugin_fixture::bench_support::{
     CODEC_PAYLOADS, Case, CaseThroughput, CodecFixture, CodecOp, Format, Target, Workload,
-    all_targets, cases, check_case, execute_prepared, fixture_library, history,
-    poll_once_is_pending, require_optimized_plugin,
+    all_targets, call_return, cases, check_case, execute_prepared, fixture_library, history,
+    require_optimized_plugin,
 };
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -54,13 +52,10 @@ async fn call_return_time(
 ) -> Duration {
     let mut total = Duration::ZERO;
     for _ in 0..iters {
-        let call = ChatCall::new(messages);
-        let future = provider.chat(&call);
-        let mut future = pin!(future);
-        let start = Instant::now();
-        let pending = poll_once_is_pending(&mut future);
-        total += start.elapsed();
-        black_box(pending);
+        // The call is dropped after its first poll, which cancels it.
+        let (elapsed, ready) = call_return(provider, messages, false).await;
+        total += elapsed;
+        black_box(ready);
     }
     total
 }

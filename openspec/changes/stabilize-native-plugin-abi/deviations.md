@@ -105,3 +105,26 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: accepted (raised by the reviewer). design §9 updated.
+
+## DEV-12: Two benchmark tests asserted more than the spec requires
+- Ref: tasks.md 5.6 (`latency_to_the_first_stream_chunk`, `host_thread_time_for_a_long_history`), native-plugin-benchmarks "Latency to the first stream chunk" and "Host thread time for a long history"
+- Planned: the first-chunk test waits until the plugin counts a cancellation; the host-thread test asserts that one poll of a `native` chat call returns pending.
+- Implemented:
+  - `latency_to_the_first_stream_chunk` waits for `calls_in_flight == 0`. The case streams 100 chunks and the host pauses a stream only at 1024 queued items, so the plugin can finish all 100 before the host drops the stream; that ends the call without a cancellation. It failed that way on the first CI run (`chunks_produced: 100, cancellations: 0`). That dropping a stream cancels the plugin's call is `dropping_a_stream_stops_plugin_generation`, whose stream (10 000 000 chunks) cannot finish first.
+  - `host_thread_time_for_a_long_history` now runs the `call_return` measurement on all three paths and checks that each call completes with `ack:1000:`. It no longer asserts a pending first poll. The ABI lets the plugin answer inside `call` (`native_table_done_inside_call_is_delivered`), so a pending first poll was never guaranteed; on a loaded runner the plugin answered first. The measurement is now one function, `bench_support::call_return`, used by the criterion benchmark, the report command and the test. It starts its clock before the call is issued, as the spec words it ("from issuing the call"); before, the benchmark started it after the future was built and the report before.
+- Why: both assertions held on a quiet machine and failed on CI. Neither is required by the spec, which asks only that the first-chunk time and the time until the call first yields are reported on all three paths.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. Checked with 12 runs of `bench_cases` under CPU contention (two busy loops per core, twice as many test threads as cores): no failure.
+
+## DEV-13: CI for the native interface is split; the quick benchmark no longer runs on every pull request
+- Ref: tasks.md 10.1 and 10.2, native-plugin-benchmarks "Benchmark cases are smoke-tested in CI" (scenario "Quick mode in CI")
+- Planned: one `native-abi` job and one `native-abi-miri` job in `.github/workflows/test-querymt.yml`, which runs on every pull request that touches `crates/querymt/**` or `Cargo.toml`/`Cargo.lock`. The job runs the fixture tests, the quick benchmark, the beta-built plugin test and the randomized-layout plugin test.
+- Implemented:
+  - `test-native-abi.yml` runs only the fixture tests, only when a path that crosses the interface changes.
+  - `test-native-abi-extended.yml` runs the quick benchmark, the beta and randomized-layout checks and Miri on pushes to `main` (same paths), every Monday, `workflow_dispatch` and pull requests labelled `test-native`.
+  - `test-querymt.yml` is unchanged from `main`.
+- Why: the first pull request run started 41 jobs. The single job built the fixture four times (about 9 min of builds on a cold cache before the tests started) and ran on every core-crate change. The extended checks guard properties that change only when the interface does.
+- Contradicts a requirement or design decision: yes, in part. The requirement says CI runs every benchmark case in quick mode "so a benchmark that no longer builds, panics or reports mismatched results fails the build". Now such a break fails the build on `main`, on the weekly run and on labelled pull requests, not on an unlabelled one. A benchmark broken by a change outside the listed paths is found after the merge.
+- Status: pending
+- Ruling: pending. To keep the requirement as written, move the `Benchmark, quick mode` step, with the release build it needs, into the `fixture` job of `test-native-abi.yml`; that adds about 5 min to pull requests that touch the interface paths and nothing to the others.

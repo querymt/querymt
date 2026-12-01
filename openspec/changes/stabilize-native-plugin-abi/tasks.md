@@ -171,7 +171,7 @@ This group makes the benchmark runnable before the host loader exists, so serial
   QMT_NATIVE_FIXTURE_PATH=<artifact> cargo +stable nextest run -p querymt-native-plugin-fixture --features bench-support --run-ignored only -E 'test(/randomized_type_layout/)'
   ```
 
-  CI runs both in 10.1.
+  CI runs both in 10.1 (the extended workflow).
 - [x] 5.8 Run `cargo fmt -p querymt -p querymt-native-plugin-fixture -- --check`, `cargo clippy -p querymt --all-targets --all-features -- -D warnings` and `cargo clippy -p querymt-native-plugin-fixture --all-targets --features bench-support -- -D warnings`.
 
 ## 6. Benchmark through the native interface
@@ -183,10 +183,10 @@ This group makes the benchmark runnable before the host loader exists, so serial
   - native-plugin-benchmarks / Paths return identical results (`paths_return_identical_results`: a deliberately mismatched result makes `check_paths_equal` fail, naming the case and the path);
   - native-plugin-benchmarks / Unoptimized plugin is refused (`unoptimized_plugin_is_refused`: the guard returns an error naming the plugin file and the build command for opt-level 0, and passes for 3);
   - native-plugin-benchmarks / Latency of a small chat call (`latency_of_a_small_chat_call`);
-  - native-plugin-benchmarks / Latency to the first stream chunk (`latency_to_the_first_stream_chunk`: the timed future resolves after the first chunk and cancels the rest);
+  - native-plugin-benchmarks / Latency to the first stream chunk (`latency_to_the_first_stream_chunk`: the timed future resolves after the first chunk, and the plugin's call then ends; DEV-12);
   - native-plugin-benchmarks / Latency of creating and dropping a provider (`latency_of_creating_and_dropping_a_provider`);
   - native-plugin-benchmarks / Round trip with a long history (`round_trip_with_a_long_history`: the plugin receives all 1000 messages unchanged);
-  - native-plugin-benchmarks / Host thread time for a long history (`host_thread_time_for_a_long_history`: one poll with a no-op waker returns pending on the `native` path);
+  - native-plugin-benchmarks / Host thread time for a long history (`host_thread_time_for_a_long_history`: the `call_return` measurement runs on all three paths and each call still completes with `ack:1000:`; DEV-12);
   - native-plugin-benchmarks / Throughput of a long stream (`throughput_of_a_long_stream`: 100 000 chunks received on all paths);
   - native-plugin-benchmarks / Throughput of a stream of large chunks (`throughput_of_a_stream_of_large_chunks`: 10 000 chunks of 1 KiB received unchanged);
   - native-plugin-benchmarks / Throughput of sixteen concurrent streams (`throughput_of_sixteen_concurrent_streams`: 160 000 chunks in total);
@@ -271,18 +271,18 @@ This group makes the benchmark runnable before the host loader exists, so serial
 
 ## 10. CI
 
-- [ ] 10.1 Add a `native-abi` job to `.github/workflows/test-querymt.yml`, and add `crates/native-plugin-fixture/**` and `scripts/release/**` to its path filters. The job:
-  - runs `FX`;
-  - runs `BENCH -- --test`, covering native-plugin-benchmarks / Quick mode in CI;
-  - installs stable and beta, builds the fixture with `cargo +beta build --release`, and runs `plugin_built_with_a_different_compiler_release` under stable with `QMT_NATIVE_FIXTURE_PATH`;
-  - installs nightly, builds the fixture with `RUSTFLAGS=-Zrandomize-layout` into its own target directory, and runs `plugin_built_with_randomized_type_layout` under stable with `QMT_NATIVE_FIXTURE_PATH`.
+- [ ] 10.1 Add the CI jobs for the fixture plugin, in two workflows so that ordinary pull requests pay only for the fast one (DEV-13):
+  - `.github/workflows/test-native-abi.yml`, job `fixture`: runs on pull requests and pushes to `main` that touch what crosses the interface (`crates/querymt/src/plugin/**`, the serialized types in `chat`, `completion`, `embedding`, `stt`, `tts` and `error.rs`, `crates/querymt/Cargo.toml`, `crates/native-plugin-fixture/**`). It builds the debug fixture first, then runs `FX`;
+  - `.github/workflows/test-native-abi-extended.yml`, job `fixture-extended`: runs on pushes to `main` with the same paths, every Monday, on `workflow_dispatch`, and on a pull request that carries the label `test-native`. It builds the debug and release fixture, runs `FX` (schedule and dispatch only), runs `BENCH -- --test`, then installs beta, builds the fixture with `cargo +beta build --release` and runs `plugin_built_with_a_different_compiler_release` under stable with `QMT_NATIVE_FIXTURE_PATH`, then installs nightly, builds the fixture with `RUSTFLAGS=-Zrandomize-layout` into its own target directory and runs `plugin_built_with_randomized_type_layout` the same way.
 
-  Verify on the PR run that the job is green, and that a deliberately broken bench case (a local experiment, not committed) turns it red.
+  `test-querymt.yml` is unchanged: it no longer lists the fixture crate or `scripts/release/**`, which `release.yml` and `nightly.yml` already test.
 
-  Status: the workflow is written. Its commands passed locally on macOS: `FX` (50 passed, 2 ignored), `BENCH -- --test`, the beta-built plugin test and the randomized-layout plugin test (1 passed each). Still open: the PR run, which cannot run from this session.
-- [ ] 10.2 Add a `native-abi-miri` job to the same workflow: nightly with the `miri` component, then `cargo +nightly miri nextest run -p querymt --no-default-features --features native,native-plugin -E 'test(/native_table_/)'`. Verify on the PR run that the job is green and that it ran the seven tests of the `native_table_tests` module.
+  Verify on a run of PR 1288 with the label `test-native`: `Fixture tests` is green on the PR without the label, both extended jobs are green with it, and a deliberately broken bench case (a local experiment, not committed) turns `fixture-extended` red.
 
-  Status: the job is written. Locally, `cargo +nightly miri nextest run … -E 'test(/native_table_/)'` ran the seven tests and passed with `MIRIFLAGS=-Zmiri-ignore-leaks` (macOS, aarch64). Getting there needed three changes: the tests of the `native,native-plugin` feature set now compile (the OCI tests in `host/mod.rs` are gated on `extism_host`, and `tempfile` is a dev-dependency); the Miri runtime enables only the time driver (`kqueue` is not available in Miri); and the flag above, because the plugin's runtime thread lives for the whole process. Still open: the PR run.
+  Status: the workflows are written and `actionlint` passes. Their commands passed locally on macOS: `FX` (50 passed, 2 ignored), `BENCH -- --test`, the beta-built plugin test and the randomized-layout plugin test (1 passed each). The first CI run of the old single job failed two bench tests, which DEV-12 fixes. Still open: the runs on GitHub, which cannot run from this session.
+- [ ] 10.2 Add the job `miri` to `.github/workflows/test-native-abi-extended.yml` (same triggers and label gate as `fixture-extended`): nightly with the `miri` and `rust-src` components, then `MIRIFLAGS=-Zmiri-ignore-leaks cargo +nightly miri nextest run -p querymt --no-default-features --features native,native-plugin -E 'test(/native_table_/)'`. Verify on the labelled run that the job is green and that it ran the seven tests of the `native_table_tests` module.
+
+  Status: the job is written. Locally, `cargo +nightly miri nextest run … -E 'test(/native_table_/)'` ran the seven tests and passed with `MIRIFLAGS=-Zmiri-ignore-leaks` (macOS, aarch64). Getting there needed three changes: the tests of the `native,native-plugin` feature set now compile (the OCI tests in `host/mod.rs` are gated on `extism_host`, and `tempfile` is a dev-dependency); the Miri runtime enables only the time driver (`kqueue` is not available in Miri); and the flag above, because the plugin's runtime thread lives for the whole process. Still open: the run on GitHub.
 
 ## 11. Unchanged chat-output-roundtrip scenarios and integration
 

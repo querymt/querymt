@@ -924,6 +924,34 @@ pub fn poll_once_is_pending<F: Future>(future: &mut std::pin::Pin<&mut F>) -> bo
     matches!(future.as_mut().poll(&mut cx), Poll::Pending)
 }
 
+/// Issues one chat call, polls it once with a no-op waker and reports how long that took on the
+/// calling thread: the time from issuing the call until it first yields, which is what the
+/// `call_return` group measures.
+///
+/// The second value is the call's result when it is known: always when `finish` is set (a call
+/// still pending after the first poll is then awaited, outside the timing), otherwise only when
+/// the first poll already completed it. A call that is neither finished nor ready is dropped, which
+/// cancels it. A call may finish within its first poll: the plugin interface allows the plugin
+/// to answer before `call` returns, so a pending first poll is not guaranteed.
+pub async fn call_return(
+    provider: &dyn LLMProvider,
+    messages: &[ChatMessage],
+    finish: bool,
+) -> (Duration, Option<Result<ChatOutput, LLMError>>) {
+    let chat_call = ChatCall::new(messages);
+    let start = Instant::now();
+    let future = provider.chat(&chat_call);
+    let mut future = std::pin::pin!(future);
+    let mut cx = Context::from_waker(Waker::noop());
+    let first = future.as_mut().poll(&mut cx);
+    let elapsed = start.elapsed();
+    match first {
+        Poll::Ready(result) => (elapsed, Some(result)),
+        Poll::Pending if finish => (elapsed, Some(future.await)),
+        Poll::Pending => (elapsed, None),
+    }
+}
+
 fn describe_output(output: &ChatOutput) -> String {
     format!(
         "{}|{:?}|{:?}",
@@ -1599,12 +1627,8 @@ pub async fn measure_latency(
         let start = std::time::Instant::now();
         match (case.workload, &payload) {
             (Workload::CallReturn { .. }, Payload::Messages(messages)) => {
-                let chat_call = ChatCall::new(messages);
-                let future = target.provider.chat(&chat_call);
-                let mut future = std::pin::pin!(future);
-                let pending = poll_once_is_pending(&mut future);
-                samples.push(start.elapsed());
-                std::hint::black_box(pending);
+                let (elapsed, _) = call_return(&*target.provider, messages, false).await;
+                samples.push(elapsed);
             }
             _ => {
                 std::hint::black_box(
