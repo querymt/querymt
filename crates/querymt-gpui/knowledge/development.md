@@ -334,8 +334,8 @@ The version is the workspace version; CI passes the exact release or nightly ver
 Native release builds use the `release-gpui` profile (size-optimized, fat LTO, abort on
 panic) and are packaged by `scripts/package/{macos,windows,linux}.sh`, which also put the
 bundled `qmtcode` beside the app. The release and nightly workflows write and sign the
-`release.json` the app updates itself from (`scripts/release/write-release-json.sh`,
-`sign-release-json.sh` in the repository root); the app side is in [updates.md](updates.md).
+`release.json` the app updates itself from (`scripts/release/write-release-json.sh` and
+`scripts/release/sign-release-json.sh`, under the repository root's `scripts/`); the app side is in [updates.md](updates.md).
 
 The web build is also the `qmtcode --dashboard` UI: the `dashboard` feature of
 `querymt-agent` embeds it. `crates/agent/build.rs` (`build_support/gpui_web.rs`) builds

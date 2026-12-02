@@ -4,22 +4,28 @@ title: Tool system
 description: How tools are declared, how model arguments are normalized and validated, and how file access drives scheduling.
 tags: tools, arguments, validation, scheduling, permissions
 knowledge_paths: ["crates/agent-services/src/tools/**"]
-knowledge_sources: ["crates/agent-services/src/tools/args.rs"]
+knowledge_sources: ["crates/agent-services/src/tools/args.rs", "crates/agent-services/src/tools/tool.rs", "crates/agent-services/src/tools/context.rs", "crates/agent-services/src/tools/registry.rs"]
 ---
 
 # Tool system
 
 ## The Tool trait
 
-A built-in tool implements `Tool` (`crates/agent-services/src/tools/context.rs`): a name, a schema
-(`definition`, or `definition_for_cwd` when the schema depends on the workspace), the
-capabilities it needs, an execution class, optional argument aliases and a declared
-`file_access`. `ToolRegistry` (`crates/agent-services/src/tools/registry.rs`) finds tools by name. Built-in
+A built-in tool implements `Tool` (`crates/agent-services/src/tools/tool.rs`, in a file of its own
+so edits to `context.rs`, which holds the types it uses, do not move the trait): a `name`, a
+schema (`definition`), whether it leaves workspace files untouched (`is_read_only`, which skips
+the workspace snapshot), the approval it demands regardless of the agent's `permissions`
+(`default_approval`), the capabilities it needs (`required_capabilities`), an execution class,
+optional argument aliases (`arg_aliases`, `wrap_single_item`), a declared `file_access`, and
+`call`, which returns bounded `ToolResultPart`s. `truncation_hint`, `initialize` and `cleanup`
+are optional. `ToolRegistry` (`crates/agent-services/src/tools/registry.rs`) finds tools by name
+(`find`) and lists their definitions. Built-in
 tools live in `crates/agent-services/src/tools/builtins/`, one file per tool; `AgentToolContext`
-(`crates/agent-services/src/tools/context_impl.rs`) is the agent's implementation of `ToolContext`, the
-session-scoped handle every tool receives.
+(`crates/agent-services/src/tools/context_impl.rs`) is the agent's implementation of `ToolContext`
+(`tool_context.rs`), the session-scoped handle every tool receives.
 
-Execution classes: `ParallelSafe` (default), `SerialStateful`, `ClarificationBoundary`.
+Execution classes (`ToolExecutionClass`, `context.rs`): `ParallelSafe` (default),
+`SerialStateful`, `ClarificationBoundary`.
 Anything not `ParallelSafe` runs alone.
 
 ## Effective arguments
@@ -41,8 +47,11 @@ as invalid input.
 
 ## File access and scheduling
 
-Each call declares a `FileAccess`: none, paths it reads (as a `ReadScope`) and writes,
-unknown, or any. `crates/agent-services/src/tools/path.rs` gives every spelling of a path one identity
+Each call declares a `FileAccess` (`context.rs`): `None` (the default, and what a call with
+unparseable arguments must return), `Paths` (the scopes it reads as `ReadScope`s, the files it
+writes, and `tree_writes`: directories it removes or replaces as a whole, to which read
+filters do not apply), `Unknown` (may touch any file, e.g. a shell command) or `Any` (treated
+as reading and writing every file, used when access could not be determined at all). `crates/agent-services/src/tools/path.rs` gives every spelling of a path one identity
 (relative, absolute, through a symlink), so the scheduler and the parallel-edit guard
 agree on when two calls touch the same file. `crates/agent-services/src/tools/read_scope.rs` records the filter
 a directory walker (`search_text`, `glob`, `ls`) applies, so such a read waits only for

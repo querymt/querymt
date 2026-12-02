@@ -1,0 +1,51 @@
+{
+  "document": "crates/agent-knowledge/knowledge/repository-knowledge.md",
+  "entries": {
+    "section:[\"Repository knowledge delivery\",\"Automatic delivery\"]": {
+      "dependencies": {
+        "crates/agent-knowledge/src/budget.rs": "sha256-v1:42d8381abc0014992b98b1f8ad9e8f8eadd76a85dc0e7cff9c6a0d7fc07f9da3",
+        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:5230f10734ca70de92c95d73f4c7c8e29229560ae52d21d352d15c3ad962ffd2",
+        "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
+        "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
+      },
+      "text": "sha256-v1:29347c827378948ed9746fc98cfcb8e2d623f3aee93c6221235f93c35b28bff2"
+    },
+    "section:[\"Repository knowledge delivery\",\"Maintenance\"]": {
+      "dependencies": {
+        "crates/agent-knowledge/src/budget.rs": "sha256-v1:42d8381abc0014992b98b1f8ad9e8f8eadd76a85dc0e7cff9c6a0d7fc07f9da3",
+        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:5230f10734ca70de92c95d73f4c7c8e29229560ae52d21d352d15c3ad962ffd2",
+        "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
+        "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
+      },
+      "text": "sha256-v1:8143fded4c0859f199b0950f285ec994723de9bf9e8f49af78cacf2403a6ee23"
+    },
+    "section:[\"Repository knowledge delivery\",\"Pull retrieval\"]": {
+      "dependencies": {
+        "crates/agent-knowledge/src/budget.rs": "sha256-v1:42d8381abc0014992b98b1f8ad9e8f8eadd76a85dc0e7cff9c6a0d7fc07f9da3",
+        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:5230f10734ca70de92c95d73f4c7c8e29229560ae52d21d352d15c3ad962ffd2",
+        "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
+        "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
+      },
+      "text": "sha256-v1:3dff9c1dcf105b1262e56b5e425fcf9ca45e2e7cc57cd8e5fbe748b0343f8060"
+    },
+    "section:[\"Repository knowledge delivery\",\"Selection and refresh\"]": {
+      "dependencies": {
+        "crates/agent-knowledge/src/budget.rs": "sha256-v1:42d8381abc0014992b98b1f8ad9e8f8eadd76a85dc0e7cff9c6a0d7fc07f9da3",
+        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:5230f10734ca70de92c95d73f4c7c8e29229560ae52d21d352d15c3ad962ffd2",
+        "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
+        "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
+      },
+      "text": "sha256-v1:de6b7d6b30a16689b273d8bdb96d67af3c85d78a03f96066066219c80f861d1d"
+    },
+    "section:[\"Repository knowledge delivery\"]": {
+      "dependencies": {
+        "crates/agent-knowledge/src/budget.rs": "sha256-v1:42d8381abc0014992b98b1f8ad9e8f8eadd76a85dc0e7cff9c6a0d7fc07f9da3",
+        "crates/agent-knowledge/src/delivery.rs": "sha256-v1:5230f10734ca70de92c95d73f4c7c8e29229560ae52d21d352d15c3ad962ffd2",
+        "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
+        "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
+      },
+      "text": "sha256-v1:dbb16939447e5c0a791b14140a1ee124071ee436cecbd1cba29da951f48dfc57"
+    }
+  },
+  "version": 1
+}

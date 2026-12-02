@@ -157,7 +157,7 @@
         "crates/querymt-gpui/src/update/mod.rs": "sha256-v1:055ff503318f1d3c5eaf5966c57fdf9a6eae88026ee29248063ea7a796d2ac2e",
         "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd"
       },
-      "text": "sha256-v1:330b32b36ae7b66315451780c5f35809ede755b2a998c27b5c976f55d865d89d"
+      "text": "sha256-v1:1812c96c4645539d18a6a4d7cf2e6998712b30a0eb380bd91f14d7ec1a7c438a"
     },
     "section:[\"Self-update and the bundled qmtcode\"]": {
       "dependencies": {

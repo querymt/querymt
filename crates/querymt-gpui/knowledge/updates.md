@@ -63,8 +63,8 @@ the version and channel the manifest claims, and that channel is the selected on
 `Verified` value is passed on. An installer is accepted only when its size and SHA-256
 equal the verified manifest's entry for `platform_key()` (`darwin-aarch64`,
 `linux-x86_64`, ...). CI writes and signs the manifest
-(`scripts/release/write-release-json.sh`, `sign-release-json.sh` in the repository root,
-secret `QMT_UPDATE_SIGNING_KEY`; `.github/workflows/nightly.yml`, `release.yml`).
+(`scripts/release/write-release-json.sh` and `scripts/release/sign-release-json.sh`, under the
+repository root's `scripts/`; secret `QMT_UPDATE_SIGNING_KEY`; `.github/workflows/nightly.yml`, `release.yml`).
 
 ## Installing
 

@@ -524,7 +524,9 @@ tools are installed in the shell the agent will use:
 
 - Availability is checked with `sh -lc` (the same way the `shell` tool starts),
   once per session and only when a template calls the functions.
-- If the check fails or times out (5 s), a name appears in **neither** list, so
+- If the check fails, times out (5 s), or does not run to completion (for example
+  a login-shell rc file exits or `exec`s another program first), a name appears
+  in **neither** list, so
   use `missing_commands` rather than `not in available_commands(...)` when you
   want to state that something is absent.
 - Names may contain only letters, digits and `.`, `_`, `+`, `-`; others are ignored.
