@@ -54,14 +54,17 @@ type DeclarationCache = Arc<Mutex<HashMap<u64, PromptCacheCapabilities>>>;
 ///
 /// Provider construction is cached at two levels:
 ///
-/// 1. **Global cache** (`cached_provider`): A single-entry cache keyed on
-///    `LLMConfig.id`. Avoids rebuilding identical providers across turns.
-///    For multi-model scenarios consider an LRU at the factory level.
+/// 1. **Shared cache** (`cached_provider`): A single-entry cache used by
+///    `build_provider_for_session`, keyed on `LLMConfig.id`, the provider node
+///    and the mesh-fallback policy.
 ///
-/// 2. **Per-turn cache** (`SessionHandle::cached_llm_provider`): Each
-///    `SessionHandle` lazily caches its resolved provider for the lifetime of
-///    the turn. This means the global cache is consulted at most once per turn
-///    instead of on every state-machine transition (~8× reduction).
+/// 2. **Per-handle cache** (`SessionHandle::cached_llm_provider`): Each
+///    `SessionHandle` builds its provider once through `snapshot()` /
+///    `build_provider_snapshot`, without reading the shared cache, and shares
+///    it across its clones for the lifetime of the turn.
+///
+/// Neither cache prevents a second model instance; sharing a loaded model is
+/// up to the provider plugin (the llama.cpp factory keeps a single-slot cache).
 ///
 /// Model switches via the dashboard write a new `llm_config_id` to the DB but
 /// take effect only when the **next** `SessionHandle` is constructed (i.e. the
