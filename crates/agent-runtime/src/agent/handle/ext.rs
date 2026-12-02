@@ -93,6 +93,9 @@ fn ext_method_handler(method: &str) -> Option<ExtHandler> {
         }
         "querymt/session/tools" => |h, req| Box::pin(h.handle_ext_session_tools(req)),
         "querymt/session/history" => |h, req| Box::pin(h.handle_ext_session_history(req)),
+        querymt_agent_protocol_types::session::reference::LOOKUP_METHOD => {
+            |h, req| Box::pin(h.handle_ext_session_lookup(req))
+        }
         "querymt/session/toolContent" => |h, req| Box::pin(h.handle_ext_session_tool_content(req)),
         "querymt/session/undo" => |h, req| Box::pin(h.handle_ext_session_undo(req)),
         "querymt/session/redo" => |h, req| Box::pin(h.handle_ext_session_redo(req)),

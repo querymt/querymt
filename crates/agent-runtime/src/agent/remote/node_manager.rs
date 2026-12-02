@@ -98,7 +98,7 @@ pub use remote_impl::{
 };
 
 #[cfg(feature = "remote")]
-pub(crate) use remote_impl::{GetPeerSharing, PeerAccessInvalidated};
+pub(crate) use remote_impl::{GetPeerSharing, GetSessionTurnPreview, PeerAccessInvalidated};
 
 #[cfg(feature = "remote")]
 mod remote_impl {
@@ -305,6 +305,11 @@ mod remote_impl {
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct GetRemoteSessionLifecycle {
+        pub session_id: String,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub(crate) struct GetSessionTurnPreview {
         pub session_id: String,
     }
 
@@ -642,6 +647,7 @@ mod remote_impl {
             route_read::<_, ListRemoteSessions>(router, actor);
             route_read::<_, ListRemoteSessionsWithLifecycle>(router, actor);
             route_read::<_, GetRemoteSessionLifecycle>(router, actor);
+            route_read::<_, GetSessionTurnPreview>(router, actor);
             route_read::<_, ListRemoteProfiles>(router, actor);
             route_read::<_, GetRemoteDelegateModels>(router, actor);
             // Delegation and delegate-model assignment act with the owner's tools
@@ -2047,6 +2053,44 @@ mod remote_impl {
         }
     }
 
+    impl Message<GetSessionTurnPreview> for RemoteNodeManager {
+        type Reply = kameo::reply::DelegatedReply<
+            Result<
+                Option<querymt_agent_protocol_types::session::reference::TurnPreview>,
+                AgentError,
+            >,
+        >;
+
+        async fn handle(
+            &mut self,
+            msg: GetSessionTurnPreview,
+            ctx: &mut Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            let config = self.shared_state.config.clone();
+            ctx.spawn(async move {
+                use querymt_agent_core::session::location::SessionReference;
+                let mut references = config
+                    .provider
+                    .history_store()
+                    .lookup_session_references(std::slice::from_ref(&msg.session_id))
+                    .await
+                    .map_err(|error| AgentError::Internal(error.to_string()))?;
+                if !matches!(
+                    references.remove(&msg.session_id),
+                    Some(SessionReference::Local { .. })
+                ) {
+                    return Ok(None);
+                }
+                querymt_agent_services::session::turns::last_turn_preview(
+                    &**config.event_sink.journal(),
+                    &msg.session_id,
+                )
+                .await
+                .map_err(|error| AgentError::Internal(error.to_string()))
+            })
+        }
+    }
+
     impl Message<GetRemoteSessionLifecycle> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<
             Result<crate::session::lifecycle::SessionLifecycle, AgentError>,
@@ -3098,6 +3142,7 @@ mod remote_impl {
     );
     remote_node_msg_impl!(ForkRemoteSession, "querymt::ForkRemoteSession");
     remote_node_msg_impl!(ListRemoteSessions, "querymt::ListRemoteSessions");
+    remote_node_msg_impl!(GetSessionTurnPreview, "querymt::GetSessionTurnPreview");
     remote_node_msg_impl!(
         GetRemoteSessionLifecycle,
         "querymt::GetRemoteSessionLifecycle"

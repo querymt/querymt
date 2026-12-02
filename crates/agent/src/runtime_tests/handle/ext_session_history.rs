@@ -60,6 +60,344 @@ async fn call(
         .map(|r| serde_json::from_str(r.0.get()).unwrap())
 }
 
+const LOOKUP: &str = "querymt/session/lookup";
+
+#[tokio::test]
+async fn an_exact_batch_resolves_unloaded_sessions() {
+    use crate::session::domain::ForkOrigin;
+    use crate::session::store::{RemoteSessionBookmark, SessionStore};
+    use serde_json::json;
+    let f = RealStorageHandleFixture::new().await;
+    let root = f
+        .storage
+        .create_session(Some("Root".into()), None, None, None)
+        .await
+        .unwrap();
+    let fork = f
+        .storage
+        .create_session(
+            None,
+            None,
+            Some(root.public_id.clone()),
+            Some(ForkOrigin::User),
+        )
+        .await
+        .unwrap();
+    let delegate = f
+        .storage
+        .create_session(
+            None,
+            None,
+            Some(root.public_id.clone()),
+            Some(ForkOrigin::Delegation),
+        )
+        .await
+        .unwrap();
+    let remote_id = uuid::Uuid::now_v7().to_string();
+    f.storage
+        .save_remote_session_bookmark(&RemoteSessionBookmark {
+            session_id: remote_id.clone(),
+            node_id: "offline-owner".into(),
+            peer_label: "Remote host".into(),
+            cwd: None,
+            created_at: 0,
+            title: None,
+            fork_origin: None,
+        })
+        .await
+        .unwrap();
+    let capabilities = call(&f, "querymt/capabilities", json!({})).await.unwrap();
+    assert!(
+        capabilities["methods"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(LOOKUP))
+    );
+    let response = call(&f, LOOKUP, json!({"sessionIds": [root.public_id.to_ascii_uppercase(), root.public_id, fork.public_id, delegate.public_id, remote_id]})).await.unwrap();
+    let results = response["sessions"].as_array().unwrap();
+    assert_eq!(results.len(), 4);
+    assert_eq!(results[0]["sessionId"], root.public_id);
+    assert_eq!(results[0]["title"], "Root");
+    assert_eq!(results[1]["forkOrigin"], "user");
+    assert_eq!(results[2]["forkOrigin"], "delegation");
+    assert_eq!(results[3]["location"], "remote");
+    assert_eq!(results[3]["owner"]["nodeId"], "offline-owner");
+    assert!(
+        results
+            .iter()
+            .all(|r| r["status"] == "found" && r.get("lastTurn").is_none())
+    );
+}
+
+#[tokio::test]
+async fn missing_and_conflicting_ids_do_not_fail_a_batch() {
+    use crate::session::store::{RemoteSessionBookmark, SessionStore};
+    use serde_json::json;
+    let f = RealStorageHandleFixture::new().await;
+    let local = f
+        .storage
+        .create_session(None, None, None, None)
+        .await
+        .unwrap();
+    let collision = f
+        .storage
+        .create_session(None, None, None, None)
+        .await
+        .unwrap();
+    f.storage
+        .save_remote_session_bookmark(&RemoteSessionBookmark {
+            session_id: collision.public_id.clone(),
+            node_id: "owner".into(),
+            peer_label: "owner".into(),
+            cwd: None,
+            created_at: 0,
+            title: Some("not disclosed".into()),
+            fork_origin: None,
+        })
+        .await
+        .unwrap();
+    let missing = uuid::Uuid::now_v7().to_string();
+    let result = call(
+        &f,
+        LOOKUP,
+        json!({"sessionIds": [missing, collision.public_id, local.public_id]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        result["sessions"][0],
+        json!({"sessionId": missing, "status": "notFound"})
+    );
+    assert_eq!(
+        result["sessions"][1],
+        json!({"sessionId": collision.public_id, "status": "ambiguous"})
+    );
+    assert_eq!(result["sessions"][2]["status"], "found");
+}
+
+#[tokio::test]
+async fn invalid_lookup_request_is_rejected() {
+    use serde_json::json;
+    let f = RealStorageHandleFixture::new().await;
+    let id = uuid::Uuid::now_v7().to_string();
+    for params in [
+        json!({"sessionIds": []}),
+        json!({"sessionIds": [&id[..8]]}),
+        json!({"sessionIds": vec![id.clone(); 65]}),
+        json!({"sessionIds": [id, id], "includeLastTurn": true}),
+    ] {
+        assert_eq!(
+            call(&f, LOOKUP, params).await.unwrap_err().code,
+            agent_client_protocol::Error::invalid_params().code
+        );
+    }
+}
+
+async fn stored_turn(
+    f: &RealStorageHandleFixture,
+    session: &str,
+    id: &str,
+    outcome: Option<&str>,
+    text: String,
+) {
+    use AgentEventKind::*;
+    let mut events = vec![
+        RunStarted {
+            run_id: id.into(),
+            origin: "interactive".into(),
+        },
+        PromptReceived {
+            message_id: Some(id.into()),
+            content: text,
+            slash_command: None,
+        },
+        PromptReceived {
+            message_id: Some(format!("steer-{id}")),
+            content: "steering text".into(),
+            slash_command: None,
+        },
+        AssistantMessageStored {
+            content: format!("reply {id}"),
+            thinking: Some("hidden reasoning".into()),
+            reasoning_parts: vec![],
+            message_id: None,
+        },
+    ];
+    if let Some(outcome) = outcome {
+        events.push(RunCompleted {
+            run_id: id.into(),
+            outcome: outcome.into(),
+            stop_type: None,
+            reason: None,
+        });
+    }
+    for event in events {
+        f.handle
+            .config
+            .event_sink
+            .emit_durable(session, event)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn preview_pairs_the_prompt_and_final_reply_of_the_latest_completed_run() {
+    use crate::session::store::SessionStore;
+    use serde_json::json;
+    let f = RealStorageHandleFixture::new().await;
+    let id = f
+        .storage
+        .create_session(None, None, None, None)
+        .await
+        .unwrap()
+        .public_id;
+    stored_turn(
+        &f,
+        &id,
+        "complete",
+        Some("completed"),
+        format!("{}  \n{}", "hello", "\u{e9}".repeat(200)),
+    )
+    .await;
+    stored_turn(&f, &id, "failed", Some("failed"), "not visible".into()).await;
+    stored_turn(&f, &id, "active", None, "unfinished".into()).await;
+    let result = call(
+        &f,
+        LOOKUP,
+        json!({"sessionIds": [id], "includeLastTurn": true}),
+    )
+    .await
+    .unwrap();
+    let turn = &result["sessions"][0]["lastTurn"];
+    assert_eq!(turn["replyExcerpt"], "reply complete");
+    let prompt = turn["promptExcerpt"].as_str().unwrap();
+    assert!(prompt.starts_with("hello ") && prompt.ends_with('\u{e9}'));
+    assert_eq!(prompt.chars().nth(70), Some('\u{2026}'));
+    assert_eq!(prompt.chars().count(), 140);
+    assert!(turn.get("completedAt").is_some());
+}
+
+#[tokio::test]
+async fn history_rewrite_removes_an_obsolete_preview() {
+    use crate::session::domain::RevertState;
+    use crate::session::store::SessionStore;
+    use serde_json::json;
+    let f = RealStorageHandleFixture::new().await;
+    let id = f
+        .storage
+        .create_session(None, None, None, None)
+        .await
+        .unwrap()
+        .public_id;
+    stored_turn(&f, &id, "visible", Some("completed"), "previous".into()).await;
+    stored_turn(&f, &id, "rewound", Some("completed"), "hidden".into()).await;
+    f.storage
+        .push_revert_state(
+            &id,
+            RevertState {
+                public_id: "rewind".into(),
+                session_id: id.clone(),
+                message_id: "rewound".into(),
+                snapshot_id: "snap".into(),
+                backend_id: "git".into(),
+                workspace_root: None,
+                restore_failed: false,
+                created_at: time::OffsetDateTime::now_utc(),
+            },
+        )
+        .await
+        .unwrap();
+    let result = call(
+        &f,
+        LOOKUP,
+        json!({"sessionIds": [id], "includeLastTurn": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        result["sessions"][0]["lastTurn"]["promptExcerpt"],
+        "previous"
+    );
+    assert_eq!(
+        result["sessions"][0]["lastTurn"]["replyExcerpt"],
+        "reply visible"
+    );
+}
+
+#[tokio::test]
+async fn unavailable_owner_leaves_a_title_only_result() {
+    use crate::session::store::{RemoteSessionBookmark, SessionStore};
+    use serde_json::json;
+    let f = RealStorageHandleFixture::new().await;
+    let id = uuid::Uuid::now_v7().to_string();
+    f.storage
+        .save_remote_session_bookmark(&RemoteSessionBookmark {
+            session_id: id.clone(),
+            node_id: "offline-owner".into(),
+            peer_label: "Offline".into(),
+            cwd: None,
+            created_at: 0,
+            title: Some("Saved title".into()),
+            fork_origin: None,
+        })
+        .await
+        .unwrap();
+    stored_turn(
+        &f,
+        &id,
+        "mirror",
+        Some("completed"),
+        "must not be shown".into(),
+    )
+    .await;
+    let result = call(
+        &f,
+        LOOKUP,
+        json!({"sessionIds": [id], "includeLastTurn": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["sessions"][0]["title"], "Saved title");
+    assert_eq!(
+        result["sessions"][0].get("lastTurn"),
+        Some(&serde_json::Value::Null)
+    );
+}
+
+#[tokio::test]
+async fn preview_unavailable_still_returns_metadata() {
+    use crate::session::store::SessionStore;
+    use serde_json::json;
+    let f = RealStorageHandleFixture::new().await;
+    let id = f
+        .storage
+        .create_session(Some("Still available".into()), None, None, None)
+        .await
+        .unwrap()
+        .public_id;
+    stored_turn(
+        &f,
+        &id,
+        "too-large",
+        Some("completed"),
+        "x".repeat(2 * 1024 * 1024),
+    )
+    .await;
+    let result = call(
+        &f,
+        LOOKUP,
+        json!({"sessionIds": [id], "includeLastTurn": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["sessions"][0]["title"], "Still available");
+    assert_eq!(
+        result["sessions"][0].get("lastTurn"),
+        Some(&serde_json::Value::Null)
+    );
+}
+
 #[tokio::test]
 async fn paging_to_the_start_returns_every_event_once_in_order() {
     let f = RealStorageHandleFixture::new().await;

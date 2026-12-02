@@ -241,6 +241,46 @@ impl EventJournal for SqliteStorage {
         .await
     }
 
+    async fn preview_tail(
+        &self,
+        session_id: &str,
+    ) -> SessionResult<Option<(Vec<DurableEvent>, Option<String>)>> {
+        let session_id = session_id.to_string();
+        blocking::with_conn_sqlite(&self.conn, move |conn| {
+            let tx = conn.transaction()?;
+            let undo: Option<String> = tx.query_row(
+                "SELECT r.message_id FROM revert_states r JOIN sessions s ON s.id = r.session_id
+                 WHERE s.public_id = ?1 AND r.restore_failed = 0 ORDER BY r.id DESC LIMIT 1",
+                [&session_id], |r| r.get(0),
+            ).optional()?;
+            let mut candidates = tx.prepare(
+                "SELECT stream_seq, CASE
+                    WHEN origin = 'local' AND kind IN ('run_started', 'run_completed', 'prompt_received', 'assistant_message_stored', 'tool_call_start')
+                    THEN length(CAST(payload_json AS BLOB))
+                 END FROM event_journal WHERE session_id = ?1 ORDER BY stream_seq DESC LIMIT 512",
+            )?;
+            let mut payload = tx.prepare(
+                "SELECT event_id, stream_seq, session_id, timestamp, origin, source_node, payload_json, session_seq
+                 FROM event_journal WHERE session_id = ?1 AND stream_seq = ?2 AND origin = 'local'",
+            )?;
+            let mut rows = candidates.query([&session_id])?;
+            let mut events = Vec::new();
+            let mut budget = 2 * 1024 * 1024_i64;
+            while let Some(row) = rows.next()? {
+                let Some(bytes) = row.get::<_, Option<i64>>(1)? else { continue };
+                if bytes > budget {
+                    break;
+                }
+                budget -= bytes;
+                if let Some(event) = payload.query_row(params![session_id, row.get::<_, i64>(0)?], parse_journal_row).optional()? {
+                    events.push(event);
+                }
+            }
+            events.reverse();
+            Ok(Some((events, undo)))
+        }).await
+    }
+
     async fn load_history_page(
         &self,
         session_id: &str,

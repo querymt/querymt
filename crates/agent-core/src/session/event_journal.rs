@@ -203,6 +203,16 @@ pub trait EventJournal: Send + Sync {
         Ok(events)
     }
 
+    /// Read at most 512 local events with at most 2 MiB of encoded source,
+    /// along with the active undo target. `None` means the backend cannot
+    /// provide a bounded, coherent view. Events are in chronological order.
+    async fn preview_tail(
+        &self,
+        _session_id: &str,
+    ) -> SessionResult<Option<(Vec<DurableEvent>, Option<String>)>> {
+        Ok(None)
+    }
+
     /// Load events across all sessions (global stream), after a given sequence.
     /// `None` loads all matching events; `Some(limit)` returns at most that many.
     async fn load_global_stream(

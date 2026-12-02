@@ -2882,6 +2882,62 @@ impl SessionStore for SqliteStorage {
         .await
     }
 
+    async fn lookup_session_references(
+        &self,
+        session_ids: &[String],
+    ) -> SessionResult<HashMap<String, querymt_agent_core::session::location::SessionReference>>
+    {
+        use querymt_agent_core::session::location::SessionReference;
+        let ids = serde_json::to_string(session_ids)
+            .map_err(|error| SessionError::InvalidOperation(error.to_string()))?;
+        self.run_blocking_session(move |conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT ids.value, s.public_id, s.name, s.cwd, s.fork_origin,
+                        b.node_id, b.peer_label, b.cwd, b.created_at, b.title, b.fork_origin
+                 FROM json_each(?1) ids
+                 LEFT JOIN sessions s ON s.public_id = ids.value
+                 LEFT JOIN remote_session_bookmarks b ON b.session_id = ids.value",
+                )
+                .db()?;
+            let mut rows = stmt.query([ids]).db()?;
+            let mut result = HashMap::new();
+            while let Some(row) = rows.next().db()? {
+                let id: String = row.get(0).db()?;
+                let local = if row.get::<_, Option<String>>(1).db()?.is_some() {
+                    Some(SessionReference::Local {
+                        title: row.get(2).db()?,
+                        cwd: row.get(3).db()?,
+                        fork_origin: row.get(4).db()?,
+                    })
+                } else {
+                    None
+                };
+                let bookmark = if let Some(node_id) = row.get(5).db()? {
+                    Some(RemoteSessionBookmark {
+                        session_id: id.clone(),
+                        node_id,
+                        peer_label: row.get(6).db()?,
+                        cwd: row.get(7).db()?,
+                        created_at: row.get(8).db()?,
+                        title: row.get(9).db()?,
+                        fork_origin: row
+                            .get::<_, Option<String>>(10)
+                            .db()?
+                            .and_then(|v| v.parse().ok()),
+                    })
+                } else {
+                    None
+                };
+                if let Some(reference) = SessionReference::classify(local, bookmark) {
+                    result.insert(id, reference);
+                }
+            }
+            Ok(result)
+        })
+        .await
+    }
+
     async fn resolve_session_locations(
         &self,
         session_ids: &[String],
