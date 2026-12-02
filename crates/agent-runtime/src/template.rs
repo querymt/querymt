@@ -20,11 +20,9 @@ use gix;
 use minijinja::{Environment, context};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use querymt::LLMParams;
@@ -162,10 +160,11 @@ pub struct SessionTemplateContext {
     pub agent_id: String,
     // Mesh
     pub has_mesh: String,
-    /// Memoised `command -v` results (`true` = found, `false` = not found),
-    /// shared by `available_commands` / `missing_commands` so a session
-    /// probes each tool name at most once.
-    command_cache: Arc<Mutex<HashMap<String, bool>>>,
+    /// Memoised `command -v` results (`Some(true)` = found, `Some(false)` =
+    /// not found, `None` = probe failed), shared by `available_commands` /
+    /// `missing_commands` so a session probes each tool name at most once —
+    /// including when the probe fails or times out.
+    command_cache: Arc<Mutex<HashMap<String, Option<bool>>>>,
 }
 
 impl SessionTemplateContext {
@@ -482,7 +481,7 @@ fn get_os_version() -> String {
 #[derive(Clone)]
 struct CommandProbe {
     cwd: String,
-    cache: Arc<Mutex<HashMap<String, bool>>>,
+    cache: Arc<Mutex<HashMap<String, Option<bool>>>>,
 }
 
 impl CommandProbe {
@@ -491,7 +490,8 @@ impl CommandProbe {
     ///
     /// Invalid names (anything but `[A-Za-z0-9._+-]`, or a leading `-`) are
     /// never probed and appear in neither result. If the probe fails, the
-    /// affected names stay unknown and appear in neither result.
+    /// affected names are recorded as unknown (so they are not probed again)
+    /// and appear in neither result.
     fn lookup(&self, names: &[String], present: bool) -> Vec<String> {
         let mut cache = self.cache.lock();
 
@@ -503,17 +503,17 @@ impl CommandProbe {
         unknown.sort_unstable();
         unknown.dedup();
 
-        if !unknown.is_empty()
-            && let Some(found) = probe_commands(&unknown, &self.cwd)
-        {
+        if !unknown.is_empty() {
+            let found = probe_commands(&unknown, &self.cwd);
             for name in unknown {
-                cache.insert(name.to_string(), found.contains(name));
+                let state = found.as_ref().map(|f| f.contains(name));
+                cache.insert(name.to_string(), state);
             }
         }
 
         names
             .iter()
-            .filter(|n| cache.get(n.as_str()) == Some(&present))
+            .filter(|n| cache.get(n.as_str()) == Some(&Some(present)))
             .cloned()
             .collect()
     }
@@ -586,31 +586,38 @@ fn probe_commands(names: &[&str], cwd: &str) -> Option<HashSet<String>> {
 
 /// Run `cmd` with a deadline, returning `(exit_success, stdout)`.
 ///
-/// Returns `None` on spawn failure or timeout (the child is killed). stdout is
-/// drained on a helper thread so a chatty rc file can never fill the pipe and
-/// deadlock the child.
+/// Returns `None` on spawn failure or timeout (the child's process group is
+/// killed). stdout is drained without blocking from the polling loop itself,
+/// so no reader thread can outlive the deadline.
 fn run_probe(mut cmd: Command, timeout: Duration) -> Option<(bool, String)> {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = cmd.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Own process group, so a timeout can also kill anything the shell's
+        // rc files started in the background.
+        cmd.stdout(Stdio::piped()).process_group(0);
+    }
+    #[cfg(not(unix))]
+    cmd.stdout(Stdio::null());
 
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
-    });
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = match StdoutDrain::new(&mut child) {
+        Some(drain) => drain,
+        None => {
+            kill_probe(&mut child);
+            return None;
+        }
+    };
 
     let deadline = Instant::now() + timeout;
     let status = loop {
+        stdout.drain();
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(PROBE_POLL_INTERVAL),
             _ => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_probe(&mut child);
                 return None;
             }
         }
@@ -618,8 +625,94 @@ fn run_probe(mut cmd: Command, timeout: Duration) -> Option<(bool, String)> {
 
     // A background process spawned by an rc file may keep the pipe open after
     // the shell exits; do not wait for it indefinitely.
-    let stdout = rx.recv_timeout(Duration::from_millis(500)).ok()?;
-    Some((status.success(), stdout))
+    let grace = Instant::now() + Duration::from_millis(500);
+    loop {
+        stdout.drain();
+        if stdout.eof {
+            break;
+        }
+        if Instant::now() >= grace {
+            return None;
+        }
+        std::thread::sleep(PROBE_POLL_INTERVAL);
+    }
+    Some((
+        status.success(),
+        String::from_utf8_lossy(&stdout.buf).into_owned(),
+    ))
+}
+
+const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+/// Kill a probe child (and, on Unix, its whole process group) and reap it.
+fn kill_probe(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: plain syscall. The child is not reaped yet, so its pid is
+        // still the id of the process group it leads (`process_group(0)`).
+        unsafe {
+            libc::killpg(pgid, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Non-blocking reader for a probe's stdout, drained from the polling loop so
+/// a chatty rc file can never fill the pipe and nothing outlives the probe.
+struct StdoutDrain {
+    #[cfg(unix)]
+    pipe: std::process::ChildStdout,
+    buf: Vec<u8>,
+    eof: bool,
+}
+
+impl StdoutDrain {
+    #[cfg(unix)]
+    fn new(child: &mut std::process::Child) -> Option<Self> {
+        use std::os::fd::AsRawFd;
+        let pipe = child.stdout.take()?;
+        let fd = pipe.as_raw_fd();
+        // SAFETY: `fd` is an open descriptor owned by `pipe` for this scope.
+        let ok = unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) >= 0
+        };
+        ok.then(|| Self {
+            pipe,
+            buf: Vec::new(),
+            eof: false,
+        })
+    }
+
+    /// stdout is discarded on non-Unix targets (`where` only reports via its
+    /// exit code), so there is nothing to read.
+    #[cfg(not(unix))]
+    fn new(_child: &mut std::process::Child) -> Option<Self> {
+        Some(Self {
+            buf: Vec::new(),
+            eof: true,
+        })
+    }
+
+    /// Read everything currently available without blocking.
+    #[cfg(unix)]
+    fn drain(&mut self) {
+        use std::io::{ErrorKind, Read};
+        let mut chunk = [0u8; 4096];
+        while !self.eof {
+            match self.pipe.read(&mut chunk) {
+                Ok(0) => self.eof = true,
+                Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => self.eof = true,
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn drain(&mut self) {}
 }
 
 // ============================================================================
@@ -1033,14 +1126,27 @@ mod tests {
         let ctx = make_ctx();
         let tmpl = r#"{% for c in available_commands(["sh"]) %}{{ c }}{% endfor %}"#;
         assert_eq!(ctx.render(tmpl).unwrap(), "sh");
-        assert_eq!(ctx.command_cache.lock().get("sh"), Some(&true));
+        assert_eq!(ctx.command_cache.lock().get("sh"), Some(&Some(true)));
 
         // Poison the cache: a second render must answer from it, not the shell.
-        ctx.command_cache.lock().insert("sh".to_string(), false);
+        ctx.command_cache
+            .lock()
+            .insert("sh".to_string(), Some(false));
         assert_eq!(ctx.render(tmpl).unwrap(), "");
         // Clones share the cache.
         let clone = ctx.clone();
-        assert_eq!(clone.command_cache.lock().get("sh"), Some(&false));
+        assert_eq!(clone.command_cache.lock().get("sh"), Some(&Some(false)));
+    }
+
+    #[test]
+    fn test_failed_probe_is_cached_and_listed_nowhere() {
+        let ctx = make_ctx();
+        // A recorded failure must not trigger another probe from either function.
+        ctx.command_cache.lock().insert("sh".to_string(), None);
+        let tmpl =
+            r#"{{ available_commands(["sh"]) | length }}{{ missing_commands(["sh"]) | length }}"#;
+        assert_eq!(ctx.render(tmpl).unwrap(), "00");
+        assert_eq!(ctx.command_cache.lock().get("sh"), Some(&None));
     }
 
     #[test]
@@ -1067,6 +1173,51 @@ mod tests {
         let started = Instant::now();
         assert!(run_probe(cmd, Duration::from_millis(100)).is_none());
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_timeout_kills_background_pipe_holders() {
+        // The background `sleep` inherits stdout; killing only `sh` would leave
+        // the pipe open. The whole process group must go on timeout.
+        let dir = TempDir::new().unwrap();
+        let pid_file = dir.path().join("bg.pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg(r#"sleep 30 & echo $! > "$1"; sleep 30"#)
+            .arg("sh")
+            .arg(&pid_file);
+        let started = Instant::now();
+        assert!(run_probe(cmd, Duration::from_millis(200)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // The orphaned `sleep` is reaped by init asynchronously; poll briefly.
+        let gone_by = Instant::now() + Duration::from_secs(2);
+        // SAFETY: signal 0 only checks for existence.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                Instant::now() < gone_by,
+                "background process {pid} survived the probe timeout"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_does_not_wait_for_background_pipe_holder() {
+        // The shell exits, but a background child keeps stdout open: give up
+        // after the grace period rather than blocking.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 3 & echo hi"]);
+        let started = Instant::now();
+        assert!(run_probe(cmd, Duration::from_secs(5)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     #[cfg(unix)]

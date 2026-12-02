@@ -306,12 +306,22 @@ impl SessionProvider {
                     builder = builder.has_mesh(true);
                 }
             }
-            let ctx = builder.build();
-            ctx.resolve_params(&self.initial_config).map_err(|e| {
-                SessionError::InvalidOperation(format!(
-                    "Failed to resolve system prompt templates: {e}"
-                ))
-            })?
+            // Building the context and rendering may run subprocesses (git,
+            // `sw_vers`, the `sh -lc` command probe), so keep it off the
+            // async executor.
+            let initial_config = self.initial_config.clone();
+            tokio::task::spawn_blocking(move || builder.build().resolve_params(&initial_config))
+                .await
+                .map_err(|e| {
+                    SessionError::InvalidOperation(format!(
+                        "System prompt template rendering task failed: {e}"
+                    ))
+                })?
+                .map_err(|e| {
+                    SessionError::InvalidOperation(format!(
+                        "Failed to resolve system prompt templates: {e}"
+                    ))
+                })?
         };
 
         let llm_config = self
