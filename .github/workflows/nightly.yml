@@ -140,14 +140,33 @@ jobs:
       #   2. delete the previous `nightly` release and tag,
       #   3. retag the draft as `nightly` at this commit and publish it.
       # If the upload fails, the previous nightly is left untouched.
+      #
+      # Never look the draft up via the REST release list
+      # (GET /repos/{repo}/releases): it lags behind and can omit freshly
+      # created drafts, and even freshly published releases, for a while. The
+      # draft ID is taken from the create response, and leftover drafts are
+      # found via GraphQL, which reflects drafts immediately.
       - name: Create staging draft release
         id: draft
         run: |
           set -euo pipefail
 
           # Remove drafts left behind by an earlier failed run.
-          for id in $(gh api "repos/${GH_REPO}/releases" --paginate \
-            --jq '.[] | select(.draft and .tag_name == "nightly-staging") | .id'); do
+          # shellcheck disable=SC2016 # $owner/$name are GraphQL variables
+          for id in $(gh api graphql \
+            -f owner="${GH_REPO%/*}" -f name="${GH_REPO#*/}" \
+            -f query='
+              query($owner: String!, $name: String!) {
+                repository(owner: $owner, name: $name) {
+                  releases(first: 100, orderBy: {field: CREATED_AT, direction: DESC}) {
+                    nodes { databaseId tagName isDraft }
+                  }
+                }
+              }' \
+            --jq '.data.repository.releases.nodes[]
+                  | select(.isDraft and .tagName == "nightly-staging")
+                  | .databaseId'); do
+            echo "Deleting stale staging draft ${id}"
             gh api -X DELETE "repos/${GH_REPO}/releases/${id}"
           done
 
@@ -160,18 +179,49 @@ jobs:
           Commit: \`${{ github.sha }}\`
           EOF
 
-          gh release create nightly-staging \
-            --draft \
-            --title "Nightly Build (${QMT_VERSION})" \
-            --notes-file notes.md \
-            --prerelease \
-            --target "${{ github.sha }}" \
-            artifacts/*
+          ID=$(gh api -X POST "repos/${GH_REPO}/releases" \
+            -f tag_name=nightly-staging \
+            -f target_commitish="${{ github.sha }}" \
+            -f name="Nightly Build (${QMT_VERSION})" \
+            -F body=@notes.md \
+            -F draft=true \
+            -F prerelease=true \
+            --jq '.id')
+          if ! [[ "$ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::unexpected release id from create: '${ID}'"
+            exit 1
+          fi
+          echo "Created staging draft ${ID}"
 
-          ID=$(gh api "repos/${GH_REPO}/releases" --paginate \
-            --jq '.[] | select(.draft and .tag_name == "nightly-staging") | .id')
-          test -n "$ID"
-          test "$(wc -l <<<"$ID")" -eq 1
+          # A failed upload must not leave a half-filled draft behind.
+          trap 'echo "Upload failed; deleting staging draft ${ID}"; gh api -X DELETE "repos/${GH_REPO}/releases/${ID}" || true' ERR
+
+          for f in artifacts/*; do
+            [ -f "$f" ] || continue
+            NAME=$(jq -rn --arg n "$(basename "$f")" '$n | @uri')
+            echo "Uploading ${NAME}"
+            curl --silent --show-error --fail-with-body \
+              -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" \
+              "https://uploads.github.com/repos/${GH_REPO}/releases/${ID}/assets?name=${NAME}" \
+              > /dev/null
+          done
+
+          trap - ERR
+
+          # Read the draft back by ID (not via the list) and make sure every
+          # file made it.
+          EXPECTED=$(find artifacts -maxdepth 1 -type f | wc -l)
+          UPLOADED=$(gh api "repos/${GH_REPO}/releases/${ID}" --jq '.assets | length')
+          if [ "$UPLOADED" -ne "$EXPECTED" ]; then
+            echo "::error::staging draft ${ID} has ${UPLOADED} assets, expected ${EXPECTED}"
+            exit 1
+          fi
+
           echo "id=$ID" >> "$GITHUB_OUTPUT"
 
       - name: Delete previous nightly release
