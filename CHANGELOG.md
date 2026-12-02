@@ -35,6 +35,10 @@
   and to list the tools not to call. New: `template::KNOWN_TEMPLATE_FUNCTIONS`;
   `validate_template` accepts these function names.
 
+- **`querymt/session/lookup`** resolves exact session UUIDs without loading a
+  session. An opt-in request can return a short, read-only excerpt of the latest
+  completed turn, with access checked at the owner for remote sessions.
+
 - **`[agent.workspace] after_accept` retires a merged delegate worktree.**
   `"keep"` (default, unchanged), `"archive"` or `"remove"`. After
   `accept_delegation_result` integrated a result (or found it already

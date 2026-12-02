@@ -178,6 +178,156 @@ impl LocalAgentHandle {
         .map_err(|error| internal(session_id, error))
     }
 
+    pub(super) async fn handle_ext_session_lookup(
+        &self,
+        req: ExtRequest,
+    ) -> Result<ExtResponse, Error> {
+        use querymt_agent_core::session::location::SessionReference;
+        use querymt_agent_protocol_types::session::reference::{
+            LookupEntry, LookupRequest, LookupResponse, LookupResult, MAX_LOOKUP_IDS,
+            ReferenceLocation, ReferenceMetadata, ReferenceOwner,
+        };
+        let request: LookupRequest = parse_request(&req)?;
+        if request.session_ids.is_empty()
+            || request.session_ids.len() > MAX_LOOKUP_IDS
+            || (request.include_last_turn && request.session_ids.len() != 1)
+        {
+            return Err(Error::invalid_params());
+        }
+        let mut ids = Vec::with_capacity(request.session_ids.len());
+        for id in request.session_ids {
+            let uuid = uuid::Uuid::try_parse(&id).map_err(|_| Error::invalid_params())?;
+            let canonical = uuid.hyphenated().to_string();
+            if !id.eq_ignore_ascii_case(&canonical) {
+                return Err(Error::invalid_params());
+            }
+            if !ids.contains(&canonical) {
+                ids.push(canonical);
+            }
+        }
+        let mut references = self
+            .config
+            .provider
+            .history_store()
+            .lookup_session_references(&ids)
+            .await
+            .map_err(|error| internal("", error))?;
+        let mut sessions = Vec::with_capacity(ids.len());
+        for session_id in ids {
+            let metadata = match references.remove(&session_id) {
+                Some(SessionReference::Local {
+                    title,
+                    cwd,
+                    fork_origin,
+                }) => Ok(ReferenceMetadata {
+                    title,
+                    cwd,
+                    fork_origin,
+                    location: ReferenceLocation::Local,
+                }),
+                Some(SessionReference::Remote(bookmark)) => Ok(ReferenceMetadata {
+                    title: bookmark.title,
+                    cwd: bookmark.cwd,
+                    fork_origin: bookmark.fork_origin.map(|origin| origin.to_string()),
+                    location: ReferenceLocation::Remote {
+                        owner: ReferenceOwner {
+                            node_id: bookmark.node_id,
+                            label: Some(bookmark.peer_label).filter(|label| !label.is_empty()),
+                        },
+                    },
+                }),
+                Some(SessionReference::Conflict) => Err(LookupResult::Ambiguous),
+                None => Err(LookupResult::NotFound),
+            };
+            let result = match metadata {
+                Ok(metadata) => {
+                    let last_turn = if request.include_last_turn {
+                        Some(
+                            self.lookup_turn_preview(&session_id, &metadata.location)
+                                .await?,
+                        )
+                    } else {
+                        None
+                    };
+                    LookupResult::Found {
+                        metadata,
+                        last_turn,
+                    }
+                }
+                Err(result) => result,
+            };
+            sessions.push(LookupEntry { session_id, result });
+        }
+        ext_json_response(&LookupResponse { sessions })
+    }
+
+    async fn lookup_turn_preview(
+        &self,
+        id: &str,
+        location: &querymt_agent_protocol_types::session::reference::ReferenceLocation,
+    ) -> Result<Option<querymt_agent_protocol_types::session::reference::TurnPreview>, Error> {
+        use querymt_agent_protocol_types::session::reference::ReferenceLocation;
+        match location {
+            ReferenceLocation::Local => querymt_agent_services::session::turns::last_turn_preview(
+                &**self.config.event_sink.journal(),
+                id,
+            )
+            .await
+            .map_err(|error| internal(id, error)),
+            #[cfg(feature = "remote")]
+            ReferenceLocation::Remote { owner } => {
+                use crate::agent::remote::{
+                    MeshRuntimeHandle, RemoteNodeManager, node_manager::GetSessionTurnPreview,
+                    scope::scoped_node_manager_for_peer,
+                };
+                let Some(mesh) = self.mesh() else {
+                    return Ok(None);
+                };
+                let Ok(peer) = owner.node_id.parse::<libp2p::PeerId>() else {
+                    return Ok(None);
+                };
+                let runtime = MeshRuntimeHandle::from(mesh.clone());
+                let found = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+                    for scope in runtime.active_scopes() {
+                        let name = scoped_node_manager_for_peer(&scope, &owner.node_id);
+                        if let Ok(Some(node)) = runtime
+                            .lookup_actor_no_retry::<RemoteNodeManager>(name)
+                            .await
+                            && node.id().peer_id() == Some(&peer)
+                        {
+                            return self
+                                .ask_node_manager::<_, Error>(
+                                    &node,
+                                    &GetSessionTurnPreview {
+                                        session_id: id.to_owned(),
+                                    },
+                                )
+                                .await
+                                .ok()
+                                .flatten();
+                        }
+                    }
+                    None
+                })
+                .await
+                .ok()
+                .flatten();
+                if found.is_none() {
+                    return Ok(None);
+                }
+                let store = self.config.provider.history_store();
+                let ownership = store
+                    .resolve_session_locations(&[id.to_owned()])
+                    .await
+                    .map_err(|error| internal(id, error))?;
+                use querymt_agent_core::session::location::SessionLocation;
+                Ok(matches!(ownership.get(id), Some(SessionLocation::Remote { bookmark }) if bookmark.node_id == owner.node_id).then_some(found).flatten())
+            }
+            #[cfg(not(feature = "remote"))]
+            ReferenceLocation::Remote { .. } => Ok(None),
+        }
+    }
+
     pub(super) async fn handle_ext_session_history(
         &self,
         req: ExtRequest,

@@ -1318,6 +1318,29 @@ mod node_manager_tests {
             .expect("persist fixture session");
         let session_id = stored.public_id;
         let history_store = config.provider.history_store();
+        for kind in [
+            AgentEventKind::RunStarted {
+                run_id: "preview-run".into(),
+                origin: "interactive".into(),
+            },
+            AgentEventKind::PromptReceived {
+                content: "owner preview".into(),
+                message_id: None,
+                slash_command: None,
+            },
+            AgentEventKind::RunCompleted {
+                run_id: "preview-run".into(),
+                outcome: "completed".into(),
+                stop_type: None,
+                reason: None,
+            },
+        ] {
+            config
+                .event_sink
+                .emit_durable(&session_id, kind)
+                .await
+                .unwrap();
+        }
         let fork_point = Uuid::new_v4().to_string();
         history_store
             .add_message(
@@ -1373,6 +1396,14 @@ mod node_manager_tests {
         );
         let actor = session.id();
         let history = || session_ask_for(actor, &session_id, &crate::agent::messages::GetHistory);
+        let preview = || {
+            node_ask::<RemoteNodeManager, _>(
+                manager.id(),
+                &crate::agent::remote::node_manager::GetSessionTurnPreview {
+                    session_id: session_id.clone(),
+                },
+            )
+        };
         let listing = || {
             node_ask::<RemoteNodeManager, _>(
                 manager.id(),
@@ -1390,6 +1421,15 @@ mod node_manager_tests {
             ingress.handle_v1(peer, listing()).await,
             Ok(SwarmResponse::Ask(Ok(_)))
         ));
+        let Ok(SwarmResponse::Ask(Ok(bytes))) = ingress.handle_v1(peer, preview()).await else {
+            panic!("the session history grant should allow the preview");
+        };
+        let excerpt: Option<querymt_agent_protocol_types::session::reference::TurnPreview> =
+            rmp_serde::from_slice(&bytes).unwrap();
+        assert_eq!(
+            excerpt.unwrap().prompt_excerpt.as_deref(),
+            Some("owner preview")
+        );
         let read = |path: &str| {
             session_ask_for(
                 actor,
@@ -1636,6 +1676,10 @@ mod node_manager_tests {
         };
         assert!(matches!(
             ingress.handle_v1(peer, history()).await,
+            Err(SharingRejection::Denied)
+        ));
+        assert!(matches!(
+            ingress.handle_v1(peer, preview()).await,
             Err(SharingRejection::Denied)
         ));
         assert!(matches!(
@@ -2956,6 +3000,7 @@ mod node_manager_tests {
             ("querymt::ListRemoteSessions", Sessions),
             ("querymt::ListRemoteSessionsWithLifecycle", Sessions),
             ("querymt::GetRemoteSessionLifecycle", Sessions),
+            ("querymt::GetSessionTurnPreview", Sessions),
             ("querymt::ListRemoteProfiles", Sessions),
             ("querymt::GetRemoteDelegateModels", Sessions),
             ("querymt::CreateRemoteDelegationSession", Full),

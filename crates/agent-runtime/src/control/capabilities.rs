@@ -122,6 +122,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         "querymt/session/redo".to_string(),
         "querymt/session/undoStack".to_string(),
         "querymt/session/history".to_string(),
+        querymt_agent_protocol_types::session::reference::LOOKUP_METHOD.to_string(),
         "querymt/session/toolContent".to_string(),
         "querymt/schedules/create".to_string(),
         "querymt/schedules/list".to_string(),

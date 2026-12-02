@@ -16,6 +16,6 @@ mod storage_backend;
 pub mod store;
 mod view_store;
 
-pub use querymt_agent_protocol_types::session::{domain, history};
+pub use querymt_agent_protocol_types::session::{domain, history, reference};
 
 pub use error::{SessionError, SessionResult};
