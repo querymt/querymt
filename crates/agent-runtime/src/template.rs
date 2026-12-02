@@ -572,6 +572,8 @@ enum ProbeFailure {
     /// The probe exited, but a background process kept its stdout open past
     /// the grace period.
     PipeGraceExceeded,
+    /// The probe wrote more stdout than any valid answer could need.
+    OutputTooLarge,
 }
 
 impl ProbeFailure {
@@ -583,6 +585,7 @@ impl ProbeFailure {
             Self::WaitFailed => "wait_failed",
             Self::NonZeroExit => "nonzero_exit",
             Self::PipeGraceExceeded => "pipe_grace_exceeded",
+            Self::OutputTooLarge => "output_too_large",
         }
     }
 }
@@ -605,7 +608,7 @@ fn probe_commands(names: &[&str], cwd: &str) -> Result<HashSet<String>, ProbeFai
             let mut cmd = Command::new("where");
             cmd.arg(name);
             in_cwd(&mut cmd);
-            let (ok, _) = run_probe(cmd, COMMAND_PROBE_TIMEOUT)?;
+            let (ok, _) = run_probe(cmd, COMMAND_PROBE_TIMEOUT, PROBE_OUTPUT_SLACK)?;
             if ok {
                 found.insert((*name).to_string());
             }
@@ -624,7 +627,10 @@ fn probe_commands(names: &[&str], cwd: &str) -> Result<HashSet<String>, ProbeFai
     cmd.args(names);
     in_cwd(&mut cmd);
 
-    let (ok, stdout) = run_probe(cmd, COMMAND_PROBE_TIMEOUT)?;
+    // Room for every requested name on its own line, plus slack for whatever
+    // the login shell's rc files print.
+    let max_output = names.iter().map(|n| n.len() + 1).sum::<usize>() + PROBE_OUTPUT_SLACK;
+    let (ok, stdout) = run_probe(cmd, COMMAND_PROBE_TIMEOUT, max_output)?;
     if !ok {
         return Err(ProbeFailure::NonZeroExit);
     }
@@ -641,10 +647,15 @@ fn probe_commands(names: &[&str], cwd: &str) -> Result<HashSet<String>, ProbeFai
 
 /// Run `cmd` with a deadline, returning `(exit_success, stdout)`.
 ///
-/// Returns a [`ProbeFailure`] on spawn failure or timeout (the child's process
-/// group is killed). stdout is drained without blocking from the polling loop
-/// itself, so no reader thread can outlive the deadline.
-fn run_probe(mut cmd: Command, timeout: Duration) -> Result<(bool, String), ProbeFailure> {
+/// Returns a [`ProbeFailure`] on spawn failure, timeout, or more than
+/// `max_output` bytes of stdout (the child's process group is killed). stdout
+/// is drained without blocking from the polling loop itself, so no reader
+/// thread can outlive the deadline.
+fn run_probe(
+    mut cmd: Command,
+    timeout: Duration,
+    max_output: usize,
+) -> Result<(bool, String), ProbeFailure> {
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
     #[cfg(unix)]
     {
@@ -657,7 +668,11 @@ fn run_probe(mut cmd: Command, timeout: Duration) -> Result<(bool, String), Prob
     cmd.stdout(Stdio::null());
 
     let mut child = cmd.spawn().map_err(|_| ProbeFailure::SpawnFailed)?;
-    let mut stdout = match StdoutDrain::new(&mut child) {
+    // Captured up front: once the shell is reaped, `pgid` still names its
+    // process group for as long as any member (an rc-file background job)
+    // is alive.
+    let pgid = child.id();
+    let mut stdout = match StdoutDrain::new(&mut child, max_output) {
         Some(drain) => drain,
         None => {
             kill_probe(&mut child);
@@ -667,7 +682,10 @@ fn run_probe(mut cmd: Command, timeout: Duration) -> Result<(bool, String), Prob
 
     let deadline = Instant::now() + timeout;
     let status = loop {
-        stdout.drain();
+        if let Err(failure) = stdout.drain() {
+            kill_probe(&mut child);
+            return Err(failure);
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(PROBE_POLL_INTERVAL),
@@ -686,11 +704,16 @@ fn run_probe(mut cmd: Command, timeout: Duration) -> Result<(bool, String), Prob
     // the shell exits; do not wait for it indefinitely.
     let grace = Instant::now() + Duration::from_millis(500);
     loop {
-        stdout.drain();
+        // The shell is reaped here, so only its leftover group can be killed.
+        if let Err(failure) = stdout.drain() {
+            kill_process_group(pgid);
+            return Err(failure);
+        }
         if stdout.eof {
             break;
         }
         if Instant::now() >= grace {
+            kill_process_group(pgid);
             return Err(ProbeFailure::PipeGraceExceeded);
         }
         std::thread::sleep(PROBE_POLL_INTERVAL);
@@ -703,18 +726,38 @@ fn run_probe(mut cmd: Command, timeout: Duration) -> Result<(bool, String), Prob
 
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
+/// Extra stdout allowed beyond the requested names (rc-file banners, ...).
+const PROBE_OUTPUT_SLACK: usize = 64 * 1024;
+
+/// Most stdout bytes read in one drain pass, so a writer that never pauses
+/// cannot keep the polling loop from checking the deadline.
+#[cfg(unix)]
+const PROBE_DRAIN_PASS_BYTES: usize = 64 * 1024;
+
 /// Kill a probe child (and, on Unix, its whole process group) and reap it.
 fn kill_probe(child: &mut std::process::Child) {
+    // The child is not reaped yet, so its pid is still the id of the process
+    // group it leads (`process_group(0)`).
+    kill_process_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// SIGKILL every process in the probe's process group.
+///
+/// Safe to call after the group leader has been reaped: POSIX does not reuse
+/// a pid while a process group with that id exists, so the signal reaches only
+/// the remaining members, or fails with `ESRCH` once the group is empty.
+fn kill_process_group(pgid: u32) {
     #[cfg(unix)]
-    if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: plain syscall. The child is not reaped yet, so its pid is
-        // still the id of the process group it leads (`process_group(0)`).
+    if let Ok(pgid) = libc::pid_t::try_from(pgid) {
+        // SAFETY: plain syscall with no memory arguments.
         unsafe {
             libc::killpg(pgid, libc::SIGKILL);
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    #[cfg(not(unix))]
+    let _ = pgid;
 }
 
 /// Non-blocking reader for a probe's stdout, drained from the polling loop so
@@ -722,13 +765,16 @@ fn kill_probe(child: &mut std::process::Child) {
 struct StdoutDrain {
     #[cfg(unix)]
     pipe: std::process::ChildStdout,
+    /// Most bytes `buf` may hold before the probe is abandoned.
+    #[cfg(unix)]
+    limit: usize,
     buf: Vec<u8>,
     eof: bool,
 }
 
 impl StdoutDrain {
     #[cfg(unix)]
-    fn new(child: &mut std::process::Child) -> Option<Self> {
+    fn new(child: &mut std::process::Child, limit: usize) -> Option<Self> {
         use std::os::fd::AsRawFd;
         let pipe = child.stdout.take()?;
         let fd = pipe.as_raw_fd();
@@ -739,6 +785,7 @@ impl StdoutDrain {
         };
         ok.then(|| Self {
             pipe,
+            limit,
             buf: Vec::new(),
             eof: false,
         })
@@ -747,31 +794,43 @@ impl StdoutDrain {
     /// stdout is discarded on non-Unix targets (`where` only reports via its
     /// exit code), so there is nothing to read.
     #[cfg(not(unix))]
-    fn new(_child: &mut std::process::Child) -> Option<Self> {
+    fn new(_child: &mut std::process::Child, _limit: usize) -> Option<Self> {
         Some(Self {
             buf: Vec::new(),
             eof: true,
         })
     }
 
-    /// Read everything currently available without blocking.
+    /// Read what is currently available without blocking, at most
+    /// [`PROBE_DRAIN_PASS_BYTES`] per call. Fails once more than `limit`
+    /// bytes have been read in total.
     #[cfg(unix)]
-    fn drain(&mut self) {
+    fn drain(&mut self) -> Result<(), ProbeFailure> {
         use std::io::{ErrorKind, Read};
         let mut chunk = [0u8; 4096];
-        while !self.eof {
+        let mut read = 0;
+        while !self.eof && read < PROBE_DRAIN_PASS_BYTES {
             match self.pipe.read(&mut chunk) {
                 Ok(0) => self.eof = true,
-                Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                Ok(n) => {
+                    read += n;
+                    self.buf.extend_from_slice(&chunk[..n]);
+                    if self.buf.len() > self.limit {
+                        return Err(ProbeFailure::OutputTooLarge);
+                    }
+                }
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(_) => self.eof = true,
             }
         }
+        Ok(())
     }
 
     #[cfg(not(unix))]
-    fn drain(&mut self) {}
+    fn drain(&mut self) -> Result<(), ProbeFailure> {
+        Ok(())
+    }
 }
 
 // ============================================================================
@@ -1323,7 +1382,7 @@ mod tests {
         cmd.args(["-c", "sleep 30"]);
         let started = Instant::now();
         assert_eq!(
-            run_probe(cmd, Duration::from_millis(100)),
+            run_probe(cmd, Duration::from_millis(100), PROBE_OUTPUT_SLACK),
             Err(ProbeFailure::Timeout)
         );
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -1343,23 +1402,28 @@ mod tests {
             .arg(&pid_file);
         let started = Instant::now();
         assert_eq!(
-            run_probe(cmd, Duration::from_millis(200)),
+            run_probe(cmd, Duration::from_millis(200), PROBE_OUTPUT_SLACK),
             Err(ProbeFailure::Timeout)
         );
         assert!(started.elapsed() < Duration::from_secs(5));
+        assert_background_pid_gone(&pid_file);
+    }
 
-        let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
+    /// Wait briefly for the pid recorded in `pid_file` to disappear.
+    #[cfg(unix)]
+    fn assert_background_pid_gone(pid_file: &Path) {
+        let pid: libc::pid_t = std::fs::read_to_string(pid_file)
             .unwrap()
             .trim()
             .parse()
             .unwrap();
-        // The orphaned `sleep` is reaped by init asynchronously; poll briefly.
+        // The orphaned process is reaped by init asynchronously; poll briefly.
         let gone_by = Instant::now() + Duration::from_secs(2);
         // SAFETY: signal 0 only checks for existence.
         while unsafe { libc::kill(pid, 0) } == 0 {
             assert!(
                 Instant::now() < gone_by,
-                "background process {pid} survived the probe timeout"
+                "background process {pid} survived the probe"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -1369,15 +1433,46 @@ mod tests {
     #[test]
     fn test_run_probe_does_not_wait_for_background_pipe_holder() {
         // The shell exits, but a background child keeps stdout open: give up
-        // after the grace period rather than blocking.
+        // after the grace period rather than blocking, and kill the holder.
+        let dir = TempDir::new().unwrap();
+        let pid_file = dir.path().join("bg.pid");
         let mut cmd = Command::new("sh");
-        cmd.args(["-c", "sleep 3 & echo hi"]);
+        cmd.arg("-c")
+            .arg(r#"sleep 30 & echo $! > "$1"; echo hi"#)
+            .arg("sh")
+            .arg(&pid_file);
         let started = Instant::now();
         assert_eq!(
-            run_probe(cmd, Duration::from_secs(5)),
+            run_probe(cmd, Duration::from_secs(5), PROBE_OUTPUT_SLACK),
             Err(ProbeFailure::PipeGraceExceeded)
         );
         assert!(started.elapsed() < Duration::from_secs(3));
+        assert_background_pid_gone(&pid_file);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_output_limit_kills_endless_writer() {
+        // A writer that never pauses must neither grow the buffer unbounded
+        // nor keep the drain loop from returning.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "yes"]);
+        let started = Instant::now();
+        assert_eq!(
+            run_probe(cmd, Duration::from_secs(5), 1024),
+            Err(ProbeFailure::OutputTooLarge)
+        );
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_output_within_limit_is_kept() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "printf 'git\\ncargo\\n'"]);
+        let (ok, out) = run_probe(cmd, Duration::from_secs(5), 10).unwrap();
+        assert!(ok);
+        assert_eq!(out, "git\ncargo\n");
     }
 
     #[cfg(unix)]
@@ -1385,7 +1480,7 @@ mod tests {
     fn test_run_probe_failed_exit_is_reported() {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "echo hi; exit 3"]);
-        let (ok, out) = run_probe(cmd, Duration::from_secs(5)).unwrap();
+        let (ok, out) = run_probe(cmd, Duration::from_secs(5), PROBE_OUTPUT_SLACK).unwrap();
         assert!(!ok);
         assert_eq!(out.trim(), "hi");
     }
