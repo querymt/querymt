@@ -4,13 +4,14 @@ title: Agent configuration loading and validation
 description: How an agent TOML config is parsed, env-interpolated, validated and anchored into a single-agent or quorum Config, and how tool selectors, permissions, prompts and quorum settings are modelled.
 tags: config, toml, quorum, permissions, tools, validation
 knowledge_paths: ["crates/agent-runtime/src/config/*.rs", "crates/agent-core/src/config/*.rs"]
-knowledge_sources: ["crates/agent-runtime/src/config/loader.rs", "crates/agent-runtime/src/config/mod.rs", "crates/agent-runtime/src/config/quorum.rs"]
+knowledge_sources: ["crates/agent-runtime/src/config/loader.rs", "crates/agent-runtime/src/config/mod.rs", "crates/agent-runtime/src/config/quorum.rs", "crates/agent-runtime/src/config/single.rs", "crates/agent-runtime/src/config/delegates.rs"]
 ---
 
 # Agent configuration loading and validation
 
 An agent is configured by one TOML document that becomes a `Config`: either
-`Config::Single(SingleAgentConfig)` or `Config::Multi(QuorumConfig)`. User-facing field
+`Config::Single(SingleAgentConfig)` or the deprecated `Config::Multi(QuorumConfig)`. A root agent
+with delegates is now an `[agent]` document with `[[delegates]]` and `[agent.delegation]`. User-facing field
 documentation is in `docs/docs/agent/configuration.md`; this note explains how loading works
 and which checks run, so a change to a field or a check lands in the right place.
 
@@ -20,6 +21,7 @@ and which checks run, so a change to a field or a check lands in the right place
   (`execution.rs`), MCP server and auth settings (`mcp.rs`), managed-workspace settings
   (`workspace.rs`) and `ApprovalNeed` (`approval.rs`).
 - `crates/agent-runtime/src/config/` holds the document shapes and the loader: `single.rs`,
+  `delegates.rs` (`DelegateConfig` and `DelegationSettings`, shared by both shapes),
   `quorum.rs`, `loader.rs`, `permissions.rs`, `tools.rs`, `prompt.rs`, `mesh.rs`,
   `extensions.rs` (skills, slash commands), `schema.rs` (JSON-schema helpers). `mod.rs`
   re-exports the agent-core types, so callers use `crate::config::*` for both.
@@ -36,7 +38,10 @@ converts) or `Toml` (an inline string). Steps:
    missing variable (`interpolate_env_vars`).
 3. `build_config_from_toml_value` removes a top-level `[profile]` table (catalog-only metadata,
    see the agent-profiles note), then discriminates: an `[agent]` table means single; a
-   `[quorum]` or `[planner]` table means quorum; anything else is an error.
+   `[quorum]` or `[planner]` table means quorum; anything else is an error. `[agent]` together
+   with `[quorum]` or `[planner]` is an error (two roots). Every quorum load logs
+   `QUORUM_DEPRECATION_NOTICE`, which points to `[agent]`, `[[delegates]]` and
+   `[agent.delegation]`.
 4. The value is deserialized into the typed struct. Every config struct uses
    `deny_unknown_fields`, so a misspelled key is a load error, not a silent default.
 5. Validation (below), then system-prompt resolution, then path anchoring.
@@ -56,17 +61,26 @@ After resolution the parts are all inline.
 ## Validation done at load time
 
 - **MCP servers** (`validate_mcp_servers`): names must be unique within a list, and each server
-  passes `agent::mcp::validate_mcp_server`. For a quorum the top-level list and each
-  delegate's own list are checked separately.
+  passes `agent::mcp::validate_mcp_server`. The top-level list and each delegate's own list
+  are checked separately.
 - **Permissions** (`validate_permissions`): every `permissions.ask` / `always_ask` selector
-  must name a configured MCP server (for MCP selectors) and, when `tools` is non-empty, must
-  be covered by `tools`, because a tool the agent cannot see can never be approved. The error
-  names the agent, field and entry.
-- **Peer delegates** (`validate_peer_delegates`): a delegate with `peer` requires
-  `[mesh] enabled = true`.
-- **Delegate isolation** (`validate_delegate_isolation`): any delegate with
-  `isolation = "isolated"` requires `[quorum.workspace] enabled = true`, so the mistake
-  surfaces at load rather than at the first delegation.
+  must name a configured MCP server (for MCP selectors; a delegate may name the top-level
+  servers and its own) and, when `tools` is non-empty, must be covered by `tools`, because a
+  tool the agent cannot see can never be approved. The error names the agent, field and entry.
+- **Compaction** (`validate_compaction`, `CompactionConfig::validate`): a compaction
+  `provider` without a `model` is refused for the root (`agent` / `planner`) and every
+  delegate, at load time rather than when the policy deserializes, because sessions store
+  their policy.
+- **Single-agent delegation** (`validate_agent_delegation`): `[agent] snapshot_policy` must
+  parse as a `SnapshotPolicy`; delegate IDs must be unique; each delegate's MCP servers and
+  permissions pass the checks above; peer delegates are checked as below; and a delegate with
+  `isolation = "isolated"` requires `[agent.workspace] enabled = true`.
+  `[agent.delegation] max_parallel = 0` is a deserialization error (`NonZeroUsize`).
+- **Peer delegates** (`validate_peer_delegates`, both shapes): a delegate with `peer`
+  requires `[mesh] enabled = true`.
+- **Quorum delegate isolation** (`validate_delegate_isolation`): any delegate with
+  `isolation = "isolated"` requires `[quorum.workspace] enabled = true`. Both isolation
+  checks make the mistake surface at load rather than at the first delegation.
 
 ## Path anchoring
 
@@ -95,16 +109,33 @@ is in `always_ask`, else `Session` if in `ask`, else `None`; hook decisions are 
 caller with `ApprovalNeed::stricter`. `Permissions::unmatched` reports `server.tool` entries
 whose server is connected but exposes no such tool (typos).
 
-## Quorum shape and defaults
+## Delegates and delegation settings
+
+`SingleAgentConfig` has `agent` (`AgentSettings`), `mcp`, `middleware`, `mesh`,
+`remote_agents`, `dotagents` and `delegates` (`[[delegates]]`, the member agents the root can
+delegate to). `AgentSettings::delegation` (`[agent.delegation]`) is a `DelegationSettings`
+(`delegates.rs`): `wait_policy` (default `any`), `wait_timeout_secs` (120),
+`cancel_grace_secs` (5), `max_parallel` (5, non-zero), `verification` (false) and an optional
+`summary`. `[agent] snapshot_policy` covers the root and its delegates. How these settings are
+used at runtime is in the delegation note.
+
+A `DelegateConfig` carries `id`, `provider`, `model`, `api_key`, `description`,
+`capabilities`, `tools`, `mode`, `system`, `parameters`, `mcp`, `middleware`, `execution`,
+`skills`, `permissions`, `peer` and `isolation`; the same entry shape is used by both config
+shapes.
+
+## Quorum shape (deprecated)
 
 `QuorumConfig` has `quorum` (`QuorumSettings`), `mcp`, `planner`, `delegates`, `mesh`,
-`remote_agents` and `dotagents`. `QuorumSettings` defaults: `delegation = true`,
-`verification = false`, `delegation_wait_policy = any`, `delegation_wait_timeout_secs = 120`,
-`delegation_cancel_grace_secs = 5`, `max_parallel_delegations = 5`; `workspace` and
-`repository_knowledge` are disabled unless enabled. How these settings are used at runtime is
-in the delegation note. Planner and delegates each carry `tools`, `mode`, `system`,
-`parameters`, `middleware`, `execution`, `skills` and `permissions`; a delegate adds `id`,
-`description`, `capabilities`, `mcp`, `peer` and `isolation`.
+`remote_agents` and `dotagents`. `QuorumSettings` keeps the old keys and defaults:
+`delegation = true`, `verification = false`, `delegation_wait_policy = any`,
+`delegation_wait_timeout_secs = 120`, `delegation_cancel_grace_secs = 5`,
+`max_parallel_delegations = 5`, plus `cwd`, `snapshot_policy` and `delegation_summary`;
+`workspace` and `repository_knowledge` are disabled unless enabled. When the agent is built
+(`crates/agent/src/api/agent.rs`) they are lowered into the same `DelegationSettings`, and
+`max_parallel_delegations = 0` is refused there. The planner carries `provider`, `model`,
+`api_key`, `tools`, `mode`, `system`, `parameters`, `middleware`, `execution`, `skills` and
+`permissions`.
 
 `ExecutionPolicy` (agent-core) groups tool output limits, pruning, compaction, retry, rate
 limit and snapshot settings and converts to `RuntimeExecutionPolicy`; what those settings do
@@ -118,4 +149,4 @@ is in the execution note.
 - `permissions` entries must be selectable by the same agent's `tools`.
 
 Source: `crates/agent-runtime/src/config/loader.rs`, `tools.rs`, `permissions.rs`,
-`prompt.rs`, `quorum.rs`, `single.rs`, `mod.rs`; `crates/agent-core/src/config/`.
+`prompt.rs`, `single.rs`, `delegates.rs`, `quorum.rs`, `mod.rs`; `crates/agent-core/src/config/`.

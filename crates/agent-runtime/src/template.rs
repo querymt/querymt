@@ -18,8 +18,12 @@
 use anyhow::{Result, anyhow};
 use gix;
 use minijinja::{Environment, context};
-use std::collections::HashSet;
+use parking_lot::Mutex;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use querymt::LLMParams;
 
@@ -53,7 +57,26 @@ pub const KNOWN_TEMPLATE_VARS: &[&str] = &[
     "has_mesh",
 ];
 
+/// All template function names that are allowed in system prompts.
+///
+/// - `available_commands(["rg", ...])` returns the names that **are** found
+///   on the shell's `PATH`.
+/// - `missing_commands(["gh", ...])` returns the names that are **definitely
+///   not** found.
+///
+/// If the probe itself fails (shell cannot be spawned, timeout), a name is in
+/// neither list, so templates never claim a tool is absent without evidence.
+pub const KNOWN_TEMPLATE_FUNCTIONS: &[&str] = &["available_commands", "missing_commands"];
+
+/// Upper bound for one shell probe (a login shell may source slow rc files).
+const COMMAND_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Validate that a template string only references known variables.
+/// Known template functions are accepted as well, and so are the engine's
+/// built-in global functions (`range`, `dict`, `namespace`, ...): the
+/// variable check is a syntax-only pass that cannot tell them apart from
+/// variables. Filters (`| join`, `| default(...)`) and tests (`is defined`)
+/// are not variables and need no allowance.
 ///
 /// Called at config load time.  Does **not** resolve values — templates stay
 /// as literal strings in `LLMParams`.
@@ -70,7 +93,13 @@ pub fn validate_template(content: &str) -> Result<()> {
         .template_from_str(content)
         .map_err(|e| anyhow!("Template syntax error in system prompt: {e}"))?;
 
-    let known: HashSet<&str> = KNOWN_TEMPLATE_VARS.iter().copied().collect();
+    let builtin_globals: Vec<&str> = env.globals().map(|(name, _)| name).collect();
+    let known: HashSet<&str> = KNOWN_TEMPLATE_VARS
+        .iter()
+        .chain(KNOWN_TEMPLATE_FUNCTIONS)
+        .copied()
+        .chain(builtin_globals.iter().copied())
+        .collect();
     let unknown: Vec<_> = tmpl
         .undeclared_variables(true)
         .into_iter()
@@ -81,13 +110,14 @@ pub fn validate_template(content: &str) -> Result<()> {
         let mut unknown = unknown;
         unknown.sort();
         return Err(anyhow!(
-            "Unknown template variable(s): {}. Known: {}",
+            "Unknown template variable(s): {}. Known: {}. Known functions: {}",
             unknown
                 .iter()
                 .map(|v| format!("{{{{ {v} }}}}"))
                 .collect::<Vec<_>>()
                 .join(", "),
             KNOWN_TEMPLATE_VARS.join(", "),
+            KNOWN_TEMPLATE_FUNCTIONS.join(", "),
         ));
     }
 
@@ -130,12 +160,43 @@ pub struct SessionTemplateContext {
     pub agent_id: String,
     // Mesh
     pub has_mesh: String,
+    /// Memoised `command -v` results (`Some(true)` = found, `Some(false)` =
+    /// not found, `None` = probe failed), shared by `available_commands` /
+    /// `missing_commands` so a session probes each tool name at most once —
+    /// including when the probe fails or times out.
+    ///
+    /// Clones share the cache; results are scoped by `cwd`, so a clone with a
+    /// different working directory probes independently.
+    command_cache: CommandCache,
 }
+
+/// Command availability per working directory, then per command name.
+type CommandCache = Arc<Mutex<HashMap<String, HashMap<String, Option<bool>>>>>;
 
 impl SessionTemplateContext {
     /// Start building a [`SessionTemplateContext`].
     pub fn builder() -> SessionTemplateContextBuilder {
         SessionTemplateContextBuilder::default()
+    }
+
+    /// Pre-record command availability for this context's `cwd`, so the
+    /// listed names are answered without probing the shell.
+    ///
+    /// Intended for tests that need deterministic `available_commands` /
+    /// `missing_commands` output.
+    #[doc(hidden)]
+    pub fn with_command_availability<'a>(
+        self,
+        entries: impl IntoIterator<Item = (&'a str, Option<bool>)>,
+    ) -> Self {
+        {
+            let mut cache = self.command_cache.lock();
+            let scoped = cache.entry(self.cwd.clone()).or_default();
+            for (name, state) in entries {
+                scoped.insert(name.to_string(), state);
+            }
+        }
+        self
     }
 
     /// Render a template string with the session context.
@@ -147,7 +208,8 @@ impl SessionTemplateContext {
             return Ok(content.to_string());
         }
 
-        let env = Environment::new();
+        let mut env = Environment::new();
+        self.register_functions(&mut env);
         let tmpl = env.template_from_str(content)?;
         Ok(tmpl.render(context! {
             cwd        => &self.cwd,
@@ -169,6 +231,24 @@ impl SessionTemplateContext {
             agent_id   => &self.agent_id,
             has_mesh   => &self.has_mesh,
         })?)
+    }
+
+    /// Register the template functions listed in [`KNOWN_TEMPLATE_FUNCTIONS`].
+    ///
+    /// Probing is lazy: the shell is only consulted when a template actually
+    /// calls one of the functions.
+    fn register_functions(&self, env: &mut Environment<'_>) {
+        let probe = CommandProbe {
+            cwd: self.cwd.clone(),
+            cache: Arc::clone(&self.command_cache),
+        };
+        let available = probe.clone();
+        env.add_function("available_commands", move |names: Vec<String>| {
+            available.lookup(&names, true)
+        });
+        env.add_function("missing_commands", move |names: Vec<String>| {
+            probe.lookup(&names, false)
+        });
     }
 
     /// Clone an `LLMParams` with all system prompt strings rendered.
@@ -266,6 +346,10 @@ impl SessionTemplateContextBuilder {
     /// subprocess calls (e.g. `sw_vers` on macOS) — expected overhead is
     /// under 50 ms total and happens once per session creation.
     pub fn build(self) -> SessionTemplateContext {
+        // Covers the git walk and machine-identity subprocesses (`sw_vers`, ...),
+        // so their cost can be told apart from the command probe's.
+        let _span = tracing::info_span!("agent.session.template.context_build").entered();
+
         // ── CWD ──────────────────────────────────────────────────────────────
         let effective_cwd = self
             .cwd
@@ -350,6 +434,7 @@ impl SessionTemplateContextBuilder {
             model: self.model.unwrap_or_else(|| "unknown".to_string()),
             agent_id: self.agent_id.unwrap_or_else(|| "agent".to_string()),
             has_mesh: if self.has_mesh { "yes" } else { "no" }.to_string(),
+            command_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
@@ -411,6 +496,447 @@ fn get_os_version() -> String {
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         std::env::consts::OS.to_string()
+    }
+}
+
+// ============================================================================
+// Command availability probe
+// ============================================================================
+
+/// Backs the `available_commands` / `missing_commands` template functions.
+///
+/// Availability is determined the same way the `shell` tool would run a
+/// command (`sh -lc`), so the answer reflects what the agent can actually
+/// execute — not just the `PATH` of the agent process.
+#[derive(Clone)]
+struct CommandProbe {
+    cwd: String,
+    cache: CommandCache,
+}
+
+impl CommandProbe {
+    /// Return the entries of `names` whose cached availability equals
+    /// `present`, probing the shell first for names not seen before.
+    ///
+    /// Invalid names (anything but `[A-Za-z0-9._+-]`, or a leading `-`) are
+    /// never probed and appear in neither result. If the probe fails, the
+    /// affected names are recorded as unknown (so they are not probed again)
+    /// and appear in neither result.
+    fn lookup(&self, names: &[String], present: bool) -> Vec<String> {
+        let mut guard = self.cache.lock();
+        let cache = guard.entry(self.cwd.clone()).or_default();
+
+        let mut unknown: Vec<&str> = names
+            .iter()
+            .map(String::as_str)
+            .filter(|n| is_valid_command_name(n) && !cache.contains_key(*n))
+            .collect();
+        unknown.sort_unstable();
+        unknown.dedup();
+
+        if !unknown.is_empty() {
+            // Only cache misses are traced: they are the ones that spawn a
+            // subprocess. Cache hits are a map lookup and add no span.
+            let span = tracing::info_span!(
+                "agent.session.template.command_probe",
+                probe.method = PROBE_METHOD,
+                probe.requested = names.len(),
+                probe.probed = unknown.len(),
+                probe.found = tracing::field::Empty,
+                probe.outcome = tracing::field::Empty,
+            );
+            let found = span.in_scope(|| probe_commands(&unknown, &self.cwd));
+            match &found {
+                Ok(f) => {
+                    span.record("probe.found", f.len());
+                    span.record("probe.outcome", "ok");
+                }
+                Err(failure) => {
+                    span.record("probe.outcome", failure.as_str());
+                }
+            }
+            for name in unknown {
+                let state = found.as_ref().ok().map(|f| f.contains(name));
+                cache.insert(name.to_string(), state);
+            }
+        }
+
+        names
+            .iter()
+            .filter(|n| cache.get(n.as_str()) == Some(&Some(present)))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Command names are passed to a shell, so only a conservative character set
+/// is accepted.
+fn is_valid_command_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+}
+
+/// How the command probe resolves names, recorded on the probe span.
+const PROBE_METHOD: &str = if cfg!(windows) { "where" } else { "sh -lc" };
+
+/// Why a command probe produced no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProbeFailure {
+    /// The probe process could not be started.
+    SpawnFailed,
+    /// The probe's stdout pipe could not be set up for non-blocking reads.
+    PipeSetupFailed,
+    /// The probe did not exit before the deadline (slow login shell, ...).
+    Timeout,
+    /// Waiting on the probe process failed.
+    WaitFailed,
+    /// The probe exited unsuccessfully.
+    NonZeroExit,
+    /// The probe exited, but a background process kept its stdout open past
+    /// the grace period.
+    PipeGraceExceeded,
+    /// The probe wrote more stdout than any valid answer could need.
+    OutputTooLarge,
+    /// The probe exited without reporting completion (a login-shell rc file
+    /// exited or `exec`ed another program before the lookup ran).
+    Incomplete,
+}
+
+impl ProbeFailure {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::SpawnFailed => "spawn_failed",
+            Self::PipeSetupFailed => "pipe_setup_failed",
+            Self::Timeout => "timeout",
+            Self::WaitFailed => "wait_failed",
+            Self::NonZeroExit => "nonzero_exit",
+            Self::PipeGraceExceeded => "pipe_grace_exceeded",
+            Self::OutputTooLarge => "output_too_large",
+            Self::Incomplete => "incomplete",
+        }
+    }
+}
+
+/// Ask the shell which of `names` resolve to a command.
+///
+/// Returns an error when the probe could not be completed (spawn failure,
+/// timeout, abnormal exit) so callers do not treat that as "not installed".
+fn probe_commands(names: &[&str], cwd: &str) -> Result<HashSet<String>, ProbeFailure> {
+    let in_cwd = |cmd: &mut Command| {
+        if !cwd.is_empty() && Path::new(cwd).is_dir() {
+            cmd.current_dir(cwd);
+        }
+    };
+
+    if cfg!(windows) {
+        // `cmd` has no `command -v`; `where` exits 0 when the name resolves.
+        let mut found = HashSet::new();
+        for name in names {
+            let mut cmd = Command::new("where");
+            cmd.arg(name);
+            in_cwd(&mut cmd);
+            let (ok, _) = run_probe(cmd, COMMAND_PROBE_TIMEOUT, PROBE_OUTPUT_SLACK)?;
+            if ok {
+                found.insert((*name).to_string());
+            }
+        }
+        return Ok(found);
+    }
+
+    // Names are passed as positional parameters, never interpolated into the
+    // script. A login shell (`-l`) matches how the `shell` tool starts.
+    //
+    // The login shell's rc files share stdout with the lookup, so every result
+    // is framed with a per-probe token (`<token> found <name>`), and a final
+    // `<token> done` record proves the lookup actually ran to completion. Each
+    // record starts on a fresh line in case rc output lacks a trailing newline.
+    let token = format!("qmt-probe-{}", uuid::Uuid::new_v4().simple());
+    let mut cmd = Command::new("sh");
+    cmd.args([
+        "-lc",
+        r#"t=$1; shift; for c in "$@"; do command -v "$c" >/dev/null 2>&1 && printf '\n%s found %s\n' "$t" "$c"; done; printf '\n%s done\n' "$t"; exit 0"#,
+        "sh",
+        token.as_str(),
+    ]);
+    cmd.args(names);
+    in_cwd(&mut cmd);
+
+    // Room for every requested name's record plus the completion record, plus
+    // slack for whatever the login shell's rc files print.
+    let record = token.len() + "\n found \n".len();
+    let max_output =
+        names.iter().map(|n| n.len() + record).sum::<usize>() + record + PROBE_OUTPUT_SLACK;
+    let (ok, stdout) = run_probe(cmd, COMMAND_PROBE_TIMEOUT, max_output)?;
+    if !ok {
+        return Err(ProbeFailure::NonZeroExit);
+    }
+    parse_probe_output(&stdout, &token, names)
+}
+
+/// Extract the names reported found from framed probe output.
+///
+/// Only records carrying `token` count; anything else a login shell prints
+/// (rc-file banners, ...) is ignored. Without the completion record the
+/// lookup did not run to the end, so nothing may be reported as missing.
+fn parse_probe_output(
+    stdout: &str,
+    token: &str,
+    names: &[&str],
+) -> Result<HashSet<String>, ProbeFailure> {
+    let wanted: HashSet<&str> = names.iter().copied().collect();
+    let mut found = HashSet::new();
+    let mut complete = false;
+    for line in stdout.lines() {
+        let Some(record) = line
+            .trim_end()
+            .strip_prefix(token)
+            .and_then(|r| r.strip_prefix(' '))
+        else {
+            continue;
+        };
+        if record == "done" {
+            complete = true;
+        } else if let Some(name) = record.strip_prefix("found ")
+            && wanted.contains(name)
+        {
+            found.insert(name.to_string());
+        }
+    }
+    if complete {
+        Ok(found)
+    } else {
+        Err(ProbeFailure::Incomplete)
+    }
+}
+
+/// Run `cmd` with a deadline, returning `(exit_success, stdout)`.
+///
+/// Returns a [`ProbeFailure`] on spawn failure, timeout, or more than
+/// `max_output` bytes of stdout (the child's process group is killed). stdout
+/// is drained without blocking from the polling loop itself, so no reader
+/// thread can outlive the deadline.
+fn run_probe(
+    mut cmd: Command,
+    timeout: Duration,
+    max_output: usize,
+) -> Result<(bool, String), ProbeFailure> {
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Own process group, so a timeout can also kill anything the shell's
+        // rc files started in the background.
+        cmd.stdout(Stdio::piped()).process_group(0);
+    }
+    #[cfg(not(unix))]
+    cmd.stdout(Stdio::null());
+
+    let mut child = cmd.spawn().map_err(|_| ProbeFailure::SpawnFailed)?;
+    let mut stdout = match StdoutDrain::new(&mut child, max_output) {
+        Some(drain) => drain,
+        None => {
+            kill_probe(&mut child);
+            return Err(ProbeFailure::PipeSetupFailed);
+        }
+    };
+
+    // The shell is never reaped before its process group has been killed:
+    // while it is unreaped, its pid (= the group id) cannot be reused, so the
+    // kill reaches only the probe's own processes.
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Err(failure) = stdout.drain() {
+            kill_probe(&mut child);
+            return Err(failure);
+        }
+        match has_exited(&mut child) {
+            Ok(true) => break,
+            Ok(false) if Instant::now() < deadline => std::thread::sleep(PROBE_POLL_INTERVAL),
+            Ok(false) => {
+                kill_probe(&mut child);
+                return Err(ProbeFailure::Timeout);
+            }
+            Err(_) => {
+                kill_probe(&mut child);
+                return Err(ProbeFailure::WaitFailed);
+            }
+        }
+    }
+
+    // A background process spawned by an rc file may keep the pipe open after
+    // the shell exits; do not wait for it indefinitely.
+    let grace = Instant::now() + Duration::from_millis(500);
+    let drained = loop {
+        if let Err(failure) = stdout.drain() {
+            break Err(failure);
+        }
+        if stdout.eof {
+            break Ok(());
+        }
+        if Instant::now() >= grace {
+            break Err(ProbeFailure::PipeGraceExceeded);
+        }
+        std::thread::sleep(PROBE_POLL_INTERVAL);
+    };
+
+    // Whatever the outcome, leftover group members (rc-file background jobs,
+    // including ones that closed stdout) must not outlive the probe. Killing
+    // the group happens before the shell is reaped, per the note above.
+    kill_process_group(child.id());
+    let status = child.wait().map_err(|_| ProbeFailure::WaitFailed)?;
+    drained?;
+    Ok((
+        status.success(),
+        String::from_utf8_lossy(&stdout.buf).into_owned(),
+    ))
+}
+
+/// Whether the probe has exited, without reaping it on Unix.
+///
+/// The unreaped (zombie) shell keeps its pid, and with it the process group
+/// id, reserved until [`std::process::Child::wait`] reaps it.
+#[cfg(unix)]
+fn has_exited(child: &mut std::process::Child) -> std::io::Result<bool> {
+    let pid = libc::id_t::from(child.id());
+    loop {
+        // SAFETY: an all-zero `siginfo_t` is a valid value.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is a valid, writable `siginfo_t` for the call.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if rc == 0 {
+            // With `WNOHANG`, a child that has not exited leaves `si_pid` zero.
+            // SAFETY: `waitid` succeeded, so `info` holds child-status data.
+            return Ok(unsafe { info.si_pid() } != 0);
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn has_exited(child: &mut std::process::Child) -> std::io::Result<bool> {
+    child.try_wait().map(|status| status.is_some())
+}
+
+const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+/// Extra stdout allowed beyond the requested names (rc-file banners, ...).
+const PROBE_OUTPUT_SLACK: usize = 64 * 1024;
+
+/// Most stdout bytes read in one drain pass, so a writer that never pauses
+/// cannot keep the polling loop from checking the deadline.
+#[cfg(unix)]
+const PROBE_DRAIN_PASS_BYTES: usize = 64 * 1024;
+
+/// Kill a probe child (and, on Unix, its whole process group) and reap it.
+fn kill_probe(child: &mut std::process::Child) {
+    // The child is not reaped yet, so its pid is still the id of the process
+    // group it leads (`process_group(0)`).
+    kill_process_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// SIGKILL every process in the probe's process group.
+///
+/// Must be called before the group leader is reaped: the unreaped leader keeps
+/// `pgid` reserved, so the signal cannot reach an unrelated process group that
+/// reused the id.
+fn kill_process_group(pgid: u32) {
+    #[cfg(unix)]
+    if let Ok(pgid) = libc::pid_t::try_from(pgid) {
+        // SAFETY: plain syscall with no memory arguments.
+        unsafe {
+            libc::killpg(pgid, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pgid;
+}
+
+/// Non-blocking reader for a probe's stdout, drained from the polling loop so
+/// a chatty rc file can never fill the pipe and nothing outlives the probe.
+struct StdoutDrain {
+    #[cfg(unix)]
+    pipe: std::process::ChildStdout,
+    /// Most bytes `buf` may hold before the probe is abandoned.
+    #[cfg(unix)]
+    limit: usize,
+    buf: Vec<u8>,
+    eof: bool,
+}
+
+impl StdoutDrain {
+    #[cfg(unix)]
+    fn new(child: &mut std::process::Child, limit: usize) -> Option<Self> {
+        use std::os::fd::AsRawFd;
+        let pipe = child.stdout.take()?;
+        let fd = pipe.as_raw_fd();
+        // SAFETY: `fd` is an open descriptor owned by `pipe` for this scope.
+        let ok = unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) >= 0
+        };
+        ok.then(|| Self {
+            pipe,
+            limit,
+            buf: Vec::new(),
+            eof: false,
+        })
+    }
+
+    /// stdout is discarded on non-Unix targets (`where` only reports via its
+    /// exit code), so there is nothing to read.
+    #[cfg(not(unix))]
+    fn new(_child: &mut std::process::Child, _limit: usize) -> Option<Self> {
+        Some(Self {
+            buf: Vec::new(),
+            eof: true,
+        })
+    }
+
+    /// Read what is currently available without blocking, at most
+    /// [`PROBE_DRAIN_PASS_BYTES`] per call. Fails once more than `limit`
+    /// bytes have been read in total.
+    #[cfg(unix)]
+    fn drain(&mut self) -> Result<(), ProbeFailure> {
+        use std::io::{ErrorKind, Read};
+        let mut chunk = [0u8; 4096];
+        let mut read = 0;
+        while !self.eof && read < PROBE_DRAIN_PASS_BYTES {
+            match self.pipe.read(&mut chunk) {
+                Ok(0) => self.eof = true,
+                Ok(n) => {
+                    read += n;
+                    self.buf.extend_from_slice(&chunk[..n]);
+                    if self.buf.len() > self.limit {
+                        return Err(ProbeFailure::OutputTooLarge);
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => self.eof = true,
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(unix))]
+    fn drain(&mut self) -> Result<(), ProbeFailure> {
+        Ok(())
     }
 }
 
@@ -564,6 +1090,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_validate_accepts_builtin_filters_tests_and_globals() {
+        for tmpl in [
+            r#"{{ model | upper }} {{ available_commands(["rg"]) | join(", ") }}"#,
+            r#"{{ locale | default("en_US", true) }}"#,
+            r#"{% if shell is defined and shell | length > 0 %}{{ shell }}{% endif %}"#,
+            r#"{% for i in range(3) %}{{ i }}{% endfor %}"#,
+            r#"{% set ns = namespace(n=0) %}{{ dict(a=1).a }}{{ ns.n }}"#,
+        ] {
+            assert!(
+                validate_template(tmpl).is_ok(),
+                "{tmpl} should pass: {:?}",
+                validate_template(tmpl).err()
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_still_rejects_unknown_var_in_filter_args() {
+        let err = validate_template(r#"{{ model | default(fallback) }}"#).unwrap_err();
+        assert!(err.to_string().contains("fallback"), "{err}");
+    }
+
     // -- builder --------------------------------------------------------------
 
     fn make_ctx() -> SessionTemplateContext {
@@ -572,6 +1121,19 @@ mod tests {
             .model("claude-3-5-sonnet")
             .agent_id("planner")
             .build()
+    }
+
+    /// Cached availability of `name` for `ctx`'s working directory.
+    fn cached(ctx: &SessionTemplateContext, name: &str) -> Option<Option<bool>> {
+        ctx.command_cache
+            .lock()
+            .get(&ctx.cwd)
+            .and_then(|scoped| scoped.get(name).copied())
+    }
+
+    /// Number of cached names across all working directories.
+    fn cached_count(ctx: &SessionTemplateContext) -> usize {
+        ctx.command_cache.lock().values().map(HashMap::len).sum()
     }
 
     #[test]
@@ -706,6 +1268,429 @@ mod tests {
         let tmpl = r#"{% if has_mesh == "yes" %}connected{% else %}local{% endif %}"#;
         assert_eq!(ctx_mesh.render(tmpl).unwrap().trim(), "connected");
         assert_eq!(ctx_no_mesh.render(tmpl).unwrap().trim(), "local");
+    }
+
+    // -- command availability functions ---------------------------------------
+
+    #[test]
+    fn test_validate_accepts_command_functions() {
+        let tmpl = r#"{% set t = ["rg", "gh"] %}{% set p = available_commands(t) %}{% if "rg" in p %}x{% endif %}{{ missing_commands(t) }}"#;
+        assert!(validate_template(tmpl).is_ok());
+    }
+
+    #[test]
+    fn test_validate_rejects_unknown_function() {
+        let err = validate_template(r#"{{ run_anything("ls") }}"#).unwrap_err();
+        assert!(
+            err.to_string().contains("run_anything"),
+            "error should name the unknown function: {err}"
+        );
+    }
+
+    #[test]
+    fn test_is_valid_command_name() {
+        for ok in ["rg", "ast-grep", "python3.12", "g++", "cargo_nextest"] {
+            assert!(is_valid_command_name(ok), "{ok} should be valid");
+        }
+        for bad in [
+            "",
+            "-rf",
+            "a b",
+            "a;b",
+            "$(x)",
+            "a/b",
+            "a\nb",
+            &"x".repeat(65),
+        ] {
+            assert!(!is_valid_command_name(bad), "{bad:?} should be invalid");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_available_and_missing_commands() {
+        let ctx = make_ctx();
+        let out = ctx
+            .render(
+                r#"{% for c in available_commands(["sh", "qmt-no-such-cmd-xyz"]) %}A:{{ c }} {% endfor %}{% for c in missing_commands(["sh", "qmt-no-such-cmd-xyz"]) %}M:{{ c }} {% endfor %}"#,
+            )
+            .unwrap();
+        assert_eq!(out.trim(), "A:sh M:qmt-no-such-cmd-xyz");
+    }
+
+    #[test]
+    fn test_render_builtin_filters_and_globals() {
+        let ctx = make_ctx();
+        let out = ctx
+            .render(
+                r#"{{ provider | upper }}|{{ ["a", "b"] | join(", ") }}|{{ "" | default("none", true) }}|{% for i in range(2) %}{{ i }}{% endfor %}|{{ git_tree is defined }}"#,
+            )
+            .unwrap();
+        // Booleans print Jinja2-style.
+        assert_eq!(out, "ANTHROPIC|a, b|none|01|True");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_list_joins_with_a_filter() {
+        let ctx = make_ctx();
+        let out = ctx
+            .render(r#"{{ available_commands(["sh", "qmt-no-such-cmd-xyz"]) | join(", ") }}"#)
+            .unwrap();
+        assert_eq!(out, "sh");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_functions_ignore_invalid_names() {
+        let ctx = make_ctx();
+        // Bound for the whole test: a deleted directory would make the
+        // injected `touch` fail and the final assertion pass vacuously.
+        let dir = TempDir::new().unwrap();
+        let marker = dir.path().join("pwned");
+        let evil = format!("a b; touch {}", marker.display());
+        let tmpl = format!(
+            r#"{{% for c in available_commands(["{evil}", "-x"]) %}}A{{% endfor %}}{{% for c in missing_commands(["{evil}", "-x"]) %}}M{{% endfor %}}"#
+        );
+        let rendered = ctx.render(&tmpl).unwrap();
+        assert_eq!(rendered, "", "invalid names must be in neither list");
+        assert_eq!(cached_count(&ctx), 0, "invalid names are never probed");
+        assert!(dir.path().is_dir());
+        assert!(!marker.exists(), "nothing may have been executed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_probe_is_cached_per_session() {
+        let ctx = make_ctx();
+        let tmpl = r#"{% for c in available_commands(["sh"]) %}{{ c }}{% endfor %}"#;
+        assert_eq!(ctx.render(tmpl).unwrap(), "sh");
+        assert_eq!(cached(&ctx, "sh"), Some(Some(true)));
+
+        // Poison the cache: a second render must answer from it, not the shell.
+        let ctx = ctx.with_command_availability([("sh", Some(false))]);
+        assert_eq!(ctx.render(tmpl).unwrap(), "");
+        // Clones share the cache.
+        let clone = ctx.clone();
+        assert_eq!(cached(&clone, "sh"), Some(Some(false)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_cache_is_scoped_to_cwd() {
+        let tmpl = r#"{% for c in available_commands(["sh"]) %}{{ c }}{% endfor %}"#;
+        let ctx = make_ctx().with_command_availability([("sh", Some(false))]);
+        assert_eq!(ctx.render(tmpl).unwrap(), "");
+
+        // A clone in another directory shares the cache but not the answers.
+        let dir = TempDir::new().unwrap();
+        let mut moved = ctx.clone();
+        moved.cwd = dir.path().display().to_string();
+        assert_eq!(moved.render(tmpl).unwrap(), "sh");
+        assert_eq!(cached(&moved, "sh"), Some(Some(true)));
+
+        // The original directory keeps its own answer.
+        assert_eq!(ctx.render(tmpl).unwrap(), "");
+        assert_eq!(cached(&ctx, "sh"), Some(Some(false)));
+    }
+
+    /// Records span names and string/u64 fields (at creation and via
+    /// `Span::record`) so tests can assert on emitted spans.
+    #[derive(Clone, Default)]
+    struct SpanCapture(Arc<Mutex<Vec<CapturedSpan>>>);
+
+    /// A span name and its recorded fields.
+    type CapturedSpan = (String, HashMap<String, String>);
+
+    struct FieldVisitor<'a>(&'a mut HashMap<String, String>);
+
+    impl tracing::field::Visit for FieldVisitor<'_> {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name().to_string(), format!("{value:?}"));
+        }
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+    }
+
+    impl<S> tracing_subscriber::Layer<S> for SpanCapture
+    where
+        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+    {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            id: &tracing::span::Id,
+            ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut fields = HashMap::new();
+            attrs.record(&mut FieldVisitor(&mut fields));
+            let mut spans = self.0.lock();
+            spans.push((attrs.metadata().name().to_string(), fields));
+            if let Some(span) = ctx.span(id) {
+                span.extensions_mut().insert(spans.len() - 1);
+            }
+        }
+
+        fn on_record(
+            &self,
+            id: &tracing::span::Id,
+            values: &tracing::span::Record<'_>,
+            ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let Some(idx) = ctx
+                .span(id)
+                .and_then(|s| s.extensions().get::<usize>().copied())
+            else {
+                return;
+            };
+            values.record(&mut FieldVisitor(&mut self.0.lock()[idx].1));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_probe_span_emitted_once_per_session() {
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let capture = SpanCapture::default();
+        let subscriber = tracing_subscriber::registry().with(capture.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            let ctx = SessionTemplateContext::builder().build();
+            let tmpl = r#"{{ available_commands(["sh", "qmt-no-such-cmd-xyz"]) | join(",") }}|{{ missing_commands(["sh", "qmt-no-such-cmd-xyz"]) | join(",") }}"#;
+            assert_eq!(ctx.render(tmpl).unwrap(), "sh|qmt-no-such-cmd-xyz");
+        });
+
+        let spans = capture.0.lock();
+        let names: Vec<&str> = spans.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(
+            names.contains(&"agent.session.template.context_build"),
+            "{names:?}"
+        );
+        let probes: Vec<_> = spans
+            .iter()
+            .filter(|(n, _)| n == "agent.session.template.command_probe")
+            .map(|(_, f)| f)
+            .collect();
+        // The second function call is answered from the cache: no second span.
+        assert_eq!(probes.len(), 1, "{names:?}");
+        let fields = probes[0];
+        assert_eq!(
+            fields.get("probe.method").map(String::as_str),
+            Some("sh -lc")
+        );
+        assert_eq!(fields.get("probe.requested").map(String::as_str), Some("2"));
+        assert_eq!(fields.get("probe.probed").map(String::as_str), Some("2"));
+        assert_eq!(fields.get("probe.found").map(String::as_str), Some("1"));
+        assert_eq!(fields.get("probe.outcome").map(String::as_str), Some("ok"));
+    }
+
+    #[test]
+    fn test_failed_probe_is_cached_and_listed_nowhere() {
+        let ctx = make_ctx();
+        // A recorded failure must not trigger another probe from either function.
+        let ctx = ctx.with_command_availability([("sh", None)]);
+        let tmpl =
+            r#"{{ available_commands(["sh"]) | length }}{{ missing_commands(["sh"]) | length }}"#;
+        assert_eq!(ctx.render(tmpl).unwrap(), "00");
+        assert_eq!(cached(&ctx, "sh"), Some(None));
+    }
+
+    #[test]
+    fn test_command_functions_not_probed_unless_called() {
+        let ctx = make_ctx();
+        ctx.render("{{ model }}").unwrap();
+        assert_eq!(cached_count(&ctx), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_probe_commands_reports_found_and_tolerates_missing_cwd() {
+        let found =
+            probe_commands(&["sh", "qmt-no-such-cmd-xyz"], "/definitely/not/a/dir").unwrap();
+        assert!(found.contains("sh"));
+        assert!(!found.contains("qmt-no-such-cmd-xyz"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_times_out_and_kills_child() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 30"]);
+        let started = Instant::now();
+        assert_eq!(
+            run_probe(cmd, Duration::from_millis(100), PROBE_OUTPUT_SLACK),
+            Err(ProbeFailure::Timeout)
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_timeout_kills_background_pipe_holders() {
+        // The background `sleep` inherits stdout; killing only `sh` would leave
+        // the pipe open. The whole process group must go on timeout.
+        let dir = TempDir::new().unwrap();
+        let pid_file = dir.path().join("bg.pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg(r#"sleep 30 & echo $! > "$1"; sleep 30"#)
+            .arg("sh")
+            .arg(&pid_file);
+        let started = Instant::now();
+        assert_eq!(
+            run_probe(cmd, Duration::from_millis(200), PROBE_OUTPUT_SLACK),
+            Err(ProbeFailure::Timeout)
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_background_pid_gone(&pid_file);
+    }
+
+    /// Wait briefly for the pid recorded in `pid_file` to disappear.
+    #[cfg(unix)]
+    fn assert_background_pid_gone(pid_file: &Path) {
+        let pid: libc::pid_t = std::fs::read_to_string(pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // The orphan is reaped asynchronously by whatever adopted it, which may
+        // never happen (e.g. a non-reaping PID 1 in a container), so a zombie
+        // counts as gone; only a live process fails the test.
+        let gone_by = Instant::now() + Duration::from_secs(2);
+        while is_live_process(pid) {
+            assert!(
+                Instant::now() < gone_by,
+                "background process {pid} survived the probe"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Whether `pid` exists and is not a zombie.
+    #[cfg(unix)]
+    fn is_live_process(pid: libc::pid_t) -> bool {
+        // SAFETY: signal 0 only checks for existence.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return false;
+        }
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("ps must run");
+        let state = String::from_utf8_lossy(&state.stdout);
+        let state = state.trim();
+        !state.is_empty() && !state.starts_with('Z')
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_success_kills_leftover_group_members() {
+        // A background job that does not hold stdout lets the probe succeed,
+        // but must still not outlive it.
+        let dir = TempDir::new().unwrap();
+        let pid_file = dir.path().join("bg.pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg(r#"sleep 30 >/dev/null 2>&1 & echo $! > "$1"; echo hi"#)
+            .arg("sh")
+            .arg(&pid_file);
+        let (ok, out) = run_probe(cmd, Duration::from_secs(5), PROBE_OUTPUT_SLACK).unwrap();
+        assert!(ok);
+        assert_eq!(out, "hi\n");
+        assert_background_pid_gone(&pid_file);
+    }
+
+    #[test]
+    fn test_parse_probe_output_ignores_unframed_lines() {
+        let out = "rg\nbanner\nTOK found fd\nTOK found nope\nxTOK found jq\nTOK done\n";
+        let found = parse_probe_output(out, "TOK", &["rg", "fd", "jq"]).unwrap();
+        // `rg` printed by an rc file and `jq` behind a foreign prefix do not count.
+        assert_eq!(found, HashSet::from(["fd".to_string()]));
+    }
+
+    #[test]
+    fn test_parse_probe_output_requires_completion_record() {
+        assert_eq!(
+            parse_probe_output("TOK found fd\n", "TOK", &["fd", "rg"]),
+            Err(ProbeFailure::Incomplete)
+        );
+        assert_eq!(
+            parse_probe_output("", "TOK", &["fd"]),
+            Err(ProbeFailure::Incomplete)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_framed_record_survives_unterminated_rc_output() {
+        // rc output without a trailing newline must not swallow the first record.
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            r#"printf banner; printf '\n%s found sh\n\n%s done\n' T T"#,
+        ]);
+        let (ok, out) = run_probe(cmd, Duration::from_secs(5), PROBE_OUTPUT_SLACK).unwrap();
+        assert!(ok);
+        let found = parse_probe_output(&out, "T", &["sh"]).unwrap();
+        assert!(found.contains("sh"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_does_not_wait_for_background_pipe_holder() {
+        // The shell exits, but a background child keeps stdout open: give up
+        // after the grace period rather than blocking, and kill the holder.
+        let dir = TempDir::new().unwrap();
+        let pid_file = dir.path().join("bg.pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg(r#"sleep 30 & echo $! > "$1"; echo hi"#)
+            .arg("sh")
+            .arg(&pid_file);
+        let started = Instant::now();
+        assert_eq!(
+            run_probe(cmd, Duration::from_secs(5), PROBE_OUTPUT_SLACK),
+            Err(ProbeFailure::PipeGraceExceeded)
+        );
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert_background_pid_gone(&pid_file);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_output_limit_kills_endless_writer() {
+        // A writer that never pauses must neither grow the buffer unbounded
+        // nor keep the drain loop from returning.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "yes"]);
+        let started = Instant::now();
+        assert_eq!(
+            run_probe(cmd, Duration::from_secs(5), 1024),
+            Err(ProbeFailure::OutputTooLarge)
+        );
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_output_within_limit_is_kept() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "printf 'git\\ncargo\\n'"]);
+        let (ok, out) = run_probe(cmd, Duration::from_secs(5), 10).unwrap();
+        assert!(ok);
+        assert_eq!(out, "git\ncargo\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_failed_exit_is_reported() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo hi; exit 3"]);
+        let (ok, out) = run_probe(cmd, Duration::from_secs(5), PROBE_OUTPUT_SLACK).unwrap();
+        assert!(!ok);
+        assert_eq!(out.trim(), "hi");
     }
 
     // -- resolve_params -------------------------------------------------------

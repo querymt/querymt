@@ -4,7 +4,7 @@ title: Delegation lifecycle
 description: How the root agent's delegation request is claimed, run in a child session (optionally in an isolated worktree), summarized, verified, completed or cancelled, and how the parent waits for it.
 tags: delegation, roster, orchestrator, worktree, isolation, cancellation
 knowledge_paths: ["crates/agent-runtime/src/delegation/*.rs", "crates/agent-core/src/delegation/*.rs"]
-knowledge_sources: ["crates/agent-runtime/src/delegation/core.rs", "crates/agent-core/src/delegation/model_overrides.rs"]
+knowledge_sources: ["crates/agent-runtime/src/delegation/core.rs", "crates/agent-runtime/src/delegation/roster.rs", "crates/agent-core/src/delegation/model_overrides.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/config/delegates.rs"]
 ---
 
 # Delegation lifecycle
@@ -21,12 +21,17 @@ fields are described in the agent-config note; user documentation is
 
 ## Pieces
 
-- `DelegationOrchestrator`: listens for delegation events on the `EventFanout`
-  (`start_listening`), owns the map of active delegations and a semaphore sized by
-  `max_parallel_delegations`.
-- `DelegationOrchestratorConfig`: `cwd`, `inject_results`, `run_verification`, `wait_policy`,
-  `wait_timeout_secs`, `cancel_grace_secs`, `max_parallel_delegations`. Builder methods
-  (`with_verification`, `with_wait_policy`, ...) set them.
+- `DelegationOrchestrator`: built by `DelegationOrchestrator::new(&root, roster, &settings, cwd)`
+  for one root (held as a `Weak<LocalAgentHandle>`; event sink, store, tool registry and hooks
+  are the root's). Listens for delegation events on the `EventFanout` (`start_listening`), owns
+  the map of active delegations and a semaphore sized by `max_parallel_delegations`. Optional
+  parts are added with builder methods (`with_summarizer`, `with_budget_cap`,
+  `with_budget_pricing`, ...).
+- `DelegationOrchestratorConfig`: `cwd`, `run_verification`, `wait_policy`,
+  `wait_timeout_secs`, `cancel_grace_secs`, `max_parallel_delegations`, built from the
+  configured `DelegationSettings` (`config/delegates.rs`) by `DelegationOrchestratorConfig::new`.
+  The orchestrator never writes into the parent's history: results reach the parent only
+  through its delegation wait (see "How the parent waits").
 - `AgentRoster` (`roster.rs`): the members the root can delegate to, each with its `AgentInfo`
   (description, capabilities, configured isolation), origin (`config`, `protocol`, `runtime`)
   and location (local handle or remote node). Members are built on first use and the roster
@@ -107,12 +112,11 @@ In order:
   per `after_accept`, through the root handle bound as `AgentConfig::owner_host`, because
   the completed delegate's idle actor stays loaded and must be unloaded first). Status
   moves `Running` to
-  `Complete`, `DelegationCompleted` is emitted, and with `inject_results` the summary is
-  injected into the parent.
+  `Complete` and `DelegationCompleted { result }` is emitted with the summary.
 
 `fail_delegation` is the single failure path: transition `Running` (else `Requested`) to
-`Failed`, resolve the child's terminal attempt, run the `delegation_failure` hook, emit
-`DelegationFailed`, and inject the failure into the parent when `inject_results` is on.
+`Failed`, resolve the child's terminal attempt, run the `delegation_failure` hook, and emit
+`DelegationFailed`.
 Status transitions are compare-and-set; losing the race (already cancelled, for example)
 silently ends the task.
 
@@ -137,6 +141,13 @@ budget waiting for a permit; `0` disables it. New user steering interrupts eithe
 leaves the running delegations to be reconciled later (`Turn::suspended_delegations`, read
 before every model request). A run never ends with suspended delegations: `Ending` moves them
 back into a delegation wait, so their results reach the model.
+
+The wait matches `DelegationCompleted`, `DelegationFailed` and `DelegationCancelled` for its
+delegation ids (`match_wait_event`; terminals missed on the live stream are recovered from
+the journal with `load_delegation_terminals`) and stores the outcome as a user message of
+the run (`inject_wait_message`): the summary or error for one outcome
+(`format_wait_outcome`), a "Delegation batch completed" list for `all`. This is the only way
+a delegate's summary or failure enters the parent's history.
 
 ## Invariants
 

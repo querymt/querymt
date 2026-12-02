@@ -4,34 +4,41 @@ title: Session storage and history
 description: Session persistence traits, the SQLite backend, the three compaction layers, run leases and session location.
 tags: sessions, storage, sqlite, compaction, pruning, leases
 knowledge_paths: ["crates/agent-core/src/session/**", "crates/agent-runtime/src/session/**", "crates/agent-services/src/session/**", "crates/agent-sqlite/src/session/**"]
-knowledge_sources: ["crates/agent-services/src/session/run_lease.rs"]
+knowledge_sources: ["crates/agent-services/src/session/run_lease.rs", "crates/agent-core/src/session/storage_backend.rs", "crates/agent-services/src/session/pruning.rs", "crates/agent-core/src/session/location.rs", "crates/agent-runtime/src/session/provider.rs"]
 ---
 
 # Session storage and history
 
 ## Storage traits
 
-`crates/agent-core/src/session/backend.rs` defines `StorageBackend`, which separates the command side from
-the query side: `session_store()` (messages, model configuration, undo; trait in
-`crates/agent-core/src/session/store.rs`), `event_journal()` (durable events) and an optional `view_store()`
-(projections for observability views, `crates/agent-core/src/session/projection.rs`). Schedule and knowledge
-storage are optional extras. Every query of a database-backed store must be scoped by
+`StorageBackend` (`crates/agent-core/src/session/storage_backend.rs`, re-exported from `backend.rs`)
+separates the command side from the query side: `session_store()` (messages, model configuration,
+undo; `SessionStore` in `crates/agent-core/src/session/session_store.rs`, re-exported by `store.rs`),
+`event_journal()` (durable events, `EventJournal` in `event_journal.rs`) and an optional
+`view_store()` (projections for observability views, `ViewStore` in `view_store.rs`, projection
+types in `crates/agent-core/src/session/projection.rs`). Optional extras default to `None`:
+`schedule_repository()`, `knowledge_store()` and the dotagents task-state and automation
+repositories. Every query of a database-backed store must be scoped by
 session ID so one session never reads another's data.
 
 `SqliteStorage` (`crates/agent-sqlite/src/session/sqlite_storage/`) implements all three: `session_store.rs`,
 `view_store.rs`, `event_journal.rs`, with schema migrations in `migrations.rs`. The domain
-entities (tasks, intents, decisions, progress, artifacts, delegations, schedules) are
-defined in `crates/agent-core/src/session/domain.rs` and persisted by the `crates/agent-sqlite/src/session/repo_*.rs` repositories.
+entities (tasks, intents, decisions, progress, artifacts, delegations) are defined in
+`crates/agent-protocol-types/src/session/domain.rs` (re-exported as `agent_core::session::domain`),
+schedules in `crates/agent-core/src/session/domain_schedule.rs`, and they are persisted by the
+`crates/agent-sqlite/src/session/repo_*.rs` repositories.
 
 ## Three compaction layers
 
 1. **Tool output truncation** cuts one tool result before it is stored (see the tool
    output limits in execution policy).
 2. **Pruning** (`crates/agent-services/src/session/pruning.rs`) soft-deletes old tool outputs: the most recent
-   40,000 tokens are protected, pruning happens only when at least 20,000 tokens are
-   prunable, and the `skill` tool's outputs are never pruned.
+   40,000 tokens are protected (`PRUNE_PROTECT_TOKENS`), pruning happens only when at least
+   20,000 tokens are prunable (`PRUNE_MINIMUM_TOKENS`), and the `skill` tool's outputs are
+   never pruned (`PRUNE_PROTECTED_TOOLS`).
 3. **AI compaction** (`crates/agent-runtime/src/session/compaction.rs`) asks the model for a continuation
-   summary when the context threshold is reached. `filter_to_effective_history` returns
+   summary when the context threshold is reached. `filter_to_effective_history`
+   (`crates/agent-core/src/history.rs`) returns
    the messages from the last compaction onward; that suffix is what the model sees and
    what delivery state is rebuilt from.
 
@@ -54,5 +61,14 @@ bookmark for the same ID is a typed `Conflict`, never silently resolved.
 `SessionProvider` (`crates/agent-runtime/src/session/provider.rs`) builds the model provider. It caches the
 provider keyed by LLM config ID, and each turn's handle caches it again, so a model switch
 takes effect on the next turn, not in the middle of one.
+
+When a session is created (`configure_new_session`), the session's template variables (cwd,
+datetime, provider, model, agent id, mesh) are rendered into the system prompt once, and the
+rendered config is what is stored as the session's LLM config. Building the template context
+and rendering may run subprocesses (git, `sw_vers`, the `sh -lc` command probe), so it runs
+off the async executor in `spawn_blocking_in_span`, under an
+`agent.session.template.resolve` span. That helper carries the caller's tracing subscriber
+into the blocking thread, so the span (and the `context_build` / `command_probe` spans under
+it) closes and is exported as part of the caller's trace.
 
 Related: [execution.md](../../agent-runtime/knowledge/execution.md) for when pruning and compaction run.

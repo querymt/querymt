@@ -96,6 +96,28 @@ impl AgentInfra {
     }
 }
 
+/// A provider an agent resolves through its plugin registry, and the setting
+/// that names it (see [`AgentBuilder::provider_references`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProviderReference {
+    /// The setting, e.g. `agent.provider` or `delegate 'coder' provider`.
+    pub field: String,
+    /// The logical provider name.
+    pub provider: String,
+}
+
+/// The reference of the root's own model, named after the root's ID.
+fn root_model_reference(
+    root_id: Option<&str>,
+    params: Option<&LLMParams>,
+) -> Option<ProviderReference> {
+    let provider = params.and_then(|params| params.provider.as_deref())?;
+    Some(ProviderReference {
+        field: format!("{}.provider", root_id.unwrap_or("agent")),
+        provider: provider.to_string(),
+    })
+}
+
 /// Type alias for middleware factory closures
 type MiddlewareFactory = Box<dyn FnOnce(&AgentHandle) -> Arc<dyn Middleware> + Send>;
 
@@ -148,6 +170,10 @@ pub struct AgentBuilder {
     pub(super) delegation_settings: crate::config::DelegationSettings,
     /// Set for profile runtimes so each delegation service claims only its own sessions.
     profile_id: Option<String>,
+    /// The provider mode of a profile runtime whose provider references
+    /// `build()` checks against the plugin registry, once the selected model
+    /// preset is applied.
+    profile_provider_mode: Option<crate::profiles::ProfileProviderMode>,
     /// OAuth MCP servers of the other profiles, shared by the profile
     /// runtime manager.
     shared_oauth_servers: Option<crate::agent::mcp::SharedOAuthServers>,
@@ -213,6 +239,7 @@ impl AgentBuilder {
             delegation_enabled: true,
             delegation_settings: crate::config::DelegationSettings::default(),
             profile_id: None,
+            profile_provider_mode: None,
             shared_oauth_servers: None,
             root_id: None,
             git_snapshots: false,
@@ -346,6 +373,115 @@ impl AgentBuilder {
             self.delegates.push(spec);
         }
         Ok(())
+    }
+
+    /// Check, when the agent is built, that every provider it resolves is in
+    /// the plugin registry of profile runtime `mode` (see
+    /// [`crate::profiles::ensure_profile_providers_resolvable`]). The root's
+    /// model is checked after the selected dotagents model preset is applied:
+    /// a preset that applies replaces it.
+    pub(crate) fn with_profile_provider_check(
+        mut self,
+        mode: crate::profiles::ProfileProviderMode,
+    ) -> Self {
+        self.profile_provider_mode = Some(mode);
+        self
+    }
+
+    /// Whether the built runtime delegates: the same rule `build_root`
+    /// applies, on the tool configuration `build()` gives the root.
+    fn delegation_active(&self) -> bool {
+        let mut tool_config = crate::agent::core::ToolConfig::default();
+        if !self.tools.is_empty() {
+            tool_config.allow = Some(self.tools.iter().cloned().collect());
+        }
+        crate::delegation::delegation_enabled(self.delegation_enabled, &tool_config)
+    }
+
+    /// Every provider the agent built from this builder resolves through its
+    /// plugin registry, with the setting that names it: the root's model and
+    /// compaction model, each delegate's model and compaction model, and,
+    /// when delegation is on, the model of an enabled delegation summarizer.
+    ///
+    /// Read from the lowered builder, so `[agent]`, `[quorum]` and
+    /// programmatic delegates report the same way. The root's model is the
+    /// configured one: a dotagents model preset that `build()` applies
+    /// replaces it (see [`with_profile_provider_check`](Self::with_profile_provider_check)).
+    #[cfg(test)]
+    pub(crate) fn provider_references(&self) -> Vec<ProviderReference> {
+        let mut references: Vec<_> =
+            root_model_reference(self.root_id.as_deref(), self.llm_config.as_ref())
+                .into_iter()
+                .collect();
+        references.extend(self.non_root_model_references());
+        references
+    }
+
+    /// [`provider_references`](Self::provider_references) without the root's
+    /// own model, which a dotagents model preset may replace.
+    fn non_root_model_references(&self) -> Vec<ProviderReference> {
+        let root = self.root_id.as_deref().unwrap_or("agent");
+        let mut references = Vec::new();
+        let mut add = |field: String, provider: Option<&str>| {
+            if let Some(provider) = provider {
+                references.push(ProviderReference {
+                    field,
+                    provider: provider.to_string(),
+                });
+            }
+        };
+        add(
+            format!("{root}.execution.compaction.provider"),
+            self.execution
+                .as_ref()
+                .and_then(|execution| execution.compaction.provider.as_deref()),
+        );
+        for member in &self.delegates {
+            add(
+                format!("delegate '{}' provider", member.id),
+                member
+                    .llm_config
+                    .as_ref()
+                    .and_then(|params| params.provider.as_deref()),
+            );
+            add(
+                format!("delegate '{}' execution.compaction.provider", member.id),
+                member.execution.compaction.provider.as_deref(),
+            );
+        }
+        // The summarizer is only built for a runtime that delegates.
+        if let Some(summary) = self
+            .delegation_settings
+            .summary
+            .as_ref()
+            .filter(|summary| summary.enabled && self.delegation_active())
+        {
+            add(
+                "delegation summary provider".to_string(),
+                Some(summary.provider.as_str()),
+            );
+        }
+        references
+    }
+
+    /// Delegates whose model calls are routed to a mesh peer. Empty when
+    /// delegation is off: peer routing is only set up for a runtime that
+    /// delegates.
+    pub(crate) fn peer_delegate_ids(&self) -> Vec<String> {
+        if !self.delegation_active() {
+            return Vec::new();
+        }
+        #[cfg(feature = "remote")]
+        {
+            self.peer_delegates
+                .iter()
+                .map(|route| route.delegate.to_string())
+                .collect()
+        }
+        #[cfg(not(feature = "remote"))]
+        {
+            Vec::new()
+        }
     }
 
     pub fn db(mut self, path: impl Into<PathBuf>) -> Self {
@@ -664,6 +800,15 @@ impl AgentBuilder {
                 &format!("delegate '{}'", member.id),
             )?;
         }
+        // A profile runtime's provider references, read while the builder is
+        // whole. The root's model is added once the preset step below has run.
+        let profile_provider_check = self.profile_provider_mode.map(|mode| {
+            (
+                mode,
+                self.non_root_model_references(),
+                self.peer_delegate_ids(),
+            )
+        });
         let snapshot_policy = self.snapshot_policy;
         let cwd = if let Some(path) = self.cwd {
             Some(to_absolute_path(path)?)
@@ -758,32 +903,58 @@ impl AgentBuilder {
         // parameter is validated before any field is written. A rejected preset
         // leaves the explicit base configuration completely intact.
         let mut passive_diagnostics: Vec<crate::dotagents::DotagentsDiagnostic> = Vec::new();
+        let mut preset_applied = false;
         if let (Some(manifest), Some(preset_name)) = (
             dotagents_manifest.as_ref(),
             dotagents_options
                 .as_ref()
                 .and_then(|options| options.selected_model_preset()),
-        ) && let Err(diagnostic) = crate::dotagents::apply_selected_model_preset(
-            &plugin_registry,
-            manifest,
-            preset_name,
-            &mut llm_config,
-        )
-        .await
-        {
-            match crate::dotagents::classify_activation_unavailable(
-                dotagents_strictness,
-                crate::dotagents::DotagentsActivationFacility::TargetProfile,
-                diagnostic.to_string(),
-            ) {
-                crate::dotagents::DotagentsActivationDisposition::Fatal(diagnostic) => {
-                    return Err(anyhow!(diagnostic.to_string()));
-                }
-                crate::dotagents::DotagentsActivationDisposition::Diagnostic(diagnostic) => {
-                    log::warn!("dotagents: {diagnostic}");
-                    passive_diagnostics.push(diagnostic);
-                }
+        ) {
+            match crate::dotagents::apply_selected_model_preset(
+                &plugin_registry,
+                manifest,
+                preset_name,
+                &mut llm_config,
+            )
+            .await
+            {
+                Ok(()) => preset_applied = true,
+                Err(diagnostic) => match crate::dotagents::classify_activation_unavailable(
+                    dotagents_strictness,
+                    crate::dotagents::DotagentsActivationFacility::TargetProfile,
+                    diagnostic.to_string(),
+                ) {
+                    crate::dotagents::DotagentsActivationDisposition::Fatal(diagnostic) => {
+                        return Err(anyhow!(diagnostic.to_string()));
+                    }
+                    crate::dotagents::DotagentsActivationDisposition::Diagnostic(diagnostic) => {
+                        log::warn!("dotagents: {diagnostic}");
+                        passive_diagnostics.push(diagnostic);
+                    }
+                },
             }
+        }
+
+        // Refuse a profile runtime that uses a provider its registry lacks,
+        // before anything starts. An applied preset already checked its
+        // provider against the registry and replaced the configured root
+        // model, so only a root model the preset left in place is checked.
+        if let Some((mode, non_root_references, peer_delegates)) = profile_provider_check {
+            let mut references = Vec::new();
+            if !preset_applied {
+                references.extend(root_model_reference(
+                    self.root_id.as_deref(),
+                    Some(&llm_config),
+                ));
+            }
+            references.extend(non_root_references);
+            crate::profiles::ensure_profile_providers_resolvable(
+                self.profile_id.as_deref().unwrap_or("<unnamed>"),
+                mode,
+                &references,
+                &peer_delegates,
+                &plugin_registry,
+            )?;
         }
 
         let mut builder =

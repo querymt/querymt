@@ -1,0 +1,52 @@
+{
+  "document": "crates/agent-runtime/knowledge/README.md",
+  "entries": {
+    "row:crates/agent-knowledge/knowledge/repository-knowledge.md": {
+      "dependencies": {
+        "crates/agent-knowledge/knowledge/repository-knowledge.md": "sha256-v1:4bdb105d7d99d802f65c576050cb63db34a00b02bf3cf256bc06a63ee4bee34a"
+      },
+      "text": "sha256-v1:b08fa4d4bf64913a51d297ed767d2582829b0de52fe6f2cee72cfa53308d659b"
+    },
+    "row:crates/agent-runtime/knowledge/config.md": {
+      "dependencies": {
+        "crates/agent-runtime/knowledge/config.md": "sha256-v1:97685ed0eabdb0fbad292839c9c2475a1d04bafdca0bad53c08d65b55b6b5aad"
+      },
+      "text": "sha256-v1:af0fb259d26a912f92825cf9a72a13f4bfcd3587e3b590f64546ea10182a46f4"
+    },
+    "row:crates/agent-runtime/knowledge/delegation.md": {
+      "dependencies": {
+        "crates/agent-runtime/knowledge/delegation.md": "sha256-v1:fb39e3558bddbd19ea09eddeb3d555e87409fd0ad5b685b73786f1bcf4cfc4e2"
+      },
+      "text": "sha256-v1:9d0ff5ae23b82dd6b16f37de4ca3b26313edb5289a39d64676778b07a3e7af76"
+    },
+    "row:crates/agent-runtime/knowledge/execution.md": {
+      "dependencies": {
+        "crates/agent-runtime/knowledge/execution.md": "sha256-v1:a97de607f8b49897cd5c4e5c60c4b2bb1e27e500379b75ce46b12ca471caf1cb"
+      },
+      "text": "sha256-v1:aa8d9e1b1fd1351cc3428b9554141e9dc14c7b7f084e38bbdf8e7bff5a0c0935"
+    },
+    "row:crates/agent-services/knowledge/sessions.md": {
+      "dependencies": {
+        "crates/agent-services/knowledge/sessions.md": "sha256-v1:b9c431f48e95a26eb35140f3ceff10788e82fc9dfe8263039133aa42cbd623b0"
+      },
+      "text": "sha256-v1:95591ade7583ec76ac9ce90735943faab7728adee1ab9f8c0029fb4b0d1c4f1c"
+    },
+    "row:crates/agent-services/knowledge/tools.md": {
+      "dependencies": {
+        "crates/agent-services/knowledge/tools.md": "sha256-v1:32e7294265b1a3335d54b79ba159b3e2ac9d458e462afa4d5395ff2d4d89da4e"
+      },
+      "text": "sha256-v1:45cd9954731123e503b9036890fe94014c2f3509c774115d1a2a720668c77f89"
+    },
+    "row:crates/agent/knowledge/profiles.md": {
+      "dependencies": {
+        "crates/agent/knowledge/profiles.md": "sha256-v1:d064c54d7a5b559fd86df86f891cb7aca4ae4946dbec24a77dd893cb33b91548"
+      },
+      "text": "sha256-v1:5edf7662c87d1aa3c7e1636590d6980b9839b4b23b7ae734a6274696cfb17327"
+    },
+    "section:[\"querymt-agent knowledge map\"]": {
+      "dependencies": {},
+      "text": "sha256-v1:9c89bd6d1db4e5fd7f600758263610b69886740542ac3772e5e0b1591aa33bb1"
+    }
+  },
+  "version": 1
+}

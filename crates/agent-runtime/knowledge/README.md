@@ -8,8 +8,9 @@ tags: map, orientation, agent
 # querymt-agent knowledge map
 
 Reviewed concept notes for selected subsystems of the agent crates (`querymt-agent` was
-split into `agent-core`, `agent-index`, `agent-knowledge`, `agent-sqlite`,
-`agent-services` and `agent-runtime`). Each note explains how the subsystem works and
+split into `agent-protocol-types`, `agent-session-core`, `agent-core`, `agent-index`,
+`agent-knowledge`, `agent-sqlite`, `agent-services` and `agent-runtime`; `crates/agent` is
+the public `querymt-agent` facade). Each note explains how the subsystem works and
 which invariants matter, then points at source. Read the note first, then open only the
 files it names.
 
@@ -18,7 +19,7 @@ files it names.
 | [execution.md](execution.md) | How one prompt turns into model requests, tool calls, compaction and a final stop (`crates/agent-runtime/src/agent/execution`). |
 | [tools.md](../../agent-services/knowledge/tools.md) | How tools are defined, normalized, validated, scheduled and permitted (`crates/agent-services/src/tools`). |
 | [sessions.md](../../agent-services/knowledge/sessions.md) | How sessions, events and history are stored, pruned, compacted and leased (`session/` in `agent-core`, `agent-runtime`, `agent-services` and `agent-sqlite`). |
-| [config.md](config.md) | How an agent TOML config is loaded, interpolated, validated and anchored; tool selectors, permissions and quorum settings (`crates/agent-runtime/src/config`, `crates/agent-core/src/config`). |
+| [config.md](config.md) | How an agent TOML config is loaded, interpolated, validated and anchored; tool selectors, permissions, `[[delegates]]` / `[agent.delegation]` and the deprecated quorum shape (`crates/agent-runtime/src/config`, `crates/agent-core/src/config`). |
 | [delegation.md](delegation.md) | How a delegation is claimed, run in a child session or isolated worktree, summarized, verified, completed or cancelled (`crates/agent-runtime/src/delegation`). |
 | [profiles.md](../../agent/knowledge/profiles.md) | How named agent profiles are cataloged, validated, materialized into runtimes, hot-reloaded and bound to sessions (`crates/agent/src/profiles.rs`, `crates/agent-runtime/src/profile_host.rs`). |
 | [repository-knowledge.md](../../agent-knowledge/knowledge/repository-knowledge.md) | How repository knowledge is wired into prompts and `index` results (`crates/agent-knowledge`, `crates/agent-runtime/src/agent/repository_delivery.rs`). |

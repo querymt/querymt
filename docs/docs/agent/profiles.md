@@ -498,13 +498,44 @@ Use Jinja2 templates in system prompts:
 ```markdown
 # prompts/coder_system.txt
 
-You are a coding assistant specialized in {{ language }}.
+You are a coding assistant running on {{ platform | title }} ({{ arch }}).
 
 Current model: {{ model }}
 Working directory: {{ cwd }}
+Locale: {{ locale | default("unknown", true) }}
 
 Focus on writing clean, maintainable code.
 ```
+
+Besides variables (`cwd`, `is_git`, `git_tree`, `date`, `platform`, `provider`,
+`model`, `agent_id`, ...), templates can call two functions to find out which
+tools are installed in the shell the agent will use:
+
+| Function | Returns |
+|----------|---------|
+| `available_commands(["rg", "jq"])` | the names that were found |
+| `missing_commands(["rg", "jq"])` | the names that were definitely not found |
+
+```jinja
+{% set present = available_commands(["rg", "gh"]) %}
+{% if "rg" in present %}Prefer `rg` over `grep -r`.{% endif %}
+{% if "gh" in missing_commands(["gh"]) %}`gh` is not installed; do not call it.{% endif %}
+```
+
+- Availability is checked with `sh -lc` (the same way the `shell` tool starts),
+  once per session and only when a template calls the functions.
+- If the check fails, times out (5 s), or does not run to completion (for example
+  a login-shell rc file exits or `exec`s another program first), a name appears
+  in **neither** list, so
+  use `missing_commands` rather than `not in available_commands(...)` when you
+  want to state that something is absent.
+- Names may contain only letters, digits and `.`, `_`, `+`, `-`; others are ignored.
+- MiniJinja's built-in filters, tests and functions are available, e.g.
+  `{{ available_commands(["rg", "jq"]) | join(", ") }}`,
+  `{{ locale | default("en_US", true) }}`, `{% if shell is defined %}`,
+  `range(...)`, `dict(...)` and `namespace(...)`.
+- Variables are checked when the config loads: an unknown name (including one
+  passed to a filter, such as `default(fallback)`) is an error.
 
 ## Profile Features
 

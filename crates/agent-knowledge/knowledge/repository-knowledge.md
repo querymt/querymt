@@ -4,7 +4,7 @@ title: Repository knowledge delivery
 description: How repository documentation is indexed, retrieved, and delivered as orientation and index-context cards.
 tags: knowledge, retrieval, delivery, orientation, gate
 knowledge_paths: ["crates/agent-knowledge/src/**", "crates/agent-runtime/src/agent/repository_delivery.rs"]
-knowledge_sources: ["crates/agent-knowledge/src/gate.rs"]
+knowledge_sources: ["crates/agent-knowledge/src/gate.rs", "crates/agent-knowledge/src/delivery.rs", "crates/agent-knowledge/src/budget.rs", "crates/agent-knowledge/src/maintenance.rs"]
 ---
 
 # Repository knowledge delivery
@@ -25,8 +25,12 @@ and serves whole generations only.
 
 `query.rs` ranks two lanes: navigation (exact path and symbol matches, file and purpose
 rows) and documentation (BM25 over authored sections). `browse.rs` implements get, list
-and stats. The `repo_knowledge_*` tools in `crates/agent-services/src/tools/builtins/repo_knowledge.rs` are thin
-wrappers with bounded output.
+and stats; `catalog.rs` answers "what is in this directory?" with bounded, cited pointers,
+from an authored `index.md` / `README.md` when the directory has one. `map.rs` renders a
+deterministic, bounded source map (files, declarations and authored `purpose:` lines, nothing
+inferred). The `repo_knowledge_query`, `_get`, `_list` and `_stats` tools in
+`crates/agent-services/src/tools/builtins/repo_knowledge.rs` are thin wrappers with bounded
+output.
 
 ## Automatic delivery
 
@@ -43,6 +47,15 @@ contribution path (`adapters.rs`, `crates/agent-runtime/src/agent/repository_del
   `path_knowledge.rs` selects File/Purpose rows, `knowledge_sources` documents and
   `knowledge_paths` matches for exactly that file. The tool result is never changed.
 
+What may be delivered unasked is decided in `delivery.rs`, after selection and before any
+card cap: `draft` and `deprecated` documents never become automatic cards, and documents
+matching `[orientation] retrieval_only` in the manifest are served only by explicit
+retrieval. Each cited record is labeled by its evidence against current sources:
+`unchanged` (delivered as authored), `unverified` (no acknowledgement; delivered, labeled),
+`changed` (a supporting source differs from its acknowledgement; delivered, labeled) or
+`missing` (a supporting source vanished; only the citation and label are delivered, not the
+text). A failure to evaluate evidence reads as `unverified`.
+
 `budget.rs` charges both stages to one per-turn allowance (two cards, 600 estimated
 tokens, 4 KiB) in stable order and refuses cards already represented in effective
 history. Delivery state is rebuilt from card provenance marks on resume and after
@@ -52,8 +65,15 @@ suppressed and fetched counters.
 ## Maintenance
 
 `check.rs`, `scaffold.rs`, `acknowledge.rs`, `evidence.rs` and `export.rs` implement the
-deterministic maintenance operations behind `crates/agent/examples/repository_knowledge.rs`. Evidence
-hashes report drift, never truth.
+deterministic maintenance operations behind `crates/agent/examples/repository_knowledge.rs`
+(`refresh`, `map`, `check`, `scaffold`, `acknowledge`, `eval`). Every write follows the plan /
+apply shape in `maintenance.rs`: the plan records a preimage hash of each target, apply
+re-validates all of them and writes atomically, never under `.git/` or `.agents/`, never
+through a symlink and never as a commit. `acknowledge` writes
+`.qmt/knowledge/evidence/<document>.json`: per record, a hash of its text and of every
+`knowledge_sources` file. Evidence hashes report drift, never truth: `check` only sees
+changes to listed sources, and a document without evidence is never reported, only
+delivered as `unverified`.
 
 Related: [execution.md](../../agent-runtime/knowledge/execution.md) for the hooks these adapters join, and
 [sessions.md](../../agent-services/knowledge/sessions.md) for the effective-history and compaction rules delivery uses.

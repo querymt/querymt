@@ -4,6 +4,22 @@
 
 ### Added
 
+- **System prompt templates can ask which shell tools exist:
+  `available_commands([...])` and `missing_commands([...])`.** Each takes a
+  list of command names and returns the ones found (or definitely not found)
+  by the same login shell (`sh -lc`) the `shell` tool uses, so the answer
+  matches what the agent can actually run. Names are probed once per session,
+  only when a template calls the functions, with a 5 s timeout; a probe that
+  fails, times out or does not run to completion puts a name in neither list,
+  so a prompt never claims a tool is absent without evidence. Text printed by
+  rc files cannot be mistaken for a result, and the probe's background
+  processes do not outlive it. Names outside `[A-Za-z0-9._+-]` are ignored.
+  The standard `code_meta.jinja2` uses them to say which of `rg`, `fd`, `jq`,
+  `ast-grep`, `gh`, `timeout`/`gtimeout`, `uv`, `sqlite3` and `docker` are
+  installed, to prefer `rg`/`fd`/`jq` over `grep -r`/`find`/python one-liners,
+  and to list the tools not to call. New: `template::KNOWN_TEMPLATE_FUNCTIONS`;
+  `validate_template` accepts these function names.
+
 - **`[agent.workspace] after_accept` retires a merged delegate worktree.**
   `"keep"` (default, unchanged), `"archive"` or `"remove"`. After
   `accept_delegation_result` integrated a result (or found it already
@@ -1465,6 +1481,22 @@
   way.
 
 ### Fixed
+
+- **Provider-locked profiles check every provider they use before the runtime
+  starts.** A `locked` profile in the `[agent]` shape could name an undeclared
+  provider for a `[[delegates]]` entry, a delegate's compaction model or the
+  `[agent.delegation] summary`, and load fine: the first delegation or
+  compaction then failed with "Unknown provider", and the summarizer was
+  silently skipped. The check now reads the lowered agent (root, delegates,
+  compaction models and an enabled summarizer, for `[agent]` and the
+  deprecated `[quorum]` alike) and compares it with the profile's provisioned
+  registry, so the error names the setting (`delegate 'coder' provider`, ...).
+  It also refuses a delegate with `peer` in a pinned profile (pinned providers
+  never run on the mesh) and now covers `overlay` profiles, whose registry
+  pins providers as well: a provider that is neither declared nor configured
+  globally is refused. The check runs when the profile's runtime is built
+  rather than in `load_profile`; quorum error labels change from
+  `delegates[0].provider` to `delegate '<id>' provider`.
 
 - **Runs continue after automatic compaction on models that reject assistant
   prefill.** The request after an automatic compaction ended on the summary

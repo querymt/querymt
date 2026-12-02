@@ -98,6 +98,36 @@ pub struct SessionProvider {
     allow_mesh_fallback: Arc<AtomicBool>,
 }
 
+/// Run blocking `work` as part of the caller's trace, under `span`.
+///
+/// A plain `spawn_blocking` does not carry the caller's tracing subscriber, so
+/// the blocking thread falls back to its own default (a no-op one when the
+/// subscriber is scoped to the caller's thread, as in capture-based tests).
+/// `tracing-subscriber`'s registry releases a closing span's parent through the
+/// *current thread's* default subscriber, so a span that closes on such a
+/// thread never releases its parent. The parent then stays open forever and is
+/// never exported. Carrying the subscriber over avoids that.
+///
+/// `span` is entered by value so it closes before the subscriber is unset
+/// again, including when the awaiting future is dropped early.
+///
+/// TODO: `worktree.checkout` (`agent-services/src/worktree/repo_ops.rs`) works
+/// around the same problem by cloning its span into the closure and
+/// instrumenting the awaiting future. Move this helper somewhere shared with
+/// `agent-services` and use it there too.
+fn spawn_blocking_in_span<R: Send + 'static>(
+    span: tracing::Span,
+    work: impl FnOnce() -> R + Send + 'static,
+) -> tokio::task::JoinHandle<R> {
+    let subscriber = tracing::dispatcher::get_default(Clone::clone);
+    tokio::task::spawn_blocking(move || {
+        tracing::dispatcher::with_default(&subscriber, || {
+            let _entered = span.entered();
+            work()
+        })
+    })
+}
+
 impl SessionProvider {
     pub fn new(
         plugin_registry: Arc<PluginRegistry>,
@@ -306,8 +336,25 @@ impl SessionProvider {
                     builder = builder.has_mesh(true);
                 }
             }
-            let ctx = builder.build();
-            ctx.resolve_params(&self.initial_config).map_err(|e| {
+            // Building the context and rendering may run subprocesses (git,
+            // `sw_vers`, the `sh -lc` command probe), so keep it off the
+            // async executor. The `context_build` and `command_probe` spans
+            // nest under the `resolve` span.
+            let initial_config = self.initial_config.clone();
+            let span = tracing::info_span!(
+                "agent.session.template.resolve",
+                session.id = %session.public_id,
+            );
+            spawn_blocking_in_span(span, move || {
+                builder.build().resolve_params(&initial_config)
+            })
+            .await
+            .map_err(|e| {
+                SessionError::InvalidOperation(format!(
+                    "System prompt template rendering task failed: {e}"
+                ))
+            })?
+            .map_err(|e| {
                 SessionError::InvalidOperation(format!(
                     "Failed to resolve system prompt templates: {e}"
                 ))
