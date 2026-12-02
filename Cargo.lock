@@ -15217,6 +15217,7 @@ dependencies = [
  "async-channel",
  "base64 0.23.1",
  "blake2",
+ "clap",
  "dirs 7.0.0",
  "ed25519-dalek 2.2.0",
  "flate2",

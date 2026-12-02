@@ -500,7 +500,7 @@ impl QmtApp {
         ));
 
         let details = initial_details(&store, cx);
-        let first = nav::initial_route();
+        let first = nav::initial_route(cx);
         let page = first.as_ref().map_or(Page::Start, |r| match r {
             // Shown once its agent lists it.
             nav::Route::Session { .. } => Page::Start,

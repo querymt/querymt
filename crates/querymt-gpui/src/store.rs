@@ -1903,16 +1903,13 @@ fn save_persisted(state: &Persisted) {
 }
 
 /// Agents to add on first run (or that the environment asks for).
-fn seed_configs() -> Vec<AgentConfig> {
+fn seed_configs(cx: &App) -> Vec<AgentConfig> {
     let mut seeds = Vec::new();
     #[cfg(not(target_family = "wasm"))]
     {
-        // `--agent host:port` or QMT_AGENT=host:port adds a WebSocket agent.
-        let args: Vec<String> = std::env::args().collect();
-        let from_arg = args
-            .iter()
-            .position(|a| a == "--agent")
-            .and_then(|i| args.get(i + 1).cloned());
+        let from_arg = cx
+            .try_global::<crate::CliArgs>()
+            .and_then(|args| args.agent.clone());
         if let Some(address) = from_arg.or_else(|| std::env::var("QMT_AGENT").ok())
             && let Ok((address, secure)) = normalize_address(&address)
         {
@@ -1932,6 +1929,8 @@ fn seed_configs() -> Vec<AgentConfig> {
             std::env::consts::EXE_SUFFIX,
         ));
     }
+    #[cfg(target_family = "wasm")]
+    let _ = cx;
     #[cfg(target_family = "wasm")]
     if let Some(location) = web_sys::window().map(|w| w.location()) {
         // `?agent=host:port` points the page at a specific server; otherwise
@@ -2117,7 +2116,7 @@ impl AgentsStore {
         let mcp = loaded.as_ref().map_or_else(Default::default, |p| {
             mcp_servers::McpServers::new(p.mcp_servers.clone(), p.session_mcp.clone())
         });
-        let (configs, prefs, first_run) = startup_state(loaded, seed_configs());
+        let (configs, prefs, first_run) = startup_state(loaded, seed_configs(cx));
         let mut this = Self {
             configs,
             prefs,
@@ -2715,7 +2714,7 @@ impl AgentsStore {
     /// servers with their secrets, and preferences) and start over like a fresh install. Sessions on the
     /// agents, provider sign-ins and project files are not touched.
     pub fn reset_app_data(&mut self, cx: &mut Context<Self>) {
-        self.reset_with_seeds(seed_configs(), cx);
+        self.reset_with_seeds(seed_configs(cx), cx);
     }
 
     /// [`Self::reset_app_data`] over the given seeds. The preferences are

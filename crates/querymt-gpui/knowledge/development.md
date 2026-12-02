@@ -27,6 +27,9 @@ repository root does not build it (it needs GPUI's system libraries on Linux). A
 
 ## Commands (from the repository root)
 
+The native binary uses Clap for `--quick`, `--agent` and `--page`. `--help` and
+`--version` exit without starting the GUI; `--version` includes the source revision.
+
 ```bash
 nix develop -c cargo run -p querymt-gpui                              # native; qmtcode on PATH becomes "Local qmtcode"
 nix develop -c cargo run -p querymt-gpui -- --agent 127.0.0.1:42069   # add a WebSocket agent (also QMT_AGENT)

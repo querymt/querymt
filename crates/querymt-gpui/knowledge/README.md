@@ -12,7 +12,8 @@ knowledge_sources: ["crates/querymt-gpui/src/main.rs"]
 A GPUI desktop client for QueryMT agents (`qmtcode`), speaking ACP (JSON-RPC 2.0) to them.
 One binary crate, no library target, two build targets from the same UI code: a native
 window (macOS, Windows, X11, Wayland) and a wasm32 web app rendered into a `<canvas>`
-(`src/main.rs`: `main` for native, `web::start` for wasm, both call `run`).
+(`src/main.rs`: `main` for native, `web::start` for wasm, both call `run`). The native
+entry point parses launch options with Clap before starting the GUI.
 
 ## Layers
 

@@ -37,10 +37,30 @@ use std::borrow::Cow;
 use gpui_kit::*;
 
 #[cfg(not(target_family = "wasm"))]
+#[derive(clap::Parser)]
+#[command(name = "querymt-gpui", version = env!("QMT_CLI_VERSION"), about = "QueryMT Desktop")]
+struct CliArgs {
+    /// Toggle the quick panel, or start with only the panel if enabled.
+    #[arg(long)]
+    quick: bool,
+
+    /// Add a WebSocket agent (overrides QMT_AGENT).
+    #[arg(long, value_name = "ADDRESS")]
+    agent: Option<String>,
+
+    /// Open a specific page at startup (overrides QMT_PAGE).
+    #[arg(long, value_name = "PAGE")]
+    page: Option<String>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Global for CliArgs {}
+
+#[cfg(not(target_family = "wasm"))]
 fn main() {
-    // `--quick` toggles the quick panel of the running instance, or starts the
-    // app with only the panel. Without the panel enabled it is a normal start.
-    let quick = std::env::args().skip(1).any(|arg| arg == "--quick");
+    use clap::Parser as _;
+    let args = CliArgs::parse();
+    let quick = args.quick;
     let panel_enabled = store::persisted_quick_prefs().enabled;
     if panel_enabled {
         let command = if quick {
@@ -54,7 +74,42 @@ fn main() {
     }
     telemetry::init();
     let app = gpui_kit::application().with_assets(AppAssets(gpui_kit::assets::AllAssets));
-    run(app, quick && panel_enabled);
+    run(app, args, quick && panel_enabled);
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod cli_tests {
+    use super::CliArgs;
+    use clap::{Parser, error::ErrorKind};
+
+    #[test]
+    fn parses_desktop_launch_options() {
+        let args = CliArgs::try_parse_from([
+            "querymt-gpui",
+            "--quick",
+            "--agent=localhost:3030",
+            "--page",
+            "sessions",
+        ])
+        .unwrap();
+        assert!(args.quick);
+        assert_eq!(args.agent.as_deref(), Some("localhost:3030"));
+        assert_eq!(args.page.as_deref(), Some("sessions"));
+    }
+
+    #[test]
+    fn version_reports_build_revision() {
+        for flag in ["--version", "-V"] {
+            let Err(error) = CliArgs::try_parse_from(["querymt-gpui", flag]) else {
+                panic!("expected a version response for {flag}");
+            };
+            assert_eq!(error.kind(), ErrorKind::DisplayVersion);
+            assert_eq!(
+                error.to_string(),
+                concat!("querymt-gpui ", env!("QMT_CLI_VERSION"), "\n")
+            );
+        }
+    }
 }
 
 gpui_kit::actions!(querymt, [Quit]);
@@ -153,8 +208,10 @@ pub(crate) fn install_fonts(cx: &mut App) {
 
 /// Shared app bootstrap for every target.
 /// `panel_only`: open the quick panel and no main window (`--quick`).
-pub fn run(app: Application, panel_only: bool) {
+fn run(app: Application, #[cfg(not(target_family = "wasm"))] args: CliArgs, panel_only: bool) {
     app.run(move |cx: &mut App| {
+        #[cfg(not(target_family = "wasm"))]
+        cx.set_global(args);
         // Must run before any gpui-component widget is used.
         gpui_kit::init(cx);
         // IBM Plex is the QueryMT typeface; embed it so both targets match.

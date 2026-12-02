@@ -66,7 +66,7 @@ const DEFAULT_MESH_STREAM_RECONNECT_GRACE: std::time::Duration =
     std::time::Duration::from_secs(120);
 #[derive(Debug, Parser)]
 #[command(name = "qmtcode")]
-#[command(version = querymt_utils::BUILD_VERSION)]
+#[command(version = querymt_utils::CLI_VERSION)]
 #[command(
     about = "Run QueryMT coder agent in ACP mode, API mode, dashboard mode, or as a mesh node"
 )]
