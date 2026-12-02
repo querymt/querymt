@@ -60,7 +60,7 @@ The first implementation (commit `bd23ee01c`) is reworked by the revised design 
 ## 7. Integration
 
 - [x] 7.1 Build the web target, which shares everything but the quick panel: `RUSTC_BOOTSTRAP=1 cargo check -p querymt-gpui --target wasm32-unknown-unknown` (as `web/build.sh` does: the `wasm_thread` dependency uses a nightly feature gate, DEV-9). No other package depends on the changed code (`cargo tree -i querymt-gpui --workspace --depth 1`).
-- [ ] 7.2 By hand in `cargo r-gpui` against a local `qmtcode`, with a preferences file written by the first implementation (holding `mode_models` and `mode_switches_model`):
+- [x] 7.2 By hand in `cargo r-gpui` against a local `qmtcode`, with a preferences file written by the first implementation (holding `mode_models` and `mode_switches_model`):
   - first run: the file loads, every mode starts on the previous launch model, "Recent" shows the previous recent models;
   - pick a Plan model on Start, start a session, Tab through the modes and back, and confirm in the agent's log that each mode change is followed by at most one model request and the session ends on the expected model; send a prompt in each mode, restart the app, and check that the Start page per mode shows only picked models;
   - Cmd+M, Enter swaps between the last two picks; search `gpt5` lists `gpt-5…` first whatever was picked;
@@ -70,5 +70,4 @@ The first implementation (commit `bd23ee01c`) is reworked by the revised design 
 
 ## Workflow follow-up
 
-- Report to querymt-desktop that querymt-gpui keeps a model per mode (no work planned there).
 - Archive after `add-quick-session-panel`, which introduces `quick-panel`. Independent of `gpui-palette-quick-open`.

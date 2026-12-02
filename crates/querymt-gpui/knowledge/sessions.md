@@ -31,9 +31,10 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
   key, in memory only: the model the session last had in each mode since it was opened;
   written by `leave_mode` with the intended model when the user leaves a mode, and by
   `set_option` when the agent confirms a model change, for the mode current at the
-  confirmation unless a mode change is unconfirmed then; read through `mode_model`), `model_inflight` (the key of the model change
-  sent) and `model_wanted`, a model change waiting for it (see "Options" below);
-  `intended_model` is the waiting key, else the one in flight.
+  confirmation unless a mode change is unconfirmed then; read through `mode_model`),
+  `model_inflight` (the key of the model change sent) and `model_wanted`, a model change
+  waiting for it (see "Options" below); `intended_model` is the waiting key, else the one
+  in flight.
 - `AgentsStore::open(SessionRef)` returns the live entity from the store's hub
   (`HashMap<SessionKey, WeakEntity<OpenSession>>`) or creates one and starts `session/load`.
   A session whose last load failed is reloaded when opened again.
@@ -132,7 +133,10 @@ GPUI panics on re-entrant entity updates, so:
   the intended model when it was made. Only when the agent confirms it does the session emit
   `ModeChanged { mode, before }`; `apply_config`,
   `current_mode_update` and loads never do, so a mode change from the agent or another
-  client never switches the model.
+  client never switches the model. `SessionView::mode_change_pending` tells whether such a
+  change is unconfirmed (`mode` for `session/set_mode`, else the mode option's id in
+  `pending_options`); while it is, the store drops model picks and the surfaces show the
+  model control busy.
 - The store side (`AgentsStore::set_session_option`,
   `apply_session_model`, `follow_mode`) decides which model a mode change switches to; see
   "A session follows its mode" in [ui.md](ui.md).
@@ -153,22 +157,27 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
 - `src/store/open_tests.rs`: several sessions open at once, routing, sharing, lifetime,
   reconnects (spec `open-sessions`, still a delta spec in
   `openspec/changes/add-quick-session-panel/specs/`, not yet in `openspec/specs/`), and
-  which model uses are recorded per mode (a pick, a launch, a prompt; opening records
-  nothing).
-- `src/session/open.rs` (its own tests): model changes asked for during a pending one.
+  each mode's pick (`mode_models`): a pick in a session sets the mode's model, a session
+  starts on its mode's model, and a launch, a prompt or opening a session sets nothing.
+- `src/session/open.rs` (its own tests): model changes asked for during a pending one (the
+  waiting one is still sent after a failure, and not when the session already has it), and
+  a model confirmed during a mode change leaving the destination mode's memory alone.
 - `src/ui/mode_follow_tests.rs`: a session's model follows its mode, driven through
   `SessionPane::cycle_session_mode` against the store's fake RPC (change `gpui-mode-models`):
-  the model request waits for the mode's confirmation, the agent's own model for a mode, a
-  waiting model change dropped once the session left its mode, and a refused model never
-  remembered for the mode.
+  the model request waits for the mode's confirmation, a mode without a model keeps the
+  session's, the agent already on the target, round trips through the modes (also before a
+  model change is confirmed), another session's pick not leaking in, two quick mode
+  changes, a failed mode change, a mode change reported by the agent (no switch), a pick
+  during a mode change (the control is busy: no request, no pick) and a mode change during
+  a running turn.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
 | `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind`, `ToolCall`) and the session module root. |
-| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes (`WantedModel`); the per-mode model memory (`mode_model`, `leave_mode`). |
-| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, turn tables; `next_client_id`. |
+| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`). |
+| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, turn tables, option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
 | `../src/session/projection.rs` | Incremental projection of `SessionCore` turns into `Item` rows. |
 | `../src/session/overlay.rs` | Client-only session state the reducer leaves out. |
 

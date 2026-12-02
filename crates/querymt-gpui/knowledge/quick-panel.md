@@ -37,8 +37,10 @@ macOS, Ctrl+Alt+Space elsewhere), off by default (`Prefs.quick.enabled`). Everyt
   not the current model. Before the first prompt that is a launch pick
   (`choose_launch_model` for `mode_now`); in a conversation it is a session pick
   (`set_session_option`, so the next Shift+click swaps back), and nothing happens while the
-  session's `model` change or its mode change is pending. Without another recent model it does nothing.
-  Quick chats launch locally on the primary agent, with
+  session's `model` change or its mode change is pending
+  (`AgentsStore::mode_change_pending`). Without another recent model it does nothing. A
+  plain click on a conversation's model (`open_model_picker`) is ignored the same way while
+  its mode change is unconfirmed. Quick chats launch locally on the primary agent, with
   no MCP servers (`LaunchRequest.mcp` is empty); once the chat is open, its compact pane's
   `+` menu attaches servers like any session ([mcp-servers.md](mcp-servers.md)).
 - "Open in main window" (Cmd/Ctrl+Enter) navigates the main pane to the same
@@ -137,8 +139,10 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
 `src/quick/tests.rs` covers summoning, dismissing, quick chats, the session picker and the
 hand-off to the main window, using GPUI's test context and clock (`advance_clock`). It also
 covers the mode's model in the panel: the bar's label following the quick chat's mode, a
-pick becoming that mode's model (and leaving other modes alone), and Shift+click on the
-model before the first prompt, in a conversation and with no other recent model.
+pick becoming that mode's model (and leaving other modes alone) and a recent pick the main
+window's picker lists, Shift+click on the model before the first prompt, in a conversation
+and with no other recent model, and the model control staying busy (no swap, no picker)
+while a mode change is pending.
 
 ## Files
 

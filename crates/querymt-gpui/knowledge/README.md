@@ -51,7 +51,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 
 | File | Purpose |
 |------|---------|
-| `../src/main.rs` | Native and wasm entry points, font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`), shared `run`. |
+| `../src/main.rs` | Native and wasm entry points, the native Clap launch options (`CliArgs`: `--quick`, `--agent`, `--page`, `--version`; kept as a GPUI global for the store and navigation), font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`), shared `run`. |
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape. |
 | `../src/rpc.rs` | JSON-RPC 2.0 client: requests, responses, inbound requests/notifications. |
 | `../src/rpc_log.rs` | Per-agent JSON-RPC recorder for the debug events viewer (Developer mode); redacts `mcpServers` secrets. |
@@ -67,7 +67,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 | `../src/telemetry.rs` | Opt-in OpenTelemetry export (only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set). |
 | `../src/profile_templates.rs` | Curated agent profiles copied into `~/.qmt/profiles` on request. |
 | `../src/util.rs` | Clock, timestamps, labels. |
-| `../build.rs` | Downloads, verifies and caches the pinned IBM Plex fonts for embedding. |
+| `../build.rs` | Downloads, verifies and caches the pinned IBM Plex fonts for embedding; sets the build version (`QMT_BUILD_VERSION`, plus `QMT_CLI_VERSION` with the source revision via `querymt-utils/build_support/version.rs`) and the update channel. |
 
 ## Where decisions are written down
 
@@ -107,7 +107,8 @@ Which change a citation means, by topic:
   mode, the picker's "Recent" group, a session's model following its mode, serialized
   model changes, Shift+click in the quick panel. The code cites it by name ("mode-models",
   `gpui-mode-models`), not by Dn: `src/store.rs`, `src/ui/model_picker.rs`,
-  `src/ui/start.rs`, `src/quick/mod.rs`, `src/quick/panel.rs`.
+  `src/ui/start.rs`, `src/quick/mod.rs`, `src/quick/panel.rs`, and the tests in
+  `src/ui/mode_follow_tests.rs`, `src/quick/tests.rs` and `src/store/open_tests.rs`.
 - **`bundle-qmtcode-and-self-update`**
   (`openspec/changes/bundle-qmtcode-and-self-update/design.md`): bare `qmtcode`
   resolution D4, build channel D6, signed manifest D7, update state machine D8, install

@@ -26,8 +26,9 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   32 physical pixels or less, otherwise the light or dark stencil.
 - Navigation (`src/ui/nav.rs`): a `Route` (page, Sessions tab, Settings section, or a
   session's agent and id) and a back/forward `History`. Code keeps changing the page
-  as before (`go`, `open_ref`, tabs). The initial desktop route comes from `QMT_SESSION`,
-  then `--page` or its `QMT_PAGE` fallback. `QmtApp::sync_route`, called at the top of
+  as before (`go`, `open_ref`, tabs). The initial desktop route (`nav::initial_route(cx)`)
+  comes from `QMT_SESSION`, then `--page` (read from the `CliArgs` global that `main` sets)
+  or its `QMT_PAGE` fallback. `QmtApp::sync_route`, called at the top of
   `render`, reads the route back and records it when it changed, so every way of getting
   somewhere is a history step. Setup and a session still starting are not recorded.
   Travel (`navigate`, `show_route`) marks the entry as restoring: the route it lands on
@@ -286,8 +287,8 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   model the agent moved the session to (the agent keeps its own per-session mode bindings and
   moves the model on every mode change). It writes no preference. A confirmed model change
   writes its key under the mode current at confirmation, unless a mode change is unconfirmed
-  (the shown mode may already be the destination, whose memory the follow reads). Model changes are serialized per
-  session: while `model` is in `pending_options`, `set_option("model", …)` only stores
+  (the shown mode may already be the destination, whose memory the follow reads). Model
+  changes are serialized per session: while `model` is in `pending_options`, `set_option("model", …)` only stores
   `model_wanted` (the last wins) and `send_model_wanted` sends it when the pending one ends,
   success or not, unless the session is on it. The session's model control (the composer's
   model pill, the quick panel's header label, `open_model_picker`, `swap_model`, and
@@ -425,18 +426,18 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density. |
-| `../src/ui/session_view.rs` | Session page, transcript row renderers, composer, `Density`. |
+| `../src/ui/session_view.rs` | Session page, transcript row renderers, composer (its model pill busy while a model or mode change is unconfirmed), `Density`. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
-| `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); the shared composer `+` menu (`add_menu`). |
+| `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
-| `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`), including the agent's own model for a mode, a queued model dropped when the session leaves its mode, and a refused model not remembered. |
+| `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
 | `../src/ui/keys.rs` | Key bindings and the palette (session, command and slash scopes). |
 | `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
-| `../src/ui/nav.rs` | `Route` and its URL paths, back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |
+| `../src/ui/nav.rs` | `Route` and its URL paths, `initial_route` (URL, or `QMT_SESSION` / `--page` / `QMT_PAGE`), back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |
 | `../src/ui/kit.rs` | Small shared presentational helpers. |
 | `../src/ui/md.rs` | Transcript Markdown: styling, code and table cards, the Mermaid card, `Kept` (and its find highlights). |
 | `../src/ui/find.rs` | Find in session: matcher, searchable text, `FindIndex`, and the find bar on `SessionPane`. |
