@@ -26,8 +26,9 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   32 physical pixels or less, otherwise the light or dark stencil.
 - Navigation (`src/ui/nav.rs`): a `Route` (page, Sessions tab, Settings section, or a
   session's agent and id) and a back/forward `History`. Code keeps changing the page
-  as before (`go`, `open_ref`, tabs). The initial desktop route comes from `QMT_SESSION`,
-  then `--page` or its `QMT_PAGE` fallback. `QmtApp::sync_route`, called at the top of
+  as before (`go`, `open_ref`, tabs). The initial desktop route (`nav::initial_route(cx)`)
+  comes from `QMT_SESSION`, then `--page` (read from the `CliArgs` global that `main` sets)
+  or its `QMT_PAGE` fallback. `QmtApp::sync_route`, called at the top of
   `render`, reads the route back and records it when it changed, so every way of getting
   somewhere is a history step. Setup and a session still starting are not recorded.
   Travel (`navigate`, `show_route`) marks the entry as restoring: the route it lands on
@@ -223,14 +224,77 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
 - **Model picker** (`src/ui/model_picker.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For
   `Target::Session` the picker has already set the session's model; for
-  `Target::Launch { agent, local }` the caller handles the event (Start writes the
-  launch preference; the quick panel keeps it for its next chat). The launch's
-  placement determines whether the agent's mesh usage applies. The picker shows
-  remote host and provider-wide grant usage once per provider and peer, and
-  model-specific quotas on their rows. If Recent absorbs the whole provider
-  group, its first matching row shows the shared usage instead. Visible surfaces
-  request these reads after rendering. One wakeup per agent tracks the earliest
-  reset, expiry or retry, rather than notifying the whole store every second.
+  `Target::Launch { agent, local, mode }` the event is all that happens and the caller decides
+  (Start and setup call `choose_launch_model` with the launch mode, the quick panel with
+  its `mode_now`; a delegate route has `mode: None` and writes neither a mode's pick nor
+  `recent_models`). The mode of a `Target::Launch` is only used to resolve the current model
+  (`launch_model(agent, mode)`). A pick with `Target::Session` goes through
+  `AgentsStore::set_session_option`, which calls `note_pick` with the session's mode; the
+  session remembers it for that mode once the agent confirms it.
+  - *Recent group* (no search): `sections` lists the current model, then the delegate's
+    override or `AgentsStore::recent_models(agent)` (the five last picks, from every surface),
+    de-duplicated, five rows at most, headed `Recent`. A listed model is not repeated under
+    its provider (`Kind::{Recent, Provider, Flat}`). No row names a mode.
+  - *Highlight* is a selection key (`cursor: RefCell<Option<String>>`), resolved against
+    `pickable()` at every use, so a refresh or a node leaving cannot move it. `rows()` pins
+    the key it draws the highlight on (the default too), so a reordered list or a model
+    coming back does not move it either. The default
+    (`cursor_at`): first row of the search, else the first recent row that is not the
+    current model, else the current model, else the first row. `model_row` moves it on
+    `on_mouse_move` (not `on_hover`, which fires when rows scroll under a resting pointer);
+    the row has no hover fill of its own. `open`, `clear_query`, `restart_highlight` (setup
+    opening) and a search change clear the key and set `reveal_cursor`, which the next `rows()` turns into a scroll to the default row; so does a highlighted model leaving the list.
+    `rows()` builds the groups once per frame and derives `pickable` and the cursor from
+    that copy (`pickable_of`).
+  - *Search* is one `Kind::Flat` section with no heading and the provider on each row, in
+    `rank_tiered` order (match quality, ties in catalog order). Nothing recent is scored up.
+  - *Usage*: the launch's placement (`local`) determines whether the agent's mesh usage
+    applies. The picker shows remote host and provider-wide grant usage once per provider
+    and peer, on the provider heading, and model-specific quotas on their rows. Where no
+    heading shows the provider (Recent absorbed the whole group, or the flat search list),
+    its first matching row shows the shared usage instead. Visible surfaces request these
+    reads after rendering. One wakeup per agent tracks the earliest reset, expiry or retry,
+    rather than notifying the whole store every second.
+- **Models per mode** (`src/store.rs`): `Prefs::mode_picks` (agent -> mode -> selection key
+  of the model last picked in that mode). `recent_models` (five picks per agent, newest
+  first) and `launch_models` (the model last chosen for new sessions; the fallback for a mode
+  without a pick, and what setup's Model check reads) keep their meaning.
+  `AgentsStore::note_pick(agent, mode: Option<&str>, key)` is the one writer of the first
+  two: it fronts `key` in `recent_models` and, with a mode, sets `mode_picks[agent][mode]`,
+  then saves. Callers: `choose_launch_model(agent, mode, key)` (Start, setup, the quick panel
+  before its first prompt; it also writes `launch_models`) and `set_session_option` for a
+  `model` (a pick in a session, with `SessionView::mode`). `launch`, `send_prompt`, opening a
+  session, the switch after a mode change and delegate picks write nothing. Readers:
+  `mode_pick(agent, mode)` (resolved with `find_model_exact`: a model whose machine is gone is
+  absent), `launch_model(agent, mode)` (`mode_pick`, else `launch_models[agent]` with
+  `find_model`'s bare-id fallback, else the first catalog model; Start (`start_model`), the
+  window header (`chrome.rs`), the picker's chosen row and the quick panel's label all read
+  it, so a mode change shows at once) and `recent_models(agent)`. Deleting an agent drops its
+  `launch_models` and `mode_picks`.
+- **A session follows its mode** (`src/session/open.rs`, `AgentsStore::follow_mode`):
+  `set_session_option` recognises the mode option (an empty `config_id`, or the id of
+  `SessionView::mode_option`), calls `OpenSession::leave_mode(reported)`, which writes the
+  session's *intended model* (the last model change asked for while unconfirmed or waiting,
+  else the reported model) under the current mode in the session's memory and returns it,
+  and passes it as `follow` to `OpenSession::set_option`; that emits
+  `OpenSessionEvent::ModeChanged { mode, before }` only when the agent confirmed the change.
+  `apply_config`, `current_mode_update` and loads never emit it, so a mode change from
+  elsewhere never switches the model. `follow_mode` does nothing when the session is no
+  longer in that mode; otherwise the target is the first of the session's memory for the mode
+  (`OpenSession::mode_model`), `mode_pick`, and `before` that the catalog resolves. It sends
+  the target unless the agent reports the session on it and no model change is pending (a
+  pending one is superseded, so Tab back before it is confirmed still returns), whatever
+  model the agent moved the session to (the agent keeps its own per-session mode bindings and
+  moves the model on every mode change). It writes no preference. A confirmed model change
+  writes its key under the mode current at confirmation, unless a mode change is unconfirmed
+  (the shown mode may already be the destination, whose memory the follow reads). Model
+  changes are serialized per session: while `model` is in `pending_options`, `set_option("model", …)` only stores
+  `model_wanted` (the last wins) and `send_model_wanted` sends it when the pending one ends,
+  success or not, unless the session is on it. The session's model control (the composer's
+  model pill, the quick panel's header label, `open_model_picker`, `swap_model`, and
+  `set_session_option` for `model`) is busy while the mode option is pending
+  (`SessionView::mode_change_pending`), so a pick always belongs to the confirmed mode. A
+  mode change during a running turn sends the same requests as an idle one.
   `PickerFrame::Card` (the main window's modal) has the title, reasoning footer, close
   button and Done; `PickerFrame::Sheet` (the quick panel) is the search row and the list.
   In a compact `SessionPane` the model and effort are the panel header's text and the mode
@@ -240,13 +304,48 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   use it, through `badged_tone` (`BadgeSize::TOOLBAR`, cut out with `surface`). The quick
   panel's bar has no badges: its mode and reasoning are labels in a row under the input
   (see the quick panel's bar in `quick-panel.md`).
-- **Keys** (`src/ui/keys.rs`): actions (`NewSession`, `ToggleCommandPalette`,
-  `UndoWorkspace`, `OpenModelPicker`, `OpenSidebarSession { index }`, …) bound with no key
+- **Keys** (`src/ui/keys.rs`): actions (`NewSession`, `ToggleSessionSwitcher`,
+  `ToggleCommandPalette`, `UndoWorkspace`, `OpenModelPicker`, `OpenSidebarSession { index }`, …) bound with no key
   context so they reach `QmtApp`'s root even with nothing focused; Cmd on macOS, Ctrl
-  elsewhere. Text inputs keep their own deeper bindings. The command palette's entries
+  elsewhere. Text inputs keep their own deeper bindings. On the Setup page the app shortcuts
+  (sidebar, new session, palette, sidebar sessions) do nothing. The palette's entries
   are `PaletteTarget`s; on a session page it offers "Show tools"
   (`PaletteTarget::ShowTools(key)`, keywords mcp / servers / inventory) when
   `session_tools::offered_for` allows, which opens the session's tools sheet.
+- **Palette scopes** (`src/ui/keys.rs`; spec `openspec/specs/command-palette`, design in
+  the archived `gpui-palette-quick-open` change): one overlay, three scopes chosen by the search's
+  first character through the pure `scope_of(query) -> (Scope, text)`; nothing is stored,
+  so deleting the prefix returns to sessions. No prefix: sessions (Cmd/Ctrl+P,
+  `ToggleSessionSwitcher`). `>`: commands, i.e. Actions, Slash commands, Go to
+  (Cmd/Ctrl+Shift+P, `ToggleCommandPalette`, which opens with `>`). `/` or `>/`: the open
+  session's slash commands only (`slash_group`, shared with the command scope). Spaces before
+  a prefix and between `>` and `/` are ignored; the prefix is not matched. A shortcut pressed
+  while the palette shows its scope closes it, in another scope switches to it, over the theme
+  list closes it and puts the previous theme back (`toggle_palette(scope, …)`; switching
+  replaces the search with the scope's prefix). The placeholder names the scope ("Search
+  sessions…", "Search actions, commands and pages…", "Search slash commands…", "Search
+  themes…"). Escape with only a prefix typed closes (the kit's Escape would clear it first).
+  The session scope (`session_rows`, `session_groups`) lists top-level sessions
+  (`SessionSummary::root`) of connected agents from `AgentsStore::all_sessions` (a mesh
+  peer's only when the app lists that peer), not only the sidebar's, ordered by
+  `Nav::shown` (the sessions the main window showed since start, latest first, at most 100,
+  kept by `sync_route`), then `Prefs::recent_sessions`, then open (`SessionSummary::open`)
+  before resolved or archived, then `updated_at` newest first; at most 50 rows
+  (`SESSION_ROWS`), a search ranks all sessions (`rank_tiered`: title, then workspace and
+  agent as keywords) before the cut. A row's description is the workspace, plus `· agent`
+  when more than one agent is connected; archived rows are marked "Archived", resolved ones
+  "Resolved". With an empty search `sync_session_highlight` (on opening and on every query
+  change) puts the highlight on the second row when the first is the session the main
+  window shows and there is another, else on the first; it sets `palette_highlight`, which
+  the next `render_palette` applies after the frame, as the theme list's is. Any other
+  scope or a non-empty search clears a `palette_highlight` not drawn yet, so a highlight
+  meant for the empty session scope never lands on another scope's rows. Rows are built
+  and filtered once per frame in `render_palette` (`scoped_groups`) and their targets kept in
+  `palette_rows`, which Tab (`highlighted_target`), Enter and the theme preview read. The
+  footer shows one line, the first that applies: the Enter/Tab hint (`palette-key-hint`, an
+  available command with optional input highlighted), the scope's empty-state line
+  (`palette-empty`, `empty_line`), the prefix line in the session scope with an empty search
+  (`palette-scope-hint`). Tab does nothing on a session row.
 - **Search** (`src/search.rs`): one frizbee-based fuzzy matcher for every search box. Every
   query word must match within one field (its characters in order, gaps allowed);
   different words may match different fields, and a match in a secondary field
@@ -320,24 +419,25 @@ Settings > Appearance (font pickers, size inputs, presets).
 
 | File | Purpose |
 |------|---------|
-| `../src/ui/mod.rs` | `QmtApp` root view, `Page`, modals, `open_main_window`. |
+| `../src/ui/mod.rs` | `QmtApp` root view, `Page`, modals, palette state, `open_main_window`. |
 | `../src/ui/text_settings.rs` | Settings > Appearance > Text: font pickers, size inputs, presets. |
 | `../src/theme/mod.rs` | Design tokens on the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density. |
-| `../src/ui/session_view.rs` | Session page, transcript row renderers, composer, `Density`. |
+| `../src/ui/session_view.rs` | Session page, transcript row renderers, composer (its model pill busy while a model or mode change is unconfirmed), `Density`. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
-| `../src/ui/start.rs` | Start page composer and launch; the shared composer `+` menu (`add_menu`). |
+| `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |
-| `../src/ui/model_picker.rs` | Shared model picker with reasoning effort. |
-| `../src/ui/keys.rs` | Key bindings and the command palette. |
+| `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
+| `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
+| `../src/ui/keys.rs` | Key bindings and the palette (session, command and slash scopes). |
 | `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
-| `../src/ui/nav.rs` | `Route` and its URL paths, back/forward `History`, browser history, F5 refresh. |
+| `../src/ui/nav.rs` | `Route` and its URL paths, `initial_route` (URL, or `QMT_SESSION` / `--page` / `QMT_PAGE`), back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |
 | `../src/ui/kit.rs` | Small shared presentational helpers. |
 | `../src/ui/md.rs` | Transcript Markdown: styling, code and table cards, the Mermaid card, `Kept` (and its find highlights). |
 | `../src/ui/find.rs` | Find in session: matcher, searchable text, `FindIndex`, and the find bar on `SessionPane`. |

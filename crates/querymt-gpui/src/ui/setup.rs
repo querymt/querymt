@@ -97,6 +97,9 @@ impl QmtApp {
         self.setup.visited = index;
         self.setup.skipped.clear();
         self.close_palette(cx);
+        // The model list starts on its default row, scrolled into view.
+        self.model_picker
+            .update(cx, |picker, _| picker.restart_highlight());
         self.go(Page::Setup, cx);
         if let Some(agent) = self.store.read(cx).primary_agent() {
             self.store.update(cx, |s, cx| s.refresh_extras(&agent, cx));

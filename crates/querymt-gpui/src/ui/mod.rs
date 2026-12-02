@@ -16,6 +16,8 @@ mod mcp_composer;
 mod mcp_servers;
 mod md;
 #[cfg(test)]
+mod mode_follow_tests;
+#[cfg(test)]
 pub(crate) use md::view_style;
 mod mermaid;
 mod mesh;
@@ -345,14 +347,19 @@ pub struct QmtApp {
     /// Focus of the app shell: keeps global shortcuts working when no
     /// control is focused.
     app_focus: FocusHandle,
-    /// Command palette (Ctrl/Cmd+P).
+    /// The palette: sessions (Ctrl/Cmd+P), commands (Ctrl/Cmd+Shift+P or
+    /// `>`) and slash commands (`/`).
     palette: Entity<CommandState>,
     palette_open: bool,
-    /// What the palette lists: commands, or the theme picker (design D12).
+    /// What the palette lists: the scoped search, or the theme picker
+    /// (design D12).
     palette_mode: keys::PaletteMode,
-    /// Row of the theme list to highlight once it has been drawn
-    /// (section, row).
-    theme_highlight: Option<(usize, usize)>,
+    /// Row to highlight once the list has been drawn (section, row): the
+    /// theme in use, or the session before the one shown.
+    palette_highlight: Option<(usize, usize)>,
+    /// The targets of the rows the last frame drew, one list per group, so
+    /// Tab and the theme preview need not build the rows again.
+    palette_rows: std::rc::Rc<Vec<Vec<keys::PaletteTarget>>>,
     /// Selects of the Start Options (Profile, Target): the open one, its
     /// search and highlighted row (one menu is open at a time).
     option_menu: Option<profile_select::OptionMenu>,
@@ -624,8 +631,9 @@ impl QmtApp {
             app_focus,
             palette,
             palette_open: false,
-            palette_mode: keys::PaletteMode::Commands,
-            theme_highlight: None,
+            palette_mode: keys::PaletteMode::Search,
+            palette_highlight: None,
+            palette_rows: Default::default(),
             option_menu: None,
             profile_query,
             profile_cursor: 0,

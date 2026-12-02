@@ -1225,7 +1225,8 @@ impl QmtApp {
                 "Global",
                 vec![
                     (vec![m, "N"], "New session"),
-                    (vec![m, "P"], "Toggle command palette"),
+                    (vec![m, "P"], "Switch session"),
+                    (vec![m, "Shift", "P"], "Toggle command palette"),
                     (vec![m, "B"], "Toggle sidebar"),
                     (vec![m, "1-9"], "Open sidebar session 1-9"),
                     (vec![m, "0"], "Open sidebar session 10"),

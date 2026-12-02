@@ -2127,3 +2127,204 @@ mod after_load {
         assert_eq!(chips(&rig, cx).len(), 1);
     }
 }
+
+/// Each mode has the model last picked in it (change `gpui-mode-models`).
+mod mode_models {
+    use gpui_kit::TestAppContext;
+    use serde_json::{Value, json};
+
+    use super::{Agent, launch, launch_request};
+    use crate::session::SessionView;
+    use crate::session::open::Delivery;
+
+    const MODELS: [&str; 4] = ["inkling-2", "claude-opus-5", "gpt-5", "qwen3"];
+
+    fn agent(cx: &mut TestAppContext) -> Agent {
+        let agent = Agent::new(cx);
+        let entries: Vec<Value> = MODELS
+            .iter()
+            .map(|id| json!({ "id": id, "provider": "p", "model": id }))
+            .collect();
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                crate::store::launch::add_models_for_test(s, json!(entries));
+            })
+        });
+        agent
+    }
+
+    fn picked(cx: &mut TestAppContext, agent: &Agent, mode: &str) -> Option<String> {
+        agent.store.read_with(cx, |s, _| {
+            s.prefs
+                .mode_picks
+                .get("test-agent")
+                .and_then(|m| m.get(mode))
+                .cloned()
+        })
+    }
+
+    /// What picks write: each mode's model and the recent list.
+    fn picks(cx: &mut TestAppContext, agent: &Agent) -> (Value, Value) {
+        agent.store.read_with(cx, |s, _| {
+            (
+                serde_json::to_value(&s.prefs.mode_picks).unwrap(),
+                serde_json::to_value(&s.prefs.recent_models).unwrap(),
+            )
+        })
+    }
+
+    /// Answer everything the agent is asked, and return all requests.
+    fn serve_all(cx: &mut TestAppContext, agent: &Agent) -> Vec<Value> {
+        let mut all = Vec::new();
+        loop {
+            let sent = agent.sent(cx);
+            if sent.is_empty() {
+                return all;
+            }
+            for request in sent {
+                match request["method"].as_str() {
+                    Some("session/new") => {
+                        agent.reply(cx, &request, json!({ "sessionId": "s-new" }))
+                    }
+                    Some("session/prompt") => {}
+                    _ => agent.reply(cx, &request, json!({})),
+                }
+                all.push(request);
+            }
+        }
+    }
+
+    fn adopt(
+        cx: &mut TestAppContext,
+        agent: &Agent,
+        mode: &str,
+        model: &str,
+    ) -> gpui_kit::Entity<crate::session::open::OpenSession> {
+        let mut view = SessionView::new("test-agent", "s", "/w", "t");
+        view.mode = Some(mode.into());
+        view.model = Some(model.into());
+        cx.update(|cx| agent.store.update(cx, |s, cx| s.adopt_for_test(view, cx)))
+    }
+
+    #[gpui_kit::test]
+    fn pick_in_a_session_sets_the_modes_model(cx: &mut TestAppContext) {
+        let agent = agent(cx);
+        let session = adopt(cx, &agent, "plan", "inkling-2");
+        cx.update(|cx| {
+            agent.store.update(cx, |s, cx| {
+                s.set_session_option(&session, "model", "claude-opus-5", cx)
+            })
+        });
+        assert_eq!(picked(cx, &agent, "plan").as_deref(), Some("claude-opus-5"));
+        assert_eq!(picked(cx, &agent, "build"), None);
+        assert_eq!(picked(cx, &agent, "review"), None);
+        let recent = agent
+            .store
+            .read_with(cx, |s, _| s.prefs.recent_models["test-agent"].clone());
+        assert_eq!(recent, ["claude-opus-5"]);
+    }
+
+    #[gpui_kit::test]
+    fn launch_sets_nothing(cx: &mut TestAppContext) {
+        let agent = agent(cx);
+        let before = picks(cx, &agent);
+        let mut request = launch_request("test-agent", "/a", "hello");
+        request.mode = Some("review".into());
+        request.model = Some("gpt-5".into());
+        let started = launch(cx, &agent, request);
+        serve_all(cx, &agent);
+        futures::FutureExt::now_or_never(started)
+            .expect("finished")
+            .expect("a session");
+        assert_eq!(picked(cx, &agent, "review"), None);
+        assert_eq!(picks(cx, &agent), before);
+    }
+
+    #[gpui_kit::test]
+    fn session_starts_on_the_modes_model(cx: &mut TestAppContext) {
+        let agent = agent(cx);
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.note_pick("test-agent", Some("plan"), "claude-opus-5");
+                s.note_pick("test-agent", Some("build"), "inkling-2");
+            })
+        });
+        let mut request = launch_request("test-agent", "/a", "hello");
+        request.mode = Some("plan".into());
+        let started = launch(cx, &agent, request);
+        let sent = serve_all(cx, &agent);
+        let session = futures::FutureExt::now_or_never(started)
+            .expect("finished")
+            .expect("a session");
+        let model: Vec<&Value> = sent
+            .iter()
+            .filter(|r| {
+                r["method"] == "session/set_config_option" && r["params"]["configId"] == "model"
+            })
+            .collect();
+        assert_eq!(model.len(), 1, "{sent:?}");
+        assert_eq!(model[0]["params"]["value"], "claude-opus-5");
+        assert_eq!(
+            session.read_with(cx, |o, _| (o.view.mode.clone(), o.view.model.clone())),
+            (Some("plan".into()), Some("claude-opus-5".into()))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn prompt_sets_nothing(cx: &mut TestAppContext) {
+        let agent = agent(cx);
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.note_pick("test-agent", Some("build"), "inkling-2");
+            })
+        });
+        let before = picks(cx, &agent);
+        // Started by another client on `qwen3`.
+        let session = adopt(cx, &agent, "build", "qwen3");
+        cx.update(|cx| {
+            agent.store.update(cx, |s, cx| {
+                s.send_prompt(&session, "hi".into(), Vec::new(), Delivery::Prompt, cx)
+            })
+        });
+        assert_eq!(picked(cx, &agent, "build").as_deref(), Some("inkling-2"));
+        assert_eq!(picks(cx, &agent), before);
+    }
+
+    #[gpui_kit::test]
+    fn opening_a_session_records_nothing(cx: &mut TestAppContext) {
+        let agent = agent(cx);
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.note_pick("test-agent", Some("plan"), "gpt-5");
+            })
+        });
+        let before = picks(cx, &agent);
+        // A session in Plan mode on `claude-opus-5`, opened and shown.
+        let session = agent.open(cx, "s2");
+        let loads: Vec<Value> = agent
+            .sent(cx)
+            .into_iter()
+            .filter(|r| r["method"] == "session/load")
+            .collect();
+        for load in &loads {
+            agent.reply(
+                cx,
+                load,
+                json!({ "modes": { "currentModeId": "plan", "availableModes": [{ "id": "plan", "name": "Plan" }] },
+                        "configOptions": [{ "id": "model", "name": "Model", "type": "select",
+                            "currentValue": "claude-opus-5",
+                            "options": [{ "value": "claude-opus-5", "name": "claude-opus-5" }] }] }),
+            );
+        }
+        agent.flush(cx);
+        // The session really was loaded and shown in Plan on `claude-opus-5`.
+        assert_eq!(loads.len(), 1, "one session/load");
+        session.read_with(cx, |o, _| {
+            assert_eq!(o.view.mode.as_deref(), Some("plan"));
+            assert_eq!(o.view.model.as_deref(), Some("claude-opus-5"));
+        });
+        drop(session);
+        assert_eq!(picks(cx, &agent), before);
+        assert_eq!(picked(cx, &agent, "plan").as_deref(), Some("gpt-5"));
+    }
+}

@@ -562,7 +562,14 @@ impl QuickPanel {
                 // Before the first prompt the choice is for the next quick
                 // chat; in a session the picker already changed its model.
                 if this.pane.read(cx).session().is_none() {
-                    this.picks.model = Some(key.clone());
+                    // It becomes the mode's model (mode-models), for the
+                    // panel and for sessions started elsewhere alike.
+                    if let Some(agent) = this.store.read(cx).primary_agent() {
+                        let mode = this.mode_now(cx);
+                        this.store.update(cx, |s, cx| {
+                            s.choose_launch_model(&agent, &mode, key.clone(), cx)
+                        });
+                    }
                     this.models.update(cx, |models, cx| {
                         models.close(cx);
                     });
@@ -781,10 +788,23 @@ impl QuickPanel {
     /// panel is about to start.
     pub(crate) fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = match self.pane.read(cx).session().cloned() {
+            // The model control is busy while a mode change is unconfirmed.
+            Some(session)
+                if self
+                    .store
+                    .read(cx)
+                    .mode_change_pending(&session.read(cx).view) =>
+            {
+                return;
+            }
             Some(session) => Target::Session(session),
             None => match self.store.read(cx).primary_agent() {
                 // A new Quick Chat always launches with local placement.
-                Some(agent) => Target::Launch { agent, local: true },
+                Some(agent) => Target::Launch {
+                    agent,
+                    local: true,
+                    mode: Some(self.mode_now(cx)),
+                },
                 None => {
                     self.error = Some(LaunchError::NotConnected.to_string());
                     cx.notify();
@@ -796,6 +816,54 @@ impl QuickPanel {
         self.set_sheet(Sheet::Models, window, cx);
         self.models
             .update(cx, |models, cx| models.open(target, window, cx));
+        cx.notify();
+    }
+
+    /// Shift+click on the model: swap to the first of the agent's recent
+    /// picks that is not the current model, without opening the picker. Before
+    /// the first prompt it is a pick for the next quick chat; in a
+    /// conversation it is a pick for the session (so the next Shift+click
+    /// swaps back). Nothing happens without another model or while a model
+    /// or mode change is unconfirmed.
+    pub(crate) fn swap_model(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        match self.pane.read(cx).session().cloned() {
+            Some(session) => {
+                let o = session.read(cx);
+                if o.view.pending_options.contains("model") || store.mode_change_pending(&o.view) {
+                    return;
+                }
+                let current = store.session_model_key(&o.view);
+                let other = store
+                    .recent_models(o.key.agent.as_str())
+                    .into_iter()
+                    .map(|m| m.key())
+                    .find(|key| Some(key) != current.as_ref());
+                if let Some(key) = other {
+                    self.store.update(cx, |s, cx| {
+                        s.set_session_option(&session, "model", &key, cx)
+                    });
+                }
+            }
+            None => {
+                let Some(agent) = store.primary_agent() else {
+                    return;
+                };
+                let mode = self.mode_now(cx);
+                let current = store
+                    .launch_model(&agent, &mode)
+                    .map(crate::store::Model::key);
+                let other = store
+                    .recent_models(&agent)
+                    .into_iter()
+                    .map(|m| m.key())
+                    .find(|key| Some(key) != current.as_ref());
+                if let Some(key) = other {
+                    self.store
+                        .update(cx, |s, cx| s.choose_launch_model(&agent, &mode, key, cx));
+                }
+            }
+        }
         cx.notify();
     }
 
@@ -1438,7 +1506,8 @@ impl QuickPanel {
             prompt,
             attachments,
             placement: Placement::local(),
-            model: self.picks.model.clone(),
+            // The mode's model, resolved by the launch.
+            model: None,
             reasoning: self.picks.reasoning.clone(),
             mode: self.picks.mode.clone(),
             // A quick chat starts with no MCP servers; once open, its
@@ -1628,10 +1697,20 @@ impl QuickPanel {
         self.folders.read(cx).input_for_test().clone()
     }
 
-    /// The model picked for the next quick chat.
+    /// The key of the model the next quick chat starts on.
     #[cfg(test)]
-    pub(crate) fn model_for_test(&self) -> Option<&str> {
-        self.picks.model.as_deref()
+    pub(crate) fn model_for_test(&self, cx: &App) -> Option<String> {
+        let store = self.store.read(cx);
+        let agent = store.primary_agent()?;
+        store
+            .launch_model(&agent, &self.mode_now(cx))
+            .map(crate::store::Model::key)
+    }
+
+    /// The model label the bar shows.
+    #[cfg(test)]
+    pub(crate) fn model_label_for_test(&self, cx: &App) -> String {
+        self.model_label(cx)
     }
 
     /// What the chrome is.
@@ -1661,17 +1740,13 @@ impl QuickPanel {
         Some((name, Some(cwd).filter(|c| !c.is_empty())))
     }
 
-    /// The model the next quick chat starts on: the panel's choice, else the
-    /// launch default.
+    /// The model the next quick chat starts on: its mode's model.
     fn model_label(&self, cx: &App) -> String {
         let store = self.store.read(cx);
+        let mode = self.mode_now(cx);
         store
             .primary_agent()
-            .and_then(|agent| {
-                store
-                    .model_to_launch(&agent, self.picks.model.as_deref())
-                    .map(|m| m.label.clone())
-            })
+            .and_then(|agent| store.launch_model(&agent, &mode).map(|m| m.label.clone()))
             .unwrap_or_else(|| "Choose model".into())
     }
 
@@ -1888,7 +1963,10 @@ impl QuickPanel {
                         .hover(move |s| s.bg(chip_fill).text_color(hover_text))
                 })
         };
-        let model_tip = format!("{}: change the model", run.model);
+        let model_tip = format!(
+            "{}: change the model. Shift+click: previous model",
+            run.model
+        );
         let model_live = run.can_pick_model && !run.model_pending;
         let model = part("quick-run-model", run.model_pending)
             .child(div().max_w(px(220.)).truncate().child(run.model))
@@ -1896,7 +1974,13 @@ impl QuickPanel {
                 kit::tip_with_key(model_tip.clone(), &OpenModelPicker, window).build(window, cx)
             })
             .when(model_live, |el| {
-                el.on_click(cx.listener(|this, _, window, cx| this.toggle_model_picker(window, cx)))
+                el.on_click(cx.listener(|this, _, window, cx| {
+                    if window.modifiers().shift {
+                        this.swap_model(cx)
+                    } else {
+                        this.toggle_model_picker(window, cx)
+                    }
+                }))
             });
         let efforts = run.efforts;
         let effort = run.effort.map(|effort| {
@@ -1941,14 +2025,7 @@ impl QuickPanel {
 
     /// The model picker in place of the conversation (design D17): no
     /// dimming, card or shadow, on the panel's surface.
-    fn render_model_sheet(&mut self, session: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Before the first prompt the chosen model is the panel's own; in a
-        // session it is the session's.
-        let selected = if session {
-            None
-        } else {
-            self.picks.model.clone().map(Some)
-        };
+    fn render_model_sheet(&mut self, _session: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.hud(cx);
         // What the sheet needs to show its first five models (the rest
         // scroll), read once it is laid out.
@@ -1956,7 +2033,7 @@ impl QuickPanel {
         let probe = Self::measure_with(&self.model_h, cx, measure).into_any_element();
         let sheet = self.models.update(cx, |models, cx| {
             models.set_palette(Some(p));
-            models.set_overrides(None, selected);
+            models.set_overrides(None, None);
             models.card(PickerFrame::Sheet { probe }, cx)
         })?;
         Some(
@@ -2607,14 +2684,22 @@ impl QuickPanel {
                 labels.push(
                     label("quick-model")
                         .tooltip(|window, cx| {
-                            kit::tip_with_key("Model for this chat", &OpenModelPicker, window)
-                                .build(window, cx)
+                            kit::tip_with_key(
+                                "Model for this chat. Shift+click: previous model",
+                                &OpenModelPicker,
+                                window,
+                            )
+                            .build(window, cx)
                         })
                         .child(text(220., model))
                         .child(kit::icon(IconName::ChevronDown, 10., p.dim))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.toggle_model_picker(window, cx)),
-                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if window.modifiers().shift {
+                                this.swap_model(cx)
+                            } else {
+                                this.toggle_model_picker(window, cx)
+                            }
+                        }))
                         .into_any_element(),
                 );
                 // Shown at `auto` too, as the main window's model pill does.

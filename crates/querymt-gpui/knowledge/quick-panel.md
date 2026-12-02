@@ -27,8 +27,20 @@ macOS, Ctrl+Alt+Space elsewhere), off by default (`Prefs.quick.enabled`). Everyt
 - Every opening builds a **new window and a new `SessionPane`** (Compact density) from
   `QuickState`; closing writes the session and draft back. Text inputs belong to a window,
   so panes are not reused across windows.
-- `Picks { model, cwd, reasoning }` are the panel's own: a model picked here never changes
-  what the Start page launches with. Quick chats launch locally on the primary agent, with
+- `Picks { cwd, reasoning, mode }` are the panel's own. `Picks` holds no model: the
+  model of the next quick chat is the mode's model, `launch_model(agent, mode_now)`, which
+  the bar's label, the launch and the picker's chosen row all read. A pick before the first
+  prompt calls `choose_launch_model(agent, mode_now, key)`, so it is the mode's model for the
+  Start page too. Shift+click on the model (`quick-model` in the bar, `quick-run-model` in a
+  conversation's header) is `QuickPanel::swap_model`, which never opens the picker: it takes
+  the first of `recent_models(agent)` (the agent's recent picks, from every surface) that is
+  not the current model. Before the first prompt that is a launch pick
+  (`choose_launch_model` for `mode_now`); in a conversation it is a session pick
+  (`set_session_option`, so the next Shift+click swaps back), and nothing happens while the
+  session's `model` change or its mode change is pending
+  (`AgentsStore::mode_change_pending`). Without another recent model it does nothing. A
+  plain click on a conversation's model (`open_model_picker`) is ignored the same way while
+  its mode change is unconfirmed. Quick chats launch locally on the primary agent, with
   no MCP servers (`LaunchRequest.mcp` is empty); once the chat is open, its compact pane's
   `+` menu attaches servers like any session ([mcp-servers.md](mcp-servers.md)).
 - "Open in main window" (Cmd/Ctrl+Enter) navigates the main pane to the same
@@ -125,14 +137,19 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
 ## Testing
 
 `src/quick/tests.rs` covers summoning, dismissing, quick chats, the session picker and the
-hand-off to the main window, using GPUI's test context and clock (`advance_clock`).
+hand-off to the main window, using GPUI's test context and clock (`advance_clock`). It also
+covers the mode's model in the panel: the bar's label following the quick chat's mode, a
+pick becoming that mode's model (and leaving other modes alone) and a recent pick the main
+window's picker lists, Shift+click on the model before the first prompt, in a conversation
+and with no other recent model, and the model control staying busy (no swap, no picker)
+while a mode change is pending.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `../src/quick/mod.rs` | `QuickHost`, `QuickState`, show/hide/toggle, release timer, enable/disable. |
-| `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers, sizing. |
+| `../src/quick/mod.rs` | `QuickHost`, `QuickState`, `Picks` (no model), show/hide/toggle, release timer, enable/disable. |
+| `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers, `swap_model`, sizing. |
 | `../src/quick/hotkey.rs` | Global shortcut backends and shortcut recording. |
 | `../src/quick/instance.rs` | Single instance socket and `--quick` forwarding. |
 | `../src/quick/tray.rs` | Tray icon (16 px artwork, `packaging/icons/tray.png`) and its menu. |

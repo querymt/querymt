@@ -128,7 +128,7 @@ Reopening the panel SHALL show the session it showed when it was dismissed, with
 - **THEN** it shows session Q at its latest reply
 
 ### Requirement: Quick chat
-The panel SHALL let the user start a new session by typing a prompt and pressing Enter. A quick chat SHALL run on the primary agent with the launch defaults of new sessions (model, mode, reasoning, profile, working directory), and the panel SHALL show which model and directory it uses (and which agent, when several are configured) before the first prompt. The user SHALL be able to change the directory, the model and the reasoning effort of the next quick chat in the panel, by keyboard or mouse, without changing the start page's launch defaults. A quick chat SHALL be an ordinary session, listed in the sidebar like any other.
+The panel SHALL let the user start a new session by typing a prompt and pressing Enter. A quick chat SHALL run on the primary agent with the launch defaults of new sessions (model, mode, reasoning, profile, working directory), and the panel SHALL show which model and directory it uses (and which agent, when several are configured) before the first prompt. The user SHALL be able to change the directory, the model and the reasoning effort of the next quick chat in the panel, by keyboard or mouse; the directory and the reasoning effort are the panel's own and do not change the start page's launch defaults, while the model is the mode's model (mode-models). A quick chat SHALL be an ordinary session, listed in the sidebar like any other.
 
 #### Scenario: Start a quick chat
 - **GIVEN** the panel is open on an empty quick chat and the primary agent is connected
@@ -284,12 +284,12 @@ On every desktop the light along the edge SHALL follow what the agent is doing, 
 - **THEN** the edge is lit but does not move, and it goes off when the run ends, without a finishing lap or a pulse
 
 ### Requirement: Change the model from the panel
-The panel SHALL let the user choose the model it uses, with the same picker as the main window. Before the first prompt the choice SHALL apply to the quick chat the panel is about to start, without changing the model that new sessions started elsewhere use. Inside a session the choice SHALL change that session's model, exactly as the main window does.
+The panel SHALL let the user choose the model it uses, with the same picker as the main window. Before the first prompt the choice SHALL apply to the quick chat the panel is about to start, as the model of its mode (mode-models). Inside a session the choice SHALL change that session's model, exactly as the main window does.
 
 #### Scenario: Model for the next quick chat
 - **GIVEN** the panel is open on an empty quick chat
 - **WHEN** the user picks another model and sends a prompt
-- **THEN** the new session runs on the picked model, and the start page's model for new sessions is unchanged
+- **THEN** the new session runs on the picked model, which is the model of the quick chat's mode from then on (mode-models, quick-panel "The next quick chat's model follows its mode")
 
 #### Scenario: Model of a session shown in the panel
 - **GIVEN** the panel shows an existing session

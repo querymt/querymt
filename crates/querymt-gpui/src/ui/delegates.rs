@@ -1017,7 +1017,7 @@ mod tests {
                     app.go(Page::Session, cx);
                     app.delegates.picking = Some("coder".into());
                     match app.picker_target(cx) {
-                        Some(Target::Launch { agent, local }) => {
+                        Some(Target::Launch { agent, local, .. }) => {
                             assert_eq!(agent, "test-agent");
                             local
                         }
@@ -1038,6 +1038,28 @@ mod tests {
 
     #[gpui_kit::test]
     fn enter_in_delegate_dialog_routes_the_delegate(cx: &mut gpui_kit::TestAppContext) {
+        enter_in_the_dialog(cx);
+    }
+
+    /// The modes' picks and the agent-wide recent list.
+    type ModelPrefs = (
+        std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+        std::collections::HashMap<String, Vec<String>>,
+    );
+
+    /// model-picker / Delegate pick is not a mode's model.
+    #[gpui_kit::test]
+    fn delegate_pick_is_not_a_modes_model(cx: &mut gpui_kit::TestAppContext) {
+        let (before, after) = enter_in_the_dialog(cx);
+        assert_eq!(
+            before, after,
+            "the modes' picks and the recent list are unchanged"
+        );
+    }
+
+    /// Highlight the delegate's route, step down and press Enter; returns the
+    /// model preferences before and after.
+    fn enter_in_the_dialog(cx: &mut gpui_kit::TestAppContext) -> (ModelPrefs, ModelPrefs) {
         use gpui_kit::AppContext as _;
         use gpui_kit::test::TestWindowExt as _;
 
@@ -1085,8 +1107,16 @@ mod tests {
             window.render_frame(cx);
         })
         .unwrap();
-        // The highlight starts on the delegate's current route (`o3`); one
-        // step down is the next model, in the Google group.
+        // The highlight starts on the delegate's current route (`o3`), the
+        // first row of the recent group; one step down is the first model of
+        // the first provider group, `o3` being listed once.
+        let snapshot = |cx: &mut gpui_kit::TestAppContext| {
+            app.read_with(cx, |app, cx| {
+                let prefs = &app.store.read(cx).prefs;
+                (prefs.mode_picks.clone(), prefs.recent_models.clone())
+            })
+        };
+        let before = snapshot(cx);
         let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
         vcx.simulate_keystrokes("down enter");
         let request: serde_json::Value =
@@ -1098,8 +1128,9 @@ mod tests {
                 .or(request["params"]["agent_id"].as_str()),
             Some("coder")
         );
-        assert!(request.to_string().contains("google/gemini-2.5-pro"));
+        assert!(request.to_string().contains("anthropic/claude-sonnet-4-5"));
         // The session's own model request was not sent.
         assert!(requests.try_recv().is_err());
+        (before, snapshot(cx))
     }
 }

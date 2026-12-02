@@ -353,6 +353,42 @@
   `false`. `AgentBuilder::strict_tools` and
   `AgentConfigBuilder::with_strict_mcp_tools` set it from code.
 
+### Changed
+
+- **QueryMT Desktop keeps one model per agent mode (**BREAKING**, behavior, app
+  only).** Per agent and mode the app remembers the model last picked while
+  that mode was current (`mode_picks` in the app's preferences, next to the
+  unchanged `recent_models` and `launch_models`), from the Start page, setup, a
+  session or the quick panel. Only a pick sets it; starting a session, sending
+  a prompt or opening a session sets nothing. The Start page, its header and
+  the quick panel show and launch the launch mode's model, else the model
+  chosen for new sessions, and change it when the mode changes. Changing a
+  session's mode in the app puts the session on the model it last had in that
+  mode, else the mode's model, else the model it had, whatever model the agent
+  moved it to; the next prompt after a switch is sent without the previous
+  model's cache. A mode change made by the agent or another client does not
+  make the app switch the model. A model picked in a session or in the quick
+  panel is now the model of new sessions in that mode and a recent pick; before,
+  only a pick on the Start page or in setup was, and the quick panel's pick was
+  the panel's own. While a mode change is unconfirmed the session's model
+  control is busy. The model picker lists "Recent" (current model first, then
+  the last five picks), starts on the previous model, keeps the highlight on
+  its model when the list changes, follows the mouse, and searches as one flat
+  list ordered by match quality. Shift+click on the quick panel's model swaps
+  to the previous recent pick. No agent, ACP or config change.
+
+- **QueryMT Desktop's palette is split into sessions and commands
+  (**BREAKING**, keyboard, app only).** Cmd/Ctrl+P now switches sessions: it
+  lists the top-level sessions of every connected agent (not only the
+  sidebar's), most recently shown first, with the highlight on the previous
+  session, so Cmd/Ctrl+P, Enter returns to it. Cmd/Ctrl+Shift+P (or typing `>`)
+  runs commands: Actions, Slash commands and Go to, never sessions. `/` lists
+  the open session's slash commands and subcommands only. The search's first
+  character sets the scope; a hint line names the prefixes. Cmd/Ctrl+P no
+  longer lists actions, pages or slash commands until `>` or `/` is typed. On
+  the web a browser may keep Ctrl+Shift+P; commands stay reachable with
+  Ctrl+P and `>`. No agent, ACP or config change.
+
 ### Behavior changes
 
 - **MCP servers a client attaches are no longer hidden by the agent's `tools`

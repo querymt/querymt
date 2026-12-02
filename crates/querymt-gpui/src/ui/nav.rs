@@ -394,6 +394,24 @@ pub(crate) struct Nav {
     refs: HashMap<SessionKey, SessionRef>,
     /// Sessions deleted in this run: the browser may still travel to them.
     gone: HashSet<SessionKey>,
+    /// Sessions the main window showed since the app started, the latest
+    /// first, at most [`SHOWN_LIMIT`] (the palette's session order).
+    pub(crate) shown: Vec<SessionKey>,
+}
+
+/// The most sessions `Nav::shown` remembers.
+const SHOWN_LIMIT: usize = 100;
+
+impl Nav {
+    /// `key` is now shown: move it to the front.
+    pub(crate) fn note_shown(&mut self, key: &SessionKey) {
+        if self.shown.first() == Some(key) {
+            return;
+        }
+        self.shown.retain(|k| k != key);
+        self.shown.insert(0, key.clone());
+        self.shown.truncate(SHOWN_LIMIT);
+    }
 }
 
 impl Nav {
@@ -415,6 +433,7 @@ impl Nav {
             history: history.with_next_id(fresh),
             refs: HashMap::new(),
             gone: HashSet::new(),
+            shown: Vec::new(),
         }
     }
 }
@@ -519,6 +538,7 @@ impl QmtApp {
         if let Route::Session { .. } = route
             && let Some(r) = self.pane.read(cx).current_ref(cx)
         {
+            self.nav.note_shown(&r.key);
             self.nav.refs.insert(r.key.clone(), r);
         }
         let path = route.path();
@@ -983,6 +1003,26 @@ mod tests {
         assert_eq!(h.go(false), Some(Route::Mesh));
         h.record(Route::Mesh);
         assert_eq!(h.go(false), Some(Route::Start));
+    }
+
+    #[test]
+    fn shown_order_moves_the_session_to_the_front() {
+        let key = |s: &str| SessionKey::new("a", s);
+        let mut nav = super::Nav::new(Route::Start, false);
+        for s in ["A", "B", "A"] {
+            nav.note_shown(&key(s));
+        }
+        assert_eq!(nav.shown, [key("A"), key("B")]);
+        // Shown again while first: nothing moves.
+        nav.note_shown(&key("A"));
+        assert_eq!(nav.shown, [key("A"), key("B")]);
+        // Never more than 100 keys, the oldest dropped.
+        for i in 0..150 {
+            nav.note_shown(&key(&format!("s{i}")));
+        }
+        assert_eq!(nav.shown.len(), 100);
+        assert_eq!(nav.shown[0], key("s149"));
+        assert!(!nav.shown.contains(&key("A")));
     }
 
     mod app {

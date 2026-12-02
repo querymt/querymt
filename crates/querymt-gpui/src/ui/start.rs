@@ -671,8 +671,25 @@ impl QmtApp {
         let Some(target) = self.picker_target(cx) else {
             return;
         };
+        // The session's model control is busy while a mode change is
+        // unconfirmed.
+        if let Target::Session(session) = &target
+            && self
+                .store
+                .read(cx)
+                .mode_change_pending(&session.read(cx).view)
+        {
+            return;
+        }
         self.model_picker
             .update(cx, |picker, cx| picker.open(target, window, cx));
+    }
+
+    /// The model the next session starts on: the launch mode's model.
+    pub(super) fn start_model(&self, cx: &App) -> Option<Model> {
+        let store = self.store.read(cx);
+        let agent = self.picker_agent(cx)?;
+        store.launch_model(&agent, store.prefs.mode()).cloned()
     }
 
     /// The start composer's model pill: the chosen model (with the mesh icon
@@ -684,10 +701,7 @@ impl QmtApp {
         let has_models = agent
             .as_deref()
             .is_some_and(|a| !store.models(a).is_empty());
-        let model = agent
-            .as_deref()
-            .and_then(|a| store.launch_model(a))
-            .cloned();
+        let model = self.start_model(cx);
         let label = match (&model, has_models, agent.is_some()) {
             (Some(m), _, _) => m.label.clone(),
             (None, true, _) => "Choose model".into(),
@@ -738,15 +752,19 @@ impl QmtApp {
                 return Some(Target::Launch {
                     agent: key.agent.to_string(),
                     local,
+                    mode: None,
                 });
             }
             return self.pane.read(cx).session().cloned().map(Target::Session);
         }
         let store = self.store.read(cx);
         let local = store.placement().target.is_none();
-        store
-            .primary_agent()
-            .map(|agent| Target::Launch { agent, local })
+        let mode = store.prefs.mode().to_string();
+        store.primary_agent().map(|agent| Target::Launch {
+            agent,
+            local,
+            mode: Some(mode),
+        })
     }
 
     /// Agent whose models the picker lists.
@@ -776,8 +794,10 @@ impl QmtApp {
         if self.page != Page::Session
             && let Some(agent) = self.store.read(cx).primary_agent()
         {
-            self.store
-                .update(cx, |s, cx| s.set_launch_model(&agent, key.to_owned(), cx));
+            self.store.update(cx, |s, cx| {
+                let mode = s.prefs.mode().to_string();
+                s.choose_launch_model(&agent, &mode, key.to_owned(), cx)
+            });
             self.model_picker.update(cx, |picker, cx| {
                 picker.close(cx);
             });
@@ -1668,5 +1688,95 @@ mod launch_option_tests {
             let key = crate::session::open::SessionKey::new("test-agent", "s-new");
             assert_eq!(app.main_key(cx), Some(key));
         });
+    }
+}
+
+/// The model of a new session follows the launch mode (change
+/// `gpui-mode-models`, capability `mode-models`).
+#[cfg(test)]
+mod mode_model_tests {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext};
+
+    use super::{Page, QmtApp};
+    use crate::store::AgentsStore;
+
+    const SONNET: &str = "anthropic/claude-sonnet-4-5";
+    const GPT5: &str = "openai/gpt-5";
+    const O3: &str = "openai/o3";
+
+    fn start(
+        cx: &mut TestAppContext,
+        setup: impl FnOnce(&mut AgentsStore),
+    ) -> (AnyWindowHandle, Entity<QmtApp>) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+            crate::ui::bind_keys(cx);
+        });
+        let mut store = crate::store::launch::models_fixture(0);
+        let _ = store.rpc_for_test("test-agent");
+        setup(&mut store);
+        let (handle, app) = cx.update(|cx| {
+            let store = cx.new(|_| store);
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| QmtApp::new(store, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| {
+                app.go(Page::Start, cx);
+                let prompt = app.prompt.clone();
+                prompt.update(cx, |prompt, cx| prompt.focus(window, cx));
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        (handle, app)
+    }
+
+    /// The model the Start page's control shows, by id.
+    fn shown(cx: &mut TestAppContext, app: &Entity<QmtApp>) -> Option<String> {
+        app.read_with(cx, |app, cx| app.start_model(cx).map(|m| m.id))
+    }
+
+    fn mode(cx: &mut TestAppContext, app: &Entity<QmtApp>) -> String {
+        app.read_with(cx, |app, cx| app.store.read(cx).prefs.mode().to_string())
+    }
+
+    fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, keys: &str) {
+        VisualTestContext::from_window(handle, cx).simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn start_page_shows_the_modes_model(cx: &mut TestAppContext) {
+        let (handle, app) = start(cx, |s| {
+            s.note_pick("test-agent", Some("build"), O3);
+            s.note_pick("test-agent", Some("plan"), SONNET);
+        });
+        assert_eq!(mode(cx, &app), "build");
+        assert_eq!(shown(cx, &app).as_deref(), Some(O3));
+        press(cx, handle, "tab");
+        assert_eq!(mode(cx, &app), "plan");
+        assert_eq!(shown(cx, &app).as_deref(), Some(SONNET));
+        press(cx, handle, "shift-tab");
+        assert_eq!(mode(cx, &app), "build");
+        assert_eq!(shown(cx, &app).as_deref(), Some(O3));
+    }
+
+    #[gpui_kit::test]
+    fn pick_in_plan_leaves_build_alone(cx: &mut TestAppContext) {
+        let (_, app) = start(cx, |s| {
+            s.note_pick("test-agent", Some("build"), O3);
+            s.prefs.launch_mode = "plan".into();
+        });
+        app.update(cx, |app, cx| app.on_model_picked(GPT5, cx));
+        assert_eq!(shown(cx, &app).as_deref(), Some(GPT5));
+        app.update(cx, |app, cx| {
+            app.store.update(cx, |s, cx| s.set_launch_mode("build", cx))
+        });
+        assert_eq!(shown(cx, &app).as_deref(), Some(O3));
     }
 }

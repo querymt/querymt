@@ -1,13 +1,21 @@
-//! The model picker: search, "Recent", models grouped by provider with
-//! context size, input modalities and mesh node, and the reasoning-effort
+//! The model picker: search, "Recent", models grouped by provider
+//! with context size, input modalities and mesh node, and the reasoning-effort
 //! control (design D12).
 //!
 //! One component serves the main window (Start, Session, Setup and the
 //! delegate dialog) and the quick panel. What a pick does depends on its
 //! [`Target`]: a session's model is set by the picker itself; for a launch
 //! the picker only reports the choice, so the caller decides where it goes
-//! (the start page writes the launch preference, the quick panel keeps it for
-//! its next chat).
+//! (Start, setup and the quick panel make it the launch mode's model).
+//!
+//! The target also names the agent mode (`gpui-mode-models`), only to resolve
+//! the current model of a launch (`launch_model(agent, mode)`). With no search
+//! the first group, "Recent", is the current model, then the agent's recent
+//! picks (`recent_models`, or the delegate's own), five rows at most. The
+//! highlight is a selection key, not a row number, so it survives a changed
+//! list; the mouse moves it, and it starts on the first recent row that is
+//! not the current model. While searching, matches are one flat list without
+//! headings, ordered by match quality alone; a recent pick does not move up.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
@@ -27,8 +35,11 @@ use crate::theme::{Palette, palette};
 /// Rows shown per provider group before "N more" (searching shows everything).
 const GROUP_ROW_LIMIT: usize = 40;
 
-/// Label of the recently used models' group.
+/// Label of the recent group.
 const RECENT: &str = "Recent";
+
+/// Most rows of the recent group, the current model included.
+const RECENT_ROWS: usize = 5;
 
 /// Height of the fades at the list's scrolled edges.
 const EDGE_FADE_H: f32 = 14.;
@@ -40,8 +51,13 @@ pub(crate) enum Target {
     Session(Entity<OpenSession>),
     /// The model of a session about to start on `agent`: the picker only
     /// reports the choice. `local` when that session runs on `agent`'s own
-    /// node, so its accounts and mesh grants pay for the model.
-    Launch { agent: String, local: bool },
+    /// node, so its accounts and mesh grants pay for the model. `mode` is
+    /// the launch mode, `None` where no mode applies (a delegate's route).
+    Launch {
+        agent: String,
+        local: bool,
+        mode: Option<String>,
+    },
 }
 
 impl Target {
@@ -108,10 +124,14 @@ pub(crate) struct ModelPicker {
     /// The selection key shown as chosen instead of the target's own.
     /// `Some(None)`: nothing is chosen.
     selected: Option<Option<String>>,
-    /// The row the keyboard is on, as an index among the pickable rows.
-    /// `None` until an arrow key moves it: it then rests on the chosen model
-    /// (or the first one while searching).
-    cursor: Option<usize>,
+    /// The model the highlight is on, by selection key. `None` when the
+    /// picker opens or the search changes, until [`Self::rows`] pins the row
+    /// where the highlight starts; an arrow key or the mouse moves it. When
+    /// that model is no longer listed, the highlight goes back to where it
+    /// starts and stays there, so it does not jump if the model returns.
+    cursor: RefCell<Option<String>>,
+    /// Scroll the highlighted row into view at the next [`Self::rows`].
+    reveal_cursor: Cell<bool>,
     /// Colours in place of the app's, for a host with a look of its own.
     palette: Option<Palette>,
     /// Scroll position of the list in [`Self::card`].
@@ -147,13 +167,52 @@ struct Heading {
     remote: Option<crate::store::remote_usage::RemoteUsage>,
 }
 
-/// One provider group as the list shows it.
+/// What a group of the list holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    /// The recently used models.
+    Recent,
+    /// One provider's models (on one node).
+    Provider,
+    /// Every search match, without a heading.
+    Flat,
+}
+
+/// A group of models before the list cuts it.
+struct Section {
+    label: String,
+    kind: Kind,
+    models: Vec<Model>,
+}
+
+/// One group as the list shows it.
 struct Group {
     label: String,
+    kind: Kind,
     /// The models listed, at most [`GROUP_ROW_LIMIT`] unless searching.
     shown: Vec<Model>,
     /// Models left out, for the "N more" row.
     hidden: usize,
+}
+
+/// How a model row differs from its neighbours.
+struct RowShape<'a> {
+    /// Name the provider (the flat search list has no headings).
+    show_provider: bool,
+    /// The key shown as chosen, and the key the highlight is on.
+    selected: Option<&'a str>,
+    cursor: Option<&'a str>,
+    /// The usage meter at the row's end, when the row carries one.
+    usage: Option<AnyElement>,
+}
+
+/// A row that can be highlighted.
+struct Pickable {
+    key: String,
+    /// Index among the list's children (headings and "N more" rows count).
+    child: usize,
+    /// In the recent group.
+    recent: bool,
 }
 
 impl EventEmitter<ModelPickerEvent> for ModelPicker {}
@@ -178,9 +237,9 @@ impl ModelPicker {
                 cx.subscribe_in(&query, window, |this, _, ev: &InputEvent, _, cx| match ev {
                     InputEvent::PressEnter { .. } => this.pick_cursor(cx),
                     InputEvent::Change => {
-                        // A new list: the keyboard starts at its top again.
-                        this.cursor = None;
-                        this.scroll.scroll_to_item(0);
+                        // A new list: the highlight starts again.
+                        *this.cursor.get_mut() = None;
+                        this.reveal_cursor.set(true);
                         cx.notify();
                     }
                     _ => {}
@@ -194,7 +253,8 @@ impl ModelPicker {
             launch_reasoning: true,
             recent: None,
             selected: None,
-            cursor: None,
+            cursor: RefCell::new(None),
+            reveal_cursor: Cell::new(false),
             palette: None,
             scroll: ScrollHandle::new(),
             sheet_cap: Rc::new(Cell::new(None)),
@@ -268,7 +328,7 @@ impl ModelPicker {
             .update(cx, |s, cx| s.load_accounts(&agent, false, cx));
         self.target = Some(target);
         self.open = true;
-        self.cursor = None;
+        *self.cursor.get_mut() = None;
         self.clear_query(window, cx);
         self.query.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
@@ -283,12 +343,18 @@ impl ModelPicker {
         was
     }
 
-    /// Empty the search field; the keyboard goes back to the chosen model.
+    /// Empty the search field; the highlight goes back to where it starts.
     pub(crate) fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.query
             .update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
-        self.cursor = None;
-        self.scroll.scroll_to_item(0);
+        self.restart_highlight();
+    }
+
+    /// Put the highlight back where it starts, and scroll it into view at
+    /// the next [`Self::rows`] (a host showing the list anew).
+    pub(crate) fn restart_highlight(&mut self) {
+        *self.cursor.get_mut() = None;
+        self.reveal_cursor.set(true);
     }
 
     /// The scroll handle of the list, for hosts that render [`Self::rows`]
@@ -317,19 +383,24 @@ impl ModelPicker {
 
     /// The groups as the list shows them.
     fn groups(&self, cx: &App) -> Vec<Group> {
-        let searching = !self.query.read(cx).value().trim().is_empty();
         self.sections(cx)
             .into_iter()
-            .map(|(label, mut models)| {
-                let shown = if searching || label == RECENT {
-                    models.len()
-                } else {
+            .map(|section| {
+                let Section {
+                    label,
+                    kind,
+                    mut models,
+                } = section;
+                let shown = if kind == Kind::Provider {
                     models.len().min(GROUP_ROW_LIMIT)
+                } else {
+                    models.len()
                 };
                 let hidden = models.len() - shown;
                 models.truncate(shown);
                 Group {
                     label,
+                    kind,
                     shown: models,
                     hidden,
                 }
@@ -340,13 +411,24 @@ impl ModelPicker {
     /// The rows that can be picked, top to bottom: selection key and the
     /// index of the row among the list's children (headers and "N more" rows
     /// count there).
-    fn pickable(&self, cx: &App) -> Vec<(String, usize)> {
+    fn pickable(&self, cx: &App) -> Vec<Pickable> {
+        Self::pickable_of(&self.groups(cx))
+    }
+
+    /// [`Self::pickable`] of groups already built.
+    fn pickable_of(groups: &[Group]) -> Vec<Pickable> {
         let mut out = Vec::new();
         let mut child = 0;
-        for group in self.groups(cx) {
-            child += 1; // the group's header
+        for group in groups {
+            if group.kind != Kind::Flat {
+                child += 1; // the group's header
+            }
             for m in &group.shown {
-                out.push((m.key(), child));
+                out.push(Pickable {
+                    key: m.key(),
+                    child,
+                    recent: group.kind == Kind::Recent,
+                });
                 child += 1;
             }
             if group.hidden > 0 {
@@ -358,19 +440,28 @@ impl ModelPicker {
 
     /// Where the keyboard is among `pickable` rows: where an arrow key put
     /// it, else on the chosen model, else on the first.
-    fn cursor_at(&self, pickable: &[(String, usize)], cx: &App) -> usize {
-        let Some(last) = pickable.len().checked_sub(1) else {
-            return 0;
-        };
-        if let Some(cursor) = self.cursor {
-            return cursor.min(last);
+    fn cursor_at(&self, pickable: &[Pickable], cx: &App) -> usize {
+        if let Some(at) = self
+            .cursor
+            .borrow()
+            .as_ref()
+            .and_then(|key| pickable.iter().position(|r| r.key == *key))
+        {
+            return at;
         }
-        if !self.query.read(cx).value().trim().is_empty() {
+        if pickable.is_empty() || !self.query.read(cx).value().trim().is_empty() {
             return 0;
         }
-        self.agent(cx)
-            .and_then(|agent| self.selected_key(&agent, cx))
-            .and_then(|key| pickable.iter().position(|(k, _)| *k == key))
+        let selected = self
+            .agent(cx)
+            .and_then(|agent| self.selected_key(&agent, cx));
+        pickable
+            .iter()
+            .position(|r| r.recent && Some(&r.key) != selected.as_ref())
+            .or_else(|| {
+                let selected = selected.as_ref()?;
+                pickable.iter().position(|r| r.key == *selected)
+            })
             .unwrap_or(0)
     }
 
@@ -388,12 +479,12 @@ impl ModelPicker {
         } else {
             (at + len - 1) % len
         };
-        self.cursor = Some(to);
+        *self.cursor.get_mut() = Some(pickable[to].key.clone());
         // On the first row show its group's header too.
         if to == 0 {
             self.scroll.scroll_to_item(0);
-        } else if !self.reveal_row(pickable[to].1) {
-            self.scroll.scroll_to_item(pickable[to].1);
+        } else if !self.reveal_row(pickable[to].child) {
+            self.scroll.scroll_to_item(pickable[to].child);
         }
         cx.notify();
         true
@@ -447,15 +538,15 @@ impl ModelPicker {
     fn pick_cursor(&mut self, cx: &mut Context<Self>) {
         let pickable = self.pickable(cx);
         let at = self.cursor_at(&pickable, cx);
-        if let Some((key, _)) = pickable.into_iter().nth(at) {
-            self.pick(key, cx);
+        if let Some(row) = pickable.into_iter().nth(at) {
+            self.pick(row.key, cx);
         }
     }
 
     /// Models for the picker: "Recent" first (when not searching), then
     /// grouped by provider (and node). While searching, models and groups
     /// follow the match order, best first.
-    fn sections(&self, cx: &App) -> Vec<(String, Vec<Model>)> {
+    fn sections(&self, cx: &App) -> Vec<Section> {
         let query = self.query.read(cx).value().trim().to_string();
         let Some(agent) = self.agent(cx) else {
             return vec![];
@@ -466,16 +557,38 @@ impl ModelPicker {
             node: store.model_node_name(&agent, m),
             ..m.clone()
         };
-        let mut sections: Vec<(String, Vec<Model>)> = Vec::new();
+        let mut sections: Vec<Section> = Vec::new();
         let mut taken = std::collections::HashSet::new();
         if query.is_empty() {
-            let recent: Vec<Model> = match &self.recent {
-                Some(recent) => recent.iter().map(named).collect(),
-                None => store.recent_models(&agent).into_iter().map(named).collect(),
+            // The current model first, then the delegate's own recent models
+            // or the agent's recent picks.
+            let mut models: Vec<Model> = Vec::new();
+            let current = self
+                .selected_key(&agent, cx)
+                .and_then(|key| crate::store::find_model(store.models(&agent), &key).cloned());
+            if let Some(current) = current {
+                models.push(named(&current));
+            }
+            let candidates: Vec<Model> = match &self.recent {
+                Some(recent) => recent.clone(),
+                None => store.recent_models(&agent).into_iter().cloned().collect(),
             };
-            if !recent.is_empty() {
-                taken.extend(recent.iter().map(Model::key));
-                sections.push((RECENT.into(), recent));
+            for m in candidates {
+                if models.len() == RECENT_ROWS {
+                    break;
+                }
+                if models.iter().any(|x| x.key() == m.key()) {
+                    continue;
+                }
+                models.push(named(&m));
+            }
+            if !models.is_empty() {
+                taken.extend(models.iter().map(Model::key));
+                sections.push(Section {
+                    label: RECENT.to_string(),
+                    kind: Kind::Recent,
+                    models,
+                });
             }
         }
         let models: Vec<Model> = store
@@ -497,6 +610,17 @@ impl ModelPicker {
                 fields
             },
         );
+        if !query.is_empty() {
+            // One list, best first: `rank_tiered` orders by match quality, ties
+            // in catalog order.
+            let models: Vec<Model> = ranked.iter().map(|&(ix, _)| models[ix].clone()).collect();
+            sections.push(Section {
+                label: String::new(),
+                kind: Kind::Flat,
+                models,
+            });
+            return sections;
+        }
         // Grouped by provider and node ID: two nodes whose names (or short
         // IDs) read the same stay apart. The name is only the heading.
         // `None`: the Recent group, which no model's key matches.
@@ -505,14 +629,20 @@ impl ModelPicker {
             let m = &models[ix];
             let key = Some((m.provider.clone(), m.node_id.clone()));
             match keys.iter().position(|k| *k == key) {
-                Some(at) => sections[at].1.push(m.clone()),
+                Some(at) => {
+                    sections[at].models.push(m.clone());
+                }
                 None => {
                     let label = match &m.node {
                         Some(node) => format!("{} · {node}", m.provider),
                         None => m.provider.clone(),
                     };
                     keys.push(key);
-                    sections.push((label, vec![m.clone()]));
+                    sections.push(Section {
+                        label,
+                        kind: Kind::Provider,
+                        models: vec![m.clone()],
+                    });
                 }
             }
         }
@@ -527,7 +657,11 @@ impl ModelPicker {
         let store = self.store.read(cx);
         match &self.target {
             Some(Target::Session(session)) => store.session_model_key(&session.read(cx).view),
-            _ => store.launch_model(agent).map(Model::key),
+            Some(Target::Launch { mode, .. }) => {
+                let mode = mode.as_deref().unwrap_or_else(|| store.prefs.mode());
+                store.launch_model(agent, mode).map(Model::key)
+            }
+            None => None,
         }
     }
 
@@ -559,10 +693,27 @@ impl ModelPicker {
                 });
             }
         }
-        let pickable = self.pickable(cx);
-        let cursor = pickable
-            .get(self.cursor_at(&pickable, cx))
-            .map(|(key, _)| key.clone());
+        // The list is built once per frame; the rows, the highlight and its
+        // reveal all read this one copy.
+        let pickable = Self::pickable_of(&groups);
+        let at = self.cursor_at(&pickable, cx);
+        // The highlighted model left the list: the highlight goes back to
+        // where it starts, and is brought into view like on opening.
+        let lost = !pickable.is_empty()
+            && self
+                .cursor
+                .borrow()
+                .as_ref()
+                .is_some_and(|key| !pickable.iter().any(|r| r.key == *key));
+        if lost {
+            self.reveal_cursor.set(true);
+        }
+        let cursor = pickable.get(at).map(|row| row.key.clone());
+        // Pin the highlight to the model it is drawn on: a later change of
+        // the list (a refresh, a node joining or leaving) leaves it there.
+        if cursor.is_some() && *self.cursor.borrow() != cursor {
+            *self.cursor.borrow_mut() = cursor.clone();
+        }
         let store = self.store.read(cx);
         let refreshing = store
             .runtime(&agent)
@@ -571,11 +722,12 @@ impl ModelPicker {
         let selected = self.selected_key(&agent, cx);
         let total = pickable.len();
 
-        // Recent has no provider heading of its own. If the normal heading
-        // is missing, show the shared budget on just the first matching row.
+        // Recent and the flat search list have no provider heading of their
+        // own. Where a provider's heading is missing, its shared budget goes
+        // on just its first row.
         let mut shared_usage_shown: std::collections::HashSet<_> = groups
             .iter()
-            .filter(|g| g.label != RECENT)
+            .filter(|g| g.kind == Kind::Provider)
             .map(|g| {
                 let m = &g.shown[0];
                 (m.provider.clone(), m.node_id.clone())
@@ -587,14 +739,18 @@ impl ModelPicker {
         let mut sheet_cap = None;
         for Group {
             label,
+            kind,
             shown: models,
             hidden,
         } in groups
         {
-            let provider = (label != RECENT).then(|| models[0].provider.clone());
+            // Only a provider group has a heading usage; the flat search
+            // list may be empty.
+            let provider = (kind == Kind::Provider).then(|| models[0].provider.clone());
+            let node_id = models.first().and_then(|m| m.node_id.clone());
             let account = provider
                 .as_ref()
-                .filter(|_| models[0].node_id.is_none())
+                .filter(|_| node_id.is_none())
                 .and_then(|provider| {
                     self.store
                         .read(cx)
@@ -606,27 +762,30 @@ impl ModelPicker {
             let remote = provider
                 .as_ref()
                 .filter(|_| direct)
-                .zip(models[0].node_id.as_deref())
+                .zip(node_id.as_deref())
                 .and_then(|(provider, peer)| {
                     self.store
                         .read(cx)
                         .remote_provider_usage(&agent, peer, provider)
                 });
-            let heading = Heading {
-                row: rows.len(),
-                label: label.clone(),
-                provider,
-                count: models.len() + hidden,
-                account,
-                remote,
-            };
-            rows.push(Self::heading(&heading, &p).into_any_element());
-            headings.push(heading);
-            for m in &models {
+            if kind != Kind::Flat {
+                let heading = Heading {
+                    row: rows.len(),
+                    label: label.clone(),
+                    provider,
+                    count: models.len() + hidden,
+                    account,
+                    remote,
+                };
+                rows.push(Self::heading(&heading, &p).into_any_element());
+                headings.push(heading);
+            }
+            let shared = kind != Kind::Provider;
+            for m in models.iter() {
                 let row_key = format!("{label}:{}", m.key());
                 let store = self.store.read(cx);
                 let usage = if m.node_id.is_none() {
-                    if label == RECENT && shared_usage_shown.insert((m.provider.clone(), None)) {
+                    if shared && shared_usage_shown.insert((m.provider.clone(), None)) {
                         store
                             .runtime(&agent)
                             .and_then(|rt| rt.accounts.account(&m.provider))
@@ -635,7 +794,7 @@ impl ModelPicker {
                         None
                     }
                 } else if direct {
-                    let remote = if label == RECENT
+                    let remote = if shared
                         && shared_usage_shown.insert((m.provider.clone(), m.node_id.clone()))
                     {
                         store.remote_usage(&agent, m)
@@ -652,10 +811,14 @@ impl ModelPicker {
                 };
                 rows.push(self.model_row(
                     m,
-                    row_key,
-                    selected.as_deref(),
-                    cursor.as_deref(),
-                    usage,
+                    &label,
+                    RowShape {
+                        show_provider: kind == Kind::Flat,
+                        selected: selected.as_deref(),
+                        cursor: cursor.as_deref(),
+                        usage,
+                    },
+                    &p,
                     cx,
                 ));
                 models_listed += 1;
@@ -677,6 +840,13 @@ impl ModelPicker {
         }
         self.sheet_cap.set(sheet_cap);
         *self.headings.borrow_mut() = headings;
+        if self.reveal_cursor.take() {
+            // Where the highlight starts: in view when the picker opens.
+            match pickable.get(at) {
+                Some(row) if row.child > SHEET_MODEL_ROWS => self.scroll.scroll_to_item(row.child),
+                _ => self.scroll.scroll_to_item(0),
+            }
+        }
         // Until `pinned_list` frames these rows.
         self.pinned.set(false);
         if total == 0 {
@@ -700,17 +870,24 @@ impl ModelPicker {
     fn model_row(
         &self,
         m: &Model,
-        row_key: String,
-        selected: Option<&str>,
-        cursor: Option<&str>,
-        usage: Option<AnyElement>,
+        label: &str,
+        shape: RowShape,
+        p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = self.colours(cx);
         let id = m.key();
+        let RowShape {
+            show_provider,
+            selected,
+            cursor,
+            usage,
+        } = shape;
         let is_selected = selected == Some(id.as_str());
         let is_cursor = cursor == Some(id.as_str());
         let hover = p.card_hover;
+        let provider = show_provider.then(|| m.provider.clone());
+        let row_key = format!("{label}:{id}");
+        let hover_key = id.clone();
         let known = !m.modalities.is_empty();
         let modalities: Vec<String> = if known {
             m.modalities.clone()
@@ -722,6 +899,7 @@ impl ModelPicker {
             None => "Context size unknown".to_string(),
         };
         let detail_color = if is_selected { p.muted } else { p.dim };
+        let p = *p;
         h_flex()
             .id(kit::keyed("model-row", row_key.clone()))
             .cursor_pointer()
@@ -731,7 +909,6 @@ impl ModelPicker {
             .rounded(px(8.))
             .cursor_pointer()
             .items_start()
-            .hover(move |el| el.bg(hover))
             .when(is_selected, |el| el.bg(p.card))
             .when(is_cursor, |el| el.bg(hover))
             .child(
@@ -774,6 +951,14 @@ impl ModelPicker {
                         h_flex()
                             .gap_2p5()
                             .children(usage)
+                            .when_some(provider, |el, provider| {
+                                el.child(
+                                    h_flex()
+                                        .gap_1()
+                                        .child(kit::provider_icon(&provider, 11., detail_color))
+                                        .child(provider),
+                                )
+                            })
                             .when_some(m.node.clone(), |el, node| {
                                 el.child(
                                     h_flex()
@@ -824,6 +1009,14 @@ impl ModelPicker {
                             })),
                     ),
             )
+            // The highlight follows the mouse. Not `on_hover`: that fires
+            // too when rows scroll under a resting pointer.
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.cursor.get_mut().as_deref() != Some(hover_key.as_str()) {
+                    *this.cursor.get_mut() = Some(hover_key.clone());
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, _, _, cx| this.pick(id.clone(), cx)))
             .into_any_element()
     }
@@ -1534,7 +1727,7 @@ mod tests {
         picker(cx, rig).read_with(cx, |picker, cx| {
             let pickable = picker.pickable(cx);
             let at = picker.cursor_at(&pickable, cx);
-            pickable[at].0.clone()
+            pickable[at].key.clone()
         })
     }
 
@@ -1563,7 +1756,7 @@ mod tests {
         // Groups follow their best match, and Recent is hidden while searching.
         rig.app.update(cx, |app, cx| {
             app.store.update(cx, |s, cx| {
-                s.set_launch_model("test-agent", "openai/o3".into(), cx)
+                s.choose_launch_model("test-agent", "build", "openai/o3".into(), cx)
             })
         });
         search(cx, &rig, "");
@@ -1579,8 +1772,10 @@ mod tests {
                 .launch_models
                 .insert("test-agent".into(), "openai/gpt-5-mini".into());
         });
-        // Recent is empty (nothing was picked), so the model sits in its provider group.
+        // Nothing else was used recently: the current model leads the recent
+        // group, is highlighted, and its row is in view.
         assert_eq!(highlighted(cx, &rig), "openai/gpt-5-mini");
+        assert!(row_in_view(cx, &rig));
     }
 
     /// Regression: `op` listed an openrouter model first, on the provider's
@@ -1630,16 +1825,17 @@ mod tests {
         search(cx, &rig, "op");
         let found = listed(cx, &rig);
         // Both openrouter models match through the provider, but only the
-        // opus has `op` in its own name: it leads its group, and the group,
-        // with the best match of the list, leads the picker.
-        assert_eq!(
-            found[..2],
-            [
-                "openrouter/anthropic/claude-opus-4",
-                "openrouter/thinkingmachines/inkling-2-mini"
-            ],
+        // opus has `op` in its own name: it leads the flat list, and the
+        // inkling, matching on the provider alone, comes after it.
+        let at = |id: &str| found.iter().position(|f| f == id).expect(id);
+        assert_eq!(found[0], "openrouter/anthropic/claude-opus-4", "{found:?}");
+        assert!(
+            at("openrouter/anthropic/claude-opus-4")
+                < at("openrouter/thinkingmachines/inkling-2-mini"),
             "{found:?}"
         );
+        // One list: no group headings while searching.
+        assert_eq!(headings(cx, &rig), [String::new()]);
     }
 
     #[gpui_kit::test]
@@ -1708,14 +1904,15 @@ mod tests {
 
     /// A mesh peer's provider shares its host account and provider-wide
     /// quotas on the heading, once; a row shows only a quota set on that
-    /// model, and an alert icon once it blocks. Launching on another node:
-    /// that node pays, so neither shows this machine's budget.
+    /// model, and an alert icon once it blocks. The search list has no
+    /// headings: the shared budget goes on the provider's first row.
+    /// Launching on another node: that node pays, so neither shows this
+    /// machine's budget.
     #[gpui_kit::test]
     fn remote_usage_sits_on_the_provider_unless_set_per_model(cx: &mut TestAppContext) {
         const HEADING: &str = "remote-heading-usage:provider \u{b7} \
             inference-gpu-worker-07.eu-central-1.research.example.test:meter";
-        const SHOWN: [&str; 3] = [
-            HEADING,
+        const SHOWN: [&str; 2] = [
             "remote-usage:provider/model-0:meter",
             "remote-usage:provider/model-2:blocked",
         ];
@@ -1732,11 +1929,25 @@ mod tests {
                 .debug_bounds(selector)
                 .is_some()
         };
-        search(cx, &rig, "provider/model");
+        assert!(shown(cx, HEADING), "the provider heading carries it");
         for selector in SHOWN {
             assert!(shown(cx, selector), "{selector}");
         }
         for selector in HIDDEN {
+            assert!(!shown(cx, selector), "{selector}");
+        }
+
+        // Searching: no heading, so the provider's first row carries what
+        // the heading did; the other rows keep only their own quotas.
+        search(cx, &rig, "provider/model");
+        assert!(!shown(cx, HEADING), "the search list has no headings");
+        let first = listed(cx, &rig)[0].clone();
+        assert_eq!(first, "provider/model-1");
+        for selector in SHOWN {
+            assert!(shown(cx, selector), "{selector}");
+        }
+        assert!(shown(cx, "remote-usage:provider/model-1:meter"));
+        for selector in &HIDDEN[1..] {
             assert!(!shown(cx, selector), "{selector}");
         }
 
@@ -1949,7 +2160,7 @@ mod tests {
             .unwrap();
         picker(cx, &rig).read_with(cx, |picker, cx| {
             let pickable = picker.pickable(cx);
-            let ix = pickable[picker.cursor_at(&pickable, cx)].1;
+            let ix = pickable[picker.cursor_at(&pickable, cx)].child;
             let list = picker.scroll.bounds();
             let row = picker.scroll.bounds_for_item(ix).expect("row laid out");
             let offset = picker.scroll.offset().y;
@@ -1981,7 +2192,7 @@ mod tests {
             draw(cx);
             picker(cx, &rig).read_with(cx, |picker, cx| {
                 let pickable = picker.pickable(cx);
-                let ix = pickable[picker.cursor_at(&pickable, cx)].1;
+                let ix = pickable[picker.cursor_at(&pickable, cx)].child;
                 let list = picker.scroll.bounds();
                 let row = picker.scroll.bounds_for_item(ix).expect("row laid out");
                 let offset = picker.scroll.offset().y;
@@ -2027,7 +2238,7 @@ mod tests {
             draw(cx);
             picker(cx, &rig).read_with(cx, |picker, cx| {
                 let pickable = picker.pickable(cx);
-                let ix = pickable[picker.cursor_at(&pickable, cx)].1;
+                let ix = pickable[picker.cursor_at(&pickable, cx)].child;
                 let list = picker.scroll.bounds();
                 let row = picker.scroll.bounds_for_item(ix).expect("row laid out");
                 let offset = picker.scroll.offset().y;
@@ -2068,16 +2279,445 @@ mod tests {
         assert!(is_open(cx, &rig));
     }
 
+    /// model-picker / Enter on the Start page: the pick is the launch mode's model.
     #[gpui_kit::test]
-    fn enter_on_start_sets_the_launch_model(cx: &mut TestAppContext) {
-        let rig = rig(cx, 0, Page::Start, |_| {});
+    fn enter_on_the_start_page(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |s| s.prefs.launch_mode = "plan".into());
         search(cx, &rig, "sonnet");
         keys(cx, &rig, "enter");
         rig.app.read_with(cx, |app, cx| {
-            let model = app.store.read(cx).launch_model("test-agent").unwrap();
+            let store = app.store.read(cx);
+            let model = store.launch_model("test-agent", "plan").unwrap();
             assert_eq!(model.id, "anthropic/claude-sonnet-4-5");
+            assert_eq!(
+                store.prefs.mode_picks["test-agent"]["plan"],
+                "anthropic/claude-sonnet-4-5"
+            );
+            assert!(!store.prefs.mode_picks["test-agent"].contains_key("build"));
+            assert_eq!(
+                store.prefs.recent_models["test-agent"][0],
+                "anthropic/claude-sonnet-4-5"
+            );
         });
         assert!(!is_open(cx, &rig));
+    }
+
+    const SONNET: &str = "anthropic/claude-sonnet-4-5";
+    const GPT5: &str = "openai/gpt-5";
+    const MINI: &str = "openai/gpt-5-mini";
+    const O3: &str = "openai/o3";
+
+    /// Seed the agent's recent picks, oldest first (no mode).
+    fn recent(store: &mut AgentsStore, keys: &[&str]) {
+        for key in keys {
+            store.note_pick("test-agent", None, key);
+        }
+    }
+
+    /// A session in `mode` on `model` (the Session page).
+    fn in_mode(mode: &'static str, model: Option<&'static str>) -> impl FnOnce(&mut SessionView) {
+        move |view| {
+            view.mode = Some(mode.into());
+            view.model = model.map(str::to_owned);
+        }
+    }
+
+    /// The first group: its heading and the ids of its rows.
+    fn first_group(cx: &mut TestAppContext, rig: &Rig) -> (String, Vec<String>) {
+        picker(cx, rig).read_with(cx, |picker, cx| {
+            let group = picker.groups(cx).into_iter().next().expect("a group");
+            let rows = group.shown.iter().map(|m| m.id.clone()).collect();
+            (group.label, rows)
+        })
+    }
+
+    /// The scroller's rows' bounds fit inside the scroller (after a frame).
+    fn row_in_view(cx: &mut TestAppContext, rig: &Rig) -> bool {
+        cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        picker(cx, rig).read_with(cx, |picker, cx| {
+            let pickable = picker.pickable(cx);
+            let child = pickable[picker.cursor_at(&pickable, cx)].child;
+            let list = picker.scroll.bounds();
+            let row = picker.scroll.bounds_for_item(child).expect("row laid out");
+            let offset = picker.scroll.offset().y;
+            row.top() + offset >= list.top() && row.bottom() + offset <= list.bottom()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn recent_group_in_a_session(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            0,
+            Page::Session,
+            |s| recent(s, &[GPT5, MINI, SONNET]),
+            in_mode("plan", Some(MINI)),
+        );
+        let (heading, rows) = first_group(cx, &rig);
+        assert_eq!(heading, "Recent");
+        // The current model first, then the picks, newest first.
+        assert_eq!(rows, [MINI, SONNET, GPT5]);
+        // The highlight starts on the previous model, not the current one.
+        assert_eq!(highlighted(cx, &rig), SONNET);
+    }
+
+    #[gpui_kit::test]
+    fn recent_group_in_the_delegate_dialog(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |_| {});
+        // What the delegate dialog sets: no mode, its own recent models and route.
+        let models = rig.app.read_with(cx, |app, cx| {
+            let store = app.store.read(cx);
+            [O3, GPT5]
+                .iter()
+                .map(|id| {
+                    store
+                        .models("test-agent")
+                        .iter()
+                        .find(|m| m.id == *id)
+                        .unwrap()
+                        .clone()
+                })
+                .collect::<Vec<_>>()
+        });
+        picker(cx, &rig).update(cx, |picker, _| {
+            picker.set_target(Some(super::Target::Launch {
+                agent: "test-agent".into(),
+                local: true,
+                mode: None,
+            }));
+            picker.set_overrides(Some(models), Some(Some(MINI.into())));
+        });
+        let (heading, rows) = first_group(cx, &rig);
+        assert_eq!(heading, "Recent");
+        assert_eq!(rows, [MINI, O3, GPT5]);
+    }
+
+    #[gpui_kit::test]
+    fn recent_model_is_not_repeated_under_its_provider(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            0,
+            Page::Session,
+            |s| recent(s, &[SONNET]),
+            in_mode("plan", Some(MINI)),
+        );
+        let (_, rows) = first_group(cx, &rig);
+        assert!(rows.iter().any(|id| id == SONNET));
+        let all = listed(cx, &rig);
+        assert_eq!(all.iter().filter(|id| *id == SONNET).count(), 1, "{all:?}");
+        assert_eq!(all.iter().filter(|id| *id == MINI).count(), 1, "{all:?}");
+    }
+
+    #[gpui_kit::test]
+    fn no_recent_group(cx: &mut TestAppContext) {
+        let rig = rig_with(cx, 0, Page::Session, |_| {}, in_mode("build", None));
+        picker(cx, &rig).read_with(cx, |picker, cx| {
+            let first = picker.groups(cx).into_iter().next().unwrap();
+            assert_eq!(first.kind, super::Kind::Provider);
+            assert_eq!(first.label, "anthropic");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn picker_opens_on_the_previous_model(cx: &mut TestAppContext) {
+        let rig = rig_with(
+            cx,
+            0,
+            Page::Session,
+            |s| recent(s, &[SONNET, MINI]),
+            in_mode("build", Some(MINI)),
+        );
+        assert_eq!(highlighted(cx, &rig), SONNET);
+        keys(cx, &rig, "enter");
+        cx.run_until_parked();
+        let request: serde_json::Value =
+            serde_json::from_str(&rig.requests.try_recv().unwrap()).unwrap();
+        assert_eq!(request["params"]["configId"], "model");
+        assert_eq!(request["params"]["value"], SONNET);
+    }
+
+    #[gpui_kit::test]
+    fn the_current_model_is_in_view_when_the_picker_opens(cx: &mut TestAppContext) {
+        let rig = rig(cx, 30, Page::Start, |s| {
+            s.prefs
+                .launch_models
+                .insert("test-agent".into(), "bulk/m25".into());
+        });
+        assert_eq!(highlighted(cx, &rig), "bulk/m25");
+        assert!(row_in_view(cx, &rig));
+    }
+
+    /// The scroll position of an earlier opening does not hide the highlight
+    /// of the next one.
+    #[gpui_kit::test]
+    fn highlight_is_in_view_when_the_picker_opens(cx: &mut TestAppContext) {
+        let rig = rig(cx, 30, Page::Start, |_| {});
+        let scroll = picker(cx, &rig).read_with(cx, |p, _| p.scroll.clone());
+        scroll.set_offset(gpui_kit::point(gpui_kit::px(0.), -gpui_kit::px(900.)));
+        cx.update_window(rig.handle, |_, window, cx| {
+            rig.app.update(cx, |app, cx| {
+                app.model_picker.update(cx, |picker, cx| {
+                    picker.close(cx);
+                });
+                app.open_model_picker(window, cx);
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert!(row_in_view(cx, &rig));
+        assert_eq!(scroll.offset().y, gpui_kit::px(0.), "back at the top");
+    }
+
+    #[gpui_kit::test]
+    fn refresh_while_open(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |_| {});
+        for _ in 0..10 {
+            if highlighted(cx, &rig) == GPT5 {
+                break;
+            }
+            keys(cx, &rig, "down");
+        }
+        assert_eq!(highlighted(cx, &rig), GPT5);
+        // A refresh brings three models that sort above it.
+        rig.app.update(cx, |app, cx| {
+            app.store.update(cx, |s, cx| {
+                crate::store::launch::add_models_for_test(
+                    s,
+                    json!([
+                        { "id": "new/a", "label": "New A", "provider": "new" },
+                        { "id": "new/b", "label": "New B", "provider": "new" },
+                        { "id": "new/c", "label": "New C", "provider": "new" },
+                    ]),
+                );
+                s.runtime_mut_for_test("test-agent").models.rotate_right(3);
+                cx.notify();
+            })
+        });
+        assert_eq!(highlighted(cx, &rig), GPT5);
+        keys(cx, &rig, "enter");
+        rig.app.read_with(cx, |app, cx| {
+            let model = app
+                .store
+                .read(cx)
+                .launch_model("test-agent", "build")
+                .unwrap();
+            assert_eq!(model.id, GPT5);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn highlighted_model_disappears(cx: &mut TestAppContext) {
+        let key = crate::store::model_key("codex/remote", Some("peer-thor"));
+        let rig = rig(cx, 0, Page::Start, |store| {
+            crate::store::launch::add_models_for_test(
+                store,
+                json!([{ "id": "codex/remote", "label": "Remote", "provider": "codex",
+                         "node_id": "peer-thor", "node_label": "thor" }]),
+            )
+        });
+        picker(cx, &rig).update(cx, |picker, _| *picker.cursor.get_mut() = Some(key.clone()));
+        assert_eq!(highlighted(cx, &rig), key);
+        // `thor` leaves the mesh.
+        rig.app.update(cx, |app, cx| {
+            app.store.update(cx, |s, cx| {
+                s.runtime_mut_for_test("test-agent")
+                    .models
+                    .retain(|m| m.node_id.is_none());
+                cx.notify();
+            })
+        });
+        // Back where it starts when the picker opens: the current model.
+        assert_eq!(highlighted(cx, &rig), SONNET);
+        assert_eq!(cursor(cx, &rig), 0);
+        // Drawn there, it stays there when `thor` comes back.
+        assert!(is_open(cx, &rig));
+        cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        rig.app.update(cx, |app, cx| {
+            app.store.update(cx, |s, cx| {
+                crate::store::launch::add_models_for_test(
+                    s,
+                    json!([{ "id": "codex/remote", "label": "Remote", "provider": "codex",
+                             "node_id": "peer-thor", "node_label": "thor" }]),
+                );
+                cx.notify();
+            })
+        });
+        assert_eq!(highlighted(cx, &rig), SONNET);
+    }
+
+    /// When the highlighted model leaves a scrolled list, the row the
+    /// highlight returns to is brought into view.
+    #[gpui_kit::test]
+    fn the_returned_highlight_is_in_view(cx: &mut TestAppContext) {
+        let key = crate::store::model_key("codex/remote", Some("peer-thor"));
+        let rig = rig(cx, 30, Page::Start, |store| {
+            crate::store::launch::add_models_for_test(
+                store,
+                json!([{ "id": "codex/remote", "label": "Remote", "provider": "codex",
+                         "node_id": "peer-thor", "node_label": "thor" }]),
+            )
+        });
+        picker(cx, &rig).update(cx, |picker, _| *picker.cursor.get_mut() = Some(key.clone()));
+        let scroll = picker(cx, &rig).read_with(cx, |p, _| p.scroll.clone());
+        cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        scroll.set_offset(gpui_kit::point(gpui_kit::px(0.), -gpui_kit::px(900.)));
+        rig.app.update(cx, |app, cx| {
+            app.store.update(cx, |s, cx| {
+                s.runtime_mut_for_test("test-agent")
+                    .models
+                    .retain(|m| m.node_id.is_none());
+                cx.notify();
+            })
+        });
+        cx.update_window(rig.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(highlighted(cx, &rig), SONNET);
+        assert!(row_in_view(cx, &rig));
+    }
+
+    /// The position (window coordinates) of the middle of the model row `n`.
+    fn row_centre(
+        cx: &mut TestAppContext,
+        rig: &Rig,
+        n: usize,
+    ) -> gpui_kit::Point<gpui_kit::Pixels> {
+        cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        picker(cx, rig).read_with(cx, |picker, cx| {
+            let child = picker.pickable(cx)[n].child;
+            picker
+                .scroll
+                .bounds_for_item(child)
+                .expect("row laid out")
+                .center()
+        })
+    }
+
+    fn move_mouse(cx: &mut TestAppContext, rig: &Rig, at: gpui_kit::Point<gpui_kit::Pixels>) {
+        VisualTestContext::from_window(rig.handle, cx).simulate_mouse_move(
+            at,
+            None,
+            gpui_kit::Modifiers::none(),
+        );
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn hover_then_enter(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |_| {});
+        assert_eq!(cursor(cx, &rig), 0);
+        let fourth = picker(cx, &rig).read_with(cx, |p, cx| p.pickable(cx)[3].key.clone());
+        let at = row_centre(cx, &rig, 3);
+        move_mouse(cx, &rig, at);
+        // One highlight, on the row under the mouse (the fill follows it).
+        assert_eq!(highlighted(cx, &rig), fourth);
+        assert_eq!(cursor(cx, &rig), 3);
+        keys(cx, &rig, "enter");
+        rig.app.read_with(cx, |app, cx| {
+            let model = app
+                .store
+                .read(cx)
+                .launch_model("test-agent", "build")
+                .unwrap();
+            assert_eq!(model.key(), fourth);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn arrow_keys_with_a_resting_mouse(cx: &mut TestAppContext) {
+        let rig = rig(cx, 30, Page::Start, |_| {});
+        let at = row_centre(cx, &rig, 1);
+        move_mouse(cx, &rig, at);
+        assert_eq!(cursor(cx, &rig), 1);
+        for _ in 0..3 {
+            keys(cx, &rig, "down");
+        }
+        // The list scrolled under the resting mouse; the highlight is three
+        // models further down, not on the row under the mouse.
+        cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        assert_eq!(cursor(cx, &rig), 4);
+    }
+
+    /// Models for the search ranking tests: `claude-sonnet-4` ahead of the
+    /// fixture's `claude-sonnet-4-5` in the catalog.
+    fn with_sonnet_4(store: &mut AgentsStore) {
+        crate::store::launch::add_models_for_test(
+            store,
+            json!([{ "id": "anthropic/claude-sonnet-4", "label": "Claude Sonnet 4",
+                     "provider": "anthropic" }]),
+        );
+        store
+            .runtime_mut_for_test("test-agent")
+            .models
+            .rotate_right(1);
+    }
+
+    #[gpui_kit::test]
+    fn one_list_across_providers(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |store| {
+            let mut extra = vec![json!({ "id": "openrouter/anthropic/claude-sonnet-4-5",
+                "label": "Claude Sonnet 4.5", "provider": "openrouter" })];
+            extra.extend((0..10).map(|i| {
+                json!({ "id": format!("openrouter/vendor/songbird-{i}"),
+                        "label": format!("Songbird {i}"), "provider": "openrouter" })
+            }));
+            crate::store::launch::add_models_for_test(store, json!(extra));
+        });
+        search(cx, &rig, "sonnet 4 5");
+        let found = listed(cx, &rig);
+        let mut first_two = found[..2].to_vec();
+        first_two.sort();
+        assert_eq!(
+            first_two,
+            [
+                "anthropic/claude-sonnet-4-5",
+                "openrouter/anthropic/claude-sonnet-4-5"
+            ],
+            "{found:?}"
+        );
+        // One list, no heading, and every row names its provider.
+        picker(cx, &rig).read_with(cx, |picker, cx| {
+            let groups = picker.groups(cx);
+            assert_eq!(groups.len(), 1);
+            assert_eq!(groups[0].kind, super::Kind::Flat);
+        });
+        assert_eq!(headings(cx, &rig), [String::new()]);
+    }
+
+    #[gpui_kit::test]
+    fn a_recent_pick_does_not_move_up(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |store| {
+            crate::store::launch::add_models_for_test(
+                store,
+                json!([{ "id": "google/gemini-pro-t5", "label": "Gemini Pro T5",
+                         "provider": "google" }]),
+            );
+            recent(store, &["google/gemini-pro-t5"]);
+        });
+        search(cx, &rig, "gpt5");
+        let found = listed(cx, &rig);
+        let at = |id: &str| found.iter().position(|f| f == id).expect(id);
+        assert!(at(GPT5) < at("google/gemini-pro-t5"), "{found:?}");
+    }
+
+    /// `with_sonnet_4` puts the shorter name first in the catalog; a recent
+    /// pick of the longer one does not change that.
+    #[gpui_kit::test]
+    fn a_recent_pick_keeps_the_match_order(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |store| {
+            with_sonnet_4(store);
+            recent(store, &[SONNET]);
+        });
+        search(cx, &rig, "sonnet");
+        assert_eq!(listed(cx, &rig)[0], "anthropic/claude-sonnet-4");
     }
 
     /// Whether the page's prompt (Start's or the session's) has the focus.

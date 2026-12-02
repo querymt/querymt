@@ -10,6 +10,7 @@
 // later groups of this change.
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
@@ -202,6 +203,12 @@ pub(crate) enum OpenSessionEvent {
     /// The session stopped running (a turn ended, from this client or
     /// another): a held MCP change can go out.
     Idle,
+    /// The user changed the session's mode in this app and the agent
+    /// confirmed it. Changes that arrive from the agent, another client or a
+    /// load never emit this: the model follows only the user's own change.
+    /// `before` is the model (selection key) the session had, or had last
+    /// been asked to change to, when the user changed the mode.
+    ModeChanged { mode: String, before: String },
     /// The user stopped the run: its pending requests are moot.
     Cancelled,
 }
@@ -220,6 +227,23 @@ pub(crate) struct OpenSession {
     load_seq: u64,
     /// `view.running()` at the last [`Self::note_run_state`].
     was_running: bool,
+    /// The model (selection key) this session last had in each mode (mode
+    /// id -> key), since it was opened: written when the user leaves a mode
+    /// and when the agent confirms a model change, never for a request.
+    mode_models: HashMap<String, String>,
+    /// A model change asked for while another is unconfirmed. Only the last
+    /// one waiting is sent, and only when the session is not on it.
+    model_wanted: Option<WantedModel>,
+    /// The model (selection key) of the model change in flight.
+    model_inflight: Option<String>,
+}
+
+/// A model change waiting for the one in flight.
+struct WantedModel {
+    /// Selection key.
+    key: String,
+    /// Catalog entry, when the key resolves.
+    model: Option<Model>,
 }
 
 impl EventEmitter<OpenSessionEvent> for OpenSession {}
@@ -233,7 +257,37 @@ impl OpenSession {
             link,
             mcp,
             load_seq: 0,
+            mode_models: HashMap::new(),
+            model_wanted: None,
+            model_inflight: None,
         }
+    }
+
+    /// The model (selection key) the session last had in `mode`.
+    pub(crate) fn mode_model(&self, mode: &str) -> Option<&str> {
+        self.mode_models.get(mode).map(String::as_str)
+    }
+
+    /// The model (selection key) the last model change asked for, while it
+    /// is unconfirmed or waiting; `None` when the reported model is the
+    /// session's.
+    pub(crate) fn intended_model(&self) -> Option<&str> {
+        self.model_wanted
+            .as_ref()
+            .map(|w| w.key.as_str())
+            .or(self.model_inflight.as_deref())
+    }
+
+    /// The user is leaving the current mode: remember the session's intended
+    /// model for it (`reported`, the model the session reports, when no
+    /// model change is unconfirmed or waiting), to come back to it. Returns
+    /// that model.
+    pub(crate) fn leave_mode(&mut self, reported: Option<String>) -> Option<String> {
+        let key = self.intended_model().map(str::to_owned).or(reported)?;
+        if let Some(mode) = self.view.mode.clone() {
+            self.mode_models.insert(mode, key.clone());
+        }
+        Some(key)
     }
 
     /// Tell the store when the session turned idle. Called wherever the
@@ -1022,17 +1076,34 @@ impl OpenSession {
     /// Change a session config option (`session/set_config_option`); an empty
     /// `config_id` means the mode of an agent that only has `session/set_mode`.
     /// For `model`, `value` is a selection key and `model` its catalog entry,
-    /// so the model on the chosen machine is sent.
+    /// so the model on the chosen machine is sent. A model change while
+    /// another is unconfirmed waits for it (the last one waiting wins).
+    /// `follow` marks a mode change made by the user, with the model the
+    /// session had when it was made: once the agent confirms it,
+    /// [`OpenSessionEvent::ModeChanged`] tells the store.
     pub(crate) fn set_option(
         &mut self,
         config_id: &str,
         value: &str,
         model: Option<Model>,
+        follow: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(rpc) = self.link.rpc.clone() else {
             return;
         };
+        if config_id == "model" {
+            if self.view.pending_options.contains("model") {
+                self.model_wanted = Some(WantedModel {
+                    key: value.to_string(),
+                    model,
+                });
+                cx.notify();
+                return;
+            }
+            self.model_inflight = Some(value.to_string());
+        }
+        let selection = value.to_string();
         let session_id = self.key.session.to_string();
         let key = if config_id.is_empty() {
             "mode".to_string()
@@ -1069,6 +1140,7 @@ impl OpenSession {
                 this.update(cx, |o, cx| {
                     let view = &mut o.view;
                     view.pending_options.remove(&key);
+                    let ok = result.is_ok();
                     match result {
                         Ok(resp) => {
                             if config_id.is_empty() {
@@ -1111,18 +1183,217 @@ impl OpenSession {
                             true,
                         ),
                     }
+                    if config_id == "model" {
+                        // Confirmed, the model is what the session has in the
+                        // mode it is in now. While a mode change is
+                        // unconfirmed the shown mode may already be its
+                        // destination, whose memory the follow still reads;
+                        // the mode left was written by `leave_mode`.
+                        o.model_inflight = None;
+                        if ok
+                            && !o.view.mode_change_pending()
+                            && let Some(mode) = o.view.mode.clone()
+                        {
+                            o.mode_models.insert(mode, selection);
+                        }
+                    }
+                    if ok && let Some(before) = follow {
+                        let mode = wire.clone();
+                        cx.emit(OpenSessionEvent::ModeChanged { mode, before });
+                    }
+                    if config_id == "model" {
+                        o.send_model_wanted(cx);
+                    }
                     cx.notify();
                 });
         })
         .detach();
     }
+
+    /// After a model change ended, success or not: send the one that waited,
+    /// unless the session already has that model.
+    fn send_model_wanted(&mut self, cx: &mut Context<Self>) {
+        let Some(wanted) = self.model_wanted.take() else {
+            return;
+        };
+        if wanted.is_on(&self.view) {
+            return;
+        }
+        self.set_option("model", &wanted.key, wanted.model, None, cx);
+    }
+}
+
+impl WantedModel {
+    /// Whether `view` is on this model already (on its machine, when the
+    /// catalog entry names one).
+    fn is_on(&self, view: &SessionView) -> bool {
+        match &self.model {
+            Some(m) => view.model.as_deref() == Some(m.id.as_str()) && view.model_node == m.node_id,
+            None => view.model.as_deref() == Some(self.key.as_str()),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use serde_json::json;
 
     use super::*;
+
+    fn model(id: &str) -> Model {
+        Model {
+            id: id.into(),
+            label: id.into(),
+            provider: "p".into(),
+            model: id.into(),
+            node_id: None,
+            node: None,
+            context: None,
+            modalities: Vec::new(),
+            raw: json!({ "id": id }),
+        }
+    }
+
+    /// A session on model `m0` over a channel the test reads and answers.
+    fn bare(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<OpenSession>,
+        Rc<RpcClient>,
+        async_channel::Receiver<String>,
+    ) {
+        let (sender, requests) = async_channel::unbounded();
+        let rpc = RpcClient::new(sender);
+        let link = Link {
+            rpc: Some(rpc.clone()),
+            connected: true,
+            ..Default::default()
+        };
+        let mut view = SessionView::new("a", "s", "/w", "t");
+        view.model = Some("m0".into());
+        let session = cx.new(|_| OpenSession::new(view, link, McpSnapshot::default()));
+        (session, rpc, requests)
+    }
+
+    fn pick(cx: &mut TestAppContext, session: &Entity<OpenSession>, id: &str) {
+        cx.update(|cx| {
+            session.update(cx, |o, cx| {
+                o.set_option("model", id, Some(model(id)), None, cx)
+            })
+        });
+    }
+
+    /// The model requests sent so far, as the values they ask for.
+    fn model_requests(
+        cx: &mut TestAppContext,
+        requests: &async_channel::Receiver<String>,
+    ) -> Vec<Value> {
+        cx.run_until_parked();
+        std::iter::from_fn(|| requests.try_recv().ok())
+            .map(|text| serde_json::from_str::<Value>(&text).unwrap())
+            .collect()
+    }
+
+    fn answer(
+        cx: &mut TestAppContext,
+        rpc: &RpcClient,
+        request: &Value,
+        result: Result<Value, &str>,
+    ) {
+        let reply = match result {
+            Ok(result) => json!({ "id": request["id"], "result": result }),
+            Err(message) => {
+                json!({ "id": request["id"], "error": { "code": -32000, "message": message } })
+            }
+        };
+        rpc.handle(&reply.to_string());
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn pick_during_a_model_switch(cx: &mut TestAppContext) {
+        let (session, rpc, requests) = bare(cx);
+        pick(cx, &session, "m1");
+        pick(cx, &session, "m2");
+        pick(cx, &session, "m3");
+        // Only the first went out; the pill's spinner covers the whole run.
+        let first = model_requests(cx, &requests);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0]["params"]["value"], "m1");
+        assert!(session.read_with(cx, |o, _| o.view.pending_options.contains("model")));
+        // Of the two waiting, the last is sent once the first is confirmed.
+        answer(cx, &rpc, &first[0], Ok(json!({})));
+        let second = model_requests(cx, &requests);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0]["params"]["value"], "m3");
+        assert!(session.read_with(cx, |o, _| o.view.pending_options.contains("model")));
+        answer(cx, &rpc, &second[0], Ok(json!({})));
+        assert!(model_requests(cx, &requests).is_empty());
+        session.read_with(cx, |o, _| {
+            assert_eq!(o.view.model.as_deref(), Some("m3"));
+            assert!(!o.view.pending_options.contains("model"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_model_change_still_sends_the_waiting_one(cx: &mut TestAppContext) {
+        let (session, rpc, requests) = bare(cx);
+        pick(cx, &session, "m1");
+        pick(cx, &session, "m2");
+        let first = model_requests(cx, &requests);
+        answer(cx, &rpc, &first[0], Err("refused"));
+        let second = model_requests(cx, &requests);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0]["params"]["value"], "m2");
+        answer(cx, &rpc, &second[0], Ok(json!({})));
+        assert_eq!(
+            session
+                .read_with(cx, |o, _| o.view.model.clone())
+                .as_deref(),
+            Some("m2")
+        );
+    }
+
+    /// A model change confirmed while a mode change is unconfirmed does not
+    /// overwrite the memory of the mode the agent already reports (the
+    /// follow reads it once the mode change is confirmed).
+    #[gpui_kit::test]
+    fn a_model_confirmed_during_a_mode_change_keeps_the_destinations_memory(
+        cx: &mut TestAppContext,
+    ) {
+        let (session, rpc, requests) = bare(cx);
+        session.update(cx, |o, _| {
+            o.view.mode = Some("build".into());
+            o.mode_models.insert("plan".into(), "m9".into());
+        });
+        pick(cx, &session, "m1");
+        cx.update(|cx| {
+            session.update(cx, |o, cx| {
+                let before = o.leave_mode(Some("m0".into()));
+                o.set_option("", "plan", None, before, cx)
+            })
+        });
+        let sent = model_requests(cx, &requests);
+        assert_eq!(sent.len(), 2);
+        // The agent reports Plan before it answers either request.
+        session.update(cx, |o, _| o.view.mode = Some("plan".into()));
+        answer(cx, &rpc, &sent[0], Ok(json!({})));
+        session.read_with(cx, |o, _| {
+            assert_eq!(o.mode_model("plan"), Some("m9"));
+            assert_eq!(o.mode_model("build"), Some("m1"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_waiting_change_to_the_model_now_current_sends_nothing(cx: &mut TestAppContext) {
+        let (session, rpc, requests) = bare(cx);
+        pick(cx, &session, "m1");
+        pick(cx, &session, "m1");
+        let first = model_requests(cx, &requests);
+        answer(cx, &rpc, &first[0], Ok(json!({})));
+        assert!(model_requests(cx, &requests).is_empty());
+    }
 
     #[test]
     fn delivery_maps_to_wire_method() {
