@@ -101,7 +101,10 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   `p.chip` and `p.text` on hover, with caps of 90 (agent), 160 (folder) and 220 px (model).
   Each is a button that occludes, so it is not a drag area; the gaps between them are.
   Click on the mode moves to the next one (Shift: the previous), on the reasoning to the
-  next effort; the folder and the model open their choosers. `BAR_HEIGHT` is 64: 8 px above
+  next effort; the folder and the model open their choosers. Changing the mode while the
+  model sheet is open for the next quick chat (no session yet) retargets the picker to
+  `Target::Launch` with the new `mode_now`, so the row shown as chosen and the mode a pick is
+  saved under are the new mode's. `BAR_HEIGHT` is 64: 8 px above
   the input, 26, a 2 px gap, 22, 6 px below (the root's 1 px border counts in the 8 and 6).
   A long prompt wraps at the full width and the bar grows through `bar_h`; nothing stacks
   and the input's height is not measured.
@@ -142,7 +145,9 @@ covers the mode's model in the panel: the bar's label following the quick chat's
 pick becoming that mode's model (and leaving other modes alone) and a recent pick the main
 window's picker lists, Shift+click on the model before the first prompt, in a conversation
 and with no other recent model, and the model control staying busy (no swap, no picker)
-while a mode change is pending.
+while a mode change is pending. `the_open_model_picker_follows_a_mode_change` covers a mode
+change with the picker open: the chosen row becomes the new mode's model and a pick is saved
+for that mode.
 
 ## Files
 
