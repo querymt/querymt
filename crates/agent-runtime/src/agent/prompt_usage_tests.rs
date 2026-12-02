@@ -414,6 +414,52 @@ async fn superseded_binding_is_not_announced() {
     );
 }
 
+/// When the session's control state cannot be read, the run cannot confirm its
+/// binding is still current, so it does not announce.
+#[tokio::test]
+async fn unreadable_control_state_is_not_announced() {
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+    let config = fixture.handle.config.clone();
+    let pinned = config
+        .provider
+        .with_session(&session)
+        .await
+        .expect("pinned handle");
+    let profile = crate::middleware::ModelProfile {
+        capabilities: ChatCapabilities::NONE
+            .with_context_window(std::num::NonZeroU64::new(24_576).unwrap()),
+        ..Default::default()
+    };
+    let before = announced_limits(&durable_events(&fixture, &session).await).len();
+
+    // Without its table, the control read fails.
+    fixture
+        .storage
+        .conn_for_test()
+        .lock()
+        .execute_batch("DROP TABLE session_control_states")
+        .unwrap();
+    assert!(
+        config
+            .provider
+            .history_store()
+            .get_session_control(&session)
+            .await
+            .is_err(),
+        "the control state is unreadable"
+    );
+
+    super::session_actor::announce_reported_window(&config, &session, &pinned, &profile).await;
+    config.event_sink.session_stream(&session).flush().await;
+    let events = durable_events(&fixture, &session).await;
+    assert_eq!(
+        announced_limits(&events).len(),
+        before,
+        "an unreadable control state does not announce"
+    );
+}
+
 /// A second run announces again, and the repeat keeps the measurement
 /// (scenario "Repeated announcement keeps the measurement").
 #[tokio::test]

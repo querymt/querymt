@@ -50,9 +50,12 @@ pub struct LlamaCppConfig {
     pub system: Vec<String>,
     /// Context length in tokens. When not set, the fit picks it (the model's
     /// trained size when that fits free memory, else the largest size that
-    /// fits); when no fit runs, generation uses llama.cpp's 512-token default
-    /// and the load logs a warning. The provider reports the configured or
-    /// fitted size as the model's context window.
+    /// fits); when no fit runs, plain requests use llama.cpp's 512-token
+    /// default and the load logs a warning. Tool requests and requests that use
+    /// speculative decoding (MTP) instead size their context to the prompt plus
+    /// `max_tokens`, up to the model's trained size. The provider reports the
+    /// configured or fitted size as the model's context window. `0` is not a
+    /// valid size: it is rejected when the fit runs, and by generation.
     pub n_ctx: Option<u32>,
     /// Batch size for llama.cpp decoding.
     pub n_batch: Option<u32>,
@@ -141,6 +144,9 @@ pub struct LlamaCppConfig {
     /// unset, so it is skipped (with a log message) when `n_gpu_layers`, a
     /// device placement (`devices`, `tensor_split`, `split_mode`,
     /// `main_gpu`) or `speculative` decoding is configured.
+    ///
+    /// The fit measures memory for one context, so a fitted model runs one
+    /// generation at a time; concurrent requests on it wait for their turn.
     pub fit: Option<bool>,
     /// Smallest context size `fit` may choose when `n_ctx` is not set.
     /// Defaults to 4096.

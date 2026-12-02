@@ -49,17 +49,22 @@ Unless `fit` is set to `false`, the llama.cpp provider SHALL fit the model to fr
 ### Requirement: llama.cpp context parameters
 The llama.cpp provider SHALL read two parameters that decide its context size:
 - `fit`: boolean, unset by default and then read as `true`; `false` turns the fit off.
-- `n_ctx`: unsigned integer, in tokens, unset by default; `0` is read as no size.
+- `n_ctx`: unsigned integer, in tokens, unset by default; a configured `0` is not a valid size.
 
-A value of the wrong type for either parameter SHALL be rejected when the provider configuration is parsed.
+A value of the wrong type for either parameter SHALL be rejected when the provider configuration is parsed. When the fit runs, a configured `n_ctx` of `0` SHALL be rejected at load; when no fit runs, the provider SHALL report no context window for it and generation SHALL reject it. This differs from a provider-reported capability of 0, which counts as no window.
 
 #### Scenario: Unset fit reads as on
 - **WHEN** a llama.cpp model's configuration omits `fit`
 - **THEN** the provider behaves as with `fit = true`
 
-#### Scenario: Zero n_ctx reads as no size
-- **WHEN** a llama.cpp model is configured with `n_ctx = 0`
+#### Scenario: Zero n_ctx is rejected when the fit runs
+- **WHEN** a llama.cpp model is configured with `n_ctx = 0` and the fit runs
+- **THEN** loading the model fails because `n_ctx` must be greater than zero
+
+#### Scenario: Zero n_ctx reports no window without a fit
+- **WHEN** a llama.cpp model is configured with `n_ctx = 0` and `fit = false`
 - **THEN** the provider reports no context window
+- **AND** generation rejects the request because `n_ctx` must be greater than zero
 
 #### Scenario: Wrong parameter type is rejected
 - **WHEN** a llama.cpp model's configuration sets `fit = "yes"`

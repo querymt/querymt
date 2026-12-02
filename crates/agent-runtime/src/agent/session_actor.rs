@@ -150,10 +150,16 @@ pub(crate) async fn announce_reported_window(
             return;
         }
         Ok(_) => {}
-        Err(error) => warn!(
-            "Session {session_id}: could not read the session control state before announcing \
-             the context window: {error}"
-        ),
+        Err(error) => {
+            // Without the control state the binding cannot be confirmed as
+            // current. Every run announces its window, so the next run repairs
+            // a skipped announcement.
+            warn!(
+                "Session {session_id}: could not read the session control state before \
+                 announcing the context window; not announcing it: {error}"
+            );
+            return;
+        }
     }
     config.emit_event(session_id, event);
 }

@@ -79,6 +79,20 @@ impl ModelCacheKey {
     }
 }
 
+/// Lets one generation at a time create contexts on a model that was fitted
+/// to free device memory.
+///
+/// The fit measures memory for a single context of the chosen size, so
+/// concurrent generations on the same loaded model would each claim that
+/// budget again. Shared by every provider built on the same loaded model.
+pub(crate) type GenerationGate = Arc<std::sync::Mutex<()>>;
+
+/// Wait for the generation turn when the model has a gate; `None` when it has
+/// none (the model was not fitted), which leaves generations unserialized.
+fn hold_generation(gate: Option<&std::sync::Mutex<()>>) -> Option<std::sync::MutexGuard<'_, ()>> {
+    gate.map(|gate| gate.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// A cached model + multimodal context, shared across provider instances.
 pub(crate) struct CachedModel {
     pub key: ModelCacheKey,
@@ -88,6 +102,8 @@ pub(crate) struct CachedModel {
     pub loras: Arc<LoraSet>,
     /// Context size chosen by the fit when `n_ctx` was not configured.
     pub fitted_n_ctx: Option<u32>,
+    /// Present when the model was fitted; see [`GenerationGate`].
+    pub generation_gate: Option<GenerationGate>,
 }
 
 /// Whether MTP speculative decoding should use tensors bundled in the target GGUF.
@@ -306,8 +322,10 @@ fn missing_context_size_warning(
         "the fit picked no context size (no allocation fits free device memory)".to_owned()
     };
     Some(format!(
-        "No context size is set for {}: {reason}. The provider reports no context window \
-         and generation uses llama.cpp's 512-token default. Set `n_ctx` to choose a size.",
+        "No context size is set for {}: {reason}. The provider reports no context window. \
+         Plain requests use llama.cpp's 512-token default; tool requests and requests \
+         using speculative decoding (MTP) size their context to the prompt plus `max_tokens`, \
+         up to the model's trained size. Set `n_ctx` to choose a size.",
         cfg.model
     ))
 }
@@ -414,6 +432,8 @@ pub(crate) struct LlamaCppProvider {
     pub(crate) multimodal: Option<Arc<MultimodalContext>>,
     pub(crate) mtp_model: Option<Arc<LlamaModel>>,
     pub(crate) loras: Arc<LoraSet>,
+    /// Present when the model was fitted; see [`GenerationGate`].
+    pub(crate) generation_gate: Option<GenerationGate>,
 }
 
 impl LlamaCppProvider {
@@ -528,6 +548,7 @@ impl LlamaCppProvider {
             multimodal,
             mtp_model,
             loras,
+            generation_gate: key.is_fitted().then(GenerationGate::default),
         };
         Self::log_memory_advisory(&provider, key.is_fitted(), &key.placement);
         Ok(provider)
@@ -582,6 +603,7 @@ impl LlamaCppProvider {
                 multimodal: cached.multimodal.as_ref().map(Arc::clone),
                 mtp_model: cached.mtp_model.as_ref().map(Arc::clone),
                 loras: Arc::clone(&cached.loras),
+                generation_gate: cached.generation_gate.clone(),
             });
         }
         drop(guard);
@@ -610,6 +632,7 @@ impl LlamaCppProvider {
             MultimodalContext::new(&model, &cfg, model_hf_repo.as_deref())?.map(Arc::new);
 
         let placement = key.placement.clone();
+        let generation_gate = fitted.then(GenerationGate::default);
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(CachedModel {
             key,
@@ -618,6 +641,7 @@ impl LlamaCppProvider {
             mtp_model: mtp_model.as_ref().map(Arc::clone),
             loras: Arc::clone(&loras),
             fitted_n_ctx,
+            generation_gate: generation_gate.clone(),
         });
 
         let provider = Self {
@@ -626,6 +650,7 @@ impl LlamaCppProvider {
             multimodal,
             mtp_model,
             loras,
+            generation_gate,
         };
         Self::log_memory_advisory(&provider, fitted, &placement);
         Ok(provider)
@@ -721,6 +746,8 @@ impl ChatProvider for LlamaCppProvider {
             ctx: active_multimodal,
             bitmaps: &bitmaps,
         };
+        // Held until the reply is complete, across the retries below.
+        let _turn = hold_generation(self.generation_gate.as_deref());
 
         // If tools are provided and not empty, use tool-aware generation
         if let Some(tools) = tools
@@ -876,6 +903,7 @@ impl ChatProvider for LlamaCppProvider {
             let model = Arc::clone(&self.model);
             let mtp_model = self.mtp_model.clone();
             let loras = Arc::clone(&self.loras);
+            let gate = self.generation_gate.clone();
             let multimodal = if bitmaps.is_empty() {
                 None
             } else {
@@ -883,6 +911,7 @@ impl ChatProvider for LlamaCppProvider {
             };
 
             thread::spawn(move || {
+                let _turn = hold_generation(gate.as_deref());
                 match generate_streaming_with_tools(
                     Models {
                         target: &model,
@@ -924,6 +953,7 @@ impl ChatProvider for LlamaCppProvider {
         let model = Arc::clone(&self.model);
         let mtp_model = self.mtp_model.clone();
         let loras = Arc::clone(&self.loras);
+        let gate = self.generation_gate.clone();
         let multimodal = if bitmaps.is_empty() {
             None
         } else {
@@ -931,6 +961,7 @@ impl ChatProvider for LlamaCppProvider {
         };
 
         thread::spawn(move || {
+            let _turn = hold_generation(gate.as_deref());
             match generate_streaming_with_thinking(
                 Models {
                     target: &model,
@@ -977,6 +1008,7 @@ impl CompletionProvider for LlamaCppProvider {
             .or(self.cfg.max_tokens)
             .unwrap_or(DEFAULT_MAX_TOKENS);
         // Completions are text-only, no multimodal support
+        let _turn = hold_generation(self.generation_gate.as_deref());
         let generated = generate(
             self.models(),
             &self.cfg,
@@ -1005,9 +1037,9 @@ impl LLMProvider for LlamaCppProvider {}
 #[cfg(test)]
 mod tests {
     use super::{
-        ModelCacheKey, Offload, bundled_mtp_requested, cache_key, chat_capabilities, fit_settings,
-        missing_context_size_warning, offload, sidecar_model_params, target_model_params,
-        with_fitted_n_ctx,
+        GenerationGate, ModelCacheKey, Offload, bundled_mtp_requested, cache_key,
+        chat_capabilities, fit_settings, hold_generation, missing_context_size_warning, offload,
+        sidecar_model_params, target_model_params, with_fitted_n_ctx,
     };
     use crate::config::{
         LlamaCppConfig, LoraAdapterConfig, LoraScale, SpeculativeConfig, SpeculativeType,
@@ -1015,6 +1047,27 @@ mod tests {
     use crate::placement::ResolvedPlacement;
     use std::num::NonZeroU64;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_fitted_model_runs_one_generation_at_a_time() {
+        let gate = GenerationGate::default();
+        let first = hold_generation(Some(&gate));
+        assert!(first.is_some());
+        assert!(
+            gate.try_lock().is_err(),
+            "a second generation waits for the first"
+        );
+        drop(first);
+        assert!(
+            gate.try_lock().is_ok(),
+            "the turn is released with the guard"
+        );
+    }
+
+    #[test]
+    fn an_unfitted_model_has_no_generation_gate() {
+        assert!(hold_generation(None).is_none());
+    }
 
     fn base_config() -> LlamaCppConfig {
         LlamaCppConfig {

@@ -58,9 +58,15 @@ bookmark for the same ID is a typed `Conflict`, never silently resolved.
 
 ## Providers
 
-`SessionProvider` (`crates/agent-runtime/src/session/provider.rs`) builds the model provider. It caches the
-provider keyed by LLM config ID, and each turn's handle caches it again, so a model switch
-takes effect on the next turn, not in the middle of one.
+`SessionProvider` (`crates/agent-runtime/src/session/provider.rs`) builds the model provider.
+`build_provider_for_session` keeps a shared single-entry cache keyed by LLM config ID,
+provider node and mesh-fallback policy. Each `SessionHandle` has its own per-handle cache: it
+builds its provider once through `snapshot()` and `build_provider_snapshot`, without reading the
+shared cache, and shares the result across its clones. A model switch therefore takes effect on
+the next turn, not in the middle of one. Neither cache prevents a second model instance;
+sharing a loaded model is up to the provider plugin (the llama.cpp factory keeps its own
+single-slot model cache). The quota estimate for a request takes its reserved context from the window the built
+provider reports in its capabilities, not from the provider's name or its raw configuration.
 
 When a session is created (`configure_new_session`), the session's template variables (cwd,
 datetime, provider, model, agent id, mesh) are rendered into the system prompt once, and the
