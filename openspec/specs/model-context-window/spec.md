@@ -1,10 +1,10 @@
-# Spec Delta
+# model-context-window Specification
 
 ## Purpose
 
 Defines how the agent determines a model's effective context window, including for local models absent from the models.dev catalog, how a run uses it, and how it is reported to clients and mesh peers.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: The effective context window has one precedence
 A model's effective context window SHALL be the first known of:
@@ -45,6 +45,25 @@ Unless `fit` is set to `false`, the llama.cpp provider SHALL fit the model to fr
 #### Scenario: Fit can be turned off
 - **WHEN** a llama.cpp model is configured with `fit = false`
 - **THEN** no fit runs at load
+
+### Requirement: llama.cpp context parameters
+The llama.cpp provider SHALL read two parameters that decide its context size:
+- `fit`: boolean, unset by default and then read as `true`; `false` turns the fit off.
+- `n_ctx`: unsigned integer, in tokens, unset by default; `0` is read as no size.
+
+A value of the wrong type for either parameter SHALL be rejected when the provider configuration is parsed.
+
+#### Scenario: Unset fit reads as on
+- **WHEN** a llama.cpp model's configuration omits `fit`
+- **THEN** the provider behaves as with `fit = true`
+
+#### Scenario: Zero n_ctx reads as no size
+- **WHEN** a llama.cpp model is configured with `n_ctx = 0`
+- **THEN** the provider reports no context window
+
+#### Scenario: Wrong parameter type is rejected
+- **WHEN** a llama.cpp model's configuration sets `fit = "yes"`
+- **THEN** parsing the provider configuration fails
 
 ### Requirement: llama.cpp reports the context size it was configured or fitted with
 The llama.cpp provider SHALL report as its context window the configured `n_ctx`, else the size the fit picked. With neither, it SHALL report no context window.

@@ -27,14 +27,18 @@
 - Status: accepted
 - Ruling: accepted. The replay runs the same projection the live translator uses, and the event order is checked on the durable journal. It contradicts no requirement. tasks.md 4.1 now describes the test as built.
 
-## DEV-4: Manual check 6.3 not run
+## DEV-4: Manual check 6.3 run by hand, with a note on the 512-token wording
 - Ref: tasks.md 6.3
 - Planned: manual qmtcode check with a real cached GGUF model.
-- Implemented: not run; 6.3 stays unticked.
-- Why: no real GGUF model and GPU runtime were available to this session.
+- Implemented: run on commit `d5556ca05` (clean tree) with `unsloth/Qwen3.5-9B-GGUF:Q5_K_M` (Metal, mmproj auto-discovered). Each scenario ran on its own isolated qmtcode (fresh config dir and sessions DB, loopback ACP WebSocket) with the new `libqmt_llama_cpp` dylib. The context meter was read as the `usage_update` `size` from a raw ACP client, because `qmacp` does not print it. 6.3 is ticked.
+  - Neither `n_ctx` nor `fit`: the log says `Fitted model to device memory: n_gpu_layers=-1, n_ctx=262144`. `session/new` produced `provider_changed` with `context_limit: null` and no `usage_update`. After the first prompt `provider_changed(262144)` came before `llm_request_start` and `usage_update` had `size=262144`. After a second prompt the run announced 262,144 again, `size` stayed 262,144 and `used` rose from 572 to 599. A session reload replayed `size=262144`.
+  - `n_ctx = 65536`: the fit still ran (`n_ctx=65536` in the log) and the meter showed `size=65536`.
+  - `fit = false`, no `n_ctx`: the load logged `No context size is set for <model>: fit = false. The provider reports no context window … Set n_ctx to choose a size.` No `Fitted model` line, no `provider_changed` with a limit and no `usage_update`. The request completed.
+  - Image prefill on a fitted model (default fit, 384x384 PNG): the request completed and the model described the image. The meter showed `size=262144`. The first request stopped at the test's `max_tokens = 64` while thinking, and output-limit recovery issued a second request that finished.
+- Why: the check needs a real model and a GPU runtime, which were available for this run.
 - Contradicts a requirement or design decision: no
 - Status: accepted
-- Ruling: accepted. 6.3 is a manual check that needs real hardware. It stays unticked in tasks.md and remains for whoever has a cached GGUF model and a GPU runtime. Nothing in the reviewed work deviates from the plan.
+- Ruling: accepted. All scenarios of 6.3 behaved as specified. One observation, not a deviation from any requirement: the warning text and the Risks row for a skipped or failed fit say that generation uses llama.cpp's 512-token default, and that most agent requests then fail. In the no-fit run, a 546-token prompt completed, because requests with tools go through the prefill path, which sizes the context to the prompt up to the trained size. Only the tool-less generation path leaves `n_ctx` unset and gets the 512 default. The wording is accurate for tool-less generation and overstated for agent sessions with tools. It is left as is for now; tightening it (the warning in `missing_context_size_warning`, the `n_ctx` row in `docs/docs/core/available-providers.md`, and the design Risks row) is a follow-up.
 
 ## DEV-5: The per-run announcement is skipped for a superseded binding (reviewer fix)
 - Ref: design.md decision 5; tasks.md 4.1

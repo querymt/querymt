@@ -105,7 +105,7 @@
   - llama.cpp warns at load when no context size is set;
   - **BREAKING (Rust API):** `ChatCapabilities` is `#[non_exhaustive]` and gains `context_window: Option<NonZeroU64>`; `QuotaEstimate::for_chat` takes `context_window`.
 - [x] 6.2 Build the downstream packages: `cargo t-agent --no-run` and `cargo t-gpui --no-run`.
-- [ ] 6.3 Manual check in qmtcode with a cached GGUF model and neither `n_ctx` nor `fit`:
+- [x] 6.3 Manual check in qmtcode with a cached GGUF model and neither `n_ctx` nor `fit` (run against `unsloth/Qwen3.5-9B-GGUF:Q5_K_M` on Metal; results in deviations.md DEV-4):
   - the model is fitted at load, and the log names the fitted size;
   - `session/new` shows no context meter;
   - the meter shows the fitted size after the first prompt, and a second prompt keeps the measurement.
