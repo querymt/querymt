@@ -308,20 +308,28 @@ impl SessionProvider {
             }
             // Building the context and rendering may run subprocesses (git,
             // `sw_vers`, the `sh -lc` command probe), so keep it off the
-            // async executor.
+            // async executor. `spawn_blocking` does not inherit the current
+            // span, so the span is moved in and entered explicitly; the
+            // `context_build` and `command_probe` spans nest under it.
             let initial_config = self.initial_config.clone();
-            tokio::task::spawn_blocking(move || builder.build().resolve_params(&initial_config))
-                .await
-                .map_err(|e| {
-                    SessionError::InvalidOperation(format!(
-                        "System prompt template rendering task failed: {e}"
-                    ))
-                })?
-                .map_err(|e| {
-                    SessionError::InvalidOperation(format!(
-                        "Failed to resolve system prompt templates: {e}"
-                    ))
-                })?
+            let span = tracing::info_span!(
+                "agent.session.template.resolve",
+                session.id = %session.public_id,
+            );
+            tokio::task::spawn_blocking(move || {
+                span.in_scope(|| builder.build().resolve_params(&initial_config))
+            })
+            .await
+            .map_err(|e| {
+                SessionError::InvalidOperation(format!(
+                    "System prompt template rendering task failed: {e}"
+                ))
+            })?
+            .map_err(|e| {
+                SessionError::InvalidOperation(format!(
+                    "Failed to resolve system prompt templates: {e}"
+                ))
+            })?
         };
 
         let llm_config = self

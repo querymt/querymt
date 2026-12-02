@@ -320,6 +320,10 @@ impl SessionTemplateContextBuilder {
     /// subprocess calls (e.g. `sw_vers` on macOS) — expected overhead is
     /// under 50 ms total and happens once per session creation.
     pub fn build(self) -> SessionTemplateContext {
+        // Covers the git walk and machine-identity subprocesses (`sw_vers`, ...),
+        // so their cost can be told apart from the command probe's.
+        let _span = tracing::info_span!("agent.session.template.context_build").entered();
+
         // ── CWD ──────────────────────────────────────────────────────────────
         let effective_cwd = self
             .cwd
@@ -504,9 +508,28 @@ impl CommandProbe {
         unknown.dedup();
 
         if !unknown.is_empty() {
-            let found = probe_commands(&unknown, &self.cwd);
+            // Only cache misses are traced: they are the ones that spawn a
+            // subprocess. Cache hits are a map lookup and add no span.
+            let span = tracing::info_span!(
+                "agent.session.template.command_probe",
+                probe.method = PROBE_METHOD,
+                probe.requested = names.len(),
+                probe.probed = unknown.len(),
+                probe.found = tracing::field::Empty,
+                probe.outcome = tracing::field::Empty,
+            );
+            let found = span.in_scope(|| probe_commands(&unknown, &self.cwd));
+            match &found {
+                Ok(f) => {
+                    span.record("probe.found", f.len());
+                    span.record("probe.outcome", "ok");
+                }
+                Err(failure) => {
+                    span.record("probe.outcome", failure.as_str());
+                }
+            }
             for name in unknown {
-                let state = found.as_ref().map(|f| f.contains(name));
+                let state = found.as_ref().ok().map(|f| f.contains(name));
                 cache.insert(name.to_string(), state);
             }
         }
@@ -530,11 +553,45 @@ fn is_valid_command_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
 }
 
+/// How the command probe resolves names, recorded on the probe span.
+const PROBE_METHOD: &str = if cfg!(windows) { "where" } else { "sh -lc" };
+
+/// Why a command probe produced no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProbeFailure {
+    /// The probe process could not be started.
+    SpawnFailed,
+    /// The probe's stdout pipe could not be set up for non-blocking reads.
+    PipeSetupFailed,
+    /// The probe did not exit before the deadline (slow login shell, ...).
+    Timeout,
+    /// Waiting on the probe process failed.
+    WaitFailed,
+    /// The probe exited unsuccessfully.
+    NonZeroExit,
+    /// The probe exited, but a background process kept its stdout open past
+    /// the grace period.
+    PipeGraceExceeded,
+}
+
+impl ProbeFailure {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::SpawnFailed => "spawn_failed",
+            Self::PipeSetupFailed => "pipe_setup_failed",
+            Self::Timeout => "timeout",
+            Self::WaitFailed => "wait_failed",
+            Self::NonZeroExit => "nonzero_exit",
+            Self::PipeGraceExceeded => "pipe_grace_exceeded",
+        }
+    }
+}
+
 /// Ask the shell which of `names` resolve to a command.
 ///
-/// Returns `None` when the probe could not be completed (spawn failure,
+/// Returns an error when the probe could not be completed (spawn failure,
 /// timeout, abnormal exit) so callers do not treat that as "not installed".
-fn probe_commands(names: &[&str], cwd: &str) -> Option<HashSet<String>> {
+fn probe_commands(names: &[&str], cwd: &str) -> Result<HashSet<String>, ProbeFailure> {
     let in_cwd = |cmd: &mut Command| {
         if !cwd.is_empty() && Path::new(cwd).is_dir() {
             cmd.current_dir(cwd);
@@ -553,7 +610,7 @@ fn probe_commands(names: &[&str], cwd: &str) -> Option<HashSet<String>> {
                 found.insert((*name).to_string());
             }
         }
-        return Some(found);
+        return Ok(found);
     }
 
     // Names are passed as positional parameters, never interpolated into the
@@ -569,27 +626,25 @@ fn probe_commands(names: &[&str], cwd: &str) -> Option<HashSet<String>> {
 
     let (ok, stdout) = run_probe(cmd, COMMAND_PROBE_TIMEOUT)?;
     if !ok {
-        return None;
+        return Err(ProbeFailure::NonZeroExit);
     }
     // Only requested names count; anything else a login shell prints (rc-file
     // banners, ...) is ignored.
     let wanted: HashSet<&str> = names.iter().copied().collect();
-    Some(
-        stdout
-            .lines()
-            .map(str::trim)
-            .filter(|l| wanted.contains(l))
-            .map(str::to_string)
-            .collect(),
-    )
+    Ok(stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| wanted.contains(l))
+        .map(str::to_string)
+        .collect())
 }
 
 /// Run `cmd` with a deadline, returning `(exit_success, stdout)`.
 ///
-/// Returns `None` on spawn failure or timeout (the child's process group is
-/// killed). stdout is drained without blocking from the polling loop itself,
-/// so no reader thread can outlive the deadline.
-fn run_probe(mut cmd: Command, timeout: Duration) -> Option<(bool, String)> {
+/// Returns a [`ProbeFailure`] on spawn failure or timeout (the child's process
+/// group is killed). stdout is drained without blocking from the polling loop
+/// itself, so no reader thread can outlive the deadline.
+fn run_probe(mut cmd: Command, timeout: Duration) -> Result<(bool, String), ProbeFailure> {
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
     #[cfg(unix)]
     {
@@ -601,12 +656,12 @@ fn run_probe(mut cmd: Command, timeout: Duration) -> Option<(bool, String)> {
     #[cfg(not(unix))]
     cmd.stdout(Stdio::null());
 
-    let mut child = cmd.spawn().ok()?;
+    let mut child = cmd.spawn().map_err(|_| ProbeFailure::SpawnFailed)?;
     let mut stdout = match StdoutDrain::new(&mut child) {
         Some(drain) => drain,
         None => {
             kill_probe(&mut child);
-            return None;
+            return Err(ProbeFailure::PipeSetupFailed);
         }
     };
 
@@ -616,9 +671,13 @@ fn run_probe(mut cmd: Command, timeout: Duration) -> Option<(bool, String)> {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(PROBE_POLL_INTERVAL),
-            _ => {
+            Ok(None) => {
                 kill_probe(&mut child);
-                return None;
+                return Err(ProbeFailure::Timeout);
+            }
+            Err(_) => {
+                kill_probe(&mut child);
+                return Err(ProbeFailure::WaitFailed);
             }
         }
     };
@@ -632,11 +691,11 @@ fn run_probe(mut cmd: Command, timeout: Duration) -> Option<(bool, String)> {
             break;
         }
         if Instant::now() >= grace {
-            return None;
+            return Err(ProbeFailure::PipeGraceExceeded);
         }
         std::thread::sleep(PROBE_POLL_INTERVAL);
     }
-    Some((
+    Ok((
         status.success(),
         String::from_utf8_lossy(&stdout.buf).into_owned(),
     ))
@@ -1138,6 +1197,98 @@ mod tests {
         assert_eq!(clone.command_cache.lock().get("sh"), Some(&Some(false)));
     }
 
+    /// Records span names and string/u64 fields (at creation and via
+    /// `Span::record`) so tests can assert on emitted spans.
+    #[derive(Clone, Default)]
+    struct SpanCapture(Arc<Mutex<Vec<CapturedSpan>>>);
+
+    /// A span name and its recorded fields.
+    type CapturedSpan = (String, HashMap<String, String>);
+
+    struct FieldVisitor<'a>(&'a mut HashMap<String, String>);
+
+    impl tracing::field::Visit for FieldVisitor<'_> {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name().to_string(), format!("{value:?}"));
+        }
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+    }
+
+    impl<S> tracing_subscriber::Layer<S> for SpanCapture
+    where
+        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+    {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            id: &tracing::span::Id,
+            ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut fields = HashMap::new();
+            attrs.record(&mut FieldVisitor(&mut fields));
+            let mut spans = self.0.lock();
+            spans.push((attrs.metadata().name().to_string(), fields));
+            if let Some(span) = ctx.span(id) {
+                span.extensions_mut().insert(spans.len() - 1);
+            }
+        }
+
+        fn on_record(
+            &self,
+            id: &tracing::span::Id,
+            values: &tracing::span::Record<'_>,
+            ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let Some(idx) = ctx
+                .span(id)
+                .and_then(|s| s.extensions().get::<usize>().copied())
+            else {
+                return;
+            };
+            values.record(&mut FieldVisitor(&mut self.0.lock()[idx].1));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_probe_span_emitted_once_per_session() {
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let capture = SpanCapture::default();
+        let subscriber = tracing_subscriber::registry().with(capture.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            let ctx = SessionTemplateContext::builder().build();
+            let tmpl = r#"{{ available_commands(["sh", "qmt-no-such-cmd-xyz"]) | join(",") }}|{{ missing_commands(["sh", "qmt-no-such-cmd-xyz"]) | join(",") }}"#;
+            assert_eq!(ctx.render(tmpl).unwrap(), "sh|qmt-no-such-cmd-xyz");
+        });
+
+        let spans = capture.0.lock();
+        let names: Vec<&str> = spans.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(
+            names.contains(&"agent.session.template.context_build"),
+            "{names:?}"
+        );
+        let probes: Vec<_> = spans
+            .iter()
+            .filter(|(n, _)| n == "agent.session.template.command_probe")
+            .map(|(_, f)| f)
+            .collect();
+        // The second function call is answered from the cache: no second span.
+        assert_eq!(probes.len(), 1, "{names:?}");
+        let fields = probes[0];
+        assert_eq!(
+            fields.get("probe.method").map(String::as_str),
+            Some("sh -lc")
+        );
+        assert_eq!(fields.get("probe.requested").map(String::as_str), Some("2"));
+        assert_eq!(fields.get("probe.probed").map(String::as_str), Some("2"));
+        assert_eq!(fields.get("probe.found").map(String::as_str), Some("1"));
+        assert_eq!(fields.get("probe.outcome").map(String::as_str), Some("ok"));
+    }
+
     #[test]
     fn test_failed_probe_is_cached_and_listed_nowhere() {
         let ctx = make_ctx();
@@ -1171,7 +1322,10 @@ mod tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "sleep 30"]);
         let started = Instant::now();
-        assert!(run_probe(cmd, Duration::from_millis(100)).is_none());
+        assert_eq!(
+            run_probe(cmd, Duration::from_millis(100)),
+            Err(ProbeFailure::Timeout)
+        );
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -1188,7 +1342,10 @@ mod tests {
             .arg("sh")
             .arg(&pid_file);
         let started = Instant::now();
-        assert!(run_probe(cmd, Duration::from_millis(200)).is_none());
+        assert_eq!(
+            run_probe(cmd, Duration::from_millis(200)),
+            Err(ProbeFailure::Timeout)
+        );
         assert!(started.elapsed() < Duration::from_secs(5));
 
         let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
@@ -1216,7 +1373,10 @@ mod tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "sleep 3 & echo hi"]);
         let started = Instant::now();
-        assert!(run_probe(cmd, Duration::from_secs(5)).is_none());
+        assert_eq!(
+            run_probe(cmd, Duration::from_secs(5)),
+            Err(ProbeFailure::PipeGraceExceeded)
+        );
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 
