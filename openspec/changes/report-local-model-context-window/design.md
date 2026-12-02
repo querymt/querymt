@@ -192,7 +192,9 @@ Right after the prompt run's `execution::resolve_model` succeeds in `session_act
 - `provider_node_id` from `SessionHandle::provider_node_id`;
 - `context_limit: Some(window.get())`.
 
-It is emitted through `AgentConfig::emit_event` on the session stream, before `run_turn`, so it precedes the run's `llm_request_start`. Nothing is resolved, compared or remembered.
+It is emitted through `AgentConfig::emit_event` on the session stream, before `run_turn`, so it precedes the run's `llm_request_start`. No window is resolved, compared or remembered.
+
+The run is pinned to the binding it started with, and a model switch can commit (and announce the new model) while the run is still loading its model. Clients read `provider_changed` as the selection. So before emitting, the actor reads the session's control state, and it skips the announcement when the effective binding (`llm_config_id`, `provider_node_id`) is no longer the pinned one. The next run announces for the new model.
 
 Native `/compact` (`resolve_model_once`) does not announce. It runs no model turn, and the next prompt run announces. Its compaction request reads the window through the same helper.
 

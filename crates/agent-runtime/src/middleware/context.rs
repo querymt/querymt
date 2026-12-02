@@ -2,11 +2,13 @@ use async_trait::async_trait;
 use log::{debug, warn};
 use std::sync::Arc;
 
-use super::{HookCx, Middleware, Result, StepVerdict, Stop, TurnInfo, TurnMiddleware};
+use super::{
+    HookCx, Middleware, ModelProfile, Result, StepVerdict, Stop, TurnInfo, TurnMiddleware,
+};
 use crate::middleware::factory::MiddlewareFactory;
 use querymt_agent_core::events::StopType;
 use querymt_agent_core::model::NoticeSource;
-use querymt_agent_services::model_info::{ModelInfoSource, get_model_info};
+use querymt_agent_services::model_info::ModelInfoSource;
 use serde::Deserialize;
 
 #[derive(Debug, Clone)]
@@ -125,22 +127,21 @@ struct ContextTurn {
 }
 
 impl ContextTurn {
-    /// Get max tokens for this context, fetching dynamically if needed
-    fn max_tokens(&self, provider: &str, model: &str) -> usize {
+    /// Get max tokens for this context: a manual limit, else the model's
+    /// effective window (the provider's report, then the catalog), else the
+    /// configured fallback.
+    fn max_tokens(&self, profile: &ModelProfile, provider: &str, model: &str) -> usize {
         match &self.config.context_source {
-            ModelInfoSource::FromSession => {
-                // Fetch from model constraints using new ModelInfo methods
-                get_model_info(provider, model)
-                    .and_then(|m| m.context_limit())
-                    .map(|c| c as usize)
-                    .unwrap_or_else(|| {
-                        warn!(
-                            "No context limit found for {}/{}, using fallback: {}",
-                            provider, model, self.config.fallback_max_tokens
-                        );
-                        self.config.fallback_max_tokens
-                    })
-            }
+            ModelInfoSource::FromSession => profile
+                .context_window(provider, model)
+                .map(|window| usize::try_from(window.get()).unwrap_or(usize::MAX))
+                .unwrap_or_else(|| {
+                    warn!(
+                        "No context limit found for {}/{}, using fallback: {}",
+                        provider, model, self.config.fallback_max_tokens
+                    );
+                    self.config.fallback_max_tokens
+                }),
             ModelInfoSource::Manual { context_limit, .. } => {
                 context_limit.unwrap_or(self.config.fallback_max_tokens)
             }
@@ -171,7 +172,7 @@ impl ContextTurn {
 #[async_trait]
 impl TurnMiddleware for ContextTurn {
     async fn on_step_start(&mut self, cx: &mut HookCx<'_>) -> Result<StepVerdict> {
-        let max_tokens = self.max_tokens(cx.provider(), cx.model());
+        let max_tokens = self.max_tokens(cx.profile(), cx.provider(), cx.model());
         if max_tokens == 0 {
             return Ok(StepVerdict::Proceed);
         }
@@ -358,6 +359,19 @@ mod tests {
             self.run_step_on("mock-model", context_tokens).await
         }
 
+        /// One step on a provider that reports `window`.
+        async fn run_step_reporting(&self, window: u64, context_tokens: usize) -> Result<Stepped> {
+            let mut stack = self.stack.lock().await;
+            let mut rig = HookRig::at_step("test-session", 0);
+            rig.profile = Arc::new(reporting(window));
+            rig.stats.context_tokens = context_tokens;
+            let state = rig.step_start(&mut stack).await?;
+            Ok(Stepped {
+                state,
+                queued: rig.pending,
+            })
+        }
+
         /// One step of the fixture's run on `model`.
         async fn run_step_on(&self, model: &str, context_tokens: usize) -> Result<Stepped> {
             let mut stack = self.stack.lock().await;
@@ -369,6 +383,15 @@ mod tests {
                 state,
                 queued: rig.pending,
             })
+        }
+    }
+
+    /// A profile of a provider that reports `window`.
+    fn reporting(window: u64) -> ModelProfile {
+        ModelProfile {
+            capabilities: querymt::chat::ChatCapabilities::NONE
+                .with_context_window(std::num::NonZeroU64::new(window).unwrap()),
+            ..Default::default()
         }
     }
 
@@ -653,15 +676,63 @@ mod tests {
     fn test_get_max_tokens_with_manual_source() {
         let fixture = ContextMiddlewareFixture::with_manual_limit(50_000);
 
-        let max_tokens = fixture.turn().max_tokens("mock", "mock-model");
+        let max_tokens = fixture
+            .turn()
+            .max_tokens(&ModelProfile::default(), "mock", "mock-model");
         assert_eq!(max_tokens, 50_000);
+    }
+
+    #[tokio::test]
+    async fn context_warning_uses_the_provider_reported_window() {
+        // warn at 80% of 16,384 = 13,107; compaction starts at 85% = 13,926.
+        let fixture = ContextMiddlewareFixture::with_defaults();
+
+        let result = fixture.run_step_reporting(16_384, 13_500).await.unwrap();
+
+        assert!(matches!(result.state, Step::Continue(Stage::BeforeRequest)));
+        assert_eq!(result.queued.len(), 1);
+        assert_eq!(
+            result.queued[0].source,
+            querymt_agent_core::model::NoticeSource::ContextUsage
+        );
+        assert!(
+            result.queued[0].content.contains("/ 16384 tokens"),
+            "{}",
+            result.queued[0].content
+        );
+    }
+
+    #[test]
+    fn manual_limit_is_kept() {
+        let fixture = ContextMiddlewareFixture::with_manual_limit(8_000);
+
+        let max_tokens = fixture
+            .turn()
+            .max_tokens(&reporting(16_384), "mock", "mock-model");
+
+        assert_eq!(max_tokens, 8_000);
+    }
+
+    #[test]
+    fn unknown_window_keeps_the_middleware_fallback() {
+        let fixture = ContextMiddlewareFixture::from_config(
+            ContextConfig::default().fallback_max_tokens(32_000),
+        );
+
+        let max_tokens = fixture
+            .turn()
+            .max_tokens(&ModelProfile::default(), "mock", "mock-model");
+
+        assert_eq!(max_tokens, 32_000);
     }
 
     #[test]
     fn test_get_max_tokens_uses_fallback_when_model_info_missing() {
         let fixture = ContextMiddlewareFixture::with_defaults();
 
-        let max_tokens = fixture.turn().max_tokens("mock", "mock-model");
+        let max_tokens = fixture
+            .turn()
+            .max_tokens(&ModelProfile::default(), "mock", "mock-model");
         // Should use fallback since we don't have real model info
         assert_eq!(max_tokens, ContextConfig::default().fallback_max_tokens);
     }

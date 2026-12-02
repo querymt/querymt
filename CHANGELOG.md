@@ -4,6 +4,21 @@
 
 ### Added
 
+- **The context window of a local llama.cpp model is reported to the agent,
+  clients and mesh peers.** Chat capabilities carry an optional
+  `context_window`; llama.cpp reports the `n_ctx` it was configured or fitted
+  with, and reports none when it has no size. The effective window of a model is
+  the provider's report, else the models.dev limit. The context middleware's
+  warning and compaction threshold, request preparation's size check (and its
+  output-cap clamp), the `context_window` of context hooks and output-limit
+  recovery all use it. A run announces a reported window with `provider_changed`
+  (`context_limit`) before its first model request, so the context meter of a
+  local model appears after its first prompt. A hosted model's window reaches
+  the requesting node in the provider contract, and the host caps its quota
+  reservation at it; the provider-name match on `n_ctx` is gone. llama.cpp also
+  logs a warning at load when no `n_ctx` is set and the fit is off, skipped or
+  finds no allocation.
+
 - **System prompt templates can ask which shell tools exist:
   `available_commands([...])` and `missing_commands([...])`.** Each takes a
   list of command names and returns the ones found (or definitely not found)
@@ -1185,6 +1200,23 @@
 
 ### Breaking
 
+- **BREAKING (llama.cpp): the model is fitted to free device memory by default,
+  as `llama-server` does, with or without `n_ctx`.** Unless `fit = false`, the
+  fit chooses the placement (`n_gpu_layers`, tensor split, MoE experts kept on
+  the CPU). Without `n_ctx` it also picks the context size: the model's trained
+  size when that fits, else the largest that fits (at least `fit_min_ctx`), so
+  it can take all free memory but `fit_margin_mib` (1 GiB by default),
+  measured once at load. With `n_ctx` set the size is kept and the model is
+  placed so that context fits. The fit is still skipped when `n_gpu_layers`, a
+  device placement or `speculative` is configured. Loads take longer while the
+  fit measures memory. Set `fit = false` for the previous behaviour, or `n_ctx`
+  to choose the size.
+- **BREAKING (Rust API): `ChatCapabilities` is `#[non_exhaustive]` and gains
+  `context_window: Option<NonZeroU64>`.** Build it with `ChatCapabilities::NONE`
+  or `Default` plus the builders (`with_context_window` is new); a struct
+  literal outside `querymt` no longer compiles. The builders are `#[must_use]`.
+  `QuotaEstimate::for_chat` takes `context_window: Option<NonZeroU64>` instead of
+  `n_ctx: Option<u64>`.
 - **BREAKING (mesh wire): binary payload fields are sent as MessagePack `bin`.**
   Inline media (`MediaSource::Inline`), transcription audio, speech audio and
   cloned-voice reference audio were integer arrays and are now `bin`. A mesh peer

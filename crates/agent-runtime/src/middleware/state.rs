@@ -1,4 +1,5 @@
 use querymt::chat::{ChatMessage, ChatOutput, FinishReason, GenerationOptions};
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use querymt_agent_core::model::{MessagePart, NoticeSource};
@@ -143,6 +144,27 @@ pub struct ModelProfile {
     pub capabilities: querymt::chat::ChatCapabilities,
     /// Reasoning effort the provider is configured with, when known.
     pub reasoning_effort: Option<querymt::chat::ReasoningEffort>,
+}
+
+impl ModelProfile {
+    /// The model's context window: the provider's report, else the models.dev
+    /// limit of `provider`/`model`. `None` when neither knows it.
+    ///
+    /// The catalog is asked only when the provider reports nothing.
+    pub fn context_window(&self, provider: &str, model: &str) -> Option<NonZeroU64> {
+        first_known_window(self.capabilities.context_window, || {
+            querymt_agent_services::model_info::get_model_info(provider, model)?.context_limit()
+        })
+    }
+}
+
+/// The first known window: `reported`, else the catalog's, where a catalog
+/// limit of 0 counts as unknown.
+pub(crate) fn first_known_window(
+    reported: Option<NonZeroU64>,
+    catalog: impl FnOnce() -> Option<u64>,
+) -> Option<NonZeroU64> {
+    reported.or_else(|| catalog().and_then(NonZeroU64::new))
 }
 
 /// Response from the LLM provider
@@ -362,6 +384,28 @@ impl WaitCondition {
 mod tests {
     use super::*;
     use querymt::chat::ToolResultPart;
+
+    #[test]
+    fn provider_reported_window_wins_over_the_catalog() {
+        let window = first_known_window(NonZeroU64::new(16_384), || {
+            panic!("the catalog is not asked when the provider reports a window")
+        });
+        assert_eq!(window, NonZeroU64::new(16_384));
+    }
+
+    #[test]
+    fn catalog_window_used_when_the_provider_reports_none() {
+        assert_eq!(
+            first_known_window(None, || Some(200_000)),
+            NonZeroU64::new(200_000)
+        );
+    }
+
+    #[test]
+    fn window_unknown_when_no_source_has_one() {
+        assert_eq!(first_known_window(None, || None), None);
+        assert_eq!(first_known_window(None, || Some(0)), None);
+    }
 
     #[test]
     fn test_tool_result_with_snapshot() {

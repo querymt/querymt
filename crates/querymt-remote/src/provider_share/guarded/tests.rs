@@ -345,10 +345,7 @@ struct Provider {
 #[async_trait]
 impl ChatProvider for Provider {
     fn capabilities(&self) -> ChatCapabilities {
-        ChatCapabilities {
-            streaming: true,
-            ..Default::default()
-        }
+        ChatCapabilities::NONE.with_streaming(true)
     }
 
     async fn chat(&self, _: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {

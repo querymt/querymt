@@ -155,7 +155,9 @@ fallback_max_tokens = 128000
 **Features:**
 - `warn_at_percent`: Trigger warning at this % of context limit
 - `compact_at_percent`: Trigger compaction at this %
-- `fallback_max_tokens`: Fallback context limit
+- `fallback_max_tokens`: Context limit used only when the model's context window is unknown
+
+**Context limit:** the model's context window is the window its provider reports (a local llama.cpp model reports the `n_ctx` it was configured or fitted with), then the models.dev limit. `fallback_max_tokens` applies when neither is known.
 
 **Behavior:**
 - Monitors token usage

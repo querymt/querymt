@@ -474,15 +474,15 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
 | Option | Type | Description |
 |---|---|---|
 | `model` | string | Path to GGUF model file, or `owner/repo:filename` HuggingFace reference |
-| `n_ctx` | integer | Context window size (default: model native size) |
+| `n_ctx` | integer | Context window size in tokens. Unset, the fit picks it: the model's trained size when that fits free memory, else the largest size that fits. When no fit runs (`fit = false`, or `n_gpu_layers`, a device placement option or `speculative` is set), generation uses llama.cpp's 512-token default and the load logs a warning. The window the provider reports to the agent is the configured or fitted size |
 | `n_gpu_layers` | integer | Layers to offload to GPU. `0` = CPU only, `99` = all layers |
 | `flash_attention` | string | `"auto"` \| `"enabled"` \| `"disabled"` |
 | `kv_cache_type_k` | string | KV cache key quantization: `"f16"`, `"q8_0"`, `"q4_0"` |
 | `kv_cache_type_v` | string | KV cache value quantization: `"f16"`, `"q8_0"`, `"q4_0"` |
 | `swa_full` | bool | Keep a full-size KV cache for sliding-window attention layers (default: `false`, as in `llama-cli`). `true` allows reusing older cached prompt prefixes but can run the GPU out of memory on long contexts (`Decode Error -3`) |
-| `fit` | bool | Fit the model to free device memory at load time, like `llama-cli --fit` (default: `false`). Chooses `n_gpu_layers`, the tensor split and CPU-resident experts, and, when `n_ctx` is unset, the largest context that fits. Skipped when `n_gpu_layers`, a device placement option or `speculative` is set |
+| `fit` | bool | Fit the model to free device memory at load time, like `llama-server` and `llama-cli --fit` (default: on unless set to `false`). Always chooses `n_gpu_layers`, the tensor split and CPU-resident experts. Picks the context size only when `n_ctx` is unset; with `n_ctx` set it places the model so that context fits. Skipped when `n_gpu_layers`, a device placement option or `speculative` is set. Loads take longer while the fit measures memory. Set `fit = false` for the previous behaviour |
 | `fit_min_ctx` | integer | Smallest context `fit` may choose when `n_ctx` is unset (default: `4096`) |
-| `fit_margin_mib` | integer | Memory in MiB `fit` leaves free on each device (default: `1024`). `fit` sizes the context of text requests; a request with images creates a larger one (`n_ubatch` = `n_batch`), so raise the margin when sending large images |
+| `fit_margin_mib` | integer | Memory in MiB `fit` leaves free on each device (default: `1024`). `fit` sizes the context of text requests; a request with images creates a larger one (`n_ubatch` = `n_batch`), so raise the margin when sending large images. With `n_ctx` unset the fitted size can take all free memory but this margin, measured once at load: set `n_ctx` or raise the margin on a machine that runs other heavy work |
 | `max_tokens` | integer | Maximum tokens to generate (default: 256). A per-request `max_tokens` override takes precedence |
 | `temperature` | float | Sampling temperature. `0` = greedy |
 | `enable_thinking` | bool | Render the chat template with reasoning enabled (default: `true`) |

@@ -36,12 +36,17 @@ struct MockProvider {
     requests: Arc<AtomicUsize>,
     /// Notified when a request hangs, so the test can cancel the run.
     hung: Arc<Notify>,
+    /// The context window the provider reports, when it reports one.
+    window: Option<std::num::NonZeroU64>,
 }
 
 #[async_trait]
 impl querymt::chat::ChatProvider for MockProvider {
     fn capabilities(&self) -> ChatCapabilities {
-        ChatCapabilities::NONE
+        match self.window {
+            Some(window) => ChatCapabilities::NONE.with_context_window(window),
+            None => ChatCapabilities::NONE,
+        }
     }
 
     async fn chat(&self, _call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
@@ -116,10 +121,21 @@ async fn session_with(
     continues: usize,
     script: impl Fn(usize) -> Step + Send + Sync + 'static,
 ) -> (UndoTestFixture, String, MockProvider) {
+    session_reporting(None, continues, script).await
+}
+
+/// Like [`session_with`], on a provider that reports `window` as its context
+/// window.
+async fn session_reporting(
+    window: Option<u64>,
+    continues: usize,
+    script: impl Fn(usize) -> Step + Send + Sync + 'static,
+) -> (UndoTestFixture, String, MockProvider) {
     let provider = MockProvider {
         script: Arc::new(script),
         requests: Arc::new(AtomicUsize::new(0)),
         hung: Arc::new(Notify::new()),
+        window: window.and_then(std::num::NonZeroU64::new),
     };
     // The end of every run is continued `continues` times; later runs finish
     // at once (the script is exhausted into `Finish`).
@@ -263,4 +279,165 @@ async fn turn_usage_excludes_earlier_cycles() {
     assert_eq!(second.input_tokens, 30, "only the second cycle's tokens");
     assert_eq!(second.output_tokens, 7);
     assert_eq!(second.total_tokens, 37);
+}
+
+// ── Context window announcement (spec `model-context-window`) ──────────────
+
+/// The durable events of `session`, in order.
+async fn durable_events(
+    fixture: &UndoTestFixture,
+    session: &str,
+) -> Vec<querymt_agent_core::events::AgentEvent> {
+    fixture
+        .storage
+        .event_journal()
+        .load_session_stream(session, None, None)
+        .await
+        .expect("durable events")
+        .into_iter()
+        .map(querymt_agent_core::events::AgentEvent::from)
+        .collect()
+}
+
+/// The `context_limit` of every `provider_changed` among `events`, with its
+/// position.
+fn announced_limits(
+    events: &[querymt_agent_core::events::AgentEvent],
+) -> Vec<(usize, Option<u64>)> {
+    use querymt_agent_core::events::AgentEventKind;
+    events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| match &event.kind {
+            AgentEventKind::ProviderChanged { context_limit, .. } => Some((index, *context_limit)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The `usage_update`s a client replaying `events` receives, as `(used, size)`.
+fn replayed_usage(
+    session: &str,
+    events: Vec<querymt_agent_core::events::AgentEvent>,
+) -> Vec<(u64, u64)> {
+    use crate::acp::protocol::SessionUpdate;
+    crate::acp::shared::replay_agent_events_to_session_notifications(session, events)
+        .into_iter()
+        .filter_map(|notification| match notification.update {
+            SessionUpdate::UsageUpdate(update) => Some((update.used, update.size)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Scenario "Fitted size announced after the model loads".
+#[tokio::test]
+async fn fitted_size_announced_after_the_model_loads() {
+    use querymt_agent_core::events::AgentEventKind;
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+
+    prompt(&fixture, &session, "hello").await.expect("prompt");
+
+    let events = durable_events(&fixture, &session).await;
+    let announced = announced_limits(&events);
+    assert_eq!(announced.len(), 1, "one announcement: {announced:?}");
+    let (at, limit) = announced[0];
+    assert_eq!(limit, Some(24_576));
+    let first_request = events
+        .iter()
+        .position(|event| matches!(event.kind, AgentEventKind::LlmRequestStart { .. }))
+        .expect("the run sent a request");
+    assert!(at < first_request, "announced before the first request");
+    assert_eq!(
+        replayed_usage(&session, events),
+        [(1200, 24_576)],
+        "the usage update reports the announced size"
+    );
+}
+
+/// Scenario "No announcement when the provider reports none".
+#[tokio::test]
+async fn no_announcement_when_the_provider_reports_none() {
+    let (fixture, session, _provider) = session_with(0, |_| Step::Answer(Some((1000, 200)))).await;
+
+    prompt(&fixture, &session, "hello").await.expect("prompt");
+
+    let events = durable_events(&fixture, &session).await;
+    assert_eq!(announced_limits(&events), []);
+}
+
+/// A run whose pinned model was replaced by a model switch while it resolved
+/// its model does not announce it: clients read `provider_changed` as the
+/// selection, and the switch already announced the new one.
+#[tokio::test]
+async fn superseded_binding_is_not_announced() {
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+    let config = fixture.handle.config.clone();
+    let pinned = config
+        .provider
+        .with_session(&session)
+        .await
+        .expect("pinned handle");
+    let profile = crate::middleware::ModelProfile {
+        capabilities: ChatCapabilities::NONE
+            .with_context_window(std::num::NonZeroU64::new(24_576).unwrap()),
+        ..Default::default()
+    };
+
+    // Still the current binding: announced.
+    super::session_actor::announce_reported_window(&config, &session, &pinned, &profile).await;
+    config.event_sink.session_stream(&session).flush().await;
+    let before = announced_limits(&durable_events(&fixture, &session).await).len();
+    assert_eq!(before, 1, "the current binding is announced");
+
+    fixture
+        .handle
+        .set_session_model(crate::acp::protocol::SetSessionModelRequest::new(
+            session.clone(),
+            "mock/other-model",
+        ))
+        .await
+        .expect("model switch");
+    config.event_sink.session_stream(&session).flush().await;
+    let after_switch = announced_limits(&durable_events(&fixture, &session).await).len();
+
+    super::session_actor::announce_reported_window(&config, &session, &pinned, &profile).await;
+    config.event_sink.session_stream(&session).flush().await;
+    let events = durable_events(&fixture, &session).await;
+    assert!(after_switch > before, "the switch announced the new model");
+    assert_eq!(
+        announced_limits(&events).len(),
+        after_switch,
+        "a superseded binding is not announced"
+    );
+}
+
+/// A second run announces again, and the repeat keeps the measurement
+/// (scenario "Repeated announcement keeps the measurement").
+#[tokio::test]
+async fn second_run_announces_the_window_again() {
+    let (fixture, session, _provider) =
+        session_reporting(Some(24_576), 0, |_| Step::Answer(Some((1000, 200)))).await;
+
+    prompt(&fixture, &session, "one").await.expect("first run");
+    prompt(&fixture, &session, "two").await.expect("second run");
+
+    let events = durable_events(&fixture, &session).await;
+    let announced = announced_limits(&events);
+    assert_eq!(
+        announced
+            .iter()
+            .map(|(_, limit)| *limit)
+            .collect::<Vec<_>>(),
+        [Some(24_576), Some(24_576)],
+        "every run announces"
+    );
+    let usage = replayed_usage(&session, events);
+    assert_eq!(
+        usage.last(),
+        Some(&(1200, 24_576)),
+        "the repeat did not drop the measurement: {usage:?}"
+    );
 }

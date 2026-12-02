@@ -252,19 +252,26 @@ impl AgentConfig {
         true
     }
 
-    /// The context window a prepared request is checked against: the model
-    /// catalog's figure, or `u32::MAX` for a model it does not know. (Kept
-    /// here, not in the transitions, so no `cfg(test)` line hides the
-    /// transitions' dispatch sites from `dispatch_coverage_tests`.)
-    pub(crate) fn context_window(&self, provider: &str, model: &str) -> u32 {
+    /// The context window a prepared request is checked against: the
+    /// model's effective window (the provider's report, then the models.dev
+    /// figure), or `u32::MAX` when neither is known. (Kept here, not in the
+    /// transitions, so no `cfg(test)` line hides the transitions' dispatch
+    /// sites from `dispatch_coverage_tests`.)
+    pub(crate) fn context_window(
+        &self,
+        profile: &crate::middleware::ModelProfile,
+        provider: &str,
+        model: &str,
+    ) -> u32 {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(window) = self.context_window_override {
             return window;
         }
-        querymt_agent_services::model_info::get_model_info(provider, model)
-            .and_then(|info| info.limits.context)
-            .unwrap_or(u32::MAX as u64)
-            .min(u32::MAX as u64) as u32
+        profile
+            .context_window(provider, model)
+            .map_or(u32::MAX, |window| {
+                u32::try_from(window.get()).unwrap_or(u32::MAX)
+            })
     }
 
     /// Create a copy with `middleware_drivers` replaced.

@@ -830,7 +830,7 @@ mod tests {
         let authority_id = authority.public().to_peer_id().to_string();
         let lan = providers_only("p", ModelSelection::All);
         let config = MeshAccessConfig {
-            lan: lan,
+            lan,
             trust: vec![TrustScopeConfig {
                 name: "eng".into(),
                 authority: authority_id,

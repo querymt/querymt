@@ -9349,6 +9349,58 @@ mod session_update_tests {
         assert_eq!(used, [12_000]);
     }
 
+    /// Scenario "Repeated announcement keeps the measurement": a run announces
+    /// the window its provider reports, and the next run announces the same
+    /// window again. The session's last measurement survives it on every path.
+    #[test]
+    fn repeated_window_announcement_keeps_the_measurement() {
+        // Session start announces no limit (a local model has no catalog
+        // entry); the first run announces the reported window.
+        let history = vec![
+            agent_event(1, provider_changed(1, None).kind().clone()),
+            agent_event(2, provider_changed(2, Some(24_576)).kind().clone()),
+            agent_event(3, accounted_end(3, 12_000).kind().clone()),
+            agent_event(4, provider_changed(4, Some(24_576)).kind().clone()),
+        ];
+
+        // Live projection.
+        let mut translator = AcpLiveEventTranslator::new();
+        translator.set_capabilities(plan_ops());
+        translator.translate_updates(&provider_changed(1, None));
+        translator.translate_updates(&provider_changed(2, Some(24_576)));
+        translator.translate_updates(&accounted_end(3, 12_000));
+        let updates = translator.translate_updates(&provider_changed(4, Some(24_576)));
+        assert!(
+            !updates
+                .iter()
+                .any(|update| matches!(update, SessionUpdate::SessionInfoUpdate(_))),
+            "no invalidation for the same window: {updates:?}"
+        );
+        assert_eq!(translator.usage["s-1"].reliable_used(), Some(12_000));
+
+        // History replay.
+        let used: Vec<(u64, u64)> = replay_updates(history.clone(), plan_ops())
+            .iter()
+            .filter_map(|update| match update {
+                SessionUpdate::UsageUpdate(usage) => Some((usage.used, usage.size)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(used, [(12_000, 24_576)]);
+
+        // History-window summary: the repeat keeps the position of the
+        // selection, so the measurement after it still counts.
+        let pass = crate::session::history_window::summarize_events(
+            "s-1",
+            history.iter().map(|event| (event.seq, event)),
+        );
+        let provider = pass.summary.provider.expect("a model");
+        assert_eq!(provider.context_limit, Some(24_576));
+        assert_eq!(provider.position, 2, "the repeat keeps the position");
+        assert_eq!(pass.summary.usage.context_tokens, Some(12_000));
+        assert!(pass.summary.usage.context_position > Some(provider.position));
+    }
+
     fn compaction_end(seq: i64, context_tokens: Option<u64>) -> AgentEvent {
         agent_event(
             seq,

@@ -95,6 +95,69 @@ fn emit_hook_notices(config: &AgentConfig, session_id: &str, notices: Vec<HookNo
     }
 }
 
+/// The `provider_changed` a run announces after it resolves its model: the
+/// window the provider reports, as the session's context limit. `None` when
+/// the provider reports no window.
+fn reported_window_announcement(
+    llm_config: &LLMConfig,
+    provider_node_id: Option<&str>,
+    profile: &crate::middleware::ModelProfile,
+) -> Option<AgentEventKind> {
+    let window = profile.capabilities.context_window?;
+    Some(AgentEventKind::ProviderChanged {
+        provider: llm_config.provider.clone(),
+        model: llm_config.model.clone(),
+        config_id: llm_config.id,
+        context_limit: Some(window.get()),
+        provider_node_id: provider_node_id.map(str::to_owned),
+    })
+}
+
+/// Announce the window the run's provider reports, before the run's first
+/// model request. Every such run announces it: the size can differ between
+/// loads, and a repeat of the same size changes nothing downstream.
+pub(crate) async fn announce_reported_window(
+    config: &AgentConfig,
+    session_id: &str,
+    session_handle: &crate::session::provider::SessionHandle,
+    profile: &crate::middleware::ModelProfile,
+) {
+    let Some(llm_config) = session_handle.llm_config() else {
+        return;
+    };
+    let node = session_handle.provider_node_id();
+    let Some(event) = reported_window_announcement(llm_config, node, profile) else {
+        return;
+    };
+    // The run is pinned to the binding it started with, but a model switch
+    // can commit (and announce the new model) while the model loads. Clients
+    // read `provider_changed` as the selection, so a superseded binding is
+    // not announced.
+    match config
+        .provider
+        .history_store()
+        .get_session_control(session_id)
+        .await
+    {
+        Ok(Some(state))
+            if state.effective_model.llm_config_id != llm_config.id
+                || state.effective_model.provider_node_id.as_deref() != node =>
+        {
+            debug!(
+                "Session {session_id}: model switched while the run resolved its model; \
+                 not announcing its context window"
+            );
+            return;
+        }
+        Ok(_) => {}
+        Err(error) => warn!(
+            "Session {session_id}: could not read the session control state before announcing \
+             the context window: {error}"
+        ),
+    }
+    config.emit_event(session_id, event);
+}
+
 fn summarize_intent_candidate(input: &str) -> Option<String> {
     let trimmed = input.trim();
     if trimmed.is_empty() || trimmed == ATTACHMENTS_PLACEHOLDER {
@@ -4635,6 +4698,7 @@ async fn execute_prompt_inner_unboxed(
                 .unwrap_or(AgentError::Internal(message)));
             }
         };
+    announce_reported_window(&config, &session_id, &session_handle, &model.profile).await;
     let env = make_env(model);
 
     debug!(

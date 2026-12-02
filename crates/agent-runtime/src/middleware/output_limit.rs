@@ -37,7 +37,6 @@ use querymt::chat::{FinishReason, GenerationOptions, ReasoningEffort};
 use querymt_agent_core::events::{AgentEventKind, OutputLimitRecoveryAction, StopType};
 use querymt_agent_core::model::NoticeSource;
 use querymt_agent_services::event_sink::EventSink;
-use querymt_agent_services::model_info::get_model_info;
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -129,8 +128,13 @@ fn escalation_target(
 }
 
 /// Output tokens that still fit in the context window after this reply's input.
-fn context_room(provider: &str, model: &str, response: &LlmResponse) -> Option<u32> {
-    let limit = get_model_info(provider, model)?.context_limit()?;
+fn context_room(
+    profile: &ModelProfile,
+    provider: &str,
+    model: &str,
+    response: &LlmResponse,
+) -> Option<u32> {
+    let limit = profile.context_window(provider, model)?.get();
     let usage = response.usage.as_ref()?;
     let input =
         u64::from(usage.input_tokens) + u64::from(usage.cache_read) + u64::from(usage.cache_write);
@@ -256,7 +260,7 @@ impl TurnMiddleware for OutputLimitTurn {
         let Some(target) = escalation_target(
             cx.profile(),
             used,
-            context_room(cx.provider(), cx.model(), reply),
+            context_room(cx.profile(), cx.provider(), cx.model(), reply),
         ) else {
             return Ok(ReplyVerdict::Proceed);
         };
@@ -491,6 +495,28 @@ mod tests {
     async fn after_llm(mw: &mut Run, finish: FinishReason, profile: &Arc<ModelProfile>) -> Step {
         mw.rig.profile = profile.clone();
         mw.on_after_llm(reply(finish)).await.unwrap()
+    }
+
+    #[test]
+    fn recovery_room_uses_the_reported_window() {
+        let mut profile = (*profile_for(32_000, 128_000)).clone();
+        profile.capabilities = profile
+            .capabilities
+            .with_context_window(std::num::NonZeroU64::new(8_192).unwrap());
+        let mut response = reply(FinishReason::Length);
+        response.usage = Some(querymt::Usage {
+            input_tokens: 6_000,
+            output_tokens: 2_000,
+            reasoning_tokens: 0,
+            cache_read: 0,
+            cache_write: 0,
+            cache_write_tiers: None,
+        });
+
+        assert_eq!(
+            context_room(&profile, "mock", "mock-model", &response),
+            Some(2_192)
+        );
     }
 
     #[test]

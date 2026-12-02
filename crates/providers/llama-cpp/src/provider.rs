@@ -26,6 +26,7 @@ use querymt::error::LLMError;
 use querymt_provider_common::{
     HfFileRef, ModelRef, ModelRefError, download_hf_file_sync, parse_model_ref, terminal_progress,
 };
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -143,7 +144,7 @@ const DEFAULT_FIT_MARGIN_MIB: u32 = 1024;
 pub(crate) enum Offload {
     /// `n_gpu_layers` as configured (`None` leaves it to llama.cpp).
     Fixed(Option<u32>),
-    /// Fitted to free device memory at load time (`fit = true`).
+    /// Fitted to free device memory at load time (`fit` unless `false`).
     Fit(FitSettings),
 }
 
@@ -158,7 +159,7 @@ pub(crate) struct FitSettings {
 
 /// The offload to use for `cfg`.
 ///
-/// `fit = true` has no effect when something it would choose is already
+/// The fit has no effect when something it would choose is already
 /// configured, so that falls back to [`Offload::Fixed`].
 fn offload(cfg: &LlamaCppConfig, placement: &ResolvedPlacement) -> Offload {
     match fit_settings(cfg, placement) {
@@ -167,26 +168,41 @@ fn offload(cfg: &LlamaCppConfig, placement: &ResolvedPlacement) -> Offload {
     }
 }
 
-/// The fit to run for `cfg`, or `None` when it is off or cannot apply.
+/// Why no fit can run for `cfg`, or `None` when nothing prevents one.
 ///
 /// llama.cpp only changes parameters that still hold their defaults, so a
 /// configured `n_gpu_layers` or placement leaves nothing to fit, and the MTP
-/// sidecar and bundled MTP tensors are not measured.
-fn fit_settings(cfg: &LlamaCppConfig, placement: &ResolvedPlacement) -> Option<FitSettings> {
-    if cfg.fit != Some(true) {
-        return None;
-    }
-    let skipped = if cfg.n_gpu_layers.is_some() {
+/// sidecar and bundled MTP tensors are not measured. A build without the
+/// `common` feature has no fit; a configured `fit = true` is then reported
+/// where the fit would run, so the reason is given only for a defaulted fit.
+/// This does not look at `fit = false`.
+fn fit_skip_reason(cfg: &LlamaCppConfig, placement: &ResolvedPlacement) -> Option<&'static str> {
+    if cfg.n_gpu_layers.is_some() {
         Some("n_gpu_layers is set")
     } else if !placement.is_default() {
         Some("device placement is configured")
     } else if cfg.speculative.is_some() {
         Some("speculative decoding is configured")
+    } else if !cfg!(feature = "common") && cfg.fit.is_none() {
+        Some("this build has no `common` feature")
     } else {
         None
-    };
-    if let Some(why) = skipped {
-        log::info!("fit = true has no effect: {why}; fitting only changes unset parameters");
+    }
+}
+
+/// The fit to run for `cfg`, or `None` when it is off or cannot apply.
+///
+/// The fit runs unless `fit = false`, as in llama.cpp.
+fn fit_settings(cfg: &LlamaCppConfig, placement: &ResolvedPlacement) -> Option<FitSettings> {
+    if !cfg.fit.unwrap_or(true) {
+        return None;
+    }
+    if let Some(why) = fit_skip_reason(cfg, placement) {
+        if cfg.fit == Some(true) {
+            log::info!("fit = true has no effect: {why}; fitting only changes unset parameters");
+        } else {
+            log::debug!("fit skipped: {why}; fitting only changes unset parameters");
+        }
         return None;
     }
     Some(FitSettings {
@@ -266,6 +282,46 @@ fn fit_target_params(
         Box::pin(target_model_params(placement, None, load_mtp)?),
         None,
     ))
+}
+
+/// The warning for a load that ends with no context size, or `None` when
+/// `cfg.n_ctx` is set. `cfg` is the configuration after the fit, so an unset
+/// `n_ctx` means the fit was off, skipped or picked nothing.
+fn missing_context_size_warning(
+    cfg: &LlamaCppConfig,
+    placement: &ResolvedPlacement,
+) -> Option<String> {
+    if cfg.n_ctx.is_some() {
+        return None;
+    }
+    let reason = if cfg.fit == Some(false) {
+        "fit = false".to_owned()
+    } else if let Some(why) = fit_skip_reason(cfg, placement) {
+        format!("the fit was skipped because {why}")
+    } else if !cfg!(feature = "common") {
+        // A configured `fit = true` has no skip reason (it is reported where
+        // the fit would run), but this build still cannot fit.
+        "the fit was skipped because this build has no `common` feature".to_owned()
+    } else {
+        "the fit picked no context size (no allocation fits free device memory)".to_owned()
+    };
+    Some(format!(
+        "No context size is set for {}: {reason}. The provider reports no context window \
+         and generation uses llama.cpp's 512-token default. Set `n_ctx` to choose a size.",
+        cfg.model
+    ))
+}
+
+/// The chat capabilities of a model loaded with context size `n_ctx`: the
+/// window is reported only for a non-zero size.
+fn chat_capabilities(n_ctx: Option<u32>) -> ChatCapabilities {
+    let caps = ChatCapabilities::NONE
+        .with_streaming(true)
+        .with_options(querymt::chat::GenerationOptionSupport::ALL);
+    match n_ctx.and_then(|n| NonZeroU64::new(u64::from(n))) {
+        Some(window) => caps.with_context_window(window),
+        None => caps,
+    }
 }
 
 /// `cfg` with the context size a fit chose, unless one is configured.
@@ -473,7 +529,7 @@ impl LlamaCppProvider {
             mtp_model,
             loras,
         };
-        Self::log_memory_advisory(&provider, key.is_fitted());
+        Self::log_memory_advisory(&provider, key.is_fitted(), &key.placement);
         Ok(provider)
     }
 
@@ -553,6 +609,7 @@ impl LlamaCppProvider {
         let multimodal =
             MultimodalContext::new(&model, &cfg, model_hf_repo.as_deref())?.map(Arc::new);
 
+        let placement = key.placement.clone();
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(CachedModel {
             key,
@@ -570,7 +627,7 @@ impl LlamaCppProvider {
             mtp_model,
             loras,
         };
-        Self::log_memory_advisory(&provider, fitted);
+        Self::log_memory_advisory(&provider, fitted, &placement);
         Ok(provider)
     }
 
@@ -579,7 +636,10 @@ impl LlamaCppProvider {
     /// `fitted` means llama.cpp already fitted the model to free memory. The
     /// estimate here assumes a full-size KV cache on every layer, which is
     /// pessimistic for sliding-window models, so it only informs then.
-    fn log_memory_advisory(provider: &Self, fitted: bool) {
+    fn log_memory_advisory(provider: &Self, fitted: bool, placement: &ResolvedPlacement) {
+        if let Some(warning) = missing_context_size_warning(&provider.cfg, placement) {
+            log::warn!("{warning}");
+        }
         if let Some(n_ctx) = provider.cfg.n_ctx {
             let est = estimate_context_memory(&provider.model, &provider.cfg, n_ctx);
             log::info!(
@@ -618,9 +678,7 @@ impl LlamaCppProvider {
 #[async_trait]
 impl ChatProvider for LlamaCppProvider {
     fn capabilities(&self) -> ChatCapabilities {
-        ChatCapabilities::NONE
-            .with_streaming(true)
-            .with_options(querymt::chat::GenerationOptionSupport::ALL)
+        chat_capabilities(self.cfg.n_ctx)
     }
 
     async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
@@ -947,13 +1005,15 @@ impl LLMProvider for LlamaCppProvider {}
 #[cfg(test)]
 mod tests {
     use super::{
-        ModelCacheKey, Offload, bundled_mtp_requested, cache_key, fit_settings, offload,
-        sidecar_model_params, target_model_params, with_fitted_n_ctx,
+        ModelCacheKey, Offload, bundled_mtp_requested, cache_key, chat_capabilities, fit_settings,
+        missing_context_size_warning, offload, sidecar_model_params, target_model_params,
+        with_fitted_n_ctx,
     };
     use crate::config::{
         LlamaCppConfig, LoraAdapterConfig, LoraScale, SpeculativeConfig, SpeculativeType,
     };
     use crate::placement::ResolvedPlacement;
+    use std::num::NonZeroU64;
     use std::path::{Path, PathBuf};
 
     fn base_config() -> LlamaCppConfig {
@@ -1144,13 +1204,138 @@ mod tests {
         cfg
     }
 
-    #[test]
-    fn fit_is_off_unless_requested() {
-        let placement = ResolvedPlacement::default();
-        assert_eq!(fit_settings(&base_config(), &placement), None);
+    fn unfitted_config() -> LlamaCppConfig {
         let mut cfg = base_config();
         cfg.fit = Some(false);
-        assert_eq!(fit_settings(&cfg, &placement), None);
+        cfg
+    }
+
+    // Without the `common` feature there is no fit, so a defaulted fit is
+    // skipped (`no_default_fit_without_common`).
+    #[cfg(feature = "common")]
+    #[test]
+    fn unconfigured_model_is_fitted() {
+        let placement = ResolvedPlacement::default();
+        let cfg = base_config();
+        assert_eq!((cfg.fit, cfg.n_ctx), (None, None));
+        let Offload::Fit(settings) = offload(&cfg, &placement) else {
+            panic!("an unconfigured model is fitted");
+        };
+        // No context size is passed in, so the fit picks it.
+        assert_eq!(settings.context.n_ctx, None);
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    fn configured_n_ctx_is_kept_by_the_fit() {
+        let placement = ResolvedPlacement::default();
+        let mut cfg = base_config();
+        cfg.n_ctx = Some(65_536);
+        let Offload::Fit(settings) = offload(&cfg, &placement) else {
+            panic!("a model with n_ctx and no fit is fitted");
+        };
+        // The fit places the model for this size and does not change it.
+        assert_eq!(settings.context.n_ctx, Some(65_536));
+        assert_eq!(with_fitted_n_ctx(cfg, Some(4096)).n_ctx, Some(65_536));
+    }
+
+    #[cfg(not(feature = "common"))]
+    #[test]
+    fn no_default_fit_without_common() {
+        let placement = ResolvedPlacement::default();
+        assert_eq!(offload(&base_config(), &placement), Offload::Fixed(None));
+        for cfg in [base_config(), fit_config()] {
+            let warning = missing_context_size_warning(&cfg, &placement).expect("a warning");
+            assert!(warning.contains("`common` feature"), "{warning}");
+            assert!(warning.contains("n_ctx"), "{warning}");
+        }
+    }
+
+    #[test]
+    fn fit_can_be_turned_off() {
+        let placement = ResolvedPlacement::default();
+        assert_eq!(fit_settings(&unfitted_config(), &placement), None);
+        assert_eq!(
+            offload(&unfitted_config(), &placement),
+            Offload::Fixed(None)
+        );
+    }
+
+    #[test]
+    fn configured_n_ctx_is_reported() {
+        let mut cfg = base_config();
+        cfg.n_ctx = Some(32_768);
+        assert_eq!(
+            chat_capabilities(cfg.n_ctx).context_window,
+            NonZeroU64::new(32_768)
+        );
+    }
+
+    #[test]
+    fn fitted_size_is_reported() {
+        let cfg = with_fitted_n_ctx(base_config(), Some(24_576));
+        assert_eq!(
+            chat_capabilities(cfg.n_ctx).context_window,
+            NonZeroU64::new(24_576)
+        );
+    }
+
+    #[test]
+    fn configured_n_ctx_wins_over_a_fit() {
+        let mut cfg = fit_config();
+        cfg.n_ctx = Some(8192);
+        let cfg = with_fitted_n_ctx(cfg, Some(24_576));
+        assert_eq!(
+            chat_capabilities(cfg.n_ctx).context_window,
+            NonZeroU64::new(8192)
+        );
+    }
+
+    #[test]
+    fn no_window_is_reported_without_a_size() {
+        assert_eq!(chat_capabilities(None).context_window, None);
+        assert_eq!(chat_capabilities(Some(0)).context_window, None);
+        // The other capabilities are unchanged.
+        assert!(chat_capabilities(None).streaming);
+    }
+
+    #[test]
+    fn warns_when_the_fit_is_off() {
+        let warning =
+            missing_context_size_warning(&unfitted_config(), &ResolvedPlacement::default())
+                .expect("a warning");
+        assert!(warning.contains("fit = false"), "{warning}");
+        assert!(warning.contains("n_ctx"), "{warning}");
+    }
+
+    #[test]
+    fn warns_when_the_fit_is_skipped() {
+        let mut cfg = base_config();
+        cfg.n_gpu_layers = Some(99);
+        let warning =
+            missing_context_size_warning(&cfg, &ResolvedPlacement::default()).expect("a warning");
+        assert!(warning.contains("n_gpu_layers"), "{warning}");
+        assert!(warning.contains("n_ctx"), "{warning}");
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    fn warns_when_the_fit_picked_no_size() {
+        // A default-fit config whose `n_ctx` is still unset after the load.
+        let warning = missing_context_size_warning(&base_config(), &ResolvedPlacement::default())
+            .expect("a warning");
+        assert!(warning.contains("no context size"), "{warning}");
+        assert!(warning.contains("n_ctx"), "{warning}");
+    }
+
+    #[test]
+    fn no_warning_when_a_size_is_set() {
+        let mut cfg = unfitted_config();
+        cfg.n_ctx = Some(8192);
+        assert_eq!(
+            missing_context_size_warning(&cfg, &ResolvedPlacement::default()),
+            None
+        );
     }
 
     #[test]
@@ -1192,7 +1377,7 @@ mod tests {
         };
         let base = fitted(|_| {});
         assert_eq!(base, fitted(|_| {}));
-        assert_ne!(base, key_for(&base_config(), &[]), "fit on vs off");
+        assert_ne!(base, key_for(&unfitted_config(), &[]), "fit on vs off");
         assert_ne!(base, fitted(|c| c.n_ctx = Some(120_000)));
         assert_ne!(base, fitted(|c| c.kv_cache_type_k = Some("q8_0".into())));
         assert_ne!(base, fitted(|c| c.swa_full = Some(true)));
@@ -1203,7 +1388,7 @@ mod tests {
     #[test]
     fn fit_and_n_gpu_layers_are_exclusive_in_the_offload() {
         let default = ResolvedPlacement::default();
-        assert_eq!(offload(&base_config(), &default), Offload::Fixed(None));
+        assert_eq!(offload(&unfitted_config(), &default), Offload::Fixed(None));
 
         let mut cfg = base_config();
         cfg.n_gpu_layers = Some(99);
