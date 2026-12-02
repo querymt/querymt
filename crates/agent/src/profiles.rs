@@ -577,12 +577,7 @@ impl ProfileCatalog for LocalProfileCatalog {
             [metadata] => {
                 let profile_spec = self.load_profile_file_metadata(metadata).await?;
                 let config = self.load_metadata_source(metadata).await?;
-                validate_profile_provider_requirements(
-                    &metadata.id,
-                    profile_spec.provider_mode,
-                    &profile_spec.providers,
-                    &config,
-                )?;
+                validate_profile_provider_requirements(&metadata.id, &profile_spec.providers)?;
                 let mut metadata = metadata.clone();
                 metadata.config_kind = Some(profile_config_kind_of(&config));
                 Ok(ProfileDocument {
@@ -599,11 +594,14 @@ impl ProfileCatalog for LocalProfileCatalog {
     }
 }
 
+/// Checks the shape of each declared provider requirement: a name and factory,
+/// a digest-pinned `oci://` artifact and a supported kind. Whether the agent
+/// only uses providers the profile provides is checked against the
+/// provisioned registry when the runtime is built
+/// ([`ensure_profile_providers_resolvable`]).
 fn validate_profile_provider_requirements(
     profile_id: &str,
-    mode: ProfileProviderMode,
     providers: &BTreeMap<String, ProfileProviderRequirement>,
-    config: &Config,
 ) -> Result<()> {
     for (logical_name, requirement) in providers {
         if logical_name.trim().is_empty() || requirement.factory.trim().is_empty() {
@@ -638,64 +636,63 @@ fn validate_profile_provider_requirements(
             ));
         }
     }
-
-    let references = profile_provider_references(config);
-    if mode == ProfileProviderMode::Locked {
-        for (path, provider) in references {
-            if !providers.contains_key(&provider) {
-                return Err(anyhow!(
-                    "Profile '{profile_id}' is locked, but {path} refers to undeclared provider '{provider}'"
-                ));
-            }
-        }
-    }
     Ok(())
 }
 
-fn profile_provider_references(config: &Config) -> Vec<(String, String)> {
-    let mut references = Vec::new();
-    match config {
-        Config::Single(config) => {
-            references.push(("agent.provider".to_string(), config.agent.provider.clone()));
-            if let Some(provider) = &config.agent.execution.compaction.provider {
-                references.push((
-                    "agent.execution.compaction.provider".to_string(),
-                    provider.clone(),
-                ));
-            }
-        }
-        Config::Multi(config) => {
-            references.push((
-                "planner.provider".to_string(),
-                config.planner.provider.clone(),
-            ));
-            if let Some(provider) = &config.planner.execution.compaction.provider {
-                references.push((
-                    "planner.execution.compaction.provider".to_string(),
-                    provider.clone(),
-                ));
-            }
-            for (index, delegate) in config.delegates.iter().enumerate() {
-                references.push((
-                    format!("delegates[{index}].provider"),
-                    delegate.provider.clone(),
-                ));
-                if let Some(provider) = &delegate.execution.compaction.provider {
-                    references.push((
-                        format!("delegates[{index}].execution.compaction.provider"),
-                        provider.clone(),
-                    ));
-                }
-            }
-            if let Some(summary) = &config.quorum.delegation_summary {
-                references.push((
-                    "quorum.delegation_summary.provider".to_string(),
-                    summary.provider.clone(),
-                ));
-            }
-        }
+/// A profile with a provisioned registry whose providers are pinned resolves
+/// every model only from that registry and never on the mesh (see
+/// `SessionProvider::build_provider_snapshot_with_route`). Refuse such a
+/// runtime before it starts, naming the setting, instead of failing at the
+/// first delegation, compaction or summary.
+///
+/// The references come from the lowered builder, so every config shape and
+/// every delegate is covered by the same check. `AgentBuilder::build` runs it
+/// once the selected dotagents model preset is applied (see
+/// `AgentBuilder::with_profile_provider_check`).
+pub(crate) fn ensure_profile_providers_resolvable(
+    profile_id: &str,
+    mode: ProfileProviderMode,
+    references: &[crate::api::ProviderReference],
+    peer_delegates: &[String],
+    registry: &PluginRegistry,
+) -> Result<()> {
+    use querymt::plugin::host::ProviderResolver;
+
+    // A locked profile is checked even when it declares nothing (its registry
+    // is then empty and would not disable mesh fallback); an overlay profile
+    // only when a declared provider pinned its registry.
+    let pinned = match mode {
+        ProfileProviderMode::Legacy => false,
+        ProfileProviderMode::Locked => true,
+        ProfileProviderMode::Overlay => !registry.allows_remote_fallback(),
+    };
+    if !pinned {
+        return Ok(());
     }
-    references
+    let available = registry.list_provider_names();
+    for reference in references {
+        if available.contains(&reference.provider.as_str()) {
+            continue;
+        }
+        let provider = &reference.provider;
+        let field = &reference.field;
+        return Err(match mode {
+            ProfileProviderMode::Overlay => anyhow!(
+                "Profile '{profile_id}' overlays its providers, but {field} refers to provider \
+                 '{provider}', which is neither declared in [profile.providers] nor configured globally"
+            ),
+            _ => anyhow!(
+                "Profile '{profile_id}' is locked, but {field} refers to undeclared provider '{provider}'"
+            ),
+        });
+    }
+    if let Some(delegate) = peer_delegates.first() {
+        return Err(anyhow!(
+            "Profile '{profile_id}' pins its providers, but delegate '{delegate}' routes its model \
+             calls to a mesh peer (`peer`); pinned providers never run on the mesh"
+        ));
+    }
+    Ok(())
 }
 
 fn profile_config_kind_of(config: &Config) -> ProfileConfigKind {
@@ -1577,6 +1574,7 @@ async fn build_profile_runtime(
         Agent::builder_from_config_value(document.config, dotagents_workspace.as_deref())?;
     let agent = builder
         .with_profile_id(metadata.id.clone())
+        .with_profile_provider_check(document.provider_mode)
         .with_shared_oauth_servers(shared_oauth_servers)
         .infra(shared_infra)
         .build()
@@ -1826,47 +1824,315 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn locked_profile_requires_declared_digest_pinned_provider() {
-        let content = r#"
-[profile]
-id = "locked"
-provider_mode = "locked"
-
+    const PINNED_LLAMA: &str = r#"
 [profile.providers.llama_cpp]
 artifact = "oci://ghcr.io/querymt/llama-cpp@sha256:35b306b544905162426a5a6f23f6676a0fe2f846fd7bc82e394c5fa83f01b45f"
 factory = "llama_cpp"
 kind = "native"
 features = ["cuda12.9"]
-
-[agent]
-provider = "llama_cpp"
-model = "model.gguf"
 "#;
-        let metadata = parse_profile_file_metadata(content)
-            .expect("metadata")
-            .expect("profile");
+
+    /// Global registry for the provider checks: `global_providers` names
+    /// entries of the host's `providers.toml` (never loaded).
+    fn global_registry(global_providers: &[&str]) -> (Arc<PluginRegistry>, tempfile::TempDir) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let mut content = String::from("providers = [\n");
+        for name in global_providers {
+            content.push_str(&format!(
+                "  {{ name = \"{name}\", path = \"{name}.wasm\" }},\n"
+            ));
+        }
+        content.push_str("]\n");
+        let path = temp_dir.path().join("providers.toml");
+        std::fs::write(&path, content).expect("providers.toml");
+        let registry = PluginRegistry::from_path(&path).expect("global registry");
+        (Arc::new(registry), temp_dir)
+    }
+
+    /// Runs the provider checks a profile goes through, from catalog load to
+    /// runtime build, without starting the runtime.
+    async fn check_profile_providers(content: &str, global_providers: &[&str]) -> Result<()> {
+        let metadata = parse_profile_file_metadata(content)?.expect("[profile] table");
         let config =
             crate::config::load_config(crate::config::ConfigSource::Toml(content.to_string()))
-                .await
-                .expect("config");
-        validate_profile_provider_requirements(
-            "locked",
+                .await?;
+        validate_profile_provider_requirements("p", &metadata.providers)?;
+        let (global, _dir) = global_registry(global_providers);
+        let registry = if metadata.provider_mode == ProfileProviderMode::Legacy {
+            global
+        } else {
+            provision_profile_registry(metadata.provider_mode, &metadata.providers, global)?
+        };
+        let builder = Agent::builder_from_config_value(config, None)?;
+        ensure_profile_providers_resolvable(
+            "p",
             metadata.provider_mode,
-            &metadata.providers,
-            &config,
+            &builder.provider_references(),
+            &builder.peer_delegate_ids(),
+            &registry,
         )
-        .expect("valid locked profile");
+    }
+
+    #[tokio::test]
+    async fn locked_profile_requires_declared_digest_pinned_provider() {
+        let content = format!(
+            "[profile]\nid = \"locked\"\nprovider_mode = \"locked\"\n{PINNED_LLAMA}\n\
+             [agent]\nprovider = \"llama_cpp\"\nmodel = \"model.gguf\"\n"
+        );
+        check_profile_providers(&content, &[])
+            .await
+            .expect("valid locked profile");
+    }
+
+    #[tokio::test]
+    async fn locked_profile_rejects_undeclared_root_provider() {
+        let content = "[profile]\nid = \"locked\"\nprovider_mode = \"locked\"\n\n\
+                       [agent]\nprovider = \"llama_cpp\"\nmodel = \"model.gguf\"\n";
+        let error = check_profile_providers(content, &["llama_cpp"])
+            .await
+            .expect_err("undeclared provider must be rejected");
+        assert!(
+            error
+                .to_string()
+                .contains("agent.provider refers to undeclared provider 'llama_cpp'"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn locked_single_agent_profile_checks_delegates_and_summary() {
+        let profile =
+            format!("[profile]\nid = \"locked\"\nprovider_mode = \"locked\"\n{PINNED_LLAMA}\n");
+        let root = "[agent]\nprovider = \"llama_cpp\"\nmodel = \"model.gguf\"\n";
+        let cases = [
+            (
+                "[[delegates]]\nid = \"coder\"\nprovider = \"openai\"\nmodel = \"gpt\"\n",
+                "delegate 'coder' provider refers to undeclared provider 'openai'",
+            ),
+            (
+                "[[delegates]]\nid = \"coder\"\nprovider = \"llama_cpp\"\nmodel = \"model.gguf\"\n\
+                 [delegates.execution.compaction]\nprovider = \"openai\"\nmodel = \"gpt\"\n",
+                "delegate 'coder' execution.compaction.provider refers to undeclared provider 'openai'",
+            ),
+            (
+                "[agent.delegation.summary]\nprovider = \"openai\"\nmodel = \"gpt\"\n",
+                "delegation summary provider refers to undeclared provider 'openai'",
+            ),
+        ];
+        for (extra, expected) in cases {
+            // `[agent.*]` sub-tables must follow `[agent]`; `[[delegates]]` may too.
+            let content = format!("{profile}{root}{extra}");
+            let error = check_profile_providers(&content, &["openai"])
+                .await
+                .expect_err(expected);
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+
+        // A disabled summarizer never resolves its provider.
+        let content = format!(
+            "{profile}{root}[agent.delegation.summary]\nprovider = \"openai\"\nmodel = \"gpt\"\nenabled = false\n"
+        );
+        check_profile_providers(&content, &[])
+            .await
+            .expect("a disabled summarizer is not a reference");
+
+        // Every reference declared: accepted.
+        let content = format!(
+            "{profile}{root}[agent.delegation.summary]\nprovider = \"llama_cpp\"\nmodel = \"m\"\n\
+             [[delegates]]\nid = \"coder\"\nprovider = \"llama_cpp\"\nmodel = \"m\"\n"
+        );
+        check_profile_providers(&content, &[])
+            .await
+            .expect("fully declared profile");
+    }
+
+    #[tokio::test]
+    async fn locked_quorum_profile_checks_delegates() {
+        let content = format!(
+            "[profile]\nid = \"locked\"\nprovider_mode = \"locked\"\n{PINNED_LLAMA}\n\
+             [quorum]\n\n[planner]\nprovider = \"llama_cpp\"\nmodel = \"m\"\n\n\
+             [[delegates]]\nid = \"coder\"\nprovider = \"openai\"\nmodel = \"gpt\"\n"
+        );
+        let error = check_profile_providers(&content, &["openai"])
+            .await
+            .expect_err("undeclared delegate provider must be rejected");
+        assert!(
+            error
+                .to_string()
+                .contains("delegate 'coder' provider refers to undeclared provider 'openai'"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn overlay_profile_accepts_global_and_rejects_unknown_providers() {
+        let profile =
+            format!("[profile]\nid = \"overlay\"\nprovider_mode = \"overlay\"\n{PINNED_LLAMA}\n");
+        let content = format!(
+            "{profile}[agent]\nprovider = \"llama_cpp\"\nmodel = \"m\"\n\n\
+             [[delegates]]\nid = \"coder\"\nprovider = \"openai\"\nmodel = \"gpt\"\n"
+        );
+        check_profile_providers(&content, &["openai"])
+            .await
+            .expect("a global provider is available to an overlay profile");
+
+        let error = check_profile_providers(&content, &[])
+            .await
+            .expect_err("an unknown provider must be rejected");
+        assert!(
+            error.to_string().contains(
+                "delegate 'coder' provider refers to provider 'openai', which is neither declared"
+            ),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_profile_skips_the_provider_check() {
+        let content = "[profile]\nid = \"legacy\"\n\n[agent]\nprovider = \"anywhere\"\nmodel = \"m\"\n\n\
+                       [[delegates]]\nid = \"coder\"\nprovider = \"on-the-mesh\"\nmodel = \"m\"\n";
+        check_profile_providers(content, &[])
+            .await
+            .expect("legacy profiles resolve providers lazily, possibly on the mesh");
+    }
+
+    #[tokio::test]
+    async fn locked_profile_ignores_summary_when_delegation_is_off() {
+        let profile =
+            format!("[profile]\nid = \"locked\"\nprovider_mode = \"locked\"\n{PINNED_LLAMA}\n");
+
+        // `[quorum] delegation = false`: the summarizer is never built.
+        let content = format!(
+            "{profile}[quorum]\ndelegation = false\n\n\
+             [quorum.delegation_summary]\nprovider = \"openai\"\nmodel = \"gpt\"\n\n\
+             [planner]\nprovider = \"llama_cpp\"\nmodel = \"m\"\n"
+        );
+        check_profile_providers(&content, &[])
+            .await
+            .expect("an unused summarizer is not a reference");
+
+        // A root tool selection without `delegate` turns delegation off too.
+        let content = format!(
+            "{profile}[agent]\nprovider = \"llama_cpp\"\nmodel = \"m\"\ntools = [\"read_tool\"]\n\n\
+             [agent.delegation.summary]\nprovider = \"openai\"\nmodel = \"gpt\"\n"
+        );
+        check_profile_providers(&content, &[])
+            .await
+            .expect("an unused summarizer is not a reference");
+
+        // With `delegate` admitted, the same summarizer is checked.
+        let content = format!(
+            "{profile}[agent]\nprovider = \"llama_cpp\"\nmodel = \"m\"\ntools = [\"delegate\"]\n\n\
+             [agent.delegation.summary]\nprovider = \"openai\"\nmodel = \"gpt\"\n"
+        );
+        let error = check_profile_providers(&content, &[])
+            .await
+            .expect_err("an active summarizer must be declared");
+        assert!(
+            error
+                .to_string()
+                .contains("delegation summary provider refers to undeclared provider 'openai'"),
+            "{error}"
+        );
+    }
+
+    /// Builds an overlay profile runtime whose base root provider, `openai`,
+    /// is unavailable and whose `.agents` preset `fast` selects `mock`.
+    /// `mock` is registered only when `register_mock` is set.
+    async fn build_overlay_profile_with_preset(register_mock: bool) -> Result<()> {
+        let workspace = tempfile::TempDir::new()?;
+        let agents = workspace.path().join(".agents");
+        std::fs::create_dir_all(&agents)?;
+        std::fs::write(
+            agents.join("models.json"),
+            r#"{ "models": { "fast": { "provider": "mock", "model": "m" } } }"#,
+        )?;
+        let content = format!(
+            "[profile]\nid = \"overlay\"\nprovider_mode = \"overlay\"\n{PINNED_LLAMA}\n\
+             [agent]\nprovider = \"openai\"\nmodel = \"gpt\"\n\n\
+             [dotagents]\nenabled = true\nglobal_enabled = false\nselected_model_preset = \"fast\"\n"
+        );
+        let metadata = parse_profile_file_metadata(&content)?.expect("[profile] table");
+        let config =
+            crate::config::load_config(crate::config::ConfigSource::Toml(content.clone())).await?;
+        let (global, _dir) = global_registry(&[]);
+        let registry =
+            provision_profile_registry(metadata.provider_mode, &metadata.providers, global)?;
+        if register_mock {
+            crate::test_utils::register_mock_provider(&registry);
+        }
+        let storage = Arc::new(
+            crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into()).await?,
+        );
+        let agent = Agent::builder_from_config_value(config, Some(workspace.path()))?
+            .with_profile_id("overlay")
+            .with_profile_provider_check(metadata.provider_mode)
+            .infra(AgentInfra {
+                plugin_registry: registry,
+                storage: Some(storage),
+                session_mcp_attachment_source: None,
+                event_fanout: None,
+            })
+            .build()
+            .await?;
+        agent.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn overlay_profile_checks_the_root_model_after_the_preset() {
+        build_overlay_profile_with_preset(true)
+            .await
+            .expect("an applied preset replaces the unavailable base provider");
+
+        // The preset's provider is unavailable, so the base configuration
+        // stays in effect (compatibility mode) and its provider is checked.
+        let error = build_overlay_profile_with_preset(false)
+            .await
+            .expect_err("the base provider is unavailable");
+        assert!(
+            error
+                .to_string()
+                .contains("agent.provider refers to provider 'openai', which is neither declared"),
+            "{error}"
+        );
+    }
+
+    #[cfg(feature = "remote")]
+    #[tokio::test]
+    async fn locked_profile_ignores_peer_delegates_when_delegation_is_off() {
+        let content = format!(
+            "[profile]\nid = \"locked\"\nprovider_mode = \"locked\"\n{PINNED_LLAMA}\n\
+             [quorum]\ndelegation = false\n\n[planner]\nprovider = \"llama_cpp\"\nmodel = \"m\"\n\n\
+             [mesh]\nenabled = true\n\n\
+             [[delegates]]\nid = \"coder\"\nprovider = \"llama_cpp\"\nmodel = \"m\"\npeer = \"gpu-box\"\n"
+        );
+        check_profile_providers(&content, &[])
+            .await
+            .expect("peer routing is not set up when delegation is off");
+    }
+
+    #[cfg(feature = "remote")]
+    #[tokio::test]
+    async fn locked_profile_rejects_peer_delegates() {
+        let content = format!(
+            "[profile]\nid = \"locked\"\nprovider_mode = \"locked\"\n{PINNED_LLAMA}\n\
+             [agent]\nprovider = \"llama_cpp\"\nmodel = \"m\"\n\n[mesh]\nenabled = true\n\n\
+             [[delegates]]\nid = \"coder\"\nprovider = \"llama_cpp\"\nmodel = \"m\"\npeer = \"gpu-box\"\n"
+        );
+        let error = check_profile_providers(&content, &[])
+            .await
+            .expect_err("a peer delegate cannot use pinned providers");
+        assert!(
+            error
+                .to_string()
+                .contains("delegate 'coder' routes its model calls to a mesh peer"),
+            "{error}"
+        );
     }
 
     #[test]
-    fn locked_profile_rejects_mutable_tag_and_undeclared_provider() {
-        let config = Config::Single(Box::new(
-            toml::from_str::<crate::config::SingleAgentConfig>(
-                "[agent]\nprovider = \"llama_cpp\"\nmodel = \"model.gguf\"",
-            )
-            .expect("config"),
-        ));
+    fn profile_requirements_reject_mutable_tag_and_empty_image() {
         let mut providers = BTreeMap::new();
         providers.insert(
             "other".to_string(),
@@ -1879,15 +2145,11 @@ model = "model.gguf"
                 signer: None,
             },
         );
-        let error = validate_profile_provider_requirements(
-            "locked",
-            ProfileProviderMode::Locked,
-            &providers,
-            &config,
-        )
-        .expect_err("tag must be rejected");
+        let error = validate_profile_provider_requirements("locked", &providers)
+            .expect_err("tag must be rejected");
         assert!(error.to_string().contains("immutable @sha256"));
 
+        providers.clear();
         providers.insert(
             "llama_cpp".to_string(),
             ProfileProviderRequirement {
@@ -1899,28 +2161,9 @@ model = "model.gguf"
                 signer: None,
             },
         );
-        let error = validate_profile_provider_requirements(
-            "locked",
-            ProfileProviderMode::Locked,
-            &providers,
-            &config,
-        )
-        .expect_err("empty OCI image reference must be rejected");
+        let error = validate_profile_provider_requirements("locked", &providers)
+            .expect_err("empty OCI image reference must be rejected");
         assert!(error.to_string().contains("empty OCI image reference"));
-
-        providers.clear();
-        let error = validate_profile_provider_requirements(
-            "locked",
-            ProfileProviderMode::Locked,
-            &providers,
-            &config,
-        )
-        .expect_err("undeclared provider must be rejected");
-        assert!(
-            error
-                .to_string()
-                .contains("undeclared provider 'llama_cpp'")
-        );
     }
 
     #[test]

@@ -72,6 +72,7 @@ pub use querymt_agent_runtime::api::sessions;
 pub use crate::delegation::roster::{
     RosterChange as SubagentChange, RosterChangeKind as SubagentChangeKind,
 };
+pub(crate) use agent::ProviderReference;
 pub use agent::{Agent, AgentBuilder, AgentInfra, SubagentInfo};
 pub use config::DelegateConfigBuilder;
 pub use mesh::{AgentMesh, Mesh, MeshJoinOutcome, MeshRuntime, MeshSpec};
