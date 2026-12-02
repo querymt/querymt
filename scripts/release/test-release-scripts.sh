@@ -320,7 +320,8 @@ wf_bad=""
 for f in "${wf_files[@]}"; do
   grep -q 'plugin-tags.sh' "$repo_root/$f" || wf_bad="$wf_bad $f:no-plugin-tags.sh"
   # <version> tags built by hand: ${VERSION}- / ${version}- / env.VERSION in a tag position
-  if grep -nE '(IMAGE_BASE|base)\}?:\$\{?(\{ env\.VERSION|VERSION|version)' "$repo_root/$f" >/dev/null; then
+  # The version name must end there, so ${VERSION_TAG} (taken from the script) is fine.
+  if grep -nE '(IMAGE_BASE|base)\}?:\$\{?(\{ env\.VERSION|VERSION|version)([^A-Za-z0-9_]|$)' "$repo_root/$f" >/dev/null; then
     wf_bad="$wf_bad $f:version-tag"
   fi
   if grep -nE 'VERSIONED=|ALIAS=|ALIAS_TAG=|IMAGE_BASE\}?:[^ ]*(inputs\.os|PLUGIN_OS)' "$repo_root/$f" >/dev/null; then
