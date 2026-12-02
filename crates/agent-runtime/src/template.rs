@@ -164,13 +164,39 @@ pub struct SessionTemplateContext {
     /// not found, `None` = probe failed), shared by `available_commands` /
     /// `missing_commands` so a session probes each tool name at most once —
     /// including when the probe fails or times out.
-    command_cache: Arc<Mutex<HashMap<String, Option<bool>>>>,
+    ///
+    /// Clones share the cache; results are scoped by `cwd`, so a clone with a
+    /// different working directory probes independently.
+    command_cache: CommandCache,
 }
+
+/// Command availability per working directory, then per command name.
+type CommandCache = Arc<Mutex<HashMap<String, HashMap<String, Option<bool>>>>>;
 
 impl SessionTemplateContext {
     /// Start building a [`SessionTemplateContext`].
     pub fn builder() -> SessionTemplateContextBuilder {
         SessionTemplateContextBuilder::default()
+    }
+
+    /// Pre-record command availability for this context's `cwd`, so the
+    /// listed names are answered without probing the shell.
+    ///
+    /// Intended for tests that need deterministic `available_commands` /
+    /// `missing_commands` output.
+    #[doc(hidden)]
+    pub fn with_command_availability<'a>(
+        self,
+        entries: impl IntoIterator<Item = (&'a str, Option<bool>)>,
+    ) -> Self {
+        {
+            let mut cache = self.command_cache.lock();
+            let scoped = cache.entry(self.cwd.clone()).or_default();
+            for (name, state) in entries {
+                scoped.insert(name.to_string(), state);
+            }
+        }
+        self
     }
 
     /// Render a template string with the session context.
@@ -485,7 +511,7 @@ fn get_os_version() -> String {
 #[derive(Clone)]
 struct CommandProbe {
     cwd: String,
-    cache: Arc<Mutex<HashMap<String, Option<bool>>>>,
+    cache: CommandCache,
 }
 
 impl CommandProbe {
@@ -497,7 +523,8 @@ impl CommandProbe {
     /// affected names are recorded as unknown (so they are not probed again)
     /// and appear in neither result.
     fn lookup(&self, names: &[String], present: bool) -> Vec<String> {
-        let mut cache = self.cache.lock();
+        let mut guard = self.cache.lock();
+        let cache = guard.entry(self.cwd.clone()).or_default();
 
         let mut unknown: Vec<&str> = names
             .iter()
@@ -574,6 +601,9 @@ enum ProbeFailure {
     PipeGraceExceeded,
     /// The probe wrote more stdout than any valid answer could need.
     OutputTooLarge,
+    /// The probe exited without reporting completion (a login-shell rc file
+    /// exited or `exec`ed another program before the lookup ran).
+    Incomplete,
 }
 
 impl ProbeFailure {
@@ -586,6 +616,7 @@ impl ProbeFailure {
             Self::NonZeroExit => "nonzero_exit",
             Self::PipeGraceExceeded => "pipe_grace_exceeded",
             Self::OutputTooLarge => "output_too_large",
+            Self::Incomplete => "incomplete",
         }
     }
 }
@@ -618,31 +649,68 @@ fn probe_commands(names: &[&str], cwd: &str) -> Result<HashSet<String>, ProbeFai
 
     // Names are passed as positional parameters, never interpolated into the
     // script. A login shell (`-l`) matches how the `shell` tool starts.
+    //
+    // The login shell's rc files share stdout with the lookup, so every result
+    // is framed with a per-probe token (`<token> found <name>`), and a final
+    // `<token> done` record proves the lookup actually ran to completion. Each
+    // record starts on a fresh line in case rc output lacks a trailing newline.
+    let token = format!("qmt-probe-{}", uuid::Uuid::new_v4().simple());
     let mut cmd = Command::new("sh");
     cmd.args([
         "-lc",
-        r#"for c in "$@"; do command -v "$c" >/dev/null 2>&1 && printf '%s\n' "$c"; done; exit 0"#,
+        r#"t=$1; shift; for c in "$@"; do command -v "$c" >/dev/null 2>&1 && printf '\n%s found %s\n' "$t" "$c"; done; printf '\n%s done\n' "$t"; exit 0"#,
         "sh",
+        token.as_str(),
     ]);
     cmd.args(names);
     in_cwd(&mut cmd);
 
-    // Room for every requested name on its own line, plus slack for whatever
-    // the login shell's rc files print.
-    let max_output = names.iter().map(|n| n.len() + 1).sum::<usize>() + PROBE_OUTPUT_SLACK;
+    // Room for every requested name's record plus the completion record, plus
+    // slack for whatever the login shell's rc files print.
+    let record = token.len() + "\n found \n".len();
+    let max_output =
+        names.iter().map(|n| n.len() + record).sum::<usize>() + record + PROBE_OUTPUT_SLACK;
     let (ok, stdout) = run_probe(cmd, COMMAND_PROBE_TIMEOUT, max_output)?;
     if !ok {
         return Err(ProbeFailure::NonZeroExit);
     }
-    // Only requested names count; anything else a login shell prints (rc-file
-    // banners, ...) is ignored.
+    parse_probe_output(&stdout, &token, names)
+}
+
+/// Extract the names reported found from framed probe output.
+///
+/// Only records carrying `token` count; anything else a login shell prints
+/// (rc-file banners, ...) is ignored. Without the completion record the
+/// lookup did not run to the end, so nothing may be reported as missing.
+fn parse_probe_output(
+    stdout: &str,
+    token: &str,
+    names: &[&str],
+) -> Result<HashSet<String>, ProbeFailure> {
     let wanted: HashSet<&str> = names.iter().copied().collect();
-    Ok(stdout
-        .lines()
-        .map(str::trim)
-        .filter(|l| wanted.contains(l))
-        .map(str::to_string)
-        .collect())
+    let mut found = HashSet::new();
+    let mut complete = false;
+    for line in stdout.lines() {
+        let Some(record) = line
+            .trim_end()
+            .strip_prefix(token)
+            .and_then(|r| r.strip_prefix(' '))
+        else {
+            continue;
+        };
+        if record == "done" {
+            complete = true;
+        } else if let Some(name) = record.strip_prefix("found ")
+            && wanted.contains(name)
+        {
+            found.insert(name.to_string());
+        }
+    }
+    if complete {
+        Ok(found)
+    } else {
+        Err(ProbeFailure::Incomplete)
+    }
 }
 
 /// Run `cmd` with a deadline, returning `(exit_success, stdout)`.
@@ -668,10 +736,6 @@ fn run_probe(
     cmd.stdout(Stdio::null());
 
     let mut child = cmd.spawn().map_err(|_| ProbeFailure::SpawnFailed)?;
-    // Captured up front: once the shell is reaped, `pgid` still names its
-    // process group for as long as any member (an rc-file background job)
-    // is alive.
-    let pgid = child.id();
     let mut stdout = match StdoutDrain::new(&mut child, max_output) {
         Some(drain) => drain,
         None => {
@@ -680,16 +744,19 @@ fn run_probe(
         }
     };
 
+    // The shell is never reaped before its process group has been killed:
+    // while it is unreaped, its pid (= the group id) cannot be reused, so the
+    // kill reaches only the probe's own processes.
     let deadline = Instant::now() + timeout;
-    let status = loop {
+    loop {
         if let Err(failure) = stdout.drain() {
             kill_probe(&mut child);
             return Err(failure);
         }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(PROBE_POLL_INTERVAL),
-            Ok(None) => {
+        match has_exited(&mut child) {
+            Ok(true) => break,
+            Ok(false) if Instant::now() < deadline => std::thread::sleep(PROBE_POLL_INTERVAL),
+            Ok(false) => {
                 kill_probe(&mut child);
                 return Err(ProbeFailure::Timeout);
             }
@@ -698,30 +765,70 @@ fn run_probe(
                 return Err(ProbeFailure::WaitFailed);
             }
         }
-    };
+    }
 
     // A background process spawned by an rc file may keep the pipe open after
     // the shell exits; do not wait for it indefinitely.
     let grace = Instant::now() + Duration::from_millis(500);
-    loop {
-        // The shell is reaped here, so only its leftover group can be killed.
+    let drained = loop {
         if let Err(failure) = stdout.drain() {
-            kill_process_group(pgid);
-            return Err(failure);
+            break Err(failure);
         }
         if stdout.eof {
-            break;
+            break Ok(());
         }
         if Instant::now() >= grace {
-            kill_process_group(pgid);
-            return Err(ProbeFailure::PipeGraceExceeded);
+            break Err(ProbeFailure::PipeGraceExceeded);
         }
         std::thread::sleep(PROBE_POLL_INTERVAL);
-    }
+    };
+
+    // Whatever the outcome, leftover group members (rc-file background jobs,
+    // including ones that closed stdout) must not outlive the probe. Killing
+    // the group happens before the shell is reaped, per the note above.
+    kill_process_group(child.id());
+    let status = child.wait().map_err(|_| ProbeFailure::WaitFailed)?;
+    drained?;
     Ok((
         status.success(),
         String::from_utf8_lossy(&stdout.buf).into_owned(),
     ))
+}
+
+/// Whether the probe has exited, without reaping it on Unix.
+///
+/// The unreaped (zombie) shell keeps its pid, and with it the process group
+/// id, reserved until [`std::process::Child::wait`] reaps it.
+#[cfg(unix)]
+fn has_exited(child: &mut std::process::Child) -> std::io::Result<bool> {
+    let pid = libc::id_t::from(child.id());
+    loop {
+        // SAFETY: an all-zero `siginfo_t` is a valid value.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is a valid, writable `siginfo_t` for the call.
+        let rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if rc == 0 {
+            // With `WNOHANG`, a child that has not exited leaves `si_pid` zero.
+            // SAFETY: `waitid` succeeded, so `info` holds child-status data.
+            return Ok(unsafe { info.si_pid() } != 0);
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn has_exited(child: &mut std::process::Child) -> std::io::Result<bool> {
+    child.try_wait().map(|status| status.is_some())
 }
 
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -745,9 +852,9 @@ fn kill_probe(child: &mut std::process::Child) {
 
 /// SIGKILL every process in the probe's process group.
 ///
-/// Safe to call after the group leader has been reaped: POSIX does not reuse
-/// a pid while a process group with that id exists, so the signal reaches only
-/// the remaining members, or fails with `ESRCH` once the group is empty.
+/// Must be called before the group leader is reaped: the unreaped leader keeps
+/// `pgid` reserved, so the signal cannot reach an unrelated process group that
+/// reused the id.
 fn kill_process_group(pgid: u32) {
     #[cfg(unix)]
     if let Ok(pgid) = libc::pid_t::try_from(pgid) {
@@ -1016,6 +1123,19 @@ mod tests {
             .build()
     }
 
+    /// Cached availability of `name` for `ctx`'s working directory.
+    fn cached(ctx: &SessionTemplateContext, name: &str) -> Option<Option<bool>> {
+        ctx.command_cache
+            .lock()
+            .get(&ctx.cwd)
+            .and_then(|scoped| scoped.get(name).copied())
+    }
+
+    /// Number of cached names across all working directories.
+    fn cached_count(ctx: &SessionTemplateContext) -> usize {
+        ctx.command_cache.lock().values().map(HashMap::len).sum()
+    }
+
     #[test]
     fn test_builder_defaults() {
         let ctx = SessionTemplateContext::builder().build();
@@ -1224,17 +1344,18 @@ mod tests {
     #[test]
     fn test_command_functions_ignore_invalid_names() {
         let ctx = make_ctx();
-        let marker = TempDir::new().unwrap().path().join("pwned");
+        // Bound for the whole test: a deleted directory would make the
+        // injected `touch` fail and the final assertion pass vacuously.
+        let dir = TempDir::new().unwrap();
+        let marker = dir.path().join("pwned");
         let evil = format!("a b; touch {}", marker.display());
         let tmpl = format!(
             r#"{{% for c in available_commands(["{evil}", "-x"]) %}}A{{% endfor %}}{{% for c in missing_commands(["{evil}", "-x"]) %}}M{{% endfor %}}"#
         );
         let rendered = ctx.render(&tmpl).unwrap();
         assert_eq!(rendered, "", "invalid names must be in neither list");
-        assert!(
-            ctx.command_cache.lock().is_empty(),
-            "invalid names are never probed"
-        );
+        assert_eq!(cached_count(&ctx), 0, "invalid names are never probed");
+        assert!(dir.path().is_dir());
         assert!(!marker.exists(), "nothing may have been executed");
     }
 
@@ -1244,16 +1365,33 @@ mod tests {
         let ctx = make_ctx();
         let tmpl = r#"{% for c in available_commands(["sh"]) %}{{ c }}{% endfor %}"#;
         assert_eq!(ctx.render(tmpl).unwrap(), "sh");
-        assert_eq!(ctx.command_cache.lock().get("sh"), Some(&Some(true)));
+        assert_eq!(cached(&ctx, "sh"), Some(Some(true)));
 
         // Poison the cache: a second render must answer from it, not the shell.
-        ctx.command_cache
-            .lock()
-            .insert("sh".to_string(), Some(false));
+        let ctx = ctx.with_command_availability([("sh", Some(false))]);
         assert_eq!(ctx.render(tmpl).unwrap(), "");
         // Clones share the cache.
         let clone = ctx.clone();
-        assert_eq!(clone.command_cache.lock().get("sh"), Some(&Some(false)));
+        assert_eq!(cached(&clone, "sh"), Some(Some(false)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_cache_is_scoped_to_cwd() {
+        let tmpl = r#"{% for c in available_commands(["sh"]) %}{{ c }}{% endfor %}"#;
+        let ctx = make_ctx().with_command_availability([("sh", Some(false))]);
+        assert_eq!(ctx.render(tmpl).unwrap(), "");
+
+        // A clone in another directory shares the cache but not the answers.
+        let dir = TempDir::new().unwrap();
+        let mut moved = ctx.clone();
+        moved.cwd = dir.path().display().to_string();
+        assert_eq!(moved.render(tmpl).unwrap(), "sh");
+        assert_eq!(cached(&moved, "sh"), Some(Some(true)));
+
+        // The original directory keeps its own answer.
+        assert_eq!(ctx.render(tmpl).unwrap(), "");
+        assert_eq!(cached(&ctx, "sh"), Some(Some(false)));
     }
 
     /// Records span names and string/u64 fields (at creation and via
@@ -1352,18 +1490,18 @@ mod tests {
     fn test_failed_probe_is_cached_and_listed_nowhere() {
         let ctx = make_ctx();
         // A recorded failure must not trigger another probe from either function.
-        ctx.command_cache.lock().insert("sh".to_string(), None);
+        let ctx = ctx.with_command_availability([("sh", None)]);
         let tmpl =
             r#"{{ available_commands(["sh"]) | length }}{{ missing_commands(["sh"]) | length }}"#;
         assert_eq!(ctx.render(tmpl).unwrap(), "00");
-        assert_eq!(ctx.command_cache.lock().get("sh"), Some(&None));
+        assert_eq!(cached(&ctx, "sh"), Some(None));
     }
 
     #[test]
     fn test_command_functions_not_probed_unless_called() {
         let ctx = make_ctx();
         ctx.render("{{ model }}").unwrap();
-        assert!(ctx.command_cache.lock().is_empty());
+        assert_eq!(cached_count(&ctx), 0);
     }
 
     #[cfg(unix)]
@@ -1417,16 +1555,86 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        // The orphaned process is reaped by init asynchronously; poll briefly.
+        // The orphan is reaped asynchronously by whatever adopted it, which may
+        // never happen (e.g. a non-reaping PID 1 in a container), so a zombie
+        // counts as gone; only a live process fails the test.
         let gone_by = Instant::now() + Duration::from_secs(2);
-        // SAFETY: signal 0 only checks for existence.
-        while unsafe { libc::kill(pid, 0) } == 0 {
+        while is_live_process(pid) {
             assert!(
                 Instant::now() < gone_by,
                 "background process {pid} survived the probe"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Whether `pid` exists and is not a zombie.
+    #[cfg(unix)]
+    fn is_live_process(pid: libc::pid_t) -> bool {
+        // SAFETY: signal 0 only checks for existence.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return false;
+        }
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("ps must run");
+        let state = String::from_utf8_lossy(&state.stdout);
+        let state = state.trim();
+        !state.is_empty() && !state.starts_with('Z')
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_success_kills_leftover_group_members() {
+        // A background job that does not hold stdout lets the probe succeed,
+        // but must still not outlive it.
+        let dir = TempDir::new().unwrap();
+        let pid_file = dir.path().join("bg.pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg(r#"sleep 30 >/dev/null 2>&1 & echo $! > "$1"; echo hi"#)
+            .arg("sh")
+            .arg(&pid_file);
+        let (ok, out) = run_probe(cmd, Duration::from_secs(5), PROBE_OUTPUT_SLACK).unwrap();
+        assert!(ok);
+        assert_eq!(out, "hi\n");
+        assert_background_pid_gone(&pid_file);
+    }
+
+    #[test]
+    fn test_parse_probe_output_ignores_unframed_lines() {
+        let out = "rg\nbanner\nTOK found fd\nTOK found nope\nxTOK found jq\nTOK done\n";
+        let found = parse_probe_output(out, "TOK", &["rg", "fd", "jq"]).unwrap();
+        // `rg` printed by an rc file and `jq` behind a foreign prefix do not count.
+        assert_eq!(found, HashSet::from(["fd".to_string()]));
+    }
+
+    #[test]
+    fn test_parse_probe_output_requires_completion_record() {
+        assert_eq!(
+            parse_probe_output("TOK found fd\n", "TOK", &["fd", "rg"]),
+            Err(ProbeFailure::Incomplete)
+        );
+        assert_eq!(
+            parse_probe_output("", "TOK", &["fd"]),
+            Err(ProbeFailure::Incomplete)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_run_probe_framed_record_survives_unterminated_rc_output() {
+        // rc output without a trailing newline must not swallow the first record.
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            r#"printf banner; printf '\n%s found sh\n\n%s done\n' T T"#,
+        ]);
+        let (ok, out) = run_probe(cmd, Duration::from_secs(5), PROBE_OUTPUT_SLACK).unwrap();
+        assert!(ok);
+        let found = parse_probe_output(&out, "T", &["sh"]).unwrap();
+        assert!(found.contains("sh"));
     }
 
     #[cfg(unix)]

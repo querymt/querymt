@@ -2473,6 +2473,45 @@ system = [{ file = "../prompts/default_system.txt", cache = { ephemeral = { ttl_
             out.contains("</shell-tools>"),
             "{out}"
         );
+
+        // Deterministic availability: the tools land inside the block.
+        let tools = [
+            "rg", "fd", "jq", "ast-grep", "gh", "timeout", "gtimeout", "uv", "sqlite3", "docker",
+        ];
+        let known = crate::template::SessionTemplateContext::builder()
+            .build()
+            .with_command_availability(tools.iter().map(|&t| {
+                let state = match t {
+                    "rg" => Some(true),
+                    "gh" => Some(false),
+                    _ => None,
+                };
+                (t, state)
+            }));
+        let out = known.render(tmpl).expect("code_meta must render");
+        let block = out
+            .split_once("<shell-tools>")
+            .and_then(|(_, rest)| rest.split_once("</shell-tools>"))
+            .map(|(block, _)| block)
+            .unwrap_or_else(|| panic!("shell-tools block must be emitted: {out}"));
+        assert!(block.contains("Available in the shell: rg\n"), "{block}");
+        assert!(block.contains("Prefer `rg` over"), "{block}");
+        assert!(
+            block.contains("Not installed (do not call): gh\n"),
+            "{block}"
+        );
+        assert!(
+            !block.contains("fd"),
+            "unknown tools are listed nowhere: {block}"
+        );
+
+        // Unknown availability (every probe failed): no block at all.
+        let unknown = crate::template::SessionTemplateContext::builder()
+            .build()
+            .with_command_availability(tools.iter().map(|&t| (t, None)));
+        let out = unknown.render(tmpl).expect("code_meta must render");
+        assert!(!out.contains("<shell-tools>"), "{out}");
+        assert!(!out.contains("</shell-tools>"), "{out}");
     }
 
     #[test]
