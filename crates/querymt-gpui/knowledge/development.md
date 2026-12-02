@@ -64,6 +64,30 @@ feature gate; the app still runs single-threaded), then `wasm-bindgen` and, for 
 and in the CI workflows must match the `wasm-bindgen` version pinned in the workspace
 `Cargo.lock`. Icons used on the web must be listed in `icon_assets!` in `src/main.rs`.
 
+### Clipboard browser smoke test
+
+With Chromium on `PATH` (or `CHROMIUM` set to its executable) and Node 22+:
+
+```sh
+nix develop -c crates/querymt-gpui/web/build.sh
+nix develop -c node crates/querymt-gpui/web/clipboard-smoke.mjs
+```
+
+The smoke test serves the built app with a mock ACP session and uses real browser
+shortcuts and a disposable Chromium profile. It checks transcript copy, composer
+copy/paste and continued typing on secure loopback with Async Clipboard read denied,
+and on LAN HTTP if a non-loopback IPv4 address is available. It also checks that
+copying from a masked API-key field leaves the clipboard unchanged. You can pass a
+different `dist` directory as the first argument. Use a headless Chromium installation
+that supports WebGL2; no running agent is needed.
+
+Web copy and paste shortcuts use native clipboard events, not `navigator.clipboard`.
+No GPUI key binding handles them, so GPUI menus show no shortcut for Copy and Paste
+on the web. This does not change cut or toolbar/context-menu copy commands, which
+still use GPUI's platform clipboard and can require a secure context and browser
+permission. The smoke test has been run with Chromium on Linux; macOS, Safari,
+Firefox, and mobile clipboard UI are not covered.
+
 ## Hot-patching the UI
 
 For trying out UI ideas without restarting: an edit to a render function under `src/ui/`
