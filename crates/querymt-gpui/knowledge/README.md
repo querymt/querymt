@@ -54,7 +54,7 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape. |
 | `../src/rpc.rs` | JSON-RPC 2.0 client: requests, responses, inbound requests/notifications. |
 | `../src/rpc_log.rs` | Per-agent JSON-RPC recorder for the debug events viewer (Developer mode); redacts `mcpServers` secrets. |
-| `../src/store.rs` | `AgentsStore`: configs, prefs (including each mode's recent models), saved MCP servers, connections, catalog, requests, open-session hub; recording model use, reading it back (`model_history`; mode lists resolve exactly with `find_model_exact`) and choosing the model a session or launch starts on per mode. |
+| `../src/store.rs` | `AgentsStore`: configs, prefs (including each mode's picked model, `mode_picks`), saved MCP servers, connections, catalog, requests, open-session hub; recording picks (`note_pick`), reading them back (`mode_pick`, `launch_model`, `recent_models`; a mode's pick resolves exactly with `find_model_exact`) and choosing the model a session or launch starts on per mode. |
 | `../src/session.rs` | The `SessionView` struct, transcript display types (`Item`, `ToolCall`, …) and the session module root. |
 | `../src/search.rs` | One fuzzy matcher (frizbee) behind every search box. |
 | `../src/theme/mod.rs` | Theme module root: QueryMT design tokens applied to the kit theme, the `Palette` global, `apply`/`apply_with`. |
@@ -103,7 +103,7 @@ Which change a citation means, by topic:
   themes: a D2, D3, D5, D6 or D7 about scopes, sessions or the footer is this change's;
   one about palette entries, subcommands or Tab is the slash commands'.
 - **`gpui-mode-models`** (`openspec/changes/gpui-mode-models/design.md`): models per agent
-  mode, the picker's "Recent in <Mode>", a session's model following its mode, serialized
+  mode, the picker's "Recent" group, a session's model following its mode, serialized
   model changes, Shift+click in the quick panel. The code cites it by name ("mode-models",
   `gpui-mode-models`), not by Dn: `src/store.rs`, `src/ui/model_picker.rs`,
   `src/ui/start.rs`, `src/quick/mod.rs`, `src/quick/panel.rs`.

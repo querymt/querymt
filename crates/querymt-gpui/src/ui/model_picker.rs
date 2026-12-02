@@ -1,4 +1,4 @@
-//! The model picker: search, "Recent in <Mode>", models grouped by provider
+//! The model picker: search, "Recent", models grouped by provider
 //! with context size, input modalities and mesh node, and the reasoning-effort
 //! control (design D12).
 //!
@@ -8,13 +8,14 @@
 //! the picker only reports the choice, so the caller decides where it goes
 //! (Start, setup and the quick panel make it the launch mode's model).
 //!
-//! The target also names the agent mode (`gpui-mode-models`). With no search
-//! the first group is the current model, then the mode's recently used
-//! models and those of other modes (naming the mode), five rows at most. The
+//! The target also names the agent mode (`gpui-mode-models`), only to resolve
+//! the current model of a launch (`launch_model(agent, mode)`). With no search
+//! the first group, "Recent", is the current model, then the agent's recent
+//! picks (`recent_models`, or the delegate's own), five rows at most. The
 //! highlight is a selection key, not a row number, so it survives a changed
 //! list; the mouse moves it, and it starts on the first recent row that is
 //! not the current model. While searching, matches are one flat list without
-//! headings, recent models scored up by a percentage (`MODE_BONUS`).
+//! headings, ordered by match quality alone; a recent pick does not move up.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
@@ -34,21 +35,11 @@ use crate::theme::{Palette, palette};
 /// Rows shown per provider group before "N more" (searching shows everything).
 const GROUP_ROW_LIMIT: usize = 40;
 
-/// Label of the recently used models' group where no mode applies.
+/// Label of the recent group.
 const RECENT: &str = "Recent";
 
 /// Most rows of the recent group, the current model included.
 const RECENT_ROWS: usize = 5;
-
-/// While searching, a recent model of the current mode scores this many
-/// percent more (`B1`), less 1 per place in the mode's list; a model recently
-/// used in another mode scores `OTHER_MODE_BONUS` percent more (`B2`). The
-/// bonus is proportional, so a scattered match (a much lower score) cannot
-/// overtake a contiguous one on the bonus alone: `gpt5` scores 75 on `gpt-5`
-/// and 67 on `gemini-pro-t5`, so `B1` must stay below 12. The current mode's
-/// bonus (10 down to 6) always exceeds another mode's (5).
-const MODE_BONUS: u64 = 10;
-const OTHER_MODE_BONUS: u64 = 5;
 
 /// Height of the fades at the list's scrolled edges.
 const EDGE_FADE_H: f32 = 14.;
@@ -75,15 +66,6 @@ impl Target {
         match self {
             Self::Session(session) => session.read(cx).key.agent.to_string(),
             Self::Launch { agent, .. } => agent.clone(),
-        }
-    }
-
-    /// The agent mode the pick is for: a session's current mode, or the
-    /// launch mode.
-    pub(crate) fn mode(&self, cx: &App) -> Option<String> {
-        match self {
-            Self::Session(session) => session.read(cx).view.mode.clone(),
-            Self::Launch { mode, .. } => mode.clone(),
         }
     }
 }
@@ -201,8 +183,6 @@ struct Section {
     label: String,
     kind: Kind,
     models: Vec<Model>,
-    /// Per model, the other mode its row names (id, label).
-    modes: Vec<Option<(String, String)>>,
 }
 
 /// One group as the list shows it.
@@ -211,15 +191,12 @@ struct Group {
     kind: Kind,
     /// The models listed, at most [`GROUP_ROW_LIMIT`] unless searching.
     shown: Vec<Model>,
-    modes: Vec<Option<(String, String)>>,
     /// Models left out, for the "N more" row.
     hidden: usize,
 }
 
 /// How a model row differs from its neighbours.
 struct RowShape<'a> {
-    /// The other mode a recent row comes from (id, label).
-    other_mode: Option<(String, String)>,
     /// Name the provider (the flat search list has no headings).
     show_provider: bool,
     /// The key shown as chosen, and the key the highlight is on.
@@ -413,7 +390,6 @@ impl ModelPicker {
                     label,
                     kind,
                     mut models,
-                    mut modes,
                 } = section;
                 let shown = if kind == Kind::Provider {
                     models.len().min(GROUP_ROW_LIMIT)
@@ -422,12 +398,10 @@ impl ModelPicker {
                 };
                 let hidden = models.len() - shown;
                 models.truncate(shown);
-                modes.truncate(shown);
                 Group {
                     label,
                     kind,
                     shown: models,
-                    modes,
                     hidden,
                 }
             })
@@ -577,7 +551,6 @@ impl ModelPicker {
         let Some(agent) = self.agent(cx) else {
             return vec![];
         };
-        let mode = self.target.as_ref().and_then(|t| t.mode(cx));
         let store = self.store.read(cx);
         // Rows and headings name a node by its name, else its short peer id.
         let named = |m: &Model| Model {
@@ -588,25 +561,19 @@ impl ModelPicker {
         let mut taken = std::collections::HashSet::new();
         if query.is_empty() {
             // The current model first, then the delegate's own recent models
-            // or the mode's, then the other modes'.
+            // or the agent's recent picks.
             let mut models: Vec<Model> = Vec::new();
-            let mut modes: Vec<Option<(String, String)>> = Vec::new();
             let current = self
                 .selected_key(&agent, cx)
                 .and_then(|key| crate::store::find_model(store.models(&agent), &key).cloned());
             if let Some(current) = current {
                 models.push(named(&current));
-                modes.push(None);
             }
-            let candidates: Vec<(Model, Option<String>)> = match &self.recent {
-                Some(recent) => recent.iter().map(|m| (m.clone(), None)).collect(),
-                None => store
-                    .mode_recent_models(&agent, mode.as_deref())
-                    .into_iter()
-                    .map(|(m, other)| (m.clone(), other.map(str::to_owned)))
-                    .collect(),
+            let candidates: Vec<Model> = match &self.recent {
+                Some(recent) => recent.clone(),
+                None => store.recent_models(&agent).into_iter().cloned().collect(),
             };
-            for (m, other) in candidates {
+            for m in candidates {
                 if models.len() == RECENT_ROWS {
                     break;
                 }
@@ -614,22 +581,13 @@ impl ModelPicker {
                     continue;
                 }
                 models.push(named(&m));
-                modes.push(other.map(|id| {
-                    let label = self.mode_label(&id, cx);
-                    (id, label)
-                }));
             }
             if !models.is_empty() {
                 taken.extend(models.iter().map(Model::key));
-                let label = match &mode {
-                    Some(mode) => format!("Recent in {}", self.mode_label(mode, cx)),
-                    None => RECENT.to_string(),
-                };
                 sections.push(Section {
-                    label,
+                    label: RECENT.to_string(),
                     kind: Kind::Recent,
                     models,
-                    modes,
                 });
             }
         }
@@ -641,7 +599,7 @@ impl ModelPicker {
             .collect();
         // The model's own names lead; its id (which repeats the provider as
         // a prefix), provider and node only describe where it is served.
-        let mut ranked = crate::search::rank_tiered(
+        let ranked = crate::search::rank_tiered(
             &query,
             &models,
             |m| vec![m.label.clone(), m.model.clone()],
@@ -653,32 +611,13 @@ impl ModelPicker {
             },
         );
         if !query.is_empty() {
-            // One list, best first. Recently used models score more: the
-            // current mode's most, by place in its list, then other modes'.
-            let (own, all) = store.recent_keys(&agent, mode.as_deref());
-            let bonus = |m: &Model| -> u64 {
-                let key = m.key();
-                if let Some(place) = own.iter().position(|k| *k == key) {
-                    100 + MODE_BONUS.saturating_sub(place as u64)
-                } else if all.contains(&key) {
-                    100 + OTHER_MODE_BONUS
-                } else {
-                    100
-                }
-            };
-            let mut scaled: Vec<(usize, u64)> = ranked
-                .iter()
-                .map(|&(ix, score)| (ix, u64::from(score) * bonus(&models[ix])))
-                .collect();
-            scaled.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-            ranked = scaled.into_iter().map(|(ix, s)| (ix, s as u32)).collect();
+            // One list, best first: `rank_tiered` orders by match quality, ties
+            // in catalog order.
             let models: Vec<Model> = ranked.iter().map(|&(ix, _)| models[ix].clone()).collect();
-            let modes = vec![None; models.len()];
             sections.push(Section {
                 label: String::new(),
                 kind: Kind::Flat,
                 models,
-                modes,
             });
             return sections;
         }
@@ -692,7 +631,6 @@ impl ModelPicker {
             match keys.iter().position(|k| *k == key) {
                 Some(at) => {
                     sections[at].models.push(m.clone());
-                    sections[at].modes.push(None);
                 }
                 None => {
                     let label = match &m.node {
@@ -704,7 +642,6 @@ impl ModelPicker {
                         label,
                         kind: Kind::Provider,
                         models: vec![m.clone()],
-                        modes: vec![None],
                     });
                 }
             }
@@ -726,28 +663,6 @@ impl ModelPicker {
             }
             None => None,
         }
-    }
-
-    /// The name of agent mode `id`: the session's own label for it, else
-    /// the launch modes', else the id.
-    fn mode_label(&self, id: &str, cx: &App) -> String {
-        let from_session = match &self.target {
-            Some(Target::Session(session)) => session
-                .read(cx)
-                .view
-                .mode_option()
-                .and_then(|o| o.choices.into_iter().find(|(value, _)| value == id))
-                .map(|(_, label)| label),
-            _ => None,
-        };
-        from_session
-            .or_else(|| {
-                crate::store::LAUNCH_MODES
-                    .iter()
-                    .find(|(mode, ..)| *mode == id)
-                    .map(|(_, label, _)| label.to_string())
-            })
-            .unwrap_or_else(|| id.to_string())
     }
 
     /// The picker's rows: "Recent", then models grouped by provider (and
@@ -826,7 +741,6 @@ impl ModelPicker {
             label,
             kind,
             shown: models,
-            modes,
             hidden,
         } in groups
         {
@@ -867,7 +781,7 @@ impl ModelPicker {
                 headings.push(heading);
             }
             let shared = kind != Kind::Provider;
-            for (m, other_mode) in models.iter().zip(modes) {
+            for m in models.iter() {
                 let row_key = format!("{label}:{}", m.key());
                 let store = self.store.read(cx);
                 let usage = if m.node_id.is_none() {
@@ -899,7 +813,6 @@ impl ModelPicker {
                     m,
                     &label,
                     RowShape {
-                        other_mode,
                         show_provider: kind == Kind::Flat,
                         selected: selected.as_deref(),
                         cursor: cursor.as_deref(),
@@ -964,7 +877,6 @@ impl ModelPicker {
     ) -> AnyElement {
         let id = m.key();
         let RowShape {
-            other_mode,
             show_provider,
             selected,
             cursor,
@@ -973,10 +885,6 @@ impl ModelPicker {
         let is_selected = selected == Some(id.as_str());
         let is_cursor = cursor == Some(id.as_str());
         let hover = p.card_hover;
-        let mode_word = other_mode.map(|(mode, label)| {
-            let tone = kit::mode_tone(crate::store::LAUNCH_MODES.iter().map(|m| m.0), &mode, p);
-            (label, tone)
-        });
         let provider = show_provider.then(|| m.provider.clone());
         let row_key = format!("{label}:{id}");
         let hover_key = id.clone();
@@ -1043,9 +951,6 @@ impl ModelPicker {
                         h_flex()
                             .gap_2p5()
                             .children(usage)
-                            .when_some(mode_word, |el, (word, tone)| {
-                                el.child(div().text_color(tone).child(word))
-                            })
                             .when_some(provider, |el, provider| {
                                 el.child(
                                     h_flex()
@@ -1855,9 +1760,9 @@ mod tests {
             })
         });
         search(cx, &rig, "");
-        assert_eq!(headings(cx, &rig)[0], "Recent in Build");
+        assert_eq!(headings(cx, &rig)[0], "Recent");
         search(cx, &rig, "o3");
-        assert!(!headings(cx, &rig).contains(&"Recent in Build".to_string()));
+        assert!(!headings(cx, &rig).contains(&"Recent".to_string()));
     }
 
     #[gpui_kit::test]
@@ -2113,8 +2018,8 @@ mod tests {
         const FIRST: &str = "anthropic/claude-sonnet-4-5";
         const SECOND: &str = "anthropic/claude-haiku-4-5";
         const HEADING: &str = "model-usage:anthropic";
-        const FIRST_ROW: &str = "model-usage:Recent in Build:anthropic/claude-sonnet-4-5";
-        const SECOND_ROW: &str = "model-usage:Recent in Build:anthropic/claude-haiku-4-5";
+        const FIRST_ROW: &str = "model-usage:Recent:anthropic/claude-sonnet-4-5";
+        const SECOND_ROW: &str = "model-usage:Recent:anthropic/claude-haiku-4-5";
         let rig = rig(cx, 0, Page::Start, |store| {
             let mut account = ProviderAccount::new();
             account.push_limit(UsageLimit::new("weekly", 100.));
@@ -2385,10 +2290,14 @@ mod tests {
             let model = store.launch_model("test-agent", "plan").unwrap();
             assert_eq!(model.id, "anthropic/claude-sonnet-4-5");
             assert_eq!(
-                store.prefs.mode_models["test-agent"]["plan"],
-                ["anthropic/claude-sonnet-4-5"]
+                store.prefs.mode_picks["test-agent"]["plan"],
+                "anthropic/claude-sonnet-4-5"
             );
-            assert!(!store.prefs.mode_models["test-agent"].contains_key("build"));
+            assert!(!store.prefs.mode_picks["test-agent"].contains_key("build"));
+            assert_eq!(
+                store.prefs.recent_models["test-agent"][0],
+                "anthropic/claude-sonnet-4-5"
+            );
         });
         assert!(!is_open(cx, &rig));
     }
@@ -2398,10 +2307,10 @@ mod tests {
     const MINI: &str = "openai/gpt-5-mini";
     const O3: &str = "openai/o3";
 
-    /// Record uses, oldest first: `(mode, key)`.
-    fn uses(store: &mut AgentsStore, uses: &[(&str, &str)]) {
-        for (mode, key) in uses {
-            store.note_model_use("test-agent", Some(mode), key);
+    /// Seed the agent's recent picks, oldest first (no mode).
+    fn recent(store: &mut AgentsStore, keys: &[&str]) {
+        for key in keys {
+            store.note_pick("test-agent", None, key);
         }
     }
 
@@ -2413,16 +2322,11 @@ mod tests {
         }
     }
 
-    /// The first group: its heading, and per row the id and the other mode named.
-    fn first_group(cx: &mut TestAppContext, rig: &Rig) -> (String, Vec<(String, Option<String>)>) {
+    /// The first group: its heading and the ids of its rows.
+    fn first_group(cx: &mut TestAppContext, rig: &Rig) -> (String, Vec<String>) {
         picker(cx, rig).read_with(cx, |picker, cx| {
             let group = picker.groups(cx).into_iter().next().expect("a group");
-            let rows = group
-                .shown
-                .iter()
-                .zip(group.modes)
-                .map(|(m, mode)| (m.id.clone(), mode.map(|(_, label)| label)))
-                .collect();
+            let rows = group.shown.iter().map(|m| m.id.clone()).collect();
             (group.label, rows)
         })
     }
@@ -2442,56 +2346,20 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn recent_group_in_plan_mode(cx: &mut TestAppContext) {
+    fn recent_group_in_a_session(cx: &mut TestAppContext) {
         let rig = rig_with(
             cx,
             0,
             Page::Session,
-            |s| {
-                uses(
-                    s,
-                    &[
-                        ("build", O3),
-                        ("build", MINI),
-                        ("plan", GPT5),
-                        ("plan", SONNET),
-                    ],
-                );
-            },
+            |s| recent(s, &[GPT5, MINI, SONNET]),
             in_mode("plan", Some(MINI)),
         );
         let (heading, rows) = first_group(cx, &rig);
-        assert_eq!(heading, "Recent in Plan");
-        let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(ids, [MINI, SONNET, GPT5, O3]);
-        assert_eq!(
-            rows[3].1.as_deref(),
-            Some("Build"),
-            "the other mode is named"
-        );
-        assert!(rows[..3].iter().all(|(_, mode)| mode.is_none()));
+        assert_eq!(heading, "Recent");
+        // The current model first, then the picks, newest first.
+        assert_eq!(rows, [MINI, SONNET, GPT5]);
         // The highlight starts on the previous model, not the current one.
         assert_eq!(highlighted(cx, &rig), SONNET);
-    }
-
-    #[gpui_kit::test]
-    fn recent_group_on_the_start_page(cx: &mut TestAppContext) {
-        let rig = rig(cx, 0, Page::Start, |s| {
-            s.prefs.launch_mode = "review".into();
-            s.prefs
-                .launch_models
-                .insert("test-agent".into(), GPT5.into());
-            uses(s, &[("build", O3)]);
-        });
-        let (heading, rows) = first_group(cx, &rig);
-        assert_eq!(heading, "Recent in Review");
-        assert_eq!(
-            rows,
-            [
-                (GPT5.to_string(), None),
-                (O3.to_string(), Some("Build".to_string()))
-            ]
-        );
     }
 
     #[gpui_kit::test]
@@ -2522,14 +2390,7 @@ mod tests {
         });
         let (heading, rows) = first_group(cx, &rig);
         assert_eq!(heading, "Recent");
-        assert_eq!(
-            rows,
-            [
-                (MINI.to_string(), None),
-                (O3.to_string(), None),
-                (GPT5.to_string(), None)
-            ]
-        );
+        assert_eq!(rows, [MINI, O3, GPT5]);
     }
 
     #[gpui_kit::test]
@@ -2538,11 +2399,11 @@ mod tests {
             cx,
             0,
             Page::Session,
-            |s| uses(s, &[("plan", SONNET)]),
+            |s| recent(s, &[SONNET]),
             in_mode("plan", Some(MINI)),
         );
         let (_, rows) = first_group(cx, &rig);
-        assert!(rows.iter().any(|(id, _)| id == SONNET));
+        assert!(rows.iter().any(|id| id == SONNET));
         let all = listed(cx, &rig);
         assert_eq!(all.iter().filter(|id| *id == SONNET).count(), 1, "{all:?}");
         assert_eq!(all.iter().filter(|id| *id == MINI).count(), 1, "{all:?}");
@@ -2564,7 +2425,7 @@ mod tests {
             cx,
             0,
             Page::Session,
-            |s| uses(s, &[("build", SONNET), ("build", MINI)]),
+            |s| recent(s, &[SONNET, MINI]),
             in_mode("build", Some(MINI)),
         );
         assert_eq!(highlighted(cx, &rig), SONNET);
@@ -2832,65 +2693,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn recent_model_first_among_similar_matches(cx: &mut TestAppContext) {
-        let rig = rig(cx, 0, Page::Start, |store| {
-            with_sonnet_4(store);
-            uses(store, &[("build", SONNET)]);
-        });
-        search(cx, &rig, "sonnet");
-        assert_eq!(listed(cx, &rig)[0], SONNET);
-        // Without the use, the shorter name leads.
-        let plain = rig_without_use(cx);
-        assert_eq!(plain[0], "anthropic/claude-sonnet-4", "{plain:?}");
-    }
-
-    /// Search `sonnet` with no recent model: the ids, best first.
-    fn rig_without_use(cx: &mut TestAppContext) -> Vec<String> {
-        let rig = rig(cx, 0, Page::Start, with_sonnet_4);
-        search(cx, &rig, "sonnet");
-        listed(cx, &rig)
-    }
-
-    #[gpui_kit::test]
-    fn current_modes_recent_model_before_another_modes(cx: &mut TestAppContext) {
-        let rig = rig_with(
-            cx,
-            0,
-            Page::Session,
-            |store| {
-                // `claude-sonnet-4-5` is ahead in the catalog.
-                with_sonnet_4(store);
-                store
-                    .runtime_mut_for_test("test-agent")
-                    .models
-                    .rotate_left(1);
-                uses(
-                    store,
-                    &[("build", SONNET), ("plan", "anthropic/claude-sonnet-4")],
-                );
-            },
-            in_mode("plan", Some(MINI)),
-        );
-        search(cx, &rig, "sonnet");
-        let found = listed(cx, &rig);
-        let at = |id: &str| found.iter().position(|f| f == id).expect(id);
-        assert!(at("anthropic/claude-sonnet-4") < at(SONNET), "{found:?}");
-    }
-
-    #[gpui_kit::test]
-    fn a_loose_recent_match_does_not_overtake(cx: &mut TestAppContext) {
+    fn a_recent_pick_does_not_move_up(cx: &mut TestAppContext) {
         let rig = rig(cx, 0, Page::Start, |store| {
             crate::store::launch::add_models_for_test(
                 store,
                 json!([{ "id": "google/gemini-pro-t5", "label": "Gemini Pro T5",
                          "provider": "google" }]),
             );
-            uses(store, &[("build", "google/gemini-pro-t5")]);
+            recent(store, &["google/gemini-pro-t5"]);
         });
         search(cx, &rig, "gpt5");
         let found = listed(cx, &rig);
         let at = |id: &str| found.iter().position(|f| f == id).expect(id);
         assert!(at(GPT5) < at("google/gemini-pro-t5"), "{found:?}");
+    }
+
+    /// `with_sonnet_4` puts the shorter name first in the catalog; a recent
+    /// pick of the longer one does not change that.
+    #[gpui_kit::test]
+    fn a_recent_pick_keeps_the_match_order(cx: &mut TestAppContext) {
+        let rig = rig(cx, 0, Page::Start, |store| {
+            with_sonnet_4(store);
+            recent(store, &[SONNET]);
+        });
+        search(cx, &rig, "sonnet");
+        assert_eq!(listed(cx, &rig)[0], "anthropic/claude-sonnet-4");
     }
 
     /// Whether the page's prompt (Start's or the session's) has the focus.

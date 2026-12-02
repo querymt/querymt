@@ -565,24 +565,6 @@ impl QmtApp {
                 p,
             ));
 
-        let models = settings_card(p).child(simple_row(
-            "Switch model with the mode",
-            "Changing a session's mode changes its model to the one last used in that mode. \
-             The next prompt is sent without the previous model's cache.",
-            div().debug_selector(|| "sw-mode-model".into()).child(
-                kit::switch("sw-mode-model")
-                    .checked(prefs.switches_model_with_mode())
-                    .on_click(cx.listener(|this, v: &bool, _, cx| {
-                        let v = *v;
-                        this.store.update(cx, |s, cx| {
-                            s.update_prefs(|p| p.mode_switches_model = Some(v), cx)
-                        });
-                    })),
-            ),
-            false,
-            p,
-        ));
-
         // ---- Advanced: prompt encoding
         let advanced_open = self.general_advanced_open;
         let advanced = advanced_open.then(|| {
@@ -695,7 +677,6 @@ impl QmtApp {
         v_flex()
             .gap(px(12.8))
             .child(sidebar)
-            .child(models)
             .children(quick)
             .child(setup)
             .children(updates)
@@ -2585,56 +2566,6 @@ mod tests {
             .expect("Developer mode switch");
         vcx.simulate_click(switch.center(), gpui_kit::Modifiers::none());
         assert!(store.read_with(cx, |s, _| s.prefs.developer_mode));
-    }
-
-    /// Render Settings' General tab over `prefs`, click "Switch model with
-    /// the mode" once and return what the preference became: a click turns a
-    /// switch that is shown on off, and one shown off on.
-    fn click_mode_switch(
-        cx: &mut gpui_kit::TestAppContext,
-        mode_switches_model: Option<bool>,
-    ) -> Option<bool> {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
-        });
-        let mut store = crate::store::automations::schedule_ui_fixture();
-        store.prefs.mode_switches_model = mode_switches_model;
-        let (handle, app) = cx.update(|cx| {
-            let store = cx.new(|_| store);
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
-                cx.new(|cx| QmtApp::new(store, window, cx))
-            })
-            .unwrap()
-        });
-        let store = cx.update(|cx| app.read(cx).store.clone());
-        cx.update_window(handle, |_, window, cx| {
-            app.update(cx, |app, cx| {
-                app.go(Page::Settings, cx);
-                app.settings_tab = SettingsTab::General;
-            });
-            window.render_frame(cx);
-        })
-        .unwrap();
-        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
-        let switch = vcx
-            .debug_bounds("sw-mode-model")
-            .expect("Switch model with the mode");
-        vcx.simulate_click(switch.center(), gpui_kit::Modifiers::none());
-        store.read_with(cx, |s, _| s.prefs.mode_switches_model)
-    }
-
-    #[gpui_kit::test]
-    fn setting_is_on_by_default(cx: &mut gpui_kit::TestAppContext) {
-        // Preferences without the key: shown on, so the click turns it off.
-        assert_eq!(click_mode_switch(cx, None), Some(false));
-    }
-
-    #[gpui_kit::test]
-    fn switch_turned_off(cx: &mut gpui_kit::TestAppContext) {
-        // Shown off, so the click turns it on; the behaviour while it is off
-        // is tested in the store (`switch_turned_off_keeps_the_model`).
-        assert_eq!(click_mode_switch(cx, Some(false)), Some(true));
     }
 
     #[gpui_kit::test]

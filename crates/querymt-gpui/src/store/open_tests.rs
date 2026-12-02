@@ -2128,7 +2128,7 @@ mod after_load {
     }
 }
 
-/// Models are recorded per mode (change `gpui-mode-models`).
+/// Each mode has the model last picked in it (change `gpui-mode-models`).
 mod mode_models {
     use gpui_kit::TestAppContext;
     use serde_json::{Value, json};
@@ -2153,14 +2153,23 @@ mod mode_models {
         agent
     }
 
-    fn list(cx: &mut TestAppContext, agent: &Agent, mode: &str) -> Vec<String> {
+    fn picked(cx: &mut TestAppContext, agent: &Agent, mode: &str) -> Option<String> {
         agent.store.read_with(cx, |s, _| {
             s.prefs
-                .mode_models
+                .mode_picks
                 .get("test-agent")
                 .and_then(|m| m.get(mode))
                 .cloned()
-                .unwrap_or_default()
+        })
+    }
+
+    /// What picks write: each mode's model and the recent list.
+    fn picks(cx: &mut TestAppContext, agent: &Agent) -> (Value, Value) {
+        agent.store.read_with(cx, |s, _| {
+            (
+                serde_json::to_value(&s.prefs.mode_picks).unwrap(),
+                serde_json::to_value(&s.prefs.recent_models).unwrap(),
+            )
         })
     }
 
@@ -2198,7 +2207,7 @@ mod mode_models {
     }
 
     #[gpui_kit::test]
-    fn pick_records_the_mode(cx: &mut TestAppContext) {
+    fn pick_in_a_session_sets_the_modes_model(cx: &mut TestAppContext) {
         let agent = agent(cx);
         let session = adopt(cx, &agent, "plan", "inkling-2");
         cx.update(|cx| {
@@ -2206,14 +2215,19 @@ mod mode_models {
                 s.set_session_option(&session, "model", "claude-opus-5", cx)
             })
         });
-        assert_eq!(list(cx, &agent, "plan"), ["claude-opus-5"]);
-        assert!(list(cx, &agent, "build").is_empty());
-        assert!(list(cx, &agent, "review").is_empty());
+        assert_eq!(picked(cx, &agent, "plan").as_deref(), Some("claude-opus-5"));
+        assert_eq!(picked(cx, &agent, "build"), None);
+        assert_eq!(picked(cx, &agent, "review"), None);
+        let recent = agent
+            .store
+            .read_with(cx, |s, _| s.prefs.recent_models["test-agent"].clone());
+        assert_eq!(recent, ["claude-opus-5"]);
     }
 
     #[gpui_kit::test]
-    fn launch_records_the_mode(cx: &mut TestAppContext) {
+    fn launch_sets_nothing(cx: &mut TestAppContext) {
         let agent = agent(cx);
+        let before = picks(cx, &agent);
         let mut request = launch_request("test-agent", "/a", "hello");
         request.mode = Some("review".into());
         request.model = Some("gpt-5".into());
@@ -2222,8 +2236,8 @@ mod mode_models {
         futures::FutureExt::now_or_never(started)
             .expect("finished")
             .expect("a session");
-        assert_eq!(list(cx, &agent, "review"), ["gpt-5"]);
-        assert!(list(cx, &agent, "build").is_empty());
+        assert_eq!(picked(cx, &agent, "review"), None);
+        assert_eq!(picks(cx, &agent), before);
     }
 
     #[gpui_kit::test]
@@ -2231,8 +2245,8 @@ mod mode_models {
         let agent = agent(cx);
         cx.update(|cx| {
             agent.store.update(cx, |s, _| {
-                s.note_model_use("test-agent", Some("plan"), "claude-opus-5");
-                s.note_model_use("test-agent", Some("build"), "inkling-2");
+                s.note_pick("test-agent", Some("plan"), "claude-opus-5");
+                s.note_pick("test-agent", Some("build"), "inkling-2");
             })
         });
         let mut request = launch_request("test-agent", "/a", "hello");
@@ -2257,32 +2271,23 @@ mod mode_models {
     }
 
     #[gpui_kit::test]
-    fn prompt_records_the_mode(cx: &mut TestAppContext) {
+    fn prompt_sets_nothing(cx: &mut TestAppContext) {
         let agent = agent(cx);
-        // Started by another client: this app never used `inkling-2` in Build.
-        let session = adopt(cx, &agent, "build", "inkling-2");
-        assert!(list(cx, &agent, "build").is_empty());
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.note_pick("test-agent", Some("build"), "inkling-2");
+            })
+        });
+        let before = picks(cx, &agent);
+        // Started by another client on `qwen3`.
+        let session = adopt(cx, &agent, "build", "qwen3");
         cx.update(|cx| {
             agent.store.update(cx, |s, cx| {
                 s.send_prompt(&session, "hi".into(), Vec::new(), Delivery::Prompt, cx)
             })
         });
-        assert_eq!(list(cx, &agent, "build"), ["inkling-2"]);
-        // Sending again on the front model changes nothing.
-        let before = agent
-            .store
-            .read_with(cx, |s, _| s.prefs.mode_models.clone());
-        cx.update(|cx| {
-            agent.store.update(cx, |s, cx| {
-                s.send_prompt(&session, "again".into(), Vec::new(), Delivery::Queue, cx)
-            })
-        });
-        assert_eq!(
-            agent
-                .store
-                .read_with(cx, |s, _| s.prefs.mode_models.clone()),
-            before
-        );
+        assert_eq!(picked(cx, &agent, "build").as_deref(), Some("inkling-2"));
+        assert_eq!(picks(cx, &agent), before);
     }
 
     #[gpui_kit::test]
@@ -2290,12 +2295,10 @@ mod mode_models {
         let agent = agent(cx);
         cx.update(|cx| {
             agent.store.update(cx, |s, _| {
-                s.note_model_use("test-agent", Some("plan"), "gpt-5");
+                s.note_pick("test-agent", Some("plan"), "gpt-5");
             })
         });
-        let before = agent.store.read_with(cx, |s, _| {
-            (s.prefs.mode_models.clone(), s.prefs.recent_models.clone())
-        });
+        let before = picks(cx, &agent);
         // A session in Plan mode on `claude-opus-5`, opened and shown.
         let session = agent.open(cx, "s2");
         let loads: Vec<Value> = agent
@@ -2321,13 +2324,7 @@ mod mode_models {
             assert_eq!(o.view.model.as_deref(), Some("claude-opus-5"));
         });
         drop(session);
-        assert_eq!(
-            agent.store.read_with(cx, |s, _| (
-                s.prefs.mode_models.clone(),
-                s.prefs.recent_models.clone()
-            )),
-            before
-        );
-        assert_eq!(list(cx, &agent, "plan"), ["gpt-5"]);
+        assert_eq!(picks(cx, &agent), before);
+        assert_eq!(picked(cx, &agent, "plan").as_deref(), Some("gpt-5"));
     }
 }

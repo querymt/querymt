@@ -4579,7 +4579,10 @@ impl SessionPane {
             .and_then(|v| v.reasoning_option())
             .map(|r| (r.current_label(), r.current))
             .filter(|(label, _)| !label.is_empty());
-        let pending = view.is_some_and(|v| v.pending_options.contains("model"));
+        // Busy while a model change, or a mode change (whose model follows),
+        // is unconfirmed.
+        let pending = view
+            .is_some_and(|v| v.pending_options.contains("model") || store.mode_change_pending(v));
         let (tip, usage) = super::start::model_tip_and_usage(
             store,
             view.map(|v| v.agent_id.as_ref()),
@@ -4636,7 +4639,8 @@ impl SessionPane {
             .unwrap_or_default();
         Some(RunLabels {
             model,
-            model_pending: view.pending_options.contains("model"),
+            model_pending: view.pending_options.contains("model")
+                || store.mode_change_pending(view),
             can_pick_model: !store.models(&view.agent_id).is_empty(),
             effort: effort.as_ref().map(|(label, _)| label.clone()),
             efforts,

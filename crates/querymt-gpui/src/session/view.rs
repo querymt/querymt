@@ -642,6 +642,15 @@ impl SessionView {
         })
     }
 
+    /// Whether a mode change asked for in this app is unconfirmed (`mode`
+    /// stands for `session/set_mode`, else the mode option's id is pending).
+    pub fn mode_change_pending(&self) -> bool {
+        self.pending_options.contains("mode")
+            || self
+                .mode_option()
+                .is_some_and(|o| self.pending_options.contains(&o.id))
+    }
+
     pub fn reasoning_option(&self) -> Option<SelectOption> {
         self.select_option(&["thought_level", "reasoning", "reasoning_effort", "thought"])
     }

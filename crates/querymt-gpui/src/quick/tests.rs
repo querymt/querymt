@@ -4201,7 +4201,18 @@ fn used_in(rig: &Rig, cx: &mut TestAppContext, uses: &[(&str, &str)]) {
     cx.update(|cx| {
         rig.store.update(cx, |s, _| {
             for (mode, model) in uses {
-                s.note_model_use("test-agent", Some(mode), model);
+                s.note_pick("test-agent", Some(mode), model);
+            }
+        })
+    });
+}
+
+/// Seed the agent's recent picks (no mode), oldest first.
+fn recent_picks(rig: &Rig, cx: &mut TestAppContext, keys: &[&str]) {
+    cx.update(|cx| {
+        rig.store.update(cx, |s, _| {
+            for key in keys {
+                s.note_pick("test-agent", None, key);
             }
         })
     });
@@ -4284,6 +4295,26 @@ fn panel_pick_becomes_the_modes_model(cx: &mut TestAppContext) {
     });
 }
 
+// model-picker / Quick panel pick is a recent pick.
+#[gpui_kit::test]
+fn quick_panel_pick_is_a_recent_pick(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    let (window, panel) = rig.open_panel(cx);
+    settle(cx, window);
+    pick_model(cx, window, &panel, "m-b");
+    // The main window's picker lists `recent_models` of the shared store.
+    rig.store.read_with(cx, |store, _| {
+        let recent: Vec<&str> = store
+            .recent_models("test-agent")
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(recent, ["m-b"]);
+    });
+}
+
 // quick-panel / Panel pick leaves other modes alone.
 #[gpui_kit::test]
 fn panel_pick_leaves_other_modes_alone(cx: &mut TestAppContext) {
@@ -4310,7 +4341,7 @@ fn panel_pick_leaves_other_modes_alone(cx: &mut TestAppContext) {
 fn shift_click_in_a_conversation(cx: &mut TestAppContext) {
     let rig = rig(cx);
     with_models(&rig, cx);
-    used_in(&rig, cx, &[("build", "m-b"), ("build", "m-a")]);
+    recent_picks(&rig, cx, &["m-b", "m-a"]);
     let (window, panel) = rig.open_panel(cx);
     let session = show_view(cx, &rig, &panel, view_running_with("chat", "build", None));
     settle(cx, window);
@@ -4339,10 +4370,14 @@ fn shift_click_in_a_conversation(cx: &mut TestAppContext) {
 fn shift_click_before_the_first_prompt(cx: &mut TestAppContext) {
     let rig = rig(cx);
     with_models(&rig, cx);
-    used_in(&rig, cx, &[("plan", "m-b"), ("plan", "m-a")]);
+    recent_picks(&rig, cx, &["m-b", "m-a"]);
     cx.update(|cx| {
-        rig.store
-            .update(cx, |s, _| s.prefs.launch_mode = "plan".into())
+        rig.store.update(cx, |s, _| {
+            s.prefs.launch_mode = "plan".into();
+            s.prefs
+                .launch_models
+                .insert("test-agent".into(), "m-a".into());
+        })
     });
     let (window, panel) = rig.open_panel(cx);
     settle(cx, window);
@@ -4353,12 +4388,41 @@ fn shift_click_before_the_first_prompt(cx: &mut TestAppContext) {
     assert!(!picker_open(cx, &panel));
 }
 
+// mode-models / Pick during a mode change: the header's model is busy.
+#[gpui_kit::test]
+fn the_model_is_busy_while_the_mode_is_pending(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    recent_picks(&rig, cx, &["m-b", "m-a"]);
+    let (window, panel) = rig.open_panel(cx);
+    let mut view = view_running_with("chat", "build", None);
+    view.pending_options.insert("mode".into());
+    let session = show_view(cx, &rig, &panel, view);
+    settle(cx, window);
+    rig.sent(cx);
+    shift_click(cx, window, "quick-run-model");
+    assert!(rig.sent(cx).is_empty(), "no request");
+    assert_eq!(
+        session
+            .read_with(cx, |o, _| o.view.model.clone())
+            .as_deref(),
+        Some("m-a")
+    );
+    assert!(!picker_open(cx, &panel));
+    // A plain click does not open the picker either.
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |p, cx| p.open_model_picker(window, cx))
+    })
+    .unwrap();
+    assert!(!picker_open(cx, &panel));
+}
+
 // quick-panel / Shift+click with no other recent model.
 #[gpui_kit::test]
 fn shift_click_with_no_other_recent_model(cx: &mut TestAppContext) {
     let rig = rig(cx);
     with_models(&rig, cx);
-    used_in(&rig, cx, &[("build", "m-a")]);
+    recent_picks(&rig, cx, &["m-a"]);
     let (window, panel) = rig.open_panel(cx);
     let session = show_view(cx, &rig, &panel, view_running_with("chat", "build", None));
     settle(cx, window);

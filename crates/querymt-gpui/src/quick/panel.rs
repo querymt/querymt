@@ -788,6 +788,15 @@ impl QuickPanel {
     /// panel is about to start.
     pub(crate) fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = match self.pane.read(cx).session().cloned() {
+            // The model control is busy while a mode change is unconfirmed.
+            Some(session)
+                if self
+                    .store
+                    .read(cx)
+                    .mode_change_pending(&session.read(cx).view) =>
+            {
+                return;
+            }
             Some(session) => Target::Session(session),
             None => match self.store.read(cx).primary_agent() {
                 // A new Quick Chat always launches with local placement.
@@ -810,25 +819,25 @@ impl QuickPanel {
         cx.notify();
     }
 
-    /// Shift+click on the model: swap to the first of the mode's recent
-    /// models that is not the current one, without opening the picker. Before
+    /// Shift+click on the model: swap to the first of the agent's recent
+    /// picks that is not the current model, without opening the picker. Before
     /// the first prompt it is a pick for the next quick chat; in a
     /// conversation it is a pick for the session (so the next Shift+click
     /// swaps back). Nothing happens without another model or while a model
-    /// change is unconfirmed.
+    /// or mode change is unconfirmed.
     pub(crate) fn swap_model(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         match self.pane.read(cx).session().cloned() {
             Some(session) => {
                 let o = session.read(cx);
-                if o.view.pending_options.contains("model") {
+                if o.view.pending_options.contains("model") || store.mode_change_pending(&o.view) {
                     return;
                 }
                 let current = store.session_model_key(&o.view);
                 let other = store
-                    .mode_recent_models(o.key.agent.as_str(), o.view.mode.as_deref())
+                    .recent_models(o.key.agent.as_str())
                     .into_iter()
-                    .map(|(m, _)| m.key())
+                    .map(|m| m.key())
                     .find(|key| Some(key) != current.as_ref());
                 if let Some(key) = other {
                     self.store.update(cx, |s, cx| {
@@ -845,9 +854,9 @@ impl QuickPanel {
                     .launch_model(&agent, &mode)
                     .map(crate::store::Model::key);
                 let other = store
-                    .mode_recent_models(&agent, Some(&mode))
+                    .recent_models(&agent)
                     .into_iter()
-                    .map(|(m, _)| m.key())
+                    .map(|m| m.key())
                     .find(|key| Some(key) != current.as_ref());
                 if let Some(key) = other {
                     self.store

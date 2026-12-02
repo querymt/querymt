@@ -1041,9 +1041,9 @@ mod tests {
         enter_in_the_dialog(cx);
     }
 
-    /// The modes' lists and the agent-wide recent list.
+    /// The modes' picks and the agent-wide recent list.
     type ModelPrefs = (
-        std::collections::HashMap<String, std::collections::HashMap<String, Vec<String>>>,
+        std::collections::HashMap<String, std::collections::HashMap<String, String>>,
         std::collections::HashMap<String, Vec<String>>,
     );
 
@@ -1053,7 +1053,7 @@ mod tests {
         let (before, after) = enter_in_the_dialog(cx);
         assert_eq!(
             before, after,
-            "the modes' lists and the recent list are unchanged"
+            "the modes' picks and the recent list are unchanged"
         );
     }
 
@@ -1113,7 +1113,7 @@ mod tests {
         let snapshot = |cx: &mut gpui_kit::TestAppContext| {
             app.read_with(cx, |app, cx| {
                 let prefs = &app.store.read(cx).prefs;
-                (prefs.mode_models.clone(), prefs.recent_models.clone())
+                (prefs.mode_picks.clone(), prefs.recent_models.clone())
             })
         };
         let before = snapshot(cx);

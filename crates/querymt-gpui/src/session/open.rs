@@ -206,7 +206,9 @@ pub(crate) enum OpenSessionEvent {
     /// The user changed the session's mode in this app and the agent
     /// confirmed it. Changes that arrive from the agent, another client or a
     /// load never emit this: the model follows only the user's own change.
-    ModeChanged { mode: String },
+    /// `before` is the model (selection key) the session had, or had last
+    /// been asked to change to, when the user changed the mode.
+    ModeChanged { mode: String, before: String },
     /// The user stopped the run: its pending requests are moot.
     Cancelled,
 }
@@ -230,8 +232,10 @@ pub(crate) struct OpenSession {
     /// and when the agent confirms a model change, never for a request.
     mode_models: HashMap<String, String>,
     /// A model change asked for while another is unconfirmed. Only the last
-    /// one waiting is sent, and only while the session is still in its mode.
+    /// one waiting is sent, and only when the session is not on it.
     model_wanted: Option<WantedModel>,
+    /// The model (selection key) of the model change in flight.
+    model_inflight: Option<String>,
 }
 
 /// A model change waiting for the one in flight.
@@ -240,8 +244,6 @@ struct WantedModel {
     key: String,
     /// Catalog entry, when the key resolves.
     model: Option<Model>,
-    /// The session's mode when it was asked for.
-    mode: Option<String>,
 }
 
 impl EventEmitter<OpenSessionEvent> for OpenSession {}
@@ -257,6 +259,7 @@ impl OpenSession {
             load_seq: 0,
             mode_models: HashMap::new(),
             model_wanted: None,
+            model_inflight: None,
         }
     }
 
@@ -265,16 +268,26 @@ impl OpenSession {
         self.mode_models.get(mode).map(String::as_str)
     }
 
-    /// The user is leaving the current mode on `key`: remember it, to come
-    /// back to it. With a model change unconfirmed the session is on no
-    /// settled model; that change records itself when it is confirmed.
-    pub(crate) fn leave_mode(&mut self, key: String) {
-        if self.view.pending_options.contains("model") {
-            return;
-        }
+    /// The model (selection key) the last model change asked for, while it
+    /// is unconfirmed or waiting; `None` when the reported model is the
+    /// session's.
+    pub(crate) fn intended_model(&self) -> Option<&str> {
+        self.model_wanted
+            .as_ref()
+            .map(|w| w.key.as_str())
+            .or(self.model_inflight.as_deref())
+    }
+
+    /// The user is leaving the current mode: remember the session's intended
+    /// model for it (`reported`, the model the session reports, when no
+    /// model change is unconfirmed or waiting), to come back to it. Returns
+    /// that model.
+    pub(crate) fn leave_mode(&mut self, reported: Option<String>) -> Option<String> {
+        let key = self.intended_model().map(str::to_owned).or(reported)?;
         if let Some(mode) = self.view.mode.clone() {
-            self.mode_models.insert(mode, key);
+            self.mode_models.insert(mode, key.clone());
         }
+        Some(key)
     }
 
     /// Tell the store when the session turned idle. Called wherever the
@@ -1065,35 +1078,31 @@ impl OpenSession {
     /// For `model`, `value` is a selection key and `model` its catalog entry,
     /// so the model on the chosen machine is sent. A model change while
     /// another is unconfirmed waits for it (the last one waiting wins).
-    /// `follow` marks a mode change made by the user: once the agent confirms
-    /// it, [`OpenSessionEvent::ModeChanged`] tells the store.
+    /// `follow` marks a mode change made by the user, with the model the
+    /// session had when it was made: once the agent confirms it,
+    /// [`OpenSessionEvent::ModeChanged`] tells the store.
     pub(crate) fn set_option(
         &mut self,
         config_id: &str,
         value: &str,
         model: Option<Model>,
-        follow: bool,
+        follow: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(rpc) = self.link.rpc.clone() else {
             return;
         };
-        // A model change is for the mode the session is in when it is asked
-        // for: confirmed, it becomes that mode's model in this session.
-        let for_mode = if config_id == "model" {
+        if config_id == "model" {
             if self.view.pending_options.contains("model") {
                 self.model_wanted = Some(WantedModel {
                     key: value.to_string(),
                     model,
-                    mode: self.view.mode.clone(),
                 });
                 cx.notify();
                 return;
             }
-            self.view.mode.clone()
-        } else {
-            None
-        };
+            self.model_inflight = Some(value.to_string());
+        }
         let selection = value.to_string();
         let session_id = self.key.session.to_string();
         let key = if config_id.is_empty() {
@@ -1174,12 +1183,23 @@ impl OpenSession {
                             true,
                         ),
                     }
-                    if ok && let Some(mode) = for_mode {
-                        o.mode_models.insert(mode, selection);
+                    if config_id == "model" {
+                        // Confirmed, the model is what the session has in the
+                        // mode it is in now. While a mode change is
+                        // unconfirmed the shown mode may already be its
+                        // destination, whose memory the follow still reads;
+                        // the mode left was written by `leave_mode`.
+                        o.model_inflight = None;
+                        if ok
+                            && !o.view.mode_change_pending()
+                            && let Some(mode) = o.view.mode.clone()
+                        {
+                            o.mode_models.insert(mode, selection);
+                        }
                     }
-                    if ok && follow {
+                    if ok && let Some(before) = follow {
                         let mode = wire.clone();
-                        cx.emit(OpenSessionEvent::ModeChanged { mode });
+                        cx.emit(OpenSessionEvent::ModeChanged { mode, before });
                     }
                     if config_id == "model" {
                         o.send_model_wanted(cx);
@@ -1191,16 +1211,15 @@ impl OpenSession {
     }
 
     /// After a model change ended, success or not: send the one that waited,
-    /// unless the session left the mode it was asked for in, or already has
-    /// that model.
+    /// unless the session already has that model.
     fn send_model_wanted(&mut self, cx: &mut Context<Self>) {
         let Some(wanted) = self.model_wanted.take() else {
             return;
         };
-        if wanted.mode != self.view.mode || wanted.is_on(&self.view) {
+        if wanted.is_on(&self.view) {
             return;
         }
-        self.set_option("model", &wanted.key, wanted.model, false, cx);
+        self.set_option("model", &wanted.key, wanted.model, None, cx);
     }
 }
 
@@ -1260,7 +1279,7 @@ mod tests {
     fn pick(cx: &mut TestAppContext, session: &Entity<OpenSession>, id: &str) {
         cx.update(|cx| {
             session.update(cx, |o, cx| {
-                o.set_option("model", id, Some(model(id)), false, cx)
+                o.set_option("model", id, Some(model(id)), None, cx)
             })
         });
     }
@@ -1293,7 +1312,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn pick_during_a_switch(cx: &mut TestAppContext) {
+    fn pick_during_a_model_switch(cx: &mut TestAppContext) {
         let (session, rpc, requests) = bare(cx);
         pick(cx, &session, "m1");
         pick(cx, &session, "m2");
@@ -1334,6 +1353,36 @@ mod tests {
                 .as_deref(),
             Some("m2")
         );
+    }
+
+    /// A model change confirmed while a mode change is unconfirmed does not
+    /// overwrite the memory of the mode the agent already reports (the
+    /// follow reads it once the mode change is confirmed).
+    #[gpui_kit::test]
+    fn a_model_confirmed_during_a_mode_change_keeps_the_destinations_memory(
+        cx: &mut TestAppContext,
+    ) {
+        let (session, rpc, requests) = bare(cx);
+        session.update(cx, |o, _| {
+            o.view.mode = Some("build".into());
+            o.mode_models.insert("plan".into(), "m9".into());
+        });
+        pick(cx, &session, "m1");
+        cx.update(|cx| {
+            session.update(cx, |o, cx| {
+                let before = o.leave_mode(Some("m0".into()));
+                o.set_option("", "plan", None, before, cx)
+            })
+        });
+        let sent = model_requests(cx, &requests);
+        assert_eq!(sent.len(), 2);
+        // The agent reports Plan before it answers either request.
+        session.update(cx, |o, _| o.view.mode = Some("plan".into()));
+        answer(cx, &rpc, &sent[0], Ok(json!({})));
+        session.read_with(cx, |o, _| {
+            assert_eq!(o.mode_model("plan"), Some("m9"));
+            assert_eq!(o.mode_model("build"), Some("m1"));
+        });
     }
 
     #[gpui_kit::test]

@@ -29,10 +29,11 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
   store hands it at `adopt` and replaces with `set_mcp` whenever they change (see
   [mcp-servers.md](mcp-servers.md)). It also holds `mode_models` (mode id -> model selection
   key, in memory only: the model the session last had in each mode since it was opened;
-  written by `leave_mode` when the user leaves a mode with no model change pending, and by
-  `set_option` when the agent confirms a model change, for the mode it was asked in; read
-  through `mode_model`) and `model_wanted`, a model change waiting for an unconfirmed one
-  (see "Options" below).
+  written by `leave_mode` with the intended model when the user leaves a mode, and by
+  `set_option` when the agent confirms a model change, for the mode current at the
+  confirmation unless a mode change is unconfirmed then; read through `mode_model`), `model_inflight` (the key of the model change
+  sent) and `model_wanted`, a model change waiting for it (see "Options" below);
+  `intended_model` is the waiting key, else the one in flight.
 - `AgentsStore::open(SessionRef)` returns the live entity from the store's hub
   (`HashMap<SessionKey, WeakEntity<OpenSession>>`) or creates one and starts `session/load`.
   A session whose last load failed is reloaded when opened again.
@@ -51,7 +52,7 @@ GPUI panics on re-entrant entity updates, so:
 - An `OpenSession` never reads or updates `AgentsStore`. It talks to the agent through its
   `Link`, and anything the store must do afterwards leaves as an `OpenSessionEvent`
   (`TurnFinished`, `Loaded { skipped_mcp }`, `Cancelled`, `Idle`, `McpLeftOut`,
-  `ModeChanged { mode }`), delivered after the update ends and handled in
+  `ModeChanged { mode, before }`), delivered after the update ends and handled in
   `AgentsStore::on_session_event`.
 - That is also why the session carries an `McpSnapshot` instead of reading the saved servers:
   the store keeps it current. `Idle` is emitted by `note_run_state` when `view.running()`
@@ -111,13 +112,12 @@ GPUI panics on re-entrant entity updates, so:
   refreshes the undo stack and emits `TurnFinished`.
 - Steer/queue inputs get a local id and are re-keyed to the agent's id from the submit
   response; `session/inputState` updates that arrive earlier are buffered.
-- `AgentsStore::send_prompt` counts the session's model as used in the session's mode
-  (`note_model_use`, agent-wide when the session has no mode) before handing the text to
-  `OpenSession::send`, for every delivery.
+- `AgentsStore::send_prompt` hands the text to `OpenSession::send` for every delivery; it
+  records nothing about the model.
 
 ## Options
 
-- `OpenSession::set_option(config_id, value, model, follow)` sends
+- `OpenSession::set_option(config_id, value, model, follow: Option<String>)` sends
   `session/set_config_option` (an empty `config_id` is the mode of an agent that only has
   `session/set_mode`). For `model`, `value` is a selection key and `model` its catalog
   entry: the model's id goes on the wire and the entry (without `availability`) in
@@ -125,15 +125,15 @@ GPUI panics on re-entrant entity updates, so:
   in `view.pending_options` until the agent answers; a failure adds a "Could not change …"
   notice.
 - **Model changes are serialized per session.** While `model` is pending,
-  `set_option("model", …)` only stores `model_wanted` (`WantedModel`: key, catalog entry and
-  the session's mode; the last one wins). When the pending change ends, success or not,
-  `send_model_wanted` sends it unless the session has left that mode or already has that
-  model (id and node).
-- `follow = true` marks a mode change the user made in this app. Only when the agent
-  confirms it does the session emit `ModeChanged { mode }`; `apply_config`,
+  `set_option("model", …)` only stores `model_wanted` (`WantedModel`: key and catalog entry; the last one wins). When the
+  pending change ends, success or not, `send_model_wanted` sends it unless the session
+  already has that model (id and node).
+- `follow = Some(before)` marks a mode change the user made in this app, `before` being
+  the intended model when it was made. Only when the agent confirms it does the session emit
+  `ModeChanged { mode, before }`; `apply_config`,
   `current_mode_update` and loads never do, so a mode change from the agent or another
   client never switches the model.
-- The store side (`AgentsStore::set_session_option`, `remember_leaving_model`,
+- The store side (`AgentsStore::set_session_option`,
   `apply_session_model`, `follow_mode`) decides which model a mode change switches to; see
   "A session follows its mode" in [ui.md](ui.md).
 

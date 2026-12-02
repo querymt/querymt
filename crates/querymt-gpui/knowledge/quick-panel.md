@@ -33,11 +33,11 @@ macOS, Ctrl+Alt+Space elsewhere), off by default (`Prefs.quick.enabled`). Everyt
   prompt calls `choose_launch_model(agent, mode_now, key)`, so it is the mode's model for the
   Start page too. Shift+click on the model (`quick-model` in the bar, `quick-run-model` in a
   conversation's header) is `QuickPanel::swap_model`, which never opens the picker: it takes
-  the first of `mode_recent_models` (the mode's list, then the agent's other recent models)
-  that is not the current model. Before the first prompt that is a launch pick
+  the first of `recent_models(agent)` (the agent's recent picks, from every surface) that is
+  not the current model. Before the first prompt that is a launch pick
   (`choose_launch_model` for `mode_now`); in a conversation it is a session pick
   (`set_session_option`, so the next Shift+click swaps back), and nothing happens while the
-  session's `model` change is pending. Without another recent model it does nothing.
+  session's `model` change or its mode change is pending. Without another recent model it does nothing.
   Quick chats launch locally on the primary agent, with
   no MCP servers (`LaunchRequest.mcp` is empty); once the chat is open, its compact pane's
   `+` menu attaches servers like any session ([mcp-servers.md](mcp-servers.md)).

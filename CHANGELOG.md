@@ -339,29 +339,27 @@
 
 ### Changed
 
-- **QueryMT Desktop keeps models per agent mode (**BREAKING**, behavior, app
-  only).** Per agent and mode the app remembers the five most recently used
-  models (`mode_models` in the app's preferences, next to the unchanged
-  `recent_models` and `launch_models`; `mode_switches_model` is the setting's
-  key). A model counts as used when it is picked, when a session starts on it
-  and when a prompt is sent from the app; opening a session records nothing.
-  The Start page, its header and the quick panel show and launch the launch
-  mode's model, and change it when the mode changes. Changing a session's mode
-  in the app switches the session to the model it last had in that mode, else
-  the mode's most recent one (Settings -> General, "Switch model with the
-  mode", on by default; the next prompt after a switch is sent without the
-  previous model's cache). For a mode change made by the agent or another
-  client, a mode without a model, or the setting off, the app sends no model
-  change; the agent may still move the session to its own model for that mode,
-  and the app shows it. A model used in a session, or picked in the quick
-  panel, is now the default for new sessions in that mode; before, only a pick
-  on the Start page or in setup was, and the quick panel's pick was the
-  panel's own. The model picker lists "Recent in <Mode>" (current model first,
-  then the mode's, then other modes' naming the mode), starts on the previous
-  model, keeps the highlight on its model when the list changes, follows the
-  mouse, and searches as one flat list with recent models first. Shift+click on
-  the quick panel's model swaps to the mode's previous model. No agent, ACP or
-  config change.
+- **QueryMT Desktop keeps one model per agent mode (**BREAKING**, behavior, app
+  only).** Per agent and mode the app remembers the model last picked while
+  that mode was current (`mode_picks` in the app's preferences, next to the
+  unchanged `recent_models` and `launch_models`), from the Start page, setup, a
+  session or the quick panel. Only a pick sets it; starting a session, sending
+  a prompt or opening a session sets nothing. The Start page, its header and
+  the quick panel show and launch the launch mode's model, else the model
+  chosen for new sessions, and change it when the mode changes. Changing a
+  session's mode in the app puts the session on the model it last had in that
+  mode, else the mode's model, else the model it had, whatever model the agent
+  moved it to; the next prompt after a switch is sent without the previous
+  model's cache. A mode change made by the agent or another client does not
+  make the app switch the model. A model picked in a session or in the quick
+  panel is now the model of new sessions in that mode and a recent pick; before,
+  only a pick on the Start page or in setup was, and the quick panel's pick was
+  the panel's own. While a mode change is unconfirmed the session's model
+  control is busy. The model picker lists "Recent" (current model first, then
+  the last five picks), starts on the previous model, keeps the highlight on
+  its model when the list changes, follows the mouse, and searches as one flat
+  list ordered by match quality. Shift+click on the quick panel's model swaps
+  to the previous recent pick. No agent, ACP or config change.
 
 - **QueryMT Desktop's palette is split into sessions and commands
   (**BREAKING**, keyboard, app only).** Cmd/Ctrl+P now switches sessions: it

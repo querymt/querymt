@@ -671,6 +671,16 @@ impl QmtApp {
         let Some(target) = self.picker_target(cx) else {
             return;
         };
+        // The session's model control is busy while a mode change is
+        // unconfirmed.
+        if let Target::Session(session) = &target
+            && self
+                .store
+                .read(cx)
+                .mode_change_pending(&session.read(cx).view)
+        {
+            return;
+        }
         self.model_picker
             .update(cx, |picker, cx| picker.open(target, window, cx));
     }
@@ -1743,8 +1753,8 @@ mod mode_model_tests {
     #[gpui_kit::test]
     fn start_page_shows_the_modes_model(cx: &mut TestAppContext) {
         let (handle, app) = start(cx, |s| {
-            s.note_model_use("test-agent", Some("build"), O3);
-            s.note_model_use("test-agent", Some("plan"), SONNET);
+            s.note_pick("test-agent", Some("build"), O3);
+            s.note_pick("test-agent", Some("plan"), SONNET);
         });
         assert_eq!(mode(cx, &app), "build");
         assert_eq!(shown(cx, &app).as_deref(), Some(O3));
@@ -1759,7 +1769,7 @@ mod mode_model_tests {
     #[gpui_kit::test]
     fn pick_in_plan_leaves_build_alone(cx: &mut TestAppContext) {
         let (_, app) = start(cx, |s| {
-            s.note_model_use("test-agent", Some("build"), O3);
+            s.note_pick("test-agent", Some("build"), O3);
             s.prefs.launch_mode = "plan".into();
         });
         app.update(cx, |app, cx| app.on_model_picked(GPT5, cx));
@@ -1768,17 +1778,5 @@ mod mode_model_tests {
             app.store.update(cx, |s, cx| s.set_launch_mode("build", cx))
         });
         assert_eq!(shown(cx, &app).as_deref(), Some(O3));
-    }
-
-    #[gpui_kit::test]
-    fn off_does_not_affect_new_sessions(cx: &mut TestAppContext) {
-        let (handle, app) = start(cx, |s| {
-            s.note_model_use("test-agent", Some("plan"), SONNET);
-            s.note_model_use("test-agent", Some("build"), O3);
-            s.prefs.mode_switches_model = Some(false);
-        });
-        assert_eq!(shown(cx, &app).as_deref(), Some(O3));
-        press(cx, handle, "tab");
-        assert_eq!(shown(cx, &app).as_deref(), Some(SONNET));
     }
 }

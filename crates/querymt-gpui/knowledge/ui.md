@@ -224,17 +224,15 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   `Target::Session` the picker has already set the session's model; for
   `Target::Launch { agent, local, mode }` the event is all that happens and the caller decides
   (Start and setup call `choose_launch_model` with the launch mode, the quick panel with
-  its `mode_now`; a delegate route has `mode: None` and writes no mode's list).
-  `Target::mode(cx)` is the session's `SessionView::mode` or the launch mode. A pick with
-  `Target::Session` goes through `AgentsStore::set_session_option`, which records the use
-  in the session's mode; the session remembers it for that mode once the agent confirms it.
+  its `mode_now`; a delegate route has `mode: None` and writes neither a mode's pick nor
+  `recent_models`). The mode of a `Target::Launch` is only used to resolve the current model
+  (`launch_model(agent, mode)`). A pick with `Target::Session` goes through
+  `AgentsStore::set_session_option`, which calls `note_pick` with the session's mode; the
+  session remembers it for that mode once the agent confirms it.
   - *Recent group* (no search): `sections` lists the current model, then the delegate's
-    override or `AgentsStore::mode_recent_models(agent, mode)` (uncapped: the mode's list,
-    the agent-wide list, then what other modes' lists still hold), five rows at most, headed
-    `Recent in <Mode>` (`Recent` without a mode); other modes' rows carry their mode's
-    name (`Group::modes`, drawn dim in `model_row` with `kit::mode_tone`): the other mode
-    whose list holds the model nearest its top, `LAUNCH_MODES` order on a tie. A listed model
-    is not repeated under its provider (`Kind::{Recent, Provider, Flat}`).
+    override or `AgentsStore::recent_models(agent)` (the five last picks, from every surface),
+    de-duplicated, five rows at most, headed `Recent`. A listed model is not repeated under
+    its provider (`Kind::{Recent, Provider, Flat}`). No row names a mode.
   - *Highlight* is a selection key (`cursor: RefCell<Option<String>>`), resolved against
     `pickable()` at every use, so a refresh or a node leaving cannot move it. `rows()` pins
     the key it draws the highlight on (the default too), so a reordered list or a model
@@ -246,12 +244,8 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     opening) and a search change clear the key and set `reveal_cursor`, which the next `rows()` turns into a scroll to the default row; so does a highlighted model leaving the list.
     `rows()` builds the groups once per frame and derives `pickable` and the cursor from
     that copy (`pickable_of`).
-  - *Search* is one `Kind::Flat` section with no heading and the provider on each row.
-    `rank_tiered` scores are scaled for recent models: `MODE_BONUS` percent (10, less 1
-    per place) for the current mode's, `OTHER_MODE_BONUS` (5) for other modes' (the same
-    candidates as the recent group, `AgentsStore::recent_keys`). The bonus
-    is proportional so a scattered match cannot overtake a contiguous one; `gpt5` scores
-    75 on `gpt-5` and 67 on `gemini-pro-t5`, which caps `MODE_BONUS` below 12.
+  - *Search* is one `Kind::Flat` section with no heading and the provider on each row, in
+    `rank_tiered` order (match quality, ties in catalog order). Nothing recent is scored up.
   - *Usage*: the launch's placement (`local`) determines whether the agent's mesh usage
     applies. The picker shows remote host and provider-wide grant usage once per provider
     and peer, on the provider heading, and model-specific quotas on their rows. Where no
@@ -259,48 +253,46 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     its first matching row shows the shared usage instead. Visible surfaces request these
     reads after rendering. One wakeup per agent tracks the earliest reset, expiry or retry,
     rather than notifying the whole store every second.
-- **Models per mode** (`src/store.rs`): `Prefs::mode_models` (agent -> mode -> keys, five,
-  newest first) and `Prefs::mode_switches_model` (`None` is on; Settings > General "Switch
-  model with the mode"). `recent_models` (agent-wide recency) and `launch_models` (the model
-  last chosen for new sessions) stay and are still written, so an older build reads the
-  file (`choose_launch_model` writes `launch_models`; `note_model_use` always fronts the key
-  in `recent_models` and, with a mode, in that mode's list).
-  `AgentsStore::note_model_use(agent, mode, key)` is the one recording function (saves
-  only when a list changed; `record_model_use` is the same without the save, which
-  `choose_launch_model` calls so it saves once, after writing `launch_models`); callers:
-  `choose_launch_model` (Start, setup, quick panel before the first prompt),
-  `apply_session_model` with `record = true` (a pick in a session), `launch` (after the
-  session is adopted) and `send_prompt`. Opening a session, and a session returning to its
-  own model for a mode, record nothing. Mode lists hold selection keys and resolve exactly (`find_model_exact`):
-  a model whose machine is gone is skipped, never replaced by its copy on another machine;
-  only `recent_models` and `launch_models`, which older builds wrote with bare ids, resolve
-  with `find_model`'s fallback. `AgentsStore::model_history` is the one reader behind
-  `mode_recent_models` and `recent_keys`. `mode_model(agent, mode)` is the first key of the
-  mode's list that the catalog resolves (no fallback). `launch_model(agent, mode)` is `mode_model`, else
-  `launch_models[agent]`, else the first catalog model; Start (`start_model`), the window
-  header (`chrome.rs`), the picker's chosen row and the quick panel's label all read it, so a
-  mode change shows at once. Deleting an agent drops its `launch_models` and `mode_models`.
+- **Models per mode** (`src/store.rs`): `Prefs::mode_picks` (agent -> mode -> selection key
+  of the model last picked in that mode). `recent_models` (five picks per agent, newest
+  first) and `launch_models` (the model last chosen for new sessions; the fallback for a mode
+  without a pick, and what setup's Model check reads) keep their meaning.
+  `AgentsStore::note_pick(agent, mode: Option<&str>, key)` is the one writer of the first
+  two: it fronts `key` in `recent_models` and, with a mode, sets `mode_picks[agent][mode]`,
+  then saves. Callers: `choose_launch_model(agent, mode, key)` (Start, setup, the quick panel
+  before its first prompt; it also writes `launch_models`) and `set_session_option` for a
+  `model` (a pick in a session, with `SessionView::mode`). `launch`, `send_prompt`, opening a
+  session, the switch after a mode change and delegate picks write nothing. Readers:
+  `mode_pick(agent, mode)` (resolved with `find_model_exact`: a model whose machine is gone is
+  absent), `launch_model(agent, mode)` (`mode_pick`, else `launch_models[agent]` with
+  `find_model`'s bare-id fallback, else the first catalog model; Start (`start_model`), the
+  window header (`chrome.rs`), the picker's chosen row and the quick panel's label all read
+  it, so a mode change shows at once) and `recent_models(agent)`. Deleting an agent drops its
+  `launch_models` and `mode_picks`.
 - **A session follows its mode** (`src/session/open.rs`, `AgentsStore::follow_mode`):
   `set_session_option` recognises the mode option (an empty `config_id`, or the id of
-  `SessionView::mode_option`), stores the model the session leaves behind
-  (`remember_leaving_model` -> `OpenSession::leave_mode`; nothing while a model change is
-  pending, which records itself for its mode when confirmed), and passes `follow = true`
-  to `OpenSession::set_option`, which emits `OpenSessionEvent::ModeChanged` only when the
-  agent confirmed that change. `apply_config`, `current_mode_update` and loads never emit
-  it, so a mode change from elsewhere never switches the model. `follow_mode` does nothing
-  when `Prefs::switches_model_with_mode()` is false or the session is no longer in that
-  mode; otherwise it picks the session's own memory (`OpenSession::mode_model`, resolved
-  with `find_model_exact`), else `mode_model`, skips what the catalog cannot resolve, sends
-  nothing when the session already has it and no model change is pending (a pending one is
-  superseded, so Tab back before it is confirmed still returns), and records no use. The
-  model request goes out only after the agent confirmed the mode. The agent may report its
-  own model for the new mode (the mode response's `configOptions`, applied through
-  `apply_config`); the app shows it, and with a target still sends the target unless the
-  agent already put the session on it. Without a target, with the setting off, or for a
-  mode change from elsewhere, the agent's model stays. Model changes are serialized
-  per session: while `model` is in `pending_options`, `set_option("model", …)` only stores
-  `model_wanted` (the last wins, with the mode it was asked in) and `send_model_wanted` sends
-  it when the pending one ends, success or not, unless the session has left that mode. A mode change during a running turn sends the same requests as an idle one.
+  `SessionView::mode_option`), calls `OpenSession::leave_mode(reported)`, which writes the
+  session's *intended model* (the last model change asked for while unconfirmed or waiting,
+  else the reported model) under the current mode in the session's memory and returns it,
+  and passes it as `follow` to `OpenSession::set_option`; that emits
+  `OpenSessionEvent::ModeChanged { mode, before }` only when the agent confirmed the change.
+  `apply_config`, `current_mode_update` and loads never emit it, so a mode change from
+  elsewhere never switches the model. `follow_mode` does nothing when the session is no
+  longer in that mode; otherwise the target is the first of the session's memory for the mode
+  (`OpenSession::mode_model`), `mode_pick`, and `before` that the catalog resolves. It sends
+  the target unless the agent reports the session on it and no model change is pending (a
+  pending one is superseded, so Tab back before it is confirmed still returns), whatever
+  model the agent moved the session to (the agent keeps its own per-session mode bindings and
+  moves the model on every mode change). It writes no preference. A confirmed model change
+  writes its key under the mode current at confirmation, unless a mode change is unconfirmed
+  (the shown mode may already be the destination, whose memory the follow reads). Model changes are serialized per
+  session: while `model` is in `pending_options`, `set_option("model", …)` only stores
+  `model_wanted` (the last wins) and `send_model_wanted` sends it when the pending one ends,
+  success or not, unless the session is on it. The session's model control (the composer's
+  model pill, the quick panel's header label, `open_model_picker`, `swap_model`, and
+  `set_session_option` for `model`) is busy while the mode option is pending
+  (`SessionView::mode_change_pending`), so a pick always belongs to the confirmed mode. A
+  mode change during a running turn sends the same requests as an idle one.
   `PickerFrame::Card` (the main window's modal) has the title, reasoning footer, close
   button and Done; `PickerFrame::Sheet` (the quick panel) is the search row and the list.
   In a compact `SessionPane` the model and effort are the panel header's text and the mode
@@ -436,7 +428,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |
-| `../src/ui/model_picker.rs` | Shared model picker: "Recent in <Mode>", provider groups, flat search with the recency bonus, the highlight (kept on its model, revealed when it returns), reasoning effort. |
+| `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`), including the agent's own model for a mode, a queued model dropped when the session leaves its mode, and a refused model not remembered. |
 | `../src/ui/keys.rs` | Key bindings and the palette (session, command and slash scopes). |
 | `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
