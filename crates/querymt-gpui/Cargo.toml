@@ -55,6 +55,7 @@ limu = "~0.2"
 url.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+clap = { version = "4", features = ["derive"] }
 dirs.workspace = true
 # Secrets of saved MCP servers live in the OS credential store (store/mcp_secrets.rs).
 # Default features, so Linux gets Secret Service and systemd credentials too. Not in

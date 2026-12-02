@@ -1,12 +1,22 @@
 use std::process::Command;
 
+#[path = "build_support/version.rs"]
+mod version;
+
 fn main() {
     println!("cargo:rerun-if-env-changed=QMT_VERSION");
 
-    let version = std::env::var("QMT_VERSION").unwrap_or_else(|_| git_describe_or_pkg_version());
-    let normalized = version.strip_prefix('v').unwrap_or(&version);
-
+    let release_version = std::env::var("QMT_VERSION").ok();
+    let release_version = release_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let build_version = release_version.map_or_else(git_describe_or_pkg_version, str::to_owned);
+    let normalized = build_version.strip_prefix('v').unwrap_or(&build_version);
     println!("cargo:rustc-env=QMT_BUILD_VERSION={normalized}");
+
+    let cli_version = release_version.unwrap_or(env!("CARGO_PKG_VERSION"));
+    version::emit_cli_version(cli_version.strip_prefix('v').unwrap_or(cli_version));
 }
 
 fn git_describe_or_pkg_version() -> String {

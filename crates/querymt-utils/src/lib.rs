@@ -3,6 +3,9 @@ pub mod telemetry;
 
 pub const BUILD_VERSION: &str = env!("QMT_BUILD_VERSION");
 
+/// The release or workspace version with its source revision, for `--version`.
+pub const CLI_VERSION: &str = env!("QMT_CLI_VERSION");
+
 #[cfg(feature = "secret-store")]
 pub mod secret_store;
 
