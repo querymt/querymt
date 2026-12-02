@@ -41,7 +41,7 @@ context: |
   Contracts:
   - Session DB migrations (crates/agent-sqlite/src/session/sqlite_storage/migrations.rs) are forward-only. Never edit a released migration; append one. legacy_baseline_upgrade_matches_fresh_install guards this.
   - Changing the Extism host/plugin interface means bumping ITEM_AWARE_CHAT_CONTRACT_VERSION or PREPARED_CHAT_CONTRACT_VERSION and checking `cargo build -p qmt-<name> --release --target wasm32-wasip1`.
-  - #[typeshare] types and ACP payloads are consumed by querymt-desktop (separate repo) and by querymt-gpui (this workspace). Changes need a reported querymt-desktop UI follow-up, not UI work there; querymt-gpui is updated in the same change.
+  - #[typeshare] types and ACP payloads are consumed by by querymt-gpui (this workspace). Changes need a reported querymt-gpui UI follow-up, not UI work there.
   - Any behaviour change to config, hooks, middleware, tools or ACP is marked **BREAKING** in the proposal and gets an entry under "Unreleased" in CHANGELOG.md.
   - Per AGENTS.md, do not add compatibility layers or keep legacy behaviour unless the user asks for it; flag the need instead.
 
@@ -53,7 +53,7 @@ rules:
     - Include a short Non-goals section after What Changes, listing related work this change deliberately leaves out.
     - In Impact, list affected Cargo packages by package name and the feature flags whose code changes.
     - Call out every change to public Rust API, TOML/JSON config, hook or middleware behaviour, ACP or provider wire shapes, the Extism plugin contract, the session DB schema, Python bindings or typeshare types, and mark breaking ones **BREAKING**.
-    - Name any required querymt-desktop UI follow-up instead of planning UI work there. querymt-gpui UI work is planned here like any other package.
+    - querymt-gpui UI work is planned here like any other package.
     - Use skip_specs only for refactor, tooling, dependency or docs changes with no behavior change.
   specs:
     - Describe observable behavior (tool calls, ACP updates, config keys, wire payloads, persisted state), not Rust types, modules or file paths.
