@@ -59,6 +59,12 @@ the `OpenSession` and nothing else.
   (collapsed tool/reasoning rows, smaller output caps, hover actions, a one-line composer,
   no usage ring, details or options panel). Density changes defaults and limits; there is
   no separate row code and no trait over the host.
+- Pending request cards (permission, elicitation) stack above the composer in one column
+  (`request-cards-{session key}`, an own smooth-scroll region that occludes the wheel). The
+  column is capped at `REQUEST_CARDS_MAX_FRACTION` (0.5) of the window height
+  (`window.viewport_size()`: the column holds its content's height, so a relative max height
+  would have nothing to resolve to) and scrolls from its top, so a long elicitation form
+  keeps its question inside the window.
 - What belongs to the app leaves as a `SessionPaneEvent` (`Leave`, `Fork`, `OpenImage`,
   `ConfirmUndo`, `Worktree`, `DebugEvents`, `Delegates`, `ModelPicker`, `NewSessionIn`,
   `ConnectorSettings`, `OpenInMain`), handled by `QmtApp` or `QuickPanel`. Opening a
@@ -318,7 +324,10 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   so deleting the prefix returns to sessions. No prefix: sessions (Cmd/Ctrl+P,
   `ToggleSessionSwitcher`). `>`: commands, i.e. Actions, Slash commands, Go to
   (Cmd/Ctrl+Shift+P, `ToggleCommandPalette`, which opens with `>`). `/` or `>/`: the open
-  session's slash commands only (`slash_group`, shared with the command scope). Spaces before
+  session's slash commands only (`slash_group`, shared with the command scope); on the
+  session page of a session still launching (`pane.session()` is `None`) it is empty with
+  "Slash commands need an open session.", while "This session has no commands." is only for an
+  open session without any. Spaces before
   a prefix and between `>` and `/` are ignored; the prefix is not matched. A shortcut pressed
   while the palette shows its scope closes it, in another scope switches to it, over the theme
   list closes it and puts the previous theme back (`toggle_palette(scope, …)`; switching
@@ -426,7 +435,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density. |
-| `../src/ui/session_view.rs` | Session page, transcript row renderers, composer (its model pill busy while a model or mode change is unconfirmed), `Density`. |
+| `../src/ui/session_view.rs` | Session page, transcript row renderers, composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, `Density`. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |

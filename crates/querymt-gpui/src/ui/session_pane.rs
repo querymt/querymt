@@ -1048,4 +1048,54 @@ mod tests {
         assert_eq!(rig.store.read_with(cx, |s, _| s.pending_request_count()), 0);
         assert_eq!(listed(cx, &cards, mine), 0);
     }
+
+    /// An elicitation taller than the window is capped above the composer
+    /// and scrolls, so its top (the question) stays inside the window.
+    #[gpui_kit::test]
+    fn long_elicitation_is_capped_and_starts_in_the_window(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+        use gpui_kit::test::TestWindowExt as _;
+
+        let rig = rig(cx);
+        let message = (1..=200)
+            .map(|i| format!("Line {i} of a very long question."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        cx.update(|cx| {
+            rig.store.update(cx, |s, cx| {
+                s.request_for_test(
+                    "test-agent",
+                    7,
+                    "elicitation/create",
+                    json!({
+                        "sessionId": "p",
+                        "message": message,
+                        "requestedSchema": {
+                            "type": "object",
+                            "properties": { "answer": { "type": "string", "title": "Answer" } },
+                        },
+                    }),
+                    cx,
+                )
+            })
+        });
+        let viewport = cx
+            .update_window(rig.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.viewport_size().height
+            })
+            .unwrap();
+        let mut vcx = VisualTestContext::from_window(rig.window, cx);
+        let cards = vcx
+            .debug_bounds("request-cards")
+            .expect("the request is shown above the composer");
+        assert!(
+            cards.size.height <= viewport * 0.5 + gpui_kit::px(1.),
+            "cards {cards:?} are capped at half of the {viewport:?} window"
+        );
+        assert!(
+            cards.top() >= gpui_kit::px(0.),
+            "cards {cards:?} start inside the window"
+        );
+    }
 }

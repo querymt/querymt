@@ -1430,11 +1430,14 @@ impl QmtApp {
             Scope::Sessions if !text.trim().is_empty() => {
                 Some("No session matches. Type > to search commands.")
             }
-            Scope::Slash if self.slash_group(cx).is_none() => Some(if self.page == Page::Session {
-                "This session has no commands."
-            } else {
-                "Slash commands need an open session."
-            }),
+            // A session still launching has no commands yet: it is not open.
+            Scope::Slash if self.slash_group(cx).is_none() => Some(
+                if self.page == Page::Session && self.pane.read(cx).session().is_some() {
+                    "This session has no commands."
+                } else {
+                    "Slash commands need an open session."
+                },
+            ),
             _ => None,
         }
     }
@@ -3621,6 +3624,19 @@ mod tests {
         assert_eq!(empty_text(cx, &rig), Some("This session has no commands."));
         assert!(selector_shown(cx, &rig, "palette-empty"));
         assert_eq!(drawn_rows(cx, &rig), 0);
+    }
+
+    /// The session page before its session is open (a launch in progress):
+    /// there is no session to have commands.
+    #[gpui_kit::test]
+    fn slash_scope_while_a_session_launches(cx: &mut TestAppContext) {
+        let rig = rig_with(cx, Page::Session, None, Vec::new());
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "/");
+        assert_eq!(
+            empty_text(cx, &rig),
+            Some("Slash commands need an open session.")
+        );
     }
 
     // ---- the session scope ----

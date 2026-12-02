@@ -79,7 +79,7 @@ The session scope SHALL list the top-level sessions of every connected agent, re
 - **THEN** each of those rows shows `querymt` and its agent's name under the title
 
 ### Requirement: Order of the session scope
-With no search, sessions SHALL be ordered by when the main window last showed them, most recent first. Sessions not shown since the app started SHALL follow, in the order of the app's recently opened sessions and then by last update, newest first, with open sessions before resolved and archived ones. At most 50 rows SHALL be shown; a search SHALL still find the sessions beyond them.
+With no search, the 100 sessions the main window showed most recently since the app started SHALL come first, ordered by when it last showed them, most recent first. The other sessions (never shown since the app started, or shown before those 100) SHALL follow, in the order of the app's recently opened sessions and then by last update, newest first, with open sessions before resolved and archived ones. At most 50 rows SHALL be shown; a search SHALL still find the sessions beyond them.
 
 #### Scenario: Most recently shown first
 - **GIVEN** the main window showed session A, then B, then A again
