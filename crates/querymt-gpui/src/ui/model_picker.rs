@@ -224,6 +224,12 @@ impl ModelPicker {
         &self.query
     }
 
+    /// The key shown as chosen.
+    #[cfg(test)]
+    pub(crate) fn selected_key_for_test(&self, cx: &App) -> Option<String> {
+        self.selected_key(&self.agent(cx)?, cx)
+    }
+
     pub(crate) fn new(
         store: Entity<AgentsStore>,
         smooth_scroll: SmoothScroll,

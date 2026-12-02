@@ -6567,9 +6567,11 @@ impl SessionPane {
         // letting it fall through to the transcript underneath.
         // The cap follows the window: the column above holds its content's
         // height, so a relative max height would have nothing to resolve to.
+        // Keyed by the session: another session's cards start at their top.
+        let request_cards_id = SharedString::from(format!("request-cards-{key}"));
         let request_cards = (!request_cards.is_empty()).then(|| {
             let list = v_flex()
-                .id("request-cards")
+                .id(request_cards_id.clone())
                 .debug_selector(|| "request-cards".into())
                 .occlude()
                 .w_full()
@@ -6582,7 +6584,7 @@ impl SessionPane {
                         .map(|card| div().flex_none().w_full().child(card)),
                 );
             self.smooth_scroll
-                .region("request-cards", list)
+                .region(request_cards_id, list)
                 .into_any_element()
         });
         // A read-only session (worktree handed off or archived) shows why

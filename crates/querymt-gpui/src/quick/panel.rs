@@ -1467,6 +1467,22 @@ impl QuickPanel {
             .unwrap_or(0);
         let next = if back { (at + n - 1) % n } else { (at + 1) % n };
         self.picks.mode = Some(LAUNCH_MODES[next].0.to_string());
+        // An open picker for the next quick chat follows the mode: what it
+        // shows as chosen and where a pick is saved are the same mode's.
+        if self.sheet == Sheet::Models
+            && self.pane.read(cx).session().is_none()
+            && let Some(agent) = self.store.read(cx).primary_agent()
+        {
+            let target = Target::Launch {
+                agent,
+                local: true,
+                mode: Some(self.mode_now(cx)),
+            };
+            self.models.update(cx, |models, cx| {
+                models.set_target(Some(target));
+                cx.notify();
+            });
+        }
         cx.notify();
     }
 

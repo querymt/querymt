@@ -63,6 +63,9 @@ pub(super) struct SetupState {
     skipped: Vec<Step>,
     /// Scroll of the step card; every step starts at its top.
     card_scroll: ScrollHandle,
+    /// The step the last frame showed. It differs from `step` when that
+    /// step left the list; a change resets `card_scroll`.
+    shown: Option<Step>,
     first_run_task: Option<Task<()>>,
 }
 
@@ -290,6 +293,11 @@ impl QmtApp {
         let p = *palette(cx);
         let steps = self.setup_steps(cx);
         let step = listed_from(&steps, self.setup.step);
+        // Another step on screen (also when the Agent step left or came
+        // back): its card starts at its top. `self.setup.step` is kept.
+        if self.setup.shown.replace(step) != Some(step) {
+            self.setup.card_scroll.set_offset(Point::default());
+        }
         let readiness = self.store.read(cx).readiness();
 
         let progress = h_flex().justify_center().flex_wrap().gap(px(3.)).children(

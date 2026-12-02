@@ -1249,6 +1249,50 @@ fn panel_model_choice_starts_the_quick_chat_on_it_and_becomes_the_launch_model(
     assert_eq!(set["params"]["value"], "m-b");
 }
 
+// Changing the mode with the picker open moves the picker to that mode: the
+// model it shows as chosen and the one a pick saves are the same mode's.
+#[gpui_kit::test]
+fn the_open_model_picker_follows_a_mode_change(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    cx.update(|cx| {
+        rig.store.update(cx, |s, _| {
+            s.prefs.launch_mode = "build".into();
+            s.note_pick("test-agent", Some("build"), "m-a");
+            s.note_pick("test-agent", Some("plan"), "m-b");
+        })
+    });
+    let (window, panel) = rig.open_panel(cx);
+    open_models(cx, window, &panel);
+    settle(cx, window);
+    let picker = panel.read_with(cx, |p, _| p.models_for_test().clone());
+    let chosen =
+        |cx: &mut TestAppContext| picker.read_with(cx, |p, cx| p.selected_key_for_test(cx));
+    assert_eq!(chosen(cx).as_deref(), Some("m-a"));
+
+    let at = centre(bounds_of(cx, window, "quick-mode").expect("the mode label"));
+    VisualTestContext::from_window(window, cx).simulate_click(at, gpui_kit::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        panel
+            .read_with(cx, |p, _| p.picks_for_test().mode)
+            .as_deref(),
+        Some("plan")
+    );
+    assert!(picker.read_with(cx, |p, _| p.is_open()));
+    assert_eq!(chosen(cx).as_deref(), Some("m-b"), "the plan mode's model");
+
+    cx.update(|cx| picker.update(cx, |p, cx| p.pick("m-a".into(), cx)));
+    cx.run_until_parked();
+    let saved = rig.store.read_with(cx, |s, _| {
+        (
+            s.mode_pick("test-agent", "plan").map(|m| m.key()),
+            s.mode_pick("test-agent", "build").map(|m| m.key()),
+        )
+    });
+    assert_eq!(saved, (Some("m-a".into()), Some("m-a".into())));
+}
+
 #[gpui_kit::test]
 fn panel_model_choice_is_kept_while_the_panel_is_closed(cx: &mut TestAppContext) {
     let rig = rig(cx);
