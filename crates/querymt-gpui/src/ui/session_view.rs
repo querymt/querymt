@@ -32,7 +32,7 @@ use super::kit::{accent_btn, flat_btn};
 use super::session_pane::{Blocked, SessionPane, SessionPaneEvent};
 use super::start::{mode_tone, toolbar_button};
 use crate::session::commands::{CommandTraits, recognise};
-use crate::session::open::{Delivery, SessionKey};
+use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
 use crate::session::{
     COMPACTING_LABEL, Compaction, CompactionStatus, Diff, Item, ItemKind, SelectOption,
     SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
@@ -4329,6 +4329,60 @@ impl SessionPane {
         cx.notify();
     }
 
+    /// Above the composer: the owner of a remote session did not answer on
+    /// open, so the transcript is the last saved copy. The composer stays
+    /// usable (the agent connects on demand); `Reconnect` attaches now.
+    pub(super) fn reconnect_notice(
+        &self,
+        view: &SessionView,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let link = view.remote_link.as_ref()?;
+        link.detached.as_ref()?;
+        let node = link.node_name().to_owned();
+        let text = detached_notice_text(link)?;
+        let session = self.session.as_ref()?.read(cx);
+        let (can_reconnect, busy) = (session.can_reconnect(), session.reconnecting());
+        Some(
+            h_flex()
+                .id("session-detached")
+                .debug_selector(|| "session-detached".into())
+                .w_full()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .rounded(px(14.))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.border)
+                .text_sm()
+                .text_color(p.muted)
+                .items_center()
+                .child(kit::icon(IconName::WifiOff, 14., p.muted))
+                .child(div().flex_1().min_w_0().child(text))
+                .when(can_reconnect, |row| {
+                    row.child(
+                        kit::button("session-reconnect")
+                            .ghost()
+                            .small()
+                            .label("Reconnect")
+                            .accessibility_label(format!("Reconnect to {node}"))
+                            .loading(busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.reconnect(cx))),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// `Reconnect`: attach the detached remote session now.
+    pub(super) fn reconnect(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.update(cx, |open, cx| open.reconnect(ReconnectOrigin::Manual, cx));
+        }
+    }
+
     /// Above the composer: MCP servers this session left out, with sign-in
     /// (desktop `session-mcp-auth-notice`). Hidden for read-only sessions.
     pub(super) fn mcp_notice(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -6578,6 +6632,7 @@ impl SessionPane {
 
         // ---- requests + composer
         let mcp_notice = self.mcp_notice(&p, cx);
+        let reconnect_notice = self.reconnect_notice(&view_snapshot, &p, cx);
         let request_cards: Vec<AnyElement> = requests
             .iter()
             .filter_map(|k| {
@@ -6698,6 +6753,7 @@ impl SessionPane {
                     .children(mcp_notice)
                     .children(request_cards)
                     .child(dock)
+                    .children(reconnect_notice)
                     .child(self.smooth_scroll.region("composer", composer)),
             );
 
@@ -6735,6 +6791,18 @@ impl SessionPane {
             .into_any_element();
         self.with_turn_diff(chat, window, cx)
     }
+}
+
+/// What the notice above the composer says about a detached remote session
+/// (`None` while it is attached). Names the node, never "Error".
+fn detached_notice_text(link: &crate::session::RemoteLink) -> Option<String> {
+    let detached = link.detached.as_ref()?;
+    let node = link.node_name();
+    Some(if detached.still_unreachable {
+        format!("{node} is still unreachable.")
+    } else {
+        format!("{node} is unreachable \u{2014} showing the last saved copy.")
+    })
 }
 
 impl Render for SessionPane {
@@ -8309,5 +8377,368 @@ mod command_tests {
             &[json!({ "type": "text", "text": "/compact keep X" })],
         );
         assert_eq!(super::activity(&view).0, "Sending prompt…");
+    }
+}
+
+#[cfg(test)]
+mod detached_tests {
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
+    use serde_json::{Value, json};
+
+    use super::super::session_pane::{SessionPane, open_pane_for_test};
+    use super::detached_notice_text;
+    use crate::rpc::RpcClient;
+    use crate::session::SessionView;
+
+    struct Rig {
+        handle: AnyWindowHandle,
+        pane: Entity<SessionPane>,
+        rpc: Rc<RpcClient>,
+        requests: async_channel::Receiver<String>,
+    }
+
+    fn detached(label: Option<&str>) -> Value {
+        let mut attachment = json!({
+            "state": "detached", "reason": "owner_unreachable", "nodeId": "12D3KooWabc",
+        });
+        if let Some(label) = label {
+            attachment["nodeLabel"] = json!(label);
+        }
+        attachment
+    }
+
+    /// A pane showing a remote session loaded with `attachment`, on an agent
+    /// that can reconnect it.
+    fn rig(cx: &mut TestAppContext, attachment: Value) -> Rig {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.runtime_mut_for_test("test-agent").capabilities =
+            Some(json!({ "methods": ["querymt/remote/attachSession"] }));
+        let (rpc, requests) = store.rpc_for_test("test-agent");
+        let mut view = SessionView::new("test-agent", "s", "/w", "t");
+        view.load(json!({ "_meta": { "querymt": { "remoteAttachment": attachment } } }));
+        let (handle, pane) = open_pane_for_test(cx, store, view);
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        Rig {
+            handle,
+            pane,
+            rpc,
+            requests,
+        }
+    }
+
+    impl Rig {
+        fn sent(&self, cx: &mut TestAppContext) -> Vec<Value> {
+            cx.run_until_parked();
+            std::iter::from_fn(|| self.requests.try_recv().ok())
+                .map(|line| serde_json::from_str(&line).expect("a JSON-RPC line"))
+                .collect()
+        }
+
+        fn method(&self, cx: &mut TestAppContext, method: &str) -> Vec<Value> {
+            self.sent(cx)
+                .into_iter()
+                .filter(|request| request["method"] == method)
+                .collect()
+        }
+
+        fn reply(&self, cx: &mut TestAppContext, request: &Value, result: Value) {
+            self.rpc
+                .handle(&json!({ "id": request["id"], "result": result }).to_string());
+            cx.run_until_parked();
+            cx.update_window(self.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        }
+
+        fn notice(&self, cx: &mut TestAppContext) -> Option<String> {
+            cx.update(|cx| {
+                let link = self.pane.read(cx).view(cx)?.remote_link.clone()?;
+                detached_notice_text(&link)
+            })
+        }
+
+        fn has_button(&self, cx: &mut TestAppContext, label: &str) -> bool {
+            cx.update_window(self.handle, |_, window, _| {
+                window.try_find_by_label(label).is_some()
+            })
+            .unwrap()
+        }
+
+        fn drawn(&self, cx: &mut TestAppContext) -> bool {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(self.handle, cx);
+            vcx.debug_bounds("session-detached").is_some()
+        }
+
+        fn press_reconnect(&self, cx: &mut TestAppContext) {
+            cx.update_window(self.handle, |_, window, cx| {
+                window.click("session-reconnect", cx)
+            })
+            .unwrap();
+        }
+
+        /// Move the detached time of the shown session into the past, so a
+        /// gate that counts from it is open.
+        fn age(&self, cx: &mut TestAppContext, by: Duration) {
+            self.pane.update(cx, |pane, cx| {
+                let session = pane.session().expect("a session").clone();
+                session.update(cx, |open, _| {
+                    let detached = open
+                        .view
+                        .remote_link
+                        .as_mut()
+                        .and_then(|link| link.detached.as_mut())
+                        .expect("detached");
+                    detached.loaded_at = Instant::now() - by;
+                });
+            });
+        }
+
+        /// The window becomes the active one: the pane's activation
+        /// observer runs, as it does for a user returning to the app.
+        fn activate(&self, cx: &mut TestAppContext) {
+            cx.update_window(self.handle, |_, window, _| window.activate_window())
+                .unwrap();
+            cx.run_until_parked();
+        }
+
+        /// The user switches to another window, so the pane's window is no
+        /// longer active and a later [`Self::activate`] fires the observer
+        /// again (activating the active window does not).
+        fn activate_elsewhere(&self, cx: &mut TestAppContext) {
+            let (other, _) = cx.update(|cx| {
+                gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| Elsewhere))
+                    .unwrap()
+            });
+            cx.update_window(other, |_, window, _| window.activate_window())
+                .unwrap();
+            cx.run_until_parked();
+        }
+
+        fn composer_focused(&self, cx: &mut TestAppContext) -> bool {
+            cx.update_window(self.handle, |_, window, cx| {
+                self.pane.read(cx).composer_focused_for_test(window, cx)
+            })
+            .unwrap()
+        }
+    }
+
+    /// Another window's content.
+    struct Elsewhere;
+
+    impl gpui_kit::Render for Elsewhere {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            gpui_kit::div()
+        }
+    }
+
+    fn model_options(model: &str) -> Value {
+        json!([{ "id": "model", "name": "Model", "type": "select", "currentValue": model,
+            "options": [] }])
+    }
+
+    #[gpui_kit::test]
+    fn session_opened_while_its_owner_is_offline(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        assert!(rig.drawn(cx), "the notice is drawn");
+        assert_eq!(
+            rig.notice(cx).as_deref(),
+            Some("nas is unreachable \u{2014} showing the last saved copy.")
+        );
+        assert!(rig.has_button(cx, "Reconnect to nas"));
+        let ready = cx.update(|cx| rig.pane.read(cx).readiness(None, cx));
+        assert_eq!(ready, Ok(()), "the composer accepts a prompt");
+    }
+
+    #[gpui_kit::test]
+    fn attached_remote_session_shows_no_notice(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            json!({ "state": "attached", "nodeId": "12D3KooWabc", "nodeLabel": "nas" }),
+        );
+        assert!(!rig.drawn(cx));
+        assert_eq!(rig.notice(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn notice_without_a_node_label(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(None));
+        assert!(
+            rig.notice(cx)
+                .unwrap()
+                .starts_with("12D3KooWabc is unreachable")
+        );
+        assert!(rig.has_button(cx, "Reconnect to 12D3KooWabc"));
+    }
+
+    #[gpui_kit::test]
+    fn reconnect_after_the_owner_is_back(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.press_reconnect(cx);
+        let attach = rig.method(cx, "_querymt/remote/attachSession");
+        assert_eq!(attach.len(), 1);
+        assert_eq!(attach[0]["params"]["session_id"], "s");
+        assert_eq!(attach[0]["params"]["node_id"], "12D3KooWabc");
+
+        rig.reply(
+            cx,
+            &attach[0],
+            json!({ "attached": true, "config_options": model_options("m2") }),
+        );
+
+        assert_eq!(rig.notice(cx), None, "the notice is removed");
+        assert!(!rig.drawn(cx));
+        let model = cx.update(|cx| rig.pane.read(cx).view(cx).unwrap().model.clone());
+        assert_eq!(model.as_deref(), Some("m2"));
+        assert_eq!(
+            rig.method(cx, "session/load").len(),
+            1,
+            "the session is loaded again"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn reconnect_while_the_owner_is_still_offline(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.press_reconnect(cx);
+        let attach = rig.method(cx, "_querymt/remote/attachSession");
+        rig.reply(
+            cx,
+            &attach[0],
+            json!({ "attached": false, "config_options": [] }),
+        );
+
+        assert_eq!(rig.notice(cx).as_deref(), Some("nas is still unreachable."));
+        assert!(rig.method(cx, "session/load").is_empty(), "no load is sent");
+        assert!(rig.drawn(cx));
+    }
+
+    #[gpui_kit::test]
+    fn reconnect_pressed_twice(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.press_reconnect(cx);
+        rig.press_reconnect(cx);
+        assert_eq!(rig.method(cx, "_querymt/remote/attachSession").len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn reconnect_by_keyboard(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        let mut focused = false;
+        for _ in 0..30 {
+            focused = cx
+                .update_window(rig.handle, |_, window, cx| {
+                    window.press("tab", cx);
+                    window.find_by_label("Reconnect to nas").focused() == Some(true)
+                })
+                .unwrap();
+            if focused {
+                break;
+            }
+        }
+        assert!(focused, "Tab reaches Reconnect");
+        assert!(
+            rig.method(cx, "_querymt/remote/attachSession").is_empty(),
+            "moving the focus sends nothing"
+        );
+        cx.update_window(rig.handle, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        assert_eq!(rig.method(cx, "_querymt/remote/attachSession").len(), 1);
+        // Reconnect sits right before the composer in the focus order.
+        cx.update_window(rig.handle, |_, window, cx| window.press("tab", cx))
+            .unwrap();
+        assert!(rig.composer_focused(cx), "the composer follows Reconnect");
+    }
+
+    #[gpui_kit::test]
+    fn window_activated_after_the_owner_is_back(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.age(cx, Duration::from_secs(31));
+        rig.activate(cx);
+        let attach = rig.method(cx, "_querymt/remote/attachSession");
+        assert_eq!(attach.len(), 1);
+        rig.reply(
+            cx,
+            &attach[0],
+            json!({ "attached": true, "config_options": [] }),
+        );
+        assert_eq!(rig.notice(cx), None);
+        assert_eq!(rig.method(cx, "session/load").len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn window_activated_again_within_30_seconds(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.age(cx, Duration::from_secs(31));
+        rig.activate(cx);
+        let attach = rig.method(cx, "_querymt/remote/attachSession");
+        rig.reply(
+            cx,
+            &attach[0],
+            json!({ "attached": false, "config_options": [] }),
+        );
+
+        // The user leaves and comes back within 30 s: the observer runs, the
+        // gate keeps it from sending.
+        rig.activate_elsewhere(cx);
+        rig.activate(cx);
+
+        assert!(rig.method(cx, "_querymt/remote/attachSession").is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn window_activated_during_the_agents_cooldown(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            json!({ "state": "detached", "reason": "owner_unreachable",
+                "nodeId": "12D3KooWabc", "nodeLabel": "nas", "retryAfterMs": 60000 }),
+        );
+        rig.age(cx, Duration::from_secs(40));
+        // `age` replaced the load time but kept the parsed wait.
+        rig.pane.update(cx, |pane, cx| {
+            let session = pane.session().unwrap().clone();
+            session.update(cx, |open, _| {
+                let detached = open
+                    .view
+                    .remote_link
+                    .as_mut()
+                    .unwrap()
+                    .detached
+                    .as_mut()
+                    .unwrap();
+                detached.retry_after = Some(Duration::from_secs(60));
+            });
+        });
+        rig.activate(cx);
+        assert!(rig.method(cx, "_querymt/remote/attachSession").is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn automatic_attempt_while_the_owner_is_still_offline(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.age(cx, Duration::from_secs(31));
+        let before = rig.notice(cx);
+        rig.activate(cx);
+        let attach = rig.method(cx, "_querymt/remote/attachSession");
+        assert_eq!(attach.len(), 1);
+        rig.reply(
+            cx,
+            &attach[0],
+            json!({ "attached": false, "config_options": [] }),
+        );
+
+        assert_eq!(rig.notice(cx), before, "the notice text is unchanged");
+        assert!(rig.method(cx, "session/load").is_empty());
     }
 }

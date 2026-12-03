@@ -13,6 +13,25 @@
   querymt-desktop may show it in its delegation views; no change is needed for
   it to keep working.
 
+- **`session/load` of a remote session reports whether it is attached:
+  `_meta.querymt.remoteAttachment`.** `state` is `attached` or `detached`
+  (`reason` `owner_unreachable`), with the owner's `nodeId`, its `nodeLabel`
+  when known, and `retryAfterMs` while the agent refuses connects to the
+  session after failed ones. `history.stale` alone cannot tell the two apart: an
+  attached session whose history sync failed is `attached` with a stale history.
+  The field is additive; local loads do not carry it.
+
+- **QueryMT Desktop shows a detached remote session and reconnects it.** A
+  session opened while its owner does not answer shows a notice above the
+  composer that names the node ("nas is unreachable — showing the last saved
+  copy.") with a `Reconnect` button, which sends `_querymt/remote/attachSession`
+  and, once the owner is attached, applies its options and reloads the
+  transcript. The app also tries once when the window becomes active (at most
+  every 30 s, and not before `retryAfterMs`), quietly. A prompt or option change
+  that succeeds clears the notice. The composer stays usable throughout: the
+  agent connects on demand. The model, mode and reasoning-effort controls keep
+  their values when a load answers with no options.
+
 - **The context window of a local llama.cpp model is reported to the agent,
   clients and mesh peers.** Chat capabilities carry an optional
   `context_window`; llama.cpp reports the `n_ctx` it was configured or fitted
@@ -382,6 +401,13 @@
   `AgentConfigBuilder::with_strict_mcp_tools` set it from code.
 
 ### Changed
+
+- **BREAKING (ACP behavior): a detached `session/load` of a remote session
+  carries the last-known configuration options.** When the owner does not answer
+  and the local copy is served, `configOptions` holds the mode, reasoning effort
+  and model the local copy's events last recorded (it was always empty). It stays
+  empty when the copy does not record all three. A client that treated an empty
+  list as "detached" must read `_meta.querymt.remoteAttachment.state` instead.
 
 - **BREAKING (Rust API, `#[doc(hidden)]`): `LocalAgentHandle::session_ref_for_agent_session`
   is now `local_session_ref`.** The name states what it does: a lookup of the

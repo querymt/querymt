@@ -59,7 +59,7 @@ Alternative considered: a top-level `_meta.attached`. Rejected because the GUI a
 
 ### 3. Last-known options from the shared projection
 - Move `SessionConfigProjection` out of `acp/shared.rs` into `crates/agent-runtime/src/session/config_projection.rs` as `pub(crate)` (`proj-pub-crate-internal`).
-- Keep `observe(&AgentEventKind)` and `snapshot()` unchanged, so live ACP translation keeps the exact behaviour. Its existing tests move with it.
+- Keep `observe(&AgentEventKind)` and `snapshot()` unchanged, so live ACP translation keeps the exact behaviour. It had no tests of its own (the translator tests that exercise it stay in `acp/shared.rs`); the new module gets unit tests of the "no partial snapshot" rule.
 - `stale_remote_snapshot` folds the durable events it already reads for the session through the projection, and returns `snapshot().unwrap_or_default()` as `config_options`.
 - The "no partial snapshot" rule is the reason for the spec scenario "Detached load without recorded configuration".
 - The fold is a single pass over an iterator (`perf-iter-lazy`) with no intermediate collection.
@@ -108,7 +108,7 @@ stateDiagram-v2
 - **[Behaviour change for other ACP clients].** Detached loads now carry options. → Marked **BREAKING** in the proposal. The new field is the supported signal.
 - **[Automatic attempts on a flaky owner].** → At most once per 30 s per session, never before `retryAfterMs`. On the agent side an attach of a bookmarked session is an explicit reconnect, whose cooldown is capped, so the app-side 30 s interval is what limits the rate.
 - **[Stale result after the user navigated].** → `load_seq` and `detached` are checked before applying, and the work holds a `WeakEntity`.
-- **[Projection move].** → `SessionConfigProjection` keeps its API and moves with its tests. Run `cargo t-runtime -E 'test(/config/)'` before and after.
+- **[Projection move].** → `SessionConfigProjection` keeps its API; the translator tests that exercise it keep passing. Run `cargo t-runtime -E 'test(/config/)'` before and after: every test passes, and the count grows only by the new tests.
 
 ## Migration Plan
 
