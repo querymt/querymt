@@ -46,19 +46,19 @@ GPUI SHALL reuse known session metadata before sending batched exact lookups for
 - **THEN** the known IDs remain links and the unknown IDs remain plain text, with no lookup or catalog scan
 
 ### Requirement: Glance status row
-GPUI SHALL show separate archive, resolution, and task status indicators above the target title. A nonempty plan SHALL show a compact Quick Panel-style progress bar and a completed/total count. GPUI SHALL distinguish no tasks from unavailable task information and SHALL NOT infer session resolution from task completion.
+GPUI SHALL show the title first, then a single row containing location, tasks, and icons for known resolution, archive, and pin states. It SHALL use distinct icons for `Local` and `Remote: <host>` and ellipsize a long host label before displacing status indicators. A nonempty plan SHALL show a compact progress bar and completed/total count; no tasks and unknown tasks SHALL be distinct.
 
 #### Scenario: Lifecycle and task progress are independent
-- **WHEN** a referenced session is unresolved and archived with all its tasks completed
-- **THEN** the first row independently shows Archived, Unresolved, and a full task bar with its count
+- **WHEN** a referenced session is unresolved, archived, and pinned with all its tasks completed
+- **THEN** the row below the title independently shows open, archived, and pinned icons and a full task bar with its count
 - **AND** a missing plan or unavailable metadata does not appear as completed tasks
 
 ### Requirement: Hover loads preview on demand
-GPUI SHALL show already-known status, title, and location without waiting for history. After sustained hover it SHALL fetch current status and the optional last completed turn in one request. It SHALL render excerpts as non-interactive plain text with user and assistant labels. Preview failure SHALL NOT delay or disable navigation.
+GPUI SHALL show already-known status, title, and location without waiting for history. After sustained hover it SHALL fetch current status and the optional last completed turn in one request. It SHALL render excerpts as non-interactive plain text with distinct theme colors for the `You` and `Agent` labels and section markers. Preview failure SHALL NOT delay or disable navigation.
 
 #### Scenario: The title identifies the kind of target
-- **WHEN** a verified reference points to a local, remote, or delegated session
-- **THEN** its tooltip shows the title, or the existing fallback title, with an appropriate location or delegate icon and label, and the known owner label for a remote session
+- **WHEN** a verified reference points to a local session or a remote session with a long host label
+- **THEN** its tooltip shows the title or existing fallback first, followed by the location label and icon, with the remote label shortened to keep the progress and status icons on a single line
 
 #### Scenario: Only a sustained hover requests a preview
 - **WHEN** the user briefly crosses a link, then hovers over it long enough for the preview delay
