@@ -110,6 +110,10 @@ pub(crate) enum SessionOperationError {
         session_id: String,
         message: String,
     },
+    /// A local session could not be resolved to a running actor (for
+    /// example stored but not loaded: "unknown session"). The lookup's own
+    /// error is reported unchanged, keeping its class.
+    Unavailable(Error),
     Connect(remote_connect::RemoteSessionConnectError),
     Failed(AgentError),
     OutcomeUnknown {
@@ -149,6 +153,7 @@ impl SessionOperationError {
         match self {
             Self::Connect(error) => error.to_acp_error(),
             Self::Failed(error) => Error::from(error),
+            Self::Unavailable(error) => error,
             Self::NotFound { session_id } => Error::invalid_params().data(serde_json::json!({
                 "category": "session_operation",
                 "code": "session_not_found",
@@ -220,10 +225,7 @@ impl LocalAgentHandle {
                         attachment_id: None,
                         connected: None,
                     })
-                    .map_err(|error| SessionOperationError::Storage {
-                        session_id: session_id.to_string(),
-                        message: error.to_string(),
-                    }),
+                    .map_err(SessionOperationError::Unavailable),
                 SessionLocation::Remote { bookmark } => {
                     let installed = {
                         let registry = self.registry.lock().await;

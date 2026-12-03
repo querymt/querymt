@@ -3635,6 +3635,51 @@ mod tests {
         fixture.clean_up().await;
     }
 
+    /// A local session that is stored but not loaded has no actor to change:
+    /// every control change reports it as an unknown session (invalid
+    /// params), as the registry lookup does, not as an internal failure.
+    #[tokio::test]
+    async fn control_change_of_a_stored_but_unloaded_session_is_unknown() {
+        use crate::send_agent::SendAgent;
+
+        let (handle, _storage, _dir) = handle_with_real_storage().await;
+        let session_id = handle
+            .config
+            .provider
+            .history_store()
+            .create_session(Some("stored only".into()), None, None, None)
+            .await
+            .unwrap()
+            .public_id;
+        for (config_id, value) in [("reasoning_effort", "high"), ("mode", "plan")] {
+            let error = SendAgent::set_session_config_option(
+                &handle,
+                crate::acp::protocol::SetSessionConfigOptionRequest::new(
+                    session_id.clone(),
+                    config_id,
+                    value,
+                ),
+            )
+            .await
+            .expect_err("an unloaded session has no actor to change");
+            assert_eq!(
+                error.code,
+                agent_client_protocol::ErrorCode::INVALID_PARAMS,
+                "{config_id}: {error:?}"
+            );
+            let message = error
+                .data
+                .as_ref()
+                .and_then(|data| data.get("message"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            assert!(
+                message.starts_with("unknown session"),
+                "{config_id}: {error:?}"
+            );
+        }
+    }
+
     /// The owner's actor is gone and no replacement can be made (the owner
     /// publishes nothing under the session's name): the error of the failed
     /// replacement is returned and the operation is not repeated. A durable
