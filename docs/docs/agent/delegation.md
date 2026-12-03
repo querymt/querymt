@@ -598,16 +598,40 @@ Controls how the root agent waits for delegate results:
 ```toml
 [agent.delegation]
 wait_policy = "any"  # "all" | "any"
-wait_timeout_secs = 120
+wait_timeout_secs = 600  # longest a running delegate may stay silent; 0 = no limit
 ```
 
 - **any**: Continue when first delegate completes
 - **all**: Wait for all delegates to complete
 
+The wait itself has no timer. It ends when delegations finish, when the user
+steers, or when the run is cancelled.
+
 A steer (new user input) during the wait suspends it: the model answers the
 steer while the delegations keep running. Their results are delivered before a
 later model request, and a run never ends while a suspended delegation is still
 running: it waits for it, then hands the result to the model.
+
+### Stalled delegates
+
+While a delegate runs, the runtime watches its session. Every event it emits
+(streamed output, tool calls, tool progress) restarts a clock of
+`wait_timeout_secs`. When the delegate stays silent for that long, the
+delegation is cancelled (status `cancelled`, an isolated worktree is kept) and
+the `delegation_cancelled` event carries a `reason`, for example
+`no delegate activity for 600s (wait_timeout_secs = 600); last event tool_call_start 600s ago`.
+The parent's wait message includes it.
+
+- Each delegation has its own clock. It starts when the prompt is handed to the
+  delegate, so time spent queued for a parallel slot does not count.
+- Time spent waiting for the user to answer a permission request or question
+  does not count. The clock restarts with the delegate's next event.
+- The limit applies under both wait policies and whether or not the parent is
+  waiting at that moment. Nothing is sent to any model.
+- A tool call that is silent for longer than the limit is cancelled too. Raise
+  `wait_timeout_secs` if your delegates run long silent commands. `0` turns the
+  watchdog off.
+- A delegate that keeps emitting events is never cancelled by the watchdog.
 
 ### Parallel Delegations
 

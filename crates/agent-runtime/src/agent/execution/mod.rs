@@ -60,8 +60,6 @@ mod wait;
 mod wave_plan;
 pub(crate) use stage::{Stage, Step, resolve_model, resolve_model_once, run_turn, stopping};
 pub(crate) use wait::DelegationRecovery;
-#[cfg(test)]
-pub(crate) use wait::cleanup_timed_out_delegations;
 
 use crate::acp::protocol::StopReason;
 use crate::agent::execution::turn::{Turn, TurnEnv};

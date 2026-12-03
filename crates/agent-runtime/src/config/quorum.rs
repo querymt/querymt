@@ -63,7 +63,7 @@ pub enum DelegationWaitPolicy {
 }
 
 fn default_delegation_wait_timeout_secs() -> u64 {
-    120
+    600
 }
 
 fn default_delegation_cancel_grace_secs() -> u64 {
@@ -107,7 +107,9 @@ pub struct QuorumSettings {
     #[serde(default)]
     pub delegation_wait_policy: DelegationWaitPolicy,
 
-    /// Timeout in seconds to wait for delegations to complete. Default: `120`.
+    /// The longest, in seconds, a running delegate may stay silent before its
+    /// delegation is cancelled (`[agent.delegation] wait_timeout_secs`).
+    /// `0` turns the limit off. Default: `600`.
     #[serde(default = "default_delegation_wait_timeout_secs")]
     pub delegation_wait_timeout_secs: u64,
 

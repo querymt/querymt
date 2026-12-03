@@ -59,7 +59,7 @@ system = [
 
 [agent.delegation]
 wait_policy = "all"
-wait_timeout_secs = 2400
+wait_timeout_secs = 600
 cancel_grace_secs = 5
 max_parallel = 5
 verification = true

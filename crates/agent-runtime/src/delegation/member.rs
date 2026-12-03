@@ -487,8 +487,6 @@ fn inherit_runtime(
         .with_agent_mode(spec.mode)
         .with_snapshot_from_execution(&spec.execution)
         .with_delegation_wait_policy(settings.wait_policy.clone())
-        .with_delegation_wait_timeout_secs(settings.wait_timeout_secs)
-        .with_delegation_cancel_grace_secs(settings.cancel_grace_secs)
         .with_permissions(spec.permissions.clone());
     apply_middleware_from_config(&mut b, &spec.middleware)?;
     if let Some(service) = params.workspace_service.clone() {

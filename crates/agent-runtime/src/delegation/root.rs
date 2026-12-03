@@ -136,9 +136,7 @@ pub async fn build_root(
 
     builder = builder
         .with_roster(roster.clone())
-        .with_delegation_wait_policy(delegation.settings.wait_policy.clone())
-        .with_delegation_wait_timeout_secs(delegation.settings.wait_timeout_secs)
-        .with_delegation_cancel_grace_secs(delegation.settings.cancel_grace_secs);
+        .with_delegation_wait_policy(delegation.settings.wait_policy.clone());
     if enabled {
         builder
             .tool_registry_mut()

@@ -90,7 +90,9 @@ impl DelegationUpdateProjector {
             AgentEventKind::DelegationStageChanged { delegation_id, .. }
             | AgentEventKind::DelegationCompleted { delegation_id, .. }
             | AgentEventKind::DelegationFailed { delegation_id, .. }
-            | AgentEventKind::DelegationCancelled { delegation_id } => Some(delegation_id.as_str()),
+            | AgentEventKind::DelegationCancelled { delegation_id, .. } => {
+                Some(delegation_id.as_str())
+            }
             _ => None,
         };
         // Replayed history cannot alter an already newer owned observation at the same order.
@@ -167,7 +169,7 @@ impl DelegationUpdateProjector {
                 } => fork_point_ref,
                 AgentEventKind::DelegationCompleted { delegation_id, .. }
                 | AgentEventKind::DelegationFailed { delegation_id, .. }
-                | AgentEventKind::DelegationCancelled { delegation_id } => delegation_id,
+                | AgentEventKind::DelegationCancelled { delegation_id, .. } => delegation_id,
                 _ => continue,
             };
             let previous = self.snapshots.get(id).cloned();
@@ -381,7 +383,7 @@ impl DelegationUpdateProjector {
                 None,
                 Some(bounded_summary(error)),
             ),
-            AgentEventKind::DelegationCancelled { delegation_id } => self.finish(
+            AgentEventKind::DelegationCancelled { delegation_id, .. } => self.finish(
                 delegation_id,
                 timestamp,
                 DelegationUpdateState::Cancelled,
@@ -705,6 +707,7 @@ mod tests {
             2,
             AgentEventKind::DelegationCancelled {
                 delegation_id: "delegation-1".into(),
+                reason: None,
             },
         ));
         assert_eq!(
@@ -1036,6 +1039,7 @@ mod tests {
                 id,
                 AgentEventKind::DelegationCancelled {
                     delegation_id: format!("delegation-{id}"),
+                    reason: None,
                 },
             ));
         }

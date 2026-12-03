@@ -286,12 +286,55 @@ impl TestHarness {
         Self::build(vec![], members, None, true, Some(hooks)).await
     }
 
+    /// A harness whose orchestrator runs `settings` and watches its delegates
+    /// with the silence limit `wait_timeout` (`None` turns the watchdog off),
+    /// which may be below one second. `workspace` adds a real git repository
+    /// and workspace service, as [`Self::new_with_workspace_members`].
+    pub async fn new_with_watchdog(
+        members: Vec<HarnessMember>,
+        workspace: bool,
+        settings: crate::config::DelegationSettings,
+        wait_timeout: Option<std::time::Duration>,
+    ) -> Self {
+        Self::build_with(
+            vec![],
+            members,
+            None,
+            workspace,
+            None,
+            Some((settings, wait_timeout)),
+        )
+        .await
+    }
+
     async fn build(
         history: Vec<AgentMessage>,
         members: Vec<HarnessMember>,
         delegate_reasoning_effort: Option<ReasoningEffort>,
         with_workspace: bool,
         hooks: Option<crate::hooks::Hooks>,
+    ) -> Self {
+        Self::build_with(
+            history,
+            members,
+            delegate_reasoning_effort,
+            with_workspace,
+            hooks,
+            None,
+        )
+        .await
+    }
+
+    async fn build_with(
+        history: Vec<AgentMessage>,
+        members: Vec<HarnessMember>,
+        delegate_reasoning_effort: Option<ReasoningEffort>,
+        with_workspace: bool,
+        hooks: Option<crate::hooks::Hooks>,
+        watchdog: Option<(
+            crate::config::DelegationSettings,
+            Option<std::time::Duration>,
+        )>,
     ) -> Self {
         let provider = Arc::new(Mutex::new(MockLlmProvider::new()));
         let shared_provider = SharedLlmProvider {
@@ -412,9 +455,15 @@ impl TestHarness {
         // The root handle owns its own session registry.
         let delegator = Arc::new(crate::agent::LocalAgentHandle::from_config(config.clone()));
 
-        let mut orchestrator =
-            DelegationOrchestrator::new(&delegator, roster, &Default::default(), None)
-                .with_delegate_model_overrides(config.delegate_model_overrides.clone());
+        let (settings, wait_timeout) = match watchdog {
+            Some((settings, wait_timeout)) => (settings, Some(wait_timeout)),
+            None => (Default::default(), None),
+        };
+        let mut orchestrator = DelegationOrchestrator::new(&delegator, roster, &settings, None)
+            .with_delegate_model_overrides(config.delegate_model_overrides.clone());
+        if let Some(wait_timeout) = wait_timeout {
+            orchestrator = orchestrator.with_wait_timeout(wait_timeout);
+        }
         if let Some(service) = &workspace_service {
             orchestrator = orchestrator.with_workspace_service(service.clone());
         }

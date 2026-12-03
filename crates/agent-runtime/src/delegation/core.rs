@@ -24,6 +24,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tokio::sync::{Mutex, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -86,8 +87,9 @@ impl DelegationCancellation {
         }
         match store.get_delegation(delegation_id).await {
             Ok(Some(delegation)) if delegation.status == DelegationStatus::Cancelled => {
-                // Timeout cleanup can own the terminal claim before the task sees
-                // cancellation. The active attempt transfers that finalization here;
+                // A cancel that claimed the terminal status can leave its child
+                // unresolved: shutdown, or a run aborted after the cancel grace
+                // period. The active attempt transfers that finalization here;
                 // its shared one-shot guard prevents replays from undoing a reopen.
                 self.resolve(delegation_id).await;
             }
@@ -127,12 +129,50 @@ impl VerificationSpecBuilder {
     }
 }
 
+/// Races a delegate's prompt against its stop future. The prompt is polled
+/// first, so a prompt that finishes in the same poll as a stall or a
+/// cancellation keeps its result.
+async fn prompt_or_stop<T>(
+    prompt: impl std::future::Future<Output = T>,
+    stop: impl std::future::Future<Output = StopCause>,
+) -> Result<T, StopCause> {
+    tokio::select! {
+        biased;
+        result = prompt => Ok(result),
+        cause = stop => Err(cause),
+    }
+}
+
+/// Why a running delegation was stopped.
+pub(crate) enum StopCause {
+    /// The user, the parent or a shutdown cancelled it.
+    Requested,
+    /// The delegate stayed silent for `wait_timeout_secs`.
+    Stalled(super::watchdog::StallReport),
+}
+
+impl StopCause {
+    /// The text for `DelegationCancelled.reason`; none for a requested stop.
+    pub(crate) fn reason(&self) -> Option<String> {
+        match self {
+            Self::Requested => None,
+            Self::Stalled(report) => Some(report.to_string()),
+        }
+    }
+}
+
+/// Longest silence limit the watchdog accepts. Larger values are capped here
+/// because the timeout adds the limit to `Instant::now()` without a checked add.
+pub(crate) const MAX_WAIT_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
 #[derive(Clone)]
 pub struct DelegationOrchestratorConfig {
     pub cwd: Option<PathBuf>,
     pub run_verification: bool,
     pub wait_policy: crate::config::DelegationWaitPolicy,
-    pub wait_timeout_secs: u64,
+    /// The longest a running delegate may emit no event before its delegation
+    /// is cancelled by the activity watchdog. `None` turns the watchdog off.
+    pub wait_timeout: Option<Duration>,
     pub cancel_grace_secs: u64,
     pub max_parallel_delegations: NonZeroUsize,
 }
@@ -144,7 +184,10 @@ impl DelegationOrchestratorConfig {
             cwd,
             run_verification: settings.verification,
             wait_policy: settings.wait_policy.clone(),
-            wait_timeout_secs: settings.wait_timeout_secs,
+            wait_timeout: match settings.wait_timeout_secs {
+                0 => None,
+                secs => Some(Duration::from_secs(secs).min(MAX_WAIT_TIMEOUT)),
+            },
             cancel_grace_secs: settings.cancel_grace_secs,
             max_parallel_delegations: settings.max_parallel,
         }
@@ -274,6 +317,16 @@ impl DelegationOrchestrator {
         service: Arc<crate::worktree::WorkspaceService>,
     ) -> Self {
         self.workspace_service = Some(service);
+        self
+    }
+
+    /// Set the silence limit directly, below the whole seconds the settings
+    /// allow, so tests need not wait for seconds of real time.
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub(crate) fn with_wait_timeout(mut self, wait_timeout: Option<Duration>) -> Self {
+        self.config.wait_timeout = wait_timeout;
         self
     }
 
@@ -2207,12 +2260,61 @@ async fn execute_delegation_inner_unboxed(
     );
     prompt_req.meta = crate::acp::trace_context::inject_current_acp_trace_context();
 
-    let prompt_result = tokio::select! {
-        result = session_ref.prompt_with_authority(prompt_req, authority) => Some(result),
-        _ = cancel_token.cancelled() => {
-            ctx.activity.stage(Some(crate::control::delegation_notifications::DelegationStage::CancelRequested));
+    // The watchdog watches the delegate from the moment the prompt is sent, so
+    // its first event cannot be missed. Time before this point is not watched.
+    let watchdog_events = ctx
+        .config
+        .wait_timeout
+        .map(|_| ctx.event_sink.fanout().subscribe());
+    let delegate_pending = target
+        .as_local()
+        .map(|handle| handle.pending_elicitations());
+    let stop = async {
+        let stalled = async {
+            match (ctx.config.wait_timeout, watchdog_events) {
+                (Some(limit), Some(events)) => {
+                    super::watchdog::stalled(events, &child_session_id, limit, delegate_pending)
+                        .await
+                }
+                _ => std::future::pending().await,
+            }
+        };
+        // A requested cancellation never carries a stall reason.
+        tokio::select! {
+            biased;
+            _ = cancel_token.cancelled() => StopCause::Requested,
+            report = stalled => StopCause::Stalled(report),
+        }
+    };
+
+    let prompt_result = match prompt_or_stop(
+        session_ref.prompt_with_authority(prompt_req, authority),
+        stop,
+    )
+    .await
+    {
+        Ok(result) => Some(result),
+        Err(cause) => {
+            ctx.activity.stage(Some(
+                crate::control::delegation_notifications::DelegationStage::CancelRequested,
+            ));
+            if let StopCause::Stalled(report) = &cause {
+                tracing::warn!(
+                    delegation_id = %delegation_id,
+                    child_session_id = %child_session_id,
+                    limit_secs = report.limit.as_secs_f64(),
+                    silent_secs = report.silent_for.as_secs_f64(),
+                    last_event = report.last_event.unwrap_or("none"),
+                    "delegate stalled; cancelling delegation"
+                );
+            }
             // Cancellation — cancel the child session
-            let _ = session_ref.cancel().await;
+            if let Err(error) = session_ref.cancel().await {
+                warn!(
+                    "Failed to cancel child session {} of delegation {}: {}",
+                    child_session_id, delegation_id, error
+                );
+            }
             release_delegate_checkout(&target, &child_session_id);
 
             match ctx
@@ -2240,10 +2342,12 @@ async fn execute_delegation_inner_unboxed(
                 }
             }
 
-            emit_delegation_event(&ctx.delegator,
+            emit_delegation_event(
+                &ctx.delegator,
                 &parent_session_id,
                 AgentEventKind::DelegationCancelled {
                     delegation_id: delegation_id.clone(),
+                    reason: cause.reason(),
                 },
             );
 
@@ -3272,6 +3376,7 @@ mod tests {
             &session.public_id,
             AgentEventKind::DelegationCancelled {
                 delegation_id: "workflow-1".into(),
+                reason: None,
             },
         );
         let entered = Arc::new(std::sync::Barrier::new(2));
@@ -4191,10 +4296,58 @@ mod tests {
         let config = DelegationOrchestratorConfig::new(None, &Default::default());
         assert!(!config.run_verification);
         assert_eq!(config.wait_policy, crate::config::DelegationWaitPolicy::Any);
-        assert_eq!(config.wait_timeout_secs, 120);
+        assert_eq!(config.wait_timeout, Some(Duration::from_secs(600)));
         assert_eq!(config.cancel_grace_secs, 5);
         assert_eq!(config.max_parallel_delegations.get(), 5);
         assert!(config.cwd.is_none());
+    }
+
+    /// A prompt that is ready in the same poll as a stop keeps its result.
+    #[tokio::test]
+    async fn finished_prompt_wins_over_a_simultaneous_stall() {
+        let stall = || {
+            StopCause::Stalled(super::super::watchdog::StallReport {
+                limit: Duration::from_secs(1),
+                last_event: None,
+                silent_for: Duration::from_secs(1),
+            })
+        };
+        let finished =
+            prompt_or_stop(std::future::ready("done"), std::future::ready(stall())).await;
+        assert!(matches!(finished, Ok("done")));
+        let stopped =
+            prompt_or_stop(std::future::pending::<&str>(), std::future::ready(stall())).await;
+        assert!(matches!(stopped, Err(StopCause::Stalled(_))));
+        let requested = prompt_or_stop(
+            std::future::pending::<&str>(),
+            std::future::ready(StopCause::Requested),
+        )
+        .await;
+        assert!(matches!(requested, Err(StopCause::Requested)));
+    }
+
+    #[test]
+    fn zero_wait_timeout_is_none() {
+        let settings = crate::config::DelegationSettings {
+            wait_timeout_secs: 0,
+            ..Default::default()
+        };
+        assert_eq!(
+            DelegationOrchestratorConfig::new(None, &settings).wait_timeout,
+            None
+        );
+    }
+
+    #[test]
+    fn huge_wait_timeout_is_capped() {
+        let settings = crate::config::DelegationSettings {
+            wait_timeout_secs: u64::MAX,
+            ..Default::default()
+        };
+        assert_eq!(
+            DelegationOrchestratorConfig::new(None, &settings).wait_timeout,
+            Some(MAX_WAIT_TIMEOUT)
+        );
     }
 
     #[test]

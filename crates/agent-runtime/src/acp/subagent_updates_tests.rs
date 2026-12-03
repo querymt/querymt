@@ -137,6 +137,7 @@ fn cancelled() -> EventEnvelope {
         5,
         AgentEventKind::DelegationCancelled {
             delegation_id: "delegation-1".into(),
+            reason: None,
         },
     )
 }
@@ -622,6 +623,7 @@ fn replay_fails_the_tool_call_of_a_failed_or_cancelled_delegation() {
         "c2",
         AgentEventKind::DelegationCancelled {
             delegation_id: "delegation-2".into(),
+            reason: None,
         },
     ));
     history.extend(delegation_history(3, "delegation-3", "call-3", "c3"));

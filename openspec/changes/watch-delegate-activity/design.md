@@ -64,6 +64,8 @@ let events = BroadcastStream::new(rx)
 - `no delegate activity for 600s (wait_timeout_secs = 600); last event tool_call_start 600s ago`
 - `no delegate activity for 600s (wait_timeout_secs = 600); no event since the prompt was sent`
 
+A limit with a fractional part (only possible through the test seam of Decision 6) prints it, for example `0.3`; the silent time is rounded to whole seconds from one second up and printed with one decimal below that (DEV-2).
+
 Alternatives considered:
 - *A per-session fold in `EventFanout`, with a second limit for open operations.* That design is lag-free and detects a stall between operations sooner, but it needs a keyed map of open operations, compaction and snapshot tracking, a registry with RAII handles, a second config key and an audit of every silent phase. The user chose the smaller design.
 - *A hand-written `sleep_until` loop.* It is the same logic as `Timeout`, plus a resettable `Sleep` and its overflow handling.
@@ -80,7 +82,7 @@ In `execute_delegation_inner_unboxed`, the prompt's `tokio::select!` keeps two a
 
 The existing cancel arm body stays where it is and runs for either cause. The only differences are that it puts `cause.reason()` into `DelegationCancelled`, and that it logs a failed child cancel instead of discarding it.
 
-- The outer select is `biased;` with the prompt first, so a prompt that finishes in the same poll as the deadline keeps its result.
+- The outer select is `biased;` with the prompt first, so a prompt that finishes in the same poll as the deadline keeps its result. It lives in a small helper, `prompt_or_stop`, that returns `Ok(prompt result)` or `Err(StopCause)`; the cancel arm body stays in place in `execute_delegation_inner_unboxed` under `Err(cause)`. The helper makes the ordering unit-testable with ready futures (DEV-1).
 - A stall is logged once at `warn`, with `tracing` fields for the delegation id, child session id, limit and silent seconds.
 - `StallReport` and `StopCause` are `pub(crate)`.
 
@@ -115,7 +117,7 @@ Outside `wait.rs`:
 ### 6. Tests
 
 - The watchdog's unit tests run on a paused clock and drive a real `broadcast` channel, publishing synthetic envelopes and advancing time explicitly. They have no I/O, so auto-advance cannot fire early.
-- The integration tests set `wait_timeout` on the orchestrator config as a `Duration` below one second. `DelegationOrchestrator::new` takes whole seconds from `DelegationSettings`, so the harness sets the field directly. The seconds in the spec scenarios illustrate the ratios, not test durations.
+- The integration tests set `wait_timeout` on the orchestrator config as a `Duration` below one second. `DelegationOrchestrator::new` takes whole seconds from `DelegationSettings`, so the harness sets the field directly, through `DelegationOrchestrator::with_wait_timeout` (`pub(crate)`, compiled under `test` and the `test-support` feature, because `test_utils` is built with that feature in downstream crates) and `TestHarness::new_with_watchdog(members, workspace, settings, wait_timeout)`. The watchdog integration tests reuse `delegation::handoff_tests` helpers, widened to `pub(crate)` (DEV-4, DEV-6). The seconds in the spec scenarios illustrate the ratios, not test durations.
 - Each spec scenario has one test. Scenarios about when the watchdog fires belong to the unit tests. Scenarios about wiring (status, worktree, queueing, batches, wait policies, the reason on the event) belong to the integration tests.
 
 ### Flow

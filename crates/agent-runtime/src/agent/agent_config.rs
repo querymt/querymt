@@ -153,8 +153,6 @@ pub struct AgentConfig {
     pub max_prompt_bytes: Option<usize>,
     pub execution_timeout_secs: u64,
     pub delegation_wait_policy: DelegationWaitPolicy,
-    pub delegation_wait_timeout_secs: u64,
-    pub delegation_cancel_grace_secs: u64,
     /// Grouped execution policy: tool output, pruning, compaction, rate limit.
     pub execution_policy: RuntimeExecutionPolicy,
     pub compaction: SessionCompaction,

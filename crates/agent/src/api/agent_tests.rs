@@ -3740,7 +3740,7 @@ async fn quorum_profiles_keep_their_runtime_shape() -> Result<()> {
                     ),
                 ),
             ],
-            "All 2400 5 5 true",
+            "All 600 5 5 true",
         ),
         (
             "learning_pair",
@@ -3761,7 +3761,7 @@ async fn quorum_profiles_keep_their_runtime_shape() -> Result<()> {
                     shape(&with_tail(&["ContextMiddleware"]), "none", false),
                 ),
             ],
-            "Any 120 5 5 true",
+            "Any 600 5 5 true",
         ),
     ];
 
@@ -3847,7 +3847,7 @@ async fn quorum_profiles_keep_their_runtime_shape() -> Result<()> {
                 format!(
                     "{:?} {} {} {} {}",
                     c.wait_policy,
-                    c.wait_timeout_secs,
+                    c.wait_timeout.map_or(0, |d| d.as_secs()),
                     c.cancel_grace_secs,
                     c.max_parallel_delegations,
                     c.run_verification

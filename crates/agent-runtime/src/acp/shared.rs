@@ -1418,7 +1418,9 @@ where
         };
         let unsuccessful_delegation = match &event.kind {
             AgentEventKind::DelegationFailed { delegation_id, .. }
-            | AgentEventKind::DelegationCancelled { delegation_id } => Some(delegation_id.clone()),
+            | AgentEventKind::DelegationCancelled { delegation_id, .. } => {
+                Some(delegation_id.clone())
+            }
             _ => None,
         };
         let ends_run = matches!(&event.kind, AgentEventKind::RunCompleted { .. });

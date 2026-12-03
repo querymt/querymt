@@ -130,14 +130,28 @@ silently ends the task.
 - `DelegationCancellation` resolves the child's terminal attempt exactly once, whichever path
   gets there first.
 
+## Stalled delegates
+
+`delegation/watchdog.rs` (`stalled`) watches one running delegation: a `BroadcastStream` over
+the root's `EventFanout`, filtered to the child session, with `StreamExt::timeout`. Any child
+event restarts the clock; `wait_timeout_secs` (`DelegationOrchestratorConfig::wait_timeout`,
+`None` for 0) is the limit. On expiry it skips the cancel while the delegate waits for the user
+(pending-question map of a local delegate, or the last child event being
+`PermissionRequested`/`ElicitationRequested` for a remote one). Otherwise it returns a
+`StallReport`, and the cancel arm of `execute_delegation_inner_unboxed` (`StopCause::Stalled`)
+cancels the child, marks the delegation `cancelled` and emits `DelegationCancelled` with the
+report as `reason`. That arm is the only emitter of `DelegationCancelled`. The clock starts when
+the prompt is sent, so queue time is not charged. The reason reaches the parent through
+`match_wait_event` (live and journal recovery alike).
+
 ## How the parent waits
 
 The parent's execution loop (`crates/agent-runtime/src/agent/execution/wait.rs`) enters a
 delegation wait after the tool call. With `delegation_wait_policy = any` it resumes on the
 first delegation outcome (completion, failure or cancellation); with `all` it waits for every
-outstanding delegation. In the `all` path `delegation_wait_timeout_secs` is a no-progress
-timeout that is re-armed each time one finishes, so queued delegations do not spend their
-budget waiting for a permit; `0` disables it. New user steering interrupts either wait and
+outstanding delegation. The wait has no timer of its own: it ends on outcomes, steering or
+cancellation. Stalled delegates are cancelled by the orchestrator (see "Stalled delegates").
+New user steering interrupts either wait and
 leaves the running delegations to be reconciled later (`Turn::suspended_delegations`, read
 before every model request). A run never ends with suspended delegations: `Ending` moves them
 back into a delegation wait, so their results reach the model.

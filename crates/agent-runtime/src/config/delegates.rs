@@ -17,7 +17,11 @@ use super::*;
 pub struct DelegationSettings {
     /// How to handle several delegations completing.
     pub wait_policy: DelegationWaitPolicy,
-    /// Seconds to wait for delegations to complete.
+    /// The longest, in seconds, a running delegate may stay silent before its
+    /// delegation is cancelled. Every event of the delegate's session (streamed
+    /// output, tool progress) restarts the clock; time spent waiting for the
+    /// user's answer to a permission request or question does not count. It
+    /// applies under both wait policies. `0` turns the limit off.
     pub wait_timeout_secs: u64,
     /// Seconds in-flight delegates may keep running after the wait policy is met.
     pub cancel_grace_secs: u64,
@@ -33,7 +37,7 @@ impl Default for DelegationSettings {
     fn default() -> Self {
         Self {
             wait_policy: DelegationWaitPolicy::default(),
-            wait_timeout_secs: 120,
+            wait_timeout_secs: 600,
             cancel_grace_secs: 5,
             max_parallel: std::num::NonZeroUsize::new(5).expect("non-zero default"),
             verification: false,

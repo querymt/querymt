@@ -64,7 +64,7 @@ pub trait EventJournal: Send + Sync {
             .filter(|event| match &event.kind {
                 crate::events::AgentEventKind::DelegationCompleted { delegation_id, .. }
                 | crate::events::AgentEventKind::DelegationFailed { delegation_id, .. }
-                | crate::events::AgentEventKind::DelegationCancelled { delegation_id } => {
+                | crate::events::AgentEventKind::DelegationCancelled { delegation_id, .. } => {
                     delegation_ids.contains(delegation_id)
                 }
                 _ => false,
