@@ -97,7 +97,8 @@ pub(crate) fn shortcut_from_keystroke(keystroke: &Keystroke) -> Option<String> {
 }
 
 /// A shortcut string as comparable parts: the modifiers (by their canonical
-/// names, sorted) and the key, all lower case.
+/// names, sorted) and the key, all lower case. The key is in `global-hotkey`
+/// form, so `K` and `KeyK` (or `1` and `Digit1`) are the same key.
 fn shortcut_parts(shortcut: &str) -> (Vec<&'static str>, String) {
     let mut modifiers = Vec::new();
     let mut key = String::new();
@@ -107,7 +108,9 @@ fn shortcut_parts(shortcut: &str) -> (Vec<&'static str>, String) {
             "alt" | "option" => modifiers.push("alt"),
             "shift" => modifiers.push("shift"),
             "meta" | "cmd" | "command" | "super" => modifiers.push("meta"),
-            other => key = other.to_owned(),
+            other => {
+                key = key_name(other).map_or_else(|| other.to_owned(), |k| k.to_ascii_lowercase());
+            }
         }
     }
     modifiers.sort_unstable();
@@ -589,6 +592,10 @@ mod tests {
         ));
         assert!(!is_shortcut(&stroke(ctrl_alt, "k"), "control+alt+Space"));
         assert!(is_shortcut(&stroke(ctrl_alt, "k"), "control+alt+KeyK"));
+        // The bare letter is the same key as its `Key` spelling.
+        assert!(is_shortcut(&stroke(ctrl_alt, "k"), "control+alt+K"));
+        assert!(is_shortcut(&stroke(ctrl_alt, "k"), "Ctrl+Option+k"));
+        assert!(!is_shortcut(&stroke(ctrl_alt, "j"), "control+alt+K"));
         // Nothing saved: the default.
         let default = default_shortcut();
         let pressed = if cfg!(target_os = "macos") {

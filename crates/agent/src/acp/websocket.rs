@@ -1579,7 +1579,26 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
                 _ = cancel.cancelled() => break,
                 result = notifications.recv() => match result {
                     Ok(notification) => notification,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        // A skipped `querymt/models/changed` would leave this
+                        // client's catalog stale for good: announce it again
+                        // (a spurious one only costs the client a re-read).
+                        let params = crate::control::notifications::ModelsChangedNotification {
+                            reason: crate::control::notifications::MODELS_CHANGED_REASON_REFRESH_COMPLETED
+                                .to_string(),
+                        };
+                        if send_websocket_notification(
+                            &tx,
+                            crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED,
+                            &params,
+                        )
+                        .await
+                        .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
             };
@@ -1611,7 +1630,8 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
     );
 
     // `querymt/models/changed` reaches this connection through the broadcast
-    // above: the agent announces catalog refreshes once for every transport.
+    // above: the agent announces catalog refreshes once for every transport,
+    // and the forwarder re-announces it when it lags.
 
     #[cfg(feature = "remote")]
     if let Some(mesh) = state.agent.mesh() {

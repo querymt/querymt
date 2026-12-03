@@ -188,10 +188,9 @@ impl Default for ModelInventoryConfig {
 /// This ensures that all clones see the same model data and refresh state,
 /// which is critical for the control plane to work correctly.
 struct ModelInventoryInner {
-    /// Current local model snapshot (fast reads via arc-swap)
-    local_snapshot: ArcSwap<Vec<ModelEntry>>,
-    /// Listing errors of the local providers, from the same refresh as `local_snapshot`
-    local_errors: ArcSwap<std::collections::BTreeMap<String, String>>,
+    /// Current local models and their providers' listing errors, published
+    /// together so a reader never mixes two refreshes (fast reads via arc-swap)
+    local_snapshot: ArcSwap<LocalCatalog>,
     /// Current remote model snapshot (fast reads via arc-swap)
     remote_snapshot: ArcSwap<RemoteModelSnapshot>,
     /// Mutable refresh state (protected by mutex)
@@ -425,8 +424,7 @@ impl ModelInventory {
         let (update_version_tx, _rx) = broadcast::channel(16);
         Self {
             inner: Arc::new(ModelInventoryInner {
-                local_snapshot: ArcSwap::from(Arc::new(Vec::new())),
-                local_errors: ArcSwap::from_pointee(std::collections::BTreeMap::new()),
+                local_snapshot: ArcSwap::from_pointee(LocalCatalog::default()),
                 remote_snapshot: ArcSwap::from_pointee(RemoteModelSnapshot::default()),
                 refresh_state: Mutex::new(RefreshState {
                     local_refreshing: false,
@@ -490,7 +488,7 @@ impl ModelInventory {
     }
 
     pub fn local_snapshot_entries_blocking(&self) -> Vec<ModelEntry> {
-        (*self.inner.local_snapshot.load_full()).clone()
+        self.inner.local_snapshot.load().models.clone()
     }
 
     /// Get current model snapshot immediately (never blocks).
@@ -510,7 +508,7 @@ impl ModelInventory {
         let local = self.inner.local_snapshot.load_full();
         let remote = self.inner.remote_snapshot.load_full();
 
-        let mut all = (*local).clone();
+        let mut all = local.models.clone();
         all.extend(remote.models.iter().cloned());
 
         let state = self.inner.refresh_state.lock().await;
@@ -522,7 +520,7 @@ impl ModelInventory {
             remote_timeout_count: state.remote_timeout_count,
             remote_node_count: state.remote_node_count,
             remote_node_availability: remote.availability.clone(),
-            provider_errors: (*self.inner.local_errors.load_full()).clone(),
+            provider_errors: local.provider_errors.clone(),
         };
 
         tracing::Span::current().record("model_count", all.len());
@@ -909,10 +907,7 @@ impl ModelInventory {
 
     /// Replaces the local models and their listing errors together.
     fn store_local(&self, catalog: LocalCatalog) {
-        self.inner.local_snapshot.store(Arc::new(catalog.models));
-        self.inner
-            .local_errors
-            .store(Arc::new(catalog.provider_errors));
+        self.inner.local_snapshot.store(Arc::new(catalog));
     }
 
     #[tracing::instrument(
@@ -1621,10 +1616,8 @@ mod tests {
         };
 
         let inventory = ModelInventory::new(make_test_config().await);
-        inventory
-            .inner
-            .local_snapshot
-            .store(Arc::new(vec![ModelEntry {
+        inventory.store_local(LocalCatalog {
+            models: vec![ModelEntry {
                 id: "local".into(),
                 label: "local".into(),
                 source: "catalog".into(),
@@ -1634,7 +1627,9 @@ mod tests {
                 node_label: None,
                 family: None,
                 quant: None,
-            }]));
+            }],
+            ..LocalCatalog::default()
+        });
 
         let (_, info_spans) = capture_info(inventory.get_snapshot()).await;
         assert!(
@@ -2037,10 +2032,10 @@ mod tests {
             family: None,
             quant: None,
         }];
-        cloned
-            .inner
-            .local_snapshot
-            .store(Arc::new(test_models.clone()));
+        cloned.store_local(LocalCatalog {
+            models: test_models.clone(),
+            ..LocalCatalog::default()
+        });
 
         // Check if original sees the models
         let (original_models, _) = original.get_snapshot().await;

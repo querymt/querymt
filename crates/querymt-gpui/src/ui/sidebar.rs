@@ -1635,6 +1635,25 @@ mod ui_tests {
         assert!(has(handle, "side-fork-error", cx));
     }
 
+    /// A press on the bare title bar arms a window drag; a release over a
+    /// title chip (which occludes the bar) disarms it, so a later hover with
+    /// no button held does not move the window.
+    #[gpui_kit::test]
+    fn a_release_over_a_title_chip_ends_the_header_drag(cx: &mut TestAppContext) {
+        let (handle, app, _rpc, _requests) = app(1, cx);
+        let mut vcx = VisualTestContext::from_window(handle, cx);
+        let header = vcx.debug_bounds("app-header").expect("the title bar");
+        let bare = point(header.left() + px(2.), header.center().y);
+        let chip = vcx
+            .debug_bounds("hdr-theme")
+            .expect("a title chip")
+            .center();
+        vcx.simulate_mouse_down(bare, MouseButton::Left, Modifiers::none());
+        assert!(app.read_with(&vcx, |app, _| app.header_drag), "armed");
+        vcx.simulate_mouse_up(chip, MouseButton::Left, Modifiers::none());
+        assert!(!app.read_with(&vcx, |app, _| app.header_drag), "disarmed");
+    }
+
     #[gpui_kit::test]
     fn the_open_list_grows_as_it_is_scrolled(cx: &mut TestAppContext) {
         let (handle, app, _rpc, _requests) = app(50, cx);

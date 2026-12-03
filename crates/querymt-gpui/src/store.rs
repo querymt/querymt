@@ -1263,6 +1263,10 @@ pub struct AgentRuntime {
     pub model_errors: std::collections::BTreeMap<String, String>,
     /// A `querymt/models/changed` arrived while models were being read.
     models_reload_queued: bool,
+    /// The last models read started, and the one whose answer is shown:
+    /// a read never replaces the answer of a later one.
+    models_read_started: u64,
+    models_read_applied: u64,
     pub profiles: Vec<Profile>,
     /// The profile the agent starts sessions on when none is asked for
     /// (`active_profile_id` of `_querymt/profiles`).
@@ -1377,6 +1381,32 @@ impl AgentRuntime {
         }
         self.model_errors = models.errors;
         self.set_models(models.models);
+    }
+
+    /// Starts a models read. It is pending (a `models/changed` meanwhile is
+    /// queued) until [`Self::end_models_read`], after its `modelInfo`.
+    fn begin_models_read(&mut self) -> u64 {
+        self.models_read_started += 1;
+        self.pending.insert("models".into());
+        self.models_reload_queued = false;
+        self.models_read_started
+    }
+
+    /// Takes the answer of `read` unless a later read's is already shown
+    /// (its list and its provider errors).
+    fn apply_models_read(&mut self, read: u64, models: ModelsAnswer) {
+        if read < self.models_read_applied {
+            return;
+        }
+        self.models_read_applied = read;
+        self.apply_models(models);
+    }
+
+    /// `read` is done; models stay pending while a later read runs.
+    fn end_models_read(&mut self, read: u64) {
+        if read == self.models_read_started {
+            self.pending.remove("models");
+        }
     }
 
     /// Every loaded copy of a session: the catalog row and nested child rows.
@@ -2859,8 +2889,7 @@ impl AgentsStore {
             return;
         };
         let (generation, id) = (rt.generation, id.to_string());
-        rt.pending.insert("models".into());
-        rt.models_reload_queued = false;
+        let seq = rt.begin_models_read();
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
             let models = match fetch_models(&rpc, read).await {
@@ -2869,7 +2898,7 @@ impl AgentsStore {
                     let _ = this.update(cx, |s, cx| {
                         if let Some(rt) = s.live(&id, generation) {
                             rt.log_warn(format!("Models unavailable: {err}"));
-                            rt.pending.remove("models");
+                            rt.end_models_read(seq);
                         }
                         s.after_models_read(&id, generation, cx);
                         cx.notify();
@@ -2880,8 +2909,8 @@ impl AgentsStore {
             let models = models.hydrated(&rpc).await;
             let _ = this.update(cx, |s, cx| {
                 if let Some(rt) = s.live(&id, generation) {
-                    rt.apply_models(models);
-                    rt.pending.remove("models");
+                    rt.apply_models_read(seq, models);
+                    rt.end_models_read(seq);
                 }
                 s.after_models_read(&id, generation, cx);
                 cx.notify();
@@ -5229,6 +5258,15 @@ async fn load_details(
             .await;
     }
 
+    // Pending until hydrated: a `models/changed` meanwhile is read after it,
+    // and a later read's answer is not replaced by this one.
+    let Ok(Some(read)) = this.update(cx, |s, cx| {
+        let read = s.live(&id, generation).map(AgentRuntime::begin_models_read);
+        cx.notify();
+        read
+    }) else {
+        return;
+    };
     let models = fetch_models(&rpc, ModelsRead::Current)
         .instrument(tracing::info_span!("agent.models"))
         .await;
@@ -5236,7 +5274,7 @@ async fn load_details(
     apply!(|rt: &mut AgentRuntime| {
         rt.models_loaded = true;
         match models {
-            Ok(models) => rt.apply_models(models),
+            Ok(models) => rt.apply_models_read(read, models),
             Err(err) => rt.log_warn(format!("Models unavailable: {err}")),
         }
     });
@@ -5247,8 +5285,10 @@ async fn load_details(
             .hydrated(&rpc)
             .instrument(tracing::info_span!("agent.model_info"))
             .await;
-        apply!(|rt: &mut AgentRuntime| rt.apply_models(models));
+        apply!(|rt: &mut AgentRuntime| rt.apply_models_read(read, models));
     }
+    apply!(|rt: &mut AgentRuntime| rt.end_models_read(read));
+    let _ = this.update(cx, |s, cx| s.after_models_read(&id, generation, cx));
 
     // The whole catalog, so lifecycle tab counts and search cover every session.
     let catalog_span = tracing::info_span!(
@@ -5924,6 +5964,138 @@ mod tests {
                 s.runtime(ID).unwrap().model_errors.is_empty(),
                 "errors cleared"
             );
+        });
+    }
+
+    /// Every request the store sent so far, as JSON.
+    fn sent_requests(requests: &async_channel::Receiver<String>) -> Vec<Value> {
+        std::iter::from_fn(|| requests.try_recv().ok())
+            .map(|r| serde_json::from_str(&r).unwrap())
+            .collect()
+    }
+
+    /// Starts `load_details` for `ID` and answers its capabilities read;
+    /// returns the first models read it sent.
+    fn start_load_details(
+        store: &gpui_kit::Entity<AgentsStore>,
+        rpc: &Rc<crate::rpc::RpcClient>,
+        requests: &async_channel::Receiver<String>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Value {
+        const ID: &str = "test-agent";
+        let details_rpc = rpc.clone();
+        store.update(cx, |s, cx| {
+            let generation = s.runtime(ID).unwrap().generation;
+            cx.spawn(async move |this, cx| {
+                load_details(this, ID.into(), generation, details_rpc, cx).await;
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+        let caps = next_request(requests);
+        assert_eq!(caps["method"], "_querymt/capabilities");
+        rpc.handle(&json!({"id": caps["id"], "result": {}}).to_string());
+        cx.run_until_parked();
+        let read = next_request(requests);
+        assert_eq!(read["method"], "_querymt/models");
+        read
+    }
+
+    /// The first models read is pending until its `modelInfo` came back: a
+    /// `models/changed` meanwhile is read after it, not alongside it.
+    #[gpui_kit::test]
+    fn models_changed_during_the_first_read_waits_for_its_model_info(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+        const ID: &str = "test-agent";
+        let mut store = automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test(ID);
+        let store = cx.update(|cx| cx.new(|_| store));
+        let read = start_load_details(&store, &rpc, &requests, cx);
+
+        store.update(cx, |s, cx| {
+            s.notify_for_test(ID, "querymt/models/changed", json!({}), cx);
+        });
+        cx.run_until_parked();
+        assert!(requests.try_recv().is_err(), "queued behind the first read");
+        rpc.handle(
+            &json!({"id": read["id"], "result": {
+                "models": [{ "id": "anthropic/claude-a", "provider": "anthropic", "model": "claude-a" }]
+            }})
+            .to_string(),
+        );
+        cx.run_until_parked();
+        let info = next_request(&requests);
+        assert_eq!(info["method"], "_querymt/modelInfo");
+        store.update(cx, |s, cx| {
+            assert!(s.runtime(ID).unwrap().pending.contains("models"));
+            // Also during the hydration: still queued, not sent.
+            s.notify_for_test(ID, "querymt/models/changed", json!({}), cx);
+        });
+        cx.run_until_parked();
+        assert!(requests.try_recv().is_err(), "queued during the modelInfo");
+
+        rpc.handle(&json!({"id": info["id"], "result": {"models": {}}}).to_string());
+        cx.run_until_parked();
+        let sent = sent_requests(&requests);
+        assert_eq!(
+            sent.iter()
+                .filter(|r| r["method"] == "_querymt/models")
+                .count(),
+            1,
+            "the queued change is read once, after the first read: {sent:?}"
+        );
+    }
+
+    /// A catalog a later read applied (here a refresh) is not replaced by
+    /// the first read's late `modelInfo` answer, nor are its errors.
+    #[gpui_kit::test]
+    fn the_first_read_does_not_replace_a_later_catalog(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        const ID: &str = "test-agent";
+        let mut store = automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test(ID);
+        let store = cx.update(|cx| cx.new(|_| store));
+        let read = start_load_details(&store, &rpc, &requests, cx);
+
+        rpc.handle(
+            &json!({"id": read["id"], "result": {
+                "models": [{ "id": "anthropic/claude-a", "provider": "anthropic", "model": "claude-a" }],
+                "meta": { "provider_errors": { "openai": "old" } }
+            }})
+            .to_string(),
+        );
+        cx.run_until_parked();
+        let first_info = next_request(&requests);
+        assert_eq!(first_info["method"], "_querymt/modelInfo");
+
+        store.update(cx, |s, cx| s.refresh_models(ID, cx));
+        cx.run_until_parked();
+        let refresh = next_request(&requests);
+        assert_eq!(refresh["method"], "_querymt/refreshModels");
+        rpc.handle(
+            &json!({"id": refresh["id"], "result": {
+                "models": [{ "id": "openai/gpt-b", "provider": "openai", "model": "gpt-b" }],
+                "meta": { "provider_errors": {} }
+            }})
+            .to_string(),
+        );
+        cx.run_until_parked();
+        let refresh_info = next_request(&requests);
+        assert_eq!(refresh_info["method"], "_querymt/modelInfo");
+        rpc.handle(&json!({"id": refresh_info["id"], "result": {"models": {}}}).to_string());
+        cx.run_until_parked();
+
+        // The first read's hydration answers last.
+        rpc.handle(&json!({"id": first_info["id"], "result": {"models": {}}}).to_string());
+        cx.run_until_parked();
+        store.read_with(cx, |s, _| {
+            let rt = s.runtime(ID).unwrap();
+            let ids: Vec<_> = rt.models.iter().map(|m| m.id.as_str()).collect();
+            assert_eq!(ids, ["openai/gpt-b"]);
+            assert!(rt.model_errors.is_empty(), "{:?}", rt.model_errors);
+            assert!(!rt.pending.contains("models"));
         });
     }
 

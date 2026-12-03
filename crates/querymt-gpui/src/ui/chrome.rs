@@ -274,6 +274,7 @@ impl QmtApp {
 
         h_flex()
             .id("app-header")
+            .debug_selector(|| "app-header".into())
             .flex_none()
             .h(HEADER_HEIGHT)
             .w_full()
@@ -297,6 +298,13 @@ impl QmtApp {
                         }),
                     )
                     .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.header_drag = false),
+                    )
+                    // A release the bar does not get: elsewhere, or over a
+                    // control that occludes it. A drag left armed would move
+                    // the window on the next hover, with no button held.
+                    .on_mouse_up_out(
                         MouseButton::Left,
                         cx.listener(|this, _, _, _| this.header_drag = false),
                     )
@@ -372,6 +380,7 @@ impl QmtApp {
                             "Toggle theme",
                             &p,
                         )
+                        .debug_selector(|| "hdr-theme".into())
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 this.store.update(cx, |s, _| s.set_dark(!dark));
