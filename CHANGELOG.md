@@ -1271,15 +1271,13 @@
   for, and the owner refuses a request for any other session as "actor not
   running, not delivered". The ingress also refuses a request whose actor kind
   differs from that of the actor now exported under the id, instead of
-  answering "unknown message". A node with access policy accepts session
-  requests only over the sharing protocol: a session request in the legacy wire
-  format has no session id and is refused whatever the sender's grant. A mesh
-  without access policy (test helpers, provider-only embeddings) that
-  negotiates the legacy format still sends a bare message through
-  `RemoteSession::ask`, without a session id, so its owner cannot compare
-  session identity. A node on an older build fails session requests
-  with `RemoteNodeUpgradeRequired` ("must be upgraded: it runs an incompatible
-  build"); a protocol mismatch is never retried and never selects a fallback.
+  answering "unknown message". Session requests are accepted only over the
+  sharing protocol: a session request in the legacy wire format has no session
+  id and is refused whatever the sender's grant, and no node sends one
+  (`RemoteSession::ask` always names the session). A node on an older build
+  fails session requests with `RemoteNodeUpgradeRequired` ("must be upgraded:
+  it runs an incompatible build"); a protocol mismatch is never retried and
+  never selects a fallback.
   `SessionActorRef::Remote` is now `SessionActorRef::Remote(RemoteSession)` and
   `SessionActorRef::remote` takes the session id.
   Chunked transfer is now the only history transfer between nodes: the paged
