@@ -3905,11 +3905,9 @@ mod tests {
         let (viewer, storage, _dir) = handle_with_real_storage().await;
         viewer.set_mesh(mesh.clone());
         let node_id = mesh.peer_id().to_string();
-        mesh.register_actor(
-            owner.actor_ref.clone(),
-            scoped_node_manager_for_peer(&MeshScopeId::lan_default(), &node_id),
-        )
-        .await;
+        let manager_name = scoped_node_manager_for_peer(&MeshScopeId::lan_default(), &node_id);
+        mesh.register_actor(owner.actor_ref.clone(), manager_name.clone())
+            .await;
         // Persisted on the owner, published nowhere: only the resume serves it.
         let session_id = owner
             .config
@@ -3963,6 +3961,7 @@ mod tests {
             crate::agent::session_registry::cleanup_installed_remote_attachment(attachment, true)
                 .await;
         }
+        mesh.deregister_actor(&manager_name);
     }
 
     /// Collects the fields of WARN events.

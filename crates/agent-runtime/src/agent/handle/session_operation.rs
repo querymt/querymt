@@ -133,9 +133,12 @@ pub(crate) enum SessionOperationError {
         session_id: String,
         message: String,
     },
-    /// A local session could not be resolved to a running actor (for
-    /// example stored but not loaded: "unknown session"). The lookup's own
-    /// error is reported unchanged, keeping its class.
+    /// A local session is stored but has no live actor ("unknown session").
+    /// The registry lookup's invalid-params error is reported unchanged.
+    NotLoaded(Error),
+    /// A local session's binding could not be resolved (for example a
+    /// profile that fails to load or an unknown delegate). The binding
+    /// lookup's own error is reported unchanged, keeping its class.
     Local(Error),
     /// The session is hosted on another node, which this build cannot reach.
     #[cfg(not(feature = "remote"))]
@@ -181,14 +184,15 @@ impl SessionOperationError {
     }
 
     /// Whether the session is unknown here: neither stored nor bookmarked
-    /// (`NotFound`), or stored but without a live actor (a `Local` lookup
-    /// error with code `-32602`, "unknown session").
+    /// (`NotFound`), or stored but without a live actor (`NotLoaded`). A
+    /// failure to resolve the session's binding is not.
     pub(crate) fn is_unknown_session(&self) -> bool {
-        match self {
-            Self::NotFound { .. } => true,
-            Self::Local(error) => error.code == Error::invalid_params().code,
-            _ => false,
-        }
+        matches!(self, Self::NotFound { .. } | Self::NotLoaded(_))
+    }
+
+    /// Whether the local session's binding could not be resolved.
+    pub(crate) fn is_binding_failure(&self) -> bool {
+        matches!(self, Self::Local(_))
     }
 
     /// The undo/redo view of this failure: the owner's own refusals and
@@ -197,9 +201,10 @@ impl SessionOperationError {
     /// lookup ("Session not found") or from the failed step.
     pub(crate) fn into_undo_error(self, session_id: &str) -> UndoError {
         match self {
-            Self::NotFound { .. } | Self::Local(_) => {
+            Self::NotFound { .. } | Self::NotLoaded(_) => {
                 UndoError::Other(format!("Session not found: {session_id}"))
             }
+            Self::Local(error) => UndoError::Other(error.to_string()),
             Self::LocationConflict { .. } => UndoError::Other(format!(
                 "Session ID exists both locally and remotely: {session_id}"
             )),
@@ -223,7 +228,7 @@ impl SessionOperationError {
             #[cfg(feature = "remote")]
             Self::Connect(error) => error.to_acp_error(),
             Self::Failed(error) => Error::from(error),
-            Self::Local(error) => error,
+            Self::NotLoaded(error) | Self::Local(error) => error,
             #[cfg(not(feature = "remote"))]
             Self::RemoteUnsupported { session_id } => {
                 Error::invalid_params().data(serde_json::json!({
@@ -334,16 +339,24 @@ impl LocalAgentHandle {
                 SessionLocation::Conflict { .. } => Err(SessionOperationError::LocationConflict {
                     session_id: session_id.to_string(),
                 }),
-                SessionLocation::Local => self
-                    .local_session_ref(session_id)
-                    .await
-                    .map(|session_ref| ResolvedSession {
-                        session_ref,
-                        attachment_id: None,
-                        #[cfg(feature = "remote")]
-                        connected: None,
-                    })
-                    .map_err(SessionOperationError::Local),
+                SessionLocation::Local => {
+                    use super::session_control::LocalSessionLookup;
+                    match self
+                        .lookup_local_session(session_id)
+                        .await
+                        .map_err(SessionOperationError::Local)?
+                    {
+                        LocalSessionLookup::Live(session_ref) => Ok(ResolvedSession {
+                            session_ref,
+                            attachment_id: None,
+                            #[cfg(feature = "remote")]
+                            connected: None,
+                        }),
+                        LocalSessionLookup::NotLoaded(error) => {
+                            Err(SessionOperationError::NotLoaded(error))
+                        }
+                    }
+                }
                 #[cfg(not(feature = "remote"))]
                 SessionLocation::Remote { .. } => Err(SessionOperationError::RemoteUnsupported {
                     session_id: session_id.to_string(),
@@ -1149,6 +1162,138 @@ mod tests {
         )
         .await
         .expect("cancel of a stored, unloaded session succeeds without effect");
+    }
+
+    /// A profile host that binds every session to the delegate `missing` of
+    /// its one runtime, which has no such delegate.
+    struct BoundToMissingDelegate {
+        view: Arc<crate::profile_host::ProfileRuntimeView>,
+    }
+
+    impl BoundToMissingDelegate {
+        fn binding(&self) -> crate::profile_host::SessionProfileBinding {
+            crate::profile_host::SessionProfileBinding {
+                agent_id: Some("missing".into()),
+                ..self.view.session_binding()
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::profile_host::ProfileRuntimeHost for BoundToMissingDelegate {
+        async fn list_profiles(&self) -> anyhow::Result<Vec<crate::profile_host::ProfileMetadata>> {
+            Ok(vec![self.view.metadata.clone()])
+        }
+        async fn active_profile_id(&self) -> String {
+            self.view.metadata.id.clone()
+        }
+        async fn set_active_profile(&self, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn active_runtime(
+            &self,
+        ) -> anyhow::Result<Arc<crate::profile_host::ProfileRuntimeView>> {
+            Ok(self.view.clone())
+        }
+        async fn runtime_for_profile(
+            &self,
+            _: &str,
+        ) -> anyhow::Result<Arc<crate::profile_host::ProfileRuntimeView>> {
+            Ok(self.view.clone())
+        }
+        async fn bind_session_to_runtime(
+            &self,
+            _: &str,
+            _: &crate::profile_host::ProfileRuntimeView,
+        ) -> anyhow::Result<crate::profile_host::SessionProfileBinding> {
+            Ok(self.binding())
+        }
+        async fn set_session_binding(
+            &self,
+            _: &str,
+            _: crate::profile_host::SessionProfileBinding,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn session_binding(
+            &self,
+            _: &str,
+        ) -> Option<crate::profile_host::SessionProfileBinding> {
+            Some(self.binding())
+        }
+        async fn adopt_unbound_session(
+            &self,
+            _: &str,
+        ) -> anyhow::Result<Option<crate::profile_host::SessionProfileBinding>> {
+            Ok(None)
+        }
+        async fn materialized_runtimes(&self) -> Vec<Arc<crate::profile_host::ProfileRuntimeView>> {
+            vec![self.view.clone()]
+        }
+        async fn mcp_servers(&self) -> Vec<(String, crate::config::McpServerConfig)> {
+            Vec::new()
+        }
+        async fn workspace_profiles(&self) -> Vec<(String, crate::config::WorkspaceSettings)> {
+            Vec::new()
+        }
+        #[cfg(feature = "remote")]
+        fn set_mesh_handle(&self, _: crate::agent::remote::MeshHandle) {}
+        #[cfg(feature = "remote")]
+        async fn set_mesh(&self, _: crate::agent::remote::MeshHandle) {}
+        async fn forget_session_binding(
+            &self,
+            _: &str,
+        ) -> Option<crate::profile_host::SessionProfileBinding> {
+            None
+        }
+        async fn shutdown(&self) {}
+    }
+
+    /// A binding that cannot be resolved is not an unloaded session: cancel
+    /// reports it instead of succeeding without effect.
+    #[tokio::test]
+    async fn cancel_for_a_session_bound_to_an_unknown_delegate_fails() {
+        use crate::send_agent::SendAgent;
+
+        let (handle, _storage, _temp) = handle_with_real_storage().await;
+        let (runtime, _runtime_storage, _runtime_temp) = handle_with_real_storage().await;
+        let view = Arc::new(crate::profile_host::ProfileRuntimeView {
+            metadata: crate::profile_host::ProfileMetadata {
+                id: "alpha".into(),
+                name: "alpha".into(),
+                description: None,
+                tags: Vec::new(),
+                source: crate::profile_host::ProfileSource::Embedded {
+                    key: "alpha".into(),
+                },
+                config_kind: None,
+                fingerprint: None,
+            },
+            handle: Arc::new(runtime),
+            provider_lock: None,
+        });
+        let host: crate::agent::handle::ProfileRuntime = Arc::new(BoundToMissingDelegate { view });
+        handle.profiles.store(Arc::new(Some(host)));
+        let session_id = stored_session_that_is_not_loaded(&handle).await;
+
+        let error = SendAgent::cancel(
+            &handle,
+            crate::acp::protocol::CancelNotification::new(session_id),
+        )
+        .await
+        .expect_err("a binding that cannot be resolved is reported");
+
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+        let message = error
+            .data
+            .as_ref()
+            .and_then(|data| data.get("message"))
+            .and_then(serde_json::Value::as_str);
+        assert_eq!(
+            message,
+            Some("session is bound to an unknown delegate"),
+            "{error:?}"
+        );
     }
 
     #[cfg(not(feature = "remote"))]

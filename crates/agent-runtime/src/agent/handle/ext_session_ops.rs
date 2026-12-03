@@ -284,14 +284,16 @@ impl LocalAgentHandle {
         let profile_handle = self.profile_session_op_handle(&parsed.session_id).await?;
         let session_handle = profile_handle.as_deref().unwrap_or(self);
         // An unknown session is a request error (`-32602 session_not_found`),
-        // like every other session operation; the owner's refusals stay in
-        // the response.
+        // like every other session operation, and so is a session binding
+        // that cannot be resolved; the owner's refusals stay in the response.
         let result = match session_handle
             .undo_routed(&parsed.session_id, &parsed.message_id)
             .await
         {
             Ok(result) => result,
-            Err(error) if error.is_unknown_session() => return Err(error.into_acp_error()),
+            Err(error) if error.is_unknown_session() || error.is_binding_failure() => {
+                return Err(error.into_acp_error());
+            }
             Err(error) => Err(error.into_undo_error(&parsed.session_id)),
         };
         let undo_stack = session_handle.load_ext_undo_stack(&parsed.session_id).await;
@@ -324,10 +326,13 @@ impl LocalAgentHandle {
             .await?;
         let profile_handle = self.profile_session_op_handle(&parsed.session_id).await?;
         let session_handle = profile_handle.as_deref().unwrap_or(self);
-        // Reported like undo: an unknown session is a request error.
+        // Reported like undo: an unknown session or an unresolvable binding
+        // is a request error.
         let result = match session_handle.redo_routed(&parsed.session_id).await {
             Ok(result) => result,
-            Err(error) if error.is_unknown_session() => return Err(error.into_acp_error()),
+            Err(error) if error.is_unknown_session() || error.is_binding_failure() => {
+                return Err(error.into_acp_error());
+            }
             Err(error) => Err(error.into_undo_error(&parsed.session_id)),
         };
         let undo_stack = session_handle.load_ext_undo_stack(&parsed.session_id).await;

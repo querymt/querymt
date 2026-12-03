@@ -8,6 +8,15 @@ const UNLOAD_STATUS_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::fr
 const STOP_LOCAL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
 const STOP_REMOTE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// The result of looking a local session up in its runtime's registry.
+pub(crate) enum LocalSessionLookup {
+    /// The session's actor is registered.
+    Live(SessionActorRef),
+    /// The session has no live actor (stored but not loaded): the
+    /// invalid-params "unknown session" error a caller reports.
+    NotLoaded(Error),
+}
+
 /// The runtime a session lives in, resolved once per request.
 pub(crate) enum SessionHost<'a> {
     /// This handle: the session is unbound, or no profiles are attached.
@@ -171,25 +180,49 @@ impl LocalAgentHandle {
     /// the binding lookup's error when the session's binding cannot be read.
     #[doc(hidden)]
     pub async fn local_session_ref(&self, session_id: &str) -> Result<SessionActorRef, Error> {
+        match self.lookup_local_session(session_id).await? {
+            LocalSessionLookup::Live(session_ref) => Ok(session_ref),
+            LocalSessionLookup::NotLoaded(error) => Err(error),
+        }
+    }
+
+    /// [`Self::local_session_ref`], keeping a registry miss apart from a
+    /// failure to resolve the session's binding.
+    ///
+    /// # Errors
+    ///
+    /// Returns the binding lookup's error when the session's binding cannot
+    /// be resolved (for example a profile that fails to load or an unknown
+    /// delegate). A missing actor is `Ok(LocalSessionLookup::NotLoaded)`.
+    pub(crate) async fn lookup_local_session(
+        &self,
+        session_id: &str,
+    ) -> Result<LocalSessionLookup, Error> {
         if let Some((session_handle, binding)) = self.bound_session_handle(session_id).await? {
             let local_handle = &*session_handle;
             let registry = local_handle.registry.lock().await;
-            return registry.get(session_id).cloned().ok_or_else(|| {
-                Error::invalid_params().data(serde_json::json!({
-                    "message": "unknown session for bound runtime",
-                    "sessionId": session_id,
-                    "profileId": binding.profile_id,
-                    "agentId": binding.agent_id,
-                }))
+            return Ok(match registry.get(session_id).cloned() {
+                Some(session_ref) => LocalSessionLookup::Live(session_ref),
+                None => {
+                    LocalSessionLookup::NotLoaded(Error::invalid_params().data(serde_json::json!({
+                        "message": "unknown session for bound runtime",
+                        "sessionId": session_id,
+                        "profileId": binding.profile_id,
+                        "agentId": binding.agent_id,
+                    })))
+                }
             });
         }
 
         let registry = self.registry.lock().await;
-        registry.get(session_id).cloned().ok_or_else(|| {
-            Error::invalid_params().data(serde_json::json!({
-                "message": "unknown session",
-                "sessionId": session_id,
-            }))
+        Ok(match registry.get(session_id).cloned() {
+            Some(session_ref) => LocalSessionLookup::Live(session_ref),
+            None => {
+                LocalSessionLookup::NotLoaded(Error::invalid_params().data(serde_json::json!({
+                    "message": "unknown session",
+                    "sessionId": session_id,
+                })))
+            }
         })
     }
 

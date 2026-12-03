@@ -45,12 +45,17 @@ An operation on a session bookmarked as hosted on another node SHALL be carried 
 - **THEN** the owner receives the input
 
 ### Requirement: Owner unreachable during an operation
-When the agent cannot connect to a remote session's owner for an operation within the operation's connect budget, the operation SHALL fail with the typed remote-connect error. A connect attempt refused because of a recent failure SHALL report when it may be retried. The operation SHALL NOT be carried out on the local copy.
+When the agent cannot connect to a remote session's owner for an operation within the operation's connect budget, the operation SHALL fail with the typed remote-connect error. A connect attempt refused because of a recent failure SHALL report when it may be retried. The operation SHALL NOT be carried out on the local copy. A cancel is the exception: when the connect error is retryable, the cancel SHALL succeed without effect; a connect error that is not retryable SHALL still be reported.
 
 #### Scenario: Owner still offline when the model is changed
 - **GIVEN** a bookmarked remote session with no attachment installed and an owner that does not answer
 - **WHEN** a client changes the session's model
 - **THEN** the request fails with a remote-connect error marked retryable, and the local copy's model is unchanged
+
+#### Scenario: Cancel while the owner is offline
+- **GIVEN** a bookmarked remote session with no attachment installed and an owner that does not answer
+- **WHEN** a client cancels the session
+- **THEN** the cancel succeeds without effect
 
 ### Requirement: Configuration change answers with the owner's state
 A successful `session/set_config_option` for `model`, `mode` or `reasoning_effort` SHALL answer with the configuration options of the session's state after the change, as reported by the session's owner. The agent SHALL NOT need a separate read of the session's state to answer.
@@ -77,7 +82,7 @@ An operation, configuration change, undo or redo on a session that is neither st
 - **THEN** the cancel succeeds without effect
 
 ### Requirement: Stored local session that is not loaded
-An operation on a session stored on this agent that has no live session actor SHALL fail with JSON-RPC error code `-32602` and the message "unknown session", not an internal error, whether or not the agent was built with mesh support. A cancel for such a session SHALL succeed without effect.
+An operation on a session stored on this agent that has no live session actor SHALL fail with JSON-RPC error code `-32602` and the message "unknown session", not an internal error, whether or not the agent was built with mesh support. A cancel for such a session SHALL succeed without effect. A cancel for a session whose binding to a profile runtime or delegate cannot be resolved SHALL fail with the binding's error.
 
 #### Scenario: Mode change for a stored session that is not loaded
 - **GIVEN** a session stored on this agent that has not been loaded since the agent started

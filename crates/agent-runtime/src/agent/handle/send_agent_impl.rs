@@ -82,7 +82,7 @@ impl SendAgent for LocalAgentHandle {
         {
             Ok(()) => Ok(()),
             // A session that is unknown, or stored but not loaded, has no run
-            // to cancel.
+            // to cancel. A binding that cannot be resolved is still reported.
             Err(error) if error.is_unknown_session() => Ok(()),
             // Cancel is best-effort: a transient connection failure means
             // the run is currently unreachable, not that the cancel was
