@@ -2497,6 +2497,7 @@ impl AgentsStore {
             s.pinned = pinned;
         }
         rt.begin_session_action(session_id);
+        self.invalidate_reference_glance(&SessionKey::new(agent_id, session_id));
         cx.notify();
         let (agent_id, session_id) = (agent_id.to_string(), session_id.to_string());
         cx.spawn(async move |this, cx| {
@@ -4533,6 +4534,15 @@ impl AgentsStore {
     // ---- internals ----------------------------------------------------------
 
     /// Runtime of `id` if `generation` is still the current connection.
+    pub(crate) fn known_reference_pin(&self, summary: &SessionSummary) -> Option<bool> {
+        // Mesh pins live on the owning node, not in the viewer's catalog.
+        if summary.remote.is_some() || !self.runtime.get(&summary.agent_id)?.can_pin() {
+            return None;
+        }
+        self.session_summary(&summary.agent_id, &summary.id)
+            .map(|listed| listed.pinned)
+    }
+
     pub(crate) fn reference_glance_stamp(&self, summary: &SessionSummary) -> Option<(u64, u64)> {
         let rt = self.runtime.get(&summary.agent_id)?;
         rt.is_connected().then(|| {
@@ -4853,6 +4863,9 @@ impl AgentsStore {
                 {
                     self.schedule_sessions_refresh(id, Duration::from_millis(1200), cx);
                 } else if method.trim_start_matches('_') == "querymt/session/pinsChanged" {
+                    if let Some(key) = &key {
+                        self.invalidate_reference_glance(key);
+                    }
                     self.on_pins_changed(id, &params, cx);
                 } else if mesh_live::is_membership_change(&method) {
                     self.on_mesh_membership_changed(id, cx);
