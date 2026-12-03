@@ -366,6 +366,52 @@ async fn unavailable_owner_leaves_a_title_only_result() {
 }
 
 #[tokio::test]
+async fn glance_returns_status_even_without_a_completed_turn() {
+    use crate::session::{lifecycle::SessionLifecyclePatch, store::SessionStore};
+    use serde_json::json;
+    let f = RealStorageHandleFixture::new().await;
+    let id = f
+        .storage
+        .create_session(None, None, None, None)
+        .await
+        .unwrap()
+        .public_id;
+    f.storage
+        .patch_session_lifecycle(
+            &id,
+            &SessionLifecyclePatch {
+                archived: Some(true),
+                resolved: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+    f.handle.config.event_sink.emit_durable(&id, AgentEventKind::ToolCallStart {
+        tool_call_id: "task-list".into(), tool_name: "todowrite".into(),
+        arguments: json!({"todos": [{"content": "do not transfer this text", "status": "completed"}, {"content": "next", "status": "in_progress"}]}).to_string(),
+    }).await.unwrap();
+    let metadata = call(&f, LOOKUP, json!({"sessionIds": [&id]}))
+        .await
+        .unwrap();
+    assert!(metadata["sessions"][0].get("glanceStatus").is_none());
+    let response = call(
+        &f,
+        LOOKUP,
+        json!({"sessionIds": [&id], "includeLastTurn": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        response["sessions"][0]["glanceStatus"],
+        json!({
+            "lifecycle": {"archived": true, "resolved": false},
+            "tasks": {"done": 1, "active": 1, "total": 2},
+        })
+    );
+    assert!(response["sessions"][0]["lastTurn"].is_null());
+}
+
+#[tokio::test]
 async fn preview_unavailable_still_returns_metadata() {
     use crate::session::store::SessionStore;
     use serde_json::json;

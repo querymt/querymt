@@ -241,17 +241,19 @@ impl LocalAgentHandle {
             };
             let result = match metadata {
                 Ok(metadata) => {
-                    let last_turn = if request.include_last_turn {
-                        Some(
-                            self.lookup_turn_preview(&session_id, &metadata.location)
-                                .await?,
-                        )
+                    let (last_turn, glance_status) = if request.include_last_turn {
+                        let glance = self.lookup_glance(&session_id, &metadata.location).await?;
+                        match glance {
+                            Some(glance) => (Some(glance.last_turn), Some(Box::new(glance.status))),
+                            None => (Some(None), None),
+                        }
                     } else {
-                        None
+                        (None, None)
                     };
                     LookupResult::Found {
                         metadata,
                         last_turn,
+                        glance_status,
                     }
                 }
                 Err(result) => result,
@@ -261,23 +263,27 @@ impl LocalAgentHandle {
         ext_json_response(&LookupResponse { sessions })
     }
 
-    async fn lookup_turn_preview(
+    async fn lookup_glance(
         &self,
         id: &str,
         location: &querymt_agent_protocol_types::session::reference::ReferenceLocation,
-    ) -> Result<Option<querymt_agent_protocol_types::session::reference::TurnPreview>, Error> {
+    ) -> Result<Option<querymt_agent_protocol_types::session::reference::SessionGlance>, Error>
+    {
         use querymt_agent_protocol_types::session::reference::ReferenceLocation;
         match location {
-            ReferenceLocation::Local => querymt_agent_services::session::turns::last_turn_preview(
-                &**self.config.event_sink.journal(),
-                id,
-            )
-            .await
-            .map_err(|error| internal(id, error)),
+            ReferenceLocation::Local => Ok(Some(
+                querymt_agent_services::session::turns::session_glance(
+                    self.config.provider.history_store().as_ref(),
+                    self.config.storage.view_store().as_deref(),
+                    &**self.config.event_sink.journal(),
+                    id,
+                )
+                .await,
+            )),
             #[cfg(feature = "remote")]
             ReferenceLocation::Remote { owner } => {
                 use crate::agent::remote::{
-                    MeshRuntimeHandle, RemoteNodeManager, node_manager::GetSessionTurnPreview,
+                    MeshRuntimeHandle, RemoteNodeManager, node_manager::GetSessionGlance,
                     scope::scoped_node_manager_for_peer,
                 };
                 let Some(mesh) = self.mesh() else {
@@ -298,7 +304,7 @@ impl LocalAgentHandle {
                             return self
                                 .ask_node_manager::<_, Error>(
                                     &node,
-                                    &GetSessionTurnPreview {
+                                    &GetSessionGlance {
                                         session_id: id.to_owned(),
                                     },
                                 )

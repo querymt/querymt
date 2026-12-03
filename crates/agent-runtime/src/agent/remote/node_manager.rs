@@ -98,7 +98,7 @@ pub use remote_impl::{
 };
 
 #[cfg(feature = "remote")]
-pub(crate) use remote_impl::{GetPeerSharing, GetSessionTurnPreview, PeerAccessInvalidated};
+pub(crate) use remote_impl::{GetPeerSharing, GetSessionGlance, PeerAccessInvalidated};
 
 #[cfg(feature = "remote")]
 mod remote_impl {
@@ -309,7 +309,7 @@ mod remote_impl {
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
-    pub(crate) struct GetSessionTurnPreview {
+    pub(crate) struct GetSessionGlance {
         pub session_id: String,
     }
 
@@ -647,7 +647,7 @@ mod remote_impl {
             route_read::<_, ListRemoteSessions>(router, actor);
             route_read::<_, ListRemoteSessionsWithLifecycle>(router, actor);
             route_read::<_, GetRemoteSessionLifecycle>(router, actor);
-            route_read::<_, GetSessionTurnPreview>(router, actor);
+            route_read::<_, GetSessionGlance>(router, actor);
             route_read::<_, ListRemoteProfiles>(router, actor);
             route_read::<_, GetRemoteDelegateModels>(router, actor);
             // Delegation and delegate-model assignment act with the owner's tools
@@ -2053,17 +2053,17 @@ mod remote_impl {
         }
     }
 
-    impl Message<GetSessionTurnPreview> for RemoteNodeManager {
+    impl Message<GetSessionGlance> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<
             Result<
-                Option<querymt_agent_protocol_types::session::reference::TurnPreview>,
+                Option<querymt_agent_protocol_types::session::reference::SessionGlance>,
                 AgentError,
             >,
         >;
 
         async fn handle(
             &mut self,
-            msg: GetSessionTurnPreview,
+            msg: GetSessionGlance,
             ctx: &mut Context<Self, Self::Reply>,
         ) -> Self::Reply {
             let config = self.shared_state.config.clone();
@@ -2081,12 +2081,15 @@ mod remote_impl {
                 ) {
                     return Ok(None);
                 }
-                querymt_agent_services::session::turns::last_turn_preview(
-                    &**config.event_sink.journal(),
-                    &msg.session_id,
-                )
-                .await
-                .map_err(|error| AgentError::Internal(error.to_string()))
+                Ok(Some(
+                    querymt_agent_services::session::turns::session_glance(
+                        config.provider.history_store().as_ref(),
+                        config.storage.view_store().as_deref(),
+                        &**config.event_sink.journal(),
+                        &msg.session_id,
+                    )
+                    .await,
+                ))
             })
         }
     }
@@ -3142,7 +3145,7 @@ mod remote_impl {
     );
     remote_node_msg_impl!(ForkRemoteSession, "querymt::ForkRemoteSession");
     remote_node_msg_impl!(ListRemoteSessions, "querymt::ListRemoteSessions");
-    remote_node_msg_impl!(GetSessionTurnPreview, "querymt::GetSessionTurnPreview");
+    remote_node_msg_impl!(GetSessionGlance, "querymt::GetSessionGlance");
     remote_node_msg_impl!(
         GetRemoteSessionLifecycle,
         "querymt::GetRemoteSessionLifecycle"
