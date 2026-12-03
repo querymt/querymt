@@ -97,7 +97,7 @@ invariant when touching the projection (see [sessions.md](sessions.md)). Markdow
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
 turn diffs `src/ui/turn_diff.rs`, slash commands `src/ui/slash.rs`.
 
-Verified session UUIDs in user and assistant Markdown open in the current pane, with Back to the source. The hover card starts with archive, resolution, and task progress, then title and location. A sustained hover requests compact status and the last completed turn via `querymt/session/lookup`; mesh previews are scoped to that hover. The tooltip's visible prepaint owns the hover lifetime, not the cached text widget tooltip. A transit hover, an unknown UUID, or an older agent does not request a preview.
+Verified session UUIDs in user and assistant Markdown open in the current pane, with Back to the source. The hover card starts with the title, then a compact row with local or remote location, task progress, and resolution, archive, and pin icons. The `You` and `Agent` excerpts use different theme accents. A sustained hover requests compact status and the last completed turn via `querymt/session/lookup`; mesh previews are scoped to that hover. The tooltip's visible prepaint owns the hover lifetime, not the cached text widget tooltip. A transit hover, an unknown UUID, or an older agent does not request a preview.
 
 ## Mermaid diagrams
 

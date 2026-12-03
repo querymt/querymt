@@ -327,7 +327,7 @@ impl ReferenceGlance {
 }
 
 impl Render for ReferenceGlance {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let Some((summary, store)) = self.current(cx) else {
             return div();
@@ -366,28 +366,14 @@ impl Render for ReferenceGlance {
                 .unwrap_or(u32::MAX),
             })
         });
-        let delegate = summary.fork_origin.as_deref() == Some("delegation");
-        let icon = if delegate {
-            IconName::Bot
-        } else if summary.remote.is_some() {
-            IconName::Network
-        } else {
-            IconName::Monitor
-        };
-        let kind = if delegate { "delegate" } else { "session" };
-        let location = match &summary.remote {
-            Some(owner) => format!(
-                "Remote {kind} on {}",
-                owner.label.as_deref().unwrap_or(&owner.node_id)
-            ),
-            None => format!("Local {kind}"),
-        };
+        let pinned = data
+            .and_then(|data| data.status.pinned)
+            .or_else(|| store_read.known_reference_pin(summary));
         let title = summary.display_title();
         let mut card = v_flex()
             .debug_selector(|| "session-glance".into())
-            .w(px(340.))
-            .max_w_full()
-            .gap_2()
+            .w(px(340.).min((window.viewport_size().width - px(16.)).max(px(0.))))
+            .gap_1p5()
             .rounded_md()
             .border_1()
             .border_color(p.border)
@@ -395,19 +381,15 @@ impl Render for ReferenceGlance {
             .p_2()
             .text_xs()
             .text_color(p.text)
-            .child(glance_status_row(lifecycle, tasks, p))
             .child(
-                v_flex()
+                div()
+                    .debug_selector(|| "session-glance-title".into())
                     .min_w_0()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .text_color(p.muted)
-                            .child(kit::icon(icon, 12., p.muted))
-                            .child(location),
-                    ),
-            );
+                    .line_clamp(2)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(glance_status_row(summary, lifecycle, pinned, tasks, p));
         if let Some(turn) = data.and_then(|data| data.last_turn.as_ref()) {
             let mut section = v_flex()
                 .debug_selector(|| "session-glance-turn".into())
@@ -416,15 +398,31 @@ impl Render for ReferenceGlance {
                 .border_t_1()
                 .border_color(p.border)
                 .child(div().text_color(p.muted).child("Last completed turn"));
-            for (label, excerpt) in [
-                ("You", &turn.prompt_excerpt),
-                ("Assistant", &turn.reply_excerpt),
+            for (label, selector, color, excerpt) in [
+                ("You", "session-glance-you", p.accent, &turn.prompt_excerpt),
+                (
+                    "Agent",
+                    "session-glance-agent",
+                    p.success,
+                    &turn.reply_excerpt,
+                ),
             ] {
                 if let Some(excerpt) = excerpt {
                     section = section.child(
                         div()
+                            .debug_selector(move || selector.into())
+                            .min_w_0()
                             .whitespace_normal()
-                            .child(format!("{label}: {excerpt}")),
+                            .border_l_2()
+                            .border_color(color.opacity(0.45))
+                            .pl_2()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color)
+                                    .child(label),
+                            )
+                            .child(div().child(excerpt.clone())),
                     );
                 }
             }
@@ -490,28 +488,33 @@ impl Render for ReferenceGlance {
 }
 
 fn glance_status_row(
+    summary: &SessionSummary,
     lifecycle: Option<(bool, bool)>,
+    pinned: Option<bool>,
     tasks: Option<GlanceTasks>,
     p: Palette,
 ) -> Div {
-    let mut row = h_flex().gap_2().flex_wrap().text_color(p.muted);
-    if let Some((archived, resolved)) = lifecycle {
-        row = row
-            .child(if archived { "Archived" } else { "Not archived" })
-            .child(if resolved { "Resolved" } else { "Unresolved" });
-    } else {
-        row = row.child("Lifecycle unknown");
-    }
+    let (location_icon, location) = match &summary.remote {
+        Some(owner) => (
+            IconName::Network,
+            format!(
+                "Remote: {}",
+                owner.label.as_deref().unwrap_or(&owner.node_id)
+            ),
+        ),
+        None => (IconName::Monitor, "Local".to_owned()),
+    };
     let task_status = match tasks {
-        None => h_flex().child("Tasks unknown"),
-        Some(tasks) if tasks.total == 0 => h_flex().child("No tasks"),
+        None => div().truncate().child("Tasks unknown"),
+        Some(tasks) if tasks.total == 0 => div().truncate().child("No tasks"),
         Some(tasks) => {
             let done = tasks.done.min(tasks.total);
             let active = tasks.active.min(tasks.total - done);
             let mut bar = h_flex()
                 .debug_selector(|| "session-glance-tasks".into())
                 .gap(px(2.))
-                .w(px(56.))
+                .w(px(48.))
+                .flex_shrink_0()
                 .h(px(4.));
             if tasks.total <= 12 {
                 for i in 0..tasks.total {
@@ -533,13 +536,69 @@ fn glance_status_row(
                         .w(relative(done as f32 / tasks.total as f32)),
                 );
             }
-            h_flex()
-                .gap_1p5()
-                .child(bar)
-                .child(format!("{done}/{} tasks", tasks.total))
+            h_flex().min_w_0().gap_1p5().child(bar).child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(format!("{done}/{} tasks", tasks.total)),
+            )
         }
     };
-    row.child(task_status)
+    let (archived, resolved) = lifecycle.unzip();
+    let mut flags = h_flex()
+        .debug_selector(|| "session-glance-flags".into())
+        .gap_1p5()
+        .flex_shrink_0();
+    if let Some(resolved) = resolved {
+        flags = flags.child(kit::icon(
+            if resolved {
+                IconName::CircleCheck
+            } else {
+                IconName::Circle
+            },
+            12.,
+            if resolved { p.success } else { p.dim },
+        ));
+    }
+    if let Some(archived) = archived {
+        flags = flags.child(kit::icon(
+            IconName::Archive,
+            12.,
+            if archived { p.muted } else { p.dim },
+        ));
+    }
+    if let Some(pinned) = pinned {
+        flags = flags.child(kit::icon(
+            if pinned {
+                IconName::Pin
+            } else {
+                IconName::PinOff
+            },
+            12.,
+            if pinned { p.accent } else { p.dim },
+        ));
+    }
+    h_flex()
+        .debug_selector(|| "session-glance-status".into())
+        .min_w_0()
+        .w_full()
+        .gap_2()
+        .text_color(p.muted)
+        .child(
+            h_flex()
+                .debug_selector(|| "session-glance-location".into())
+                .min_w_0()
+                .flex_1()
+                .gap_1()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(kit::icon(location_icon, 12., p.muted)),
+                )
+                .child(div().min_w_0().truncate().child(location)),
+        )
+        .child(div().min_w_0().max_w(px(144.)).child(task_status))
+        .child(flags)
 }
 
 /// Render-only Markdown, with source offsets for copying the original table.
@@ -2182,7 +2241,7 @@ mod tests {
                 let pair = store.rpc_for_test(agent);
                 let rt = store.runtime_mut_for_test(agent);
                 rt.capabilities = Some(json!({"methods": ["querymt/session/lookup"]}));
-                rt.sessions.push(SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "title": "Remote target", "cwd": "/other", "_meta": {"location": "remote", "nodeId": "owner"}})));
+                rt.sessions.push(SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "title": "Remote target", "cwd": "/other", "_meta": {"location": "remote", "nodeId": "owner", "nodeLabel": format!("{}.example.test", "very-long-hostname-".repeat(16))}})));
                 pair
             });
             doc.update(cx, |doc, cx| {
@@ -2226,10 +2285,30 @@ mod tests {
             advance(cx);
             let first = read();
             assert_eq!(first["params"]["includeLastTurn"], true);
-            rpc.handle(&json!({"id": first["id"], "result": {"sessions": [{"sessionId": id, "status": "found", "location": "remote", "owner": {"nodeId": "owner"}, "title": "Remote target", "cwd": "/other", "lastTurn": {"completedAt": "2026-01-01T00:00:00Z", "replyExcerpt": "first hover"}, "glanceStatus": {"lifecycle": {"archived": true, "resolved": false}, "tasks": {"done": 2, "active": 0, "total": 2}}}]}}).to_string());
+            rpc.handle(&json!({"id": first["id"], "result": {"sessions": [{"sessionId": id, "status": "found", "location": "remote", "owner": {"nodeId": "owner"}, "title": "Remote target", "cwd": "/other", "lastTurn": {"completedAt": "2026-01-01T00:00:00Z", "promptExcerpt": "opening prompt", "replyExcerpt": "first hover"}, "glanceStatus": {"lifecycle": {"archived": true, "resolved": false}, "pinned": true, "tasks": {"done": 2, "active": 0, "total": 2}}}]}}).to_string());
             frames(cx, handle);
-            assert!(has(cx, "session-glance-turn"));
-            assert!(has(cx, "session-glance-tasks"));
+            let bounds = |cx: &mut TestAppContext, selector: &'static str| {
+                VisualTestContext::from_window(handle, cx)
+                    .debug_bounds(selector)
+                    .unwrap()
+            };
+            let title = bounds(cx, "session-glance-title");
+            let status = bounds(cx, "session-glance-status");
+            let location = bounds(cx, "session-glance-location");
+            let tasks = bounds(cx, "session-glance-tasks");
+            let flags = bounds(cx, "session-glance-flags");
+            assert!(title.bottom() <= status.top());
+            assert!(location.right() <= tasks.left() && tasks.right() <= flags.left());
+            for group in [location, tasks, flags] {
+                assert!(group.top() >= status.top() && group.bottom() <= status.bottom());
+            }
+            assert!(
+                flags.right() <= status.right(),
+                "long host cannot displace the icons"
+            );
+            let you = bounds(cx, "session-glance-you");
+            let agent = bounds(cx, "session-glance-agent");
+            assert!(status.bottom() <= you.top() && you.bottom() <= agent.top());
             mouse(cx, 4., 180.);
             assert!(!has(cx, "session-glance-turn"));
             mouse(cx, 30., 10.);
