@@ -11,7 +11,7 @@ use querymt_remote::{
 pub async fn bootstrap_mesh_runtime(
     config: &MeshRuntimeConfig,
 ) -> Result<MeshRuntimeHandle, MeshError> {
-    querymt_remote::bootstrap_mesh_runtime_guarded(config).await
+    querymt_remote::bootstrap_mesh_runtime(config).await
 }
 
 /// Join or reconnect via an invite using the default endpoint settings.

@@ -1061,7 +1061,6 @@ mod event_forwarder_stub {
 #[cfg(all(test, feature = "remote"))]
 mod node_manager_tests {
     use super::*;
-    use crate::agent::messages::GetMode;
     use crate::agent::remote::node_manager::{
         AdmissionRequest, AdmissionResponse, CreateRemoteSchedule, CreateRemoteSession,
         DeleteRemoteSchedule, ForkRemoteSession, GetNodeInfo, ListRemoteSchedules,
@@ -1106,6 +1105,7 @@ mod node_manager_tests {
             Arc::new(parking_lot::Mutex::new(None)),
         );
         let actor_ref = RemoteNodeManager::spawn(nm);
+        crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &actor_ref);
         (actor_ref, config, td)
     }
 
@@ -1155,8 +1155,8 @@ mod node_manager_tests {
             mesh_name: invite.grant.mesh_name,
             peer_id: joiner.to_string(),
         };
-        let SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes))) = ingress
-            .handle_legacy(
+        let Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes)))) = ingress
+            .handle_v1(
                 libp2p::PeerId::random(),
                 node_ask::<RemoteNodeManager, _>(actor.id(), &request),
             )
@@ -1529,7 +1529,7 @@ mod node_manager_tests {
                 .len(),
             1
         );
-        use crate::session::domain_schedule::{ScheduleOrigin, SchedulePeerProtocol};
+        use crate::session::domain_schedule::ScheduleOrigin;
         for id in [&created.session_id, &forked.session_id] {
             assert_eq!(
                 history_store.get_session(id).await.unwrap().unwrap().cwd,
@@ -1540,7 +1540,6 @@ mod node_manager_tests {
                 Some(ScheduleOrigin::Peer {
                     host: host.to_string(),
                     peer: peer.to_string(),
-                    protocol: SchedulePeerProtocol::V1,
                 })
             );
         }
@@ -1585,7 +1584,6 @@ mod node_manager_tests {
             ScheduleOrigin::Peer {
                 host: host.to_string(),
                 peer: peer.to_string(),
-                protocol: SchedulePeerProtocol::V1,
             }
         );
         let pause = || {
@@ -1600,14 +1598,14 @@ mod node_manager_tests {
             ingress.handle_v1(peer, pause()).await,
             Ok(SwarmResponse::Ask(Ok(_)))
         ));
-        // The CAS revision and wire protocol are not the schedule owner's identity.
+        // The CAS revision is not the schedule owner's identity.
         *store.1.lock() = PeerGrantState {
             revision: Uuid::now_v7(),
             grant: PeerGrant::Full,
         };
-        let SwarmResponse::Ask(Ok(bytes)) = ingress.handle_legacy(peer, list_schedules()).await
+        let Ok(SwarmResponse::Ask(Ok(bytes))) = ingress.handle_v1(peer, list_schedules()).await
         else {
-            panic!("the same peer must see its schedule on the other wire protocol");
+            panic!("the same peer must see its schedule after the grant revision changed");
         };
         assert_eq!(
             rmp_serde::from_slice::<ListRemoteSchedulesResponse>(&bytes)
@@ -1623,8 +1621,8 @@ mod node_manager_tests {
             },
         );
         assert!(matches!(
-            ingress.handle_legacy(peer, deletion).await,
-            SwarmResponse::Ask(Ok(_))
+            ingress.handle_v1(peer, deletion).await,
+            Ok(SwarmResponse::Ask(Ok(_)))
         ));
 
         *store.1.lock() = PeerGrantState {
@@ -1795,20 +1793,6 @@ mod node_manager_tests {
             Err(SharingRejection::Denied)
         ));
         set_grant(PeerGrant::Full);
-        let legacy_cancel = kameo::remote::messaging::SwarmRequest::Ask {
-            actor_id: session.id(),
-            actor_remote_id: "querymt::SessionActor".into(),
-            message_remote_id: "querymt::Cancel".into(),
-            payload: vec![0x90], // Legacy MessagePack unit struct.
-            mailbox_timeout: None,
-            reply_timeout: None,
-            immediate: false,
-        };
-        assert!(matches!(
-            ingress.handle_legacy(peer, legacy_cancel).await,
-            SwarmResponse::Ask(Err(RemoteSendError::UnknownMessage { .. }))
-        ));
-
         let mut prompt = Prompt::new(crate::acp::protocol::PromptRequest::new(id.clone(), vec![]));
         let legacy_payload = rmp_serde::to_vec_named(&prompt).unwrap();
         prompt.authority = crate::agent::session_actor::PeerTurn::test_authority(
@@ -1927,13 +1911,7 @@ mod node_manager_tests {
         assert!(!events.iter().any(|event| matches!(&event.kind,
             AgentEventKind::QueuedInputStarted { input_id, .. } if input_id == &peer_input)));
 
-        // A session turn in the legacy wire format is refused, whatever the
-        // grant: it carries no session id.
         set_grant(PeerGrant::Full);
-        assert!(matches!(
-            ingress.handle_legacy(peer, queue()).await,
-            SwarmResponse::Ask(Err(RemoteSendError::UnknownMessage { .. }))
-        ));
         wait_idle().await;
         stream.flush().await;
         assert!(history.get_history(&id).await.unwrap().is_empty());
@@ -1954,7 +1932,7 @@ mod node_manager_tests {
 
         let (config, dir) = test_agent_config().await;
         let mesh = bootstrap_guarded_lan(&dir).await;
-        let store = mesh.quota_store().unwrap();
+        let store = mesh.quota_store();
         let peer = *mesh.peer_id();
         let key = PeerGrantKey {
             host: querymt_remote::NodeId::from_peer_id(peer),
@@ -2002,7 +1980,7 @@ mod node_manager_tests {
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
-        let ingress = mesh.inbound_router().unwrap();
+        let ingress = mesh.inbound_router();
         // The reference of session A now belongs to session B.
         not_delivered_actor_not_running(
             ingress
@@ -2026,7 +2004,7 @@ mod node_manager_tests {
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
-        let ingress = mesh.inbound_router().unwrap();
+        let ingress = mesh.inbound_router();
         let local = SessionActorRef::Local(session.clone());
         let before = local.get_mode().await.unwrap();
         assert_ne!(before, AgentMode::Plan);
@@ -2053,7 +2031,7 @@ mod node_manager_tests {
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
-        let ingress = mesh.inbound_router().unwrap();
+        let ingress = mesh.inbound_router();
         let response = ingress
             .handle_v1(
                 peer,
@@ -2086,7 +2064,7 @@ mod node_manager_tests {
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (mesh, session, peer, _dir) = session_owner_fixture(TEST_SESSION).await;
-        let ingress = mesh.inbound_router().unwrap();
+        let ingress = mesh.inbound_router();
         let request = |message_remote_id: &'static str, payload: Vec<u8>| SwarmRequest::Ask {
             actor_id: session.id(),
             actor_remote_id: "querymt::SessionActor".into(),
@@ -2136,10 +2114,10 @@ mod node_manager_tests {
         use querymt_remote::mesh_ingress::MeshIngress;
 
         let (mesh, session, peer, _dir) = session_owner_fixture("session-b").await;
-        let ingress = mesh.inbound_router().unwrap();
+        let ingress = mesh.inbound_router();
         let local = SessionActorRef::Local(session.clone());
         let before = local.get_mode().await.unwrap();
-        // The legacy wire format: the bare message, no session id.
+        // The bare message, without the session id the owner requires.
         let legacy = || SwarmRequest::Ask {
             actor_id: session.id(),
             actor_remote_id: "querymt::SessionActor".into(),
@@ -2152,10 +2130,6 @@ mod node_manager_tests {
             reply_timeout: None,
             immediate: false,
         };
-        assert!(matches!(
-            ingress.handle_legacy(peer, legacy()).await,
-            SwarmResponse::Ask(Err(RemoteSendError::UnknownMessage { .. }))
-        ));
         assert!(matches!(
             ingress.handle_v1(peer, legacy()).await,
             Ok(SwarmResponse::Ask(Err(_)))
@@ -2174,7 +2148,7 @@ mod node_manager_tests {
         let (config, dir) = test_agent_config().await;
         let mesh = bootstrap_guarded_lan(&dir).await;
         let peer = *mesh.peer_id();
-        let store = mesh.quota_store().unwrap();
+        let store = mesh.quota_store();
         let key = PeerGrantKey {
             host: NodeId::from_peer_id(peer),
             peer: NodeId::from_peer_id(peer),
@@ -2252,7 +2226,7 @@ mod node_manager_tests {
             let (owner, owner_dir) = test_agent_config().await;
             let mesh = bootstrap_guarded_lan(&owner_dir).await;
             let peer = *mesh.peer_id();
-            let store = mesh.quota_store().unwrap();
+            let store = mesh.quota_store();
             let key = PeerGrantKey {
                 host: NodeId::from_peer_id(peer),
                 peer: NodeId::from_peer_id(peer),
@@ -2455,8 +2429,8 @@ mod node_manager_tests {
 
         let (config, dir) = test_agent_config().await;
         let owner_mesh = bootstrap_guarded_lan(&dir).await;
-        let ingress = owner_mesh.inbound_router().unwrap();
-        let store = owner_mesh.quota_store().unwrap();
+        let ingress = owner_mesh.inbound_router();
+        let store = owner_mesh.quota_store();
         // Kameo exports fixture actors with the single process-local peer ID.
         let peer = *owner_mesh.peer_id();
         let key = PeerGrantKey {
@@ -2947,16 +2921,15 @@ mod node_manager_tests {
         );
     }
 
-    /// A guarded owner dispatches only routed messages, so every wire message a
-    /// node manager or session declares must have a route, and each route must
-    /// require the access pinned here. Widening a route's access, or routing a
-    /// new message, has to update this table on purpose.
+    /// A node dispatches only routed messages, and each route must require the
+    /// access pinned here. Widening a route's access, or routing a new message,
+    /// has to update this table on purpose.
     #[tokio::test]
-    async fn guarded_routes_cover_every_declared_wire_message() {
+    async fn guarded_routes_match_the_pinned_access_table() {
         use crate::agent::remote::remote_actor_impl::register_session_routes;
-        use kameo::remote::{_internal, RemoteActor};
+        use kameo::remote::RemoteActor;
         use querymt_remote::mesh_ingress::InboundAccess::{Filesystem, Full, Identity, Sessions};
-        use std::collections::{BTreeMap, BTreeSet};
+        use std::collections::BTreeMap;
 
         let expected_node_manager = BTreeMap::from([
             ("querymt::AdmissionRequest", Identity),
@@ -3019,13 +2992,9 @@ mod node_manager_tests {
 
         let (config, dir) = test_agent_config().await;
         let mesh = bootstrap_guarded_lan(&dir).await;
-        let router = mesh.inbound_router().unwrap();
+        let router = mesh.inbound_router();
         let (manager, _, _manager_dir) = spawn_test_node_manager_no_mesh().await;
-        RemoteNodeManager::register_guarded_discovery(
-            router,
-            mesh.quota_store().unwrap().clone(),
-            &manager,
-        );
+        RemoteNodeManager::register_guarded_discovery(router, mesh.quota_store().clone(), &manager);
         let (SessionActorRef::Local(session), id) =
             spawn_test_session_with_id(config, "route-coverage").await
         else {
@@ -3046,19 +3015,6 @@ mod node_manager_tests {
             ),
         ] {
             let routed: BTreeMap<_, _> = router.registered_messages(actor_id).into_iter().collect();
-            let declared: BTreeSet<_> = _internal::REMOTE_MESSAGES
-                .iter()
-                .filter(|(id, _)| id.actor_remote_id == actor)
-                .map(|(id, _)| id.message_remote_id)
-                .collect();
-            let unrouted: Vec<_> = declared
-                .iter()
-                .filter(|message| !routed.contains_key(*message))
-                .collect();
-            assert!(
-                unrouted.is_empty(),
-                "{actor} declares wire messages without a guarded route: {unrouted:?}"
-            );
             assert_eq!(
                 &routed, expected,
                 "{actor} guarded routes differ from the pinned access table"
@@ -3132,8 +3088,8 @@ mod node_manager_tests {
 
         let (config, dir) = test_agent_config().await;
         let mesh = bootstrap_guarded_lan(&dir).await;
-        let router = mesh.inbound_router().unwrap();
-        let store = mesh.quota_store().unwrap();
+        let router = mesh.inbound_router();
+        let store = mesh.quota_store();
         let peer = libp2p::PeerId::random();
         let key = PeerGrantKey {
             host: querymt_remote::NodeId::from_peer_id(*mesh.peer_id()),
@@ -3291,8 +3247,8 @@ mod node_manager_tests {
             &handle, &mesh,
         )
         .await;
-        let router = mesh.inbound_router().unwrap();
-        let store = mesh.quota_store().unwrap();
+        let router = mesh.inbound_router();
+        let store = mesh.quota_store();
         let peer = libp2p::PeerId::random();
         let key = PeerGrantKey {
             host: querymt_remote::NodeId::from_peer_id(*mesh.peer_id()),
@@ -3374,9 +3330,7 @@ mod node_manager_tests {
 
     async fn verify_schedule_after_scheduler_restart(peer_origin: bool) {
         use crate::scheduler::{SchedulerActor, SchedulerConfig};
-        use crate::session::domain_schedule::{
-            ScheduleOrigin, SchedulePeerProtocol, ScheduleState,
-        };
+        use crate::session::domain_schedule::{ScheduleOrigin, ScheduleState};
         use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
 
         let (config, dir) = test_agent_config().await;
@@ -3406,7 +3360,7 @@ mod node_manager_tests {
         let original_scheduler = handle.scheduler_handle.lock().take().unwrap();
         original_scheduler.shutdown().await;
 
-        let store = mesh.quota_store().unwrap();
+        let store = mesh.quota_store();
         let key = PeerGrantKey {
             host: querymt_remote::NodeId::from_peer_id(*mesh.peer_id()),
             peer: querymt_remote::NodeId::from_peer_id(libp2p::PeerId::random()),
@@ -3426,7 +3380,6 @@ mod node_manager_tests {
             schedule.config.origin = ScheduleOrigin::Peer {
                 host: key.host.to_string(),
                 peer: key.peer.to_string(),
-                protocol: SchedulePeerProtocol::V1,
             };
             repo.update_schedule(schedule).await.unwrap();
             use querymt_remote::peer_access::quota::{
@@ -3497,13 +3450,13 @@ mod node_manager_tests {
     async fn held_scheduled_turn_survives_quota_edit_but_not_revocation() {
         use crate::agent::messages::{GetRuntimeStatus, ScheduledPrompt};
         use crate::error::AgentError;
-        use crate::session::domain_schedule::{ScheduleOrigin, SchedulePeerProtocol};
+        use crate::session::domain_schedule::ScheduleOrigin;
         use querymt_remote::NodeId;
         use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
 
         let (config, dir) = test_agent_config().await;
         let mesh = bootstrap_guarded_lan(&dir).await;
-        let store = mesh.quota_store().unwrap();
+        let store = mesh.quota_store();
         let key = PeerGrantKey {
             host: NodeId::from_peer_id(*mesh.peer_id()),
             peer: NodeId::from_peer_id(libp2p::PeerId::random()),
@@ -3545,11 +3498,7 @@ mod node_manager_tests {
         let actor = SessionActor::spawn(
             SessionActor::new(config.clone(), sid.clone(), runtime).with_mesh(Some(mesh.clone())),
         );
-        let origin = |host, peer, protocol| ScheduleOrigin::Peer {
-            host,
-            peer,
-            protocol,
-        };
+        let origin = |host, peer| ScheduleOrigin::Peer { host, peer };
         let message = |origin| ScheduledPrompt {
             schedule_public_id: "fixture-schedule".into(),
             turn_id: querymt_agent_core::model::TurnId::new(),
@@ -3565,21 +3514,8 @@ mod node_manager_tests {
             ))
         };
         for rejected in [
-            origin(
-                libp2p::PeerId::random().to_string(),
-                key.peer.to_string(),
-                SchedulePeerProtocol::V1,
-            ),
-            origin(
-                key.host.to_string(),
-                "invalid peer ID".into(),
-                SchedulePeerProtocol::V1,
-            ),
-            origin(
-                key.host.to_string(),
-                key.peer.to_string(),
-                SchedulePeerProtocol::Legacy,
-            ),
+            origin(libp2p::PeerId::random().to_string(), key.peer.to_string()),
+            origin(key.host.to_string(), "invalid peer ID".into()),
         ] {
             denied(actor.ask(message(rejected)).await);
         }
@@ -3591,11 +3527,7 @@ mod node_manager_tests {
                 .active_run_id
                 .is_none()
         );
-        let saved = origin(
-            key.host.to_string(),
-            key.peer.to_string(),
-            SchedulePeerProtocol::V1,
-        );
+        let saved = origin(key.host.to_string(), key.peer.to_string());
         let start = actor.clone();
         let running = tokio::spawn(async move { start.ask(message(saved)).await });
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -3610,7 +3542,7 @@ mod node_manager_tests {
             }
         })
         .await
-        .expect("current V1 schedule must begin under its peer authority");
+        .expect("current schedule must begin under its peer authority");
         use querymt_remote::peer_access::quota::{QuotaEdit, QuotaLimit, QuotaScope, QuotaWindow};
         let revision = store
             .edit_quota(
@@ -3656,11 +3588,7 @@ mod node_manager_tests {
             .unwrap();
         denied(
             actor
-                .ask(message(origin(
-                    key.host.to_string(),
-                    key.peer.to_string(),
-                    SchedulePeerProtocol::V1,
-                )))
+                .ask(message(origin(key.host.to_string(), key.peer.to_string())))
                 .await,
         );
         assert!(history.get_history(&sid).await.unwrap().is_empty());
@@ -3675,14 +3603,14 @@ mod node_manager_tests {
     async fn peer_turn_runs_its_own_model_on_its_node_and_refuses_third_nodes() {
         use crate::agent::session_actor::{PeerTurn, TurnAuthority};
         use crate::error::AgentError;
-        use crate::session::domain_schedule::{ScheduleOrigin, SchedulePeerProtocol};
+        use crate::session::domain_schedule::ScheduleOrigin;
         use querymt_remote::NodeId;
         use querymt_remote::peer_access::{ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant};
 
         let (config, dir) = test_agent_config().await;
         let mesh = bootstrap_guarded_lan(&dir).await;
         config.provider.set_mesh(Some(mesh.clone()));
-        let store = mesh.quota_store().unwrap();
+        let store = mesh.quota_store();
         let key = PeerGrantKey {
             host: NodeId::from_peer_id(*mesh.peer_id()),
             peer: NodeId::from_peer_id(libp2p::PeerId::random()),
@@ -3707,7 +3635,6 @@ mod node_manager_tests {
                     ScheduleOrigin::Peer {
                         host: key.host.to_string(),
                         peer: key.peer.to_string(),
-                        protocol: SchedulePeerProtocol::V1,
                     },
                     Some(&mesh),
                 )
@@ -3863,7 +3790,7 @@ mod node_manager_tests {
         }
 
         async fn grant(&self, grant: querymt_remote::peer_access::PeerGrant) {
-            let store = self.mesh.quota_store().unwrap();
+            let store = self.mesh.quota_store();
             let current = store.grant(&self.key).await.unwrap();
             store
                 .replace_grant(&self.key, current.revision, grant)
@@ -3909,7 +3836,7 @@ mod node_manager_tests {
         ) -> Result<crate::session::provider::SessionHandle, crate::error::AgentError> {
             use crate::agent::session_actor::PeerTurn;
 
-            let store = self.mesh.quota_store().unwrap();
+            let store = self.mesh.quota_store();
             let peer = PeerTurn::test_peer_with_pass(
                 self.key.clone(),
                 store.grant(&self.key).await.unwrap().grant,
@@ -4169,7 +4096,7 @@ mod node_manager_tests {
     async fn below_full_a_third_node_needs_a_pass() {
         use crate::agent::session_actor::TurnAuthority;
         use crate::error::AgentError;
-        use crate::session::domain_schedule::{ScheduleOrigin, SchedulePeerProtocol};
+        use crate::session::domain_schedule::ScheduleOrigin;
 
         let fixture = ThirdNode::new("third-node-no-pass").await;
         fixture.grant(ThirdNode::sessions_only()).await;
@@ -4183,7 +4110,6 @@ mod node_manager_tests {
             ScheduleOrigin::Peer {
                 host: fixture.key.host.to_string(),
                 peer: fixture.key.peer.to_string(),
-                protocol: SchedulePeerProtocol::V1,
             },
             Some(&fixture.mesh),
         )
@@ -4219,8 +4145,8 @@ mod node_manager_tests {
 
         let (config, dir) = test_agent_config().await;
         let mesh = bootstrap_guarded_lan(&dir).await;
-        let router = mesh.inbound_router().unwrap();
-        let store = mesh.quota_store().unwrap();
+        let router = mesh.inbound_router();
+        let store = mesh.quota_store();
         let peer = libp2p::PeerId::random();
         let key = PeerGrantKey {
             host: NodeId::from_peer_id(*mesh.peer_id()),
@@ -4301,9 +4227,7 @@ mod node_manager_tests {
         use querymt_remote::peer_access::quota::{
             AttemptUsage, QuotaAttempt, QuotaEdit, QuotaLimit, QuotaScope, QuotaWindow,
         };
-        use querymt_remote::peer_access::{
-            ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant, SharingProtocol,
-        };
+        use querymt_remote::peer_access::{ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant};
         use serde_json::{Value, json};
 
         let (config, dir) = test_agent_config().await;
@@ -4312,8 +4236,8 @@ mod node_manager_tests {
         handle.set_mesh(mesh.clone());
         let refs = spawn_and_register_local_mesh_actors(&handle, &mesh).await;
         let node = refs.node_manager.id();
-        let router = mesh.inbound_router().unwrap();
-        let store = mesh.quota_store().unwrap();
+        let router = mesh.inbound_router();
+        let store = mesh.quota_store();
         let host = NodeId::from_peer_id(*mesh.peer_id());
         let recipient = libp2p::PeerId::random();
         let other = libp2p::PeerId::random();
@@ -4381,7 +4305,6 @@ mod node_manager_tests {
         let attempt = store
             .reserve(QuotaAttempt {
                 peer: key.clone(),
-                protocol: SharingProtocol::V1,
                 provider_id: "mock".into(),
                 model_id: "fixture".into(),
                 request_id: Uuid::now_v7(),
@@ -4468,7 +4391,7 @@ mod node_manager_tests {
             host: querymt_remote::NodeId::from_peer_id(*mesh.peer_id()),
             peer: querymt_remote::NodeId::from_peer_id(peer),
         };
-        let store = mesh.quota_store().unwrap();
+        let store = mesh.quota_store();
         store
             .replace_grant(
                 &key,
@@ -4493,7 +4416,6 @@ mod node_manager_tests {
         };
         let SwarmResponse::Ask(Ok(bytes)) = mesh
             .inbound_router()
-            .unwrap()
             .handle_v1(
                 peer,
                 node_ask::<RemoteNodeManager, _>(nm_ref.id(), &request),
@@ -4939,11 +4861,14 @@ mod node_manager_tests {
             other => panic!("expected DirectRemote handoff, got {other:?}"),
         };
 
-        let paged = crate::agent::remote::SessionActorRef::remote(
-            session_ref,
-            "test-peer".into(),
-            resp.session_id.clone(),
+        let paged = crate::agent::remote::test_helpers::fixtures::with_test_mesh(
+            crate::agent::remote::SessionActorRef::remote(
+                session_ref,
+                "test-peer".into(),
+                resp.session_id.clone(),
+            ),
         )
+        .await
         .get_event_stream()
         .await
         .expect("chunked remote history");
@@ -5109,7 +5034,19 @@ mod node_manager_tests {
             SessionHandoff::LookupOnly => panic!("expected direct handoff in mesh test"),
             SessionHandoff::NoAttachPath => panic!("expected attachable handoff in mesh test"),
         };
-        assert!(session_ref.ask(&GetMode).await.is_ok());
+        assert!(
+            crate::agent::remote::test_helpers::fixtures::with_test_mesh(
+                crate::agent::remote::SessionActorRef::remote(
+                    session_ref,
+                    "test-peer".into(),
+                    resp.session_id.clone(),
+                )
+            )
+            .await
+            .get_mode()
+            .await
+            .is_ok()
+        );
 
         let sessions = nm_ref
             .ask(ListRemoteSessions {

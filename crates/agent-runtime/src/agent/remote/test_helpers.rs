@@ -65,7 +65,7 @@ pub mod fixtures {
 
     // ── Single shared mesh ────────────────────────────────────────────────────
 
-    static TEST_MESH: OnceCell<MeshHandle> = OnceCell::const_new();
+    static TEST_MESH: OnceCell<querymt_remote::MeshRuntimeHandle> = OnceCell::const_new();
     static TEST_CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
     fn ensure_remote_test_config_dir() -> &'static PathBuf {
@@ -96,6 +96,11 @@ pub mod fixtures {
                 .to_peer_id(),
         )
         .to_string()
+    }
+
+    /// The test mesh if a test already started it.
+    pub fn existing_test_mesh() -> Option<&'static MeshHandle> {
+        TEST_MESH.get().map(|runtime| runtime.as_mesh_handle())
     }
 
     pub async fn get_test_mesh() -> &'static MeshHandle {
@@ -135,19 +140,126 @@ pub mod fixtures {
                             node_name: None,
                             peers: vec![],
                             auto_fallback: false,
-                            access: Default::default(),
+                            access: querymt_remote::peer_access::MeshAccessConfig {
+                                lan: querymt_remote::peer_access::PeerGrant::Full,
+                                ..Default::default()
+                            },
                         };
                         // Leak the tempdir so it lives for the entire process
                         // (the test mesh is a process-global singleton).
                         std::mem::forget(identity_dir);
-                        querymt_remote::bootstrap_mesh_handle(&cfg)
+                        let runtime = querymt_remote::bootstrap_mesh_runtime_with_policy(
+                            &cfg,
+                            std::sync::Arc::new(querymt_remote::MeshAccessStore::new(
+                                querymt_remote::MeshStateStore::in_memory(),
+                            )),
+                        )
+                        .await
+                        .expect("test mesh bootstrap failed");
+                        // The fixtures deliver in-process requests through the
+                        // inbound router as this node's own peer, with Full access.
+                        let mesh = runtime.as_mesh_handle();
+                        let node = NodeId::from_peer_id(*mesh.peer_id());
+                        mesh.quota_store()
+                            .replace_grant(
+                                &querymt_remote::peer_access::PeerGrantKey {
+                                    host: node.clone(),
+                                    peer: node,
+                                },
+                                uuid::Uuid::nil(),
+                                querymt_remote::peer_access::PeerGrant::Full,
+                            )
                             .await
-                            .expect("test mesh bootstrap failed")
+                            .expect("grant the test mesh to itself");
+                        runtime
                     })
                     .await
                     .expect("mesh bootstrap task panicked")
             })
             .await
+            .as_mesh_handle()
+    }
+
+    /// Ask an actor of this process the way a peer would: as the sharing
+    /// protocol delivers it, through the mesh's inbound router, as this node's
+    /// own peer (which `get_test_mesh` grants Full access). The actor's routes
+    /// must be registered on the router.
+    pub async fn ask_remote_with_timeout<A, M>(
+        mesh: &MeshHandle,
+        actor_ref: &kameo::actor::RemoteActorRef<A>,
+        msg: &M,
+        timeout: std::time::Duration,
+    ) -> Result<
+        <A::Reply as kameo::reply::Reply>::Ok,
+        querymt_remote::request_timeout::SharingAskError<<A::Reply as kameo::reply::Reply>::Error>,
+    >
+    where
+        A: kameo::Actor
+            + kameo::message::Message<M>
+            + kameo::remote::RemoteActor
+            + kameo::remote::RemoteMessage<M>,
+        M: serde::Serialize + Send + Sync + 'static,
+        <A::Reply as kameo::reply::Reply>::Ok: serde::de::DeserializeOwned,
+        <A::Reply as kameo::reply::Reply>::Error:
+            serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display,
+    {
+        use kameo::error::RemoteSendError;
+        use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
+        use querymt_remote::mesh_ingress::{MeshIngress, SharingCallError};
+        use querymt_remote::request_timeout::SharingAskError;
+
+        let actor_id = actor_ref.id();
+        let request = SwarmRequest::Ask {
+            actor_id,
+            actor_remote_id: <A as kameo::remote::RemoteActor>::REMOTE_ID.into(),
+            message_remote_id: <A as kameo::remote::RemoteMessage<M>>::REMOTE_ID.into(),
+            payload: rmp_serde::to_vec_named(msg).expect("serialize test request"),
+            mailbox_timeout: Some(timeout),
+            reply_timeout: Some(timeout),
+            immediate: false,
+        };
+        let response = mesh
+            .inbound_router()
+            .handle_v1(*mesh.peer_id(), request)
+            .await
+            .map_err(|rejection| SharingAskError::from(SharingCallError::Rejected(rejection)))?;
+        match response {
+            SwarmResponse::Ask(Ok(bytes)) => {
+                rmp_serde::from_slice(&bytes).map_err(|_| SharingCallError::UnexpectedReply.into())
+            }
+            SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes))) => {
+                let error = rmp_serde::from_slice(&bytes)
+                    .map_err(|error| RemoteSendError::DeserializeHandlerError(error.to_string()))?;
+                Err(RemoteSendError::HandlerError(error).into())
+            }
+            SwarmResponse::Ask(Err(error)) => Err(error
+                .map_err(|_| unreachable!("handler error handled above"))
+                .into()),
+            _ => Err(SharingCallError::UnexpectedReply.into()),
+        }
+    }
+
+    /// Give a remote session reference the test mesh to send on.
+    pub async fn with_test_mesh(
+        reference: crate::agent::remote::SessionActorRef,
+    ) -> crate::agent::remote::SessionActorRef {
+        match reference {
+            crate::agent::remote::SessionActorRef::Remote(mut remote) => {
+                remote.mesh = Some(Arc::new(get_test_mesh().await.clone()));
+                crate::agent::remote::SessionActorRef::Remote(remote)
+            }
+            other => other,
+        }
+    }
+
+    /// Serve a node manager of this process through the mesh's inbound router,
+    /// as an exported one is, so that requests over the sharing protocol reach it.
+    pub fn route_node_manager(mesh: &MeshHandle, actor: &ActorRef<RemoteNodeManager>) {
+        RemoteNodeManager::register_guarded_discovery(
+            mesh.inbound_router(),
+            mesh.quota_store().clone(),
+            actor,
+        );
     }
 
     // ── Minimal AgentConfig ───────────────────────────────────────────────────
@@ -312,13 +424,32 @@ pub mod fixtures {
             HOST.get_or_init(|| async {
                 mesh_runtime()
                     .spawn(async move {
-                        let fixture = Self::new().await;
-                        let name = crate::agent::remote::scope::scoped_provider_host(
-                            &crate::agent::remote::scope::MeshScopeId::lan_default(),
-                            mesh.peer_id(),
+                        let f = AgentConfigFixture::new().await;
+                        let backend =
+                            crate::agent::remote::provider_host_backend::provider_backend_from_config(
+                                f.config.clone(),
+                            );
+                        let catalog = querymt_remote::StaticCatalogBackend::provider_model(
+                            mesh.peer_id().to_string(),
+                            None,
+                            "nonexistent",
+                            "no-model",
                         );
-                        mesh.register_actor(fixture.actor_ref.clone(), name).await;
-                        fixture
+                        // Shared like an agent shares its providers: served through
+                        // the mesh's router as well as published under its name.
+                        let share = querymt_remote::ProviderShare::new(backend, Arc::new(catalog));
+                        let runtime = TEST_MESH.get().expect("the test mesh is started");
+                        share
+                            .register_scope(
+                                runtime,
+                                &crate::agent::remote::scope::MeshScopeId::lan_default(),
+                            )
+                            .await;
+                        Self {
+                            actor_ref: share.provider_host().clone(),
+                            _config: f.config,
+                            _tempdir: f._tempdir,
+                        }
                     })
                     .await
                     .expect("provider host registration task panicked")
@@ -389,6 +520,7 @@ pub mod fixtures {
                 Arc::new(parking_lot::Mutex::new(None)),
             );
             let actor_ref = RemoteNodeManager::spawn(nm);
+            route_node_manager(mesh, &actor_ref);
             Self {
                 actor_ref,
                 registry,
@@ -432,6 +564,11 @@ pub mod fixtures {
                 Arc::new(parking_lot::Mutex::new(None)),
             );
             let actor_ref = RemoteNodeManager::spawn(nm);
+            RemoteNodeManager::register_guarded_discovery(
+                mesh.inbound_router(),
+                mesh.quota_store().clone(),
+                &actor_ref,
+            );
 
             let dht_name = format!("scope::lan::default::node_manager::{}-{}", label, test_id);
             let registration_name = dht_name.clone();

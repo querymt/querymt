@@ -2510,7 +2510,10 @@ mod tests {
             .save_remote_session_bookmark(&test_bookmark(session_id, &peer))
             .await
             .unwrap();
-        let session_ref = SessionActorRef::remote(remote, "test-node".into(), session_id.into());
+        let session_ref = crate::agent::remote::test_helpers::fixtures::with_test_mesh(
+            SessionActorRef::remote(remote, "test-node".into(), session_id.into()),
+        )
+        .await;
 
         // Attach: one sync transfers the history.
         let sync = crate::agent::remote::event_backfill::RemoteSync::new(
@@ -3947,13 +3950,12 @@ mod tests {
 
     #[tokio::test]
     async fn owner_acp_loads_cold_peer_session_with_local_cwd() {
-        use crate::session::domain_schedule::{ScheduleOrigin, SchedulePeerProtocol};
+        use crate::session::domain_schedule::ScheduleOrigin;
 
         let (handle, storage, tmp) = handle_with_real_storage().await;
         let origin = ScheduleOrigin::Peer {
             host: "owner".into(),
             peer: "creator".into(),
-            protocol: SchedulePeerProtocol::V1,
         };
         let session = handle
             .config

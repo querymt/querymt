@@ -1270,10 +1270,7 @@ impl SessionHandle {
                 model: Some(&config.model),
                 session_id: Some(&self.session.public_id),
             };
-            if !third_node
-                || peer.protocol != querymt_remote::peer_access::SharingProtocol::V1
-                || pass.verify_now(&expect).is_err()
-            {
+            if !third_node || pass.verify_now(&expect).is_err() {
                 return Err(self.mesh_turn_denied(peer, "the model pass does not match this turn"));
             }
         }
@@ -1289,7 +1286,7 @@ impl SessionHandle {
                         "a third node's model needs a model pass or Full access",
                     ));
                 }
-            } else if !grant.allows_model(peer.protocol, &config.provider, &config.model) {
+            } else if !grant.allows_model(&config.provider, &config.model) {
                 return Err(self.mesh_turn_denied(peer, "the grant does not include the model"));
             }
         }
@@ -1471,13 +1468,12 @@ impl SessionHandle {
                     let mesh = self.provider.mesh_handle().ok_or_else(|| {
                         SessionError::InvalidOperation("mesh access store unavailable".into())
                     })?;
-                    let store = mesh
-                        .quota_store()
-                        .filter(|_| mesh.peer_id() == peer.key.host.as_peer_id())
-                        .cloned()
-                        .ok_or_else(|| {
-                            SessionError::InvalidOperation("mesh access store unavailable".into())
-                        })?;
+                    if mesh.peer_id() != peer.key.host.as_peer_id() {
+                        return Err(SessionError::InvalidOperation(
+                            "mesh access store unavailable".into(),
+                        ));
+                    }
+                    let store = mesh.quota_store().clone();
                     let mut built = built;
                     let quota_inputs = built.quota_inputs(*context_fallback);
                     built.provider = Arc::new(

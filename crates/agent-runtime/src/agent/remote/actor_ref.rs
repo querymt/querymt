@@ -76,9 +76,8 @@ impl RemoteSession {
     /// Over the sharing protocol the message travels as
     /// [`messages::ForSession`], so the owner can refuse a reference that now
     /// belongs to another session. Without a mesh handle (a bare reference in
-    /// tests) or on a mesh without access policy, the plain Kameo ask carries the
-    /// message alone. A mismatch of the message id, or an owner that does not
-    /// speak the sharing protocol while this mesh does, means the owner runs an
+    /// tests) the ask fails as unavailable. A mismatch of the message id, or an
+    /// owner that does not speak the sharing protocol, means the owner runs an
     /// incompatible build.
     ///
     /// # Errors
@@ -102,164 +101,29 @@ impl RemoteSession {
         WireOf<M>: serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display + Into<T>,
         T: RemoteCallError,
     {
-        use querymt_remote::peer_access::SharingProtocol;
-        use querymt_remote::request_timeout::{
-            RemoteAskFailure, SharingAskError, ask_sharing_v1_with_timeouts,
-        };
+        use querymt_remote::mesh_ingress::SharingCallError;
+        use querymt_remote::request_timeout::{RemoteAskFailure, SharingAskError, ask};
 
         let message_id = <SessionActor as kameo::remote::RemoteMessage<M>>::REMOTE_ID;
-        if let Some(result) = self.loopback_v1::<M>(&message, timeouts).await {
-            return result
-                .map_err(|failure| translate_failure(self.node(), message_id, timeouts, failure));
-        }
         let result: Result<_, RemoteAskFailure<WireOf<M>>> = match self.mesh.as_deref() {
-            Some(mesh) => {
-                let peer = self.actor_ref.id().peer_id().copied();
-                let protocol = match peer {
-                    Some(peer) => mesh.select_sharing_protocol(peer, timeouts.reply).await,
-                    None => Err(querymt_remote::mesh_ingress::SharingCallError::Unavailable),
-                };
-                match protocol {
-                    Ok(SharingProtocol::V1) => {
-                        ask_sharing_v1_with_timeouts::<SessionActor, messages::ForSession<M>, _, _>(
-                            mesh,
-                            &self.actor_ref,
-                            &messages::ForSession {
-                                session_id: self.session_id.clone(),
-                                message,
-                            },
-                            timeouts.mailbox,
-                            timeouts.reply,
-                        )
-                        .await
-                        .map_err(RemoteAskFailure::from)
-                    }
-                    // A guarded runtime negotiated the legacy format: the owner
-                    // does not speak the sharing protocol, so it runs a build
-                    // that cannot check the session id. Never send it a bare
-                    // session message.
-                    Ok(SharingProtocol::Legacy) if mesh.sharing_enabled() => Err(
-                        RemoteAskFailure::Transport(querymt_remote::RemoteTransportFailure::new(
-                            querymt_remote::RemoteTransportFailureKind::ProtocolMismatch,
-                            querymt_remote::DeliveryCertainty::NotDelivered,
-                            "session owner does not speak the sharing protocol",
-                        )),
-                    ),
-                    Ok(SharingProtocol::Legacy) => self
-                        .actor_ref
-                        .ask(&message)
-                        .mailbox_timeout(timeouts.mailbox)
-                        .reply_timeout(timeouts.reply)
-                        .send()
-                        .await
-                        .map_err(|error| RemoteAskFailure::from(error.map_err(WireOf::<M>::from))),
-                    Err(error) => Err(RemoteAskFailure::from(SharingAskError::<WireOf<M>>::from(
-                        error,
-                    ))),
-                }
-            }
-            None => self
-                .actor_ref
-                .ask(&message)
-                .mailbox_timeout(timeouts.mailbox)
-                .reply_timeout(timeouts.reply)
-                .send()
-                .await
-                .map_err(|error| RemoteAskFailure::from(error.map_err(WireOf::<M>::from))),
+            Some(mesh) => ask::<SessionActor, messages::ForSession<M>, _, _>(
+                mesh,
+                &self.actor_ref,
+                &messages::ForSession {
+                    session_id: self.session_id.clone(),
+                    message,
+                },
+                timeouts.mailbox,
+                timeouts.reply,
+            )
+            .await
+            .map_err(RemoteAskFailure::from),
+            // A bare reference has no transport to send on.
+            None => Err(RemoteAskFailure::from(SharingAskError::<WireOf<M>>::from(
+                SharingCallError::Unavailable,
+            ))),
         };
         result.map_err(|failure| translate_failure(self.node(), message_id, timeouts, failure))
-    }
-
-    /// Test seam: a guarded mesh cannot dial its own peer id, and a process
-    /// has one peer id, so a request to a session actor exported by this same
-    /// mesh is handed to its ingress as the sharing protocol would deliver it.
-    #[cfg(test)]
-    async fn loopback_v1<M>(
-        &self,
-        message: &M,
-        timeouts: CallTimeouts,
-    ) -> Option<
-        Result<
-            <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok,
-            querymt_remote::request_timeout::RemoteAskFailure<WireOf<M>>,
-        >,
-    >
-    where
-        SessionActor: kameo::message::Message<M>
-            + kameo::remote::RemoteMessage<M>
-            + kameo::remote::RemoteMessage<messages::ForSession<M>>,
-        M: serde::Serialize + Send + Sync + 'static,
-        <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok:
-            serde::de::DeserializeOwned,
-        <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error:
-            WireError,
-        WireOf<M>: serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display,
-    {
-        use kameo::error::RemoteSendError;
-        use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
-        use querymt_remote::mesh_ingress::{MeshIngress, SharingCallError};
-        use querymt_remote::request_timeout::{RemoteAskFailure, SharingAskError};
-
-        let mesh = self.mesh.as_deref()?;
-        let actor_id = self.actor_ref.id();
-        let peer = actor_id.peer_id().copied()?;
-        if peer != *mesh.peer_id() || !mesh.sharing_enabled() {
-            return None;
-        }
-        let router = mesh.inbound_router()?;
-        let payload = rmp_serde::to_vec_named(&messages::ForSession {
-            session_id: self.session_id.clone(),
-            message,
-        })
-        .expect("serialize session request");
-        let request = SwarmRequest::Ask {
-            actor_id,
-            actor_remote_id: <SessionActor as kameo::remote::RemoteActor>::REMOTE_ID.into(),
-            message_remote_id: <SessionActor as kameo::remote::RemoteMessage<M>>::REMOTE_ID.into(),
-            payload,
-            mailbox_timeout: Some(timeouts.mailbox),
-            reply_timeout: Some(timeouts.reply),
-            immediate: false,
-        };
-        let outcome: Result<_, SharingAskError<_>> = match router.handle_v1(peer, request).await {
-            Err(rejection) => Err(SharingCallError::Rejected(rejection).into()),
-            Ok(SwarmResponse::Ask(Ok(bytes))) => {
-                rmp_serde::from_slice(&bytes).map_err(|_| SharingCallError::UnexpectedReply.into())
-            }
-            Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes)))) => {
-                match rmp_serde::from_slice(&bytes) {
-                    Ok(error) => Err(RemoteSendError::HandlerError(error).into()),
-                    Err(error) => {
-                        Err(RemoteSendError::DeserializeHandlerError(error.to_string()).into())
-                    }
-                }
-            }
-            Ok(SwarmResponse::Ask(Err(error))) => Err(error
-                .map_err(|_| unreachable!("handler error handled above"))
-                .into()),
-            Ok(_) => Err(SharingCallError::UnexpectedReply.into()),
-        };
-        Some(outcome.map_err(RemoteAskFailure::from))
-    }
-
-    #[cfg(not(test))]
-    async fn loopback_v1<M>(
-        &self,
-        _message: &M,
-        _timeouts: CallTimeouts,
-    ) -> Option<
-        Result<
-            <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok,
-            querymt_remote::request_timeout::RemoteAskFailure<WireOf<M>>,
-        >,
-    >
-    where
-        SessionActor: kameo::message::Message<M>,
-        <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error:
-            WireError,
-        M: Send + 'static,
-    {
-        None
     }
 }
 

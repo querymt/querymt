@@ -11,7 +11,6 @@ use crate::stream_router_protocol::{
 };
 use kameo::Actor;
 use kameo::message::{Context, Message};
-use kameo::remote::_internal;
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
@@ -66,7 +65,7 @@ pub(crate) fn register_peer_relay(
     actor: &kameo::actor::ActorRef<ProviderStreamRouterActor>,
     host: libp2p::PeerId,
 ) {
-    use crate::mesh_ingress::{InboundAccess, InboundDelivery, PeerRequest};
+    use crate::mesh_ingress::{InboundAccess, PeerRequest};
 
     let weak = actor.downgrade();
     let relay = move |peer: PeerRequest, msg| {
@@ -84,7 +83,6 @@ pub(crate) fn register_peer_relay(
     };
     ingress.register::<ProviderStreamRouterActor, RoutedStreamRelayMessage, _, _, _, _>(
         actor_id,
-        InboundDelivery::LegacyTellV1Ask,
         InboundAccess::Identity,
         relay,
     );
@@ -710,91 +708,23 @@ impl kameo::remote::RemoteActor for ProviderStreamRouterActor {
     const REMOTE_ID: &'static str = "querymt::SessionStreamRouterActor";
 }
 
-#[_internal::linkme::distributed_slice(_internal::REMOTE_ACTORS)]
-#[linkme(crate = _internal::linkme)]
-static PROVIDER_STREAM_ROUTER_ACTOR_REG: (&'static str, _internal::RemoteActorFns) = (
-    <ProviderStreamRouterActor as kameo::remote::RemoteActor>::REMOTE_ID,
-    _internal::RemoteActorFns {
-        link: (|actor_id, sibling_id, sibling_remote_id| {
-            Box::pin(_internal::link::<ProviderStreamRouterActor>(
-                actor_id,
-                sibling_id,
-                sibling_remote_id,
-            ))
-        }) as _internal::RemoteLinkFn,
-        unlink: (|actor_id, sibling_id| {
-            Box::pin(_internal::unlink::<ProviderStreamRouterActor>(
-                actor_id, sibling_id,
-            ))
-        }) as _internal::RemoteUnlinkFn,
-        signal_link_died: (|dead_actor_id, notified_actor_id, stop_reason| {
-            Box::pin(_internal::signal_link_died::<ProviderStreamRouterActor>(
-                dead_actor_id,
-                notified_actor_id,
-                stop_reason,
-            ))
-        }) as _internal::RemoteSignalLinkDiedFn,
-    },
-);
-
 macro_rules! remote_router_msg_impl {
-    ($actor:ty, $msg_ty:ty, $remote_id:expr, $static_name:ident) => {
+    ($actor:ty, $msg_ty:ty, $remote_id:expr) => {
         impl kameo::remote::RemoteMessage<$msg_ty> for $actor {
             const REMOTE_ID: &'static str = $remote_id;
         }
-
-        #[_internal::linkme::distributed_slice(_internal::REMOTE_MESSAGES)]
-        #[linkme(crate = _internal::linkme)]
-        static $static_name: (
-            _internal::RemoteMessageRegistrationID<'static>,
-            _internal::RemoteMessageFns,
-        ) = (
-            _internal::RemoteMessageRegistrationID {
-                actor_remote_id: <$actor as kameo::remote::RemoteActor>::REMOTE_ID,
-                message_remote_id: <$actor as kameo::remote::RemoteMessage<$msg_ty>>::REMOTE_ID,
-            },
-            _internal::RemoteMessageFns {
-                ask: (|actor_id, msg, mailbox_timeout, reply_timeout| {
-                    Box::pin(_internal::ask::<$actor, $msg_ty>(
-                        actor_id,
-                        msg,
-                        mailbox_timeout,
-                        reply_timeout,
-                    ))
-                }) as _internal::RemoteAskFn,
-                try_ask: (|actor_id, msg, reply_timeout| {
-                    Box::pin(_internal::try_ask::<$actor, $msg_ty>(
-                        actor_id,
-                        msg,
-                        reply_timeout,
-                    ))
-                }) as _internal::RemoteTryAskFn,
-                tell: (|actor_id, msg, mailbox_timeout| {
-                    Box::pin(_internal::tell::<$actor, $msg_ty>(
-                        actor_id,
-                        msg,
-                        mailbox_timeout,
-                    ))
-                }) as _internal::RemoteTellFn,
-                try_tell: (|actor_id, msg| {
-                    Box::pin(_internal::try_tell::<$actor, $msg_ty>(actor_id, msg))
-                }) as _internal::RemoteTryTellFn,
-            },
-        );
     };
 }
 
 remote_router_msg_impl!(
     ProviderStreamRouterActor,
     RoutedStreamRelayMessage,
-    "querymt::RoutedStreamRelayMessage",
-    REG_ROUTED_STREAM_RELAY_MESSAGE
+    "querymt::RoutedStreamRelayMessage"
 );
 remote_router_msg_impl!(
     ProviderStreamRouterActor,
     GetRouterStatus,
-    "querymt::GetRouterStatus",
-    REG_GET_ROUTER_STATUS
+    "querymt::GetRouterStatus"
 );
 
 #[cfg(test)]
@@ -1397,7 +1327,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn heartbeat_during_gap_is_delivered_immediately_without_releasing_held_data() {
+    async fn heartbeat_while_sequenced_messages_are_held() {
         let router = fixture_router();
         let mut rx = router_with_consumer(&router, "r");
 
@@ -1432,6 +1362,40 @@ mod tests {
             rx.try_recv(),
             Ok(StreamRelayMessage::Chunk(StreamChunk::Text(t))) if t == "b"
         ));
+    }
+
+    #[tokio::test]
+    async fn connection_notice_before_the_first_batch() {
+        let router = fixture_router();
+        let mut rx = router_with_consumer(&router, "r");
+
+        // The notice has no sequence number: it is delivered at once.
+        router
+            .requests
+            .lock()
+            .get_mut("r")
+            .expect("request exists")
+            .route(
+                None,
+                StreamRelayMessage::TransportReconnected { buffered_chunks: 0 },
+            );
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(StreamRelayMessage::TransportReconnected { buffered_chunks: 0 })
+        ));
+        assert!(rx.try_recv().is_err(), "nothing else is pending");
+
+        // The batches that follow are delivered in host order, even when they
+        // arrive out of order.
+        deliver(&router, "r", 1, text("b"));
+        assert!(rx.try_recv().is_err(), "a held batch waits for the first");
+        deliver(&router, "r", 0, text("a"));
+        for expected in ["a", "b"] {
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(StreamRelayMessage::Chunk(StreamChunk::Text(t))) if t == expected
+            ));
+        }
     }
 
     // ---- gap detection ----

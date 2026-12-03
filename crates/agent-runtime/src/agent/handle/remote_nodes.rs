@@ -97,12 +97,9 @@ impl LocalAgentHandle {
         self.ensure_remote_node_cache_invalidation_task(&mesh);
 
         let local_peer_id = *mesh.peer_id();
-        // Protected counts and capabilities can change without a topology event.
-        let use_cache = mesh.inbound_router().is_none();
 
         let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
         let mut probes = NodeInfoProbes::new(mesh.clone());
-        let mut cached_nodes = Vec::new();
         let mut scheduled_cache_keys = std::collections::HashSet::new();
         // Probe each discovered node manager once, unless its info is cached.
         let mut schedule = |node_manager_ref: kameo::actor::RemoteActorRef<RemoteNodeManager>,
@@ -113,13 +110,9 @@ impl LocalAgentHandle {
                 log::debug!(
                     "list_remote_nodes: duplicate discovery for peer {peer_id:?} under '{source}'"
                 );
-            } else if let Some(info) = use_cache
-                .then(|| self.get_cached_remote_node(&cache_key))
-                .flatten()
-            {
-                log::debug!("list_remote_nodes: cache hit for peer {peer_id:?} under '{source}'");
-                cached_nodes.push(info);
             } else {
+                // Protected counts and capabilities can change without a
+                // topology event, so a listing always probes.
                 log::debug!(
                     "list_remote_nodes: enqueuing GetNodeInfo for peer {peer_id:?} under '{source}'"
                 );
@@ -236,9 +229,6 @@ impl LocalAgentHandle {
             match probe.result {
                 Ok(None) => {}
                 Ok(Some(info)) => {
-                    if use_cache {
-                        self.insert_cached_remote_node(probe.cache_key, info.clone());
-                    }
                     fetched_nodes.push(info);
                 }
                 Err(_) => {
@@ -256,7 +246,6 @@ impl LocalAgentHandle {
             }
         }
 
-        cached_nodes.extend(fetched_nodes);
-        cached_nodes
+        fetched_nodes
     }
 }

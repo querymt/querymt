@@ -528,7 +528,6 @@ struct RemoteScheduleFixture {
 #[cfg(feature = "remote")]
 impl RemoteScheduleFixture {
     async fn new(missing_session: bool) -> Self {
-        use querymt_remote::peer_access::SharingProtocol;
         use std::process::Stdio;
         use std::time::Duration;
 
@@ -600,11 +599,9 @@ impl RemoteScheduleFixture {
         })
         .await
         .expect("client did not discover the guarded node manager");
-        assert_eq!(
-            mesh.select_sharing_protocol(host_peer, config.request_timeout)
-                .await
-                .unwrap(),
-            SharingProtocol::V1
+        assert!(
+            mesh.sharing_protocol(host_peer).await.unwrap(),
+            "the host advertises the sharing protocol"
         );
         let client = RealStorageHandleFixture::new().await;
         client.handle.set_mesh(mesh.clone());
@@ -691,7 +688,7 @@ async fn remote_schedule_host_helper() {
     .expect("start guarded schedule host");
     let mesh = runtime.as_mesh_handle();
     host.handle.set_mesh(mesh.clone());
-    let store = mesh.quota_store().expect("guarded host policy store");
+    let store = mesh.quota_store();
     let key = PeerGrantKey {
         host: NodeId::from_peer_id(*mesh.peer_id()),
         peer: NodeId::from_peer_id(schedule_mesh_peer_id(&dir.join("client.key"))),

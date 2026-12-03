@@ -1,8 +1,8 @@
-//! Authenticated inbound boundary for legacy and grant-aware mesh requests.
+//! Authenticated inbound boundary for mesh requests.
 //!
-//! Kameo 0.22 drops caller identity before dispatch. A guarded mesh disables its
-//! original inbound messaging substreams. The legacy listener and the separate
-//! grant-aware protocol deliver authenticated caller identity to the same gate.
+//! Kameo 0.22 drops caller identity before dispatch. A mesh node disables kameo's
+//! inbound messaging substreams. The sharing protocol delivers the authenticated
+//! caller identity to the gate, which is the only way to reach a handler.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -11,7 +11,6 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kameo::error::RemoteSendError;
 use kameo::remote::{
     self,
     messaging::{SwarmRequest, SwarmResponse},
@@ -32,15 +31,14 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::provider_transport::MESH_MESSAGE_SIZE_MAXIMUM;
 
-const LEGACY_PROTOCOL: StreamProtocol = StreamProtocol::new("/kameo/messaging/1.0.0");
 const SHARING_PROTOCOL: StreamProtocol = StreamProtocol::new("/querymt/mesh-sharing/1");
 const MAX_IN_FLIGHT: usize = 100;
 
 mod router;
 mod wire;
-pub use router::{InboundAccess, InboundDelivery, InboundRouter, PeerRequest};
+pub use router::{InboundAccess, InboundRouter, PeerRequest};
 pub(crate) use wire::{ResponseSender, SharingRequest, SharingResponse, SharingWire};
-pub use wire::{SharingCallError, SharingRejection, is_legacy_access_denial};
+pub use wire::{SharingCallError, SharingRejection};
 
 #[cfg(test)]
 mod tests;
@@ -51,10 +49,7 @@ mod tests;
 /// request through another unguarded network path.
 #[async_trait]
 pub trait MeshIngress: Send + Sync + 'static {
-    /// Handle a request received on the legacy wire protocol.
-    async fn handle_legacy(&self, peer: PeerId, request: SwarmRequest) -> SwarmResponse;
-
-    /// Handle an actor operation negotiated on the grant-aware protocol.
+    /// Handle an actor operation received on the sharing protocol.
     async fn handle_v1(
         &self,
         _peer: PeerId,
@@ -108,8 +103,7 @@ pub(crate) trait InboundProtocol: Default + 'static {
 type Wire<P> = cbor::Behaviour<<P as InboundProtocol>::Request, <P as InboundProtocol>::Response>;
 type ReplyTask<R> = (rpc::InboundRequestId, Option<(rpc::ResponseChannel<R>, R)>);
 
-/// Each instance negotiates exactly one protocol. In particular, a sharing
-/// request never offers the legacy protocol as an outbound fallback.
+/// Each instance negotiates exactly one protocol.
 pub(crate) struct Inbound<P: InboundProtocol> {
     wire: Wire<P>,
     protocol: P,
@@ -161,10 +155,6 @@ impl<P: InboundProtocol> NetworkBehaviour for Inbound<P> {
         addresses: &[Multiaddr],
         role: Endpoint,
     ) -> Result<Vec<Multiaddr>, ConnectionDenied> {
-        if matches!(P::SUPPORT, ProtocolSupport::Inbound) {
-            // The legacy listener does not contribute addresses for outbound dials.
-            return Ok(Vec::new());
-        }
         self.wire
             .handle_pending_outbound_connection(id, peer, addresses, role)
     }
@@ -278,45 +268,6 @@ impl<P: InboundProtocol> NetworkBehaviour for Inbound<P> {
             }
         }
         Poll::Pending
-    }
-}
-
-pub(crate) type LegacyWire = Inbound<Legacy>;
-
-#[derive(Default)]
-pub(crate) struct Legacy;
-
-impl InboundProtocol for Legacy {
-    type Request = SwarmRequest;
-    type ActorRequest = SwarmRequest;
-    type Response = SwarmResponse;
-
-    const PROTOCOL: StreamProtocol = LEGACY_PROTOCOL;
-    const SUPPORT: ProtocolSupport = ProtocolSupport::Inbound;
-    const TASK_FAILURE: &'static str = "mesh ingress task failed";
-
-    fn receive(request: SwarmRequest) -> InboundRequest<SwarmRequest, SwarmResponse> {
-        InboundRequest::Dispatch(request)
-    }
-
-    async fn dispatch(
-        gate: &dyn MeshIngress,
-        peer: PeerId,
-        request: SwarmRequest,
-    ) -> SwarmResponse {
-        gate.handle_legacy(peer, request).await
-    }
-
-    fn overloaded(request: SwarmRequest) -> SwarmResponse {
-        match request {
-            SwarmRequest::Ask { .. } => SwarmResponse::Ask(Err(RemoteSendError::MailboxFull)),
-            SwarmRequest::Tell { .. } => SwarmResponse::Tell(Err(RemoteSendError::MailboxFull)),
-            SwarmRequest::Link { .. } => SwarmResponse::Link(Err(RemoteSendError::MailboxFull)),
-            SwarmRequest::Unlink { .. } => SwarmResponse::Unlink(Err(RemoteSendError::MailboxFull)),
-            SwarmRequest::SignalLinkDied { .. } => {
-                SwarmResponse::SignalLinkDied(Err(RemoteSendError::MailboxFull))
-            }
-        }
     }
 }
 

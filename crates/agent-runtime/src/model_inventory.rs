@@ -1040,7 +1040,7 @@ impl ModelInventory {
         node_timeout: Duration,
     ) -> Result<Vec<ModelEntry>, RemoteCatalogFailure> {
         use querymt_remote::mesh_ingress::{SharingCallError, SharingRejection};
-        use querymt_remote::request_timeout::{SharingAskError, ask_with_sharing};
+        use querymt_remote::request_timeout::{SharingAskError, ask};
         use querymt_remote::{GetProviderCatalog, ProviderCatalogActor, scoped_provider_catalog};
         let node_id = peer_id.to_string();
         let mut failure = RemoteCatalogFailure::Unavailable;
@@ -1063,10 +1063,11 @@ impl ModelInventory {
             if catalog.id().peer_id() != Some(&peer_id) {
                 continue;
             }
-            let snapshot = match ask_with_sharing(
+            let snapshot = match ask::<_, _, querymt_remote::ProviderCatalogSnapshot, String>(
                 mesh.as_mesh_handle(),
                 &catalog,
                 &GetProviderCatalog,
+                node_timeout,
                 node_timeout,
             )
             .await

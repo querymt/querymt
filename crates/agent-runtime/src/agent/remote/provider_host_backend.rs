@@ -122,14 +122,9 @@ pub(crate) fn hosted_provider(
     quota_inputs: ProviderQuotaInputs,
 ) -> querymt_remote::MeteredProvider {
     let (provider, model) = binding.clone();
-    querymt_remote::MeteredProvider::hosted(
-        inner,
-        store,
-        peer.key.clone(),
-        peer.protocol,
-        binding,
-        move |call| quota_inputs.estimate(&provider, &model, call),
-    )
+    querymt_remote::MeteredProvider::hosted(inner, store, peer.key.clone(), binding, move |call| {
+        quota_inputs.estimate(&provider, &model, call)
+    })
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -147,7 +142,7 @@ mod tests {
     use querymt_remote::{
         NodeId,
         peer_access::{
-            GrantStore, ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant, SharingProtocol,
+            GrantStore, ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant,
             quota::{QuotaEdit, QuotaLimit, QuotaScope, QuotaWindow},
         },
     };
@@ -536,7 +531,6 @@ mod tests {
             Arc::new(ScriptedStream(std::sync::Mutex::new(Some(stream)))),
             store,
             key.clone(),
-            SharingProtocol::V1,
             ("fixture".into(), "model".into()),
             |_| QuotaEstimate {
                 reserved_tokens: 10,

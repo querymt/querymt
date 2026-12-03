@@ -18,9 +18,8 @@ use super::node_manager::{
 };
 use super::scope::{MeshScopeId, scoped_node_manager_for_peer};
 use kameo::error::RemoteSendError;
-use querymt_remote::mesh_ingress::SharingCallError;
-use querymt_remote::peer_access::SharingProtocol;
-use querymt_remote::request_timeout::{SharingAskError, ask_remote_with_timeout, ask_sharing_v1};
+use querymt_remote::mesh_ingress::{SharingCallError, SharingRejection};
+use querymt_remote::request_timeout::{SharingAskError, ask};
 use tokio::time::Instant;
 
 #[derive(Debug, Clone)]
@@ -84,7 +83,7 @@ pub(crate) enum AdmissionError {
         last_error: String,
     },
 
-    #[error("admission protocol selection failed before dispatch: {0}")]
+    #[error("admission failed before dispatch: {0}")]
     BeforeDispatch(#[source] querymt_remote::mesh_ingress::SharingCallError),
 
     #[error("admission transport error: {0}")]
@@ -168,40 +167,41 @@ impl AdmissionTransport for MeshAdmissionTransport {
         deadline: Instant,
     ) -> Result<AdmissionResponse, AdmissionError> {
         let cap = Duration::from_secs(10);
-        let peer = target
-            .id()
-            .peer_id()
-            .copied()
-            .ok_or(AdmissionError::BeforeDispatch(
+        if target.id().peer_id().is_none() {
+            return Err(AdmissionError::BeforeDispatch(
                 SharingCallError::Unavailable,
-            ))?;
-        let remaining = || deadline.saturating_duration_since(Instant::now()).min(cap);
-        let protocol = self
-            .mesh
-            .select_sharing_protocol(peer, remaining())
-            .await
-            .map_err(AdmissionError::BeforeDispatch)?;
-        let timeout = remaining();
+            ));
+        }
+        let timeout = deadline.saturating_duration_since(Instant::now()).min(cap);
         if timeout.is_zero() {
             return Err(AdmissionError::BeforeDispatch(SharingCallError::Transport(
                 libp2p::request_response::OutboundFailure::Timeout,
             )));
         }
-        // A timeout after selection may be an unanswered, committed admission.
-        tokio::time::timeout_at(deadline, async {
-            match protocol {
-                SharingProtocol::V1 => ask_sharing_v1(&self.mesh, &target, &request, timeout).await,
-                SharingProtocol::Legacy => {
-                    Ok(ask_remote_with_timeout(&target, &request, timeout).await?)
-                }
-            }
-        })
+        // A timeout once the request is sent may be an unanswered, committed
+        // admission. Only a failure that proves nothing was delivered lets the
+        // caller try another peer.
+        tokio::time::timeout_at(
+            deadline,
+            ask::<_, _, AdmissionResponse, AdmissionRejection>(
+                &self.mesh, &target, &request, timeout, timeout,
+            ),
+        )
         .await
         .map_err(AdmissionError::transport)?
         .map_err(|error| match error {
             SharingAskError::Actor(RemoteSendError::HandlerError(rejection)) => {
                 AdmissionError::from(rejection)
             }
+            SharingAskError::Sharing(
+                error @ (SharingCallError::Unavailable
+                | SharingCallError::UnsupportedProtocol
+                | SharingCallError::Rejected(
+                    SharingRejection::Unavailable
+                    | SharingRejection::Busy
+                    | SharingRejection::UnsupportedOperation,
+                )),
+            ) => AdmissionError::BeforeDispatch(error),
             other => AdmissionError::transport(other),
         })
     }

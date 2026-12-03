@@ -25,7 +25,7 @@ use super::migrations::{MIGRATIONS, apply_migrations};
 
 #[tokio::test]
 async fn workspace_less_peer_create_and_fork_keep_their_origins_after_reopen() {
-    use querymt_agent_core::session::domain_schedule::{ScheduleOrigin, SchedulePeerProtocol};
+    use querymt_agent_core::session::domain_schedule::ScheduleOrigin;
 
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("sessions.db");
@@ -33,7 +33,6 @@ async fn workspace_less_peer_create_and_fork_keep_their_origins_after_reopen() {
     let origin = ScheduleOrigin::Peer {
         host: "owner".into(),
         peer: "creator".into(),
-        protocol: SchedulePeerProtocol::V1,
     };
     let created = storage.create_peer_session(origin.clone()).await.unwrap();
     let source = storage

@@ -219,7 +219,6 @@ struct RemoteRelayRegistration {
     relay_dht_name: String,
     registered_relay_names: Vec<String>,
     relay_ref: ActorRef<crate::agent::remote::EventRelayActor>,
-    linked: bool,
     mesh: Option<crate::agent::remote::MeshHandle>,
     matched_scope: Option<MeshScopeId>,
     /// Set when the connection to the owner was lost after the attachment was
@@ -263,7 +262,6 @@ pub(crate) struct PreparedRemoteAttachment {
     relay_dht_name: String,
     registered_relay_names: Vec<String>,
     relay_ref: ActorRef<crate::agent::remote::EventRelayActor>,
-    linked: bool,
     mesh: Option<crate::agent::remote::MeshHandle>,
     matched_scope: Option<MeshScopeId>,
     /// The registry's connection-loss count when preparation began. A loss
@@ -293,7 +291,6 @@ pub(crate) struct InstalledRemoteAttachment {
     relay_dht_name: String,
     registered_relay_names: Vec<String>,
     relay_ref: ActorRef<crate::agent::remote::EventRelayActor>,
-    linked: bool,
     mesh: Option<crate::agent::remote::MeshHandle>,
     matched_scope: Option<MeshScopeId>,
 }
@@ -353,10 +350,8 @@ impl LocalSessionExport {
     }
 
     fn withdraw(&mut self, mesh: &crate::agent::remote::MeshHandle, id: &str) {
-        if self.routed
-            && let Some(router) = mesh.inbound_router()
-        {
-            router.withdraw_actor(self.actor.id());
+        if self.routed {
+            mesh.inbound_router().withdraw_actor(self.actor.id());
         }
         self.routed = false;
         for scope in self.scopes.drain() {
@@ -759,7 +754,6 @@ impl SessionRegistry {
                 relay_dht_name: prepared.relay_dht_name.clone(),
                 registered_relay_names: prepared.registered_relay_names.clone(),
                 relay_ref: prepared.relay_ref.clone(),
-                linked: prepared.linked,
                 mesh: prepared.mesh.clone(),
                 matched_scope: prepared.matched_scope.clone(),
                 unverified: lost_meanwhile,
@@ -815,7 +809,6 @@ impl SessionRegistry {
             relay_dht_name: registration.relay_dht_name,
             registered_relay_names: registration.registered_relay_names,
             relay_ref: registration.relay_ref,
-            linked: registration.linked,
             mesh: registration.mesh,
             matched_scope: registration.matched_scope,
         })
@@ -897,9 +890,7 @@ impl Drop for PreparedRemoteAttachment {
             return;
         }
         if let Some(mesh) = &self.mesh {
-            if let Some(router) = mesh.inbound_router() {
-                router.withdraw_actor(self.relay_ref.id());
-            }
+            mesh.inbound_router().withdraw_actor(self.relay_ref.id());
             let runtime = MeshRuntimeHandle::from(mesh.clone());
             for name in &self.registered_relay_names {
                 runtime.deregister_actor(name);
@@ -949,7 +940,6 @@ pub(crate) async fn prepare_remote_attachment(
         relay_dht_name: String::new(),
         registered_relay_names: Vec::new(),
         relay_ref,
-        linked: false,
         mesh,
         matched_scope: None,
         observed_outage_epoch: None,
@@ -985,11 +975,8 @@ pub(crate) async fn prepare_remote_attachment(
         );
     }
 
-    if let Some(router) = candidate
-        .mesh
-        .as_ref()
-        .and_then(|mesh| mesh.inbound_router())
-    {
+    if let Some(mesh) = candidate.mesh.as_ref() {
+        let router = mesh.inbound_router();
         let owner = remote_ref
             .id()
             .peer_id()
@@ -1036,31 +1023,7 @@ pub(crate) async fn prepare_remote_attachment(
         )));
     }
 
-    // Guarded subscriptions use peer-bound RPCs, not Kameo lifecycle authority.
-    // Legacy runtimes still use links to track attachment liveness.
-    if candidate
-        .mesh
-        .as_ref()
-        .is_none_or(|mesh| mesh.inbound_router().is_none())
-    {
-        match candidate.relay_ref.link_remote(&remote_ref).await {
-            Ok(()) => candidate.linked = true,
-            // The guarded ingress refuses generic links even after accepting
-            // a peer-bound subscription. The coordinator checks that same
-            // session's liveness before installing the attachment.
-            Err(kameo::error::RemoteSendError::BadActorType) => {
-                // Kameo inserts the local link before asking the owner.
-                // Unlink removes it locally even if the owner also refuses Unlink.
-                let _ = candidate.relay_ref.unlink_remote(&remote_ref).await;
-            }
-            Err(error) => {
-                abort_prepared_remote_attachment(candidate).await;
-                return Err(AgentError::RemoteActor(format!(
-                    "failed to link event relay to remote session: {error}"
-                )));
-            }
-        }
-    }
+    // Attachment liveness is verified on next use, not by actor links.
     // Do not publish the relay until the owner accepts its subscription.
     if let Some(mesh) = candidate.mesh.clone() {
         let runtime = MeshRuntimeHandle::from(mesh);
@@ -1107,7 +1070,6 @@ struct RemoteAttachmentCleanupParts<'a> {
     relay_dht_name: &'a str,
     registered_relay_names: &'a [String],
     relay_ref: &'a ActorRef<crate::agent::remote::EventRelayActor>,
-    linked: bool,
     mesh: Option<&'a crate::agent::remote::MeshHandle>,
 }
 
@@ -1121,7 +1083,6 @@ impl PreparedRemoteAttachment {
             relay_dht_name: &self.relay_dht_name,
             registered_relay_names: &self.registered_relay_names,
             relay_ref: &self.relay_ref,
-            linked: self.linked,
             mesh: self.mesh.as_ref(),
         }
     }
@@ -1137,7 +1098,6 @@ impl InstalledRemoteAttachment {
             relay_dht_name: &self.relay_dht_name,
             registered_relay_names: &self.registered_relay_names,
             relay_ref: &self.relay_ref,
-            linked: self.linked,
             mesh: self.mesh.as_ref(),
         }
     }
@@ -1152,43 +1112,23 @@ async fn cleanup_attachment_parts(parts: RemoteAttachmentCleanupParts<'_>, notif
         relay_dht_name,
         registered_relay_names,
         relay_ref,
-        linked,
         mesh,
     } = parts;
-    if notify_remote {
-        let mut may_unsubscribe = true;
-        if linked
-            && let SessionActorRef::Remote(remote) = session_ref
-            && let Err(error) = relay_ref.unlink_remote(&remote.actor_ref).await
-        {
-            // Keep the owner's observer marker until the still-linked relay
-            // dies; unsubscribing now would misclassify it as an unrelated failure.
-            may_unsubscribe = false;
-            log::warn!(
-                "remote attachment cleanup: unlink failed for {} (attachment_id={}): {}",
-                session_id,
-                attachment_id,
-                error
-            );
-        }
-        if may_unsubscribe
-            && let Err(error) = session_ref
-                .unsubscribe_events(attachment_id, relay_dht_name.to_string())
-                .await
-        {
-            log::warn!(
-                "remote attachment cleanup: unsubscribe failed for {} (attachment_id={}): {}",
-                session_id,
-                attachment_id,
-                error
-            );
-        }
+    if notify_remote
+        && let Err(error) = session_ref
+            .unsubscribe_events(attachment_id, relay_dht_name.to_string())
+            .await
+    {
+        log::warn!(
+            "remote attachment cleanup: unsubscribe failed for {} (attachment_id={}): {}",
+            session_id,
+            attachment_id,
+            error
+        );
     }
 
     if let Some(mesh) = mesh {
-        if let Some(router) = mesh.inbound_router() {
-            router.withdraw_actor(relay_ref.id());
-        }
+        mesh.inbound_router().withdraw_actor(relay_ref.id());
         let runtime = MeshRuntimeHandle::from(mesh.clone());
         for name in registered_relay_names {
             runtime.deregister_actor(name);
@@ -1643,7 +1583,6 @@ mod tests {
                 relay_dht_name: format!("relay::{session_id}::{relay_actor_id}"),
                 registered_relay_names: Vec::new(),
                 relay_ref,
-                linked: false,
                 mesh: None,
                 matched_scope: None,
                 unverified: false,

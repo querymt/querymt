@@ -1,16 +1,13 @@
 use crate::mesh_ingress::{SharingCallError, SharingRejection};
 use crate::provider_share::guarded::MeteredChat;
-use crate::request_timeout::{
-    SharingAskError, ask_sharing_v1, ask_with_sharing, with_sharing_protocol,
-};
+use crate::request_timeout::{SharingAskError, ask};
 use crate::{
     AttachStreamConsumer, CancelProviderStreamRequest, GenericProviderStreamRequest,
     GetProviderCatalog, GetProviderContractInfo, GetProviderStreamStatus, MeshHandle, MeshScopeId,
-    NodeId, ProviderCatalogActor, ProviderContractInfo, ProviderHostActor,
+    NodeId, ProviderCatalogActor, ProviderCatalogSnapshot, ProviderContractInfo, ProviderHostActor,
     ProviderStreamRouterActor, ProviderStreamStatus, RegisterRequest, RemoteChatProvider,
     RemoteProviderClientConfig, RemoteProviderClientCore, RemoteProviderClientTransport,
-    StreamRelayMessage, remote_send_error_to_llm_error_no_handler, scoped_provider_catalog,
-    scoped_provider_host,
+    StreamRelayMessage, scoped_provider_catalog, scoped_provider_host,
 };
 use async_trait::async_trait;
 use kameo::actor::Spawn;
@@ -28,9 +25,13 @@ use tokio::sync::{RwLock, mpsc};
 static PROVIDER_HOST_CACHE: OnceLock<
     RwLock<HashMap<String, kameo::actor::RemoteActorRef<ProviderHostActor>>>,
 > = OnceLock::new();
-type StreamRouterKey = (PeerId, Option<PeerId>, String);
-type StreamRouters =
-    RwLock<HashMap<StreamRouterKey, kameo::actor::ActorRef<ProviderStreamRouterActor>>>;
+type StreamRouterKey = (PeerId, PeerId, String);
+/// A stream router and the inbound router its relay route is registered on.
+type StreamRouterEntry = (
+    kameo::actor::ActorRef<ProviderStreamRouterActor>,
+    std::sync::Weak<crate::mesh_ingress::InboundRouter>,
+);
+type StreamRouters = RwLock<HashMap<StreamRouterKey, StreamRouterEntry>>;
 static STREAM_ROUTER_CACHE: OnceLock<StreamRouters> = OnceLock::new();
 
 fn provider_host_peer(target_locator: &str) -> Result<PeerId, LLMError> {
@@ -118,27 +119,6 @@ fn sharing_error(error: SharingCallError) -> LLMError {
     ProviderFailure::new(kind, error.to_string())
         .with_code(Some(code.into()))
         .into()
-}
-
-fn sharing_probe_error(error: SharingCallError) -> LLMError {
-    use libp2p::request_response::OutboundFailure;
-    use querymt::error::TransportErrorKind;
-
-    let kind = match error {
-        SharingCallError::Transport(OutboundFailure::Timeout) => TransportErrorKind::Timeout,
-        SharingCallError::Transport(OutboundFailure::DialFailure) => {
-            TransportErrorKind::ConnectionRefused
-        }
-        SharingCallError::Transport(OutboundFailure::ConnectionClosed) => {
-            TransportErrorKind::ConnectionClosed
-        }
-        SharingCallError::Transport(OutboundFailure::Io(_)) => TransportErrorKind::Other,
-        _ => return sharing_error(error),
-    };
-    LLMError::Transport {
-        kind,
-        message: error.to_string(),
-    }
 }
 
 #[derive(Clone)]
@@ -252,23 +232,9 @@ impl KameoMeshClientTransport {
             + serde::de::DeserializeOwned,
     {
         let timeout = Self::PROVIDER_CONTROL_TIMEOUT;
-        with_sharing_protocol(
-            &self.mesh,
-            host.id().peer_id().copied(),
-            timeout,
-            async {
-                ask_sharing_v1(&self.mesh, host, message, timeout)
-                    .await
-                    .map_err(provider_ask_error)
-            },
-            async {
-                crate::ask_remote_with_timeout(host, message, timeout)
-                    .await
-                    .map_err(remote_send_error_to_llm_error_no_handler)
-            },
-        )
-        .await
-        .map_err(sharing_probe_error)?
+        ask(&self.mesh, host, message, timeout, timeout)
+            .await
+            .map_err(provider_ask_error)
     }
 
     async fn get_or_create_stream_router(
@@ -277,27 +243,27 @@ impl KameoMeshClientTransport {
         host: PeerId,
     ) -> kameo::actor::ActorRef<ProviderStreamRouterActor> {
         let ingress = self.mesh.inbound_router();
-        let key = (self.peer_id(), ingress.map(|_| host), session_id.to_owned());
+        let key = (self.peer_id(), host, session_id.to_owned());
         let mut routers = Self::stream_router_cache().write().await;
-        routers
-            .entry(key)
-            .or_insert_with(|| {
-                let router = ProviderStreamRouterActor::new(None, None);
-                let prepared =
-                    ProviderStreamRouterActor::prepare().reply_timeout(Self::STREAM_ROUTER_TIMEOUT);
-                let actor = prepared.actor_ref().clone();
-                if let Some(ingress) = ingress {
-                    crate::provider_stream_router::register_peer_relay(
-                        ingress,
-                        actor.id(),
-                        &actor,
-                        host,
-                    );
-                }
-                prepared.spawn(router);
-                actor
-            })
-            .clone()
+        // A runtime restarted with the same identity has a new inbound router:
+        // a router registered on the old one would never receive the relay.
+        if let Some((actor, registered_on)) = routers.get(&key) {
+            if std::ptr::eq(registered_on.as_ptr(), Arc::as_ptr(ingress)) {
+                return actor.clone();
+            }
+            if let Some(old) = registered_on.upgrade() {
+                old.withdraw_actor(actor.id());
+            }
+            actor.kill();
+        }
+        let router = ProviderStreamRouterActor::new(None, None);
+        let prepared =
+            ProviderStreamRouterActor::prepare().reply_timeout(Self::STREAM_ROUTER_TIMEOUT);
+        let actor = prepared.actor_ref().clone();
+        crate::provider_stream_router::register_peer_relay(ingress, actor.id(), &actor, host);
+        prepared.spawn(router);
+        routers.insert(key, (actor.clone(), Arc::downgrade(ingress)));
+        actor
     }
 }
 
@@ -342,16 +308,9 @@ impl RemoteProviderClientTransport for KameoMeshClientTransport {
         request: GetProviderContractInfo,
     ) -> Result<ProviderContractInfo, LLMError> {
         let timeout = Self::PROVIDER_CONTROL_TIMEOUT;
-        with_sharing_protocol(
-            &self.mesh,
-            host.id().peer_id().copied(),
-            timeout,
-            ask_sharing_v1(&self.mesh, host, &request, timeout),
-            async { Ok(crate::ask_remote_with_timeout(host, &request, timeout).await?) },
-        )
-        .await
-        .map_err(sharing_probe_error)?
-        .map_err(provider_ask_error)
+        ask(&self.mesh, host, &request, timeout, timeout)
+            .await
+            .map_err(provider_ask_error)
     }
 
     async fn prepare_stream_router(
@@ -399,46 +358,18 @@ impl RemoteProviderClientTransport for KameoMeshClientTransport {
     ) -> Result<crate::ProviderChatResponse, LLMError> {
         let control_timeout = Self::PROVIDER_CONTROL_TIMEOUT;
         let reply_timeout = Self::PROVIDER_CHAT_REPLY_TIMEOUT;
-        with_sharing_protocol(
+        ask(
             &self.mesh,
-            host.id().peer_id().copied(),
+            host,
+            &MeteredChat {
+                request_id: uuid::Uuid::now_v7(),
+                request: request.clone(),
+            },
             control_timeout,
-            async {
-                ask_sharing_v1(
-                    &self.mesh,
-                    host,
-                    &MeteredChat {
-                        request_id: uuid::Uuid::now_v7(),
-                        request: request.clone(),
-                    },
-                    reply_timeout,
-                )
-                .await
-                .map_err(provider_ask_error)
-            },
-            async {
-                let encoded_bytes = crate::provider_transport::remote_ask_request_size(
-                    host,
-                    request,
-                    Some(control_timeout),
-                    Some(reply_timeout),
-                )?;
-                crate::provider_transport::ensure_mesh_request_fits(encoded_bytes)?;
-                host.ask(request)
-                    .mailbox_timeout(control_timeout)
-                    .reply_timeout(reply_timeout)
-                    .send()
-                    .await
-                    .map_err(|e| match provider_dispatch_error(e) {
-                        Ok(err) => {
-                            crate::provider_transport::remap_legacy_oversize_eof(err, encoded_bytes)
-                        }
-                        Err(handler) => provider_handler_error(handler),
-                    })
-            },
+            reply_timeout,
         )
         .await
-        .map_err(sharing_probe_error)?
+        .map_err(provider_ask_error)
     }
 
     async fn send_stream_request(
@@ -447,29 +378,9 @@ impl RemoteProviderClientTransport for KameoMeshClientTransport {
         request: GenericProviderStreamRequest<Self::RemoteRouterRef>,
     ) -> Result<(), LLMError> {
         let timeout = Self::PROVIDER_CONTROL_TIMEOUT;
-        with_sharing_protocol(
-            &self.mesh,
-            host.id().peer_id().copied(),
-            timeout,
-            async {
-                ask_sharing_v1(&self.mesh, host, &request, timeout)
-                    .await
-                    .map_err(provider_ask_error)
-            },
-            async {
-                let encoded_bytes =
-                    crate::provider_transport::remote_tell_request_size(host, &request, None)?;
-                crate::provider_transport::ensure_mesh_request_fits(encoded_bytes)?;
-                host.tell(&request).send_ack().await.map_err(|error| {
-                    crate::provider_transport::remap_legacy_oversize_eof(
-                        provider_dispatch_error(error).unwrap_or_else(|never| match never {}),
-                        encoded_bytes,
-                    )
-                })
-            },
-        )
-        .await
-        .map_err(sharing_probe_error)?
+        ask(&self.mesh, host, &request, timeout, timeout)
+            .await
+            .map_err(provider_ask_error)
     }
 
     async fn cancel_stream(
@@ -681,11 +592,13 @@ pub async fn find_provider_on_mesh(
             peers_checked += 1;
             tracing::Span::current().record("peers_checked", peers_checked);
 
-            let snapshot = match ask_with_sharing(
+            let timeout = Duration::from_secs(10);
+            let snapshot = match ask::<_, _, ProviderCatalogSnapshot, String>(
                 mesh,
                 &catalog_ref,
                 &GetProviderCatalog,
-                Duration::from_secs(10),
+                timeout,
+                timeout,
             )
             .await
             {
@@ -755,9 +668,9 @@ pub async fn release_session_stream_receivers(mesh: &MeshHandle, session_id: &st
             .collect();
         let mut released = Vec::with_capacity(keys.len());
         for key in keys {
-            if let Some(actor) = routers.remove(&key) {
-                if let Some(ingress) = mesh.inbound_router() {
-                    ingress.withdraw_actor(actor.id());
+            if let Some((actor, registered_on)) = routers.remove(&key) {
+                if let Some(router) = registered_on.upgrade() {
+                    router.withdraw_actor(actor.id());
                 }
                 actor.kill();
                 released.push(actor);
@@ -799,10 +712,13 @@ mod tests {
     fn mesh_fixture_with_commands(
         commands: mpsc::UnboundedSender<crate::mesh_runtime_support::SwarmCommand>,
     ) -> (MeshHandle, Arc<RouteTable>) {
+        // The node has the identity of the in-process actor swarm, so the actors
+        // of these tests are its own: requests to them go to its own router.
+        let peer = init_local_actor_swarm();
         let keypair = libp2p::identity::Keypair::generate_ed25519();
         let routes = Arc::new(RouteTable::new(Duration::from_secs(60)));
-        let mesh = MeshHandle::new(
-            keypair.public().to_peer_id(),
+        let mesh = MeshHandle::new_for_test(
+            peer,
             broadcast::channel(8).0,
             routes.clone(),
             "routing-fixture".into(),
@@ -820,6 +736,7 @@ mod tests {
     #[tokio::test]
     async fn catalog_discovery_prefers_the_best_matching_route_without_a_node_manager() {
         let (mesh, routes) = mesh_fixture();
+        mesh.grant_full_to_self().await;
         let scope = MeshScopeId::lan_default();
         let preferred = PeerId::random();
         let fallback = PeerId::random();
@@ -837,12 +754,25 @@ mod tests {
                 [libp2p::Multiaddr::empty()],
                 priority,
             );
-            let catalog = ProviderCatalogActor::spawn(ProviderCatalogActor::new(Arc::new(
-                StaticCatalogBackend::provider_model(peer.to_string(), None, "fixture", model),
-            )));
-            mesh.register_actor(catalog.clone(), scoped_provider_catalog(&scope, &peer))
-                .await;
-            catalogs.push(catalog);
+            // Each peer's catalog is served through the node's router.
+            let share = crate::provider_share::ProviderShare::new(
+                Arc::new(RecordingBackend {
+                    seen: Default::default(),
+                }),
+                Arc::new(StaticCatalogBackend::provider_model(
+                    peer.to_string(),
+                    None,
+                    "fixture",
+                    model,
+                )),
+            );
+            share.install_guarded(&mesh);
+            mesh.register_actor(
+                share.provider_catalog().clone(),
+                scoped_provider_catalog(&scope, &peer),
+            )
+            .await;
+            catalogs.push(share);
         }
 
         assert_eq!(
@@ -858,8 +788,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn provider_chat_only_retries_transport_failure_before_dispatch() {
-        use crate::mesh_ingress::{SharingRequest, SharingResponse};
+    async fn provider_chat_failure_is_never_retried_or_resent() {
+        use crate::mesh_ingress::SharingRequest;
         use crate::mesh_runtime_support::SwarmCommand;
         use kameo::actor::{ActorId, RemoteActorRef};
         use libp2p::request_response::OutboundFailure;
@@ -871,8 +801,7 @@ mod tests {
         )
         .unwrap();
         let (tx, mut commands) = mpsc::unbounded_channel();
-        let (mut mesh, _) = mesh_fixture_with_commands(tx);
-        mesh.sharing_enabled = true;
+        let (mesh, _) = mesh_fixture_with_commands(tx);
         let transport = KameoMeshClientTransport::new(mesh);
         let request = crate::ProviderChatRequest {
             provider: "fixture".into(),
@@ -902,34 +831,33 @@ mod tests {
                     .send_chat_request(&host, &request)
                     .await
                     .unwrap_err();
-                assert!(error.is_retryable());
+                // No step precedes the dispatch, so no failure proves that the
+                // host did not run the request: none of them may be repeated.
+                assert!(!error.is_retryable());
+                assert!(!transport.retry_dispatch(&error, true));
                 let error = transport
                     .send_chat_request(&host, &request)
                     .await
                     .unwrap_err();
                 assert!(!error.is_retryable());
+                assert!(!transport.retry_dispatch(&error, true));
             },
             async {
-                for result in [Err(timeout()), Ok(SharingResponse::Supported)] {
-                    let Some(SwarmCommand::Sharing {
-                        request: SharingRequest::Probe,
+                // Each chat is one request: nothing is probed or retried in another format.
+                for (n, result) in [Err(SharingCallError::Unavailable), Err(timeout())]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let Ok(Some(SwarmCommand::Sharing {
+                        request: SharingRequest::Actor(_),
                         tx,
                         ..
-                    }) = commands.recv().await
+                    })) = tokio::time::timeout(Duration::from_secs(5), commands.recv()).await
                     else {
-                        panic!("expected a probe")
+                        panic!("expected dispatch {n}")
                     };
                     tx.send(result).unwrap();
                 }
-                let Some(SwarmCommand::Sharing {
-                    request: SharingRequest::Actor(_),
-                    tx,
-                    ..
-                }) = commands.recv().await
-                else {
-                    panic!("expected a dispatch")
-                };
-                tx.send(Err(timeout())).unwrap();
             },
         );
     }
@@ -947,10 +875,20 @@ mod tests {
     #[tokio::test]
     async fn mesh_chat_uses_the_targets_scope_and_forwards_generation_options() {
         let (mesh, routes) = mesh_fixture();
+        mesh.grant_full_to_self().await;
         let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
-        let host = ProviderHostActor::spawn(ProviderHostActor::new(Arc::new(RecordingBackend {
-            seen: seen.clone(),
-        })));
+        // The host is served through the node's own router, as a shared provider is.
+        let share = crate::provider_share::ProviderShare::new(
+            Arc::new(RecordingBackend { seen: seen.clone() }),
+            Arc::new(StaticCatalogBackend::provider_model(
+                mesh.peer_id().to_string(),
+                None,
+                "fixture",
+                "demo",
+            )),
+        );
+        share.install_guarded(&mesh);
+        let host = share.provider_host().clone();
         let target = NodeId::from_peer_id(*host.id().peer_id().unwrap());
         let scope = MeshScopeId::Iroh {
             mesh_id: "fixture-mesh".into(),
@@ -1019,22 +957,10 @@ mod tests {
         );
     }
 
-    /// A mesh with an ingress router, so receivers register relay routes.
+    /// A mesh with an in-memory policy, so receivers register relay routes.
     fn guarded_mesh_fixture() -> (MeshHandle, tempfile::TempDir) {
-        use crate::mesh_handle::MeshPolicy;
-        use crate::mesh_ingress::InboundRouter;
-        use crate::peer_access::quota::QuotaStore;
-
-        let (mut mesh, _) = mesh_fixture();
-        let dir = tempfile::tempdir().unwrap();
-        let store: Arc<dyn QuotaStore> = Arc::new(crate::MeshAccessStore::new(
-            crate::MeshStateStore::shared(&dir.path().join("mesh_state.json")).unwrap(),
-        ));
-        mesh.policy = Some(MeshPolicy {
-            router: Arc::new(InboundRouter::new(*mesh.peer_id(), store.clone())),
-            store,
-        });
-        (mesh, dir)
+        let (mesh, _) = mesh_fixture();
+        (mesh, tempfile::tempdir().unwrap())
     }
 
     async fn receiver(
@@ -1051,10 +977,7 @@ mod tests {
         mesh: &MeshHandle,
         actor: &kameo::actor::ActorRef<ProviderStreamRouterActor>,
     ) -> usize {
-        mesh.inbound_router()
-            .unwrap()
-            .registered_messages(actor.id())
-            .len()
+        mesh.inbound_router().registered_messages(actor.id()).len()
     }
 
     #[tokio::test]
@@ -1076,7 +999,7 @@ mod tests {
         assert!(!first.is_alive() && !second.is_alive());
         assert_eq!(relay_routes(&mesh, &first), 0);
 
-        let store = mesh.quota_store().unwrap();
+        let store = mesh.quota_store();
         let key = crate::peer_access::PeerGrantKey {
             host: NodeId::from_peer_id(*mesh.peer_id()),
             peer: NodeId::from_peer_id(host),
@@ -1114,7 +1037,7 @@ mod tests {
             reply_timeout: None,
             immediate: false,
         };
-        let reply = mesh.inbound_router().unwrap().handle_v1(host, relay).await;
+        let reply = mesh.inbound_router().handle_v1(host, relay).await;
         assert!(
             matches!(
                 reply,
@@ -1142,6 +1065,37 @@ mod tests {
         assert_eq!(relay_routes(&mesh, &new), 1);
         assert_eq!(session_stream_receiver_count(&mesh, "reloaded").await, 1);
         release_session_stream_receivers(&mesh, "reloaded").await;
+    }
+
+    #[tokio::test]
+    async fn runtime_restarted_with_the_same_identity_gets_a_new_receiver() {
+        let (before, _dir) = guarded_mesh_fixture();
+        let host = PeerId::random();
+        let old = receiver(
+            &KameoMeshClientTransport::new(before.clone()),
+            "restart",
+            host,
+        )
+        .await;
+        // Same identity, new runtime: a new inbound router.
+        let (after, _dir) = guarded_mesh_fixture();
+        assert_eq!(before.peer_id(), after.peer_id());
+        let new = receiver(
+            &KameoMeshClientTransport::new(after.clone()),
+            "restart",
+            host,
+        )
+        .await;
+        assert_ne!(new.id(), old.id());
+        assert_eq!(relay_routes(&after, &new), 1);
+        assert_eq!(
+            relay_routes(&before, &old),
+            0,
+            "the old receiver is withdrawn"
+        );
+        old.wait_for_shutdown().await;
+        assert!(!old.is_alive());
+        release_session_stream_receivers(&after, "restart").await;
     }
 
     #[tokio::test]

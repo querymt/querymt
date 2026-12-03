@@ -183,6 +183,7 @@ mod tests {
             Some(mesh.clone()),
             Arc::new(parking_lot::Mutex::new(None)),
         ));
+        crate::agent::remote::test_helpers::fixtures::route_node_manager(&mesh, &actor);
         let name = format!("selected-store-{}", uuid::Uuid::now_v7());
         let invite = mesh
             .create_invite(Some(name), None, Some(1), false)

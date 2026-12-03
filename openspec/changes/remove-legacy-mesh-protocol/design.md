@@ -50,7 +50,7 @@ flowchart LR
 - Bootstrap entry points in `mesh_runtime.rs`:
   - `bootstrap_mesh_runtime(config)` opens the mesh state file beside the identity (what `bootstrap_mesh_runtime_guarded` does today).
   - `bootstrap_mesh_runtime_with_policy(config, store)` stays for callers that bring a store, including `MeshAccessStore::new(MeshStateStore::in_memory())`.
-  - `bootstrap_mesh_runtime_guarded` and the public `bootstrap_mesh_handle` are removed. `bootstrap_with_ingress` loses its `ingress` override and its `use_mesh_state_policy` flag.
+  - `bootstrap_mesh_runtime_guarded` and the public `bootstrap_mesh_handle` are removed. `bootstrap_with_ingress` loses its `ingress` override and its `use_mesh_state_policy` flag; it becomes the private `bootstrap_with_store(config, store, state_owner: Option<_>)`. `bootstrap_mesh_runtime` passes the opened state file as `state_owner`, which makes it the handle's membership store and runs startup quota reconciliation, as the flag did (DEV-3).
 - `MeshHandle::policy` becomes non-optional. `inbound_router()` returns `&Arc<InboundRouter>` and `quota_store()` returns `&Arc<dyn QuotaStore>`. `sharing_enabled` and `known_sharing` are removed.
 - `MeshHandle::sharing_egress` exists to keep a handler registered on the router from holding the router. Today it returns a `MeshHandle` clone with `policy = None`, which a non-optional policy cannot express. `MeshHandle` is therefore split in two:
   - `MeshEgress` holds every current field except `policy`, and every method that does not read it: outbound asks (`sharing_call`), actor registration and lookup, peer identity, routes, scopes and peer events.
@@ -68,6 +68,7 @@ flowchart LR
 - `request_timeout.rs` keeps one ask (today's `ask_sharing_v1_with_timeouts`, renamed `ask`) and `RemoteAskFailure`. `ask_remote_with_timeout`, `ask_with_sharing`, `ask_with_sharing_timeouts` and `with_sharing_protocol` are removed. Their callers move to the one ask: `mesh_client.rs` (four `with_sharing_protocol` sites and the catalogue read), `agent-runtime` `model_inventory.rs`, `model_registry.rs`, `agent/remote/remote_call.rs`, `agent/remote/admission.rs`, `agent/handle/ext_mesh.rs`, and `delegation/root.rs`, which today asks `GetNodeInfo` over kameo directly.
 - A peer that does not support the sharing protocol fails the libp2p protocol negotiation. That already classifies as `SharingCallError::UnsupportedProtocol`, then `ProtocolMismatch`, which `reject-stale-mesh-references` reports as the incompatible-build error.
 - `SharingRequest::Probe` stays. `agent/handle/ext_mesh.rs` `incoming` uses it to tell an incompatible peer from an unreachable one. `MeshHandle::sharing_protocol` becomes a boolean probe.
+- Code used only by the legacy branches goes with them: the size preflight and legacy oversize remapping of `provider_transport.rs` (a request over the 50 MiB limit fails in the sharing codec as a transport error, DEV-4) and the `ProviderChatRequest` host route, reachable only on the legacy wire; chat uses `MeteredChat` (DEV-6).
 
 ### D3. Access checks lose the protocol argument
 
@@ -81,9 +82,11 @@ flowchart LR
 
 ### D4. One registry of remotely reachable messages
 
-`remote_msg_impl!` and the equivalent macros for the node manager, relay, provider host and stream router shrink to the trait implementations that give each message its wire id (`impl RemoteMessage<M> for A`). The `linkme` entries for `REMOTE_MESSAGES` and `REMOTE_ACTORS` are removed, with the `_internal` imports. kameo's inbound dispatch is never enabled, so nothing reads them.
+`remote_msg_impl!` and the equivalent macros for the node manager, relay, provider host and stream router shrink to the trait implementations that give each message its wire id (`impl RemoteMessage<M> for A`). The `linkme` entries for `REMOTE_MESSAGES` and `REMOTE_ACTORS` are removed, with the `_internal` imports. kameo's inbound dispatch is never enabled, so nothing reads them. With no declaration registry, the route coverage test `guarded_routes_cover_every_declared_wire_message` becomes `guarded_routes_match_the_pinned_access_table`: it pins the access of every routed message but cannot check that every `RemoteMessage` impl has a route (DEV-2).
 
 `session_registry.rs` drops `link_remote`, `unlink_remote`, the `linked` flag on prepared and installed attachments, and the link-death source of `RemoteSessionDisconnect`. Verification on next use from `reject-stale-mesh-references` is the only liveness mechanism.
+
+`CachedMeshTransport` drops its discovery prewarm, which asked a peer's `RegistryExchangeActor` for `GetRegistrations` over the removed kameo wire. The `registry_exchange` module (`RegistryExchangeActor`, `GetRegistrations`, `NotifyRegistration`, `RegistrationEntry`) is removed with it; the lookup cache fills on a miss and is evicted on peer expiry as before (DEV-9).
 
 *Alternative: keep the registrations as dead entries.* Rejected: they are the larger half of the duplication this change removes.
 
@@ -105,6 +108,8 @@ flowchart LR
 - `agent/remote/test_helpers.rs` `get_test_mesh` starts with an in-memory store and `lan_access = full`, so tests that do not concern access keep passing. Tests that assert grants keep their own bootstrap (`agent/remote/tests.rs`).
 - `crates/querymt-remote/examples/share_openai.rs` uses an in-memory store and reads the LAN default from `QMT_LAN_ACCESS` (`none` or `full`, default `none`).
 - `crates/agent/examples/qmtcode.rs` already calls the agent's wrapper in `crates/agent/src/mesh_access.rs`; the wrapper calls the renamed entry point.
+- In-process fixtures that simulate several nodes deliver to the node's own actors through its own inbound router: under `cfg(test)` or the `querymt-remote` `test-support` feature (enabled only by dev-dependencies), `MeshEgress::sharing_exchange` hands a request addressed to the node's own peer id to its router (DEV-8). Tests that streamed through `Owner::Local` to an in-process router now run the guarded path (`Owner::Peer`) and assert its frames (DEV-7).
+- The session and relay route seams of `SessionActor::on_start` and `EventRelayActor::on_start`, and `session_actor::seed_loopback_peer_run`, compile under `cfg(test)` or the `querymt-agent-runtime` `test-support` feature (enabled only by `querymt-agent` dev-dependencies). `querymt-agent` fixtures that reach a host session's pending interactions or cancel it as a remote member seed a turn of the loopback peer first, since the guarded routes give a peer only its own run (DEV-10).
 
 ## Risks / Trade-offs
 
