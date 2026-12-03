@@ -67,6 +67,9 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: python-packages-${{ matrix.cargo_package }}
+          # Only the default branch writes the cache: PR copies crowd the
+          # repository cache quota and evict the shared caches.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Setup Python environment
         shell: bash

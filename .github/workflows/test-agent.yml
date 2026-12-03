@@ -46,7 +46,6 @@ jobs:
       test_args: ${{ steps.affected.outputs.test_args }}
       features: ${{ steps.affected.outputs.features }}
       codecov_specs: ${{ steps.affected.outputs.codecov_specs }}
-      clippy: ${{ steps.affected.outputs.clippy }}
       standalone: ${{ steps.affected.outputs.standalone }}
     steps:
       - name: Checkout code
@@ -120,17 +119,16 @@ jobs:
           F_DOCS: ${{ steps.filter.outputs.docs }}
         run: bash scripts/ci-agent-affected.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Lints run in parallel, one job per layer group. The lower layers are shared
-  # compile output through sccache, so each job only pays for its own crates.
+  # One clippy run over every affected package with the same package and feature
+  # selection as the test job. A single job (instead of one per layer group) pays
+  # the runner start, the toolchain setup and the shared dependency build once,
+  # which matters more than parallelism when runners are the scarce resource.
   clippy:
-    name: Clippy (${{ matrix.name }})
+    name: Clippy
     runs-on: ubuntu-latest
     needs: detect
-    if: ${{ needs.detect.outputs.clippy != '[]' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.detect.outputs.clippy) }}
+    if: ${{ needs.detect.outputs.any == 'true' }}
+    timeout-minutes: 45
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -142,11 +140,19 @@ jobs:
           cache-key: agent-clippy
 
       - name: Run Clippy
-        run: cargo clippy ${{ matrix.flags }} --all-targets -- -D warnings
+        run: >
+          cargo clippy
+          ${{ needs.detect.outputs.test_args }}
+          --all-targets
+          ${{ needs.detect.outputs.features }}
+          -- -D warnings
 
   # Each package must build on its own with only the features it declares. The
   # workspace-hack crate unifies third-party features across the stack and would
   # hide a missing feature, so it is disabled here (only in this job's checkout).
+  # Packages are grouped into two jobs (`lower`: protocol..services, `upper`:
+  # runtime and agent; see scripts/ci-agent-affected.sh) so the setup and the
+  # `cargo hakari disable` are paid twice, not once per package.
   standalone:
     name: Standalone (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -176,7 +182,7 @@ jobs:
       # The protocol types must stay light: no async runtime, no database and no
       # workspace-hack in their closure (design D1), on any target.
       - name: Check querymt-agent-protocol-types dependency exclusions
-        if: ${{ matrix.name == 'protocol' }}
+        if: ${{ matrix.name == 'lower' && needs.detect.outputs.protocol == 'true' }}
         run: |
           tree="$(cargo tree --package querymt-agent-protocol-types --edges normal --target all)"
           for forbidden in tokio rusqlite querymt-workspace-hack; do
@@ -189,7 +195,7 @@ jobs:
       # Core must not depend on rmcp, querymt-utils or rusqlite (design D7 of
       # split-agent-crate). The workspace-hack lists them, so it is pruned.
       - name: Check querymt-agent-core dependency exclusions
-        if: ${{ matrix.name == 'core' }}
+        if: ${{ matrix.name == 'lower' && needs.detect.outputs.core == 'true' }}
         run: |
           tree="$(cargo tree --package querymt-agent-core --edges normal --prune querymt-workspace-hack)"
           for forbidden in rmcp querymt-utils rusqlite; do
@@ -203,13 +209,19 @@ jobs:
         env:
           CHECKS: ${{ matrix.checks }}
         run: |
+          # Run every check and report all failures, not just the first.
           IFS='|' read -ra checks <<<"$CHECKS"
+          failed=0
           for args in "${checks[@]}"; do
             echo "::group::cargo check $args"
             # shellcheck disable=SC2086
-            cargo check $args
+            if ! cargo check $args; then
+              echo "::error::cargo check $args failed"
+              failed=1
+            fi
             echo "::endgroup::"
           done
+          exit "$failed"
 
   # One instrumented build serves every step of this job (tests, examples,
   # doctests, corpus check): `show-env` points them all at the same target
@@ -236,19 +248,26 @@ jobs:
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
 
+      # No `cargo llvm-cov clean --workspace` here: the runner starts without
+      # workspace artifacts or profraw files (rust-cache only restores third-party
+      # dependencies), and the clean cost about 3 minutes on a cold checkout.
       - name: Instrument the build
         run: |
           cargo llvm-cov show-env --export-prefix > "$RUNNER_TEMP/llvm-cov-env.sh"
           source "$RUNNER_TEMP/llvm-cov-env.sh"
-          cargo llvm-cov clean --workspace
           mkdir -p ./coverage
 
+      # `--lib --tests` skips tests compiled into examples, so the example that
+      # holds the repository knowledge maintenance CLI's exit-code and headless
+      # contracts is added explicitly. It runs in this same invocation, with the
+      # same package and feature selection: a separate run with its own feature
+      # set resolves dependencies differently and rebuilt them (about 5 minutes).
       - name: Run tests
         run: |
           source "$RUNNER_TEMP/llvm-cov-env.sh"
           cargo nextest run --profile ci \
             ${{ needs.detect.outputs.test_args }} \
-            --lib --tests \
+            --lib --tests ${{ needs.detect.outputs.agent == 'true' && '--example repository_knowledge' || '' }} \
             ${{ needs.detect.outputs.features }}
 
       # nextest does not run doctests.
@@ -258,17 +277,6 @@ jobs:
           cargo test --doc \
             ${{ needs.detect.outputs.test_args }} \
             ${{ needs.detect.outputs.features }}
-
-      # `--lib --tests` skips tests compiled into examples. The repository
-      # knowledge maintenance CLI's exit-code and headless contracts live there.
-      - name: Run example tests
-        if: ${{ needs.detect.outputs.agent == 'true' }}
-        run: |
-          source "$RUNNER_TEMP/llvm-cov-env.sh"
-          cargo nextest run --profile ci \
-            --package querymt-agent \
-            --example repository_knowledge \
-            --features "${AGENT_FEATURES}"
 
       # This repository's own knowledge corpus must stay consistent: a moved
       # note or an include pattern that matches nothing fails here.
