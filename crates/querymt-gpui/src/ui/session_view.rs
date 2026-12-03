@@ -7940,7 +7940,7 @@ mod perf_export {
     fn transcript_telemetry_export(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
         assert!(
-            crate::telemetry::init().is_some(),
+            crate::telemetry::init(false).is_some(),
             "set OTEL_EXPORTER_OTLP_ENDPOINT"
         );
         cx.update(|cx| {

@@ -3,16 +3,22 @@
 //! environment variables and the same subscriber shape (console `fmt` layer,
 //! then OTLP traces, logs and metrics).
 //!
-//! Differences:
-//! - **Off by default.** QueryMT exports unless `QMT_NO_TELEMETRY` is set; this
-//!   UI only exports when `OTEL_EXPORTER_OTLP_ENDPOINT` names a collector.
-//!   `QMT_NO_TELEMETRY` still turns it off.
-//! - **A dedicated one-thread Tokio runtime** hosts the gRPC (tonic) channels,
-//!   since the UI does not run on Tokio. Export is OTLP/gRPC as in QueryMT.
+//! Where it goes (see [`Destination`]), as QueryMT does it:
+//! - **Usage data on** (the user's choice, `crate::usage_data`): to
+//!   `https://otel.query.mt`, the collector `qmtcode` reports to. The choice is
+//!   read when the app starts; turning it off later closes the export at once,
+//!   turning it on later applies at the next start.
+//! - **`OTEL_EXPORTER_OTLP_ENDPOINT` set**: to that collector instead, in full
+//!   detail, whatever the usage data choice says (a developer's own collector).
+//! - **`QMT_NO_TELEMETRY` set**, or the choice off or not made yet: nowhere.
+//!
+//! Difference from QueryMT: **a dedicated one-thread Tokio runtime** hosts the
+//! gRPC (tonic) channels, since the UI does not run on Tokio. Export is
+//! OTLP/gRPC as in QueryMT.
 //!
 //! | Variable | Default | Meaning |
 //! |---|---|---|
-//! | `OTEL_EXPORTER_OTLP_ENDPOINT` | *(unset: off)* | Collector base URL, e.g. `http://localhost:4317` (OTLP/gRPC). |
+//! | `OTEL_EXPORTER_OTLP_ENDPOINT` | *(unset)* | Own collector base URL, e.g. `http://localhost:4317` (OTLP/gRPC); replaces `otel.query.mt`. |
 //! | `QMT_NO_TELEMETRY` | *(unset)* | Any value disables export. |
 //! | `QMT_TELEMETRY_LEVEL` | `info` | Filter for exported spans and logs; `info,querymt_gpui=debug` adds per-frame scroll samples. |
 //! | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Metric export interval in ms (SDK standard). |
@@ -29,6 +35,7 @@ mod web {
     pub fn enabled() -> bool {
         false
     }
+    pub fn set_user_choice(_: bool) {}
     pub fn record_step(_: f64) {}
     pub fn record_shift(_: f64) {}
     pub fn record_jump(_: &'static str) {}
@@ -83,6 +90,7 @@ mod native {
     use opentelemetry_sdk::metrics::SdkMeterProvider;
     use opentelemetry_sdk::trace::{IdGenerator, RandomIdGenerator, SdkTracerProvider};
     use opentelemetry_semantic_conventions::{SCHEMA_URL, resource::SERVICE_VERSION};
+    use tracing_subscriber::filter::{FilterExt as _, dynamic_filter_fn};
     use tracing_subscriber::prelude::*;
     use tracing_subscriber::{EnvFilter, Layer, Registry};
 
@@ -92,7 +100,53 @@ mod native {
     /// exporter; QueryMT's `iroh=warn` default serves the same purpose.
     const EXPORTER_QUIET: &str = "hyper=off,hyper_util=off,h2=off,tonic=off,tower=off,opentelemetry=off,opentelemetry_sdk=off,opentelemetry_otlp=off,opentelemetry_http=off";
 
+    /// Exporters are built and running.
     static ENABLED: AtomicBool = AtomicBool::new(false);
+    /// The exporters send to `otel.query.mt`, so the usage data choice
+    /// governs them (not a developer's own collector).
+    static TO_QUERYMT: AtomicBool = AtomicBool::new(false);
+    /// The usage data choice: closed, nothing is exported to `otel.query.mt`.
+    static CHOICE: AtomicBool = AtomicBool::new(true);
+
+    /// Where export goes.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum Destination {
+        Off,
+        /// `https://otel.query.mt`.
+        QueryMt,
+        /// The user's own collector (`OTEL_EXPORTER_OTLP_ENDPOINT`).
+        Developer(String),
+    }
+
+    /// `no_telemetry`: `QMT_NO_TELEMETRY` is set. `own_endpoint`:
+    /// `OTEL_EXPORTER_OTLP_ENDPOINT`. `usage_data`: the effective usage data
+    /// choice (already off when the environment forbids it).
+    pub fn destination(
+        no_telemetry: bool,
+        own_endpoint: Option<String>,
+        usage_data: bool,
+    ) -> Destination {
+        if no_telemetry {
+            return Destination::Off;
+        }
+        match own_endpoint.filter(|e| !e.trim().is_empty()) {
+            Some(endpoint) => Destination::Developer(endpoint),
+            None if usage_data => Destination::QueryMt,
+            None => Destination::Off,
+        }
+    }
+
+    /// The usage data choice changed. Closing it stops export to
+    /// `otel.query.mt` at once; opening it again resumes only when this run
+    /// built the exporters.
+    pub fn set_user_choice(on: bool) {
+        CHOICE.store(on, Ordering::Relaxed);
+    }
+
+    fn gate_open() -> bool {
+        !TO_QUERYMT.load(Ordering::Relaxed) || CHOICE.load(Ordering::Relaxed)
+    }
+
     struct Providers {
         tracer: SdkTracerProvider,
         logger: SdkLoggerProvider,
@@ -106,17 +160,7 @@ mod native {
     /// Whether OTLP export is on; instrumentation that does real work per frame
     /// checks this first, so the default build pays nothing.
     pub fn enabled() -> bool {
-        ENABLED.load(Ordering::Relaxed)
-    }
-
-    /// Resolved settings: `Some(endpoint)` when export is requested.
-    fn requested_endpoint() -> Option<String> {
-        if std::env::var_os("QMT_NO_TELEMETRY").is_some() {
-            return None;
-        }
-        std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
-            .ok()
-            .filter(|e| !e.trim().is_empty())
+        ENABLED.load(Ordering::Relaxed) && gate_open()
     }
 
     /// Same identity attributes as QueryMT's `resource()`.
@@ -137,10 +181,11 @@ mod native {
             .build()
     }
 
-    /// Install the global subscriber. Returns the collector endpoint when OTLP
-    /// export started, `None` when only the console layer was installed.
-    /// Failures leave the app running without export.
-    pub fn init() -> Option<String> {
+    /// Install the global subscriber. `usage_data`: the effective usage data
+    /// choice. Returns the collector endpoint when OTLP export started, `None`
+    /// when only the console layer was installed. Failures leave the app
+    /// running without export.
+    pub fn init(usage_data: bool) -> Option<String> {
         let console = tracing_subscriber::fmt::layer()
             .with_writer(std::io::stderr)
             .with_target(true)
@@ -150,11 +195,32 @@ mod native {
             .boxed();
         let mut layers: Vec<Box<dyn Layer<Registry> + Send + Sync>> = vec![console];
 
-        let endpoint = requested_endpoint();
-        let providers = endpoint.as_ref().map(|_| build_providers());
+        let destination = destination(
+            std::env::var_os(crate::usage_data::ENV_OFF).is_some(),
+            std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok(),
+            usage_data,
+        );
+        let to_querymt = destination == Destination::QueryMt;
+        let endpoint = match &destination {
+            Destination::Off => None,
+            Destination::QueryMt => Some(crate::usage_data::OTLP_ENDPOINT.to_owned()),
+            Destination::Developer(endpoint) => Some(endpoint.clone()),
+        };
+        let providers = endpoint
+            .as_ref()
+            .map(|endpoint| build_providers(to_querymt.then_some(endpoint.as_str())));
         if let Some(Ok(Providers { tracer, logger, .. })) = &providers {
             let level = std::env::var("QMT_TELEMETRY_LEVEL").unwrap_or_else(|_| "info".into());
-            let filter = || EnvFilter::new(format!("{level},{EXPORTER_QUIET}"));
+            // The usage data choice is checked on every event, so turning it
+            // off closes export without a restart.
+            let filter =
+                || {
+                    dynamic_filter_fn(
+                    |_: &tracing::Metadata<'_>,
+                     _: &tracing_subscriber::layer::Context<'_, Registry>| gate_open(),
+                )
+                .and(EnvFilter::new(format!("{level},{EXPORTER_QUIET}")))
+                };
             layers.push(
                 tracing_opentelemetry::layer()
                     .with_tracer(tracer.tracer("querymt-gpui"))
@@ -183,14 +249,17 @@ mod native {
         let mut slot = PROVIDERS.lock().ok()?;
         opentelemetry::global::set_meter_provider(providers.meter.clone());
         *slot = Some(providers);
+        TO_QUERYMT.store(to_querymt, Ordering::Relaxed);
+        CHOICE.store(true, Ordering::Relaxed);
         ENABLED.store(true, Ordering::Relaxed);
         tracing::info!(endpoint = %endpoint, "OTLP telemetry initialized");
         Some(endpoint)
     }
 
-    /// Exporters read `OTEL_EXPORTER_OTLP_ENDPOINT` themselves.
-    fn build_providers() -> Result<Providers, String> {
-        use opentelemetry_otlp::WithTonicConfig as _;
+    /// `endpoint`: the collector to send to; `None` leaves it to the
+    /// exporters, which read `OTEL_EXPORTER_OTLP_ENDPOINT` themselves.
+    fn build_providers(endpoint: Option<&str>) -> Result<Providers, String> {
+        use opentelemetry_otlp::{WithExportConfig as _, WithTonicConfig as _};
         // tonic spawns each channel's connection worker on the runtime that is
         // current when the exporter is built; the SDK's export threads then
         // only hand requests to that worker, so they need no runtime of their own.
@@ -202,18 +271,23 @@ mod native {
             .map_err(|e| e.to_string())?;
         let guard = runtime.enter();
         let tls = || tonic::transport::ClientTlsConfig::new().with_enabled_roots();
-        let spans = opentelemetry_otlp::SpanExporter::builder()
-            .with_tonic()
+        let mut spans = opentelemetry_otlp::SpanExporter::builder().with_tonic();
+        let mut logs = opentelemetry_otlp::LogExporter::builder().with_tonic();
+        let mut metrics = opentelemetry_otlp::MetricExporter::builder().with_tonic();
+        if let Some(endpoint) = endpoint {
+            spans = spans.with_endpoint(endpoint);
+            logs = logs.with_endpoint(endpoint);
+            metrics = metrics.with_endpoint(endpoint);
+        }
+        let spans = spans
             .with_tls_config(tls())
             .build()
             .map_err(|e| e.to_string())?;
-        let logs = opentelemetry_otlp::LogExporter::builder()
-            .with_tonic()
+        let logs = logs
             .with_tls_config(tls())
             .build()
             .map_err(|e| e.to_string())?;
-        let metrics = opentelemetry_otlp::MetricExporter::builder()
-            .with_tonic()
+        let metrics = metrics
             .with_tls_config(tls())
             .build()
             .map_err(|e| e.to_string())?;
@@ -416,5 +490,58 @@ mod native {
                 &[KeyValue::new("kind", kind), KeyValue::new("entries", size)],
             )
         });
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn own() -> Option<String> {
+            Some("http://localhost:4317".into())
+        }
+
+        #[test]
+        fn usage_data_sends_to_query_mt() {
+            assert_eq!(destination(false, None, true), Destination::QueryMt);
+            assert_eq!(
+                destination(false, Some("  ".into()), true),
+                Destination::QueryMt
+            );
+        }
+
+        #[test]
+        fn not_asked_or_off_sends_nowhere() {
+            assert_eq!(destination(false, None, false), Destination::Off);
+        }
+
+        #[test]
+        fn an_own_collector_wins_whatever_the_choice_says() {
+            let developer = Destination::Developer("http://localhost:4317".into());
+            assert_eq!(destination(false, own(), true), developer);
+            assert_eq!(destination(false, own(), false), developer);
+        }
+
+        #[test]
+        fn the_environment_switch_stops_everything() {
+            assert_eq!(destination(true, own(), true), Destination::Off);
+            assert_eq!(destination(true, None, true), Destination::Off);
+        }
+
+        #[test]
+        fn closing_the_choice_stops_export_to_query_mt_only() {
+            // Process-wide state: restored at the end.
+            TO_QUERYMT.store(true, Ordering::Relaxed);
+            set_user_choice(false);
+            assert!(!gate_open());
+            set_user_choice(true);
+            assert!(gate_open());
+            TO_QUERYMT.store(false, Ordering::Relaxed);
+            set_user_choice(false);
+            assert!(
+                gate_open(),
+                "an own collector is not governed by the choice"
+            );
+            set_user_choice(true);
+        }
     }
 }

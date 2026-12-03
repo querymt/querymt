@@ -12,8 +12,12 @@ use async_channel::{Receiver, Sender};
 #[derive(Clone, Debug)]
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub enum Target {
-    /// Command line of a local ACP process (native only).
-    Command(String),
+    /// A local ACP process (native only). `telemetry`: whether it may report
+    /// to QueryMT; when not it is started with `QMT_NO_TELEMETRY=1`.
+    Command {
+        command_line: String,
+        telemetry: bool,
+    },
     /// Full WebSocket URL, e.g. `ws://127.0.0.1:42069/acp/ws`.
     WebSocket(String),
 }
@@ -116,8 +120,11 @@ mod native {
                     exit: None,
                 })
             }
-            Target::Command(command_line) => {
-                let (pid, exit) = spawn_process(&command_line, out_rx, in_tx)?;
+            Target::Command {
+                command_line,
+                telemetry,
+            } => {
+                let (pid, exit) = spawn_process(&command_line, telemetry, out_rx, in_tx)?;
                 Ok(Connection {
                     outgoing: out_tx,
                     incoming: in_rx,
@@ -213,6 +220,7 @@ mod native {
 
     fn spawn_process(
         command_line: &str,
+        telemetry: bool,
         out_rx: Receiver<String>,
         in_tx: Sender<Inbound>,
     ) -> Result<(u32, Exit), String> {
@@ -220,6 +228,7 @@ mod native {
         let path_var = std::env::var_os("PATH");
         spawn_process_with(
             command_line,
+            telemetry,
             exe.as_deref(),
             path_var.as_deref(),
             out_rx,
@@ -232,14 +241,19 @@ mod native {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     /// The command for an agent process: stdio piped to the app and, on
-    /// Windows, no console window.
-    fn agent_command(program: &std::path::Path, args: &[String]) -> Command {
+    /// Windows, no console window. Without `telemetry` the agent is told not
+    /// to report (`qmtcode` only checks that the variable exists, so it is
+    /// never set to turn reporting on, and an inherited one is left alone).
+    fn agent_command(program: &std::path::Path, args: &[String], telemetry: bool) -> Command {
         let mut command = Command::new(program);
         command
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if !telemetry {
+            command.env(crate::usage_data::ENV_OFF, "1");
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;
@@ -262,6 +276,7 @@ mod native {
     /// [`spawn_process`] over an injected app executable and PATH value.
     fn spawn_process_with(
         command_line: &str,
+        telemetry: bool,
         exe: Option<&std::path::Path>,
         path_var: Option<&std::ffi::OsStr>,
         out_rx: Receiver<String>,
@@ -270,7 +285,7 @@ mod native {
         let parts = split_command_line(command_line)?;
         let (program, args) = parts.split_first().ok_or("Command line is empty.")?;
         let resolved = crate::local_agent::resolve_program(program, exe, path_var)?;
-        let mut child = agent_command(&resolved.path, args)
+        let mut child = agent_command(&resolved.path, args, telemetry)
             .spawn()
             .map_err(|err| format!("Failed to start `{}`: {err}", resolved.path.display()))?;
         let pid = child.id();
@@ -363,6 +378,30 @@ mod native {
     mod tests {
         use super::*;
 
+        fn env_of(command: &Command, name: &str) -> Option<Option<String>> {
+            command
+                .get_envs()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        }
+
+        #[test]
+        fn an_agent_without_telemetry_is_told_not_to_report() {
+            let off = agent_command(std::path::Path::new("qmtcode"), &[], false);
+            assert_eq!(
+                env_of(&off, "QMT_NO_TELEMETRY"),
+                Some(Some("1".to_string()))
+            );
+        }
+
+        #[test]
+        fn an_agent_with_telemetry_gets_no_variable_of_ours() {
+            // qmtcode only checks that the variable exists: it is never set
+            // to turn reporting on, nor removed from an inherited environment.
+            let on = agent_command(std::path::Path::new("qmtcode"), &[], true);
+            assert_eq!(env_of(&on, "QMT_NO_TELEMETRY"), None);
+        }
+
         #[cfg(unix)]
         fn fake_qmtcode(path: &std::path::Path) {
             use std::os::unix::fs::PermissionsExt as _;
@@ -381,7 +420,8 @@ mod native {
             let (_out_tx, out_rx) = async_channel::unbounded::<String>();
             let (in_tx, in_rx) = async_channel::unbounded::<Inbound>();
             let (pid, _exit) =
-                spawn_process_with(command_line, Some(exe), Some(path_var), out_rx, in_tx).unwrap();
+                spawn_process_with(command_line, true, Some(exe), Some(path_var), out_rx, in_tx)
+                    .unwrap();
             loop {
                 match in_rx.recv_blocking().unwrap() {
                     Inbound::Note(note) => return (note, pid),
@@ -448,6 +488,7 @@ mod native {
             let exe = root.path().join("querymt-gpui");
             let err = spawn_process_with(
                 "qmtcode --acp",
+                true,
                 Some(&exe),
                 Some(std::ffi::OsStr::new("")),
                 out_rx,
@@ -489,6 +530,7 @@ mod native {
             let exe = root.path().join("querymt-gpui");
             let (_pid, exit) = spawn_process_with(
                 agent.to_str().unwrap(),
+                true,
                 Some(&exe),
                 Some(std::ffi::OsStr::new("")),
                 out_rx,
@@ -508,7 +550,7 @@ mod native {
         fn no_console_window_for_a_local_agent() {
             assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
             let args = ["/C".to_string(), "echo hello".to_string()];
-            let child = agent_command(std::path::Path::new("cmd"), &args)
+            let child = agent_command(std::path::Path::new("cmd"), &args, true)
                 .spawn()
                 .unwrap();
             assert!(child.stdin.is_some() && child.stderr.is_some());
@@ -528,7 +570,7 @@ mod web {
     pub async fn connect(target: Target) -> Result<Connection, String> {
         let url = match target {
             Target::WebSocket(url) => url,
-            Target::Command(_) => {
+            Target::Command { .. } => {
                 return Err("Local processes cannot be started from the browser.".into());
             }
         };

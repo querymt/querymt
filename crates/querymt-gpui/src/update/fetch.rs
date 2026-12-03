@@ -18,6 +18,11 @@ use super::verify::{AssetCheck, DesktopAsset, VerifyError};
 /// Where releases are published.
 pub const RELEASES_URL: &str = "https://github.com/querymt/querymt/releases";
 
+/// The QueryMT site, which counts update checks and downloads (event, channel,
+/// version, platform and country; no address or identifier) and redirects to
+/// the GitHub release. Used only while usage data is on.
+pub const TRACKED_URL: &str = "https://query.mt";
+
 /// A manifest is a few kilobytes; anything larger is not one.
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 16 * 1024;
@@ -26,8 +31,33 @@ const MAX_SIGNATURE_BYTES: u64 = 16 * 1024;
 #[derive(Clone, Debug)]
 pub struct Feed {
     base: String,
+    /// Set while usage data is on: requests go through the QueryMT site first.
+    tracking: Option<Tracking>,
     pub manifest_timeout: Duration,
     pub download_timeout: Duration,
+}
+
+/// How requests are reported to the QueryMT site.
+#[derive(Clone, Debug)]
+struct Tracking {
+    base: String,
+    /// The running app version and platform key, sent with a manifest request.
+    version: String,
+    platform: Option<String>,
+}
+
+/// Percent-encode everything but unreserved characters, for a query value.
+fn query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char)
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
 }
 
 impl Default for Feed {
@@ -40,9 +70,78 @@ impl Feed {
     pub fn new(base: &str) -> Self {
         Self {
             base: base.trim_end_matches('/').to_owned(),
+            tracking: None,
             manifest_timeout: Duration::from_secs(30),
             download_timeout: Duration::from_secs(15 * 60),
         }
+    }
+
+    /// This feed, reporting through the site at `tracked_base`: a manifest
+    /// request carries the running `version` and the `platform` key; a
+    /// download names the installer. Anything the site cannot answer falls
+    /// back to the GitHub release directly.
+    pub fn tracked(&self, tracked_base: &str, version: &str, platform: Option<&str>) -> Self {
+        Self {
+            tracking: Some(Tracking {
+                base: tracked_base.trim_end_matches('/').to_owned(),
+                version: version.to_owned(),
+                platform: platform.map(str::to_owned),
+            }),
+            ..self.clone()
+        }
+    }
+
+    /// Whether requests are reported to the QueryMT site.
+    #[cfg(test)]
+    pub fn is_tracked(&self) -> bool {
+        self.tracking.is_some()
+    }
+
+    /// The manifest through the QueryMT site, when tracked.
+    pub fn tracked_manifest_url(&self, channel: Channel) -> Option<String> {
+        let t = self.tracking.as_ref()?;
+        let mut url = format!(
+            "{}/updates/desktop/{}/release.json?v={}",
+            t.base,
+            channel.as_str(),
+            query_value(&t.version)
+        );
+        if let Some(platform) = &t.platform {
+            url.push_str(&format!("&t={}", query_value(platform)));
+        }
+        Some(url)
+    }
+
+    /// Its signature through the QueryMT site (not counted again).
+    pub fn tracked_signature_url(&self, channel: Channel) -> Option<String> {
+        let t = self.tracking.as_ref()?;
+        Some(format!(
+            "{}/updates/desktop/{}/release.json.minisig",
+            t.base,
+            channel.as_str()
+        ))
+    }
+
+    /// An installer through the QueryMT site, when tracked.
+    pub fn tracked_asset_url(&self, channel: Channel, version: &str, file: &str) -> Option<String> {
+        let t = self.tracking.as_ref()?;
+        Some(format!(
+            "{}/download/desktop/release/{}/{file}",
+            t.base,
+            Self::tag(channel, version)
+        ))
+    }
+
+    /// The URL to download an installer from: through the QueryMT site when
+    /// tracked and the site answers (a request that does not count as a
+    /// download), else the GitHub release. Blocks for one short request.
+    pub fn resolve_asset_url(&self, channel: Channel, version: &str, file: &str) -> String {
+        if let Some(tracked) = self.tracked_asset_url(channel, version, file)
+            && site_answers(self, &tracked)
+        {
+            return tracked;
+        }
+        self.asset_url(channel, version, file)
     }
 
     /// The manifest of a channel. GitHub's `latest` skips pre-releases, so it
@@ -105,11 +204,37 @@ impl std::fmt::Display for FetchError {
 
 impl std::error::Error for FetchError {}
 
+/// Whether every host the feed talks to is HTTPS.
+fn all_https(feed: &Feed) -> bool {
+    feed.base.starts_with("https://")
+        && feed
+            .tracking
+            .as_ref()
+            .is_none_or(|t| t.base.starts_with("https://"))
+}
+
+/// A request to the site that decides nothing is counted: `HEAD`, redirect
+/// not followed. True when the site knows the route.
+fn site_answers(feed: &Feed, url: &str) -> bool {
+    let config = ureq::Agent::config_builder()
+        .https_only(all_https(feed))
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .user_agent(concat!("querymt-gpui/", env!("QMT_BUILD_VERSION")))
+        .build();
+    ureq::Agent::new_with_config(config)
+        .head(url)
+        .call()
+        .is_ok_and(|response| response.status().as_u16() < 400)
+}
+
 fn agent(feed: &Feed, timeout: Duration) -> ureq::Agent {
     // Proxy settings come from the environment (ureq's default). Plain HTTP is
     // only accepted for a feed that is not the real one, which tests use.
     let config = ureq::Agent::config_builder()
-        .https_only(feed.base.starts_with("https://"))
+        .https_only(all_https(feed))
         .max_redirects(5)
         .timeout_global(Some(timeout))
         .timeout_connect(Some(Duration::from_secs(15)))
@@ -146,12 +271,36 @@ fn get_limited(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, Fe
 
 /// The manifest of a channel and its signature: the exact bytes to verify, and
 /// the text of the `.minisig` file. Nothing is interpreted here.
+///
+/// A tracked feed asks the QueryMT site first and the GitHub release when the
+/// site cannot answer (unreachable, an error status), so the site is never a
+/// single point of failure for updates. The manifest and its signature always
+/// come from the same source.
 pub fn fetch_manifest(feed: &Feed, channel: Channel) -> Result<(Vec<u8>, String), FetchError> {
     let agent = agent(feed, feed.manifest_timeout);
-    let manifest_url = feed.manifest_url(channel);
-    let manifest = get_limited(&agent, &manifest_url, MAX_MANIFEST_BYTES)?;
-    let signature_url = feed.signature_url(channel);
-    let signature = get_limited(&agent, &signature_url, MAX_SIGNATURE_BYTES)?;
+    if let (Some(manifest_url), Some(signature_url)) = (
+        feed.tracked_manifest_url(channel),
+        feed.tracked_signature_url(channel),
+    ) {
+        match fetch_pair(&agent, &manifest_url, &signature_url) {
+            Err(FetchError::Network(_) | FetchError::Status { .. }) => {}
+            other => return other,
+        }
+    }
+    fetch_pair(
+        &agent,
+        &feed.manifest_url(channel),
+        &feed.signature_url(channel),
+    )
+}
+
+fn fetch_pair(
+    agent: &ureq::Agent,
+    manifest_url: &str,
+    signature_url: &str,
+) -> Result<(Vec<u8>, String), FetchError> {
+    let manifest = get_limited(agent, manifest_url, MAX_MANIFEST_BYTES)?;
+    let signature = get_limited(agent, signature_url, MAX_SIGNATURE_BYTES)?;
     let signature = String::from_utf8(signature)
         .map_err(|_| FetchError::Network(format!("{signature_url} is not text")))?;
     Ok((manifest, signature))
@@ -393,6 +542,156 @@ mod tests {
             "{result:?}"
         );
         assert!(!dest.exists());
+    }
+
+    #[test]
+    fn a_tracked_feed_goes_through_the_site_with_version_and_platform() {
+        let feed = Feed::new("https://github.example/releases").tracked(
+            "https://site.example/",
+            "0.6.1-nightly.20261125000000",
+            Some("linux-x86_64"),
+        );
+        assert!(feed.is_tracked());
+        assert_eq!(
+            feed.tracked_manifest_url(Channel::Nightly).unwrap(),
+            "https://site.example/updates/desktop/nightly/release.json\
+             ?v=0.6.1-nightly.20261125000000&t=linux-x86_64"
+        );
+        assert_eq!(
+            feed.tracked_signature_url(Channel::Nightly).unwrap(),
+            "https://site.example/updates/desktop/nightly/release.json.minisig"
+        );
+        assert_eq!(
+            feed.tracked_asset_url(Channel::Stable, "0.7.0", "a.AppImage")
+                .unwrap(),
+            "https://site.example/download/desktop/release/v0.7.0/a.AppImage"
+        );
+        // The release page and the plain URLs stay on GitHub.
+        assert_eq!(
+            feed.release_page(Channel::Stable, "0.7.0"),
+            "https://github.example/releases/tag/v0.7.0"
+        );
+        let plain = Feed::new("https://github.example/releases");
+        assert!(!plain.is_tracked());
+        assert_eq!(plain.tracked_manifest_url(Channel::Stable), None);
+        assert_eq!(plain.tracked_asset_url(Channel::Stable, "0.7.0", "a"), None);
+    }
+
+    #[test]
+    fn query_values_are_encoded() {
+        assert_eq!(query_value("0.6.0+abc d"), "0.6.0%2Babc%20d");
+    }
+
+    /// A signed manifest of `version` on the nightly channel, and its signature.
+    fn signed(stub: &Stub, version: &str, manifest_path: &str, signature_path: &str) {
+        use super::super::verify::test_signing::TestKey;
+        let key = TestKey::new(7);
+        let manifest = serde_json::json!({ "version": version })
+            .to_string()
+            .into_bytes();
+        let signature = key.sign(&manifest, &format!("version:{version} channel:nightly"));
+        stub.set(manifest_path, manifest);
+        stub.set(signature_path, signature);
+    }
+
+    #[test]
+    fn a_tracked_manifest_comes_from_the_site_and_not_from_github() {
+        let site = Stub::start();
+        let github = Stub::start();
+        signed(
+            &site,
+            "1.0.0",
+            "/updates/desktop/nightly/release.json?v=0.9.0&t=linux-x86_64",
+            "/updates/desktop/nightly/release.json.minisig",
+        );
+        let feed = Feed::new(&github.base()).tracked(&site.base(), "0.9.0", Some("linux-x86_64"));
+        let (manifest, _) = fetch_manifest(&feed, Channel::Nightly).unwrap();
+        assert!(String::from_utf8(manifest).unwrap().contains("1.0.0"));
+        assert_eq!(site.hit_count(), 2, "{:?}", site.hits());
+        assert_eq!(github.hit_count(), 0, "{:?}", github.hits());
+    }
+
+    #[test]
+    fn a_site_that_cannot_answer_falls_back_to_github() {
+        let site = Stub::start(); // answers 404 for everything
+        let github = Stub::start();
+        signed(
+            &github,
+            "1.0.0",
+            "/download/nightly/release.json",
+            "/download/nightly/release.json.minisig",
+        );
+        let feed = Feed::new(&github.base()).tracked(&site.base(), "0.9.0", None);
+        let (manifest, _) = fetch_manifest(&feed, Channel::Nightly).unwrap();
+        assert!(String::from_utf8(manifest).unwrap().contains("1.0.0"));
+        assert_eq!(
+            site.hit_count(),
+            1,
+            "the site is asked once: {:?}",
+            site.hits()
+        );
+        assert_eq!(github.hit_count(), 2);
+    }
+
+    #[test]
+    fn an_unreachable_site_falls_back_to_github() {
+        let github = Stub::start();
+        signed(
+            &github,
+            "1.0.0",
+            "/download/nightly/release.json",
+            "/download/nightly/release.json.minisig",
+        );
+        // A port that was free a moment ago: nothing listens on it.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let dead = format!("http://127.0.0.1:{port}");
+        let feed = Feed::new(&github.base()).tracked(&dead, "0.9.0", None);
+        assert!(fetch_manifest(&feed, Channel::Nightly).is_ok());
+    }
+
+    #[test]
+    fn a_plain_feed_never_asks_the_site() {
+        let site = Stub::start();
+        let github = Stub::start();
+        signed(
+            &github,
+            "1.0.0",
+            "/download/nightly/release.json",
+            "/download/nightly/release.json.minisig",
+        );
+        // Not tracked: the site base is simply not part of this feed.
+        let feed = Feed::new(&github.base());
+        assert!(fetch_manifest(&feed, Channel::Nightly).is_ok());
+        assert_eq!(site.hit_count(), 0);
+    }
+
+    #[test]
+    fn the_installer_url_is_the_sites_only_while_the_site_knows_it() {
+        let site = Stub::start();
+        let github = Stub::start();
+        let feed = Feed::new(&github.base()).tracked(&site.base(), "0.9.0", None);
+        let on_github = format!("{}/download/v1.0.0/a.AppImage", github.base());
+        // Unknown to the site: GitHub.
+        assert_eq!(
+            feed.resolve_asset_url(Channel::Stable, "1.0.0", "a.AppImage"),
+            on_github
+        );
+        // Known: the site; the check itself is not a counted download (HEAD).
+        site.set("/download/desktop/release/v1.0.0/a.AppImage", b"x".to_vec());
+        assert_eq!(
+            feed.resolve_asset_url(Channel::Stable, "1.0.0", "a.AppImage"),
+            format!("{}/download/desktop/release/v1.0.0/a.AppImage", site.base())
+        );
+        // A feed that is not tracked goes straight to GitHub.
+        assert_eq!(
+            Feed::new(&github.base()).resolve_asset_url(Channel::Stable, "1.0.0", "a.AppImage"),
+            on_github
+        );
+        assert_eq!(github.hit_count(), 0);
     }
 
     #[test]

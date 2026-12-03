@@ -41,6 +41,7 @@ mod text_settings;
 mod turn_diff;
 #[cfg(not(target_family = "wasm"))]
 mod updates;
+mod usage_data;
 pub(crate) mod workspace_select;
 mod workspaces;
 mod worktree;
@@ -305,6 +306,8 @@ pub struct QmtApp {
     failed_plugins_open: bool,
     /// General settings: Advanced / Danger zone disclosures and the reset confirmation.
     general_advanced_open: bool,
+    /// The details under the Usage data switch are open (Settings; setup always shows them).
+    usage_data_info_open: bool,
     general_danger_open: bool,
     confirm_reset: bool,
     /// Profiles settings: curated templates (or why they could not be read),
@@ -604,6 +607,7 @@ impl QmtApp {
             text: text_settings::TextUi::new(window, cx),
             failed_plugins_open: false,
             general_advanced_open: false,
+            usage_data_info_open: false,
             general_danger_open: false,
             templates: crate::profile_templates::list(),
             template_feedback: HashMap::new(),

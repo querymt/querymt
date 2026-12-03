@@ -30,6 +30,7 @@ mod transport;
 mod ui;
 mod update;
 mod usage;
+mod usage_data;
 mod util;
 
 use std::borrow::Cow;
@@ -72,7 +73,7 @@ fn main() {
             return;
         }
     }
-    telemetry::init();
+    telemetry::init(usage_data::persisted_effective());
     let app = gpui_kit::application().with_assets(AppAssets(gpui_kit::assets::AllAssets));
     run(app, args, quick && panel_enabled);
 }
