@@ -100,7 +100,16 @@ fn provider_ask_error(error: SharingAskError<crate::RemoteProviderHostError>) ->
 }
 
 fn sharing_error(error: SharingCallError) -> LLMError {
-    use querymt::error::{ProviderErrorKind, ProviderFailure};
+    use querymt::error::{ProviderErrorKind, ProviderFailure, TransportErrorKind};
+    // A failed dial sent nothing, so the request may be made again.
+    if let SharingCallError::Transport(libp2p::request_response::OutboundFailure::DialFailure) =
+        error
+    {
+        return LLMError::Transport {
+            kind: TransportErrorKind::ConnectionRefused,
+            message: error.to_string(),
+        };
+    }
     let (kind, code) = match error {
         SharingCallError::Rejected(SharingRejection::Denied | SharingRejection::Changed) => {
             (ProviderErrorKind::Authentication, "mesh_access_denied")
@@ -655,16 +664,25 @@ pub async fn find_provider_on_mesh(
 /// Called when a session stops running on this node.
 pub async fn release_session_stream_receivers(mesh: &MeshHandle, session_id: &str) {
     let local = *mesh.peer_id();
+    let own_router = mesh.inbound_router().clone();
     let released = {
         // Holding the write lock keeps `get_or_create_stream_router` from
         // handing out a receiver that is being withdrawn.
         let mut routers = KameoMeshClientTransport::stream_router_cache()
             .write()
             .await;
+        // A runtime restarted with the same identity shares the key: release
+        // only receivers registered on this runtime's router (or on a router
+        // that is gone), never the replacement runtime's.
         let keys: Vec<_> = routers
-            .keys()
-            .filter(|(peer, _, session)| *peer == local && session == session_id)
-            .cloned()
+            .iter()
+            .filter(|((peer, _, session), (_, registered_on))| {
+                *peer == local
+                    && session == session_id
+                    && (std::ptr::eq(registered_on.as_ptr(), Arc::as_ptr(&own_router))
+                        || registered_on.strong_count() == 0)
+            })
+            .map(|(key, _)| key.clone())
             .collect();
         let mut released = Vec::with_capacity(keys.len());
         for key in keys {
@@ -831,8 +849,10 @@ mod tests {
                     .send_chat_request(&host, &request)
                     .await
                     .unwrap_err();
-                // No step precedes the dispatch, so no failure proves that the
-                // host did not run the request: none of them may be repeated.
+                // No probe precedes the dispatch, so neither failure proves that
+                // the host did not run the request: neither may be repeated. Only
+                // a failed dial, which sends nothing, is retryable (see
+                // `only_a_failed_dial_is_a_retryable_provider_failure`).
                 assert!(!error.is_retryable());
                 assert!(!transport.retry_dispatch(&error, true));
                 let error = transport
@@ -860,6 +880,22 @@ mod tests {
                 }
             },
         );
+        assert!(
+            commands.try_recv().is_err(),
+            "no request is sent after the two chats"
+        );
+    }
+
+    #[test]
+    fn only_a_failed_dial_is_a_retryable_provider_failure() {
+        use libp2p::request_response::OutboundFailure;
+        assert!(
+            sharing_error(SharingCallError::Transport(OutboundFailure::DialFailure)).is_retryable()
+        );
+        for failure in [OutboundFailure::Timeout, OutboundFailure::ConnectionClosed] {
+            assert!(!sharing_error(SharingCallError::Transport(failure)).is_retryable());
+        }
+        assert!(!sharing_error(SharingCallError::Unavailable).is_retryable());
     }
 
     #[test]
@@ -1095,7 +1131,13 @@ mod tests {
         );
         old.wait_for_shutdown().await;
         assert!(!old.is_alive());
+        // A late cleanup by the old runtime keeps the replacement's receiver.
+        release_session_stream_receivers(&before, "restart").await;
+        assert!(new.is_alive());
+        assert_eq!(relay_routes(&after, &new), 1);
+        assert_eq!(session_stream_receiver_count(&after, "restart").await, 1);
         release_session_stream_receivers(&after, "restart").await;
+        assert!(!new.is_alive());
     }
 
     #[tokio::test]

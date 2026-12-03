@@ -1,9 +1,8 @@
 //! The one client path for asking a remote actor and translating its failure.
 //!
-//! Every outbound ask uses the sharing protocol, so a
-//! guarded owner applies the caller's actual grant instead of the legacy
-//! "full grant only" rule. Every failure is translated by [`RemoteCallError`],
-//! so an access refusal or a transport failure looks the same on every path.
+//! Every outbound ask uses the sharing protocol, so a guarded owner applies the
+//! caller's actual grant. Every failure is translated by [`RemoteCallError`], so
+//! an access refusal or a transport failure looks the same on every path.
 
 use crate::agent::file_proxy::FileProxyError;
 use crate::agent::undo::UndoError;

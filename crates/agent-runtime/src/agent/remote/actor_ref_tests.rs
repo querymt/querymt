@@ -177,8 +177,12 @@ mod remote_paths {
         // `render_confined_file`); other hosts refuse them.
         #[cfg(target_os = "linux")]
         assert_selected_line(read.unwrap());
+        // The owner's handler ran and refused: not a missing route or a timeout.
         #[cfg(not(target_os = "linux"))]
-        assert!(read.is_err());
+        assert!(
+            matches!(&read, Err(FileProxyError::ReadError(message)) if message.contains("not supported on this host")),
+            "{read:?}"
+        );
         // A peer's read goes through the confined route, which reports a
         // missing file as a read error (see
         // `file_proxy_filters_index_and_rechecks_filesystem_grant`).

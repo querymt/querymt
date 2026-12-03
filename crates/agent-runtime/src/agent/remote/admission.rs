@@ -189,21 +189,31 @@ impl AdmissionTransport for MeshAdmissionTransport {
         )
         .await
         .map_err(AdmissionError::transport)?
-        .map_err(|error| match error {
-            SharingAskError::Actor(RemoteSendError::HandlerError(rejection)) => {
-                AdmissionError::from(rejection)
-            }
-            SharingAskError::Sharing(
-                error @ (SharingCallError::Unavailable
-                | SharingCallError::UnsupportedProtocol
-                | SharingCallError::Rejected(
-                    SharingRejection::Unavailable
-                    | SharingRejection::Busy
-                    | SharingRejection::UnsupportedOperation,
-                )),
-            ) => AdmissionError::BeforeDispatch(error),
-            other => AdmissionError::transport(other),
-        })
+        .map_err(admission_ask_error)
+    }
+}
+
+/// Classify a failed admission ask. Only a failure that proves the request
+/// reached no handler is `BeforeDispatch`, which lets the caller try another peer.
+fn admission_ask_error(error: SharingAskError<AdmissionRejection>) -> AdmissionError {
+    match error {
+        SharingAskError::Actor(RemoteSendError::HandlerError(rejection)) => {
+            AdmissionError::from(rejection)
+        }
+        // A failed dial sent nothing, as the removed protocol probe did.
+        SharingAskError::Sharing(
+            error @ (SharingCallError::Unavailable
+            | SharingCallError::Transport(
+                libp2p::request_response::OutboundFailure::DialFailure,
+            )
+            | SharingCallError::UnsupportedProtocol
+            | SharingCallError::Rejected(
+                SharingRejection::Unavailable
+                | SharingRejection::Busy
+                | SharingRejection::UnsupportedOperation,
+            )),
+        ) => AdmissionError::BeforeDispatch(error),
+        other => AdmissionError::transport(other),
     }
 }
 
@@ -388,6 +398,23 @@ mod tests {
             assert!(
                 matches!(&error, AdmissionError::Rejected { reason } if *reason == rejection.to_string())
             );
+        }
+    }
+
+    #[test]
+    fn failed_dial_to_the_inviter_lets_admission_try_another_peer() {
+        use libp2p::request_response::OutboundFailure;
+        let sharing = |error| admission_ask_error(SharingAskError::Sharing(error));
+        assert!(matches!(
+            sharing(SharingCallError::Transport(OutboundFailure::DialFailure)),
+            AdmissionError::BeforeDispatch(_)
+        ));
+        // Once sent, a lost reply may hide a committed admission.
+        for failure in [OutboundFailure::Timeout, OutboundFailure::ConnectionClosed] {
+            assert!(matches!(
+                sharing(SharingCallError::Transport(failure)),
+                AdmissionError::Transport(_)
+            ));
         }
     }
     use super::*;

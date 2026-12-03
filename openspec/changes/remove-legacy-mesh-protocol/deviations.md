@@ -62,6 +62,7 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: accepted. Checked that no production caller starts an `Owner::Local` stream: `KameoMeshClientTransport::send_stream_request` uses `request_timeout::ask`, which reaches the guarded route (`Owner::Peer`); only a local `ActorRef` send (tests) reaches the `Owner::Local` handler. Design D6 updated.
+- Ruling addendum (whole-change review): "no pre-dispatch failure" holds for every failure but a failed dial (`OutboundFailure::DialFailure`), which sends nothing. `mesh_client::sharing_error` now reports it as a retryable `ConnectionRefused` transport error and admission as `BeforeDispatch`, as the shared `RemoteAskFailure` mapping already did (tests `only_a_failed_dial_is_a_retryable_provider_failure`, `failed_dial_to_the_inviter_lets_admission_try_another_peer`). A timeout or a closed connection stays non-retryable. Status unchanged: accepted.
 
 ## DEV-8: Loopback delivery in `MeshEgress` behind a `test-support` feature
 - Ref: DEV-1, design D1 (`MeshEgress`)

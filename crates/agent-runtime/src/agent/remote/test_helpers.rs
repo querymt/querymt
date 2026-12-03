@@ -184,7 +184,7 @@ pub mod fixtures {
     /// protocol delivers it, through the mesh's inbound router, as this node's
     /// own peer (which `get_test_mesh` grants Full access). The actor's routes
     /// must be registered on the router.
-    pub async fn ask_remote_with_timeout<A, M>(
+    pub async fn ask_through_router<A, M>(
         mesh: &MeshHandle,
         actor_ref: &kameo::actor::RemoteActorRef<A>,
         msg: &M,

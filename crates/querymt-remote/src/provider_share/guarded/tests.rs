@@ -832,8 +832,8 @@ async fn guarded_provider_streams_isolate_peer_controls_and_settle_revoked_work(
         provider_id,
         &host_actor,
     );
-    // Kameo deserializes the legacy callback envelope against its process-global
-    // registry. V1 delivery itself goes through the normal sharing command path.
+    // Kameo deserializes the callback's actor reference against its process-global
+    // swarm. Delivery itself goes through the normal sharing command path.
     init_callback_registry(host);
     let (relay_tx, mut relays) = mpsc::unbounded_channel();
     let driver = tokio::spawn(async move {

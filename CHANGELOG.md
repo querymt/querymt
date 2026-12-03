@@ -922,7 +922,7 @@
   `single`, not `quorum`.
 - **BREAKING (mesh sharing):** Agent mesh runtimes start with no sharing grants.
   Joining a scope does not grant access in either direction. Use ACP to grant
-  access explicitly; pre-upgrade clients require Full access on an upgraded host.
+  access explicitly. All mesh nodes must be upgraded together.
 - **Mesh default access:** peers without a saved grant get the union of host
   defaults. `[mesh] lan_access` (CLI `--mesh-lan-access`, env
   `QMT_MESH_LAN_ACCESS`, Python `MeshRuntime.lan(lan_access=...)`) applies to
