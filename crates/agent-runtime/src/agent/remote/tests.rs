@@ -2209,6 +2209,9 @@ mod node_manager_tests {
             )
         };
         let fanout = config.event_sink.fanout();
+        // A local observer of the session, which the peer's revocation must not
+        // stop. It is counted in the baseline, so retirement leaves it in place.
+        let mut local = fanout.subscribe();
         let baseline = fanout.subscriber_count();
         let wait_for_retirement = || async {
             tokio::time::timeout(Duration::from_secs(3), async {
@@ -2291,6 +2294,20 @@ mod node_manager_tests {
         };
         assert_eq!(event.session_id, id);
         assert!(matches!(event.kind, AgentEventKind::SessionCreated));
+        // The local observer outlived the peer's revocation and still receives.
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let envelope = local.recv().await.expect("local observer stays subscribed");
+                if let querymt_agent_core::events::EventEnvelope::Durable(event) = &*envelope
+                    && event.session_id == id
+                    && matches!(event.kind, AgentEventKind::SessionCreated)
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the local observer did not receive the event after the revocation");
 
         // A lag notice is an owner-to-viewer callback, not a session-grant RPC.
         // The relay still requires both the attached owner and the attached session.

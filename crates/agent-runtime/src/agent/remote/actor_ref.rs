@@ -68,7 +68,8 @@ impl RemoteSession {
     /// [`messages::ForSession`], so the owner can refuse a reference that now
     /// belongs to another session. Without a mesh handle (a bare reference in
     /// tests) or on a mesh without access policy, the plain Kameo ask carries the
-    /// message alone. A mismatch of the message id means the owner runs an
+    /// message alone. A mismatch of the message id, or an owner that does not
+    /// speak the sharing protocol while this mesh does, means the owner runs an
     /// incompatible build.
     ///
     /// # Errors
@@ -122,6 +123,17 @@ impl RemoteSession {
                         .await
                         .map_err(RemoteAskFailure::from)
                     }
+                    // A guarded runtime negotiated the legacy format: the owner
+                    // does not speak the sharing protocol, so it runs a build
+                    // that cannot check the session id. Never send it a bare
+                    // session message.
+                    Ok(SharingProtocol::Legacy) if mesh.sharing_enabled() => Err(
+                        RemoteAskFailure::Transport(querymt_remote::RemoteTransportFailure::new(
+                            querymt_remote::RemoteTransportFailureKind::ProtocolMismatch,
+                            querymt_remote::DeliveryCertainty::NotDelivered,
+                            "session owner does not speak the sharing protocol",
+                        )),
+                    ),
                     Ok(SharingProtocol::Legacy) => self
                         .actor_ref
                         .ask(&message)

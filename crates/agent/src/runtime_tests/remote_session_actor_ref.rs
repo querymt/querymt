@@ -754,7 +754,8 @@ mod session_actor_ref_remote_tests {
             )
             .await
             .unwrap();
-        let SessionActorRef::Remote(crate::agent::remote::RemoteSession { actor_ref, .. }) = &session
+        let SessionActorRef::Remote(crate::agent::remote::RemoteSession { actor_ref, .. }) =
+            &session
         else {
             unreachable!()
         };
