@@ -64,6 +64,8 @@ let events = BroadcastStream::new(rx)
 - `no delegate activity for 600s (wait_timeout_secs = 600); last event tool_call_start 600s ago`
 - `no delegate activity for 600s (wait_timeout_secs = 600); no event since the prompt was sent`
 
+The tag is that of the child's last event, whatever it is. A real tool call emits `progress_recorded` and, unless the tool is read-only or the snapshot policy is `none`, `snapshot_start` after `tool_call_start` and before the tool runs, so a silent `shell` call reports `last event snapshot_start` (DEV-7).
+
 A limit with a fractional part (only possible through the test seam of Decision 6) prints it, for example `0.3`; the silent time is rounded to whole seconds from one second up and printed with one decimal below that (DEV-2).
 
 Alternatives considered:
@@ -163,8 +165,8 @@ sequenceDiagram
 
     R->>F: subscribe
     R->>C: prompt_with_authority
-    C-->>F: ToolCallStart shell
-    F-->>W: child event, timeout restarts
+    C-->>F: ToolCallStart, ProgressRecorded, SnapshotStart (shell)
+    F-->>W: child events, timeout restarts
     Note over C: the tool hangs, no further events
     W->>W: Elapsed after wait_timeout
     W->>W: not waiting for the user

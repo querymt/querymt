@@ -8,7 +8,7 @@
   event has an optional `reason`, omitted when the user cancelled and on older
   events, so older readers still parse it. A watchdog cancellation reads, for
   example, `no delegate activity for 600s (wait_timeout_secs = 600); last event
-  tool_call_start 600s ago`. The delegating agent's outcome message contains the
+  snapshot_start 600s ago` for a `shell` call that hangs. The delegating agent's outcome message contains the
   same text, from the live event and from journal recovery alike.
   querymt-desktop may show it in its delegation views; no change is needed for
   it to keep working.

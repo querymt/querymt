@@ -72,7 +72,7 @@ The watchdog SHALL apply to every running delegation whatever the `wait_policy` 
 A delegation cancelled by the watchdog SHALL be reported with a reason that names `wait_timeout_secs`, its value in seconds and the delegate's last event kind and how long ago it was. The `delegation_cancelled` event SHALL carry the reason in an optional `reason` field, omitted for cancellations without one, and the delegating agent's outcome message SHALL contain it. No message SHALL describe an active delegate as inactive.
 
 #### Scenario: Reason names the limit and the last event
-- **WHEN** a delegate is cancelled after its `shell` tool call started and then stayed silent past `wait_timeout_secs = 600`
+- **WHEN** a delegate's last event was `tool_call_start` and it then stayed silent past `wait_timeout_secs = 600`
 - **THEN** the `delegation_cancelled` event has a `reason` containing `wait_timeout_secs`, `600` and `tool_call_start`
 - **AND** the delegating agent's outcome message contains the same reason
 

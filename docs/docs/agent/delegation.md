@@ -619,8 +619,11 @@ While a delegate runs, the runtime watches its session. Every event it emits
 `wait_timeout_secs`. When the delegate stays silent for that long, the
 delegation is cancelled (status `cancelled`, an isolated worktree is kept) and
 the `delegation_cancelled` event carries a `reason`, for example
-`no delegate activity for 600s (wait_timeout_secs = 600); last event tool_call_start 600s ago`.
-The parent's wait message includes it.
+`no delegate activity for 600s (wait_timeout_secs = 600); last event snapshot_start 600s ago`.
+The parent's wait message includes it. The last event named is whatever the
+delegate emitted last: for a tool call that hangs it is usually
+`snapshot_start` or `progress_recorded`, which follow `tool_call_start` before
+the tool runs.
 
 - Each delegation has its own clock. It starts when the prompt is handed to the
   delegate, so time spent queued for a parallel slot does not count.
