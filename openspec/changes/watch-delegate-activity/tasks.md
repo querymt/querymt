@@ -71,7 +71,24 @@ Each spec scenario has one test. No test waits for whole seconds of real time (d
 
   Verify by reading the rendered section.
 - [x] 6.2 Downstream builds and tests: `cargo t-agent -E 'test(/delegat/)'`, `cargo t-agent --no-run`, `cargo cl-agent`, `cargo check -p querymt-agent-py` (with `PYO3_PYTHON` set), `cargo check -p querymt-mobile-ffi`, `cargo t-gpui --no-run`.
-- [ ] 6.3 Manual check with `crates/agent/examples/confs/coder_delegate.toml` and `wait_timeout_secs = 30`: a delegate that streams a long answer for over a minute is not cancelled; one told to run `sleep 90` is cancelled with a reason naming `wait_timeout_secs` and `tool_call_start`, visible in the parent's outcome message. Record the session ids in the change notes.
+- [x] 6.3 Manual check with `crates/agent/examples/confs/coder_delegate.toml` and `wait_timeout_secs = 30`: a delegate that streams a long answer for over a minute is not cancelled; one told to run `sleep 90` is cancelled with a reason naming `wait_timeout_secs`, `30` and the delegate's last event, visible in the parent's outcome message. A real `shell` call emits `progress_recorded` and, under the default `diff` snapshot policy, `snapshot_start` after `tool_call_start`, so the last event named is `snapshot_start` (DEV-7). Record the session ids in the change notes.
+
+### Manual check (6.3)
+
+Run 2026-12-03 (CET) with a copy of `coder_delegate.toml` (committed example untouched, still 600) with `wait_timeout_secs = 30`, provider/model switched to `deepseek` / `deepseek-chat` for parent, coder and explorer (the `codex` OAuth provider is not available in the lab; the Anthropic and OpenAI keys have no credit). Isolated `qmtcode` built from this worktree (`cargo build -p querymt-agent --example qmtcode`), fresh HOME/config/DB, driven with `qmacp`. Delegation `shared` isolation (workspace service off). Times are UTC from the event journal.
+
+**Case A: long streamed answer (PASS).** Prompt: delegate to `coder` a 6000+ word single-response document, no tools.
+- Parent session `01a23de9-a68d-75e6-acc3-f621a8ef4405`, child session `01a23de9-aa2b-744f-9e84-1f93aedd397d`, delegation `01a23de9-aa29-7570-8428-79a869a3c27d`.
+- Status `complete`; created 21:57:33, completed 21:59:45 (132 s, over four times the 30 s limit). No `delegation_cancelled` event. The child's durable journal shows no event between 21:57:33 (`llm_request_start`) and 21:58:26 (first `llm_attempt_settled`, 53 s), so only the streamed deltas kept the watchdog quiet.
+
+**Case B: `sleep 90` (cancelled as specified, one deviation, see DEV-7).** Prompt: delegate to `coder` "run exactly one shell command: `sleep 90`".
+- Parent session `01a23de9-a7fd-75bc-bfb6-f1a0f53ab6b5`, child session `01a23de9-ab17-7092-8f83-375be9897a9f`, delegation `01a23de9-ab15-76fc-9da8-c11c2b67a4a7`.
+- Journal: child `tool_call_start` (shell, `sleep 90`) 21:57:34, `snapshot_start` 21:57:34, parent `delegation_cancelled` 21:58:04 (30 s later), child `cancelled` and `tool_call_end` (`Error: Cancelled by user`) 21:58:04. delegations row: `cancelled`, completed 21:58:04.239.
+- `delegation_cancelled.reason` (exact): `no delegate activity for 30s (wait_timeout_secs = 30); last event snapshot_start 30s ago`
+- Parent's outcome message (journal seq 73, `user_message_stored`, parent session): `Delegation batch completed.\n\nResults:\n- 01a23de9-ab15-76fc-9da8-c11c2b67a4a7: cancelled (no delegate activity for 30s (wait_timeout_secs = 30); last event snapshot_start 30s ago)\n\nPlease review outcomes and decide next actions.` The same reason is in the parent's final reply.
+- Repeat without any `[*.execution.snapshot]` section (`coder_delegate_nosnap.toml`, separate DB): parent `01a23deb-c259-77da-8784-8a039d4223fb`, child `01a23deb-c5de-772b-b613-d661a5996390`, delegation `01a23deb-c5dd-746c-a891-a609ad730d60`; `tool_call_start` 21:59:52, cancelled 22:00:22, same reason text. Not an artefact of the example's snapshot section: the agent builder's default snapshot policy is `diff` (`crates/agent/src/api/agent.rs`), and the journal's `snapshot_start` carries `policy: diff` in both runs.
+
+**Result:** the reason names `wait_timeout_secs`, `30` and the delegate's last event, `snapshot_start`. After `tool_call_start` a real tool call emits `progress_recorded` (`agent/execution/tool_calls.rs`) and, for a non-read-only tool with a snapshot policy other than `none`, `SnapshotStart` from `begin_snapshot`, before the tool runs. The verification wording was amended accordingly (DEV-7, accepted); the scenario with `tool_call_start` as the last event is covered by `reason_names_the_limit_and_last_event`.
 - [x] 6.4 `openspec validate watch-delegate-activity --strict` passes.
 
 ## Workflow follow-up
