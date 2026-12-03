@@ -41,9 +41,6 @@ pub mod mesh_state;
 pub mod transport;
 
 #[cfg(feature = "remote")]
-pub mod registry_exchange;
-
-#[cfg(feature = "remote")]
 pub mod cached_transport;
 
 #[cfg(feature = "remote")]
@@ -98,6 +95,8 @@ mod concurrent_materialization_tests;
 #[cfg(all(test, feature = "remote"))]
 mod provider_host_responsiveness_tests;
 
+#[cfg(feature = "remote")]
+pub use actor_ref::RemoteSession;
 pub use actor_ref::SessionActorRef;
 #[cfg(feature = "remote")]
 pub use cached_transport::{CachedDynMeshTransport, CachedMeshTransport};
@@ -147,10 +146,6 @@ pub use querymt_remote::{
 };
 #[cfg(feature = "remote")]
 pub use querymt_remote::{MeshRuntimeHandle, MeshScopeHandle};
-#[cfg(feature = "remote")]
-pub use registry_exchange::{
-    GetRegistrations, NotifyRegistration, RegistrationEntry, RegistryExchangeActor,
-};
 #[cfg(feature = "remote")]
 pub use remote_setup::{
     LocalMeshActorRefs, register_local_mesh_actor_scope, remote_members_from_config,

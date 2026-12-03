@@ -513,6 +513,7 @@ async fn register_remote_node(
     .with_profiles_slot(remote.handle.profiles.clone())
     .with_node_name(node_name.to_string());
     let node_manager_ref = RemoteNodeManager::spawn(node_manager);
+    crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &node_manager_ref);
 
     let per_peer_name = scoped_node_manager_for_peer(&MeshScopeId::lan_default(), &peer_id);
     mesh.register_actor(node_manager_ref.clone(), per_peer_name)
@@ -2219,6 +2220,7 @@ async fn owner_and_viewer_with_image_prompts(
         session_id.clone(),
         runtime,
     ));
+    actor.wait_for_startup().await;
     viewer
         .handle
         .registry

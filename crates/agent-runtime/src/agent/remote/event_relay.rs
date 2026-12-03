@@ -65,6 +65,17 @@ impl Actor for EventRelayActor {
         actor_ref: ActorRef<Self>,
     ) -> Result<Self, Self::Error> {
         args.relay_actor_id = Some(actor_ref.id().sequence_id());
+        // Test seam: a relay of this process is served through the test mesh's
+        // router, as an attachment's relay is, for the owner node (this one).
+        #[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
+        if let Some(mesh) = crate::agent::remote::test_helpers::fixtures::existing_test_mesh() {
+            crate::agent::remote::remote_actor_impl::register_session_relay(
+                mesh.inbound_router(),
+                &actor_ref,
+                *mesh.peer_id(),
+                &args.session_id,
+            );
+        }
         Ok(args)
     }
 

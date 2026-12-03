@@ -15369,6 +15369,7 @@ name = "querymt-py"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "base64 0.23.1",
  "futures-util",
  "log",
@@ -15378,7 +15379,9 @@ dependencies = [
  "querymt-remote",
  "querymt-utils",
  "serde_json",
+ "tempfile",
  "tokio",
+ "uuid 1.29.3",
 ]
 
 [[package]]

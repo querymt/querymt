@@ -5,7 +5,7 @@ use std::sync::Arc;
 use kameo::actor::ActorRef;
 use querymt_remote::{
     MeshEvent, MeshHandle, NodeId,
-    peer_access::{PeerGrant, PeerGrantKey, SharingProtocol, quota::QuotaStore},
+    peer_access::{PeerGrant, PeerGrantKey, quota::QuotaStore},
 };
 use tokio::sync::broadcast;
 
@@ -143,7 +143,7 @@ fn peer_catalog_changed(grant: &PeerGrant, previous: &Catalog, current: &Catalog
             .flatten()
             .chain(after.into_iter().flatten())
             .any(|model| {
-                grant.allows_model(SharingProtocol::V1, provider, model)
+                grant.allows_model(provider, model)
                     && before.is_some_and(|models| models.contains(model))
                         != after.is_some_and(|models| models.contains(model))
             })

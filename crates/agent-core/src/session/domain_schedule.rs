@@ -96,18 +96,10 @@ pub enum ScheduleOrigin {
     #[default]
     #[serde(alias = "unknown")]
     Local,
-    Peer {
-        host: String,
-        peer: String,
-        protocol: SchedulePeerProtocol,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SchedulePeerProtocol {
-    Legacy,
-    V1,
+    /// Created for a peer. Schedules saved by older builds also carry a
+    /// `protocol` key; it is ignored on read, and the peer's current grant
+    /// decides when the schedule is due.
+    Peer { host: String, peer: String },
 }
 
 /// Operational configuration for a schedule.
@@ -428,7 +420,6 @@ mod tests {
             origin: ScheduleOrigin::Peer {
                 host: "host-node".into(),
                 peer: "peer-node".into(),
-                protocol: SchedulePeerProtocol::V1,
             },
         };
         let json = serde_json::to_string(&config).unwrap();
@@ -444,6 +435,24 @@ mod tests {
     fn legacy_schedule_config_does_not_claim_owner_authority() {
         let config: ScheduleConfig = serde_json::from_str(r#"{"max_runs":5}"#).unwrap();
         assert_eq!(config.origin, ScheduleOrigin::Local);
+    }
+
+    #[test]
+    fn schedule_saved_with_a_legacy_origin() {
+        for protocol in ["legacy", "v1"] {
+            let stored = format!(
+                r#"{{"max_runs":5,"origin":{{"kind":"peer","host":"host-node","peer":"peer-node","protocol":"{protocol}"}}}}"#
+            );
+            let config: ScheduleConfig = serde_json::from_str(&stored).unwrap();
+            assert_eq!(
+                config.origin,
+                ScheduleOrigin::Peer {
+                    host: "host-node".into(),
+                    peer: "peer-node".into(),
+                }
+            );
+            assert_eq!(config.max_runs, Some(5));
+        }
     }
 
     // ── State machine transitions ────────────────────────────────────────

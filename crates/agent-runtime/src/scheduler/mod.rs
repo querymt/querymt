@@ -1156,11 +1156,7 @@ impl SchedulerActor {
                 schedule.config.origin,
                 crate::session::domain_schedule::ScheduleOrigin::Peer { .. }
             )
-            && !self
-                .config
-                .provider
-                .mesh_handle()
-                .is_some_and(|mesh| mesh.quota_store().is_some())
+            && !self.config.provider.mesh_handle().is_some()
         {
             self.waiting_for_policy
                 .insert(schedule_public_id.to_owned());
@@ -2016,12 +2012,7 @@ impl SchedulerActor {
         }
 
         #[cfg(feature = "remote")]
-        if self
-            .config
-            .provider
-            .mesh_handle()
-            .is_some_and(|mesh| mesh.quota_store().is_some())
-        {
+        if self.config.provider.mesh_handle().is_some() {
             self.retry_policy_deferred().await;
         }
 

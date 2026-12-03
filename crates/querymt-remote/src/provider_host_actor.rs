@@ -8,7 +8,6 @@ use crate::provider_protocol::{
 use crate::{RemoteProviderBackend, build_provider_for_request};
 use kameo::Actor;
 use kameo::message::{Context, Message};
-use kameo::remote::_internal;
 use querymt::chat::ChatCall;
 #[cfg(feature = "kameo-mesh")]
 use querymt::error::LLMError;
@@ -23,7 +22,7 @@ use streams::{LiveStreams, Owner, Relay, StreamRequest, matching};
 
 #[cfg(feature = "kameo-mesh")]
 use crate::{
-    MeshHandle,
+    MeshEgress,
     mesh_ingress::{InboundAccess, PeerRequest},
     provider_share::guarded::{
         GuardedProvider, failure, policy_error, quota_error, rejection_error,
@@ -308,7 +307,7 @@ impl Message<GetProviderStreamStatus> for ProviderHostActor {
 #[cfg(feature = "kameo-mesh")]
 pub(crate) struct GuardedStreamStart(
     pub Arc<GuardedProvider>,
-    pub MeshHandle,
+    pub MeshEgress,
     pub PeerRequest,
     pub StreamRequest,
     pub CancellationToken,
@@ -478,113 +477,43 @@ impl kameo::remote::RemoteActor for ProviderHostActor {
     const REMOTE_ID: &'static str = "querymt::ProviderHostActor";
 }
 
-#[_internal::linkme::distributed_slice(_internal::REMOTE_ACTORS)]
-#[linkme(crate = _internal::linkme)]
-static PROVIDER_HOST_ACTOR_REG: (&'static str, _internal::RemoteActorFns) = (
-    <ProviderHostActor as kameo::remote::RemoteActor>::REMOTE_ID,
-    _internal::RemoteActorFns {
-        link: (|actor_id, sibling_id, sibling_remote_id| {
-            Box::pin(_internal::link::<ProviderHostActor>(
-                actor_id,
-                sibling_id,
-                sibling_remote_id,
-            ))
-        }) as _internal::RemoteLinkFn,
-        unlink: (|actor_id, sibling_id| {
-            Box::pin(_internal::unlink::<ProviderHostActor>(actor_id, sibling_id))
-        }) as _internal::RemoteUnlinkFn,
-        signal_link_died: (|dead_actor_id, notified_actor_id, stop_reason| {
-            Box::pin(_internal::signal_link_died::<ProviderHostActor>(
-                dead_actor_id,
-                notified_actor_id,
-                stop_reason,
-            ))
-        }) as _internal::RemoteSignalLinkDiedFn,
-    },
-);
-
 macro_rules! remote_provider_msg_impl {
-    ($actor:ty, $msg_ty:ty, $remote_id:expr, $static_name:ident) => {
+    ($actor:ty, $msg_ty:ty, $remote_id:expr) => {
         impl kameo::remote::RemoteMessage<$msg_ty> for $actor {
             const REMOTE_ID: &'static str = $remote_id;
         }
-
-        #[_internal::linkme::distributed_slice(_internal::REMOTE_MESSAGES)]
-        #[linkme(crate = _internal::linkme)]
-        static $static_name: (
-            _internal::RemoteMessageRegistrationID<'static>,
-            _internal::RemoteMessageFns,
-        ) = (
-            _internal::RemoteMessageRegistrationID {
-                actor_remote_id: <$actor as kameo::remote::RemoteActor>::REMOTE_ID,
-                message_remote_id: <$actor as kameo::remote::RemoteMessage<$msg_ty>>::REMOTE_ID,
-            },
-            _internal::RemoteMessageFns {
-                ask: (|actor_id, msg, mailbox_timeout, reply_timeout| {
-                    Box::pin(_internal::ask::<$actor, $msg_ty>(
-                        actor_id,
-                        msg,
-                        mailbox_timeout,
-                        reply_timeout,
-                    ))
-                }) as _internal::RemoteAskFn,
-                try_ask: (|actor_id, msg, reply_timeout| {
-                    Box::pin(_internal::try_ask::<$actor, $msg_ty>(
-                        actor_id,
-                        msg,
-                        reply_timeout,
-                    ))
-                }) as _internal::RemoteTryAskFn,
-                tell: (|actor_id, msg, mailbox_timeout| {
-                    Box::pin(_internal::tell::<$actor, $msg_ty>(
-                        actor_id,
-                        msg,
-                        mailbox_timeout,
-                    ))
-                }) as _internal::RemoteTellFn,
-                try_tell: (|actor_id, msg| {
-                    Box::pin(_internal::try_tell::<$actor, $msg_ty>(actor_id, msg))
-                }) as _internal::RemoteTryTellFn,
-            },
-        );
     };
 }
 
 remote_provider_msg_impl!(
     ProviderHostActor,
     GetProviderContractInfo,
-    "querymt::GetProviderContractInfo.v1",
-    REG_GET_PROVIDER_CONTRACT_INFO
+    "querymt::GetProviderContractInfo.v1"
 );
 remote_provider_msg_impl!(
     ProviderHostActor,
     ProviderChatRequest,
-    "querymt::ProviderChatRequest",
-    REG_PROVIDER_CHAT_REQUEST
+    "querymt::ProviderChatRequest"
 );
 remote_provider_msg_impl!(
     ProviderHostActor,
     ProviderStreamRequest<kameo::actor::RemoteActorRef<crate::ProviderStreamRouterActor>>,
-    "querymt::ProviderStreamRequest",
-    REG_PROVIDER_STREAM_REQUEST
+    "querymt::ProviderStreamRequest"
 );
 remote_provider_msg_impl!(
     ProviderHostActor,
     CancelProviderStreamRequest,
-    "querymt::CancelProviderStreamRequest",
-    REG_CANCEL_PROVIDER_STREAM_REQUEST
+    "querymt::CancelProviderStreamRequest"
 );
 remote_provider_msg_impl!(
     ProviderHostActor,
     RenewProviderStreamLease,
-    "querymt::RenewProviderStreamLease",
-    REG_RENEW_PROVIDER_STREAM_LEASE
+    "querymt::RenewProviderStreamLease"
 );
 remote_provider_msg_impl!(
     ProviderHostActor,
     GetProviderStreamStatus,
-    "querymt::GetProviderStreamStatus",
-    REG_GET_PROVIDER_STREAM_STATUS
+    "querymt::GetProviderStreamStatus"
 );
 
 #[cfg(test)]
@@ -607,7 +536,7 @@ pub(crate) mod tests {
     use crate::{ProviderBuildRequest, RemoteProviderBackend};
 
     #[cfg(feature = "kameo-mesh")]
-    pub(crate) fn init_local_actor_swarm() {
+    pub(crate) fn init_local_actor_swarm() -> libp2p::PeerId {
         use futures_util::StreamExt;
         use libp2p::{PeerId, Transport, core::muxing::StreamMuxerBox};
         use std::sync::OnceLock;
@@ -615,30 +544,34 @@ pub(crate) mod tests {
 
         // Nextest isolates tests that bootstrap their own global Kameo registry.
         // These provider fixtures can share one local-only driver under libtest.
-        static SWARM: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-        SWARM.get_or_init(|| {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_all()
-                .build()
-                .unwrap();
-            let peer = PeerId::random();
-            let behaviour = kameo::remote::Behaviour::new(
-                peer,
-                crate::mesh_runtime::messaging_config(Duration::from_secs(3)),
-            );
-            behaviour.init_global();
-            let transport =
-                libp2p::core::transport::dummy::DummyTransport::<(PeerId, StreamMuxerBox)>::new();
-            let mut swarm = libp2p::Swarm::new(
-                transport.boxed(),
-                behaviour,
-                peer,
-                libp2p::swarm::Config::with_tokio_executor(),
-            );
-            runtime.spawn(async move { while swarm.next().await.is_some() {} });
-            runtime
-        });
+        static SWARM: OnceLock<(tokio::runtime::Runtime, libp2p::PeerId)> = OnceLock::new();
+        SWARM
+            .get_or_init(|| {
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let peer = PeerId::random();
+                let behaviour = kameo::remote::Behaviour::new(
+                    peer,
+                    crate::mesh_runtime::messaging_config(Duration::from_secs(3)),
+                );
+                behaviour.init_global();
+                let transport = libp2p::core::transport::dummy::DummyTransport::<(
+                    PeerId,
+                    StreamMuxerBox,
+                )>::new();
+                let mut swarm = libp2p::Swarm::new(
+                    transport.boxed(),
+                    behaviour,
+                    peer,
+                    libp2p::swarm::Config::with_tokio_executor(),
+                );
+                runtime.spawn(async move { while swarm.next().await.is_some() {} });
+                (runtime, peer)
+            })
+            .1
     }
 
     /// Provider that records the per-request options it receives.

@@ -283,8 +283,32 @@ impl Actor for SessionActor {
 
     async fn on_start(
         args: Self::Args,
-        _actor_ref: kameo::actor::ActorRef<Self>,
+        actor_ref: kameo::actor::ActorRef<Self>,
     ) -> Result<Self, Self::Error> {
+        // Test seam: sessions of a test that spawns an actor on a mesh and
+        // reaches it as a remote reference are served through the router the
+        // way an export would serve them. `spawn` does not wait for this, so a
+        // test sends remote requests only after `wait_for_startup`. An actor
+        // the registry already exported keeps its routes: replacing them would
+        // fail a request in flight as "actor not running".
+        #[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
+        if let Some(mesh) = args
+            .mesh
+            .as_ref()
+            .or_else(|| crate::agent::remote::test_helpers::fixtures::existing_test_mesh())
+            && mesh
+                .inbound_router()
+                .registered_messages(actor_ref.id())
+                .is_empty()
+        {
+            crate::agent::remote::remote_actor_impl::register_session_routes(
+                mesh,
+                &actor_ref,
+                &args.session_id,
+            );
+        }
+        #[cfg(not(all(any(test, feature = "test-support"), feature = "remote")))]
+        let _ = &actor_ref;
         Ok(args)
     }
 
@@ -336,6 +360,21 @@ impl Actor for SessionActor {
         // itself is dropped) means it is free once `shutdown()` returns; an
         // unmatched `run_started` is then closed by reconciliation.
         self.run.cancel();
+        // The stream receivers this session created for hosted provider
+        // streams end with it. A stream still in progress ends from both
+        // sides: the cancelled run drops it, and the host's next relay to the
+        // released receiver is refused.
+        #[cfg(feature = "remote")]
+        {
+            let mesh = self
+                .config
+                .provider
+                .mesh_handle()
+                .or_else(|| self.mesh.clone().map(Arc::new));
+            if let Some(mesh) = mesh {
+                querymt_remote::release_session_stream_receivers(&mesh, &self.session_id).await;
+            }
+        }
         for queued in self.queued_prompts.drain(..) {
             let _ = queued
                 .reply
@@ -450,7 +489,6 @@ pub(crate) enum TurnAuthority {
 #[cfg(feature = "remote")]
 pub(crate) struct PeerTurn {
     pub(crate) key: querymt_remote::peer_access::PeerGrantKey,
-    pub(crate) protocol: querymt_remote::peer_access::SharingProtocol,
     pinned: querymt_remote::peer_access::PeerGrant,
     changes: parking_lot::Mutex<
         Option<tokio::sync::broadcast::Receiver<querymt_remote::peer_access::PolicyChange>>,
@@ -480,7 +518,6 @@ impl PeerTurn {
     ) -> Result<Self, AgentError> {
         Ok(Self {
             key: origin.key().clone(),
-            protocol: origin.protocol(),
             pinned: origin
                 .grant()
                 .cloned()
@@ -540,7 +577,7 @@ impl PeerTurn {
     }
 
     fn grant_allows_shell(&self, grant: &querymt_remote::peer_access::PeerGrant) -> bool {
-        grant.allows_shell(self.protocol)
+        grant.allows_shell()
     }
 
     fn check_grant(
@@ -550,15 +587,15 @@ impl PeerTurn {
     ) -> Result<(), AgentError> {
         use querymt_remote::peer_access::PeerGrant;
 
-        if !grant.allows_sessions(self.protocol)
+        if !grant.allows_sessions()
             // Even a Custom grant with shell does not authorize a Full turn's other tools.
             || self.pinned == PeerGrant::Full && *grant != PeerGrant::Full
             || self.allows_shell() && !self.grant_allows_shell(grant)
-            || self.pinned.allows_filesystem(self.protocol)
-                && !grant.allows_filesystem(self.protocol)
+            || self.pinned.allows_filesystem()
+                && !grant.allows_filesystem()
             || binding.is_some_and(|(provider, model)| {
-                !self.pinned.allows_model(self.protocol, provider, model)
-                    || !grant.allows_model(self.protocol, provider, model)
+                !self.pinned.allows_model(provider, model)
+                    || !grant.allows_model(provider, model)
             })
         {
             return Err(AgentError::MeshAccessDenied);
@@ -594,7 +631,7 @@ impl PeerTurn {
     pub(crate) async fn check_schedule_mutation(&self) -> Result<(), AgentError> {
         self.check_mutation_grants(
             |grant| {
-                if grant.allows_sessions(self.protocol) {
+                if grant.allows_sessions() {
                     Ok(())
                 } else {
                     Err(AgentError::MeshAccessDenied)
@@ -634,19 +671,14 @@ impl PeerTurn {
     }
 
     pub(crate) fn schedule_origin(&self) -> crate::session::domain_schedule::ScheduleOrigin {
-        use crate::session::domain_schedule::{ScheduleOrigin, SchedulePeerProtocol};
-        use querymt_remote::peer_access::SharingProtocol;
+        use crate::session::domain_schedule::ScheduleOrigin;
         ScheduleOrigin::Peer {
             host: self.key.host.to_string(),
             peer: self.key.peer.to_string(),
-            protocol: match self.protocol {
-                SharingProtocol::Legacy => SchedulePeerProtocol::Legacy,
-                SharingProtocol::V1 => SchedulePeerProtocol::V1,
-            },
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn test_peer(
         key: querymt_remote::peer_access::PeerGrantKey,
         pinned: querymt_remote::peer_access::PeerGrant,
@@ -655,7 +687,7 @@ impl PeerTurn {
         Self::test_peer_with_pass(key, pinned, store, None)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn test_peer_with_pass(
         key: querymt_remote::peer_access::PeerGrantKey,
         pinned: querymt_remote::peer_access::PeerGrant,
@@ -664,7 +696,6 @@ impl PeerTurn {
     ) -> Arc<Self> {
         Arc::new(Self {
             key,
-            protocol: querymt_remote::peer_access::SharingProtocol::V1,
             pinned,
             changes: parking_lot::Mutex::new(store.subscribe_changes()),
             store,
@@ -677,16 +708,12 @@ impl PeerTurn {
         pinned: querymt_remote::peer_access::PeerGrant,
         store: Arc<dyn querymt_remote::peer_access::GrantStore>,
     ) -> TurnAuthority {
-        use querymt_remote::{
-            NodeId,
-            peer_access::{PeerGrantKey, SharingProtocol},
-        };
+        use querymt_remote::{NodeId, peer_access::PeerGrantKey};
         TurnAuthority::Peer(Arc::new(Self {
             key: PeerGrantKey {
                 host: NodeId::from_peer_id(libp2p::PeerId::random()),
                 peer: NodeId::from_peer_id(libp2p::PeerId::random()),
             },
-            protocol: SharingProtocol::V1,
             pinned,
             changes: parking_lot::Mutex::new(store.subscribe_changes()),
             store,
@@ -700,7 +727,6 @@ impl std::fmt::Debug for PeerTurn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PeerTurn")
             .field("key", &self.key)
-            .field("protocol", &self.protocol)
             .finish_non_exhaustive()
     }
 }
@@ -740,7 +766,7 @@ impl TurnAuthority {
         match (self, other) {
             (Self::Local, Self::Local) => true,
             #[cfg(feature = "remote")]
-            (Self::Peer(a), Self::Peer(b)) => a.key == b.key && a.protocol == b.protocol,
+            (Self::Peer(a), Self::Peer(b)) => a.key == b.key,
             #[cfg(feature = "remote")]
             _ => false,
         }
@@ -2259,6 +2285,61 @@ pub(crate) struct PeerInteraction<M> {
     pub(crate) message: M,
 }
 
+/// Test seam: the session is running a turn started by `peer`, as after its
+/// prompt arrived over the mesh.
+#[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
+pub(crate) struct SeedPeerRun {
+    pub(crate) run_id: querymt_agent_core::model::TurnId,
+    pub(crate) peer: Arc<PeerTurn>,
+}
+
+#[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
+impl Message<SeedPeerRun> for SessionActor {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        msg: SeedPeerRun,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.run = RunSlot::Running(
+            ActiveRun::new(msg.run_id, 1, CancellationToken::new()),
+            TurnAuthority::Peer(msg.peer),
+        );
+    }
+}
+
+/// Test seam for fixtures that simulate several nodes on one mesh: the session
+/// is running a turn that this node itself started as a peer (the loopback
+/// peer, with the mesh's grant). A peer reaches a session's pending
+/// interactions only while its own turn runs, so a fixture seeds this run and
+/// registers its interactions under the returned run id.
+#[cfg(all(any(test, feature = "test-support"), feature = "remote"))]
+#[doc(hidden)]
+pub async fn seed_loopback_peer_run(
+    actor: &kameo::actor::ActorRef<SessionActor>,
+    mesh: &querymt_remote::MeshHandle,
+) -> String {
+    use querymt_remote::{NodeId, peer_access::PeerGrantKey};
+    let me = NodeId::from_peer_id(*mesh.peer_id());
+    let store: Arc<dyn querymt_remote::peer_access::GrantStore> = mesh.quota_store().clone();
+    let peer = PeerTurn::test_peer(
+        PeerGrantKey {
+            host: me.clone(),
+            peer: me,
+        },
+        querymt_remote::peer_access::PeerGrant::Full,
+        store,
+    );
+    let run_id = querymt_agent_core::model::TurnId::new();
+    let id = run_id.to_string();
+    actor
+        .ask(SeedPeerRun { run_id, peer })
+        .await
+        .expect("seed the loopback peer run");
+    id
+}
+
 #[cfg(feature = "remote")]
 struct PeerInteractionScope<'a> {
     session_id: &'a str,
@@ -2784,6 +2865,60 @@ impl Message<UnsubscribePeerEvents> for SessionActor {
     }
 }
 
+/// [`crate::agent::messages::VerifyAttachment`] with the authenticated sender.
+#[cfg(feature = "remote")]
+pub(crate) struct VerifyPeerAttachment {
+    pub(crate) message: crate::agent::messages::VerifyAttachment,
+    pub(crate) peer: libp2p::PeerId,
+}
+
+#[cfg(feature = "remote")]
+impl Message<VerifyPeerAttachment> for SessionActor {
+    type Reply = Result<crate::agent::messages::AttachmentStatus, AgentError>;
+
+    async fn handle(
+        &mut self,
+        msg: VerifyPeerAttachment,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let id = kameo::actor::ActorId::new_with_peer_id(msg.message.relay_actor_id, msg.peer);
+        // A forwarder that ended (grant lost, relay gone, a handler error from
+        // the relay) stays in the map until replaced or unsubscribed, so both
+        // checks are needed.
+        let subscribed = self
+            .relay_forwarder_handles
+            .get(&id)
+            .is_some_and(|(name, handle)| {
+                name.as_deref() == Some(msg.message.relay_dht_name.as_str())
+                    && !handle.is_finished()
+            });
+        Ok(crate::agent::messages::AttachmentStatus { subscribed })
+    }
+}
+
+/// Local form of `VerifyAttachment` (no authenticated sender): matches the
+/// relay by sequence id and name. The mesh route uses [`VerifyPeerAttachment`].
+#[cfg(feature = "remote")]
+impl Message<crate::agent::messages::VerifyAttachment> for SessionActor {
+    type Reply = Result<crate::agent::messages::AttachmentStatus, AgentError>;
+
+    async fn handle(
+        &mut self,
+        msg: crate::agent::messages::VerifyAttachment,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let subscribed = self
+            .relay_forwarder_handles
+            .iter()
+            .any(|(id, (name, handle))| {
+                id.sequence_id() == msg.relay_actor_id
+                    && name.as_deref() == Some(msg.relay_dht_name.as_str())
+                    && !handle.is_finished()
+            });
+        Ok(crate::agent::messages::AttachmentStatus { subscribed })
+    }
+}
+
 #[cfg(feature = "remote")]
 impl SessionActor {
     async fn install_event_subscription(
@@ -2813,10 +2948,10 @@ impl SessionActor {
         let relay_ref = if let Some(relay_ref) = msg.relay_ref {
             relay_ref
         } else {
-            let mesh = subscriber
+            let mesh: &querymt_remote::MeshEgress = subscriber
                 .as_ref()
                 .map(|subscriber| &subscriber.egress)
-                .or(self.mesh.as_ref())
+                .or(self.mesh.as_deref())
                 .ok_or(AgentError::MeshNotBootstrapped)?;
             mesh.lookup_actor::<EventRelayActor>(relay_name.to_string())
                 .await
@@ -2848,12 +2983,18 @@ impl SessionActor {
 
         let fanout = self.config.event_sink.fanout().clone();
         let guarded = subscriber.is_some();
+        let egress = subscriber
+            .as_ref()
+            .map(|subscriber| subscriber.egress.clone())
+            .or_else(|| self.mesh.as_ref().map(|mesh| mesh.sharing_egress()))
+            .ok_or(AgentError::MeshNotBootstrapped)?;
         let handle = if guarded {
             EventForwarder::start_with_policy(
                 fanout,
                 relay_ref,
                 format!("session:{}", self.session_id),
                 self.session_id.clone(),
+                egress,
                 subscriber,
             )
         } else {
@@ -2862,6 +3003,7 @@ impl SessionActor {
                 relay_ref,
                 format!("session:{}", self.session_id),
                 self.session_id.clone(),
+                egress,
             )
         };
         self.relay_forwarder_handles
@@ -3535,22 +3677,11 @@ impl TurnAuthority {
         match origin {
             ScheduleOrigin::Local => Ok(TurnAuthority::Local),
             #[cfg(feature = "remote")]
-            ScheduleOrigin::Peer {
-                host,
-                peer,
-                protocol,
-            } => {
-                use crate::session::domain_schedule::SchedulePeerProtocol;
-                use querymt_remote::{
-                    NodeId,
-                    peer_access::{PeerGrantKey, SharingProtocol},
-                };
+            ScheduleOrigin::Peer { host, peer } => {
+                use querymt_remote::{NodeId, peer_access::PeerGrantKey};
 
                 let mesh = mesh.ok_or(AgentError::MeshAccessDenied)?;
-                let store = mesh
-                    .quota_store()
-                    .ok_or(AgentError::MeshAccessDenied)?
-                    .clone();
+                let store = mesh.quota_store().clone();
                 let host = NodeId::parse(&host).map_err(|_| AgentError::MeshAccessDenied)?;
                 if host.as_peer_id() != mesh.peer_id() {
                     return Err(AgentError::MeshAccessDenied);
@@ -3566,10 +3697,6 @@ impl TurnAuthority {
                     key,
                     pinned: state.grant,
                     changes,
-                    protocol: match protocol {
-                        SchedulePeerProtocol::Legacy => SharingProtocol::Legacy,
-                        SchedulePeerProtocol::V1 => SharingProtocol::V1,
-                    },
                     store,
                     pass: None,
                 })))
@@ -4221,7 +4348,7 @@ async fn execute_prompt_inner_unboxed(
     #[cfg(feature = "remote")]
     let filesystem = peer_grant
         .as_ref()
-        .is_some_and(|(peer, grant)| grant.allows_filesystem(peer.protocol));
+        .is_some_and(|(_, grant)| grant.allows_filesystem());
     #[cfg(not(feature = "remote"))]
     let filesystem = false;
     // Unclassified owner hooks can implement mandatory admission rules, so do
@@ -5606,6 +5733,11 @@ mod tests {
             );
             let execution_permit = runtime.execution_permit.clone();
             let actor = SessionActor::new(config.clone(), session_id.to_string(), runtime);
+            // A test that started the test mesh first has its actor on that mesh.
+            #[cfg(feature = "remote")]
+            let actor = actor.with_mesh(
+                crate::agent::remote::test_helpers::fixtures::existing_test_mesh().cloned(),
+            );
             let actor_ref = SessionActor::spawn(actor);
 
             Self {
@@ -6344,12 +6476,16 @@ mod tests {
             None,
         ));
         let relay_ref = relay.clone().into_remote_ref().await;
+        let egress = crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+            .await
+            .sharing_egress();
         let handle = || {
             EventForwarder::start(
                 fixture.config.event_sink.fanout().clone(),
                 relay_ref.clone(),
                 "test".into(),
                 "test-session".into(),
+                egress.clone(),
             )
         };
         let a = kameo::actor::ActorId::new_with_peer_id(
@@ -6516,30 +6652,31 @@ mod tests {
                 .unwrap();
         }
 
-        let session_ref = crate::agent::remote::SessionActorRef::from(fixture.actor_ref.clone());
+        let since = |after, limit| {
+            fixture
+                .actor_ref
+                .ask(crate::agent::messages::GetEventStreamSince {
+                    after_source_seq: after,
+                    limit,
+                })
+        };
 
         // Full page from the beginning includes the host stream tip.
-        let page = session_ref.get_event_stream_since(None, 10).await.unwrap();
+        let page = since(None, 10).await.unwrap();
         assert_eq!(page.events.len(), 3);
         assert_eq!(page.latest_source_seq, 3);
         assert_eq!(page.events[0].seq, 1);
         assert_eq!(page.events[2].seq, 3);
 
         // Paging after a cursor returns only the strictly-later tail.
-        let tail = session_ref
-            .get_event_stream_since(Some(1), 10)
-            .await
-            .unwrap();
+        let tail = since(Some(1), 10).await.unwrap();
         assert_eq!(tail.events.len(), 2);
         assert_eq!(tail.events[0].seq, 2);
         assert_eq!(tail.latest_source_seq, 3);
 
         // At the tip the page is empty but the tip is still reported, which
         // is the loop-termination signal for backfill (§16.5).
-        let at_tip = session_ref
-            .get_event_stream_since(Some(3), 10)
-            .await
-            .unwrap();
+        let at_tip = since(Some(3), 10).await.unwrap();
         assert!(at_tip.events.is_empty());
         assert_eq!(at_tip.latest_source_seq, 3);
     }
@@ -6633,8 +6770,8 @@ mod tests {
 
     #[cfg(feature = "remote")]
     #[tokio::test]
-    async fn typical_remote_session_transfers_in_one_request_without_live_updates() {
-        let mut rig = SyncRig::new(3_000).await;
+    async fn first_open_of_a_remote_session() {
+        let mut rig = SyncRig::new(4_000).await;
         let sync = rig.sync();
         let tip = rig.owner_tip().await;
         sync.sync_all(false, None).await.unwrap();
@@ -6642,7 +6779,7 @@ mod tests {
         assert_eq!(
             (requests, received, inserted),
             (1, tip as u64, tip as u64),
-            "3,000 events take exactly one request"
+            "4,000 events cross the mesh exactly once, in one request"
         );
         assert_eq!(rig.local_positions().await, (1..=tip).collect::<Vec<_>>());
         // History is persisted without publishing.
@@ -6702,7 +6839,7 @@ mod tests {
 
     #[cfg(feature = "remote")]
     #[tokio::test]
-    async fn on_demand_and_fill_transfer_each_event_once() {
+    async fn overlapping_fetches() {
         let rig = SyncRig::new(200).await;
         let tip = rig.owner_tip().await;
         let sync = rig.sync().with_window_events(20);
@@ -6723,7 +6860,7 @@ mod tests {
 
     #[cfg(feature = "remote")]
     #[tokio::test]
-    async fn undone_turns_disappear_after_epoch_resync() {
+    async fn undo_on_the_owner() {
         let rig = SyncRig::new(30).await;
         let sync = rig.sync();
         sync.sync_all(false, None).await.unwrap();
@@ -6830,7 +6967,7 @@ mod tests {
 
     #[cfg(feature = "remote")]
     #[tokio::test]
-    async fn reopen_transfers_only_new_events() {
+    async fn reopening_without_new_activity() {
         let rig = SyncRig::new(100).await;
         let sync = rig.sync();
         sync.sync_all(false, None).await.unwrap();
@@ -6839,7 +6976,16 @@ mod tests {
         // Reopen with no changes: no history events cross the mesh.
         assert_eq!(sync.open(false).await.unwrap(), 0);
         assert_eq!(sync.state().transfers().1, before);
+    }
 
+    #[cfg(feature = "remote")]
+    #[tokio::test]
+    async fn reopening_after_new_activity() {
+        let rig = SyncRig::new(100).await;
+        let sync = rig.sync();
+        sync.sync_all(false, None).await.unwrap();
+
+        let (_, before, _) = sync.state().transfers();
         // 30 new events: exactly those 30 cross, on the same state (reused
         // attachment) and on a fresh node state after restart.
         rig.owner.append_owner_events(30).await;
@@ -7171,7 +7317,7 @@ mod tests {
 
     #[tokio::test]
     async fn scheduled_prompt_with_unverifiable_peer_origin_cannot_run_as_owner() {
-        use crate::session::domain_schedule::{ScheduleOrigin, SchedulePeerProtocol};
+        use crate::session::domain_schedule::ScheduleOrigin;
 
         let fixture = ActorFixture::new().await;
         let mut events = fixture.config.subscribe_events();
@@ -7179,7 +7325,6 @@ mod tests {
             origin: ScheduleOrigin::Peer {
                 host: "persisted-host".into(),
                 peer: "persisted-peer".into(),
-                protocol: SchedulePeerProtocol::V1,
             },
             ..scheduled_prompt()
         };
@@ -9036,6 +9181,50 @@ mod tests {
             .parameter("n_ctx", 32_768)
     }
 
+    /// A stopped session leaves no stream receiver behind; another session's
+    /// receiver stays.
+    #[cfg(feature = "remote")]
+    #[tokio::test]
+    async fn stopping_a_session_releases_its_stream_receivers() {
+        use kameo::actor::Spawn;
+        use querymt_remote::RemoteProviderClientTransport;
+
+        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+            .await
+            .clone();
+        let fixture = SelectionFixture::build(|actor| actor.with_mesh(Some(mesh.clone()))).await;
+        let host = crate::agent::remote::provider_host_backend::provider_host_from_config(
+            fixture.config.clone(),
+        );
+        let host = querymt_remote::ProviderHostActor::spawn(host)
+            .into_remote_ref()
+            .await;
+        let transport = querymt_remote::KameoMeshClientTransport::new(mesh.clone());
+        let (consumer, _frames) = tokio::sync::mpsc::unbounded_channel();
+        for session in [fixture.session_id.as_str(), "another-session"] {
+            transport
+                .prepare_stream_router(&host, session, "request", consumer.clone())
+                .await
+                .expect("a receiver is cached for the session");
+            assert_eq!(
+                querymt_remote::session_stream_receiver_count(&mesh, session).await,
+                1
+            );
+        }
+
+        fixture.actor_ref.stop_gracefully().await.unwrap();
+        fixture.actor_ref.wait_for_shutdown().await;
+        assert_eq!(
+            querymt_remote::session_stream_receiver_count(&mesh, &fixture.session_id).await,
+            0
+        );
+        assert_eq!(
+            querymt_remote::session_stream_receiver_count(&mesh, "another-session").await,
+            1
+        );
+        querymt_remote::release_session_stream_receivers(&mesh, "another-session").await;
+    }
+
     /// Session actor over real storage, so config deduplication is exercised.
     struct SelectionFixture {
         config: Arc<AgentConfig>,
@@ -9274,6 +9463,87 @@ mod tests {
             ))
         ));
         assert!(f.actor_ref.is_alive());
+    }
+
+    /// A due schedule of a peer is authorised against the peer's current
+    /// grant: once the grant no longer permits sessions the schedule does not
+    /// run, and the failure is reported.
+    #[cfg(feature = "remote")]
+    #[tokio::test]
+    async fn schedule_of_a_peer_that_lost_access() {
+        use crate::session::domain_schedule::ScheduleOrigin;
+
+        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+            .await
+            .clone();
+        let f = SelectionFixture::build(|actor| actor.with_mesh(Some(mesh.clone()))).await;
+        let key = PeerGrantKey {
+            host: NodeId::from_peer_id(*mesh.peer_id()),
+            peer: NodeId::from_peer_id(libp2p::PeerId::random()),
+        };
+        let store = mesh.quota_store();
+        let initial = store.grant(&key).await.unwrap();
+        let allowed = store
+            .replace_grant(
+                &key,
+                initial.revision,
+                PeerGrant::Custom {
+                    sessions: true,
+                    filesystem: false,
+                    shell: false,
+                    providers: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let origin = ScheduleOrigin::Peer {
+            host: key.host.to_string(),
+            peer: key.peer.to_string(),
+        };
+        // With the grant in place the schedule is admitted as the peer's.
+        TurnAuthority::from_stored_origin(origin.clone(), Some(&mesh))
+            .await
+            .expect("authority")
+            .check()
+            .await
+            .expect("a peer with a sessions grant is admitted");
+
+        store
+            .replace_grant(&key, allowed.revision, PeerGrant::None)
+            .await
+            .unwrap();
+        let mut events = f.config.subscribe_events();
+        let prompt = ScheduledPrompt {
+            schedule_public_id: "schedule-lost-access".into(),
+            turn_id: querymt_agent_core::model::TurnId::new(),
+            task_public_id: "task-1".into(),
+            prompt_text: "scheduled work".into(),
+            execution_limits: None,
+            origin,
+        };
+        let turn_id = prompt.turn_id.to_string();
+        assert!(matches!(
+            f.actor_ref.ask(prompt).await,
+            Err(kameo::error::SendError::HandlerError(
+                AgentError::MeshAccessDenied
+            ))
+        ));
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                if let AgentEventKind::ScheduledExecutionFailed {
+                    schedule_public_id,
+                    turn_id: failed,
+                    ..
+                } = events.recv().await.unwrap().kind()
+                    && schedule_public_id == "schedule-lost-access"
+                {
+                    assert_eq!(failed.as_deref(), Some(turn_id.as_str()));
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the failed execution is reported");
     }
 
     #[cfg(feature = "remote")]

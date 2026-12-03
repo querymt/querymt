@@ -772,6 +772,34 @@ Once the owner has created the fork it is a session there, as a local fork is. I
 {"method": "session/fork", "params": {"sessionId": "…", "cwd": "/work", "cursorId": "<opaque>"}}
 ```
 
+### Look up session references
+
+An agent advertises `querymt/session/lookup` in its capabilities. For JSON-RPC
+transports that prefix extension methods, call `_querymt/session/lookup` with
+`{"sessionIds": ["<uuid>"]}`. Supply 1 to 64 full hyphenated UUIDs. The agent
+normalizes case and returns `{"sessions": [...]}` in first-seen ID order.
+
+Each entry contains `sessionId` and a `status`: `found`, `notFound`, or
+`ambiguous`. Only `found` entries include `title`, `cwd` (both nullable),
+`location` (`local` or `remote`), and `forkOrigin` when known. A remote entry
+also includes `owner` with `nodeId` and optional `label`. Metadata-only lookup
+uses local session rows and saved bookmarks without paging, reading history, or
+contacting peers.
+
+For exactly one ID, add `"includeLastTurn": true` to request `lastTurn`. On
+`found` it is either `null` or an object with RFC 3339 `completedAt` and optional
+`promptExcerpt` and `replyExcerpt`. Excerpts use only the last completed
+visible turn and are limited to 140 and 280 Unicode scalar values,
+respectively. The agent does not start the session or run a model. A remote
+preview is read only from its recorded owner under the current history grant.
+Denial, an unavailable owner, or a turn that cannot be read within the preview
+budget leaves `lastTurn` null without losing the metadata. The preview response
+can also include `glanceStatus`: `lifecycle` with `archived` and `resolved`,
+`pinned` when known, and `tasks` with `done`, `active`, and `total`. A null or
+omitted field means unknown; a
+known empty plan has `total: 0`. Status can be present without a completed turn.
+For remote sessions the same owner request supplies both status and excerpts.
+
 ### Subagent updates for delegations
 
 A client that advertises the top-level `clientCapabilities.subagents` capability (omitted or `null` means unsupported) receives each delegated child session as a `subagent_update` sent on the **parent** session. See [Delegation](delegation.md#subagents-over-acp) for the lifecycle and the full mapping.

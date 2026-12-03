@@ -322,7 +322,6 @@ pub enum Incoming {
     Denied,
     Unavailable,
     Incompatible,
-    Legacy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -928,7 +927,6 @@ pub fn incoming_summary(incoming: Option<&Incoming>) -> String {
         Some(Incoming::Denied) => "Nothing".into(),
         Some(Incoming::Unavailable) => "Unknown while unreachable".into(),
         Some(Incoming::Incompatible) => "Unknown (older QueryMT)".into(),
-        Some(Incoming::Legacy) => "Legacy sharing".into(),
     }
 }
 
@@ -1709,7 +1707,7 @@ mod tests {
 
     #[test]
     fn every_incoming_status_parses() {
-        for status in ["denied", "unavailable", "incompatible", "legacy"] {
+        for status in ["denied", "unavailable", "incompatible"] {
             let incoming: Incoming = serde_json::from_value(json!({ "status": status })).unwrap();
             assert_eq!(serde_json::to_value(incoming).unwrap()["status"], status);
         }

@@ -124,9 +124,9 @@ pub enum AgentError {
     #[error("mesh admission rejected: {reason}")]
     AdmissionRejected { reason: String },
 
-    /// The remote node does not support the session interaction contract
-    /// (it lacks the interaction messages). All mesh nodes must be upgraded.
-    #[error("remote node '{node}' must be upgraded: it does not support session interactions")]
+    /// The remote node does not serve a requested message: it runs an
+    /// incompatible build. All mesh nodes must be upgraded together.
+    #[error("remote node '{node}' must be upgraded: it runs an incompatible build")]
     RemoteNodeUpgradeRequired { node: String },
 
     /// A submitted interaction answer failed validation; the interaction stays pending.

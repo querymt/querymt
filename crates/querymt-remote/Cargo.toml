@@ -10,6 +10,9 @@ default = []
 kameo-mesh = ["dep:libp2p", "dep:libp2p-iroh", "dep:iroh", "dep:moka"]
 iroh-metrics = ["kameo-mesh", "iroh/metrics", "libp2p-iroh/metrics"]
 qr = ["dep:qrcode"]
+# A node can send sharing requests to itself: they go to its own inbound router.
+# For tests that simulate several nodes in one process.
+test-support = []
 
 [dependencies]
 async-trait.workspace = true

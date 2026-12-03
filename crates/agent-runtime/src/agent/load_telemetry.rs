@@ -8,8 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static MESH_HISTORY_REQUESTS: AtomicU64 = AtomicU64::new(0);
 static MESH_HISTORY_EVENTS: AtomicU64 = AtomicU64::new(0);
 
-/// Record one remote history request (`GetEventStreamSince` or
-/// `GetEventStreamChunk`) that returned `events` events.
+/// Record one remote history request (`GetEventStreamChunk`) that returned `events` events.
 pub(crate) fn record_mesh_history_request(events: usize) {
     MESH_HISTORY_REQUESTS.fetch_add(1, Ordering::Relaxed);
     MESH_HISTORY_EVENTS.fetch_add(events as u64, Ordering::Relaxed);

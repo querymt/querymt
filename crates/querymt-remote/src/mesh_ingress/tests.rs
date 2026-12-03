@@ -6,6 +6,7 @@ use crate::peer_access::{
 };
 use futures_util::StreamExt;
 use kameo::actor::ActorId;
+use kameo::error::RemoteSendError;
 use libp2p::swarm::SwarmEvent;
 use tokio::sync::mpsc;
 
@@ -13,11 +14,6 @@ struct RecordingGate(mpsc::UnboundedSender<PeerId>);
 
 #[async_trait]
 impl MeshIngress for RecordingGate {
-    async fn handle_legacy(&self, peer: PeerId, request: SwarmRequest) -> SwarmResponse {
-        self.0.send(peer).unwrap();
-        Legacy::overloaded(request)
-    }
-
     async fn handle_v1(
         &self,
         peer: PeerId,
@@ -61,14 +57,59 @@ async fn listening<B: NetworkBehaviour>(
     }
 }
 
+#[derive(kameo::Actor)]
+struct EchoActor;
+
+impl remote::RemoteActor for EchoActor {
+    const REMOTE_ID: &'static str = "test::Echo";
+}
+
+#[derive(Serialize, serde::Deserialize)]
+struct EchoRequest;
+
+impl remote::RemoteMessage<EchoRequest> for EchoActor {
+    const REMOTE_ID: &'static str = "test::EchoRequest";
+}
+
+/// A router on `server` that grants `client` Full access and records every
+/// request that reaches the registered handler.
+fn router_for_full_peer(
+    server: PeerId,
+    client: PeerId,
+) -> (Arc<InboundRouter>, mpsc::UnboundedReceiver<()>) {
+    let grants = Arc::new(FixtureGrants::default());
+    grants.0.write().insert(
+        PeerGrantKey {
+            host: crate::NodeId::from_peer_id(server),
+            peer: crate::NodeId::from_peer_id(client),
+        },
+        PeerGrantState {
+            grant: PeerGrant::Full,
+            revision: uuid::Uuid::now_v7(),
+        },
+    );
+    let router = Arc::new(InboundRouter::new(server, grants));
+    let (tx, calls) = mpsc::unbounded_channel();
+    router.register::<EchoActor, EchoRequest, _, (), _, _>(
+        ActorId::new_with_peer_id(17, server),
+        InboundAccess::Full,
+        move |_, _| {
+            tx.send(()).unwrap();
+            async { Ok(()) }
+        },
+    );
+    (router, calls)
+}
+
+/// Send a request on kameo's own messaging protocol, which a mesh node no
+/// longer serves, and check that it fails without reaching any handler.
 async fn round_trip<B: NetworkBehaviour>(
     mut client: libp2p::Swarm<remote::Behaviour>,
     mut server: libp2p::Swarm<B>,
     addr: Multiaddr,
-    mut calls: mpsc::UnboundedReceiver<PeerId>,
+    mut calls: mpsc::UnboundedReceiver<()>,
 ) {
     let server_peer = *server.local_peer_id();
-    let client_peer = *client.local_peer_id();
     client
         .dial(addr.with(libp2p::multiaddr::Protocol::P2p(server_peer)))
         .unwrap();
@@ -95,18 +136,31 @@ async fn round_trip<B: NetworkBehaviour>(
     loop {
         tokio::select! {
             event = client.select_next_some() => {
-                if let SwarmEvent::Behaviour(remote::Event::Messaging(remote::messaging::Event::AskResult { peer, request_id, result, .. })) = event {
-                    assert_eq!(request_id, request);
-                    assert_eq!(peer, server_peer);
-                    assert!(matches!(result, Err(RemoteSendError::MailboxFull)), "{result:?}");
-                    break;
+                match event {
+                    SwarmEvent::Behaviour(remote::Event::Messaging(
+                        remote::messaging::Event::OutboundFailure { peer, request_id, error, .. },
+                    )) => {
+                        // The node serves no kameo messaging protocol at all.
+                        assert_eq!(request_id, request);
+                        assert_eq!(peer, server_peer);
+                        assert!(matches!(error, RemoteSendError::UnsupportedProtocols), "{error:?}");
+                        break;
+                    }
+                    // Any reply, even an error, means the node still serves
+                    // the removed protocol.
+                    SwarmEvent::Behaviour(remote::Event::Messaging(
+                        remote::messaging::Event::AskResult { result, .. },
+                    )) => panic!("the removed protocol was served: {result:?}"),
+                    _ => {}
                 }
             },
             _ = server.select_next_some() => {}
         }
     }
-    assert_eq!(calls.try_recv().unwrap(), client_peer);
-    assert!(calls.try_recv().is_err());
+    assert!(
+        calls.try_recv().is_err(),
+        "a handler ran for a removed-protocol request"
+    );
 }
 
 async fn exchange<B: NetworkBehaviour>(
@@ -174,10 +228,6 @@ async fn sharing_wire_expiry_drops_handler_and_reclaims_slot() {
 
     #[async_trait]
     impl MeshIngress for PendingGate {
-        async fn handle_legacy(&self, _: PeerId, request: SwarmRequest) -> SwarmResponse {
-            Legacy::overloaded(request)
-        }
-
         async fn handle_v1(
             &self,
             _: PeerId,
@@ -322,7 +372,6 @@ impl GrantStore for FixtureGrants {
 
 #[tokio::test]
 async fn mesh_provider_v1_requests_and_revoked_controls_do_not_downgrade() {
-    use crate::mesh_runtime::bootstrap_mesh_handle_with_ingress;
     use crate::mesh_runtime_config::{
         DirectoryMode, LanDiscovery, LanMeshConfig, MeshRuntimeConfig,
     };
@@ -361,14 +410,12 @@ async fn mesh_provider_v1_requests_and_revoked_controls_do_not_downgrade() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let grants = Arc::new(FixtureGrants::default());
         let (start_tx, mut starts) = mpsc::unbounded_channel();
-        let (legacy_start_tx, mut legacy_starts) = mpsc::unbounded_channel();
         let (renew_tx, mut renewals) = mpsc::unbounded_channel();
         let mut host = lan(|peer| {
             let router = Arc::new(InboundRouter::new(peer, grants.clone()));
             let provider = ActorId::new_with_peer_id(1, peer);
             router.register::<ProviderHostActor, MeteredChat, _, RemoteProviderHostError, _, _>(
                 provider,
-                InboundDelivery::V1Ask,
                 InboundAccess::Providers,
                 |_, msg| async move {
                     assert_eq!(msg.request.model, "echo-model");
@@ -378,7 +425,6 @@ async fn mesh_provider_v1_requests_and_revoked_controls_do_not_downgrade() {
             );
             router.register::<ProviderHostActor, StreamStart, _, RemoteProviderHostError, _, _>(
                 provider,
-                InboundDelivery::V1Ask,
                 InboundAccess::Providers,
                 move |peer, request| {
                     start_tx.send((peer.key().clone(), request)).unwrap();
@@ -387,7 +433,6 @@ async fn mesh_provider_v1_requests_and_revoked_controls_do_not_downgrade() {
             );
             router.register::<ProviderHostActor, RenewProviderStreamLease, _, kameo::error::Infallible, _, _>(
                 provider,
-                InboundDelivery::V1Ask,
                 InboundAccess::Providers,
                 move |_, request| {
                     let (finish, reply) = oneshot::channel();
@@ -397,38 +442,12 @@ async fn mesh_provider_v1_requests_and_revoked_controls_do_not_downgrade() {
             );
             guarded_test_behaviour(peer, router)
         });
-        let mut legacy = lan(|peer| {
-            let router = Arc::new(InboundRouter::new(peer, grants.clone()));
-            router.register::<ProviderHostActor, ProviderChatRequest, _, RemoteProviderHostError, _, _>(
-                ActorId::new_with_peer_id(1, peer),
-                InboundDelivery::LegacyAsk,
-                InboundAccess::Full,
-                |_, _| async { Ok(chat_reply(3)) },
-            );
-            router.register::<ProviderHostActor, StreamStart, _, RemoteProviderHostError, _, _>(
-                ActorId::new_with_peer_id(1, peer),
-                InboundDelivery::LegacyTellV1Ask,
-                InboundAccess::Full,
-                move |_, request| {
-                    legacy_start_tx.send(request).unwrap();
-                    async { Ok(()) }
-                },
-            );
-            router.register::<ProviderHostActor, RenewProviderStreamLease, _, kameo::error::Infallible, _, _>(
-                ActorId::new_with_peer_id(1, peer),
-                InboundDelivery::LegacyAsk,
-                InboundAccess::Full,
-                |_, request| async move { Ok(request.lease_ttl_secs == 30) },
-            );
-            LegacyWire::new(router, Duration::from_secs(3))
-        });
         let loopback: Multiaddr = "/ip4/127.0.0.1/tcp/0".parse().unwrap();
-        let host_addr = listening(&mut host, loopback.clone()).await;
-        let legacy_addr = listening(&mut legacy, loopback).await;
-        let (host_peer, legacy_peer) = (*host.local_peer_id(), *legacy.local_peer_id());
-        let (unused, _calls) = mpsc::unbounded_channel();
+        let host_addr = listening(&mut host, loopback).await;
+        let host_peer = *host.local_peer_id();
         let identity = tempfile::tempdir().unwrap();
-        let mesh = bootstrap_mesh_handle_with_ingress(&MeshRuntimeConfig {
+        let client_policy = Arc::new(crate::MeshAccessStore::new(crate::MeshStateStore::in_memory()));
+        let runtime = crate::bootstrap_mesh_runtime_with_policy(&MeshRuntimeConfig {
             enabled: true,
             lan: Some(LanMeshConfig {
                 listen: Some("/ip4/127.0.0.1/tcp/0".into()),
@@ -443,14 +462,15 @@ async fn mesh_provider_v1_requests_and_revoked_controls_do_not_downgrade() {
             request_timeout: Duration::from_secs(3),
             stream_reconnect_grace: Duration::from_secs(3),
             node_name: None,
-            peers: vec![host_addr.with(libp2p::multiaddr::Protocol::P2p(host_peer)).to_string(), legacy_addr.with(libp2p::multiaddr::Protocol::P2p(legacy_peer)).to_string()],
+            peers: vec![host_addr.with(libp2p::multiaddr::Protocol::P2p(host_peer)).to_string()],
             auto_fallback: false,
             access: Default::default(),
-        }, Arc::new(RecordingGate(unused))).await.unwrap();
+        }, client_policy).await.unwrap();
+        let mesh = runtime.as_mesh_handle().clone();
         let run = async {
-            for peer in [host_peer, legacy_peer] {
+            {
                 let mut events = mesh.subscribe_peer_events();
-                while !mesh.is_peer_alive(&peer) {
+                while !mesh.is_peer_alive(&host_peer) {
                     events.recv().await.unwrap();
                 }
             }
@@ -467,9 +487,6 @@ async fn mesh_provider_v1_requests_and_revoked_controls_do_not_downgrade() {
                 provider: "fixture".into(), model: "echo-model".into(), messages: vec![],
                 tools: None, params: None, item_aware_contract_version: None, options: None, pass: None,
             };
-            grants.replace_grant(&key_for(legacy_peer), uuid::Uuid::nil(), PeerGrant::Full).await.unwrap();
-            let legacy_reply = transport.send_chat_request(&host_ref(legacy_peer), &request).await.unwrap();
-            assert_eq!(legacy_reply.output.usage.unwrap().output_tokens, 3);
             assert_denied(transport.send_chat_request(&host, &request).await.unwrap_err());
             let key = key_for(host_peer);
             let grant = grants.replace_grant(&key, uuid::Uuid::nil(), PeerGrant::Custom {
@@ -488,11 +505,6 @@ async fn mesh_provider_v1_requests_and_revoked_controls_do_not_downgrade() {
                 reconnect_grace_secs: 3, heartbeat_interval_secs: 5, lease_ttl_secs: 30,
                 params: None, item_aware_contract_version: None, options: None, pass: None,
             };
-            let legacy_host = host_ref(legacy_peer);
-            transport.send_stream_request(&legacy_host, stream_request.clone()).await.unwrap();
-            assert_eq!(legacy_starts.try_recv().unwrap().request_id, id);
-            assert!(transport.renew_stream_lease(&legacy_host, session, id, 30).await.unwrap());
-
             transport.send_stream_request(&host, stream_request.clone()).await.unwrap();
             let (caller, started) = starts.try_recv().unwrap();
             assert_eq!(caller, key);
@@ -524,7 +536,6 @@ async fn mesh_provider_v1_requests_and_revoked_controls_do_not_downgrade() {
             tokio::select! {
                 _ = &mut run => break,
                 _ = host.select_next_some() => {},
-                _ = legacy.select_next_some() => {},
             }
         }
     })
@@ -533,21 +544,26 @@ async fn mesh_provider_v1_requests_and_revoked_controls_do_not_downgrade() {
 }
 
 #[tokio::test]
-async fn legacy_lan_requests_reach_only_the_authenticated_ingress() {
+async fn peer_that_speaks_only_the_removed_protocol() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        let (tx, rx) = mpsc::unbounded_channel();
-        let mut server = lan(|peer| guarded_test_behaviour(peer, Arc::new(RecordingGate(tx))));
         let client =
             lan(|peer| remote::Behaviour::new(peer, messaging_config(Duration::from_secs(3))));
+        let client_peer = *client.local_peer_id();
+        let mut calls = None;
+        let mut server = lan(|peer| {
+            let (router, rx) = router_for_full_peer(peer, client_peer);
+            calls = Some(rx);
+            guarded_test_behaviour(peer, router)
+        });
         let addr = listening(&mut server, "/ip4/127.0.0.1/tcp/0".parse().unwrap()).await;
-        round_trip(client, server, addr, rx).await;
+        round_trip(client, server, addr, calls.unwrap()).await;
     })
     .await
     .expect("LAN ingress test timed out");
 }
 
 #[tokio::test]
-async fn legacy_iroh_requests_reach_only_the_authenticated_ingress() {
+async fn peer_that_speaks_only_the_removed_protocol_over_iroh() {
     use iroh::address_lookup::MemoryLookup;
     use libp2p::Transport as _;
 
@@ -572,10 +588,10 @@ async fn legacy_iroh_requests_reach_only_the_authenticated_ingress() {
         lookup.add(MemoryLookup::from_endpoint_info([server_endpoint.addr()]));
         let server_id = server.peer_id;
         let client_id = client.peer_id;
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (router, rx) = router_for_full_peer(server_id, client_id);
         let mut server = libp2p::Swarm::new(
             server.boxed(),
-            guarded_test_behaviour(server_id, Arc::new(RecordingGate(tx))),
+            guarded_test_behaviour(server_id, router),
             server_id,
             libp2p::swarm::Config::with_tokio_executor(),
         );
@@ -655,7 +671,7 @@ async fn host_defaults_follow_private_lan_connections_and_presented_trust_tokens
         providers: vec![],
     };
     let identity = tempfile::tempdir().unwrap();
-    let runtime = crate::bootstrap_mesh_runtime_guarded(&MeshRuntimeConfig {
+    let runtime = crate::bootstrap_mesh_runtime(&MeshRuntimeConfig {
         enabled: true,
         lan: Some(LanMeshConfig {
             listen: Some("/ip4/127.0.0.1/tcp/0".into()),
@@ -690,7 +706,7 @@ async fn host_defaults_follow_private_lan_connections_and_presented_trust_tokens
     .unwrap();
     let mesh = runtime.as_mesh_handle().clone();
     let host_peer = *mesh.peer_id();
-    let store = mesh.quota_store().unwrap().clone();
+    let store = mesh.quota_store().clone();
     let key = PeerGrantKey {
         host: NodeId::from_peer_id(host_peer),
         peer: NodeId::from_peer_id(client_peer),
@@ -769,10 +785,6 @@ struct TrustGate(mpsc::UnboundedSender<(PeerId, Vec<String>)>);
 
 #[async_trait]
 impl MeshIngress for TrustGate {
-    async fn handle_legacy(&self, _: PeerId, request: SwarmRequest) -> SwarmResponse {
-        Legacy::overloaded(request)
-    }
-
     async fn present_trust(&self, peer: PeerId, tokens: Vec<String>) -> Vec<String> {
         self.0.send((peer, tokens)).unwrap();
         vec!["eng".into()]
@@ -811,7 +823,7 @@ async fn a_member_presents_its_trust_token_on_each_new_connection() {
     let member = keypair.public().to_peer_id();
     let authority = libp2p::identity::Keypair::generate_ed25519();
     let token = issue_trust_token(&authority, "eng", &member.to_string(), Some(3600)).unwrap();
-    let runtime = crate::bootstrap_mesh_runtime_guarded(&MeshRuntimeConfig {
+    let runtime = crate::bootstrap_mesh_runtime(&MeshRuntimeConfig {
         enabled: true,
         lan: Some(LanMeshConfig {
             listen: Some("/ip4/127.0.0.1/tcp/0".into()),

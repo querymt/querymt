@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::{GrantStoreError, PeerGrantKey, SharingProtocol, valid_id};
+use super::{GrantStoreError, PeerGrantKey, valid_id};
 
 mod store;
 pub use store::{AccessEdit, DispatchedAttempt, QuotaStore, ReservedAttempt};
@@ -156,8 +156,6 @@ pub struct QuotaStatus {
 #[derive(Debug, Clone)]
 pub struct QuotaAttempt {
     pub peer: PeerGrantKey,
-    /// Sharing protocol used to authorize the initiating peer.
-    pub protocol: SharingProtocol,
     pub provider_id: String,
     pub model_id: String,
     /// Stable for retransmissions; a new upstream attempt needs a new ID.
@@ -393,8 +391,8 @@ mod ledger {
 
             let require_sessions = self.require_sessions;
             let allows = |grant: &PeerGrant| {
-                grant.allows_model(request.protocol, &request.provider_id, &request.model_id)
-                    && (!require_sessions || grant.allows_sessions(request.protocol))
+                grant.allows_model(&request.provider_id, &request.model_id)
+                    && (!require_sessions || grant.allows_sessions())
             };
             self.lost |= !allows(grant);
             while !self.lost {
@@ -1204,7 +1202,6 @@ mod ledger {
             fn request(&self, model: &str, reserved_tokens: i64, now: i64) -> QuotaAttempt {
                 QuotaAttempt {
                     peer: self.key.clone(),
-                    protocol: SharingProtocol::V1,
                     provider_id: "provider".into(),
                     model_id: model.into(),
                     request_id: Uuid::now_v7(),
@@ -1913,15 +1910,14 @@ mod ledger {
                 .unwrap();
             let exhausted = f.quota(&provider, TUESDAY).await;
             f.set_grant(PeerGrant::Full).await;
-            let mut legacy = f.request("a", 0, TUESDAY);
-            legacy.protocol = SharingProtocol::Legacy;
-            let full = f.dispatch(legacy.clone()).await;
+            let repeated = f.request("a", 0, TUESDAY);
+            let full = f.dispatch(repeated.clone()).await;
             f.store
                 .settle(full, AttemptUsage::Observed(500))
                 .await
                 .unwrap();
             assert!(matches!(
-                f.store.reserve(legacy).await,
+                f.store.reserve(repeated).await,
                 Err(QuotaError::DuplicateAttempt)
             ));
             assert_eq!(f.quota(&provider, TUESDAY).await, exhausted);

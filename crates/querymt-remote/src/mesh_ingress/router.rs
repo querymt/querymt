@@ -1,4 +1,4 @@
-//! Explicit local dispatch for a guarded mesh. A Kameo registration alone never
+//! Explicit local dispatch for a mesh node. A Kameo registration alone never
 //! makes an actor reachable through this router.
 
 use std::collections::HashMap;
@@ -18,52 +18,23 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use super::{MeshIngress, SharingRejection};
 use crate::NodeId;
-use crate::peer_access::{
-    GrantStore, PeerGrant, PeerGrantKey, PolicyChange, PolicyEffect, SharingProtocol,
-};
+use crate::peer_access::{GrantStore, PeerGrant, PeerGrantKey, PolicyChange, PolicyEffect};
 use tokio::sync::broadcast;
 
 #[cfg(test)]
 mod tests;
 
 type AskResult = Result<Vec<u8>, RemoteSendError<Vec<u8>>>;
-type ReplyCheck = fn(&[u8], &PeerGrant, SharingProtocol) -> bool;
+type ReplyCheck = fn(&[u8], &PeerGrant) -> bool;
 type Handler =
     dyn Fn(PeerRequest, Vec<u8>) -> Pin<Box<dyn Future<Output = AskResult> + Send>> + Send + Sync;
-type RouteKey = (&'static str, &'static str);
-type Routes = HashMap<ActorId, HashMap<RouteKey, Arc<Route>>>;
+type Routes = HashMap<ActorId, ActorRoutes>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Delivery {
-    Ask,
-    Tell,
-}
-
-/// The wire envelopes accepted by a route. The payload decoder is shared.
-#[derive(Debug, Clone, Copy)]
-pub enum InboundDelivery {
-    /// Ask on either protocol.
-    Ask,
-    /// Ask only on the legacy protocol.
-    LegacyAsk,
-    /// Ask only on the grant-aware protocol.
-    V1Ask,
-    /// Legacy Tell acknowledgment or grant-aware Ask reply for the same message.
-    LegacyTellV1Ask,
-}
-
-impl InboundDelivery {
-    fn accepts(self, protocol: SharingProtocol, delivery: Delivery) -> bool {
-        use Delivery::{Ask, Tell};
-        use SharingProtocol::{Legacy, V1};
-        matches!(
-            (self, protocol, delivery),
-            (Self::Ask, _, Ask)
-                | (Self::LegacyAsk, Legacy, Ask)
-                | (Self::V1Ask | Self::LegacyTellV1Ask, V1, Ask)
-                | (Self::LegacyTellV1Ask, Legacy, Tell)
-        )
-    }
+/// The routes of one exported actor. An actor id denotes exactly one actor, so
+/// its kind is stored once; a request naming another kind is a stale reference.
+struct ActorRoutes {
+    actor: &'static str,
+    messages: HashMap<&'static str, Arc<Route>>,
 }
 
 /// What a `Handler` route's handler chose as the authority of its request.
@@ -95,7 +66,6 @@ pub struct PeerRequest {
     key: PeerGrantKey,
     /// The transport-authenticated sender of the request.
     sender: NodeId,
-    protocol: SharingProtocol,
     grant: Option<PeerGrant>,
     policy_changes: Arc<Mutex<Option<broadcast::Receiver<PolicyChange>>>>,
     store: Arc<StoreRef>,
@@ -128,8 +98,7 @@ impl PeerRequest {
     /// Authorize this request for `access` and make the result its authority.
     /// Only for `InboundAccess::Handler` routes, and at most once per request.
     /// `authority` names the peer whose grant applies: `None` for the sender, or
-    /// the issuer of a model pass the handler has verified. A pass requires the
-    /// grant-aware contract. A refusal is final for the request, never a reason
+    /// the issuer of a model pass the handler has verified. A refusal is final for the request, never a reason
     /// to evaluate another peer's grant.
     pub(crate) async fn authorize_as(
         &self,
@@ -155,9 +124,6 @@ impl PeerRequest {
     ) -> Result<PeerRequest, SharingRejection> {
         let key = match authority {
             None => self.sender_key(),
-            Some(_) if self.protocol != SharingProtocol::V1 => {
-                return Err(SharingRejection::Denied);
-            }
             Some(issuer) => PeerGrantKey {
                 host: self.key.host.clone(),
                 peer: issuer.clone(),
@@ -172,7 +138,7 @@ impl PeerRequest {
             tracing::warn!(%error, "cannot authorize mesh request");
             SharingRejection::Unavailable
         })?;
-        if !access.permits(&state.grant, self.protocol) {
+        if !access.permits(&state.grant) {
             return Err(SharingRejection::Denied);
         }
         *self.selection.lock() = Selection::Chosen {
@@ -198,11 +164,6 @@ impl PeerRequest {
         &self.key
     }
 
-    /// Request's sharing contract, not a peer's claimed capability.
-    pub fn protocol(&self) -> SharingProtocol {
-        self.protocol
-    }
-
     /// Transfer the admission-time policy history to a resource-specific handler.
     /// Only one consumer can take it, even when this request is cloned.
     pub fn take_policy_changes(&self) -> Option<broadcast::Receiver<PolicyChange>> {
@@ -218,11 +179,11 @@ pub enum InboundAccess {
     Identity,
     /// The caller can read only the effective grant addressed to itself.
     PeerAccess,
-    /// Full access, including on the grant-aware contract.
+    /// Full access.
     Full,
-    /// Grant-aware session operations (not sufficient for tool execution).
+    /// Session operations (not sufficient for tool execution).
     Sessions,
-    /// Grant-aware workspace operations.
+    /// Workspace operations.
     Filesystem,
     /// At least one provider is shared. The handler must check the actual binding.
     Providers,
@@ -234,18 +195,12 @@ pub enum InboundAccess {
 }
 
 impl InboundAccess {
-    fn permits(self, grant: &PeerGrant, protocol: SharingProtocol) -> bool {
-        if matches!(self, Self::Identity | Self::Handler) {
-            return true;
-        }
-        if protocol == SharingProtocol::Legacy {
-            return grant == &PeerGrant::Full;
-        }
+    fn permits(self, grant: &PeerGrant) -> bool {
         match self {
             Self::Identity | Self::Handler | Self::PeerAccess => true,
             Self::Full => grant == &PeerGrant::Full,
-            Self::Sessions => grant.allows_sessions(protocol),
-            Self::Filesystem => grant.allows_filesystem(protocol),
+            Self::Sessions => grant.allows_sessions(),
+            Self::Filesystem => grant.allows_filesystem(),
             Self::Providers => match grant {
                 PeerGrant::Full => true,
                 PeerGrant::Custom { providers, .. } => !providers.is_empty(),
@@ -256,7 +211,6 @@ impl InboundAccess {
 }
 
 struct Route {
-    delivery: InboundDelivery,
     access: InboundAccess,
     handler: Box<Handler>,
     reply_check: Option<ReplyCheck>,
@@ -284,13 +238,8 @@ impl InboundRouter {
     /// Kameo 0.22, but the handler receives local peer metadata as a separate value.
     /// The handler must not copy remote authority from any field in `M`.
     /// Callback handlers must validate the authenticated sender and active context.
-    pub fn register<A, M, R, E, F, Fut>(
-        &self,
-        actor_id: ActorId,
-        delivery: InboundDelivery,
-        access: InboundAccess,
-        handler: F,
-    ) where
+    pub fn register<A, M, R, E, F, Fut>(&self, actor_id: ActorId, access: InboundAccess, handler: F)
+    where
         A: RemoteActor + RemoteMessage<M>,
         M: DeserializeOwned + Send + 'static,
         R: Serialize + Send,
@@ -298,13 +247,12 @@ impl InboundRouter {
         F: Fn(PeerRequest, M) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, E>> + Send + 'static,
     {
-        self.register_checked::<A, M, R, E, F, Fut>(actor_id, delivery, access, handler, None);
+        self.register_checked::<A, M, R, E, F, Fut>(actor_id, access, handler, None);
     }
 
     pub(crate) fn register_checked<A, M, R, E, F, Fut>(
         &self,
         actor_id: ActorId,
-        delivery: InboundDelivery,
         access: InboundAccess,
         handler: F,
         reply_check: Option<ReplyCheck>,
@@ -334,13 +282,20 @@ impl InboundRouter {
                 }
             })
         });
-        self.routes.write().entry(actor_id).or_default().insert(
-            (
-                <A as RemoteActor>::REMOTE_ID,
-                <A as RemoteMessage<M>>::REMOTE_ID,
-            ),
+        let actor = <A as RemoteActor>::REMOTE_ID;
+        let mut routes = self.routes.write();
+        let entry = routes.entry(actor_id).or_insert_with(|| ActorRoutes {
+            actor,
+            messages: HashMap::new(),
+        });
+        if entry.actor != actor {
+            // The id now belongs to another kind of actor; drop the old routes.
+            entry.actor = actor;
+            entry.messages.clear();
+        }
+        entry.messages.insert(
+            <A as RemoteMessage<M>>::REMOTE_ID,
             Arc::new(Route {
-                delivery,
                 access,
                 handler,
                 reply_check,
@@ -361,8 +316,9 @@ impl InboundRouter {
             .get(&actor)
             .map(|routes| {
                 routes
+                    .messages
                     .iter()
-                    .map(|((_, message), route)| (*message, route.access))
+                    .map(|(message, route)| (*message, route.access))
                     .collect()
             })
             .unwrap_or_default()
@@ -371,14 +327,13 @@ impl InboundRouter {
     async fn authorize(
         &self,
         key: &PeerGrantKey,
-        protocol: SharingProtocol,
         access: InboundAccess,
     ) -> Result<Option<PeerGrant>, SharingRejection> {
         if matches!(access, InboundAccess::Identity | InboundAccess::Handler) {
             return Ok(None);
         }
         match self.store.grant(key).await {
-            Ok(state) if access.permits(&state.grant, protocol) => Ok(Some(state.grant)),
+            Ok(state) if access.permits(&state.grant) => Ok(Some(state.grant)),
             Ok(_) => Err(SharingRejection::Denied),
             Err(error) => {
                 tracing::warn!(%error, "cannot authorize mesh request");
@@ -391,48 +346,31 @@ impl InboundRouter {
         &self,
         peer: PeerId,
         request: SwarmRequest,
-        protocol: SharingProtocol,
     ) -> Result<AskResult, SharingRejection> {
-        let (delivery, actor_id, actor_remote_id, message_remote_id, payload) = match request {
-            SwarmRequest::Ask {
-                actor_id,
-                actor_remote_id,
-                message_remote_id,
-                payload,
-                ..
-            } => (
-                Delivery::Ask,
-                actor_id,
-                actor_remote_id,
-                message_remote_id,
-                payload,
-            ),
-            SwarmRequest::Tell {
-                actor_id,
-                actor_remote_id,
-                message_remote_id,
-                payload,
-                ..
-            } => (
-                Delivery::Tell,
-                actor_id,
-                actor_remote_id,
-                message_remote_id,
-                payload,
-            ),
-            _ => return Ok(Err(RemoteSendError::BadActorType)),
+        let SwarmRequest::Ask {
+            actor_id,
+            actor_remote_id,
+            message_remote_id,
+            payload,
+            ..
+        } = request
+        else {
+            return Ok(Err(RemoteSendError::BadActorType));
         };
         if actor_id.peer_id() != Some(&self.host) {
             return Ok(Err(RemoteSendError::BadActorType));
         }
-        let route_key = (actor_remote_id.as_ref(), message_remote_id.as_ref());
+        let message_key: &str = &message_remote_id;
         let route = {
             let routes = self.routes.read();
-            let Some(actor_routes) = routes.get(&actor_id) else {
-                // No exported actor has this ID: it stopped, or the reference
-                // predates a restart of this node. Report it as gone so the
-                // caller re-resolves the actor instead of seeing a version
-                // mismatch.
+            let Some(actor_routes) = routes
+                .get(&actor_id)
+                .filter(|exported| exported.actor == &*actor_remote_id)
+            else {
+                // No exported actor of this kind has this ID: it stopped, or
+                // the reference predates a restart of this node and the ID now
+                // belongs to another actor. Report it as gone so the caller
+                // re-resolves the actor instead of seeing a version mismatch.
                 tracing::debug!(
                     %peer,
                     actor = %actor_remote_id,
@@ -441,10 +379,7 @@ impl InboundRouter {
                 );
                 return Ok(Err(RemoteSendError::ActorNotRunning));
             };
-            actor_routes
-                .get(&route_key)
-                .filter(|route| route.delivery.accepts(protocol, delivery))
-                .cloned()
+            actor_routes.messages.get(message_key).cloned()
         };
         let Some(route) = route else {
             // A version mismatch or a missing registration; both need operator action.
@@ -452,8 +387,6 @@ impl InboundRouter {
                 %peer,
                 actor = %actor_remote_id,
                 message_id = %message_remote_id,
-                ?protocol,
-                ?delivery,
                 "mesh request has no guarded route"
             );
             return Ok(Err(RemoteSendError::UnknownMessage {
@@ -474,7 +407,6 @@ impl InboundRouter {
         let mut origin = PeerRequest {
             sender: key.peer.clone(),
             key,
-            protocol,
             grant: None,
             policy_changes: Arc::new(Mutex::new(
                 changes.as_ref().map(broadcast::Receiver::resubscribe),
@@ -482,7 +414,7 @@ impl InboundRouter {
             store: Arc::new(StoreRef(self.store.clone())),
             selection: Arc::default(),
         };
-        origin.grant = match self.authorize(&origin.key, protocol, route.access).await {
+        origin.grant = match self.authorize(&origin.key, route.access).await {
             Ok(grant) => grant,
             Err(rejection) => {
                 tracing::info!(
@@ -490,7 +422,6 @@ impl InboundRouter {
                     actor = %actor_remote_id,
                     message_id = %message_remote_id,
                     access = ?route.access,
-                    ?protocol,
                     ?rejection,
                     "mesh request refused"
                 );
@@ -501,7 +432,7 @@ impl InboundRouter {
             self.routes
                 .read()
                 .get(&actor_id)
-                .and_then(|routes| routes.get(&route_key))
+                .and_then(|routes| routes.messages.get(message_key))
                 .is_some_and(|current| Arc::ptr_eq(current, &route))
         };
         if !is_current {
@@ -509,7 +440,7 @@ impl InboundRouter {
         }
         let result = (route.handler)(origin.clone(), payload).await;
         let permits_reply = |grant: &PeerGrant| match (route.reply_check, &result) {
-            (Some(check), Ok(reply)) => check(reply, grant, protocol),
+            (Some(check), Ok(reply)) => check(reply, grant),
             _ => true,
         };
         // The authority checked after the handler is the one it chose.
@@ -526,7 +457,6 @@ impl InboundRouter {
                             %peer,
                             actor = %actor_remote_id,
                             message_id = %message_remote_id,
-                            ?protocol,
                             ?rejection,
                             "mesh request refused"
                         );
@@ -552,7 +482,7 @@ impl InboundRouter {
             };
         if authorized {
             let grant = self
-                .authorize(&auth_key, protocol, auth_access)
+                .authorize(&auth_key, auth_access)
                 .await
                 .map_err(|_| SharingRejection::Changed)?;
             if grant.as_ref().is_some_and(|grant| !permits_reply(grant)) {
@@ -566,7 +496,7 @@ impl InboundRouter {
                 match changes.try_recv() {
                     Ok(change)
                         if change.key == auth_key
-                            && matches!(&change.effect, PolicyEffect::Grant(grant) if !auth_access.permits(grant, protocol) || !permits_reply(grant)) =>
+                            && matches!(&change.effect, PolicyEffect::Grant(grant) if !auth_access.permits(grant) || !permits_reply(grant)) =>
                     {
                         return Err(SharingRejection::Changed);
                     }
@@ -580,22 +510,6 @@ impl InboundRouter {
         }
         Ok(result)
     }
-
-    async fn ask(&self, peer: PeerId, request: SwarmRequest) -> AskResult {
-        self.dispatch(peer, request, SharingProtocol::Legacy)
-            .await
-            .map_err(legacy_denied)?
-    }
-}
-
-// Legacy Kameo has no wire access-denied variant. Use an existing terminal
-// error shape rather than making a refusal look like a reconnect.
-fn legacy_denied(rejection: SharingRejection) -> RemoteSendError<Vec<u8>> {
-    if rejection == SharingRejection::Changed {
-        RemoteSendError::SerializeReply(rejection.to_string())
-    } else {
-        RemoteSendError::DeserializeMessage(rejection.to_string())
-    }
 }
 
 #[async_trait]
@@ -606,10 +520,9 @@ impl MeshIngress for InboundRouter {
         request: SwarmRequest,
     ) -> Result<SwarmResponse, SharingRejection> {
         match request {
-            ask @ SwarmRequest::Ask { .. } => self
-                .dispatch(peer, ask, SharingProtocol::V1)
-                .await
-                .map(SwarmResponse::Ask),
+            ask @ SwarmRequest::Ask { .. } => {
+                self.dispatch(peer, ask).await.map(SwarmResponse::Ask)
+            }
             _ => Err(SharingRejection::UnsupportedOperation),
         }
     }
@@ -622,31 +535,5 @@ impl MeshIngress for InboundRouter {
         tokio::task::spawn_blocking(move || defaults.present(&NodeId::from_peer_id(peer), &tokens))
             .await
             .unwrap_or_default()
-    }
-
-    async fn handle_legacy(&self, peer: PeerId, request: SwarmRequest) -> SwarmResponse {
-        match request {
-            ask @ SwarmRequest::Ask { .. } => SwarmResponse::Ask(self.ask(peer, ask).await),
-            tell @ SwarmRequest::Tell { .. } => {
-                let result = self
-                    .ask(peer, tell)
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| match error {
-                        RemoteSendError::HandlerError(_) => {
-                            RemoteSendError::DeserializeMessage("mesh notification rejected".into())
-                        }
-                        error => error.map_err(|_| unreachable!("handler error handled above")),
-                    });
-                SwarmResponse::Tell(result)
-            }
-            SwarmRequest::Link { .. } => SwarmResponse::Link(Err(RemoteSendError::BadActorType)),
-            SwarmRequest::Unlink { .. } => {
-                SwarmResponse::Unlink(Err(RemoteSendError::BadActorType))
-            }
-            SwarmRequest::SignalLinkDied { .. } => {
-                SwarmResponse::SignalLinkDied(Err(RemoteSendError::BadActorType))
-            }
-        }
     }
 }

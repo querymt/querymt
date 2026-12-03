@@ -448,6 +448,7 @@ async fn test_acp_set_model_routes_local_provider_back_to_caller() {
     )
     .with_mesh(Some(mesh.clone()));
     let local_ref = SessionActor::spawn(actor);
+    local_ref.wait_for_startup().await;
     let dht_name = scoped_session(&MeshScopeId::lan_default(), &session.public_id);
     mesh.register_actor(local_ref.clone(), dht_name.clone())
         .await;
@@ -520,6 +521,7 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
     )
     .with_mesh(Some(mesh.clone()));
     let local_ref = SessionActor::spawn(actor);
+    local_ref.wait_for_startup().await;
     let dht_name = scoped_session(&MeshScopeId::lan_default(), &session_id);
     mesh.register_actor(local_ref.clone(), dht_name.clone())
         .await;
@@ -556,6 +558,9 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
         .await
         .expect("attach remote session");
 
+    // A peer cancels only a run of its own: the owner session runs a turn that
+    // the loopback peer (this node, attached as a remote member) started.
+    crate::agent::session_actor::seed_loopback_peer_run(&local_ref, mesh).await;
     let mut rx = f.handle.subscribe_events();
     let notif = CancelNotification::new(SessionId::from(session_id.clone()));
     SendAgent::cancel(&f.handle, notif)
@@ -566,7 +571,12 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
     // RemoteSessionSyncCompleted signal (a legacy sync boundary here: the
     // journal holds no source cursor yet). Skip sync-status signals; the
     // cancel-routed Cancelled event must still arrive.
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(5);
     let event = loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the cancel-routed Cancelled event must arrive"
+        );
         let envelope = tokio::time::timeout(tokio::time::Duration::from_millis(500), rx.recv())
             .await
             .expect("should receive event in time")
@@ -610,6 +620,7 @@ async fn node_discovery_does_not_trust_a_dht_name_for_another_peer() {
     )
     .with_node_name("peer-alpha".to_string());
     let node_manager_ref = RemoteNodeManager::spawn(node_manager);
+    crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &node_manager_ref);
 
     let per_peer_name = scoped_node_manager_for_peer(&MeshScopeId::lan_default(), &peer_id);
     mesh.register_actor(node_manager_ref.clone(), per_peer_name.clone())

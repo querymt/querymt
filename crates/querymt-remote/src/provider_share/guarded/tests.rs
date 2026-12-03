@@ -10,7 +10,7 @@ use crate::peer_access::quota::{
     ReservationId, ReservedAttempt,
 };
 use crate::peer_access::{
-    GrantStore, GrantStoreError, ModelSelection, PeerGrantKey, ProviderGrant, SharingProtocol,
+    GrantStore, GrantStoreError, ModelSelection, PeerGrantKey, ProviderGrant,
 };
 use crate::{
     CancelProviderStreamRequest, GetProviderStreamStatus, MeshHandle, MeshTransportMode, NodeId,
@@ -156,11 +156,10 @@ impl QuotaStore for Store {
     }
     async fn reserve(&self, attempt: QuotaAttempt) -> Result<ReservationId, QuotaError> {
         self.reserve_calls.fetch_add(1, Ordering::Relaxed);
-        if !self.grants.lock()[&attempt.peer].grant.allows_model(
-            attempt.protocol,
-            &attempt.provider_id,
-            &attempt.model_id,
-        ) {
+        if !self.grants.lock()[&attempt.peer]
+            .grant
+            .allows_model(&attempt.provider_id, &attempt.model_id)
+        {
             return Err(QuotaError::Denied);
         }
         assert_eq!(attempt.provider_id, "fixture");
@@ -192,11 +191,8 @@ impl QuotaStore for Store {
             match history.try_recv() {
                 Ok(change) if change.key == attempt.peer => {
                     let crate::peer_access::PolicyEffect::Grant(grant) = change.effect;
-                    if !grant.allows_model(
-                        attempt.protocol,
-                        &attempt.provider_id,
-                        &attempt.model_id,
-                    ) || require_sessions && !grant.allows_sessions(attempt.protocol)
+                    if !grant.allows_model(&attempt.provider_id, &attempt.model_id)
+                        || require_sessions && !grant.allows_sessions()
                     {
                         return Err(QuotaError::Denied);
                     }
@@ -560,7 +556,7 @@ async fn registered_provider_share_gates_catalog_independently_of_discovery() {
     );
     let mesh = runtime.as_mesh_handle();
     share.register_on_mesh(&runtime).await;
-    let router = mesh.inbound_router().unwrap();
+    let router = mesh.inbound_router();
     let catalog = share.provider_catalog().id();
     let read = || ask_request::<ProviderCatalogActor, _>(catalog, &GetProviderCatalog);
     assert!(matches!(
@@ -573,8 +569,7 @@ async fn registered_provider_share_gates_catalog_independently_of_discovery() {
         .replace_grant(&binding, Uuid::nil(), allowed())
         .await
         .unwrap();
-    // Publishing the same share again must preserve its guarded routes and
-    // must not make the legacy actor available to the Custom recipient.
+    // Publishing the same share again must preserve its guarded routes.
     share.register_on_mesh(&runtime).await;
     let response = router.handle_v1(peer, read()).await.unwrap();
     let result = decode_ask::<ProviderCatalogSnapshot, String>(response).unwrap();
@@ -586,10 +581,6 @@ async fn registered_provider_share_gates_catalog_independently_of_discovery() {
             .collect::<Vec<_>>(),
         ["allowed"]
     );
-    assert!(matches!(
-        router.handle_legacy(peer, read()).await,
-        SwarmResponse::Ask(Err(_))
-    ));
 
     let mut chat = MeteredChat {
         request_id: Uuid::now_v7(),
@@ -809,7 +800,7 @@ async fn guarded_provider_streams_isolate_peer_controls_and_settle_revoked_work(
     let backend = Arc::new(Backend::default());
     let ingress = InboundRouter::new(host, store.clone());
     let (command_tx, mut commands) = mpsc::unbounded_channel();
-    let mesh = MeshHandle::new(
+    let mesh = MeshHandle::new_for_test(
         host,
         broadcast::channel(8).0,
         Arc::new(crate::RouteTable::new(Duration::from_secs(60))),
@@ -841,8 +832,8 @@ async fn guarded_provider_streams_isolate_peer_controls_and_settle_revoked_work(
         provider_id,
         &host_actor,
     );
-    // Kameo deserializes the legacy callback envelope against its process-global
-    // registry. V1 delivery itself goes through the normal sharing command path.
+    // Kameo deserializes the callback's actor reference against its process-global
+    // swarm. Delivery itself goes through the normal sharing command path.
     init_callback_registry(host);
     let (relay_tx, mut relays) = mpsc::unbounded_channel();
     let driver = tokio::spawn(async move {
@@ -957,7 +948,7 @@ impl StreamFixture {
         });
         let router = Arc::new(InboundRouter::new(host, store.clone()));
         let (command_tx, commands) = mpsc::unbounded_channel();
-        let mesh = MeshHandle::new(
+        let mesh = MeshHandle::new_for_test(
             host,
             broadcast::channel(8).0,
             Arc::new(crate::RouteTable::new(Duration::from_secs(60))),
@@ -1032,23 +1023,6 @@ impl StreamFixture {
         ask::<ProviderHostActor, _, _, _>(&self.router, self.peer, self.actor, request).await
     }
 
-    async fn legacy<M: Serialize, R: serde::de::DeserializeOwned>(
-        &self,
-        request: &M,
-    ) -> Result<R, RemoteProviderHostError>
-    where
-        ProviderHostActor: RemoteMessage<M>,
-    {
-        decode_ask(
-            self.router
-                .handle_legacy(
-                    self.peer,
-                    ask_request::<ProviderHostActor, _>(self.actor, request),
-                )
-                .await,
-        )
-    }
-
     async fn relay(
         &mut self,
         request: &ProviderStreamRequest<Callback>,
@@ -1110,6 +1084,14 @@ fn disconnect(reply: ResponseSender) {
     reply.send(Err(SharingCallError::Unavailable)).unwrap();
 }
 
+fn time_out(reply: ResponseSender) {
+    reply
+        .send(Err(SharingCallError::Transport(
+            libp2p::request_response::OutboundFailure::Timeout,
+        )))
+        .unwrap();
+}
+
 fn assert_transport(
     relay: RoutedStreamRelayMessage,
     expected_kind: TransportErrorKind,
@@ -1149,10 +1131,6 @@ async fn guarded_stream_lifecycle_operations_are_inert_except_for_the_owning_con
         sibling_remote_id: <crate::ProviderStreamRouterActor as RemoteActor>::REMOTE_ID.into(),
     };
     assert!(matches!(
-        fixture.router.handle_legacy(fixture.peer, link()).await,
-        SwarmResponse::Link(Err(RemoteSendError::BadActorType))
-    ));
-    assert!(matches!(
         fixture.router.handle_v1(fixture.peer, link()).await,
         Err(SharingRejection::UnsupportedOperation)
     ));
@@ -1170,16 +1148,6 @@ async fn guarded_stream_lifecycle_operations_are_inert_except_for_the_owning_con
     };
     assert_eq!(fixture.call::<_, usize>(&cancel).await.unwrap(), 0);
     cancel.request_id = Some(request.request_id.clone());
-    // A full legacy grant still cannot control a V1 request of the same peer.
-    assert!(
-        fixture
-            .legacy::<_, Option<ProviderStreamStatus>>(&status)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(!fixture.legacy::<_, bool>(&renew).await.unwrap());
-    assert_eq!(fixture.legacy::<_, usize>(&cancel).await.unwrap(), 0);
     // The local actor API also cannot see or mutate peer-owned streams.
     assert!(
         fixture
@@ -1390,13 +1358,14 @@ async fn stopping_host_cancels_and_settles_a_guarded_stream_with_egress_blocked(
 }
 
 #[tokio::test]
-async fn guarded_stream_reconnect_retries_data_and_terminal_without_restarting_inference() {
+async fn client_briefly_unreachable() {
     let mut fixture = StreamFixture::new(StreamEnding::Done).await;
     let request = fixture.request();
     fixture.call::<_, ()>(&request).await.unwrap();
     let (first, reply) = fixture.relay(&request).await;
     assert_eq!(first.seq, Some(0));
-    disconnect(reply);
+    // The relay message times out; the node answers a later attempt.
+    time_out(reply);
     let (notice, reply) = fixture.relay(&request).await;
     assert!(matches!(
         notice.message,
@@ -1558,8 +1527,47 @@ async fn revoked_disconnected_stream_sends_only_scoped_error_after_grace_expires
     ack(reply);
 }
 
+/// The consuming node stopped the session: its stream receiver is released
+/// and its ingress answers the relay with "actor not running". The host ends
+/// the relay at once, sends nothing more, and cancels the provider request.
 #[tokio::test]
-async fn guarded_stream_grace_expiration_settles_before_delivering_scoped_timeout() {
+async fn session_stops_mid_stream() {
+    let mut fixture = StreamFixture::new(StreamEnding::Done).await;
+    let request = fixture.request();
+    fixture.call::<_, ()>(&request).await.unwrap();
+    let (first, reply) = fixture.relay(&request).await;
+    assert_eq!(first.seq, Some(0));
+    reply
+        .send(Ok(SharingResponse::Actor(Ok(SwarmResponse::Ask(Err(
+            RemoteSendError::ActorNotRunning,
+        ))))))
+        .unwrap();
+
+    // Well inside the reconnect grace (one second): the stream is gone and
+    // its attempt is settled, which cancels the provider request.
+    let started = std::time::Instant::now();
+    timeout(Duration::from_millis(600), async {
+        while fixture
+            .call::<_, Option<ProviderStreamStatus>>(&stream_status(&request))
+            .await
+            .unwrap()
+            .is_some()
+            || fixture.store.settled.lock().is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the relay must end without waiting for the reconnect grace");
+    assert!(started.elapsed() < Duration::from_secs(request.reconnect_grace_secs));
+    fixture.assert_settled(&request, AttemptUsage::Unknown);
+    // No retry, reconnect notice or terminal follows the refusal.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(fixture.commands.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn client_unreachable_for_the_whole_grace() {
     let mut fixture = StreamFixture::new(StreamEnding::Done).await;
     let request = fixture.request();
     fixture.call::<_, ()>(&request).await.unwrap();
@@ -1863,8 +1871,18 @@ async fn guarded_provider_contract_requires_eligibility_and_valid_inference_opti
         pass: None,
     };
     let response = router
-        .handle_legacy(full, ask_request::<ProviderHostActor, _>(actor, &chat))
-        .await;
+        .handle_v1(
+            full,
+            ask_request::<ProviderHostActor, _>(
+                actor,
+                &MeteredChat {
+                    request_id: Uuid::now_v7(),
+                    request: chat,
+                },
+            ),
+        )
+        .await
+        .unwrap();
     let response = decode_ask::<ProviderChatResponse, RemoteProviderHostError>(response).unwrap();
     assert_eq!(response.output.usage.unwrap().input_tokens, 8);
     assert_eq!(backend.calls.load(Ordering::Relaxed), 1);
@@ -1920,7 +1938,6 @@ async fn dropping_reservation_future_releases_a_late_commit_without_charging() {
         store.clone(),
         QuotaAttempt {
             peer,
-            protocol: SharingProtocol::V1,
             provider_id: "fixture".into(),
             model_id: "allowed".into(),
             request_id: Uuid::now_v7(),
@@ -1976,7 +1993,6 @@ async fn hosted_provider_requires_session_access_and_never_passes_unmetered_meth
         }),
         store.clone(),
         peer,
-        SharingProtocol::V1,
         ("fixture".into(), "allowed".into()),
         |_| estimate(),
     );
@@ -2016,7 +2032,6 @@ async fn hosted_stream_reports_success_and_actual_usage_above_the_estimate() {
         }),
         store.clone(),
         peer,
-        SharingProtocol::V1,
         ("fixture".into(), "allowed".into()),
         |_| estimate(),
     );
@@ -2223,54 +2238,6 @@ async fn model_pass_admits_only_what_it_names() {
     let mut request = fixture.request();
     request.pass = Some(issue_pass(&fixture, &issuer));
     fixture.call::<_, ()>(&request).await.unwrap();
-
-    // A pass needs the grant-aware contract.
-    install_contract(&fixture);
-    let contract = GetProviderContractInfo {
-        provider: "fixture".into(),
-        model: "allowed".into(),
-        params: None,
-        pass: Some(issue_pass(&fixture, &issuer)),
-    };
-    let response = fixture
-        .router
-        .handle_legacy(
-            fixture.peer,
-            ask_request::<ProviderHostActor, _>(fixture.actor, &contract),
-        )
-        .await;
-    assert!(
-        matches!(&response, SwarmResponse::Ask(Err(error)) if crate::mesh_ingress::is_legacy_access_denial(error)),
-        "a legacy request must not carry a pass"
-    );
-
-    // The legacy chat route serves the sender's own access, which is Full here.
-    // A pass on it must be refused rather than charged to the sender.
-    let calls = fixture.backend.calls.load(Ordering::Relaxed);
-    let attempts = fixture.store.attempts.lock().len();
-    let chat = ProviderChatRequest {
-        provider: "fixture".into(),
-        model: "allowed".into(),
-        messages: vec![],
-        tools: None,
-        params: None,
-        item_aware_contract_version: None,
-        options: None,
-        pass: Some(issue_pass(&fixture, &issuer)),
-    };
-    let response = fixture
-        .router
-        .handle_legacy(
-            fixture.peer,
-            ask_request::<ProviderHostActor, _>(fixture.actor, &chat),
-        )
-        .await;
-    assert!(
-        matches!(&response, SwarmResponse::Ask(Err(_))),
-        "a legacy chat must not carry a pass"
-    );
-    assert_eq!(fixture.backend.calls.load(Ordering::Relaxed), calls);
-    assert_eq!(fixture.store.attempts.lock().len(), attempts);
 }
 
 #[tokio::test]
@@ -2370,4 +2337,238 @@ async fn revoking_the_issuer_stops_the_host() {
     again.pass = request.pass.clone();
     stream_refusal(&fixture, &again).await;
     assert_eq!(fixture.backend.calls.load(Ordering::Relaxed), 1);
+}
+
+fn library_config(identity: std::path::PathBuf) -> crate::MeshRuntimeConfig {
+    use crate::{LanDiscovery, LanMeshConfig, MeshRuntimeConfig};
+    MeshRuntimeConfig {
+        enabled: true,
+        lan: Some(LanMeshConfig {
+            listen: Some("/ip4/127.0.0.1/tcp/0".into()),
+            discovery: LanDiscovery::None,
+            directory: Default::default(),
+        }),
+        identity_file: Some(identity),
+        iroh_enabled: false,
+        iroh_gso: false,
+        iroh_dns: None,
+        iroh_scopes: vec![],
+        request_timeout: Duration::from_secs(3),
+        stream_reconnect_grace: Duration::from_secs(3),
+        node_name: Some("library-fixture".into()),
+        peers: vec![],
+        auto_fallback: false,
+        access: Default::default(),
+    }
+}
+
+fn fixture_chat(model: &str) -> MeteredChat {
+    MeteredChat {
+        request_id: Uuid::now_v7(),
+        request: ProviderChatRequest {
+            provider: "fixture".into(),
+            model: model.into(),
+            messages: vec![],
+            tools: None,
+            params: None,
+            item_aware_contract_version: None,
+            options: None,
+            pass: None,
+        },
+    }
+}
+
+fn fixture_share(backend: Arc<Backend>, host: PeerId) -> crate::provider_share::ProviderShare {
+    crate::provider_share::ProviderShare::new(
+        backend,
+        Arc::new(StaticCatalogBackend::provider_models(
+            host.to_string(),
+            None,
+            "fixture",
+            ["allowed".into(), "denied".into()],
+        )),
+    )
+}
+
+#[tokio::test]
+async fn provider_shared_from_a_library_node_without_grants() {
+    let cache = tempfile::tempdir().unwrap();
+    let in_memory = Arc::new(crate::MeshAccessStore::new(
+        crate::MeshStateStore::in_memory(),
+    ));
+    let runtime = crate::bootstrap_mesh_runtime_with_policy(
+        &library_config(cache.path().join("identity")),
+        in_memory,
+    )
+    .await
+    .unwrap();
+    let backend = Arc::new(Backend::default());
+    let share = fixture_share(backend.clone(), *runtime.peer_id());
+    share.register_on_mesh(&runtime).await;
+    let router = runtime.as_mesh_handle().inbound_router();
+    let provider = share.provider_host().id();
+    // A peer without a grant or a host default is refused, whatever it asks for.
+    let peer = PeerId::random();
+    for model in ["allowed", "denied"] {
+        assert!(matches!(
+            router
+                .handle_v1(
+                    peer,
+                    ask_request::<ProviderHostActor, _>(provider, &fixture_chat(model))
+                )
+                .await,
+            Err(crate::mesh_ingress::SharingRejection::Denied)
+        ));
+    }
+    assert!(backend.builds.lock().is_empty(), "no provider was built");
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 0, "no upstream call");
+}
+
+#[tokio::test]
+async fn node_with_a_policy_file() {
+    let cache = tempfile::tempdir().unwrap();
+    let identity = cache.path().join("identity");
+    let host = crate::load_or_generate_keypair(Some(&identity))
+        .unwrap()
+        .public()
+        .to_peer_id();
+    let peer = PeerId::random();
+    // The grant is already in the node's policy file when it starts.
+    {
+        let file =
+            crate::MeshStateStore::shared(&cache.path().join("identity.mesh_state.json")).unwrap();
+        let store = crate::MeshAccessStore::new(file);
+        store
+            .replace_grant(&key(host, peer), Uuid::nil(), allowed())
+            .await
+            .unwrap();
+    }
+    let runtime = crate::bootstrap_mesh_runtime(&library_config(identity))
+        .await
+        .unwrap();
+    assert_eq!(*runtime.peer_id(), host);
+    let backend = Arc::new(Backend::default());
+    let share = fixture_share(backend.clone(), host);
+    share.register_on_mesh(&runtime).await;
+    let router = runtime.as_mesh_handle().inbound_router();
+    let provider = share.provider_host().id();
+    let outside = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        router,
+        peer,
+        provider,
+        &fixture_chat("denied"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(outside), "mesh_access_denied");
+    let served = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        router,
+        peer,
+        provider,
+        &fixture_chat("allowed"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(served.output.usage.unwrap().input_tokens, 8);
+    // A peer the file does not mention has no access.
+    assert!(matches!(
+        router
+            .handle_v1(
+                PeerId::random(),
+                ask_request::<ProviderHostActor, _>(provider, &fixture_chat("allowed"))
+            )
+            .await,
+        Err(crate::mesh_ingress::SharingRejection::Denied)
+    ));
+}
+
+/// A host whose Custom grant for `client` lists model `allowed` of `fixture`.
+async fn host_with_custom_grant(
+    client: PeerId,
+) -> (
+    Arc<InboundRouter>,
+    ActorId,
+    Arc<Backend>,
+    ActorRef<ProviderHostActor>,
+    Arc<Store>,
+) {
+    let host = PeerId::random();
+    let store = Arc::new(Store::default());
+    store
+        .replace_grant(&key(host, client), Uuid::nil(), allowed())
+        .await
+        .unwrap();
+    let backend = Arc::new(Backend::default());
+    let catalog = Arc::new(StaticCatalogBackend::provider_models(
+        host.to_string(),
+        None,
+        "fixture",
+        ["allowed".into(), "denied".into()],
+    ));
+    let router = Arc::new(InboundRouter::new(host, store.clone()));
+    let host_actor = ProviderHostActor::spawn(ProviderHostActor::new(backend.clone()));
+    let provider_id = ActorId::new_with_peer_id(2, host);
+    Arc::new(GuardedProvider {
+        backend: backend.clone(),
+        catalog,
+        store: store.clone(),
+    })
+    .install(
+        &router,
+        ActorId::new_with_peer_id(1, host),
+        provider_id,
+        &host_actor,
+    );
+    (router, provider_id, backend, host_actor, store)
+}
+
+/// A client runtime that keeps its grants in memory and has no policy file.
+async fn in_memory_client() -> (crate::MeshRuntimeHandle, tempfile::TempDir) {
+    let cache = tempfile::tempdir().unwrap();
+    let runtime = crate::bootstrap_mesh_runtime_with_policy(
+        &library_config(cache.path().join("identity")),
+        Arc::new(crate::MeshAccessStore::new(
+            crate::MeshStateStore::in_memory(),
+        )),
+    )
+    .await
+    .unwrap();
+    (runtime, cache)
+}
+
+#[tokio::test]
+async fn custom_grant_for_a_provider_only_client() {
+    let (client, _cache) = in_memory_client().await;
+    let client_peer = *client.peer_id();
+    let (router, provider, backend, _host, store) = host_with_custom_grant(client_peer).await;
+    let served = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router,
+        client_peer,
+        provider,
+        &fixture_chat("allowed"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(served.output.usage.unwrap().input_tokens, 8);
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
+    // The request was reserved and settled against the grant's quotas.
+    assert_eq!(store.reserve_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(store.settled.lock().len(), 1);
+}
+
+#[tokio::test]
+async fn model_outside_a_custom_grant() {
+    let (client, _cache) = in_memory_client().await;
+    let client_peer = *client.peer_id();
+    let (router, provider, backend, _host, _store) = host_with_custom_grant(client_peer).await;
+    let refused = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
+        &router,
+        client_peer,
+        provider,
+        &fixture_chat("denied"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(refused), "mesh_access_denied");
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
 }

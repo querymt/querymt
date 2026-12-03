@@ -442,7 +442,7 @@ mod tests {
         let routes = Arc::new(RouteTable::new(Duration::from_secs(60)));
         let re_register_fns = Arc::new(RwLock::new(HashMap::new()));
         let (swarm_cmd_tx, swarm_cmd_rx) = tokio::sync::mpsc::unbounded_channel();
-        let handle = MeshHandle::new(
+        let handle = MeshHandle::new_for_test(
             peer_id,
             peer_events_tx,
             routes,

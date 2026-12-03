@@ -349,9 +349,16 @@ fn spawn_peer_event_resolver(
                     let Some(node_manager) = node_manager else {
                         continue;
                     };
-                    let node_info = match querymt_remote::ask_remote_with_timeout(
+                    let node_info = match querymt_remote::request_timeout::ask::<
+                        _,
+                        _,
+                        crate::agent::remote::NodeInfo,
+                        crate::error::AgentError,
+                    >(
+                        &mesh,
                         &node_manager,
                         &GetNodeInfo,
+                        std::time::Duration::from_secs(3),
                         std::time::Duration::from_secs(3),
                     )
                     .await

@@ -3,7 +3,6 @@ use crate::{
     relay_message_is_terminal,
 };
 use kameo::message::{Context, Message};
-use kameo::remote::_internal;
 use querymt::LLMProvider;
 use tokio::sync::mpsc;
 
@@ -147,74 +146,6 @@ impl kameo::remote::RemoteActor for StreamReceiverActor {
     const REMOTE_ID: &'static str = "querymt::StreamReceiverActor";
 }
 
-#[_internal::linkme::distributed_slice(_internal::REMOTE_ACTORS)]
-#[linkme(crate = _internal::linkme)]
-static STREAM_RECEIVER_ACTOR_REG: (&'static str, _internal::RemoteActorFns) = (
-    <StreamReceiverActor as kameo::remote::RemoteActor>::REMOTE_ID,
-    _internal::RemoteActorFns {
-        link: (|actor_id, sibling_id, sibling_remote_id| {
-            Box::pin(_internal::link::<StreamReceiverActor>(
-                actor_id,
-                sibling_id,
-                sibling_remote_id,
-            ))
-        }) as _internal::RemoteLinkFn,
-        unlink: (|actor_id, sibling_id| {
-            Box::pin(_internal::unlink::<StreamReceiverActor>(
-                actor_id, sibling_id,
-            ))
-        }) as _internal::RemoteUnlinkFn,
-        signal_link_died: (|dead_actor_id, notified_actor_id, stop_reason| {
-            Box::pin(_internal::signal_link_died::<StreamReceiverActor>(
-                dead_actor_id,
-                notified_actor_id,
-                stop_reason,
-            ))
-        }) as _internal::RemoteSignalLinkDiedFn,
-    },
-);
-
 impl kameo::remote::RemoteMessage<StreamChunkRelay> for StreamReceiverActor {
     const REMOTE_ID: &'static str = "querymt::StreamChunkRelay";
 }
-
-#[_internal::linkme::distributed_slice(_internal::REMOTE_MESSAGES)]
-#[linkme(crate = _internal::linkme)]
-static REG_STREAM_CHUNK_RELAY: (
-    _internal::RemoteMessageRegistrationID<'static>,
-    _internal::RemoteMessageFns,
-) = (
-    _internal::RemoteMessageRegistrationID {
-        actor_remote_id: <StreamReceiverActor as kameo::remote::RemoteActor>::REMOTE_ID,
-        message_remote_id: <StreamReceiverActor as kameo::remote::RemoteMessage<
-            StreamChunkRelay,
-        >>::REMOTE_ID,
-    },
-    _internal::RemoteMessageFns {
-        ask: (|actor_id, msg, mailbox_timeout, reply_timeout| {
-            Box::pin(_internal::ask::<StreamReceiverActor, StreamChunkRelay>(
-                actor_id,
-                msg,
-                mailbox_timeout,
-                reply_timeout,
-            ))
-        }) as _internal::RemoteAskFn,
-        try_ask: (|actor_id, msg, reply_timeout| {
-            Box::pin(_internal::try_ask::<StreamReceiverActor, StreamChunkRelay>(
-                actor_id,
-                msg,
-                reply_timeout,
-            ))
-        }) as _internal::RemoteTryAskFn,
-        tell: (|actor_id, msg, mailbox_timeout| {
-            Box::pin(_internal::tell::<StreamReceiverActor, StreamChunkRelay>(
-                actor_id,
-                msg,
-                mailbox_timeout,
-            ))
-        }) as _internal::RemoteTellFn,
-        try_tell: (|actor_id, msg| {
-            Box::pin(_internal::try_tell::<StreamReceiverActor, StreamChunkRelay>(actor_id, msg))
-        }) as _internal::RemoteTryTellFn,
-    },
-);

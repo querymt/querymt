@@ -1,5 +1,64 @@
 use super::utils::format_prefixed_error_chain;
 use super::*;
+use crate::agent::remote::SessionActorRef;
+use crate::agent::session_control::{SessionControlTransition, SessionModelSelection};
+use crate::error::AgentError;
+
+/// A change to a session's control state, applied to whichever actor owns the
+/// session: the local one, or the one on the owner node of a remote session.
+#[derive(Clone)]
+enum ControlChange {
+    Model {
+        model_id: String,
+        /// The node serving the model, when the request names one.
+        requested_node: Option<String>,
+    },
+    Mode(AgentMode),
+    ReasoningEffort(Option<querymt::chat::ReasoningEffort>),
+}
+
+impl ControlChange {
+    #[cfg(feature = "remote")]
+    fn operation(&self) -> session_operation::SessionOperation {
+        use session_operation::SessionOperation;
+        match self {
+            Self::Model { .. } => SessionOperation::SetModel,
+            Self::Mode(_) => SessionOperation::SetMode,
+            Self::ReasoningEffort(_) => SessionOperation::SetReasoningEffort,
+        }
+    }
+
+    /// Send the change to `session_ref`. `local_node` is this node's id: a
+    /// model selected for a remote session is served by the viewing node
+    /// unless the request names another one.
+    async fn send(
+        &self,
+        session_ref: &SessionActorRef,
+        local_node: Option<&str>,
+    ) -> Result<SessionControlTransition, AgentError> {
+        match self {
+            Self::Model {
+                model_id,
+                requested_node,
+            } => {
+                let provider_node_id = requested_node.clone().or_else(|| {
+                    session_ref
+                        .is_remote()
+                        .then(|| local_node.map(str::to_owned))
+                        .flatten()
+                });
+                session_ref
+                    .set_session_model(SessionModelSelection {
+                        model_id: model_id.clone(),
+                        provider_node_id,
+                    })
+                    .await
+            }
+            Self::Mode(mode) => session_ref.set_mode(*mode).await,
+            Self::ReasoningEffort(effort) => session_ref.set_reasoning_effort(*effort).await,
+        }
+    }
+}
 
 impl LocalAgentHandle {
     /// Persists a session title and emits `session_info_update` metadata only
@@ -27,6 +86,94 @@ impl LocalAgentHandle {
         Ok(updated_at)
     }
 
+    /// Apply `change` to the session, wherever it lives. A remote session
+    /// that is not attached (its owner was unreachable when it was opened) is
+    /// connected first, and a stale attachment is replaced once. Returns the
+    /// owner's state transition and whether the session is remote.
+    async fn apply_control_change(
+        &self,
+        session_id: &str,
+        change: ControlChange,
+    ) -> Result<(SessionControlTransition, bool), Error> {
+        #[cfg(feature = "remote")]
+        {
+            let local_node = self.mesh().map(|mesh| {
+                crate::agent::remote::NodeId::from_peer_id(*mesh.peer_id()).to_string()
+            });
+            let operation = change.operation();
+            // The future outlives this closure's borrows: it owns its inputs.
+            self.execute_session_operation(session_id, operation, |session_ref| {
+                let is_remote = session_ref.is_remote();
+                let change = change.clone();
+                let local_node = local_node.clone();
+                Box::pin(async move {
+                    let transition = change.send(session_ref, local_node.as_deref()).await?;
+                    Ok::<_, AgentError>((transition, is_remote))
+                })
+            })
+            .await
+            .map_err(session_operation::SessionOperationError::into_acp_error)
+        }
+        #[cfg(not(feature = "remote"))]
+        {
+            let session_ref = self.session_ref_for_agent_session(session_id).await?;
+            let transition = change.send(&session_ref, None).await.map_err(Error::from)?;
+            Ok((transition, session_ref.is_remote()))
+        }
+    }
+
+    /// Select a session's model through the routed path shared by every
+    /// model-selection entry point (`session/set_model`, the `model` config
+    /// option, [`Self::set_provider`]).
+    pub(crate) async fn select_session_model(
+        &self,
+        session_id: &str,
+        model_id: String,
+        requested_node: Option<String>,
+    ) -> Result<(SessionControlTransition, bool), Error> {
+        self.apply_control_change(
+            session_id,
+            ControlChange::Model {
+                model_id,
+                requested_node,
+            },
+        )
+        .await
+    }
+
+    /// The node a `session/set_config_option` request asks to serve the model
+    /// (`_meta.querymt.modelEntry.node_id`), if it names one.
+    #[cfg(feature = "remote")]
+    fn requested_model_node(
+        meta: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Result<Option<String>, Error> {
+        #[derive(serde::Deserialize)]
+        struct QuerymtMeta {
+            #[serde(rename = "modelEntry")]
+            model_entry: crate::model_registry::ModelEntry,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct RequestMeta {
+            querymt: QuerymtMeta,
+        }
+
+        meta.and_then(|m| {
+            serde_json::from_value::<RequestMeta>(serde_json::Value::Object(m.clone())).ok()
+        })
+        .and_then(|m| m.querymt.model_entry.node_id)
+        .map(|node_id| {
+            crate::agent::remote::NodeId::parse(&node_id)
+                .map(|node| node.to_string())
+                .map_err(|e| {
+                    Error::invalid_params().data(serde_json::json!({
+                        "error": format!("invalid modelEntry.node_id '{}': {}", node_id, e),
+                    }))
+                })
+        })
+        .transpose()
+    }
+
     pub(super) async fn handle_set_session_model(
         &self,
         req: SetSessionModelRequest,
@@ -35,40 +182,14 @@ impl LocalAgentHandle {
         self.session_materializer
             .ensure_writable(&session_id)
             .await?;
-        #[cfg(feature = "remote")]
-        let session_ref = self
-            .session_ref_for_operation(&session_id, session_operation::SessionOperation::SetModel)
-            .await
-            .map_err(session_operation::SessionOperationError::into_acp_error)?
-            .session_ref;
-        #[cfg(not(feature = "remote"))]
-        let session_ref = self.session_ref_for_agent_session(&session_id).await?;
-        #[cfg(feature = "remote")]
-        let provider_node_id = if session_ref.is_remote() {
-            self.mesh()
-                .map(|mesh| crate::agent::remote::NodeId::from_peer_id(*mesh.peer_id()).to_string())
-        } else {
-            None
-        };
-        #[cfg(not(feature = "remote"))]
-        let provider_node_id = None;
-        let selection = crate::agent::session_control::SessionModelSelection {
-            model_id: req.model_id.to_string(),
-            provider_node_id,
-        };
-        #[cfg(feature = "remote")]
-        self.execute_session_operation(
+        self.apply_control_change(
             &session_id,
-            session_operation::SessionOperation::SetModel,
-            |session_ref| Box::pin(session_ref.set_session_model(selection.clone())),
+            ControlChange::Model {
+                model_id: req.model_id.to_string(),
+                requested_node: None,
+            },
         )
-        .await
-        .map_err(session_operation::SessionOperationError::into_acp_error)?;
-        #[cfg(not(feature = "remote"))]
-        session_ref
-            .set_session_model(selection)
-            .await
-            .map_err(Error::from)?;
+        .await?;
         Ok(SetSessionModelResponse::new())
     }
 
@@ -85,21 +206,8 @@ impl LocalAgentHandle {
         self.session_materializer
             .ensure_writable(&session_id)
             .await?;
-
-        #[cfg(feature = "remote")]
-        self.execute_session_operation(
-            &session_id,
-            session_operation::SessionOperation::SetMode,
-            |session_ref| Box::pin(session_ref.set_mode(mode)),
-        )
-        .await
-        .map_err(session_operation::SessionOperationError::into_acp_error)?;
-        #[cfg(not(feature = "remote"))]
-        self.session_ref_for_agent_session(&session_id)
-            .await?
-            .set_mode(mode)
-            .await
-            .map_err(Error::from)?;
+        self.apply_control_change(&session_id, ControlChange::Mode(mode))
+            .await?;
         Ok(crate::acp::protocol::SetSessionModeResponse::new())
     }
 
@@ -123,204 +231,111 @@ impl LocalAgentHandle {
             .ensure_writable(&session_id)
             .await?;
 
-        match config_id {
-            "model" => {
-                let model_id = value_id.0.to_string();
-                #[cfg(feature = "remote")]
-                #[derive(serde::Deserialize)]
-                struct QuerymtMeta {
-                    #[serde(rename = "modelEntry")]
-                    model_entry: crate::model_registry::ModelEntry,
-                }
-
-                #[cfg(feature = "remote")]
-                #[derive(serde::Deserialize)]
-                struct RequestMeta {
-                    querymt: QuerymtMeta,
-                }
-                #[cfg(feature = "remote")]
-                let provider_node_id = req
-                    .meta
-                    .as_ref()
-                    .and_then(|m| {
-                        serde_json::from_value::<RequestMeta>(serde_json::Value::Object(m.clone()))
-                            .ok()
-                    })
-                    .and_then(|m| m.querymt.model_entry.node_id)
-                    .map(|node_id| {
-                        crate::agent::remote::NodeId::parse(&node_id).map_err(|e| {
-                            Error::invalid_params().data(serde_json::json!({
-                                "error": format!("invalid modelEntry.node_id '{}': {}", node_id, e),
-                            }))
-                        })
-                    })
-                    .transpose()?;
-
-                let session_ref = self.session_ref_for_agent_session(&session_id).await?;
-
-                #[cfg(feature = "remote")]
-                let provider_node_id =
-                    provider_node_id
-                        .map(|node_id| node_id.to_string())
-                        .or_else(|| {
-                            session_ref.is_remote().then(|| {
-                                self.mesh().map(|mesh| {
-                                    crate::agent::remote::NodeId::from_peer_id(*mesh.peer_id())
-                                        .to_string()
-                                })
-                            })?
-                        });
-                #[cfg(not(feature = "remote"))]
-                let provider_node_id = None;
-
-                session_ref
-                    .set_session_model(crate::agent::session_control::SessionModelSelection {
-                        model_id,
-                        provider_node_id,
-                    })
-                    .await
-                    .map_err(Error::from)?;
-
-                let mode = session_ref.get_mode().await.unwrap_or(AgentMode::Build);
-                let effort = self
-                    .session_reasoning_effort(&session_ref, &session_id)
-                    .await;
-
-                let config_options = self
-                    .session_config_options(Some(&session_id), mode, effort)
-                    .await?;
-                Ok(crate::acp::protocol::SetSessionConfigOptionResponse::new(
-                    config_options,
-                ))
-            }
-            "profile" => {
-                let profile_id = value_id.0.to_string();
-                let profiles = self.profiles().ok_or_else(|| {
-                    Error::invalid_params().data(serde_json::json!({
-                        "message": "profiles are not configured",
-                    }))
-                })?;
-                let available_profiles = profiles.list_profiles().await.map_err(|err| {
-                    Error::internal_error().data(serde_json::json!({
-                        "message": format_prefixed_error_chain("Failed to list profiles", &err),
-                    }))
-                })?;
-                if !available_profiles
-                    .iter()
-                    .any(|profile| profile.id == profile_id)
-                {
-                    return Err(Error::invalid_params().data(serde_json::json!({
-                        "message": format!("unknown profile: {profile_id}"),
-                        "profileId": profile_id,
-                    })));
-                }
-
-                let Some(binding) = profiles.session_binding(&session_id).await else {
-                    return Err(Error::invalid_params().data(serde_json::json!({
-                        "message": "cannot change profile for an existing unbound session",
-                        "sessionId": session_id,
-                    })));
-                };
-                if binding.profile_id != profile_id {
-                    return Err(Error::invalid_params().data(serde_json::json!({
-                        "message": "cannot change profile for an existing session",
-                        "sessionId": session_id,
-                        "currentProfileId": binding.profile_id,
-                        "requestedProfileId": profile_id,
-                    })));
-                }
-
-                let session_ref = self.session_ref_for_agent_session(&session_id).await?;
-                let mode = session_ref.get_mode().await.unwrap_or(AgentMode::Build);
-                let effort = self
-                    .session_reasoning_effort(&session_ref, &session_id)
-                    .await;
-                let config_options = self
-                    .session_profile_config_options(Some(&session_id), mode, effort)
-                    .await?;
-                Ok(crate::acp::protocol::SetSessionConfigOptionResponse::new(
-                    config_options,
-                ))
-            }
-            "mode" => {
-                let mode = value_id
-                    .0
-                    .parse::<AgentMode>()
-                    .map_err(|e| Error::invalid_params().data(serde_json::json!({ "error": e })))?;
-
-                #[cfg(feature = "remote")]
-                {
-                    self.execute_session_operation(
-                        &session_id,
-                        session_operation::SessionOperation::SetMode,
-                        |session_ref| Box::pin(session_ref.set_mode(mode)),
-                    )
-                    .await
-                    .map_err(session_operation::SessionOperationError::into_acp_error)?;
-                    let resolved = self
-                        .session_ref_for_operation(
-                            &session_id,
-                            session_operation::SessionOperation::SetMode,
-                        )
-                        .await
-                        .map_err(session_operation::SessionOperationError::into_acp_error)?;
-                    if resolved.session_ref.is_remote() {
-                        return Ok(crate::acp::protocol::SetSessionConfigOptionResponse::new(
-                            self.remote_session_config_options(&session_id).await?,
-                        ));
+        let change =
+            match config_id {
+                "model" => {
+                    #[cfg(feature = "remote")]
+                    let requested_node = Self::requested_model_node(req.meta.as_ref())?;
+                    #[cfg(not(feature = "remote"))]
+                    let requested_node = None;
+                    ControlChange::Model {
+                        model_id: value_id.0.to_string(),
+                        requested_node,
                     }
                 }
-
-                let session_ref = self.session_ref_for_agent_session(&session_id).await?;
-                #[cfg(not(feature = "remote"))]
-                session_ref.set_mode(mode).await.map_err(Error::from)?;
-                let confirmed_mode = session_ref.get_mode().await.map_err(Error::from)?;
-                let effort = self
-                    .session_reasoning_effort(&session_ref, &session_id)
-                    .await;
-                let config_options = self
-                    .session_config_options(Some(&session_id), confirmed_mode, effort)
-                    .await?;
-                Ok(crate::acp::protocol::SetSessionConfigOptionResponse::new(
-                    config_options,
-                ))
-            }
-            "reasoning_effort" => {
-                let effort_str = value_id.0.as_ref();
-                let effort = if effort_str == "auto" {
-                    None
-                } else {
-                    Some(
-                        serde_json::from_value::<querymt::chat::ReasoningEffort>(
-                            serde_json::json!(effort_str),
-                        )
-                        .map_err(|e| {
-                            Error::invalid_params().data(serde_json::json!({
+                "mode" => ControlChange::Mode(value_id.0.parse::<AgentMode>().map_err(|e| {
+                    Error::invalid_params().data(serde_json::json!({ "error": e }))
+                })?),
+                "reasoning_effort" => {
+                    let effort_str = value_id.0.as_ref();
+                    ControlChange::ReasoningEffort(if effort_str == "auto" {
+                        None
+                    } else {
+                        Some(
+                            serde_json::from_value::<querymt::chat::ReasoningEffort>(
+                                serde_json::json!(effort_str),
+                            )
+                            .map_err(|e| {
+                                Error::invalid_params().data(serde_json::json!({
                             "error": format!("Invalid reasoning effort '{}': {}", effort_str, e),
                         }))
-                        })?,
-                    )
-                };
+                            })?,
+                        )
+                    })
+                }
+                "profile" => return self.confirm_session_profile(&session_id, &value_id.0).await,
+                _ => {
+                    return Err(Error::invalid_params().data(serde_json::json!({
+                        "error": format!("Unsupported configId: {}", config_id),
+                    })));
+                }
+            };
 
-                let session_ref = self.session_ref_for_agent_session(&session_id).await?;
+        let (transition, is_remote) = self.apply_control_change(&session_id, change).await?;
+        let config_options = self
+            .config_options_for_state(&session_id, is_remote, &transition.current)
+            .await?;
+        Ok(crate::acp::protocol::SetSessionConfigOptionResponse::new(
+            config_options,
+        ))
+    }
 
-                session_ref
-                    .set_reasoning_effort(effort)
-                    .await
-                    .map_err(Error::from)?;
-
-                let mode = session_ref.get_mode().await.unwrap_or(AgentMode::Build);
-                let config_options = self
-                    .session_config_options(Some(&session_id), mode, effort)
-                    .await?;
-
-                Ok(crate::acp::protocol::SetSessionConfigOptionResponse::new(
-                    config_options,
-                ))
-            }
-            _ => Err(Error::invalid_params().data(serde_json::json!({
-                "error": format!("Unsupported configId: {}", config_id),
-            }))),
+    /// `session/set_config_option` for the profile: a session keeps the
+    /// profile it was created with, so this only confirms the binding and
+    /// reports the current options.
+    async fn confirm_session_profile(
+        &self,
+        session_id: &str,
+        profile_id: &str,
+    ) -> Result<crate::acp::protocol::SetSessionConfigOptionResponse, Error> {
+        let profiles = self.profiles().ok_or_else(|| {
+            Error::invalid_params().data(serde_json::json!({
+                "message": "profiles are not configured",
+            }))
+        })?;
+        let available_profiles = profiles.list_profiles().await.map_err(|err| {
+            Error::internal_error().data(serde_json::json!({
+                "message": format_prefixed_error_chain("Failed to list profiles", &err),
+            }))
+        })?;
+        if !available_profiles
+            .iter()
+            .any(|profile| profile.id == profile_id)
+        {
+            return Err(Error::invalid_params().data(serde_json::json!({
+                "message": format!("unknown profile: {profile_id}"),
+                "profileId": profile_id,
+            })));
         }
+
+        let Some(binding) = profiles.session_binding(session_id).await else {
+            return Err(Error::invalid_params().data(serde_json::json!({
+                "message": "cannot change profile for an existing unbound session",
+                "sessionId": session_id,
+            })));
+        };
+        if binding.profile_id != profile_id {
+            return Err(Error::invalid_params().data(serde_json::json!({
+                "message": "cannot change profile for an existing session",
+                "sessionId": session_id,
+                "currentProfileId": binding.profile_id,
+                "requestedProfileId": profile_id,
+            })));
+        }
+
+        // A profile-bound session is always local (the binding is this node's),
+        // so the registry lookup is right here. Reads stay tolerant: the
+        // options are reported even if the actor cannot answer them.
+        let session_ref = self.session_ref_for_agent_session(session_id).await?;
+        let mode = session_ref.get_mode().await.unwrap_or(AgentMode::Build);
+        let effort = self
+            .session_reasoning_effort(&session_ref, session_id)
+            .await;
+        let config_options = self
+            .session_profile_config_options(Some(session_id), mode, effort)
+            .await?;
+        Ok(crate::acp::protocol::SetSessionConfigOptionResponse::new(
+            config_options,
+        ))
     }
 }

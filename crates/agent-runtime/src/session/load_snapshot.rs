@@ -7,9 +7,6 @@ use crate::session::projection::{AuditView, ViewStore};
 use crate::session::store::RemoteSessionBookmark;
 use querymt_agent_core::events::AgentEvent;
 pub use querymt_agent_core::session::prompt_records::UserPromptRecord;
-pub(crate) use querymt_agent_core::session::prompt_records::{
-    filter_prompt_records, user_prompt_records,
-};
 pub use querymt_agent_core::stream_cursor::{StreamCursor, observe_cursor};
 use std::sync::Arc;
 use time::OffsetDateTime;

@@ -29,13 +29,21 @@ struct TextMenus {
 
 impl Global for TextMenus {}
 
+pub(super) enum MenuLink {
+    Url(SharedString),
+    Session {
+        id: SharedString,
+        open: Box<dyn Fn(&mut App)>,
+    },
+}
+
 /// Open the menu of text view `view` (whose state is `state`) at `at`; `link`
 /// is the link it was opened on.
 pub(crate) fn open(
     view: SharedString,
     state: Entity<TextViewState>,
     at: Point<Pixels>,
-    link: Option<SharedString>,
+    link: Option<MenuLink>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -52,16 +60,30 @@ pub(crate) fn open(
         if let Some(previous) = previous {
             menu = menu.action_context(previous);
         }
-        if let Some(url) = link {
-            let copy = url.clone();
+        if let Some(link) = link {
+            let (item, copy_label, copy) = match link {
+                MenuLink::Url(url) => {
+                    let copy = url.clone();
+                    (
+                        PopupMenuItem::new("Open link")
+                            .icon(Icon::new(IconName::ExternalLink))
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                        "Copy link",
+                        copy,
+                    )
+                }
+                MenuLink::Session { id, open } => (
+                    PopupMenuItem::new("Open session")
+                        .icon(Icon::new(IconName::ArrowUpRight))
+                        .on_click(move |_, _, cx| open(cx)),
+                    "Copy session ID",
+                    id,
+                ),
+            };
             menu = menu
+                .item(item)
                 .item(
-                    PopupMenuItem::new("Open link")
-                        .icon(Icon::new(IconName::ExternalLink))
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                )
-                .item(
-                    PopupMenuItem::new("Copy link")
+                    PopupMenuItem::new(copy_label)
                         .icon(Icon::new(IconName::Link))
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()))
@@ -149,7 +171,7 @@ pub(crate) fn link_click(
                     view.clone(),
                     state,
                     click.up.position,
-                    Some(url.clone()),
+                    Some(MenuLink::Url(url.clone())),
                     window,
                     cx,
                 );

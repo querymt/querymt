@@ -1,7 +1,7 @@
 //! Protected ingress adapters; the host actor owns the stream and its relay.
 
 use super::{GuardedProvider, rejection_error};
-use crate::mesh_ingress::{InboundAccess, InboundDelivery, InboundRouter, PeerRequest};
+use crate::mesh_ingress::{InboundAccess, InboundRouter, PeerRequest};
 use crate::provider_host_actor::{GuardedStreamControl, GuardedStreamStart};
 use crate::{
     CancelProviderStreamRequest, GetProviderStreamStatus, MeshHandle, ProviderHostActor,
@@ -46,7 +46,6 @@ pub(in crate::provider_share) fn install(
     };
     router.register::<ProviderHostActor, StreamRequest, _, _, _, _>(
         id,
-        InboundDelivery::LegacyTellV1Ask,
         InboundAccess::Handler,
         start,
     );
@@ -78,7 +77,6 @@ pub(in crate::provider_share) fn install(
             };
             router.register::<ProviderHostActor, $message, _, _, _, _>(
                 id,
-                InboundDelivery::Ask,
                 InboundAccess::Handler,
                 handler,
             );

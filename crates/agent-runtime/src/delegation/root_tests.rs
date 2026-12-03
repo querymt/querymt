@@ -868,13 +868,45 @@ mod remote_members {
                 PermissionOptionKind::AllowOnce,
             )],
         );
+        // The root started the child's turn over the mesh (here: this node is
+        // both), and only the peer that started a turn may answer its requests.
+        let run_id = querymt_agent_core::model::TurnId::new();
+        {
+            use querymt_remote::peer_access::{GrantStore, PeerGrant, PeerGrantKey};
+            let mesh = get_test_mesh().await;
+            let node = querymt_remote::NodeId::from_peer_id(*mesh.peer_id());
+            let store: std::sync::Arc<dyn GrantStore> = mesh.quota_store().clone();
+            let root_peer = crate::agent::session_actor::PeerTurn::test_peer(
+                PeerGrantKey {
+                    host: node.clone(),
+                    peer: node,
+                },
+                PeerGrant::Full,
+                store,
+            );
+            let child_actor = delegation
+                .peer
+                .registry
+                .lock()
+                .await
+                .local_actor_ref(&child)
+                .expect("the peer hosts the child session")
+                .clone();
+            child_actor
+                .ask(crate::agent::session_actor::SeedPeerRun {
+                    run_id,
+                    peer: root_peer,
+                })
+                .await
+                .unwrap();
+        }
         let (tx, waiter) = tokio::sync::oneshot::channel();
         register_pending_permission(
             &delegation.peer.config.pending_elicitations,
             "remote-perm".to_string(),
             child.clone(),
             request.clone(),
-            Some("run".to_string()),
+            Some(run_id.to_string()),
             Some("remote-call".to_string()),
             tx,
         )

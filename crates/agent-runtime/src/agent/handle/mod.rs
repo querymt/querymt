@@ -168,6 +168,10 @@ pub struct LocalAgentHandle {
     pub(crate) remote_connect_gates: remote_connect::RemoteConnectGateMap,
     #[cfg(feature = "remote")]
     pub(crate) remote_connect_cooldowns: remote_connect::RemoteConnectCooldownMap,
+    /// Whether the task that marks attachments unverified after a lost
+    /// connection is running.
+    #[cfg(feature = "remote")]
+    pub(crate) attachment_watch_started: Arc<std::sync::atomic::AtomicBool>,
 
     /// Non-blocking model inventory with snapshot-based reads and background refresh.
     /// This is the canonical public API for model listing and cache management.

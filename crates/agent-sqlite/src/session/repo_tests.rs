@@ -901,14 +901,11 @@ mod tests {
 
         #[tokio::test]
         async fn peer_delegation_origin_survives_claim_and_updates() {
-            use querymt_agent_core::session::domain_schedule::{
-                ScheduleOrigin, SchedulePeerProtocol,
-            };
+            use querymt_agent_core::session::domain_schedule::ScheduleOrigin;
             let (_, session_id, repo) = make_session_and_repo().await;
             let origin = ScheduleOrigin::Peer {
                 host: "host".into(),
                 peer: "peer".into(),
-                protocol: SchedulePeerProtocol::V1,
             };
             let delegated = repo
                 .create_with_origin(

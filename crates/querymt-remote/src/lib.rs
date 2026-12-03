@@ -63,19 +63,19 @@ pub use iroh_diagnostics::{
     IrohTransportDiagnostics,
 };
 #[cfg(feature = "kameo-mesh")]
-pub use mesh_client::{KameoMeshClientTransport, MeshChatProvider, find_provider_on_mesh};
+pub use mesh_client::{
+    KameoMeshClientTransport, MeshChatProvider, find_provider_on_mesh,
+    release_session_stream_receivers, session_stream_receiver_count,
+};
 pub use mesh_config::{MeshError, MeshTransportMode};
 #[cfg(feature = "kameo-mesh")]
 pub use mesh_events::{MeshEvent, PeerEvent};
 #[cfg(feature = "kameo-mesh")]
-pub use mesh_handle::{MeshHandle, ReRegisterFn, RemoteLookupError};
+pub use mesh_handle::{MeshEgress, MeshHandle, ReRegisterFn, RemoteLookupError};
 #[cfg(feature = "kameo-mesh")]
 pub use mesh_routes::{MeshRoute, RouteTable};
 #[cfg(feature = "kameo-mesh")]
-pub use mesh_runtime::{
-    bootstrap_mesh_handle, bootstrap_mesh_runtime, bootstrap_mesh_runtime_guarded,
-    bootstrap_mesh_runtime_with_policy,
-};
+pub use mesh_runtime::{bootstrap_mesh_runtime, bootstrap_mesh_runtime_with_policy};
 pub use mesh_runtime_config::{
     DirectoryMode, IrohMeshConfig, LanDiscovery, LanMeshConfig, MeshRuntimeConfig,
 };
@@ -124,8 +124,6 @@ pub use provider_transport::{
 };
 pub use remote_chat_provider::RemoteChatProvider;
 #[cfg(feature = "kameo-mesh")]
-pub use request_timeout::ask_remote_with_timeout;
-#[cfg(feature = "kameo-mesh")]
 pub use runtime_handle::{MeshRuntimeHandle, MeshScopeHandle};
 pub use runtime_helpers::{enabled_transports_from_mode, mode_has_transport, scoped_actor_name};
 pub use scope::scoped_provider_catalog;
@@ -140,5 +138,5 @@ pub use stream_router_protocol::{
 pub use transport_failure::{
     DeliveryCertainty, RemoteTransportFailure, RemoteTransportFailureKind,
     classify_infallible_remote_send_error, classify_remote_send_error,
-    classify_remote_send_error_with_timeout_message,
+    classify_remote_send_error_with_timeout_message, destination_is_gone,
 };

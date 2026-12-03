@@ -98,7 +98,7 @@ pub use remote_impl::{
 };
 
 #[cfg(feature = "remote")]
-pub(crate) use remote_impl::{GetPeerSharing, PeerAccessInvalidated};
+pub(crate) use remote_impl::{GetPeerSharing, GetSessionGlance, PeerAccessInvalidated};
 
 #[cfg(feature = "remote")]
 mod remote_impl {
@@ -116,10 +116,7 @@ mod remote_impl {
     use futures_util::FutureExt;
     use kameo::Actor;
     use kameo::message::{Context, Message};
-    use kameo::remote::_internal;
-    use querymt_remote::mesh_ingress::{
-        InboundAccess, InboundDelivery, InboundRouter, PeerRequest,
-    };
+    use querymt_remote::mesh_ingress::{InboundAccess, InboundRouter, PeerRequest};
     use serde::{Deserialize, Serialize};
 
     use std::collections::HashMap;
@@ -308,6 +305,11 @@ mod remote_impl {
 
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct GetRemoteSessionLifecycle {
+        pub session_id: String,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub(crate) struct GetSessionGlance {
         pub session_id: String,
     }
 
@@ -645,6 +647,7 @@ mod remote_impl {
             route_read::<_, ListRemoteSessions>(router, actor);
             route_read::<_, ListRemoteSessionsWithLifecycle>(router, actor);
             route_read::<_, GetRemoteSessionLifecycle>(router, actor);
+            route_read::<_, GetSessionGlance>(router, actor);
             route_read::<_, ListRemoteProfiles>(router, actor);
             route_read::<_, GetRemoteDelegateModels>(router, actor);
             // Delegation and delegate-model assignment act with the owner's tools
@@ -674,7 +677,6 @@ mod remote_impl {
             crate::agent::remote::remote_actor_impl::route::<Self, M, _, _>(
                 router,
                 actor,
-                InboundDelivery::Ask,
                 InboundAccess::Sessions,
                 crate::agent::remote::remote_actor_impl::NODE_MUTATION,
                 move |origin, request| {
@@ -691,7 +693,7 @@ mod remote_impl {
             store: Arc<dyn querymt_remote::peer_access::GrantStore>,
             actor: &kameo::actor::ActorRef<Self>,
         ) {
-            use querymt_remote::peer_access::{PeerGrant, SharingProtocol};
+            use querymt_remote::peer_access::PeerGrant;
 
             let weak = actor.downgrade();
             let describe = move |origin: PeerRequest, msg: GetNodeInfo| {
@@ -704,26 +706,23 @@ mod remote_impl {
                         crate::agent::remote::remote_actor_impl::READ,
                     )
                     .await?;
-                    let protocol = origin.protocol();
                     let grant = store
                         .grant(origin.key())
                         .await
                         .map_or(PeerGrant::None, |state| state.grant);
                     info.capabilities.retain(|name| match name.as_str() {
-                        "shell" => grant.allows_shell(protocol),
-                        "filesystem" => grant.allows_filesystem(protocol),
+                        "shell" => grant.allows_shell(),
+                        "filesystem" => grant.allows_filesystem(),
                         _ => false,
                     });
-                    if !grant.allows_sessions(protocol) {
-                        // Old decoders require a numeric field; v1 can omit it.
-                        info.active_sessions = (protocol == SharingProtocol::Legacy).then_some(0);
+                    if !grant.allows_sessions() {
+                        info.active_sessions = None;
                     }
                     Ok::<_, AgentError>(info)
                 }
             };
             router.register::<Self, GetNodeInfo, _, _, _, _>(
                 actor.id(),
-                InboundDelivery::Ask,
                 InboundAccess::Identity,
                 describe,
             );
@@ -750,7 +749,6 @@ mod remote_impl {
             };
             router.register::<Self, AdmissionRequest, _, _, _, _>(
                 actor.id(),
-                InboundDelivery::Ask,
                 InboundAccess::Identity,
                 admit,
             );
@@ -2055,6 +2053,47 @@ mod remote_impl {
         }
     }
 
+    impl Message<GetSessionGlance> for RemoteNodeManager {
+        type Reply = kameo::reply::DelegatedReply<
+            Result<
+                Option<querymt_agent_protocol_types::session::reference::SessionGlance>,
+                AgentError,
+            >,
+        >;
+
+        async fn handle(
+            &mut self,
+            msg: GetSessionGlance,
+            ctx: &mut Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            let config = self.shared_state.config.clone();
+            ctx.spawn(async move {
+                use querymt_agent_core::session::location::SessionReference;
+                let mut references = config
+                    .provider
+                    .history_store()
+                    .lookup_session_references(std::slice::from_ref(&msg.session_id))
+                    .await
+                    .map_err(|error| AgentError::Internal(error.to_string()))?;
+                if !matches!(
+                    references.remove(&msg.session_id),
+                    Some(SessionReference::Local { .. })
+                ) {
+                    return Ok(None);
+                }
+                Ok(Some(
+                    querymt_agent_services::session::turns::session_glance(
+                        config.provider.history_store().as_ref(),
+                        config.storage.view_store().as_deref(),
+                        &**config.event_sink.journal(),
+                        &msg.session_id,
+                    )
+                    .await,
+                ))
+            })
+        }
+    }
+
     impl Message<GetRemoteSessionLifecycle> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<
             Result<crate::session::lifecycle::SessionLifecycle, AgentError>,
@@ -3091,186 +3130,53 @@ mod remote_impl {
         const REMOTE_ID: &'static str = "querymt::RemoteNodeManager";
     }
 
-    #[_internal::linkme::distributed_slice(_internal::REMOTE_ACTORS)]
-    #[linkme(crate = _internal::linkme)]
-    static REMOTE_NODE_MANAGER_REG: (&'static str, _internal::RemoteActorFns) = (
-        <RemoteNodeManager as kameo::remote::RemoteActor>::REMOTE_ID,
-        _internal::RemoteActorFns {
-            link: (|actor_id, sibling_id, sibling_remote_id| {
-                Box::pin(_internal::link::<RemoteNodeManager>(
-                    actor_id,
-                    sibling_id,
-                    sibling_remote_id,
-                ))
-            }) as _internal::RemoteLinkFn,
-            unlink: (|actor_id, sibling_id| {
-                Box::pin(_internal::unlink::<RemoteNodeManager>(actor_id, sibling_id))
-            }) as _internal::RemoteUnlinkFn,
-            signal_link_died: (|dead_actor_id, notified_actor_id, stop_reason| {
-                Box::pin(_internal::signal_link_died::<RemoteNodeManager>(
-                    dead_actor_id,
-                    notified_actor_id,
-                    stop_reason,
-                ))
-            }) as _internal::RemoteSignalLinkDiedFn,
-        },
-    );
-
     macro_rules! remote_node_msg_impl {
-        ($msg_ty:ty, $remote_id:expr, $static_name:ident) => {
+        ($msg_ty:ty, $remote_id:expr) => {
             impl kameo::remote::RemoteMessage<$msg_ty> for RemoteNodeManager {
                 const REMOTE_ID: &'static str = $remote_id;
             }
-
-            #[_internal::linkme::distributed_slice(_internal::REMOTE_MESSAGES)]
-            #[linkme(crate = _internal::linkme)]
-            static $static_name: (
-                _internal::RemoteMessageRegistrationID<'static>,
-                _internal::RemoteMessageFns,
-            ) = (
-                _internal::RemoteMessageRegistrationID {
-                    actor_remote_id: <RemoteNodeManager as kameo::remote::RemoteActor>::REMOTE_ID,
-                    message_remote_id: <RemoteNodeManager as kameo::remote::RemoteMessage<
-                        $msg_ty,
-                    >>::REMOTE_ID,
-                },
-                _internal::RemoteMessageFns {
-                    ask: (|actor_id, msg, mailbox_timeout, reply_timeout| {
-                        Box::pin(_internal::ask::<RemoteNodeManager, $msg_ty>(
-                            actor_id,
-                            msg,
-                            mailbox_timeout,
-                            reply_timeout,
-                        ))
-                    }) as _internal::RemoteAskFn,
-                    try_ask: (|actor_id, msg, reply_timeout| {
-                        Box::pin(_internal::try_ask::<RemoteNodeManager, $msg_ty>(
-                            actor_id,
-                            msg,
-                            reply_timeout,
-                        ))
-                    }) as _internal::RemoteTryAskFn,
-                    tell: (|actor_id, msg, mailbox_timeout| {
-                        Box::pin(_internal::tell::<RemoteNodeManager, $msg_ty>(
-                            actor_id,
-                            msg,
-                            mailbox_timeout,
-                        ))
-                    }) as _internal::RemoteTellFn,
-                    try_tell: (|actor_id, msg| {
-                        Box::pin(_internal::try_tell::<RemoteNodeManager, $msg_ty>(
-                            actor_id, msg,
-                        ))
-                    }) as _internal::RemoteTryTellFn,
-                },
-            );
         };
     }
 
-    remote_node_msg_impl!(
-        CreateRemoteSession,
-        "querymt::CreateRemoteSession",
-        REG_CREATE_REMOTE_SESSION
-    );
+    remote_node_msg_impl!(CreateRemoteSession, "querymt::CreateRemoteSession");
     remote_node_msg_impl!(
         CreateRemoteDelegationSession,
-        "querymt::CreateRemoteDelegationSession",
-        REG_CREATE_REMOTE_DELEGATION_SESSION
+        "querymt::CreateRemoteDelegationSession"
     );
-    remote_node_msg_impl!(
-        ForkRemoteSession,
-        "querymt::ForkRemoteSession",
-        REG_FORK_REMOTE_SESSION
-    );
-    remote_node_msg_impl!(
-        ListRemoteSessions,
-        "querymt::ListRemoteSessions",
-        REG_LIST_REMOTE_SESSIONS
-    );
+    remote_node_msg_impl!(ForkRemoteSession, "querymt::ForkRemoteSession");
+    remote_node_msg_impl!(ListRemoteSessions, "querymt::ListRemoteSessions");
+    remote_node_msg_impl!(GetSessionGlance, "querymt::GetSessionGlance");
     remote_node_msg_impl!(
         GetRemoteSessionLifecycle,
-        "querymt::GetRemoteSessionLifecycle",
-        REG_GET_REMOTE_SESSION_LIFECYCLE
+        "querymt::GetRemoteSessionLifecycle"
     );
     remote_node_msg_impl!(
         SetRemoteSessionLifecycle,
-        "querymt::SetRemoteSessionLifecycle",
-        REG_SET_REMOTE_SESSION_LIFECYCLE
+        "querymt::SetRemoteSessionLifecycle"
     );
     remote_node_msg_impl!(
         ListRemoteSessionsWithLifecycle,
-        "querymt::ListRemoteSessionsWithLifecycle",
-        REG_LIST_REMOTE_SESSIONS_WITH_LIFECYCLE
+        "querymt::ListRemoteSessionsWithLifecycle"
     );
-    remote_node_msg_impl!(
-        GetRemoteSessionProfile,
-        "querymt::GetRemoteSessionProfile",
-        REG_GET_REMOTE_SESSION_PROFILE
-    );
+    remote_node_msg_impl!(GetRemoteSessionProfile, "querymt::GetRemoteSessionProfile");
     remote_node_msg_impl!(
         StopRemoteSessionRuntime,
-        "querymt::StopRemoteSessionRuntime",
-        REG_STOP_REMOTE_SESSION_RUNTIME
+        "querymt::StopRemoteSessionRuntime"
     );
-    remote_node_msg_impl!(
-        ResumeRemoteSession,
-        "querymt::ResumeRemoteSession",
-        REG_RESUME_REMOTE_SESSION
-    );
+    remote_node_msg_impl!(ResumeRemoteSession, "querymt::ResumeRemoteSession");
     remote_node_msg_impl!(
         CreateRemoteSessionWithProfile,
-        "querymt::CreateRemoteSessionWithProfile",
-        REG_CREATE_REMOTE_SESSION_WITH_PROFILE
+        "querymt::CreateRemoteSessionWithProfile"
     );
-    remote_node_msg_impl!(
-        ListRemoteProfiles,
-        "querymt::ListRemoteProfiles",
-        REG_LIST_REMOTE_PROFILES
-    );
-    remote_node_msg_impl!(
-        GetRemoteDelegateModels,
-        "querymt::GetRemoteDelegateModels",
-        REG_GET_REMOTE_DELEGATE_MODELS
-    );
-    remote_node_msg_impl!(
-        SetRemoteDelegateModel,
-        "querymt::SetRemoteDelegateModel",
-        REG_SET_REMOTE_DELEGATE_MODEL
-    );
-    remote_node_msg_impl!(GetNodeInfo, "querymt::GetNodeInfo", REG_GET_NODE_INFO);
-    remote_node_msg_impl!(
-        CreateRemoteSchedule,
-        "querymt::CreateRemoteSchedule",
-        REG_CREATE_REMOTE_SCHEDULE
-    );
-    remote_node_msg_impl!(
-        ListRemoteSchedules,
-        "querymt::ListRemoteSchedules",
-        REG_LIST_REMOTE_SCHEDULES
-    );
-    remote_node_msg_impl!(
-        PauseRemoteSchedule,
-        "querymt::PauseRemoteSchedule",
-        REG_PAUSE_REMOTE_SCHEDULE
-    );
-    remote_node_msg_impl!(
-        ResumeRemoteSchedule,
-        "querymt::ResumeRemoteSchedule",
-        REG_RESUME_REMOTE_SCHEDULE
-    );
-    remote_node_msg_impl!(
-        TriggerRemoteSchedule,
-        "querymt::TriggerRemoteSchedule",
-        REG_TRIGGER_REMOTE_SCHEDULE
-    );
-    remote_node_msg_impl!(
-        DeleteRemoteSchedule,
-        "querymt::DeleteRemoteSchedule",
-        REG_DELETE_REMOTE_SCHEDULE
-    );
-    remote_node_msg_impl!(
-        AdmissionRequest,
-        "querymt::AdmissionRequest",
-        REG_ADMISSION_REQUEST
-    );
+    remote_node_msg_impl!(ListRemoteProfiles, "querymt::ListRemoteProfiles");
+    remote_node_msg_impl!(GetRemoteDelegateModels, "querymt::GetRemoteDelegateModels");
+    remote_node_msg_impl!(SetRemoteDelegateModel, "querymt::SetRemoteDelegateModel");
+    remote_node_msg_impl!(GetNodeInfo, "querymt::GetNodeInfo");
+    remote_node_msg_impl!(CreateRemoteSchedule, "querymt::CreateRemoteSchedule");
+    remote_node_msg_impl!(ListRemoteSchedules, "querymt::ListRemoteSchedules");
+    remote_node_msg_impl!(PauseRemoteSchedule, "querymt::PauseRemoteSchedule");
+    remote_node_msg_impl!(ResumeRemoteSchedule, "querymt::ResumeRemoteSchedule");
+    remote_node_msg_impl!(TriggerRemoteSchedule, "querymt::TriggerRemoteSchedule");
+    remote_node_msg_impl!(DeleteRemoteSchedule, "querymt::DeleteRemoteSchedule");
+    remote_node_msg_impl!(AdmissionRequest, "querymt::AdmissionRequest");
 }
