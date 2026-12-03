@@ -606,6 +606,19 @@ mod access {
         mesh: &querymt_remote::MeshHandle,
         peer: &NodeId,
     ) -> MeshPeerIncomingAccess {
+        incoming_after_probe(agent, mesh, peer, mesh.sharing_protocol(*peer.as_peer_id())).await
+    }
+
+    /// The incoming report once `probe` answers whether the peer speaks the
+    /// sharing protocol (`MeshHandle::sharing_protocol`).
+    async fn incoming_after_probe(
+        agent: &LocalAgentHandle,
+        mesh: &querymt_remote::MeshHandle,
+        peer: &NodeId,
+        probe: impl std::future::Future<
+            Output = Result<bool, querymt_remote::mesh_ingress::SharingCallError>,
+        >,
+    ) -> MeshPeerIncomingAccess {
         use crate::agent::remote::node_manager::GetPeerSharing;
         use crate::error::AgentError;
         use MeshPeerIncomingAccess::{Incompatible, Unavailable};
@@ -616,7 +629,7 @@ mod access {
         let report = async {
             // A peer without the sharing protocol runs an incompatible build;
             // any other probe failure means it cannot be reached.
-            match mesh.sharing_protocol(*peer.as_peer_id()).await {
+            match probe.await {
                 Ok(true) => {}
                 Ok(false) => return Incompatible,
                 Err(_) => return Unavailable,
@@ -1209,6 +1222,80 @@ mod access {
                 denied["outgoing"]["revision"]
             );
             mesh.shutdown().await;
+        }
+
+        /// A local agent on a runtime with an in-memory policy.
+        async fn local_node(
+            dir: &tempfile::TempDir,
+        ) -> (LocalAgentHandle, querymt_remote::MeshRuntimeHandle) {
+            let (config, _fixture, _) = CatalogFixture::config().await;
+            let handle = LocalAgentHandle::from_config(config);
+            let deadline = Duration::from_secs(5);
+            let runtime = querymt_remote::bootstrap_mesh_runtime_with_policy(
+                &MeshRuntimeConfig {
+                    enabled: true,
+                    lan: Some(LanMeshConfig {
+                        listen: Some("/ip4/127.0.0.1/tcp/0".into()),
+                        discovery: LanDiscovery::None,
+                        directory: querymt_remote::DirectoryMode::Cached,
+                    }),
+                    iroh_enabled: false,
+                    iroh_gso: false,
+                    iroh_dns: None,
+                    iroh_scopes: vec![],
+                    identity_file: Some(dir.path().join("identity.key")),
+                    request_timeout: deadline,
+                    stream_reconnect_grace: deadline,
+                    node_name: None,
+                    peers: vec![],
+                    auto_fallback: false,
+                    access: Default::default(),
+                },
+                Arc::new(querymt_remote::MeshAccessStore::new(
+                    querymt_remote::MeshStateStore::in_memory(),
+                )),
+            )
+            .await
+            .unwrap();
+            handle.set_mesh(runtime.as_mesh_handle().clone());
+            (handle, runtime)
+        }
+
+        #[tokio::test]
+        async fn peer_on_an_incompatible_build_in_the_access_report() {
+            use querymt_remote::mesh_ingress::SharingCallError;
+
+            let dir = tempfile::tempdir().unwrap();
+            let (handle, runtime) = local_node(&dir).await;
+            let mesh = runtime.as_mesh_handle();
+            let peer = NodeId::from_peer_id(libp2p::PeerId::random());
+            // `MeshHandle::sharing_protocol` answers `false` for a peer whose
+            // protocol negotiation fails (`UnsupportedProtocol`).
+            let report = incoming_after_probe(&handle, mesh, &peer, async { Ok(false) }).await;
+            assert_eq!(
+                serde_json::to_value(report).unwrap(),
+                json!({"status": "incompatible"})
+            );
+            // A failed probe is not an incompatible build.
+            let report = incoming_after_probe(&handle, mesh, &peer, async {
+                Err(SharingCallError::Unavailable)
+            })
+            .await;
+            assert_eq!(
+                serde_json::to_value(report).unwrap(),
+                json!({"status": "unavailable"})
+            );
+            runtime.shutdown().await;
+        }
+
+        #[tokio::test]
+        async fn unreachable_peer_in_the_access_report() {
+            let dir = tempfile::tempdir().unwrap();
+            let (handle, runtime) = local_node(&dir).await;
+            let peer = NodeId::from_peer_id(libp2p::PeerId::random());
+            let report = acp_access(&handle, &peer).await;
+            assert_eq!(report["incoming"], json!({"status": "unavailable"}));
+            runtime.shutdown().await;
         }
     }
 }

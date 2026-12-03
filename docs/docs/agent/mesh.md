@@ -970,10 +970,12 @@ Useful when:
 
 Joining a mesh authenticates a peer; it does not grant access. Grants are directional and saved on the resource host by peer ID. In `qmacp mesh get PEER_ID`, `outgoing` is what this host shares, and `incoming` is what the peer shares back. An offline peer does not erase its saved outgoing policy.
 
+Every node enforces peer access, however it is started (the agent, the Rust library or the Python binding): a protected request is decided by the sender's grant in one wire format, the sharing protocol. A node started without a policy file keeps grants in memory and loses them when it stops. All nodes must be upgraded together: a peer on a build without the sharing protocol cannot use or serve anything, its requests fail with an error saying its node must run a compatible build, and `querymt/mesh/getPeerAccess` reports its `incoming` status as `incompatible` (the other statuses are `granted`, `denied` and `unavailable`).
+
 Manage grants and quotas through ACP. When the mesh access store is configured, every ACP connection (stdio or WebSocket) can discover the controls, read and change grants and quotas, and receive change notifications. ACP is unauthenticated: qmtcode trusts any connected client. Deployments may run ACP behind a proxy if needed. Built-in ACP authentication is planned separately.
 
 - **Custom:** Select session access and the providers and models the peer may use. Sessions On allows creation, forks, and management of schedules the peer creates. Custom create and fork do not accept a caller-selected host path or inherit an existing checkout. Filesystem access requires session access and permits confined file operations. Shell: allows the unsandboxed shell. It defaults to Off and requires Filesystem. Custom does not enable unclassified hooks. Cold resumes and same-host child startup are refused when the host cannot initialize them without unclassified effects.
-- **Full:** Grants the supported shell, session, filesystem, and provider capabilities. Existing host approvals still apply. Pre-upgrade clients need explicit Full for protected operations on an upgraded host.
+- **Full:** Grants the supported shell, session, filesystem, and provider capabilities. Existing host approvals still apply.
 - **Revocation:** Changing a grant stops further authorized delivery and affected work at the next supported boundary. It does not recall previously delivered content or undo completed effects.
 
 ### Default Access
@@ -1015,7 +1017,7 @@ lan_access = "full"   # or "none", or a custom grant table
 # ] }
 ```
 
-`full` shares sessions, workspace files, the unsandboxed shell, and every model with anyone who can reach the node from such an address. It also admits pre-upgrade clients, which need Full. Keep the ACP and dashboard listeners on loopback: ACP is unauthenticated.
+`full` shares sessions, workspace files, the unsandboxed shell, and every model with anyone who can reach the node from such an address. Keep the ACP and dashboard listeners on loopback: ACP is unauthenticated.
 
 **Trust scopes (offline, enterprise).** A trust scope gives its members access on every host that lists it, over LAN or Iroh, without an internet connection or per-peer grants. An authority key signs a token for each member's peer ID. The authority does not need to be online.
 

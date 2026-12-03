@@ -114,7 +114,7 @@ flowchart LR
 ## Risks / Trade-offs
 
 - [A node on an older build can no longer use or serve anything] → Intended. The failure is the incompatible-build error, and the access report shows `incompatible`.
-- [A Python script that shared a provider with default arguments now shares nothing, silently for the host] → README, example and CHANGELOG state it. `share_provider` logs a warning when the runtime has no saved grant and `lan_access` is `"none"`.
+- [A Python script that shared a provider with default arguments now shares nothing, silently for the host] → README, example and CHANGELOG state it. `share_provider` logs a warning, and issues it as a Python `UserWarning` (a Python process has no `log` backend), when the runtime has no saved grant and `lan_access` is `"none"`.
 - [About 20 runtime test modules change their mesh] → The helper defaults to full LAN access, so behaviour under test is the same. The first full `cargo t-runtime` after the helper change shows any test that relied on the absence of a router.
 - [Removing kameo registrations could break something that reads them] → Checked in kameo 0.22.2: the slices are read only by inbound message, link and unlink handling in `remote/messaging.rs`. The mesh integration tests in `querymt-remote` and `querymt-agent-runtime` confirm discovery and asks still work.
 - [`add-mesh-peer-access` specifies legacy interoperability and is partly implemented] → Its superseded requirements and tasks are removed in the same apply (tasks.md group 6). Code written for its legacy tasks is deleted here.

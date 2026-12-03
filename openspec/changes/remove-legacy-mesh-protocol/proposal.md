@@ -42,7 +42,7 @@ The mesh carries two wire protocols and two modes. A node started without an acc
 - `querymt-agent-core`: `ScheduleOrigin::Peer` loses `protocol`, `SchedulePeerProtocol` is removed (public Rust API, **BREAKING**). Stored schedule JSON needs no migration; no session DB schema change.
 - `querymt-agent-sqlite`: schedule repository tests only.
 - `querymt-agent` (`remote`, `dashboard-server`): facade, `qmtcode` example and tests.
-- `querymt-py`: **BREAKING** behaviour of `MeshRuntime.lan()` as listed above; README and `examples/share_provider.py`, `examples/remote_chat.py` updated. `querymt-agent-py` and `querymt-mobile-ffi` are rebuilt; no API change.
+- `querymt-py`: **BREAKING** behaviour of `MeshRuntime.lan()` as listed above; README and `examples/share_provider.py` updated; `examples/remote_chat.py` needs no change (design D5). `querymt-agent-py` and `querymt-mobile-ffi` are rebuilt; no API change.
 - `querymt-gpui`: the peer access store and the sharing view drop the "Legacy sharing" state.
 - `querymt-remote` example `share_openai` and the shared test mesh of `querymt-agent-runtime` move to a runtime with access policy.
 - No change to agent TOML/JSON config, hooks, middleware or the Extism plugin contract.

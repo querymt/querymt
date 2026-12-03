@@ -10,10 +10,11 @@ use futures_util::StreamExt;
 use pyo3::exceptions::{PyRuntimeError, PyStopAsyncIteration};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PySequence};
+use querymt_remote::peer_access::{MeshAccessConfig, PeerGrant};
 use querymt_remote::{
     LanDiscovery, LanMeshConfig, MeshAccessStore, MeshChatProvider, MeshRuntimeConfig,
-    MeshRuntimeHandle, MeshStateStore, ModelAllowlistBackend, ProviderShare,
-    RegistryProviderBackend, StaticCatalogBackend, bootstrap_mesh_runtime,
+    MeshRuntimeHandle, MeshStateStore, ModelAllowlistBackend, NodeId, ProviderShare,
+    RegistryProviderBackend, RemoteProviderBackend, RemoteProviderHostError, StaticCatalogBackend,
     bootstrap_mesh_runtime_with_policy, find_provider_on_mesh,
 };
 use serde_json::{Map, Number, Value};
@@ -40,6 +41,8 @@ struct PyChatStream {
 #[pyclass(name = "MeshRuntime")]
 struct PyMeshRuntime {
     inner: MeshRuntimeHandle,
+    /// The access of private-network peers that have no saved grant.
+    lan: PeerGrant,
 }
 
 #[pyclass(name = "ProviderShare")]
@@ -275,12 +278,140 @@ impl PyProvider {
     }
 }
 
+/// The access of private-network peers without a saved grant, from the value of
+/// the `lan_access` keyword.
+fn parse_lan_access(value: Option<&str>) -> PyResult<PeerGrant> {
+    match value {
+        None | Some("none") => Ok(PeerGrant::None),
+        Some("full") => Ok(PeerGrant::Full),
+        Some(other) => Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "lan_access must be 'none' or 'full', not '{other}'"
+        ))),
+    }
+}
+
+/// The configuration of a LAN runtime, with `lan` as the access of peers on a
+/// private network that have no saved grant.
+fn lan_runtime_config(
+    node_name: Option<String>,
+    listen: Option<String>,
+    request_timeout: Duration,
+    stream_reconnect_grace: Duration,
+    lan: PeerGrant,
+) -> MeshRuntimeConfig {
+    MeshRuntimeConfig {
+        enabled: true,
+        lan: Some(LanMeshConfig {
+            listen: Some(listen.unwrap_or_else(|| "/ip4/0.0.0.0/tcp/0".to_string())),
+            discovery: LanDiscovery::Mdns,
+            directory: querymt_remote::mesh_runtime_config::DirectoryMode::Cached,
+        }),
+        iroh_enabled: false,
+        iroh_gso: true,
+        iroh_dns: None,
+        iroh_scopes: Vec::new(),
+        identity_file: None,
+        request_timeout,
+        stream_reconnect_grace,
+        node_name,
+        peers: Vec::new(),
+        auto_fallback: false,
+        access: MeshAccessConfig {
+            lan,
+            trust: Vec::new(),
+        },
+    }
+}
+
+/// Start a runtime that enforces peer access. Grants come from the mesh state file
+/// at `peer_access_store`, or are kept in memory without one.
+async fn start_lan_runtime(
+    config: &MeshRuntimeConfig,
+    peer_access_store: Option<PathBuf>,
+) -> Result<MeshRuntimeHandle> {
+    let owner = match peer_access_store {
+        Some(path) => tokio::task::spawn_blocking(move || MeshStateStore::shared(&path))
+            .await
+            .map_err(|error| anyhow!(error))?
+            .map_err(|error| anyhow!(error))?,
+        None => MeshStateStore::in_memory(),
+    };
+    Ok(bootstrap_mesh_runtime_with_policy(config, Arc::new(MeshAccessStore::new(owner))).await?)
+}
+
+/// Whether nothing is shared with any peer: the LAN default is No access and the
+/// runtime holds no saved grant.
+async fn shares_with_nobody(runtime: &MeshRuntimeHandle, lan: &PeerGrant) -> bool {
+    if *lan != PeerGrant::None {
+        return false;
+    }
+    let host = NodeId::from_peer_id(*runtime.peer_id());
+    match runtime
+        .as_mesh_handle()
+        .quota_store()
+        .managed_peers(&host)
+        .await
+    {
+        Ok(peers) => peers.is_empty(),
+        // An unreadable policy is not evidence that nothing is granted.
+        Err(_) => false,
+    }
+}
+
+/// Share `allowed_models` of `provider` from `backend` on the mesh. When no peer
+/// can use the share yet, logs a warning and returns its text, so a Python
+/// caller can also raise it through `warnings` (no `log` backend is installed
+/// in a Python process).
+async fn share_models<B>(
+    runtime: &MeshRuntimeHandle,
+    lan: &PeerGrant,
+    backend: B,
+    provider: String,
+    allowed_models: Vec<String>,
+    label: Option<String>,
+) -> (ProviderShare, Option<String>)
+where
+    B: RemoteProviderBackend<Error = RemoteProviderHostError> + 'static,
+{
+    let backend =
+        ModelAllowlistBackend::new(backend).allow_models(provider.clone(), allowed_models.clone());
+    let catalog = StaticCatalogBackend::provider_models(
+        runtime.peer_id().to_string(),
+        label,
+        provider.clone(),
+        allowed_models,
+    );
+    let share = ProviderShare::new(Arc::new(backend), Arc::new(catalog));
+    share.register_on_mesh(runtime).await;
+    let warning = if shares_with_nobody(runtime, lan).await {
+        let warning = format!(
+            "provider '{provider}' is shared, but no peer can use it: the LAN default is \
+             no access and this runtime has no saved grant. Pass lan_access=\"full\" to \
+             MeshRuntime.lan() to share with peers on a trusted network, or a \
+             peer_access_store with grants."
+        );
+        log::warn!("{warning}");
+        Some(warning)
+    } else {
+        None
+    };
+    (share, warning)
+}
+
 #[pymethods]
 impl PyMeshRuntime {
-    /// Start a LAN runtime. Pass a mesh state path to enforce peer grants and quotas.
-    /// Without it, connected peers can use shared providers within the global model allowlist.
-    /// With a store, `lan_access="full"` gives private-network peers without a saved
-    /// grant full access (default `"none"`).
+    /// Start a LAN runtime. The runtime always enforces peer access: a peer can use
+    /// a shared provider only when it has a saved grant or the LAN default allows it.
+    ///
+    /// `peer_access_store` is the path of a mesh state file that keeps grants and
+    /// quotas across restarts. Without it, grants live in memory, start empty and
+    /// are lost when the runtime stops.
+    ///
+    /// `lan_access` (`"none"` or `"full"`, default `"none"`) is the access of peers
+    /// connected from a private-network address that have no saved grant. With
+    /// `"none"`, nothing is shared until a grant exists; use `"full"` on a trusted
+    /// network to let those peers use what this node shares. It works with or
+    /// without `peer_access_store`. Any other value raises `ValueError`.
     #[staticmethod]
     #[pyo3(signature = (node_name=None, listen=None, request_timeout_secs=300, stream_reconnect_grace_secs=120, *, peer_access_store=None, lan_access=None))]
     fn lan<'py>(
@@ -292,56 +423,27 @@ impl PyMeshRuntime {
         peer_access_store: Option<PathBuf>,
         lan_access: Option<String>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        use querymt_remote::peer_access::{MeshAccessConfig, PeerGrant};
-        let lan = match lan_access.as_deref() {
-            None | Some("none") => PeerGrant::None,
-            Some("full") => PeerGrant::Full,
-            Some(other) => {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "lan_access must be 'none' or 'full', not '{other}'"
-                )));
-            }
-        };
-        if lan != PeerGrant::None && peer_access_store.is_none() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "lan_access requires peer_access_store",
-            ));
-        }
+        let lan = parse_lan_access(lan_access.as_deref())?;
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let config = MeshRuntimeConfig {
-                enabled: true,
-                lan: Some(LanMeshConfig {
-                    listen: Some(listen.unwrap_or_else(|| "/ip4/0.0.0.0/tcp/0".to_string())),
-                    discovery: LanDiscovery::Mdns,
-                    directory: querymt_remote::mesh_runtime_config::DirectoryMode::Cached,
-                }),
-                iroh_enabled: false,
-                iroh_gso: true,
-                iroh_dns: None,
-                iroh_scopes: Vec::new(),
-                identity_file: None,
-                request_timeout: Duration::from_secs(request_timeout_secs),
-                stream_reconnect_grace: Duration::from_secs(stream_reconnect_grace_secs),
+            let config = lan_runtime_config(
                 node_name,
-                peers: Vec::new(),
-                auto_fallback: false,
-                access: MeshAccessConfig {
-                    lan,
-                    trust: Vec::new(),
-                },
-            };
-            let runtime = if let Some(path) = peer_access_store {
-                let owner = tokio::task::spawn_blocking(move || MeshStateStore::shared(&path))
-                    .await
-                    .map_err(into_py_err)?
-                    .map_err(into_py_err)?;
-                bootstrap_mesh_runtime_with_policy(&config, Arc::new(MeshAccessStore::new(owner)))
-                    .await
-            } else {
-                bootstrap_mesh_runtime(&config).await
-            }
-            .map_err(into_py_err)?;
-            Python::attach(|py| Py::new(py, PyMeshRuntime { inner: runtime }))
+                listen,
+                Duration::from_secs(request_timeout_secs),
+                Duration::from_secs(stream_reconnect_grace_secs),
+                lan.clone(),
+            );
+            let runtime = start_lan_runtime(&config, peer_access_store)
+                .await
+                .map_err(into_py_err)?;
+            Python::attach(|py| {
+                Py::new(
+                    py,
+                    PyMeshRuntime {
+                        inner: runtime,
+                        lan,
+                    },
+                )
+            })
         })
     }
 
@@ -376,20 +478,25 @@ impl PyMeshRuntime {
         label: Option<String>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let runtime = self.inner.clone();
+        let lan = self.lan.clone();
         let registry = Arc::clone(&registry.inner);
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let backend =
-                ModelAllowlistBackend::new(RegistryProviderBackend::new(Arc::clone(&registry)))
-                    .allow_models(provider.clone(), allowed_models.clone());
-            let catalog = StaticCatalogBackend::provider_models(
-                runtime.peer_id().to_string(),
-                label,
+            let (share, warning) = share_models(
+                &runtime,
+                &lan,
+                RegistryProviderBackend::new(registry),
                 provider,
                 allowed_models,
-            );
-            let share = ProviderShare::new(Arc::new(backend), Arc::new(catalog));
-            share.register_on_mesh(&runtime).await;
+                label,
+            )
+            .await;
             Python::attach(|py| {
+                if let Some(warning) = warning {
+                    py.import("warnings")?.call_method1(
+                        "warn",
+                        (warning, py.get_type::<pyo3::exceptions::PyUserWarning>()),
+                    )?;
+                }
                 Py::new(
                     py,
                     PyProviderShare {
@@ -823,7 +930,7 @@ fn py_content_to_rust(content: &Bound<'_, PyAny>) -> Result<Vec<ChatInputPart>> 
             let dict = item
                 .cast::<PyDict>()
                 .map_err(|_| anyhow!("each content block must be a dict"))?;
-            parts.push(py_block_to_rust(&dict)?);
+            parts.push(py_block_to_rust(dict)?);
         }
         return Ok(parts);
     }
@@ -927,7 +1034,7 @@ fn py_tool_result_to_rust(block: &Bound<'_, PyDict>) -> Result<ChatInputPart> {
         let dict = item
             .cast::<PyDict>()
             .map_err(|_| anyhow!("each tool_result content block must be a dict"))?;
-        let kind = block_type_name(&dict)?;
+        let kind = block_type_name(dict)?;
         match kind.as_str() {
             "text" => result.parts.push(::querymt::chat::ToolResultPart::text(
                 dict.get_item("text")?
@@ -957,7 +1064,7 @@ fn py_tool_result_to_rust(block: &Bound<'_, PyDict>) -> Result<ChatInputPart> {
                 result
                     .parts
                     .push(::querymt::chat::ToolResultPart::Attachment(Box::new(
-                        block_attachment(kind, mime, decode_bytes(&dict, "data")?)?,
+                        block_attachment(kind, mime, decode_bytes(dict, "data")?)?,
                     )));
             }
             other => {
@@ -1281,6 +1388,452 @@ mod tests {
         static INIT: Once = Once::new();
         INIT.call_once(Python::initialize);
         Python::attach(f);
+    }
+
+    #[test]
+    fn invalid_lan_access_value() {
+        with_python(|py| {
+            let globals = PyDict::new(py);
+            let module = PyModule::new(py, "querymt").unwrap();
+            querymt(py, &module).unwrap();
+            globals.set_item("querymt", module).unwrap();
+            // The value is checked before a runtime starts: the call raises
+            // synchronously, with no event loop running and nothing listening.
+            py.run(
+                c"
+try:
+    querymt.MeshRuntime.lan(lan_access='custom')
+except ValueError as error:
+    assert 'lan_access' in str(error), str(error)
+else:
+    raise AssertionError('an invalid lan_access must raise ValueError')
+",
+                Some(&globals),
+                None,
+            )
+            .unwrap();
+        });
+        assert!(parse_lan_access(Some("custom")).is_err());
+        assert!(parse_lan_access(Some("")).is_err());
+        assert_eq!(parse_lan_access(None).unwrap(), PeerGrant::None);
+        assert_eq!(parse_lan_access(Some("none")).unwrap(), PeerGrant::None);
+        assert_eq!(parse_lan_access(Some("full")).unwrap(), PeerGrant::Full);
+    }
+
+    /// A provider that answers every chat with fixed usage and counts the calls.
+    mod mesh_fixture {
+        use super::super::*;
+        use ::querymt::chat::{ChatCapabilities, ChatOutput, ChatProvider};
+        use ::querymt::completion::{CompletionProvider, CompletionRequest, CompletionResponse};
+        use ::querymt::embedding::EmbeddingProvider;
+        use ::querymt::error::LLMError;
+        use async_trait::async_trait;
+        use querymt_remote::ProviderBuildRequest;
+        use querymt_remote::peer_access::{
+            GrantStore, ModelSelection, PeerGrantKey, ProviderGrant,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        /// Counts its calls in memory and, when `log` is set, as lines of a file
+        /// (the host runs in another process).
+        #[derive(Clone, Default)]
+        pub struct Stub {
+            pub calls: Arc<AtomicUsize>,
+            pub log: Option<std::path::PathBuf>,
+        }
+
+        struct StubProvider(Arc<AtomicUsize>, Option<std::path::PathBuf>);
+
+        #[async_trait]
+        impl ChatProvider for StubProvider {
+            fn capabilities(&self) -> ChatCapabilities {
+                ChatCapabilities::NONE
+            }
+
+            async fn chat(&self, _: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                if let Some(log) = &self.1 {
+                    use std::io::Write;
+                    let mut file = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(log)
+                        .unwrap();
+                    writeln!(file, "chat").unwrap();
+                }
+                Ok(ChatOutput {
+                    usage: Some(Usage {
+                        input_tokens: 8,
+                        output_tokens: 4,
+                        ..Usage::default()
+                    }),
+                    ..ChatOutput::default()
+                })
+            }
+        }
+
+        #[async_trait]
+        impl CompletionProvider for StubProvider {
+            async fn complete(
+                &self,
+                _: &CompletionRequest,
+            ) -> Result<CompletionResponse, LLMError> {
+                unreachable!("chat only")
+            }
+        }
+
+        #[async_trait]
+        impl EmbeddingProvider for StubProvider {
+            async fn embed(&self, _: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
+                unreachable!("chat only")
+            }
+        }
+
+        impl LLMProvider for StubProvider {}
+
+        #[async_trait]
+        impl RemoteProviderBackend for Stub {
+            type Error = RemoteProviderHostError;
+
+            async fn build_provider(
+                &self,
+                _: ProviderBuildRequest,
+            ) -> Result<Arc<dyn LLMProvider>, Self::Error> {
+                Ok(Arc::new(StubProvider(self.calls.clone(), self.log.clone())))
+            }
+        }
+
+        pub const PROVIDER: &str = "stub";
+        pub const MODELS: [&str; 2] = ["allowed", "other"];
+
+        /// The config of a loopback node: no discovery beyond the given peers.
+        pub fn loopback_config(
+            dir: &std::path::Path,
+            name: &str,
+            port: u16,
+            lan: PeerGrant,
+            peers: Vec<String>,
+        ) -> MeshRuntimeConfig {
+            let mut config = lan_runtime_config(
+                Some(name.into()),
+                Some(format!("/ip4/127.0.0.1/tcp/{port}")),
+                Duration::from_secs(5),
+                Duration::from_secs(5),
+                lan,
+            );
+            config.lan.as_mut().unwrap().discovery = LanDiscovery::None;
+            config.iroh_gso = false;
+            config.identity_file = Some(dir.join(format!("{name}.identity")));
+            config.peers = peers;
+            config
+        }
+
+        /// The identity the runtime of `config` will have.
+        pub fn peer_id_of(config: &MeshRuntimeConfig) -> NodeId {
+            NodeId::from_peer_id(
+                querymt_remote::load_or_generate_keypair(config.identity_file.as_deref())
+                    .unwrap()
+                    .public()
+                    .to_peer_id(),
+            )
+        }
+
+        pub fn free_port() -> u16 {
+            std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port()
+        }
+
+        /// Save a Custom grant for `client` to the policy file at `path`.
+        pub async fn save_grant(
+            path: &std::path::Path,
+            host: &NodeId,
+            client: &NodeId,
+            models: &[&str],
+        ) {
+            let store = MeshAccessStore::new(MeshStateStore::shared(path).unwrap());
+            let key = PeerGrantKey {
+                host: host.clone(),
+                peer: client.clone(),
+            };
+            store
+                .replace_grant(
+                    &key,
+                    uuid::Uuid::nil(),
+                    PeerGrant::Custom {
+                        sessions: false,
+                        filesystem: false,
+                        shell: false,
+                        providers: vec![ProviderGrant {
+                            provider_id: PROVIDER.into(),
+                            models: ModelSelection::Selected {
+                                model_ids: models.iter().map(|m| m.to_string()).collect(),
+                            },
+                        }],
+                    },
+                )
+                .await
+                .unwrap();
+        }
+
+        /// Kills the host process when dropped.
+        struct HostProcess(std::process::Child);
+
+        impl Drop for HostProcess {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        /// Start a host in a child process (a node of its own: the mesh runtime
+        /// is one per process), share the stub's models from it, then start a
+        /// client here on loopback and request each of `models`. Returns each
+        /// outcome and the number of chats the host's stub served.
+        pub async fn request_models(
+            host_lan: Option<&str>,
+            policy_file: Option<(std::path::PathBuf, &[&str])>,
+            models: &[&str],
+        ) -> (Vec<Result<(), String>>, usize) {
+            let dir = tempfile::tempdir().unwrap();
+            let host_port = free_port();
+            let host_config = loopback_config(
+                dir.path(),
+                "host",
+                host_port,
+                parse_lan_access(host_lan).unwrap(),
+                vec![],
+            );
+            let host_peer = peer_id_of(&host_config);
+            let client_config = loopback_config(
+                dir.path(),
+                "client",
+                free_port(),
+                PeerGrant::None,
+                vec![format!("/ip4/127.0.0.1/tcp/{host_port}/p2p/{host_peer}")],
+            );
+            let client_peer = peer_id_of(&client_config);
+            // The host's policy file already holds the client's grant at startup.
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", "tests::mesh_fixture_host", "--nocapture"])
+                .env(HOST_DIR, dir.path())
+                .env(HOST_PORT, host_port.to_string())
+                .stdout(std::process::Stdio::null());
+            if let Some(lan) = host_lan {
+                command.env(HOST_LAN, lan);
+            }
+            if let Some((path, granted)) = policy_file {
+                save_grant(&path, &host_peer, &client_peer, granted).await;
+                command.env(HOST_STORE, path);
+            }
+            let _host = HostProcess(command.spawn().unwrap());
+            let ready = dir.path().join("ready");
+            tokio::time::timeout(Duration::from_secs(60), async {
+                while !ready.exists() {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .expect("the host process shared its provider");
+
+            let client = start_lan_runtime(&client_config, None).await.unwrap();
+            let outcomes = tokio::time::timeout(Duration::from_secs(30), async {
+                let mesh = client.as_mesh_handle();
+                let mut events = mesh.subscribe_peer_events();
+                while !mesh.is_peer_alive(host_peer.as_peer_id()) {
+                    events.recv().await.unwrap();
+                }
+                let mut outcomes = Vec::new();
+                for model in models {
+                    let provider =
+                        MeshChatProvider::from_node_id(mesh, &host_peer, PROVIDER, model);
+                    let messages = [ChatMessage::user().text("hello").build()];
+                    outcomes.push(
+                        provider
+                            .chat(&ChatCall::new(&messages))
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.to_string()),
+                    );
+                }
+                outcomes
+            })
+            .await
+            .expect("the client reached the host");
+            client.shutdown().await;
+            let calls = std::fs::read_to_string(dir.path().join("calls"))
+                .map(|log| log.lines().count())
+                .unwrap_or(0);
+            (outcomes, calls)
+        }
+
+        pub const HOST_DIR: &str = "QMT_PY_TEST_HOST_DIR";
+        pub const HOST_PORT: &str = "QMT_PY_TEST_HOST_PORT";
+        pub const HOST_LAN: &str = "QMT_PY_TEST_HOST_LAN";
+        pub const HOST_STORE: &str = "QMT_PY_TEST_HOST_STORE";
+
+        /// The host node of `request_models`: the body of the child process.
+        pub async fn run_host(dir: std::path::PathBuf) {
+            let port = std::env::var(HOST_PORT).unwrap().parse().unwrap();
+            let lan_value = std::env::var(HOST_LAN).ok();
+            let lan = parse_lan_access(lan_value.as_deref()).unwrap();
+            let config = loopback_config(&dir, "host", port, lan.clone(), vec![]);
+            let store = std::env::var(HOST_STORE).ok().map(std::path::PathBuf::from);
+            let host = start_lan_runtime(&config, store).await.unwrap();
+            let stub = Stub {
+                log: Some(dir.join("calls")),
+                ..Stub::default()
+            };
+            let (_share, _) = share_models(
+                &host,
+                &lan,
+                stub,
+                PROVIDER.into(),
+                MODELS.iter().map(|m| m.to_string()).collect(),
+                None,
+            )
+            .await;
+            std::fs::write(dir.join("ready"), "").unwrap();
+            // The parent kills this process; the limit only bounds an orphan.
+            tokio::time::sleep(Duration::from_secs(120)).await;
+        }
+    }
+
+    /// Not a test: the host process of `mesh_fixture::request_models`.
+    #[tokio::test]
+    async fn mesh_fixture_host() {
+        if let Ok(dir) = std::env::var(mesh_fixture::HOST_DIR) {
+            mesh_fixture::run_host(dir.into()).await;
+        }
+    }
+
+    fn assert_access_error(outcome: &Result<(), String>) {
+        let message = outcome.as_ref().expect_err("the request must be refused");
+        assert!(
+            message.to_lowercase().contains("access"),
+            "not an access error: {message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn python_share_with_default_arguments() {
+        let (outcomes, calls) = mesh_fixture::request_models(None, None, &["allowed"]).await;
+        assert_access_error(&outcomes[0]);
+        assert_eq!(calls, 0, "no upstream request was made");
+    }
+
+    #[tokio::test]
+    async fn python_share_on_a_trusted_network() {
+        let (outcomes, calls) =
+            mesh_fixture::request_models(Some("full"), None, &["allowed", "unlisted"]).await;
+        assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
+        assert_eq!(calls, 1);
+        // The allowlist bounds even a Full peer.
+        assert!(outcomes[1].is_err(), "{:?}", outcomes[1]);
+        assert_eq!(calls, 1);
+    }
+
+    #[tokio::test]
+    async fn python_share_with_a_policy_file() {
+        let state = tempfile::tempdir().unwrap();
+        let path = state.path().join("mesh_state.json");
+        // The grant lists a model the host's allowlist does not: it narrows
+        // `allowed_models` and never widens them.
+        let (outcomes, calls) = mesh_fixture::request_models(
+            None,
+            Some((path, &["allowed", "unlisted"])),
+            &["allowed", "other", "unlisted"],
+        )
+        .await;
+        assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
+        assert_access_error(&outcomes[1]);
+        assert!(outcomes[2].is_err(), "{:?}", outcomes[2]);
+        assert_eq!(calls, 1);
+    }
+
+    /// Collects the warnings logged by this process.
+    struct WarningLog(std::sync::Mutex<Vec<String>>);
+
+    impl log::Log for WarningLog {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) {
+                self.0.lock().unwrap().push(record.args().to_string());
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    #[tokio::test]
+    async fn share_without_any_access_warns() {
+        use querymt_remote::peer_access::PeerGrantKey;
+
+        static LOG: WarningLog = WarningLog(std::sync::Mutex::new(Vec::new()));
+        log::set_logger(&LOG).unwrap();
+        log::set_max_level(log::LevelFilter::Warn);
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = mesh_fixture::loopback_config(dir.path(), "solo", 0, PeerGrant::None, vec![]);
+        let runtime = start_lan_runtime(&config, None).await.unwrap();
+        let share = |lan: PeerGrant| {
+            let runtime = &runtime;
+            async move {
+                share_models(
+                    runtime,
+                    &lan,
+                    mesh_fixture::Stub::default(),
+                    mesh_fixture::PROVIDER.into(),
+                    vec!["allowed".into()],
+                    None,
+                )
+                .await
+            }
+        };
+
+        // No saved grant and no LAN access: the share reaches nobody.
+        let (_none, warning) = share(PeerGrant::None).await;
+        assert!(warning.is_some_and(|warning| warning.contains("lan_access")));
+        {
+            let warnings = LOG.0.lock().unwrap();
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(warnings[0].contains("lan_access"), "{}", warnings[0]);
+            assert!(warnings[0].contains("stub"), "{}", warnings[0]);
+        }
+
+        // LAN access gives peers the share.
+        let (_full, warning) = share(PeerGrant::Full).await;
+        assert_eq!(warning, None);
+        assert_eq!(LOG.0.lock().unwrap().len(), 1);
+
+        // A saved grant does too.
+        let host = NodeId::from_peer_id(*runtime.peer_id());
+        let peer = NodeId::from_peer_id(
+            querymt_remote::load_or_generate_keypair(Some(&dir.path().join("other")))
+                .unwrap()
+                .public()
+                .to_peer_id(),
+        );
+        runtime
+            .as_mesh_handle()
+            .quota_store()
+            .replace_grant(
+                &PeerGrantKey { host, peer },
+                uuid::Uuid::nil(),
+                PeerGrant::Full,
+            )
+            .await
+            .unwrap();
+        let (_granted, warning) = share(PeerGrant::None).await;
+        assert_eq!(warning, None);
+        assert_eq!(LOG.0.lock().unwrap().len(), 1);
+        runtime.shutdown().await;
     }
 
     #[test]

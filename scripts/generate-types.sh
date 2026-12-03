@@ -46,7 +46,7 @@ export type MeshQuotaLimit =
 
 export type MeshPeerIncomingAccess =
   | { status: "granted"; effective: MeshPeerEffectiveAccess; quotas: MeshPeerQuota[] }
-  | { status: "denied" | "legacy" | "unavailable" | "incompatible" };
+  | { status: "denied" | "unavailable" | "incompatible" };
 TS
 
 echo "Done."

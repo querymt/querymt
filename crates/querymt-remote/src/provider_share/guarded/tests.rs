@@ -2490,6 +2490,7 @@ async fn host_with_custom_grant(
     ActorId,
     Arc<Backend>,
     ActorRef<ProviderHostActor>,
+    Arc<Store>,
 ) {
     let host = PeerId::random();
     let store = Arc::new(Store::default());
@@ -2510,7 +2511,7 @@ async fn host_with_custom_grant(
     Arc::new(GuardedProvider {
         backend: backend.clone(),
         catalog,
-        store,
+        store: store.clone(),
     })
     .install(
         &router,
@@ -2518,7 +2519,7 @@ async fn host_with_custom_grant(
         provider_id,
         &host_actor,
     );
-    (router, provider_id, backend, host_actor)
+    (router, provider_id, backend, host_actor, store)
 }
 
 /// A client runtime that keeps its grants in memory and has no policy file.
@@ -2539,7 +2540,7 @@ async fn in_memory_client() -> (crate::MeshRuntimeHandle, tempfile::TempDir) {
 async fn custom_grant_for_a_provider_only_client() {
     let (client, _cache) = in_memory_client().await;
     let client_peer = *client.peer_id();
-    let (router, provider, backend, _host) = host_with_custom_grant(client_peer).await;
+    let (router, provider, backend, _host, store) = host_with_custom_grant(client_peer).await;
     let served = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
         &router,
         client_peer,
@@ -2550,13 +2551,16 @@ async fn custom_grant_for_a_provider_only_client() {
     .unwrap();
     assert_eq!(served.output.usage.unwrap().input_tokens, 8);
     assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
+    // The request was reserved and settled against the grant's quotas.
+    assert_eq!(store.reserve_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(store.settled.lock().len(), 1);
 }
 
 #[tokio::test]
 async fn model_outside_a_custom_grant() {
     let (client, _cache) = in_memory_client().await;
     let client_peer = *client.peer_id();
-    let (router, provider, backend, _host) = host_with_custom_grant(client_peer).await;
+    let (router, provider, backend, _host, _store) = host_with_custom_grant(client_peer).await;
     let refused = ask::<ProviderHostActor, _, ProviderChatResponse, RemoteProviderHostError>(
         &router,
         client_peer,
