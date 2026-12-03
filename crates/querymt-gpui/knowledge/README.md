@@ -51,8 +51,9 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 
 | File | Purpose |
 |------|---------|
-| `../src/main.rs` | Native and wasm entry points, the native Clap launch options (`CliArgs`: `--quick`, `--agent`, `--page`, `--version`; kept as a GPUI global for the store and navigation), font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`), shared `run`. |
+| `../src/main.rs` | Native and wasm entry points, the native Clap launch options (`CliArgs`: `--quick`, `--agent`, `--page`, `--version`; kept as a GPUI global for the store and navigation), font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`), shared `run` (which kills every local agent on app quit); release Windows builds use the GUI subsystem (no console window). |
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape. |
+| `../src/agent_lifetime.rs` | Keeps local agent processes from outliving the app: Windows job object, Linux parent-death signal, process groups and `kill_all` on Unix (native only; see [updates.md](updates.md)). |
 | `../src/rpc.rs` | JSON-RPC 2.0 client: request lifetime, response routing, inbound requests/notifications, and excluding turn excerpts from wire logs. |
 | `../src/rpc_log.rs` | Per-agent JSON-RPC recorder for the debug events viewer (Developer mode); redacts `mcpServers` secrets. |
 | `../src/store.rs` | `AgentsStore`: configs, prefs (including each mode's picked model, `mode_picks`), saved MCP servers, connections, catalog, requests, open-session hub, and connection-scoped transcript reference lookup; recording picks (`note_pick`), reading them back (`mode_pick`, `launch_model`, `recent_models`; a mode's pick resolves exactly with `find_model_exact`) and choosing the model a session or launch starts on per mode. |
@@ -60,14 +61,14 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 | `../src/search.rs` | One fuzzy matcher (frizbee) behind every search box. |
 | `../src/theme/mod.rs` | Theme module root: QueryMT design tokens applied to the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/local_agent.rs` | Which `qmtcode` a process agent runs: the bundled copy first, then PATH (native only). |
-| `../src/update/mod.rs` | Self-update policy as pure functions: channel, version comparison, skip rule (native only). |
+| `../src/update/mod.rs` | Self-update policy as pure functions: channel, version comparison, skip rule, and whether an install started before the last quit did not finish (native only). |
 | `../src/film/mod.rs` | Test-only offscreen film harness for demo clips. |
 | `../src/highlight.rs` | Standalone syntect highlighting for tool output and Markdown fences. |
 | `../src/usage.rs` | Token, cost and active-time model for the session usage popover. |
 | `../src/telemetry.rs` | Opt-in OpenTelemetry export (only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set). |
 | `../src/profile_templates.rs` | Curated agent profiles copied into `~/.qmt/profiles` on request. |
 | `../src/util.rs` | Clock, timestamps, labels. |
-| `../build.rs` | Downloads, verifies and caches the pinned IBM Plex fonts for embedding; sets the build version (`QMT_BUILD_VERSION`, plus `QMT_CLI_VERSION` with the source revision via `querymt-utils/build_support/version.rs`) and the update channel. |
+| `../build.rs` | Downloads, verifies and caches the pinned IBM Plex fonts for embedding; sets the build version (`QMT_BUILD_VERSION`, plus `QMT_CLI_VERSION` with the source revision via `querymt-utils/build_support/version.rs`) and the update channel; for Windows targets it embeds the exe icon and version information (`packaging/icons/icon.ico`; required when `CI` is set, otherwise a missing resource compiler only warns). |
 
 ## Where decisions are written down
 

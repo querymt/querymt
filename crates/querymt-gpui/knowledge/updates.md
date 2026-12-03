@@ -92,8 +92,8 @@ repository root's `scripts/`; secret `QMT_UPDATE_SIGNING_KEY`; `.github/workflow
   closes_app: true }`). The setup waits up to 30 s for both files; a `qmtcode.exe` of the
   install still running 5 s after the app exited is an orphan and is stopped (again every
   5 s; each PowerShell stop is capped at 10 s). If the files stay locked, the setup changes
-  nothing, starts the installed app again and exits. If a file cannot be written (retried
-  10 s each, `SetOverwrite try` so a silent setup never "ignores" a failed write), the
+  nothing, starts the installed app again and exits. If a file cannot be written (10 tries
+  a second apart per file, `SetOverwrite try` so a silent setup never "ignores" a failed write), the
   setup also starts the installed app again and exits. Known limitation: the replacement
   is not transactional. `qmtcode.exe` is written first, so when only the app exe then
   fails, the new qmtcode is left beside the old app until the update is run again. Every step goes to `%TEMP%\QueryMT-Desktop-update.log`

@@ -28,8 +28,10 @@ models, session catalog, profiles, providers, mesh).
 - **Transport** (`src/transport.rs`): every backend returns the same `Connection { outgoing:
   Sender<String>, incoming: Receiver<Inbound>, pid }`. `Inbound` is `Message` (a JSON-RPC
   line), `Log` (agent stderr), `Note` (transport notes) or `Closed(reason)`. Closing the
-  outgoing sender tears the transport down. Local processes are native only; the browser
-  can only open WebSockets.
+  outgoing sender tears the transport down (a local process is then killed and reaped).
+  Local processes are native only and are tied to the app's lifetime through
+  `src/agent_lifetime.rs` (see [updates.md](updates.md)); the browser can only open
+  WebSockets.
 - **RPC** (`src/rpc.rs`): `RpcClient::request` returns a future for the response;
   `handle(text)` matches responses to pending requests and returns `Incoming::{Request,
   Notification}` for everything else; `fail_all` fails pending requests when the transport
