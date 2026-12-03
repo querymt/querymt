@@ -40,6 +40,12 @@ pub enum LookupResult {
             deserialize_with = "present_preview"
         )]
         last_turn: Option<Option<TurnPreview>>,
+        #[serde(
+            rename = "glanceStatus",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        glance_status: Option<Box<GlanceStatus>>,
     },
     NotFound,
     Ambiguous,
@@ -75,6 +81,35 @@ pub struct ReferenceOwner {
     pub node_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+}
+
+/// A read-only snapshot for an intentional hover. Neither field requires a loaded session.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionGlance {
+    pub status: GlanceStatus,
+    pub last_turn: Option<TurnPreview>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlanceStatus {
+    pub lifecycle: Option<GlanceLifecycle>,
+    /// Null means unknown; a known empty plan has total zero.
+    pub tasks: Option<GlanceTasks>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct GlanceLifecycle {
+    pub archived: bool,
+    pub resolved: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub struct GlanceTasks {
+    pub done: u32,
+    pub active: u32,
+    pub total: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

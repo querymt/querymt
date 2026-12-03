@@ -13,6 +13,47 @@ use querymt_agent_core::session::{
     error::SessionResult, projection::EventJournal, reference::TurnPreview,
 };
 
+/// Read the compact status and completed turn without attaching to a session.
+pub async fn session_glance(
+    store: &dyn querymt_agent_core::session::store::SessionStore,
+    views: Option<&dyn querymt_agent_core::session::projection::ViewStore>,
+    journal: &dyn EventJournal,
+    id: &str,
+) -> querymt_agent_core::session::reference::SessionGlance {
+    use querymt_agent_core::session::reference::{
+        GlanceLifecycle, GlanceStatus, GlanceTasks, SessionGlance,
+    };
+    let lifecycle = store
+        .get_session_lifecycle(id)
+        .await
+        .ok()
+        .map(|state| GlanceLifecycle {
+            archived: state.archived,
+            resolved: state.resolved,
+        });
+    let plans = match views {
+        Some(views) => views.get_session_todo_plans(&[id.to_owned()]).await.ok(),
+        None => None,
+    };
+    let tasks = plans.map(|mut plans| {
+        let mut tasks = GlanceTasks::default();
+        for entry in plans.remove(id).into_iter().flatten() {
+            use querymt_agent_core::protocol::PlanEntryStatus;
+            tasks.total = tasks.total.saturating_add(1);
+            match entry.status {
+                PlanEntryStatus::Completed => tasks.done = tasks.done.saturating_add(1),
+                PlanEntryStatus::InProgress => tasks.active = tasks.active.saturating_add(1),
+                _ => {}
+            }
+        }
+        tasks
+    });
+    SessionGlance {
+        status: GlanceStatus { lifecycle, tasks },
+        last_turn: last_turn_preview(journal, id).await.ok().flatten(),
+    }
+}
+
 /// Read an excerpt without opening a session or replaying its history.
 pub async fn last_turn_preview(
     journal: &dyn EventJournal,

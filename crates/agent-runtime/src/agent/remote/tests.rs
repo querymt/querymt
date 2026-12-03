@@ -1399,7 +1399,7 @@ mod node_manager_tests {
         let preview = || {
             node_ask::<RemoteNodeManager, _>(
                 manager.id(),
-                &crate::agent::remote::node_manager::GetSessionTurnPreview {
+                &crate::agent::remote::node_manager::GetSessionGlance {
                     session_id: session_id.clone(),
                 },
             )
@@ -1424,10 +1424,15 @@ mod node_manager_tests {
         let Ok(SwarmResponse::Ask(Ok(bytes))) = ingress.handle_v1(peer, preview()).await else {
             panic!("the session history grant should allow the preview");
         };
-        let excerpt: Option<querymt_agent_protocol_types::session::reference::TurnPreview> =
+        let excerpt: Option<querymt_agent_protocol_types::session::reference::SessionGlance> =
             rmp_serde::from_slice(&bytes).unwrap();
         assert_eq!(
-            excerpt.unwrap().prompt_excerpt.as_deref(),
+            excerpt
+                .unwrap()
+                .last_turn
+                .unwrap()
+                .prompt_excerpt
+                .as_deref(),
             Some("owner preview")
         );
         let read = |path: &str| {
@@ -3000,7 +3005,7 @@ mod node_manager_tests {
             ("querymt::ListRemoteSessions", Sessions),
             ("querymt::ListRemoteSessionsWithLifecycle", Sessions),
             ("querymt::GetRemoteSessionLifecycle", Sessions),
-            ("querymt::GetSessionTurnPreview", Sessions),
+            ("querymt::GetSessionGlance", Sessions),
             ("querymt::ListRemoteProfiles", Sessions),
             ("querymt::GetRemoteDelegateModels", Sessions),
             ("querymt::CreateRemoteDelegationSession", Full),

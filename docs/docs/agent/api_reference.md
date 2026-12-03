@@ -793,7 +793,11 @@ visible turn and are limited to 140 and 280 Unicode scalar values,
 respectively. The agent does not start the session or run a model. A remote
 preview is read only from its recorded owner under the current history grant.
 Denial, an unavailable owner, or a turn that cannot be read within the preview
-budget leaves `lastTurn` null without losing the metadata.
+budget leaves `lastTurn` null without losing the metadata. The preview response
+can also include `glanceStatus`: `lifecycle` with `archived` and `resolved`,
+and `tasks` with `done`, `active`, and `total`. A null field means unknown; a
+known empty plan has `total: 0`. Status can be present without a completed turn.
+For remote sessions the same owner request supplies both status and excerpts.
 
 ### Subagent updates for delegations
 
