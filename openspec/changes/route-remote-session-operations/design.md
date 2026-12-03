@@ -32,7 +32,8 @@ See proposal.md (Why). The current code paths:
 ```mermaid
 flowchart TD
   H["Handler (ACP / ext / Rust API)"] --> ESO["execute_session_operation<br/>(built in every configuration)"]
-  ESO --> WRA["with_remote_attachment"]
+  ESO -->|"cfg(remote)"| WRA["with_remote_attachment"]
+  ESO -->|"cfg(not remote): resolve, invoke once"| SRO
   WRA --> SRO["session_ref_for_operation"]
   SRO -->|"Local"| LSR["local_session_ref<br/>(renamed, registry only)"]
   SRO -->|"Remote bookmark<br/>cfg(remote)"| CONNECT["reuse verified attachment<br/>or connect_remote_session"]
@@ -63,7 +64,7 @@ flowchart TD
   - `with_remote_attachment` / `with_remote_attachment_until` with their recovery (`replace_failed_remote_attachment`), `ReplayRule`, `can_retry*` and `after_retry`. Every caller of the two engine functions is remote-only and passes remote types, so they are gated as a whole; `execute_session_operation` is built in every configuration and, without `remote`, resolves the session and invokes once (DEV-2);
   - `ResolvedSession::{connected, from_connected}`;
   - `SessionOperationError::Connect`;
-  - `OutcomeUnknown` (it carries a `RemoteTransportFailure` from `querymt-remote`, which is only linked with `remote`).
+  - `OutcomeUnknown` (only the remote recovery path, `after_retry`, produces it).
 - Items read only by the remote paths (`SessionOperationSafety`, `SessionOperation::{safety, Read}`, `ResolvedSession::attachment_id`) carry `cfg_attr(not(feature = "remote"), allow(dead_code))` (DEV-4).
 - Without `remote`, a remote bookmark resolves to a new `SessionOperationError::RemoteUnsupported { session_id }`. It maps to `-32602` with `code: "remote_unsupported"`, matching `session_lifecycle.rs`'s "requires the remote feature" handling.
 
