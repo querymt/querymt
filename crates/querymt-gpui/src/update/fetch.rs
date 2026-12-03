@@ -144,6 +144,20 @@ impl Feed {
         self.asset_url(channel, version, file)
     }
 
+    /// Where to download an installer from when `url` (from
+    /// [`Feed::resolve_asset_url`]) fails to download: the GitHub release,
+    /// unless `url` already is it.
+    pub fn asset_fallback(
+        &self,
+        url: &str,
+        channel: Channel,
+        version: &str,
+        file: &str,
+    ) -> Option<String> {
+        let github = self.asset_url(channel, version, file);
+        (url != github).then_some(github)
+    }
+
     /// The manifest of a channel. GitHub's `latest` skips pre-releases, so it
     /// always names the newest stable; the nightly is one rolling release.
     pub fn manifest_url(&self, channel: Channel) -> String {
@@ -273,8 +287,8 @@ fn get_limited(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, Fe
 /// the text of the `.minisig` file. Nothing is interpreted here.
 ///
 /// A tracked feed asks the QueryMT site first and the GitHub release when the
-/// site cannot answer (unreachable, an error status), so the site is never a
-/// single point of failure for updates. The manifest and its signature always
+/// site cannot answer (unreachable, an error status, an oversized answer), so
+/// the site is never a single point of failure for updates. The manifest and its signature always
 /// come from the same source.
 pub fn fetch_manifest(feed: &Feed, channel: Channel) -> Result<(Vec<u8>, String), FetchError> {
     let agent = agent(feed, feed.manifest_timeout);
@@ -283,7 +297,9 @@ pub fn fetch_manifest(feed: &Feed, channel: Channel) -> Result<(Vec<u8>, String)
         feed.tracked_signature_url(channel),
     ) {
         match fetch_pair(&agent, &manifest_url, &signature_url) {
-            Err(FetchError::Network(_) | FetchError::Status { .. }) => {}
+            Err(
+                FetchError::Network(_) | FetchError::Status { .. } | FetchError::TooLarge { .. },
+            ) => {}
             other => return other,
         }
     }
@@ -342,18 +358,38 @@ const PROGRESS_STEP: u64 = 64 * 1024;
 /// Download `url` to `dest`, checking its size and SHA-256 against `expected`
 /// as it arrives. A mismatch, a network failure or a write failure deletes
 /// `dest`: a file left at `dest` is a verified installer.
+///
+/// When `url` cannot be downloaded (unreachable, an error status) and there
+/// is a `fallback` (the GitHub release for an installer through the QueryMT
+/// site), the partial file is deleted and `fallback` is downloaded instead,
+/// with the same checks. A download that fails its checks is not retried.
 pub fn download_asset(
     feed: &Feed,
     url: &str,
+    fallback: Option<&str>,
     expected: &DesktopAsset,
     dest: &Path,
     progress: &Sender<Progress>,
 ) -> Result<(), DownloadError> {
-    let result = download_inner(feed, url, expected, dest, progress);
+    let mut result = download_inner(feed, url, expected, dest, progress);
     if result.is_err() {
         let _ = std::fs::remove_file(dest);
     }
+    if let (Err(DownloadError::Fetch(err)), Some(fallback)) = (&result, fallback)
+        && is_unanswered(err)
+    {
+        tracing::info!(target: "update", "download from {url} failed ({err}); trying {fallback}");
+        result = download_inner(feed, fallback, expected, dest, progress);
+        if result.is_err() {
+            let _ = std::fs::remove_file(dest);
+        }
+    }
     result
+}
+
+/// A request the server did not answer usefully: worth asking another source.
+fn is_unanswered(err: &FetchError) -> bool {
+    matches!(err, FetchError::Network(_) | FetchError::Status { .. })
 }
 
 fn download_inner(
@@ -410,13 +446,23 @@ fn download_inner(
 pub fn spawn_download(
     feed: Feed,
     url: String,
+    fallback: Option<String>,
     expected: DesktopAsset,
     dest: std::path::PathBuf,
     progress: Sender<Progress>,
 ) -> std::thread::JoinHandle<Result<(), DownloadError>> {
     std::thread::Builder::new()
         .name("update-download".into())
-        .spawn(move || download_asset(&feed, &url, &expected, &dest, &progress))
+        .spawn(move || {
+            download_asset(
+                &feed,
+                &url,
+                fallback.as_deref(),
+                &expected,
+                &dest,
+                &progress,
+            )
+        })
         .expect("spawn the update download thread")
 }
 
@@ -449,7 +495,7 @@ mod tests {
         let feed = Feed::new(&stub.base());
         let (tx, rx) = async_channel::unbounded();
         let url = feed.asset_url(Channel::Nightly, "0.6.1-nightly.1", &expected.file);
-        let handle = spawn_download(feed, url, expected.clone(), dest.to_path_buf(), tx);
+        let handle = spawn_download(feed, url, None, expected.clone(), dest.to_path_buf(), tx);
         let result = handle.join().expect("download thread");
         let mut reports = Vec::new();
         while let Ok(report) = rx.try_recv() {
@@ -544,6 +590,114 @@ mod tests {
         assert!(!dest.exists());
     }
 
+    const SITE_PATH: &str =
+        "/download/desktop/release/nightly/QueryMT-Desktop-nightly-linux-x86_64.AppImage";
+
+    /// Download through the site with GitHub as the fallback, as the app does.
+    fn tracked_download(
+        site: &Stub,
+        github: &Stub,
+        expected: &DesktopAsset,
+        dest: &Path,
+    ) -> Result<(), DownloadError> {
+        let feed = Feed::new(&github.base()).tracked(&site.base(), "0.6.0", None);
+        let url = format!("{}{SITE_PATH}", site.base());
+        let fallback =
+            feed.asset_fallback(&url, Channel::Nightly, "0.6.1-nightly.1", &expected.file);
+        assert_eq!(fallback, Some(format!("{}{PATH}", github.base())));
+        let (tx, _rx) = async_channel::unbounded();
+        spawn_download(
+            feed,
+            url,
+            fallback,
+            expected.clone(),
+            dest.to_path_buf(),
+            tx,
+        )
+        .join()
+        .expect("download thread")
+    }
+
+    #[test]
+    fn a_failed_tracked_download_falls_back_to_github() {
+        let body = big_body();
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("update.bin");
+
+        // The site answered the check, then failed the download.
+        let site = Stub::start();
+        let github = Stub::start();
+        site.set_status(SITE_PATH, 502, b"bad gateway".to_vec());
+        github.set(PATH, body.clone());
+        assert_eq!(
+            tracked_download(&site, &github, &asset_for(&body), &dest),
+            Ok(())
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), body);
+        assert_eq!(github.hits(), [PATH]);
+
+        // Both fail: the error, and no file.
+        let (site, github) = (Stub::start(), Stub::start());
+        let result = tracked_download(&site, &github, &asset_for(&body), &dest);
+        assert!(
+            matches!(
+                result,
+                Err(DownloadError::Fetch(FetchError::Status { code: 404, .. }))
+            ),
+            "{result:?}"
+        );
+        assert!(!dest.exists());
+        assert_eq!(github.hit_count(), 1);
+    }
+
+    #[test]
+    fn a_tracked_download_stays_on_the_site_unless_it_fails_to_arrive() {
+        let body = big_body();
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("update.bin");
+
+        // Served by the site: GitHub is not asked.
+        let (site, github) = (Stub::start(), Stub::start());
+        site.set(SITE_PATH, body.clone());
+        github.set(PATH, body.clone());
+        assert_eq!(
+            tracked_download(&site, &github, &asset_for(&body), &dest),
+            Ok(())
+        );
+        assert_eq!(github.hit_count(), 0);
+
+        // A download that arrives but fails its checks is not retried.
+        let mut corrupted = body.clone();
+        corrupted[1000] ^= 0xff;
+        let (site, github) = (Stub::start(), Stub::start());
+        site.set(SITE_PATH, corrupted);
+        github.set(PATH, body.clone());
+        let result = tracked_download(&site, &github, &asset_for(&body), &dest);
+        assert!(
+            matches!(
+                result,
+                Err(DownloadError::Verify(VerifyError::DigestMismatch { .. }))
+            ),
+            "{result:?}"
+        );
+        assert!(!dest.exists());
+        assert_eq!(github.hit_count(), 0);
+    }
+
+    #[test]
+    fn a_github_url_has_no_fallback() {
+        let feed = Feed::new("https://github.example/releases").tracked(
+            "https://site.example",
+            "0.6.0",
+            None,
+        );
+        let github = feed.asset_url(Channel::Stable, "1.0.0", "a.AppImage");
+        assert_eq!(
+            feed.asset_fallback(&github, Channel::Stable, "1.0.0", "a.AppImage"),
+            None
+        );
+    }
+
     #[test]
     fn a_tracked_feed_goes_through_the_site_with_version_and_platform() {
         let feed = Feed::new("https://github.example/releases").tracked(
@@ -631,6 +785,31 @@ mod tests {
             site.hits()
         );
         assert_eq!(github.hit_count(), 2);
+    }
+
+    #[test]
+    fn an_oversized_site_answer_falls_back_to_github() {
+        let github = Stub::start();
+        signed(
+            &github,
+            "1.0.0",
+            "/download/nightly/release.json",
+            "/download/nightly/release.json.minisig",
+        );
+        // An oversized manifest, then an oversized signature.
+        for (manifest, signature) in [
+            (vec![b' '; MAX_MANIFEST_BYTES as usize + 1], b"sig".to_vec()),
+            (b"{}".to_vec(), vec![b' '; MAX_SIGNATURE_BYTES as usize + 1]),
+        ] {
+            let site = Stub::start();
+            site.set("/updates/desktop/nightly/release.json?v=0.9.0", manifest);
+            site.set("/updates/desktop/nightly/release.json.minisig", signature);
+            let before = github.hit_count();
+            let feed = Feed::new(&github.base()).tracked(&site.base(), "0.9.0", None);
+            let (manifest, _) = fetch_manifest(&feed, Channel::Nightly).unwrap();
+            assert!(String::from_utf8(manifest).unwrap().contains("1.0.0"));
+            assert_eq!(github.hit_count() - before, 2, "the whole pair from GitHub");
+        }
     }
 
     #[test]

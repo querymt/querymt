@@ -397,15 +397,22 @@ impl AgentsStore {
 
         cx.spawn(async move |this, cx| {
             // Where to download from: the QueryMT site when it answers, else
-            // the GitHub release (one short request, off the UI thread).
-            let url = {
+            // the GitHub release (one short request, off the UI thread). A
+            // download from the site that fails falls back to GitHub.
+            let (url, fallback) = {
                 let (feed, channel) = (feed.clone(), offer.channel);
                 let (version, file) = (offer.version.clone(), asset.file.clone());
                 cx.background_executor()
-                    .spawn(async move { feed.resolve_asset_url(channel, &version, &file) })
+                    .spawn(async move {
+                        let url = feed.resolve_asset_url(channel, &version, &file);
+                        let fallback = feed.asset_fallback(&url, channel, &version, &file);
+                        (url, fallback)
+                    })
                     .await
             };
-            let outcome = run_install(&this, cx, kind, &offer, asset, feed, url, progress_tx).await;
+            let source = AssetSource { url, fallback };
+            let outcome =
+                run_install(&this, cx, kind, &offer, asset, feed, source, progress_tx).await;
             let _ = this.update(cx, |s, cx| s.finish_install(&offer, outcome, cx));
         })
         .detach();
@@ -528,17 +535,23 @@ enum Installed {
     Relaunching,
 }
 
-/// Download `url` to `dest` on its own thread, checking size and SHA-256.
+/// Where an installer is downloaded from, and where to go when that fails.
+struct AssetSource {
+    url: String,
+    fallback: Option<String>,
+}
+
+/// Download `source` to `dest` on its own thread, checking size and SHA-256.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 async fn download_to(
     cx: &AsyncApp,
     feed: Feed,
-    url: String,
+    source: AssetSource,
     asset: verify::DesktopAsset,
     dest: PathBuf,
     progress: Sender<Progress>,
 ) -> Result<(), String> {
-    let handle = fetch::spawn_download(feed, url, asset, dest, progress);
+    let handle = fetch::spawn_download(feed, source.url, source.fallback, asset, dest, progress);
     match cx
         .background_executor()
         .spawn(async move { handle.join() })
@@ -582,7 +595,7 @@ async fn run_install(
     offer: &check::Offer,
     asset: verify::DesktopAsset,
     feed: Feed,
-    url: String,
+    source: AssetSource,
     progress: Sender<Progress>,
 ) -> Result<Installed, String> {
     match kind {
@@ -592,7 +605,7 @@ async fn run_install(
             use install::appimage;
             let target = PathBuf::from(path);
             let staged = appimage::staging_path(&target, std::process::id());
-            download_to(cx, feed, url, asset, staged.clone(), progress).await?;
+            download_to(cx, feed, source, asset, staged.clone(), progress).await?;
             // Checked and executable; deleted again if it is not installed.
             let prepared = appimage::prepare(&target, &staged).map_err(|e| e.0)?;
             stop_agents(this, cx).await?;
@@ -624,8 +637,16 @@ async fn run_install(
             std::thread::Builder::new()
                 .name("update-install".into())
                 .spawn(move || {
-                    let result =
-                        macos::install(&bundle, &version, &url, &asset, timeout, progress, steps);
+                    let result = macos::install(
+                        &bundle,
+                        &version,
+                        &source.url,
+                        source.fallback.as_deref(),
+                        &asset,
+                        timeout,
+                        progress,
+                        steps,
+                    );
                     let _ = done.send_blocking(result);
                 })
                 .map_err(|err| format!("Could not start the install: {err}"))?;
@@ -646,7 +667,7 @@ async fn run_install(
         InstallKind::Nsis { dir } => {
             use install::windows;
             let setup = windows::setup_path(&std::env::temp_dir(), &offer.version);
-            download_to(cx, feed, url, asset, setup.clone(), progress).await?;
+            download_to(cx, feed, source, asset, setup.clone(), progress).await?;
             windows::check_setup(&setup).map_err(|e| e.0)?;
             if let Err(why) = stop_agents(this, cx).await {
                 let _ = std::fs::remove_file(&setup);
