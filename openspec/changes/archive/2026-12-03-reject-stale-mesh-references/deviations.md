@@ -80,3 +80,12 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: the scripted ingress reply is the refusal a released receiver produces, which `session_stops_after_its_streams_ended` asserts on a real router, so the two halves of "Session stops mid-stream" are both covered. The reviewer changed `client_briefly_unreachable` so its first relay fails with a timeout (`OutboundFailure::Timeout`), as the scenario states, instead of a closed connection; `client_unreachable_for_the_whole_grace` leaves the attempt unanswered until the grace expires. tasks.md 5.2 and 5.3 updated.
+
+## DEV-10: Two-node check (c) deferred
+- Ref: task 6.3 (c)
+- Planned: send a cancel through an attachment made before the owner's restart and confirm no other session's run is cancelled.
+- Implemented: (a) and (b) were run on two machines (results in tasks.md, group 6). (c) was not run.
+- Why: deferred by the maintainer. Setting it up needs the restarted owner to give the old actor id to another session: S1 attached from A and idle when B is killed (an in-flight prompt makes A drop the attachment), S1 not opened on either node after the restart, S2 opened first on B so it takes the old id (the restarted B was seen to hand out the same id, 6, in the same order), a run in S2, then a request for S1 from A. An idle S1 offers no cancel in the UI, so the check needs either a raw `session/cancel` or a mode change on S1 (scenario `Mode change aimed at another session`). Because A marks the attachment unverified on the disconnect, `VerifyAttachment` is refused and the attachment replaced before the request is sent, so the run would show the verification guarding S2 rather than the `ForSession` check on the request itself.
+- Contradicts a requirement or design decision: no
+- Status: deferred
+- Ruling: covered in-process by `reference_reused_by_another_session`, `mode_change_aimed_at_another_session` (owner-side `ForSession` refusal on a guarded mesh) and `owner_restarted_while_a_session_was_attached` (verification and replacement on next use). The two-node run of (c) remains open.
