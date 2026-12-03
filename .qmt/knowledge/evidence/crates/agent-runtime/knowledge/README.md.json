@@ -27,7 +27,7 @@
     },
     "row:crates/agent-services/knowledge/sessions.md": {
       "dependencies": {
-        "crates/agent-services/knowledge/sessions.md": "sha256-v1:f480cdc783ada16d04a200ab48a27b1d154fac98cc7a17544754a64597ca259d"
+        "crates/agent-services/knowledge/sessions.md": "sha256-v1:b7b429d45d7748e39bd574d212cff4201e452611c7710a82f043aed12b4e7142"
       },
       "text": "sha256-v1:95591ade7583ec76ac9ce90735943faab7728adee1ab9f8c0029fb4b0d1c4f1c"
     },

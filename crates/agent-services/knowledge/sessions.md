@@ -19,7 +19,10 @@ undo; `SessionStore` in `crates/agent-core/src/session/session_store.rs`, re-exp
 types in `crates/agent-core/src/session/projection.rs`). Optional extras default to `None`:
 `schedule_repository()`, `knowledge_store()` and the dotagents task-state and automation
 repositories. Every query of a database-backed store must be scoped by
-session ID so one session never reads another's data.
+session ID so one session never reads another's data. Last-turn previews use
+`EventJournal::preview_tail`: the SQLite read bounds the event count and payload bytes,
+includes the active undo target, and `last_turn_preview` discards the result if the history
+epoch changes.
 
 `SqliteStorage` (`crates/agent-sqlite/src/session/sqlite_storage/`) implements all three: `session_store.rs`,
 `view_store.rs`, `event_journal.rs`, with schema migrations in `migrations.rs`. The domain
@@ -54,7 +57,9 @@ closes a run that started but never completed, and whose lease is free, by journ
 
 `crates/agent-core/src/session/location.rs` resolves a session ID to exactly one authoritative location,
 local storage or a remote bookmark, from durable data only. A local row and a remote
-bookmark for the same ID is a typed `Conflict`, never silently resolved.
+bookmark for the same ID is a typed `Conflict`, never silently resolved. The batched
+`SessionStore::lookup_session_references` read applies the same rule while returning only
+reference metadata; it does not attach to a session or read its history.
 
 ## Providers
 

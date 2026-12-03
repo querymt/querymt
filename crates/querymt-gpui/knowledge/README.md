@@ -53,9 +53,9 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 |------|---------|
 | `../src/main.rs` | Native and wasm entry points, the native Clap launch options (`CliArgs`: `--quick`, `--agent`, `--page`, `--version`; kept as a GPUI global for the store and navigation), font, icon and brand-glyph assets (`brand/querymt{,-dark,-small}.svg`), shared `run`. |
 | `../src/transport.rs` | WebSocket, stdio-process and browser transports, one `Connection` shape. |
-| `../src/rpc.rs` | JSON-RPC 2.0 client: requests, responses, inbound requests/notifications. |
+| `../src/rpc.rs` | JSON-RPC 2.0 client: request lifetime, response routing, inbound requests/notifications, and excluding turn excerpts from wire logs. |
 | `../src/rpc_log.rs` | Per-agent JSON-RPC recorder for the debug events viewer (Developer mode); redacts `mcpServers` secrets. |
-| `../src/store.rs` | `AgentsStore`: configs, prefs (including each mode's picked model, `mode_picks`), saved MCP servers, connections, catalog, requests, open-session hub; recording picks (`note_pick`), reading them back (`mode_pick`, `launch_model`, `recent_models`; a mode's pick resolves exactly with `find_model_exact`) and choosing the model a session or launch starts on per mode. |
+| `../src/store.rs` | `AgentsStore`: configs, prefs (including each mode's picked model, `mode_picks`), saved MCP servers, connections, catalog, requests, open-session hub, and connection-scoped transcript reference lookup; recording picks (`note_pick`), reading them back (`mode_pick`, `launch_model`, `recent_models`; a mode's pick resolves exactly with `find_model_exact`) and choosing the model a session or launch starts on per mode. |
 | `../src/session.rs` | The `SessionView` struct, transcript display types (`Item`, `ToolCall`, …) and the session module root. |
 | `../src/search.rs` | One fuzzy matcher (frizbee) behind every search box. |
 | `../src/theme/mod.rs` | Theme module root: QueryMT design tokens applied to the kit theme, the `Palette` global, `apply`/`apply_with`. |
