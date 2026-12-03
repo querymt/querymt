@@ -72,7 +72,8 @@ the next turn, not in the middle of one. Neither cache prevents a second model i
 sharing a loaded model is up to the provider plugin (the llama.cpp factory keeps its own
 single-slot model cache). The mesh quota estimate for a request (`ProviderSnapshot::quota_inputs`,
 `QuotaEstimate::for_chat` in `querymt-remote`) caps its reservation at the window the built provider
-reports in its capabilities, else the catalog's limit, else the profile fallback; never at a value
+reports in its capabilities, else the catalog's limit (the profile fallback applies only when the
+catalog has no entry for the model); never at a value
 read from the provider's name or its raw configuration.
 
 When a session is created (`configure_new_session`), the session's template variables (cwd,

@@ -141,6 +141,13 @@ impl RemoteConnectReason {
 /// budget; the rest is kept for the node-manager resume and the attach.
 const DHT_LOOKUP_BUDGET_DIVISOR: u32 = 3;
 
+#[cfg(test)]
+tokio::task_local! {
+    /// Makes the directory lookup of the test task that scopes it never
+    /// complete. The flag records that the lookup was reached.
+    static STALL_DIRECTORY_LOOKUP: Arc<std::sync::atomic::AtomicBool>;
+}
+
 /// Whether an already-installed attachment may satisfy a connect request.
 //
 // `ReplaceCurrent`/`ReplaceIfMatches` are used by Phase 6 recovery callers and
@@ -1229,11 +1236,10 @@ impl LocalAgentHandle {
         {
             Ok(found) => found.ok().flatten(),
             Err(_) => {
-                log::info!(
-                    "remote session {} connect: DHT lookup exceeded {}ms; falling back to \
-                     node-manager resume",
+                tracing::info!(
                     session_id,
-                    lookup_budget.as_millis(),
+                    lookup_budget_ms = u64::try_from(lookup_budget.as_millis()).unwrap_or(u64::MAX),
+                    "dht lookup budget exhausted; resuming through the node manager"
                 );
                 None
             }
@@ -1840,6 +1846,13 @@ impl LocalAgentHandle {
         )>,
         String,
     > {
+        #[cfg(test)]
+        if STALL_DIRECTORY_LOOKUP
+            .try_with(|reached| reached.store(true, std::sync::atomic::Ordering::SeqCst))
+            .is_ok()
+        {
+            std::future::pending::<()>().await;
+        }
         let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
         let mut last_error = None;
         for scope in runtime.active_scopes() {
@@ -3253,7 +3266,7 @@ mod tests {
     struct RestartingOwner {
         mesh: crate::agent::remote::MeshHandle,
         owner: LocalAgentHandle,
-        viewer: LocalAgentHandle,
+        viewer: Arc<LocalAgentHandle>,
         session_id: String,
         published: String,
         actor: kameo::actor::ActorRef<SessionActor>,
@@ -3319,7 +3332,7 @@ mod tests {
             Self {
                 mesh,
                 owner,
-                viewer,
+                viewer: Arc::new(viewer),
                 session_id,
                 published,
                 actor,
@@ -3482,14 +3495,14 @@ mod tests {
     /// The session of a bookmark whose open could not reach the owner is
     /// connected by the change itself instead of failing as "unknown session".
     #[tokio::test]
-    async fn reasoning_effort_change_connects_an_unattached_remote_session() {
+    async fn reasoning_effort_change_on_an_unattached_session() {
         use crate::send_agent::SendAgent;
 
         let fixture = RestartingOwner::attached().await;
         fixture.detach_viewer().await;
 
         let response = SendAgent::set_session_config_option(
-            &fixture.viewer,
+            &*fixture.viewer,
             config_request(&fixture, "reasoning_effort", "high"),
         )
         .await
@@ -3514,23 +3527,27 @@ mod tests {
         fixture.clean_up().await;
     }
 
-    #[tokio::test]
-    async fn model_change_connects_an_unattached_remote_session() {
-        use crate::send_agent::SendAgent;
-
-        let fixture = RestartingOwner::attached().await;
-        fixture.detach_viewer().await;
-        let model = fixture
+    async fn owner_model_id(fixture: &RestartingOwner) -> String {
+        fixture
             .actor
             .ask(crate::agent::messages::GetSessionControl)
             .await
             .unwrap()
             .effective_model
-            .model_id;
+            .model_id
+    }
 
-        // Through `session/set_config_option`, as the app sends it.
+    /// Through `session/set_config_option`, as the app sends it.
+    #[tokio::test]
+    async fn model_change_on_a_session_opened_while_its_owner_was_unreachable() {
+        use crate::send_agent::SendAgent;
+
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+        let model = owner_model_id(&fixture).await;
+
         let response = SendAgent::set_session_config_option(
-            &fixture.viewer,
+            &*fixture.viewer,
             config_request(&fixture, "model", &model),
         )
         .await
@@ -3540,11 +3557,20 @@ mod tests {
             "the answer carries the owner's model"
         );
         fixture.installed().await;
+        fixture.clean_up().await;
+    }
 
-        // And through `session/set_model`, which shares the path.
+    /// `session/set_model` shares the connecting path.
+    #[tokio::test]
+    async fn model_selection_through_session_set_model_on_an_unattached_session() {
+        use crate::send_agent::SendAgent;
+
+        let fixture = RestartingOwner::attached().await;
         fixture.detach_viewer().await;
+        let model = owner_model_id(&fixture).await;
+
         SendAgent::set_session_model(
-            &fixture.viewer,
+            &*fixture.viewer,
             crate::acp::protocol::SetSessionModelRequest::new(
                 fixture.session_id.clone(),
                 model.clone(),
@@ -3556,15 +3582,46 @@ mod tests {
         fixture.clean_up().await;
     }
 
+    /// The answer to a mode change carries the owner's state: the mode just
+    /// set and the owner's reasoning effort, read back from no one else.
+    #[tokio::test]
+    async fn mode_change_answer_reflects_the_owner() {
+        use crate::send_agent::SendAgent;
+
+        let fixture = RestartingOwner::attached().await;
+        fixture
+            .actor
+            .ask(crate::agent::messages::SetReasoningEffort {
+                effort: Some(querymt::chat::ReasoningEffort::High),
+            })
+            .await
+            .unwrap();
+
+        let response = SendAgent::set_session_config_option(
+            &*fixture.viewer,
+            config_request(&fixture, "mode", "review"),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("mode change failed: {error:?}"));
+
+        assert_eq!(option_value(&response.config_options, "mode"), "review");
+        assert_eq!(
+            option_value(&response.config_options, "reasoning_effort"),
+            "high"
+        );
+        assert!(!option_value(&response.config_options, "model").is_empty());
+        fixture.clean_up().await;
+    }
+
     /// A session that is neither registered nor bookmarked is still rejected
     /// as invalid params, not routed anywhere.
     #[tokio::test]
-    async fn config_change_of_an_unknown_session_is_invalid_params() {
+    async fn configuration_change_for_an_unknown_session() {
         use crate::send_agent::SendAgent;
 
         let fixture = RestartingOwner::attached().await;
         let error = SendAgent::set_session_config_option(
-            &fixture.viewer,
+            &*fixture.viewer,
             crate::acp::protocol::SetSessionConfigOptionRequest::new(
                 "no-such-session",
                 "reasoning_effort",
@@ -3574,52 +3631,422 @@ mod tests {
         .await
         .expect_err("an unknown session is refused");
         assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+        assert_eq!(
+            error
+                .data
+                .as_ref()
+                .and_then(|data| data.get("code"))
+                .and_then(serde_json::Value::as_str),
+            Some("session_not_found"),
+            "{error:?}"
+        );
         fixture.clean_up().await;
     }
 
-    /// A local session that is stored but not loaded has no actor to change:
-    /// every control change reports it as an unknown session (invalid
-    /// params), as the registry lookup does, not as an internal failure.
     #[tokio::test]
-    async fn control_change_of_a_stored_but_unloaded_session_is_unknown() {
+    async fn llm_parameters_on_an_unattached_session() {
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+
+        fixture
+            .viewer
+            .set_llm_config(
+                &fixture.session_id,
+                LLMParams::new().provider("mock").model("mock-llm-params"),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("llm parameters on an unattached session: {error:?}"));
+
+        let config = fixture
+            .actor
+            .ask(crate::agent::messages::GetLlmConfig)
+            .await
+            .unwrap()
+            .expect("the owner stored a configuration");
+        assert_eq!(config.model, "mock-llm-params", "the owner applied it");
+        fixture.installed().await;
+        fixture.clean_up().await;
+    }
+
+    /// Send `method` as the app does and return the response's JSON.
+    async fn ext_json(
+        fixture: &RestartingOwner,
+        method: &str,
+        params: serde_json::Value,
+    ) -> serde_json::Value {
         use crate::send_agent::SendAgent;
 
-        let (handle, _storage, _dir) = handle_with_real_storage().await;
-        let session_id = handle
+        let raw = serde_json::value::RawValue::from_string(params.to_string()).unwrap();
+        let response = SendAgent::ext_method(
+            &*fixture.viewer,
+            crate::acp::protocol::ExtRequest::new(method, raw.into()),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{method}: {error:?}"));
+        serde_json::from_str(response.0.get()).expect("valid JSON")
+    }
+
+    /// The owner refuses (it has no snapshot backend): its reason is reported,
+    /// not "Session not found".
+    #[tokio::test]
+    async fn undo_on_an_unattached_session() {
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+
+        let response = ext_json(
+            &fixture,
+            "querymt/session/undo",
+            serde_json::json!({"session_id": fixture.session_id, "message_id": "m-1"}),
+        )
+        .await;
+
+        assert_eq!(response["success"], false, "{response}");
+        let message = response["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("No snapshot backend configured"),
+            "the owner's refusal is reported: {response}"
+        );
+        fixture.installed().await;
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn redo_on_an_unattached_session() {
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+
+        let response = ext_json(
+            &fixture,
+            "querymt/session/redo",
+            serde_json::json!({"session_id": fixture.session_id}),
+        )
+        .await;
+
+        assert_eq!(response["success"], false, "{response}");
+        let message = response["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("No snapshot backend configured")
+                || message.contains("Nothing to redo"),
+            "the owner's refusal is reported: {response}"
+        );
+        fixture.installed().await;
+        fixture.clean_up().await;
+    }
+
+    /// The owner receives input queued through the Rust API: its event
+    /// stream shows the prompt, which only the owner can emit.
+    #[tokio::test]
+    async fn steering_through_the_agent_api_on_an_unattached_session() {
+        use querymt_agent_core::events::AgentEventKind;
+
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+        let mut owner_events = fixture.owner.config.subscribe_events();
+        let session =
+            crate::api::AgentSession::new(fixture.viewer.clone(), fixture.session_id.clone());
+
+        // Steering needs a run in progress; the owner answers that itself,
+        // which proves the call reached it.
+        let error = session
+            .steer("no-such-run", "steer me")
+            .await
+            .expect_err("the idle owner refuses to steer");
+        assert!(
+            !error.to_string().contains("unknown session"),
+            "the owner answered, not the viewer's registry: {error}"
+        );
+        fixture.installed().await;
+
+        fixture.detach_viewer().await;
+        session.queue("queued through the api").await.unwrap();
+        let saw_prompt = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let envelope = owner_events.recv().await.expect("owner event stream");
+                if envelope.session_id() != fixture.session_id {
+                    continue;
+                }
+                if let AgentEventKind::PromptReceived { content, .. } = envelope.kind()
+                    && content.contains("queued through the api")
+                {
+                    return;
+                }
+            }
+        })
+        .await;
+        assert!(saw_prompt.is_ok(), "the owner received the queued input");
+        fixture.installed().await;
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn owner_still_offline_when_the_model_is_changed() {
+        use crate::send_agent::SendAgent;
+
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+        fixture.stop_owner_actor().await;
+        let local_copy_before = fixture
+            .viewer
             .config
             .provider
             .history_store()
-            .create_session(Some("stored only".into()), None, None, None)
+            .get_session_llm_config(&fixture.session_id)
+            .await
+            .ok()
+            .flatten();
+
+        let error = SendAgent::set_session_config_option(
+            &*fixture.viewer,
+            config_request(&fixture, "model", "mock/mock-model"),
+        )
+        .await
+        .expect_err("the owner does not answer");
+
+        let data = error.data.as_ref().expect("typed error data");
+        assert_eq!(data["category"], "remote_session_connect", "{error:?}");
+        assert_eq!(data["retriable"], true, "{error:?}");
+        let local_copy_after = fixture
+            .viewer
+            .config
+            .provider
+            .history_store()
+            .get_session_llm_config(&fixture.session_id)
+            .await
+            .ok()
+            .flatten();
+        assert!(
+            fixture
+                .viewer
+                .registry
+                .lock()
+                .await
+                .get(&fixture.session_id)
+                .is_none(),
+            "the change was not carried out on a local actor"
+        );
+        assert_eq!(
+            local_copy_before.map(|config| (config.provider, config.model)),
+            local_copy_after.map(|config| (config.provider, config.model)),
+            "the local copy's model is unchanged"
+        );
+        fixture.clean_up().await;
+    }
+
+    /// The catalog of a remote session is the remote one (none of this node's
+    /// commands) whether or not an attachment is installed. The viewer's own
+    /// registry, loaded from its folder at startup, holds `explain`.
+    #[tokio::test]
+    async fn remote_session_opened_while_its_owner_was_unreachable() {
+        use crate::slash_commands::{SlashCommand, SlashCommandRegistry, SlashCommandSource};
+
+        fn catalog_names(notification: &crate::acp::protocol::SessionNotification) -> Vec<String> {
+            serde_json::to_value(notification).expect("serialize catalog")["update"]
+                ["availableCommands"]
+                .as_array()
+                .expect("availableCommands")
+                .iter()
+                .map(|command| command["name"].as_str().expect("command name").to_string())
+                .collect()
+        }
+
+        let fixture = RestartingOwner::attached().await;
+        let mut registry = SlashCommandRegistry::new();
+        registry.register(SlashCommand {
+            arguments: None,
+            name: "explain".into(),
+            source: SlashCommandSource::Global("/viewer".into()),
+            path: "/viewer/.qmt/commands/explain.md".into(),
+            description: "explain (viewer folder)".into(),
+            argument_hint: None,
+            tags: Vec::new(),
+            template: "EXPLAIN: $ARGUMENTS".into(),
+            script: None,
+            requires_script: false,
+        });
+        fixture
+            .viewer
+            .config
+            .slash_command_registry
+            .store(Arc::new(registry));
+
+        let mut attached = catalog_names(
+            &fixture
+                .viewer
+                .slash_command_catalog(&fixture.session_id)
+                .await,
+        );
+        fixture.detach_viewer().await;
+        let mut detached = catalog_names(
+            &fixture
+                .viewer
+                .slash_command_catalog(&fixture.session_id)
+                .await,
+        );
+
+        assert!(!attached.contains(&"explain".to_string()), "{attached:?}");
+        assert!(!detached.contains(&"explain".to_string()), "{detached:?}");
+        attached.sort();
+        detached.sort();
+        assert_eq!(detached, attached, "the same built-ins as while attached");
+        assert!(!detached.is_empty(), "built-ins are advertised");
+        fixture.clean_up().await;
+    }
+
+    /// The directory lookup never completes; the open still attaches, through
+    /// the owner's node manager, within the open budget.
+    #[tokio::test]
+    async fn slow_directory_lookup_on_open() {
+        use crate::agent::remote::scope::{MeshScopeId, scoped_node_manager_for_peer};
+        use crate::agent::remote::test_helpers::fixtures::{NodeManagerFixture, get_test_mesh};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let mesh = get_test_mesh().await;
+        let owner = NodeManagerFixture::new_with_mesh().await;
+        let (viewer, storage, _dir) = handle_with_real_storage().await;
+        viewer.set_mesh(mesh.clone());
+        let node_id = mesh.peer_id().to_string();
+        let manager_name = scoped_node_manager_for_peer(&MeshScopeId::lan_default(), &node_id);
+        mesh.register_actor(owner.actor_ref.clone(), manager_name.clone())
+            .await;
+        // Persisted on the owner, published nowhere: only the resume serves it.
+        let session_id = owner
+            .config
+            .provider
+            .history_store()
+            .create_session(Some("owner session".into()), None, None, None)
             .await
             .unwrap()
             .public_id;
-        for (config_id, value) in [("reasoning_effort", "high"), ("mode", "plan")] {
-            let error = SendAgent::set_session_config_option(
-                &handle,
-                crate::acp::protocol::SetSessionConfigOptionRequest::new(
-                    session_id.clone(),
-                    config_id,
-                    value,
+        storage
+            .session_store()
+            .save_remote_session_bookmark(&test_bookmark(&session_id, &node_id))
+            .await
+            .unwrap();
+
+        let reached = Arc::new(AtomicBool::new(false));
+        let started = Instant::now();
+        let connected = STALL_DIRECTORY_LOOKUP
+            .scope(
+                reached.clone(),
+                viewer.ensure_remote_session_connected(
+                    &session_id,
+                    None,
+                    RemoteConnectReason::Open,
                 ),
             )
             .await
-            .expect_err("an unloaded session has no actor to change");
-            assert_eq!(
-                error.code,
-                agent_client_protocol::ErrorCode::INVALID_PARAMS,
-                "{config_id}: {error:?}"
-            );
-            let message = error
-                .data
-                .as_ref()
-                .and_then(|data| data.get("message"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            assert!(
-                message.starts_with("unknown session"),
-                "{config_id}: {error:?}"
-            );
+            .expect("the open resumes the session after the lookup share");
+
+        assert!(reached.load(Ordering::SeqCst), "the lookup was stalled");
+        assert_eq!(connected.outcome, RemoteConnectOutcome::Resumed);
+        assert!(
+            started.elapsed() < RemoteConnectReason::Open.connect_budget(),
+            "attached within the open budget"
+        );
+        assert!(
+            viewer
+                .registry
+                .lock()
+                .await
+                .remote_attachment(&session_id)
+                .is_some(),
+            "an attachment is installed"
+        );
+        if let Some(attachment) = viewer
+            .registry
+            .lock()
+            .await
+            .take_remote_attachment(&session_id)
+        {
+            crate::agent::session_registry::cleanup_installed_remote_attachment(attachment, true)
+                .await;
         }
+        mesh.deregister_actor(&manager_name);
+    }
+
+    /// Collects the fields of WARN events.
+    #[derive(Clone, Default)]
+    struct WarnEvents(Arc<parking_lot::Mutex<Vec<HashMap<String, String>>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for WarnEvents {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            struct Fields(HashMap<String, String>);
+            impl tracing::field::Visit for Fields {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    self.0
+                        .insert(field.name().to_string(), format!("{value:?}"));
+                }
+            }
+            if *event.metadata().level() != tracing::Level::WARN {
+                return;
+            }
+            let mut fields = Fields(HashMap::new());
+            event.record(&mut fields);
+            self.0.lock().push(fields.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn owner_unreachable_on_open() {
+        use crate::send_agent::SendAgent;
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let warnings = WarnEvents::default();
+        let _subscriber =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(warnings.clone()));
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+        fixture.stop_owner_actor().await;
+
+        // A windowed load is served from the local journal when the owner
+        // cannot be reached.
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            crate::acp::shared::QUERYMT_META_NAMESPACE.into(),
+            serde_json::json!({ "loadWindow": {} }),
+        );
+        let request = crate::acp::protocol::LoadSessionRequest::new(
+            fixture.session_id.clone(),
+            std::path::PathBuf::new(),
+        )
+        .meta(meta);
+        SendAgent::load_session(&*fixture.viewer, request)
+            .await
+            .expect("the load is served from the local copy");
+
+        let recorded = warnings.0.lock().clone();
+        let serving: Vec<_> = recorded
+            .iter()
+            .filter(|fields| {
+                fields
+                    .get("message")
+                    .is_some_and(|message| message.contains("owner unreachable on open"))
+            })
+            .collect();
+        assert_eq!(serving.len(), 1, "one warning: {recorded:?}");
+        let fields = serving[0];
+        assert!(
+            fields
+                .get("session_id")
+                .is_some_and(|value| value.contains(&fixture.session_id)),
+            "{fields:?}"
+        );
+        assert!(
+            fields
+                .get("node_id")
+                .is_some_and(|value| value.contains(&fixture.mesh.peer_id().to_string())),
+            "{fields:?}"
+        );
+        assert!(fields.contains_key("error"), "{fields:?}");
+        fixture.clean_up().await;
     }
 
     /// The owner's actor is gone and no replacement can be made (the owner

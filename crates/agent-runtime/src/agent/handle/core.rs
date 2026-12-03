@@ -163,8 +163,8 @@ impl LocalAgentHandle {
     /// - User commands come from the session's own host: the profile runtime
     ///   it is bound to, else this handle. A live session reports the registry
     ///   it expands prompts with; an idle one re-resolves from its checkout.
-    ///   A session whose profile cannot be loaded, or that lives on a mesh
-    ///   peer (whose commands are not visible here), has none.
+    ///   A session whose profile cannot be loaded, or that is bookmarked as
+    ///   living on a mesh peer (whose commands are not visible here), has none.
     /// - Built-ins come from [`Builtin`](crate::slash_commands::builtin::Builtin)
     ///   filtered by what the host can run. `/compact` is always present.
     #[doc(hidden)]
@@ -174,10 +174,9 @@ impl LocalAgentHandle {
     ) -> crate::acp::protocol::SessionNotification {
         use crate::slash_commands::builtin::{Builtin, BuiltinHost};
 
-        let remote = matches!(
-            self.session_ref_for_agent_session(session_id).await,
-            Ok(actor) if actor.is_remote()
-        );
+        // Hosted on another node whether or not an attachment is installed:
+        // a session opened while its owner was unreachable has none.
+        let remote = self.is_remote_session(session_id).await;
         let mut workspace_service = false;
         let mut update = if remote {
             crate::acp::protocol::AvailableCommandsUpdate::new(Vec::new())
@@ -347,7 +346,7 @@ impl LocalAgentHandle {
         reasoning_effort: Option<ReasoningEffort>,
     ) -> Result<Vec<SessionConfigOption>, Error> {
         if let Some(session_id) = session_id {
-            let session_ref = self.session_ref_for_agent_session(session_id).await?;
+            let session_ref = self.local_session_ref(session_id).await?;
             let state = session_ref
                 .get_session_control()
                 .await
@@ -664,7 +663,10 @@ impl LocalAgentHandle {
         bridge: ClientBridgeSender,
     ) -> Result<(), Error> {
         // Fail fast for unknown sessions; the route itself holds no session ref.
-        self.session_ref_for_agent_session(session_id).await?;
+        // `local_session_ref` is right here: a bridge only exists for a
+        // session this node hosts, and a remote session's owner holds its own
+        // connection, so this must never connect an owner.
+        self.local_session_ref(session_id).await?;
         if let Ok(mut bridges) = self.config.session_bridges.lock() {
             bridges.insert(
                 session_id.to_string(),

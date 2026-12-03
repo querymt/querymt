@@ -9,7 +9,7 @@
         "crates/agent-services/src/session/pruning.rs": "sha256-v1:47746eb010844d152cdc96505bdd0c204c306f015771ad50351145e26b3b90c6",
         "crates/agent-services/src/session/run_lease.rs": "sha256-v1:affaef1a74bad61fe1a93ac855e9c2e8d6c38f2d5e9ff908dca3f17aee0a4014"
       },
-      "text": "sha256-v1:7a6389c3ab5058b52093b67341ea9962d675f398fe920c7349704434b57fa118"
+      "text": "sha256-v1:8274632906a1f2ac7aa1d8c6f254959b8e1550a01ebc9520aa36cbeaddec7e99"
     },
     "section:[\"Session storage and history\",\"Run leases and abandoned runs\"]": {
       "dependencies": {

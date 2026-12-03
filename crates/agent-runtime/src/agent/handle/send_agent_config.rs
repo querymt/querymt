@@ -6,7 +6,7 @@ use crate::error::AgentError;
 
 /// A change to a session's control state, applied to whichever actor owns the
 /// session: the local one, or the one on the owner node of a remote session.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 enum ControlChange {
     Model {
         model_id: String,
@@ -17,8 +17,61 @@ enum ControlChange {
     ReasoningEffort(Option<querymt::chat::ReasoningEffort>),
 }
 
+/// What a `session/set_config_option` request asks for, parsed at the
+/// protocol boundary: invalid ids and values are `-32602` errors here.
+#[derive(Clone, Debug, PartialEq)]
+enum ConfigOptionChange {
+    Control(ControlChange),
+    /// Confirm the session's profile (a session keeps the profile it was
+    /// created with).
+    Profile(String),
+}
+
+impl TryFrom<&crate::acp::protocol::SetSessionConfigOptionRequest> for ConfigOptionChange {
+    type Error = Error;
+
+    fn try_from(
+        req: &crate::acp::protocol::SetSessionConfigOptionRequest,
+    ) -> Result<Self, Self::Error> {
+        use crate::acp::protocol::SessionConfigOptionValue;
+
+        let config_id = req.config_id.0.as_ref();
+        let SessionConfigOptionValue::ValueId { value: value_id } = &req.value else {
+            return Err(Error::invalid_params().data(serde_json::json!({
+                "error": "config option requires a value id",
+            })));
+        };
+        let value = value_id.0.as_ref();
+        match config_id {
+            "model" => Ok(Self::Control(ControlChange::Model {
+                model_id: value.to_string(),
+                requested_node: LocalAgentHandle::requested_model_node(req.meta.as_ref())?,
+            })),
+            "mode" => value
+                .parse::<AgentMode>()
+                .map(|mode| Self::Control(ControlChange::Mode(mode)))
+                .map_err(|e| Error::invalid_params().data(serde_json::json!({ "error": e }))),
+            "reasoning_effort" => {
+                if value == "auto" {
+                    return Ok(Self::Control(ControlChange::ReasoningEffort(None)));
+                }
+                serde_json::from_value::<querymt::chat::ReasoningEffort>(serde_json::json!(value))
+                    .map(|effort| Self::Control(ControlChange::ReasoningEffort(Some(effort))))
+                    .map_err(|e| {
+                        Error::invalid_params().data(serde_json::json!({
+                            "error": format!("Invalid reasoning effort '{}': {}", value, e),
+                        }))
+                    })
+            }
+            "profile" => Ok(Self::Profile(value.to_string())),
+            _ => Err(Error::invalid_params().data(serde_json::json!({
+                "error": format!("Unsupported configId: {}", config_id),
+            }))),
+        }
+    }
+}
+
 impl ControlChange {
-    #[cfg(feature = "remote")]
     fn operation(&self) -> session_operation::SessionOperation {
         use session_operation::SessionOperation;
         match self {
@@ -95,31 +148,20 @@ impl LocalAgentHandle {
         session_id: &str,
         change: ControlChange,
     ) -> Result<(SessionControlTransition, bool), Error> {
-        #[cfg(feature = "remote")]
-        {
-            let local_node = self.mesh().map(|mesh| {
-                crate::agent::remote::NodeId::from_peer_id(*mesh.peer_id()).to_string()
-            });
-            let operation = change.operation();
-            // The future outlives this closure's borrows: it owns its inputs.
-            self.execute_session_operation(session_id, operation, |session_ref| {
-                let is_remote = session_ref.is_remote();
-                let change = change.clone();
-                let local_node = local_node.clone();
-                Box::pin(async move {
-                    let transition = change.send(session_ref, local_node.as_deref()).await?;
-                    Ok::<_, AgentError>((transition, is_remote))
-                })
+        let local_node = self.local_mesh_node_id();
+        let operation = change.operation();
+        // The future outlives this closure's borrows: it owns its inputs.
+        self.execute_session_operation(session_id, operation, |session_ref| {
+            let is_remote = session_ref.is_remote();
+            let change = change.clone();
+            let local_node = local_node.clone();
+            Box::pin(async move {
+                let transition = change.send(session_ref, local_node.as_deref()).await?;
+                Ok::<_, AgentError>((transition, is_remote))
             })
-            .await
-            .map_err(session_operation::SessionOperationError::into_acp_error)
-        }
-        #[cfg(not(feature = "remote"))]
-        {
-            let session_ref = self.session_ref_for_agent_session(session_id).await?;
-            let transition = change.send(&session_ref, None).await.map_err(Error::from)?;
-            Ok((transition, session_ref.is_remote()))
-        }
+        })
+        .await
+        .map_err(session_operation::SessionOperationError::into_acp_error)
     }
 
     /// Select a session's model through the routed path shared by every
@@ -143,7 +185,6 @@ impl LocalAgentHandle {
 
     /// The node a `session/set_config_option` request asks to serve the model
     /// (`_meta.querymt.modelEntry.node_id`), if it names one.
-    #[cfg(feature = "remote")]
     fn requested_model_node(
         meta: Option<&serde_json::Map<String, serde_json::Value>>,
     ) -> Result<Option<String>, Error> {
@@ -216,60 +257,18 @@ impl LocalAgentHandle {
         &self,
         req: crate::acp::protocol::SetSessionConfigOptionRequest,
     ) -> Result<crate::acp::protocol::SetSessionConfigOptionResponse, Error> {
-        use crate::acp::protocol::SessionConfigOptionValue;
-
-        let config_id = req.config_id.0.as_ref();
-
-        let SessionConfigOptionValue::ValueId { value: value_id } = req.value else {
-            return Err(Error::invalid_params().data(serde_json::json!({
-                "error": "config option requires a value id",
-            })));
-        };
-
+        let change = ConfigOptionChange::try_from(&req)?;
         let session_id = req.session_id.0.to_string();
         self.session_materializer
             .ensure_writable(&session_id)
             .await?;
 
-        let change =
-            match config_id {
-                "model" => {
-                    #[cfg(feature = "remote")]
-                    let requested_node = Self::requested_model_node(req.meta.as_ref())?;
-                    #[cfg(not(feature = "remote"))]
-                    let requested_node = None;
-                    ControlChange::Model {
-                        model_id: value_id.0.to_string(),
-                        requested_node,
-                    }
-                }
-                "mode" => ControlChange::Mode(value_id.0.parse::<AgentMode>().map_err(|e| {
-                    Error::invalid_params().data(serde_json::json!({ "error": e }))
-                })?),
-                "reasoning_effort" => {
-                    let effort_str = value_id.0.as_ref();
-                    ControlChange::ReasoningEffort(if effort_str == "auto" {
-                        None
-                    } else {
-                        Some(
-                            serde_json::from_value::<querymt::chat::ReasoningEffort>(
-                                serde_json::json!(effort_str),
-                            )
-                            .map_err(|e| {
-                                Error::invalid_params().data(serde_json::json!({
-                            "error": format!("Invalid reasoning effort '{}': {}", effort_str, e),
-                        }))
-                            })?,
-                        )
-                    })
-                }
-                "profile" => return self.confirm_session_profile(&session_id, &value_id.0).await,
-                _ => {
-                    return Err(Error::invalid_params().data(serde_json::json!({
-                        "error": format!("Unsupported configId: {}", config_id),
-                    })));
-                }
-            };
+        let change = match change {
+            ConfigOptionChange::Control(change) => change,
+            ConfigOptionChange::Profile(profile_id) => {
+                return self.confirm_session_profile(&session_id, &profile_id).await;
+            }
+        };
 
         let (transition, is_remote) = self.apply_control_change(&session_id, change).await?;
         let config_options = self
@@ -324,9 +323,10 @@ impl LocalAgentHandle {
         }
 
         // A profile-bound session is always local (the binding is this node's),
-        // so the registry lookup is right here. Reads stay tolerant: the
+        // so `local_session_ref` is right here: it never consults bookmarks and
+        // must never connect a remote owner for a profile confirmation. Reads stay tolerant: the
         // options are reported even if the actor cannot answer them.
-        let session_ref = self.session_ref_for_agent_session(session_id).await?;
+        let session_ref = self.local_session_ref(session_id).await?;
         let mode = session_ref.get_mode().await.unwrap_or(AgentMode::Build);
         let effort = self
             .session_reasoning_effort(&session_ref, session_id)
@@ -337,5 +337,73 @@ impl LocalAgentHandle {
         Ok(crate::acp::protocol::SetSessionConfigOptionResponse::new(
             config_options,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acp::protocol::SetSessionConfigOptionRequest;
+
+    /// A well-formed libp2p peer id.
+    const NODE: &str = "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN";
+
+    fn request(config_id: &str, value: &str) -> SetSessionConfigOptionRequest {
+        SetSessionConfigOptionRequest::new("session", config_id.to_string(), value)
+    }
+
+    #[test]
+    fn config_option_request_parses_model_with_node() {
+        let meta = serde_json::json!({
+            "querymt": {"modelEntry": {
+                "id": "mock/m", "label": "m", "source": "preset",
+                "provider": "mock", "model": "m", "node_id": NODE,
+            }}
+        });
+        let req = request("model", "mock/m").meta(meta.as_object().unwrap().clone());
+        assert_eq!(
+            ConfigOptionChange::try_from(&req).unwrap(),
+            ConfigOptionChange::Control(ControlChange::Model {
+                model_id: "mock/m".into(),
+                requested_node: Some(NODE.into()),
+            })
+        );
+        // Without a node in the meta the node stays unset.
+        assert_eq!(
+            ConfigOptionChange::try_from(&request("model", "mock/m")).unwrap(),
+            ConfigOptionChange::Control(ControlChange::Model {
+                model_id: "mock/m".into(),
+                requested_node: None,
+            })
+        );
+    }
+
+    #[test]
+    fn config_option_request_rejects_unknown_config_id() {
+        let error = ConfigOptionChange::try_from(&request("temperature", "1")).unwrap_err();
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+    }
+
+    #[test]
+    fn config_option_request_rejects_invalid_effort() {
+        let error =
+            ConfigOptionChange::try_from(&request("reasoning_effort", "turbo")).unwrap_err();
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+        let error = ConfigOptionChange::try_from(&request("mode", "nonsense")).unwrap_err();
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+    }
+
+    #[test]
+    fn config_option_request_maps_auto_effort_to_none() {
+        assert_eq!(
+            ConfigOptionChange::try_from(&request("reasoning_effort", "auto")).unwrap(),
+            ConfigOptionChange::Control(ControlChange::ReasoningEffort(None))
+        );
+        assert_eq!(
+            ConfigOptionChange::try_from(&request("reasoning_effort", "high")).unwrap(),
+            ConfigOptionChange::Control(ControlChange::ReasoningEffort(Some(
+                querymt::chat::ReasoningEffort::High
+            )))
+        );
     }
 }

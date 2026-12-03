@@ -55,11 +55,23 @@ impl LocalAgentHandle {
                 name: provider.clone(),
             }));
         }
-        let session_ref = self.session_ref_for_agent_session(session_id).await?;
-        session_ref
-            .set_llm_config(config, None)
-            .await
-            .map_err(Error::from)
+        // A remote session's model is served by this node unless told
+        // otherwise, as for a model selection.
+        let local_node = self.local_mesh_node_id();
+        self.execute_session_operation(
+            session_id,
+            session_operation::SessionOperation::SetLlmConfig,
+            |session_ref| {
+                let config = config.clone();
+                let provider_node_id = session_ref
+                    .is_remote()
+                    .then(|| local_node.clone())
+                    .flatten();
+                Box::pin(async move { session_ref.set_llm_config(config, provider_node_id).await })
+            },
+        )
+        .await
+        .map_err(session_operation::SessionOperationError::into_acp_error)
     }
 
     /// Get current LLM config for a session
@@ -127,38 +139,84 @@ impl LocalAgentHandle {
 
     /// Undo: revert filesystem to state at the given message_id.
     ///
-    /// Routes through the kameo session actor via `SessionActorRef`.
+    /// Runs on the session's owner through the shared session-operation path:
+    /// a remote session that is not attached is connected first.
     pub async fn undo(
         &self,
         session_id: &str,
         message_id: &str,
     ) -> Result<crate::agent::undo::UndoResult, crate::agent::undo::UndoError> {
-        self.refuse_if_read_only(session_id).await?;
-        let session_ref = {
-            let registry = self.registry.lock().await;
-            registry.get(session_id).cloned().ok_or_else(|| {
-                crate::agent::undo::UndoError::Other(format!("Session not found: {}", session_id))
-            })?
-        };
+        self.undo_routed(session_id, message_id)
+            .await
+            .unwrap_or_else(|error| Err(error.into_undo_error(session_id)))
+    }
 
-        session_ref.undo(message_id.to_string()).await
+    /// [`Self::undo`] with the routing failure kept apart from the owner's
+    /// answer: the outer `Err` is the session-operation failure (unknown
+    /// session, connect failure, ...), the inner `Result` is the undo itself.
+    pub(crate) async fn undo_routed(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Result<
+        Result<crate::agent::undo::UndoResult, crate::agent::undo::UndoError>,
+        session_operation::SessionOperationError,
+    > {
+        if let Err(error) = self.refuse_if_read_only(session_id).await {
+            return Ok(Err(error));
+        }
+        self.execute_session_operation(
+            session_id,
+            session_operation::SessionOperation::Undo,
+            |session_ref| {
+                let message_id = message_id.to_string();
+                Box::pin(async move {
+                    match session_ref.undo(message_id).await {
+                        Ok(result) => Ok(Ok(result)),
+                        Err(error) => error.into_routed().map(Err),
+                    }
+                })
+            },
+        )
+        .await
     }
 
     /// Redo: re-apply the next change in the redo stack.
     ///
-    /// Routes through the kameo session actor via `SessionActorRef`.
+    /// Routed like [`Self::undo`].
     pub async fn redo(
         &self,
         session_id: &str,
     ) -> Result<crate::agent::undo::RedoResult, crate::agent::undo::UndoError> {
-        self.refuse_if_read_only(session_id).await?;
-        let session_ref = {
-            let registry = self.registry.lock().await;
-            registry.get(session_id).cloned().ok_or_else(|| {
-                crate::agent::undo::UndoError::Other(format!("Session not found: {}", session_id))
-            })?
-        };
+        self.redo_routed(session_id)
+            .await
+            .unwrap_or_else(|error| Err(error.into_undo_error(session_id)))
+    }
 
-        session_ref.redo().await
+    /// [`Self::redo`] with the routing failure kept apart, as in
+    /// [`Self::undo_routed`].
+    pub(crate) async fn redo_routed(
+        &self,
+        session_id: &str,
+    ) -> Result<
+        Result<crate::agent::undo::RedoResult, crate::agent::undo::UndoError>,
+        session_operation::SessionOperationError,
+    > {
+        if let Err(error) = self.refuse_if_read_only(session_id).await {
+            return Ok(Err(error));
+        }
+        self.execute_session_operation(
+            session_id,
+            session_operation::SessionOperation::Redo,
+            |session_ref| {
+                Box::pin(async move {
+                    match session_ref.redo().await {
+                        Ok(result) => Ok(Ok(result)),
+                        Err(error) => error.into_routed().map(Err),
+                    }
+                })
+            },
+        )
+        .await
     }
 }

@@ -83,6 +83,24 @@ impl UndoError {
     pub fn from_transport_failure(f: querymt_remote::RemoteTransportFailure) -> Self {
         UndoError::Transport(f)
     }
+
+    /// Split an undo failure for the session-operation engine, which
+    /// recovers from [`AgentError`] transport failures only.
+    ///
+    /// A transport failure or an access refusal is the engine's (`Err`), so
+    /// it can be recovered or reported as such; every other error is the
+    /// owner's answer to the request and is kept as it is (`Ok`). A blanket
+    /// `From<UndoError> for AgentError` would erase those domain errors
+    /// (`NothingToRedo`, `WorkspaceMismatch`), which the ext responses report.
+    pub(crate) fn into_routed(self) -> Result<UndoError, crate::error::AgentError> {
+        match self {
+            UndoError::Transport(failure) => {
+                Err(crate::error::AgentError::from_transport_failure(failure))
+            }
+            UndoError::AccessDenied => Err(crate::error::AgentError::MeshAccessDenied),
+            domain => Ok(domain),
+        }
+    }
 }
 
 impl From<querymt_agent_services::snapshot::SnapshotError> for UndoError {
@@ -963,4 +981,40 @@ fn last_todo_write<'a>(
 fn todo_items_from_arguments(arguments: &str) -> Option<Vec<TodoItem>> {
     let arguments: serde_json::Value = serde_json::from_str(arguments).ok()?;
     serde_json::from_value(arguments.get("todos")?.clone()).ok()
+}
+
+#[cfg(test)]
+mod routed_tests {
+    use super::UndoError;
+    use crate::error::AgentError;
+    use querymt_remote::{DeliveryCertainty, RemoteTransportFailure, RemoteTransportFailureKind};
+
+    #[test]
+    fn undo_error_into_routed_keeps_domain_errors() {
+        let failure = RemoteTransportFailure::new(
+            RemoteTransportFailureKind::ConnectionClosed,
+            DeliveryCertainty::NotDelivered,
+            "closed",
+        );
+        match UndoError::Transport(failure.clone()).into_routed() {
+            Err(error) => assert_eq!(error.transport_failure(), Some(&failure)),
+            Ok(kept) => panic!("a transport failure is the engine's: {kept:?}"),
+        }
+        assert!(matches!(
+            UndoError::AccessDenied.into_routed(),
+            Err(AgentError::MeshAccessDenied)
+        ));
+        assert!(matches!(
+            UndoError::NothingToRedo.into_routed(),
+            Ok(UndoError::NothingToRedo)
+        ));
+        assert!(matches!(
+            UndoError::WorkspaceMismatch {
+                recorded: "/a".into(),
+                current: "/b".into(),
+            }
+            .into_routed(),
+            Ok(UndoError::WorkspaceMismatch { .. })
+        ));
+    }
 }

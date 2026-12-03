@@ -374,6 +374,26 @@
 
 ### Changed
 
+- **BREAKING (Rust API, `#[doc(hidden)]`): `LocalAgentHandle::session_ref_for_agent_session`
+  is now `local_session_ref`.** The name states what it does: a lookup of the
+  actors registered on this agent that never consults bookmarks and never
+  connects a remote owner. Operations that must reach a remote session use the
+  session-operation path (`execute_session_operation`).
+
+- **BREAKING: unknown-session errors without the `remote` feature.** Session
+  operations are routed the same way in every build. An operation on a session
+  that is neither stored nor bookmarked fails with `-32602` and error data
+  `code: "session_not_found"` (it used to carry `{"message": "unknown
+  session"}` without `remote`); match the code, not the message. A stored local
+  session that is not loaded stays `-32602` "unknown session" with `remote`
+  too (it was `-32603 session_resolution_failed`), and cancelling it succeeds
+  without effect. A remote session in a build without `remote` fails with
+  `-32602` `code: "remote_unsupported"`. `_querymt/session/undo` and
+  `_querymt/session/redo` for an unknown session (or a stored one that is not
+  loaded) now fail with the same `-32602` error in every build instead of
+  answering `success: false` with "Session not found"; the owner's own
+  refusals (nothing to redo, no snapshot backend) are still `success: false`.
+
 - **QueryMT Desktop keeps one model per agent mode (**BREAKING**, behavior, app
   only).** Per agent and mode the app remembers the model last picked while
   that mode was current (`mode_picks` in the app's preferences, next to the
@@ -1641,6 +1661,24 @@
   way.
 
 ### Fixed
+
+- **Operations on a remote session opened while its owner was unreachable now
+  connect the owner.** A remote session loaded from the local copy has no
+  attachment; changing its model, mode, reasoning effort or LLM parameters,
+  undo, redo, and `AgentSession::steer` / `queue` used to fail with
+  "unknown session" (`-32602`). They now connect the owner first, within the
+  operation-recovery budget, like prompts and cancellation. An owner that stays
+  unreachable fails the request with the retryable remote-connect error and the
+  local copy is left unchanged. `session/set_config_option` answers with the
+  options of the owner's state change, without reading the state back. The
+  mesh directory lookup of a connect now uses at most a third of the budget, so
+  a slow lookup leaves time to resume through the owner's node, and a load
+  served from the local copy logs a warning naming the session, node and error.
+
+- **The slash-command catalog of an unattached remote session is the remote
+  catalog.** A session bookmarked as hosted on another node no longer advertises
+  this node's commands while no attachment is installed. Worktree location
+  checks use the same bookmark test.
 
 - **A provider stream relay ends at once when the consuming node no longer has
   its receiver.** When the receiving node answers a relay message with "actor
