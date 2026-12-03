@@ -3772,7 +3772,8 @@ preview is read only from its recorded owner under the current history grant.
 Denial, an unavailable owner, or a turn that cannot be read within the preview
 budget leaves <code>lastTurn</code> null without losing the metadata. The preview response
 can also include <code>glanceStatus</code>: <code>lifecycle</code> with <code>archived</code> and <code>resolved</code>,
-and <code>tasks</code> with <code>done</code>, <code>active</code>, and <code>total</code>. A null field means unknown; a
+<code>pinned</code> when known, and <code>tasks</code> with <code>done</code>, <code>active</code>, and <code>total</code>. A null or
+omitted field means unknown; a
 known empty plan has <code>total: 0</code>. Status can be present without a completed turn.
 For remote sessions the same owner request supplies both status and excerpts.</p>
 <h3 id="subagent-updates-for-delegations">Subagent updates for delegations</h3>
