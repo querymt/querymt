@@ -8,10 +8,8 @@
 //! requests fetch uncovered ranges backwards. Ranges are reserved before they
 //! are requested, so no event crosses the mesh twice concurrently. A changed
 //! owner history epoch discards the source's local copy and resyncs.
-//! Owners without chunk support report no epoch, so each open replaces the
-//! local copy with a full paged transfer instead of syncing incrementally.
 //!
-//! Live relay and gap repair (`recover_source_gap`) still publish.
+//! Live relay and gap repair (`recover_source_gap`, also by chunks) still publish.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,16 +26,10 @@ use querymt_agent_services::event_sink::EventSink;
 
 use super::actor_ref::SessionActorRef;
 
-/// Page size for backfill requests. Bounded so a large gap cannot produce a
-/// single huge message; the loop pages until the host tip is reached. Pinned
-/// to the host-side `MAX_EVENT_STREAM_PAGE_SIZE` cap so every page is served
-/// in full.
-const BACKFILL_PAGE_SIZE: usize = crate::agent::messages::MAX_EVENT_STREAM_PAGE_SIZE;
-
 /// Fetch durable events the live relay missed (a gap in the host's
 /// `session_seq`) from the host and persist/publish them in host order.
 ///
-/// Pages after `after_source_seq` up to the host tip. Unlike
+/// Requests chunks after `after_source_seq` up to the host tip. Unlike
 /// [`RemoteSync::backfill`] this never touches the remote sync checkpoint:
 /// it repairs a hole in the live stream and says nothing about whether the
 /// historical snapshot is complete. Persistence is idempotent per source
@@ -59,14 +51,19 @@ pub(crate) async fn recover_source_gap(
 ) -> Result<i64, crate::error::AgentError> {
     let mut after = after_source_seq;
     loop {
-        let page = session_ref
-            .get_event_stream_since(Some(after), BACKFILL_PAGE_SIZE)
+        let chunk = session_ref
+            .get_event_stream_chunk(chunk_request(
+                Some(after),
+                None,
+                false,
+                MAX_EVENT_STREAM_CHUNK_EVENTS,
+            ))
             .await?;
         let mut previous = after;
-        for event in page.events {
+        for event in chunk.events {
             if event.seq <= previous || event.session_id != session_id {
                 return Err(crate::error::AgentError::Internal(
-                    "invalid gap recovery page".into(),
+                    "invalid gap recovery chunk".into(),
                 ));
             }
             if before_session_seq
@@ -87,7 +84,7 @@ pub(crate) async fn recover_source_gap(
                 .await
                 .map_err(|error| crate::error::AgentError::Internal(error.to_string()))?;
         }
-        if previous == after || previous >= page.latest_source_seq {
+        if previous == after || !chunk.has_more {
             return Ok(previous);
         }
         after = previous;
@@ -346,54 +343,6 @@ impl RemoteSync {
         }
     }
 
-    /// Replace the local copy with a complete transfer from an owner without
-    /// chunk support. Every page is staged first; rows and coverage are
-    /// swapped only once all of them arrived, so a failure changes nothing.
-    async fn replace_local_copy(&self) -> Result<usize, crate::error::AgentError> {
-        let mut staged = Vec::new();
-        let mut after = 0;
-        let tip = loop {
-            let req = chunk_request(Some(after), None, false, MAX_EVENT_STREAM_CHUNK_EVENTS);
-            let chunk = self.request_history_chunk(req).await?;
-            self.state.record_request(chunk.events.len());
-            let last = chunk.events.last().map(|e| e.seq);
-            let (has_more, latest) = (chunk.has_more, chunk.latest_source_seq);
-            for event in &chunk.events {
-                if event.session_id != self.session_id || event.seq <= after {
-                    return Err(invalid_chunk());
-                }
-                after = event.seq;
-            }
-            staged.extend(chunk.events);
-            if !has_more {
-                break latest;
-            }
-            if last.is_none() {
-                return Err(invalid_chunk());
-            }
-        };
-        let _apply = self.state.lock_apply().await;
-        self.state.reset_local_copy_locked(0).await?;
-        let mut inserted = 0;
-        for event in staged {
-            let persisted = self
-                .sink
-                .persist_durable_from_source(
-                    &self.session_id,
-                    event.kind,
-                    Some(self.peer_label.clone()),
-                    self.node_id.clone(),
-                    event.seq,
-                    (event.session_seq > 0).then_some(event.session_seq),
-                )
-                .await?;
-            inserted += usize::from(persisted.is_some());
-        }
-        self.state.mark_covered(1, tip, tip).await?;
-        self.state.record_inserted(inserted);
-        Ok(inserted)
-    }
-
     /// Bring the recent history local: the tail chunk on a first windowed
     /// open, otherwise everything newer than what is already held. Returns
     /// the number of newly persisted events. The load barrier
@@ -402,22 +351,6 @@ impl RemoteSync {
         self.state.hydrate().await?;
         let _sync = self.state.begin_sync();
         let _open = self.state.lock_open().await;
-        // An owner without chunk support cannot report a history rewrite
-        // (its replies carry no epoch), so an incremental sync could keep
-        // undone turns. Replace the local copy with a full paged transfer.
-        // The local copy is kept until the whole replacement has arrived, so a
-        // failed transfer leaves the cached history for the stale fallback. An
-        // inconclusive support probe fails the open for the same reason.
-        if self.state.has_data() && !self.session_ref.owner_supports_chunks().await? {
-            tracing::info!(
-                session_id = %self.session_id,
-                node_id = %self.node_id,
-                "owner lacks chunked transfer; replacing local history copy"
-            );
-            let inserted = self.replace_local_copy().await?;
-            self.state.set_live_anchored(true);
-            return Ok(inserted);
-        }
         for _ in 0..3 {
             let result = if windowed && !self.state.has_data() {
                 let req = chunk_request(None, None, true, self.window_events);

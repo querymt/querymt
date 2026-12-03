@@ -1215,6 +1215,13 @@
   build"); a protocol mismatch is never retried and never selects a fallback.
   `SessionActorRef::Remote` is now `SessionActorRef::Remote(RemoteSession)` and
   `SessionActorRef::remote` takes the session id.
+  Chunked transfer is now the only history transfer between nodes: the paged
+  history requests (`GetEventStream`, `GetEventStreamSince`) are no longer
+  served on the mesh, the fallback to paging for owners without chunk support
+  and the per-process memory of which owners support chunks are removed, and
+  `SessionActorRef::get_event_stream_since` and
+  `SessionActorRef::owner_supports_chunks` are gone. The gap repair of the live
+  relay and the history access check use chunk requests.
 
 - **BREAKING (llama.cpp): the model is fitted to free device memory by default,
   as `llama-server` does, with or without `n_ctx`.** Unless `fit = false`, the
@@ -1565,6 +1572,28 @@
   way.
 
 ### Fixed
+
+- **A provider stream relay ends at once when the consuming node no longer has
+  its receiver.** When the receiving node answers a relay message with "actor
+  not running" (it restarted, or its session stopped), the host stops relaying,
+  cancels the provider request and releases the stream, instead of retrying for
+  the whole reconnect grace and logging a warning per message on the other
+  node. Timeouts and closed connections keep the retry until the grace expires.
+  `querymt_remote::destination_is_gone` is the shared predicate.
+- **Stream receivers are released when their session stops.** A node created a
+  receiver for each session and provider host and never removed it, nor its
+  relay route. A stopping session now calls the new
+  `querymt_remote::release_session_stream_receivers(mesh, session_id)` from
+  `SessionActor::on_stop`: the receivers are withdrawn from the ingress and
+  stopped, and a later stream gets a new one. Receivers of other sessions and
+  of provider calls outside a session are kept. `chat_stream` of the remote
+  provider no longer leaves its setup span entered on the thread between polls.
+- **Stale session attachments are recovered through one path, and verified
+  after an outage.** Loads, reads, config options and operations on a remote
+  session replace an attachment whose owner restarted, with a single retry
+  rule. After a lost mesh connection to the owner, an attachment is verified
+  once on its next use (`VerifyAttachment`); a session nobody uses shows no
+  live events until then.
 
 - **Provider-locked profiles check every provider they use before the runtime
   starts.** A `locked` profile in the `[agent]` shape could name an undeclared

@@ -351,24 +351,21 @@ impl LocalAgentHandle {
         // The authorization is the first call through a reused attachment;
         // a dead one is replaced once (within the same budget).
         let authorize = async move {
-            use super::remote_connect::{RemoteAttachmentCallError, attachment_unreachable};
-            self.call_through_remote_attachment(
+            use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
+            self.with_remote_attachment(
                 session_id,
-                "history",
-                connected,
+                SessionOperation::Read,
+                ReplayRule::Always,
                 false,
-                attachment_unreachable,
-                |connected| {
+                Some(connected),
+                |resolved| {
                     let state = state.clone();
-                    async move { Self::authorize_remote_history(&state, &connected.session_ref).await }
+                    async move { Self::authorize_remote_history(&state, &resolved.session_ref).await }
                 },
             )
             .await
-            .map(|((), connected)| connected)
-            .map_err(|error| match error {
-                RemoteAttachmentCallError::Replace(error) => error.to_acp_error(),
-                RemoteAttachmentCallError::Failed(error) => Error::from(error),
-            })
+            .map(|((), resolved)| resolved)
+            .map_err(SessionOperationError::into_acp_error)
         };
         let (connected, deadline) = authorize_before_history_transfer(
             session_id,

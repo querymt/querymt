@@ -10,6 +10,7 @@ use crate::agent::core::AgentMode;
 use crate::agent::file_proxy::{FileProxyError, GetFileIndexResponse, ReadRemoteFileResponse};
 use crate::agent::messages;
 #[cfg(feature = "remote")]
+use crate::agent::remote::remote_actor_impl::WireError;
 use crate::agent::remote::remote_call::{CallTimeouts, RemoteCallError};
 use crate::agent::session_actor::SessionActor;
 use crate::agent::session_control::{
@@ -38,6 +39,13 @@ pub enum SessionActorRef {
     #[cfg(feature = "remote")]
     Remote(RemoteSession),
 }
+
+/// The error type a session route returns on the wire for message `M`: what
+/// the holder decodes. It differs from the reply's own error type for replies
+/// that cannot fail, whose routes still report a stopped actor or a refused
+/// session as a typed [`AgentError`].
+#[cfg(feature = "remote")]
+type WireOf<M> = <<<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error as WireError>::Wire;
 
 /// A session served by an actor on another node.
 #[cfg(feature = "remote")]
@@ -89,7 +97,8 @@ impl RemoteSession {
         <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok:
             serde::de::DeserializeOwned,
         <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error:
-            serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display + Into<T>,
+            serde::de::DeserializeOwned + WireError,
+        WireOf<M>: serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display + Into<T>,
         T: RemoteCallError,
     {
         use querymt_remote::peer_access::SharingProtocol;
@@ -97,11 +106,12 @@ impl RemoteSession {
             RemoteAskFailure, SharingAskError, ask_sharing_v1_with_timeouts,
         };
 
-        type Wire<M> =
-            <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error;
-
         let message_id = <SessionActor as kameo::remote::RemoteMessage<M>>::REMOTE_ID;
-        let result: Result<_, RemoteAskFailure<Wire<M>>> = match self.mesh.as_deref() {
+        if let Some(result) = self.loopback_v1::<M>(&message, timeouts).await {
+            return result
+                .map_err(|failure| translate_failure(self.node(), message_id, timeouts, failure));
+        }
+        let result: Result<_, RemoteAskFailure<WireOf<M>>> = match self.mesh.as_deref() {
             Some(mesh) => {
                 let peer = self.actor_ref.id().peer_id().copied();
                 let protocol = match peer {
@@ -141,8 +151,8 @@ impl RemoteSession {
                         .reply_timeout(timeouts.reply)
                         .send()
                         .await
-                        .map_err(RemoteAskFailure::from),
-                    Err(error) => Err(RemoteAskFailure::from(SharingAskError::<Wire<M>>::from(
+                        .map_err(|error| RemoteAskFailure::from(error.map_err(WireOf::<M>::from))),
+                    Err(error) => Err(RemoteAskFailure::from(SharingAskError::<WireOf<M>>::from(
                         error,
                     ))),
                 }
@@ -154,9 +164,101 @@ impl RemoteSession {
                 .reply_timeout(timeouts.reply)
                 .send()
                 .await
-                .map_err(RemoteAskFailure::from),
+                .map_err(|error| RemoteAskFailure::from(error.map_err(WireOf::<M>::from))),
         };
         result.map_err(|failure| translate_failure(self.node(), message_id, timeouts, failure))
+    }
+
+    /// Test seam: a guarded mesh cannot dial its own peer id, and a process
+    /// has one peer id, so a request to a session actor exported by this same
+    /// mesh is handed to its ingress as the sharing protocol would deliver it.
+    #[cfg(test)]
+    async fn loopback_v1<M>(
+        &self,
+        message: &M,
+        timeouts: CallTimeouts,
+    ) -> Option<
+        Result<
+            <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok,
+            querymt_remote::request_timeout::RemoteAskFailure<WireOf<M>>,
+        >,
+    >
+    where
+        SessionActor: kameo::message::Message<M>
+            + kameo::remote::RemoteMessage<M>
+            + kameo::remote::RemoteMessage<messages::ForSession<M>>,
+        M: serde::Serialize + Send + Sync + 'static,
+        <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok:
+            serde::de::DeserializeOwned,
+        <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error:
+            WireError,
+        WireOf<M>: serde::de::DeserializeOwned + std::fmt::Debug + std::fmt::Display,
+    {
+        use kameo::error::RemoteSendError;
+        use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
+        use querymt_remote::mesh_ingress::{MeshIngress, SharingCallError};
+        use querymt_remote::request_timeout::{RemoteAskFailure, SharingAskError};
+
+        let mesh = self.mesh.as_deref()?;
+        let actor_id = self.actor_ref.id();
+        let peer = actor_id.peer_id().copied()?;
+        if peer != *mesh.peer_id() || !mesh.sharing_enabled() {
+            return None;
+        }
+        let router = mesh.inbound_router()?;
+        let payload = rmp_serde::to_vec_named(&messages::ForSession {
+            session_id: self.session_id.clone(),
+            message,
+        })
+        .expect("serialize session request");
+        let request = SwarmRequest::Ask {
+            actor_id,
+            actor_remote_id: <SessionActor as kameo::remote::RemoteActor>::REMOTE_ID.into(),
+            message_remote_id: <SessionActor as kameo::remote::RemoteMessage<M>>::REMOTE_ID.into(),
+            payload,
+            mailbox_timeout: Some(timeouts.mailbox),
+            reply_timeout: Some(timeouts.reply),
+            immediate: false,
+        };
+        let outcome: Result<_, SharingAskError<_>> = match router.handle_v1(peer, request).await {
+            Err(rejection) => Err(SharingCallError::Rejected(rejection).into()),
+            Ok(SwarmResponse::Ask(Ok(bytes))) => {
+                rmp_serde::from_slice(&bytes).map_err(|_| SharingCallError::UnexpectedReply.into())
+            }
+            Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes)))) => {
+                match rmp_serde::from_slice(&bytes) {
+                    Ok(error) => Err(RemoteSendError::HandlerError(error).into()),
+                    Err(error) => {
+                        Err(RemoteSendError::DeserializeHandlerError(error.to_string()).into())
+                    }
+                }
+            }
+            Ok(SwarmResponse::Ask(Err(error))) => Err(error
+                .map_err(|_| unreachable!("handler error handled above"))
+                .into()),
+            Ok(_) => Err(SharingCallError::UnexpectedReply.into()),
+        };
+        Some(outcome.map_err(RemoteAskFailure::from))
+    }
+
+    #[cfg(not(test))]
+    async fn loopback_v1<M>(
+        &self,
+        _message: &M,
+        _timeouts: CallTimeouts,
+    ) -> Option<
+        Result<
+            <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Ok,
+            querymt_remote::request_timeout::RemoteAskFailure<WireOf<M>>,
+        >,
+    >
+    where
+        SessionActor: kameo::message::Message<M>,
+        <<SessionActor as kameo::message::Message<M>>::Reply as kameo::reply::Reply>::Error:
+            WireError,
+        M: Send + 'static,
+    {
+        None
     }
 }
 
@@ -261,49 +363,6 @@ where
     translate_failure(node, "querymt::Test", timeouts, failure)
 }
 
-#[cfg(any(feature = "remote", test))]
-async fn collect_event_stream_pages<F, Fut>(
-    mut fetch: F,
-) -> Result<Vec<querymt_agent_core::events::AgentEvent>, AgentError>
-where
-    F: FnMut(i64) -> Fut,
-    Fut: std::future::Future<Output = Result<messages::EventStreamPage, AgentError>>,
-{
-    let mut events = Vec::new();
-    let mut after = 0;
-    let mut boundary = None;
-    let mut session_id = None;
-    loop {
-        let page = fetch(after).await?;
-        // Fix the boundary on the first page, rather than chasing concurrent writes.
-        let tip = *boundary.get_or_insert(page.latest_source_seq);
-        if tip < 0 || page.latest_source_seq < tip {
-            return Err(AgentError::Internal("event stream tip regressed".into()));
-        }
-        let mut previous = after;
-        for event in &page.events {
-            let expected_session = session_id.get_or_insert_with(|| event.session_id.clone());
-            if event.seq <= previous
-                || event.seq > page.latest_source_seq
-                || &event.session_id != expected_session
-            {
-                return Err(AgentError::Internal("invalid event stream page".into()));
-            }
-            previous = event.seq;
-        }
-        if previous == after && after < tip {
-            return Err(AgentError::Internal(
-                "event stream page did not advance".into(),
-            ));
-        }
-        events.extend(page.events.into_iter().filter(|event| event.seq <= tip));
-        after = previous;
-        if after >= tip {
-            return Ok(events);
-        }
-    }
-}
-
 impl From<ActorRef<SessionActor>> for SessionActorRef {
     fn from(actor_ref: ActorRef<SessionActor>) -> Self {
         Self::Local(actor_ref)
@@ -330,7 +389,16 @@ impl SessionActorRef {
     /// Check the current grant without transferring history before serving a cached read.
     pub(crate) async fn check_history_access(&self) -> Result<(), AgentError> {
         if self.is_remote() {
-            self.get_event_stream_since(Some(i64::MAX), 1).await?;
+            // Past any real sequence: the owner answers with an empty chunk,
+            // or refuses the history read.
+            self.get_event_stream_chunk(messages::GetEventStreamChunk {
+                after_source_seq: Some(i64::MAX),
+                before_source_seq: None,
+                tail: false,
+                max_events: 1,
+                max_bytes: messages::MAX_EVENT_STREAM_CHUNK_BYTES,
+            })
+            .await?;
         }
         Ok(())
     }
@@ -841,8 +909,7 @@ impl SessionActorRef {
     }
 
     /// Structured user prompt records of this session, optionally restricted
-    /// to `message_ids`. Owners that predate `GetUserPrompts` are served via
-    /// `GetHistory` and projected locally.
+    /// to `message_ids`.
     #[tracing::instrument(
         name = "remote.session_ref.get_user_prompts",
         skip(self, message_ids),
@@ -852,29 +919,14 @@ impl SessionActorRef {
         &self,
         message_ids: Option<Vec<String>>,
     ) -> Result<Vec<crate::session::load_snapshot::UserPromptRecord>, AgentError> {
-        let request = messages::GetUserPrompts {
-            message_ids: message_ids.clone(),
-        };
-        let direct = match self {
+        let request = messages::GetUserPrompts { message_ids };
+        match self {
             Self::Local(actor_ref) => actor_ref
                 .ask(request)
                 .await
                 .map_err(Self::map_local_agent_send_error),
             #[cfg(feature = "remote")]
             Self::Remote(remote) => remote.ask(request, Self::HISTORY).await,
-        };
-        match direct {
-            Err(error) if crate::agent::event_chunk::is_unsupported_message(&error) => {
-                let history = self
-                    .get_history()
-                    .await
-                    .map_err(|error| AgentError::RemoteActor(error.to_string()))?;
-                Ok(crate::session::load_snapshot::filter_prompt_records(
-                    crate::session::load_snapshot::user_prompt_records(&history),
-                    message_ids.as_deref(),
-                ))
-            }
-            other => other,
         }
     }
 
@@ -897,56 +949,47 @@ impl SessionActorRef {
                 .map_err(|e| AcpError::from(AgentError::RemoteActor(e.to_string()))),
 
             #[cfg(feature = "remote")]
-            Self::Remote(_) => collect_event_stream_pages(|after| {
-                self.get_event_stream_since(Some(after), messages::MAX_EVENT_STREAM_PAGE_SIZE)
-            })
-            .await
-            .map_err(AcpError::from),
-        }
-    }
-
-    /// Get one bounded page of the durable event stream after a source-side
-    /// cursor (plan §16).
-    ///
-    /// Transport failures are typed (`AgentError::RemoteTransport`) so backfill
-    /// can distinguish unsupported mixed-version hosts (e.g. unknown message)
-    /// from transient errors without string matching.
-    #[tracing::instrument(
-        name = "remote.session_ref.get_event_stream_since",
-        skip(self),
-        fields(is_remote = self.is_remote(), peer_label = %self.node_label())
-    )]
-    pub async fn get_event_stream_since(
-        &self,
-        after_source_seq: Option<i64>,
-        limit: usize,
-    ) -> Result<messages::EventStreamPage, AgentError> {
-        let message = messages::GetEventStreamSince {
-            after_source_seq,
-            limit,
-        };
-        match self {
-            Self::Local(actor_ref) => actor_ref
-                .ask(message)
-                .await
-                .map_err(|e| AgentError::RemoteActor(e.to_string())),
-
-            #[cfg(feature = "remote")]
             Self::Remote(remote) => {
-                let page: messages::EventStreamPage =
-                    remote.ask::<_, AgentError>(message, Self::HISTORY).await?;
-                crate::agent::load_telemetry::record_mesh_history_request(page.events.len());
-                Ok(page)
+                let invalid =
+                    || AcpError::from(AgentError::Internal("invalid history chunk".into()));
+                let mut events = Vec::new();
+                let mut after = 0;
+                // Fix the boundary on the first chunk, rather than chasing
+                // events the owner writes meanwhile.
+                let mut boundary: Option<i64> = None;
+                loop {
+                    let chunk = self
+                        .get_event_stream_chunk(messages::GetEventStreamChunk {
+                            after_source_seq: Some(after),
+                            before_source_seq: boundary.map(|tip| tip.saturating_add(1)),
+                            tail: false,
+                            max_events: messages::MAX_EVENT_STREAM_CHUNK_EVENTS,
+                            max_bytes: messages::MAX_EVENT_STREAM_CHUNK_BYTES,
+                        })
+                        .await
+                        .map_err(AcpError::from)?;
+                    let tip = *boundary.get_or_insert(chunk.latest_source_seq);
+                    let mut previous = after;
+                    for event in &chunk.events {
+                        if event.seq <= previous || event.session_id != remote.session_id {
+                            return Err(invalid());
+                        }
+                        previous = event.seq;
+                    }
+                    let advanced = previous > after;
+                    events.extend(chunk.events.into_iter().filter(|event| event.seq <= tip));
+                    if !advanced || previous >= tip || !chunk.has_more {
+                        return Ok(events);
+                    }
+                    after = previous;
+                }
             }
         }
     }
 
-    /// Get one size-bounded chunk of the durable event stream.
-    ///
-    /// Remote owners that predate `GetEventStreamChunk` fail with a typed
-    /// protocol-mismatch transport failure; the request then falls back to
-    /// `GetEventStreamSince` paging, and the owner is remembered as lacking
-    /// chunk support for the rest of the process.
+    /// Get one size-bounded chunk of the durable event stream: the only
+    /// history message between nodes. An owner that does not serve it runs an
+    /// incompatible build, which fails as such.
     #[tracing::instrument(
         name = "remote.session_ref.get_event_stream_chunk",
         skip(self, request),
@@ -964,66 +1007,10 @@ impl SessionActorRef {
 
             #[cfg(feature = "remote")]
             Self::Remote(remote) => {
-                let owner = remote.node();
-                crate::agent::event_chunk::chunk_with_fallback(
-                    owner,
-                    &crate::agent::event_chunk::CHUNK_SUPPORT,
-                    request,
-                    |request| async move {
-                        let chunk: messages::EventStreamChunk =
-                            remote.ask::<_, AgentError>(request, Self::HISTORY).await?;
-                        crate::agent::load_telemetry::record_mesh_history_request(
-                            chunk.events.len(),
-                        );
-                        Ok(chunk)
-                    },
-                    |after| {
-                        self.get_event_stream_since(
-                            Some(after),
-                            messages::MAX_EVENT_STREAM_PAGE_SIZE,
-                        )
-                    },
-                )
-                .await
-            }
-        }
-    }
-
-    /// Whether the owner serves `GetEventStreamChunk`. Owners without it
-    /// cannot report history rewrites (their fallback replies carry no epoch),
-    /// so callers must not sync them incrementally. The first call for an owner
-    /// sends one empty probe chunk; the answer is cached for the process.
-    /// A probe that fails for any other reason leaves support unknown and is
-    /// returned as an error, never treated as confirmed support.
-    pub async fn owner_supports_chunks(&self) -> Result<bool, AgentError> {
-        match self {
-            Self::Local(_) => Ok(true),
-            #[cfg(feature = "remote")]
-            Self::Remote(remote) => {
-                use crate::agent::event_chunk::CHUNK_SUPPORT;
-                let owner = remote.node();
-                if CHUNK_SUPPORT.lacks_support(owner) {
-                    return Ok(false);
-                }
-                if !CHUNK_SUPPORT.has_support(owner) {
-                    // Past any real sequence: an empty reply, or the
-                    // protocol-mismatch fallback that records the answer.
-                    let probe = self
-                        .get_event_stream_chunk(messages::GetEventStreamChunk {
-                            after_source_seq: Some(i64::MAX),
-                            before_source_seq: None,
-                            tail: false,
-                            max_events: 1,
-                            max_bytes: messages::MAX_EVENT_STREAM_CHUNK_BYTES,
-                        })
-                        .await;
-                    if let Err(error) = probe
-                        && !CHUNK_SUPPORT.lacks_support(owner)
-                    {
-                        return Err(error);
-                    }
-                }
-                Ok(!CHUNK_SUPPORT.lacks_support(owner))
+                let chunk: messages::EventStreamChunk =
+                    remote.ask::<_, AgentError>(request, Self::HISTORY).await?;
+                crate::agent::load_telemetry::record_mesh_history_request(chunk.events.len());
+                Ok(chunk)
             }
         }
     }
@@ -1333,6 +1320,27 @@ impl SessionActorRef {
         }
     }
 
+    /// Ask the owner whether the relay `(relay_actor_id, relay_dht_name)` of
+    /// this node is still subscribed to the session's events.
+    #[cfg(feature = "remote")]
+    pub async fn verify_attachment(
+        &self,
+        relay_actor_id: u64,
+        relay_dht_name: String,
+    ) -> Result<messages::AttachmentStatus, AgentError> {
+        let message = messages::VerifyAttachment {
+            relay_actor_id,
+            relay_dht_name,
+        };
+        match self {
+            Self::Local(actor_ref) => actor_ref
+                .ask(message)
+                .await
+                .map_err(Self::map_local_agent_send_error),
+            Self::Remote(remote) => remote.ask(message, Self::CONTROL).await,
+        }
+    }
+
     /// Get the file index from this session's workspace.
     ///
     /// Works for both local and remote sessions. For remote sessions the handler
@@ -1415,92 +1423,5 @@ impl SessionActorRef {
                 ))
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod history_paging_tests {
-    use super::*;
-
-    fn page(seqs: impl IntoIterator<Item = i64>, tip: i64) -> messages::EventStreamPage {
-        messages::EventStreamPage {
-            events: seqs
-                .into_iter()
-                .map(|seq| querymt_agent_core::events::AgentEvent {
-                    session_seq: 0,
-                    seq,
-                    timestamp: 0,
-                    session_id: "s1".into(),
-                    origin: querymt_agent_core::events::EventOrigin::Local,
-                    source_node: None,
-                    kind: querymt_agent_core::events::AgentEventKind::Cancelled,
-                })
-                .collect(),
-            latest_source_seq: tip,
-        }
-    }
-
-    #[tokio::test]
-    async fn collects_all_pages_including_histories_beyond_old_cap() {
-        for total in [0, 200, 201, 10_001] {
-            let mut calls = 0;
-            let events = collect_event_stream_pages(|after| {
-                calls += 1;
-                let end = (after + messages::MAX_EVENT_STREAM_PAGE_SIZE as i64).min(total);
-                std::future::ready(Ok(page(after + 1..=end, total)))
-            })
-            .await
-            .unwrap();
-            assert_eq!(events.len(), total as usize);
-            assert_eq!(
-                calls,
-                ((total as usize).div_ceil(messages::MAX_EVENT_STREAM_PAGE_SIZE)).max(1)
-            );
-            assert!(events.windows(2).all(|pair| pair[0].seq < pair[1].seq));
-        }
-    }
-
-    #[tokio::test]
-    async fn stops_at_initial_tip_even_when_new_events_arrive() {
-        let mut pages = vec![page([1, 3], 5), page([5, 7], 7)].into_iter();
-        let events = collect_event_stream_pages(|_| std::future::ready(Ok(pages.next().unwrap())))
-            .await
-            .unwrap();
-        assert_eq!(
-            events.iter().map(|event| event.seq).collect::<Vec<_>>(),
-            vec![1, 3, 5]
-        );
-    }
-
-    #[tokio::test]
-    async fn rejects_invalid_pages_and_propagates_midstream_errors() {
-        let mut wrong_session = page([3], 3);
-        wrong_session.events[0].session_id = "other".into();
-        for invalid in [
-            page([], 3),
-            page([2], 3),
-            page([3, 3], 3),
-            page([4], 3),
-            page([3], 2),
-            wrong_session,
-        ] {
-            let mut pages = vec![page([1, 2], 3), invalid].into_iter();
-            assert!(
-                collect_event_stream_pages(|_| std::future::ready(Ok(pages.next().unwrap())))
-                    .await
-                    .is_err()
-            );
-        }
-        let mut calls = 0;
-        let result = collect_event_stream_pages(|_| {
-            calls += 1;
-            std::future::ready(if calls == 1 {
-                Ok(page([1], 2))
-            } else {
-                Err(AgentError::Internal("page read failed".into()))
-            })
-        })
-        .await;
-        assert!(result.unwrap_err().to_string().contains("page read failed"));
     }
 }

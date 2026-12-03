@@ -285,8 +285,6 @@ mod remote_paths {
         let observation = reference.session_delivery_barrier().await.unwrap();
         assert_eq!(observation.runtime, status);
         assert!(observation.tip > 0);
-        assert!(reference.owner_supports_chunks().await.unwrap());
-        assert!(reference.owner_supports_chunks().await.unwrap());
         let chunk = reference
             .get_event_stream_chunk(messages::GetEventStreamChunk {
                 after_source_seq: Some(i64::MAX),

@@ -1173,5 +1173,35 @@ mod tests {
         assert!(!status.receiver_connected);
         drop(relay);
         assert!(streams.lock().is_empty());
+
+        // The provider request behind the relay is cancelled: `run` ends at
+        // the first refusal and drops the upstream reader.
+        let (tx, rx) = mpsc::unbounded_channel();
+        let upstream: ChatStream =
+            Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx));
+        let relay = Relay::new(
+            streams.clone(),
+            &fixture.request,
+            Owner::Local,
+            CancellationToken::new(),
+            None,
+        )
+        .unwrap();
+        let grace = relay.grace;
+        // Data frames are acknowledged only now and then, so the refusal
+        // surfaces on a later one.
+        tx.send(Ok(StreamChunk::Text("first".into()))).unwrap();
+        let more = tx.clone();
+        tokio::spawn(async move {
+            time::sleep(Duration::from_millis(100)).await;
+            let _ = more.send(Ok(StreamChunk::Text("second".into())));
+        });
+        let started = Instant::now();
+        time::timeout(grace / 2, relay.run(async move { Ok(upstream) }, None))
+            .await
+            .expect("a refused relay must end without waiting for the reconnect grace");
+        assert!(started.elapsed() < grace);
+        assert!(tx.is_closed(), "the provider request must be cancelled");
+        assert!(streams.lock().is_empty());
     }
 }

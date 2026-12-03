@@ -14,16 +14,21 @@ pub(crate) enum SessionOperationSafety {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionOperation {
     LegacyPrompt,
-    SubmitInput { has_key: bool },
+    SubmitInput {
+        has_key: bool,
+    },
     DiscardQueuedInput,
     Cancel,
     SetMode,
     SetModel,
+    /// A read of the session (load, resume, history, configuration).
+    Read,
 }
 
 impl SessionOperation {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
+            Self::Read => "read",
             Self::LegacyPrompt => "legacy_prompt",
             Self::SubmitInput { .. } => "submit_input",
             Self::DiscardQueuedInput => "discard_queued_input",
@@ -35,7 +40,7 @@ impl SessionOperation {
 
     pub(crate) fn safety(self) -> SessionOperationSafety {
         match self {
-            Self::DiscardQueuedInput => SessionOperationSafety::Idempotent,
+            Self::DiscardQueuedInput | Self::Read => SessionOperationSafety::Idempotent,
             Self::SubmitInput { has_key: true } => SessionOperationSafety::IdempotentWithKey,
             Self::LegacyPrompt
             | Self::SubmitInput { has_key: false }
@@ -61,10 +66,33 @@ impl SessionOperation {
     }
 }
 
+/// Whether a request that failed through a replaced attachment is repeated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReplayRule {
+    /// Loads and reads: always repeated once on the replacement.
+    Always,
+    /// Operations: repeated when [`SessionOperation::can_retry_after_recovery`]
+    /// allows it; otherwise the outcome is reported as unknown.
+    PerOperation,
+}
+
 #[derive(Clone)]
 pub(crate) struct ResolvedSession {
     pub(crate) session_ref: SessionActorRef,
     pub(crate) attachment_id: Option<u64>,
+    /// The connection result of a remote attachment: how it was obtained and
+    /// the durable bookmark. `None` for a local session.
+    pub(crate) connected: Option<remote_connect::ConnectedRemoteSession>,
+}
+
+impl ResolvedSession {
+    fn from_connected(connected: remote_connect::ConnectedRemoteSession) -> Self {
+        Self {
+            session_ref: connected.session_ref.clone(),
+            attachment_id: Some(connected.attachment_id),
+            connected: Some(connected),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -187,6 +215,7 @@ impl LocalAgentHandle {
                     .map(|session_ref| ResolvedSession {
                         session_ref,
                         attachment_id: None,
+                        connected: None,
                     })
                     .map_err(|error| SessionOperationError::Storage {
                         session_id: session_id.to_string(),
@@ -197,22 +226,36 @@ impl LocalAgentHandle {
                         let registry = self.registry.lock().await;
                         registry.remote_attachment(session_id)
                     };
-                    if let Some(snapshot) = installed {
+                    // An attachment whose connection to the owner was lost is
+                    // verified by the connect coordinator before use.
+                    if let Some(snapshot) = installed.filter(|snapshot| !snapshot.unverified) {
                         tracing::Span::current().record("attachment_id", snapshot.attachment_id);
-                        return Ok(ResolvedSession {
-                            session_ref: snapshot.session_ref,
-                            attachment_id: Some(snapshot.attachment_id),
-                        });
+                        return Ok(ResolvedSession::from_connected(
+                            remote_connect::ConnectedRemoteSession {
+                                session_ref: snapshot.session_ref,
+                                attachment_id: snapshot.attachment_id,
+                                bookmark: Some(bookmark),
+                                outcome: remote_connect::RemoteConnectOutcome::Reused,
+                            },
+                        ));
                     }
-                    self.ensure_remote_session_connected(
+                    self.connect_remote_session(
                         session_id,
-                        Some(&bookmark.node_id),
-                        remote_connect::RemoteConnectReason::OperationRecovery,
+                        remote_connect::RemoteConnectOptions {
+                            node_hint: Some(&bookmark.node_id),
+                            peer_label: None,
+                            preferred_scope: None,
+                            reason: remote_connect::RemoteConnectReason::OperationRecovery,
+                            replace: remote_connect::RemoteReplacePolicy::ReuseIfPresent,
+                            handoff: None,
+                            windowed: false,
+                            fork_origin: None,
+                        },
                     )
                     .await
-                    .map(|connected| ResolvedSession {
-                        session_ref: connected.session_ref,
-                        attachment_id: Some(connected.attachment_id),
+                    .map(|connected| {
+                        tracing::Span::current().record("attachment_id", connected.attachment_id);
+                        ResolvedSession::from_connected(connected)
                     })
                     .map_err(SessionOperationError::Connect)
                 }
@@ -225,20 +268,37 @@ impl LocalAgentHandle {
         .await
     }
 
-    pub(crate) async fn execute_session_operation<T, F>(
+    /// Run `call` through the session's attachment: the one engine that
+    /// recovers a stale attachment (design D3).
+    ///
+    /// The attachment comes from `initial` when the caller has just connected
+    /// it, otherwise from [`Self::session_ref_for_operation`]. When `call`
+    /// fails with a transport failure that a new attachment may fix, the
+    /// attachment is replaced once and `call` repeated once on the
+    /// replacement if `replay` allows it. A second failure is returned. Returns
+    /// the value and the attachment it was obtained through.
+    pub(crate) async fn with_remote_attachment<T, F, Fut>(
         &self,
         session_id: &str,
         operation: SessionOperation,
-        mut invoke: F,
-    ) -> Result<T, SessionOperationError>
+        replay: ReplayRule,
+        windowed: bool,
+        initial: Option<remote_connect::ConnectedRemoteSession>,
+        mut call: F,
+    ) -> Result<(T, ResolvedSession), SessionOperationError>
     where
-        F: for<'a> FnMut(&'a SessionActorRef) -> BoxFuture<'a, Result<T, AgentError>>,
+        F: FnMut(ResolvedSession) -> Fut,
+        Fut: std::future::Future<Output = Result<T, AgentError>>,
     {
-        let resolved = self
-            .session_ref_for_operation(session_id, operation)
-            .await?;
-        let error = match invoke(&resolved.session_ref).await {
-            Ok(value) => return Ok(value),
+        let resolved = match initial {
+            Some(connected) => ResolvedSession::from_connected(connected),
+            None => {
+                self.session_ref_for_operation(session_id, operation)
+                    .await?
+            }
+        };
+        let error = match call(resolved.clone()).await {
+            Ok(value) => return Ok((value, resolved)),
             Err(error) => error,
         };
         let Some(failure) = error.transport_failure().cloned() else {
@@ -252,7 +312,7 @@ impl LocalAgentHandle {
         }
 
         // §17/§18: invalidation → single-flight recovery → retry decision is
-        // one observable unit. `retry_decision` records whether the operation
+        // one observable unit. `retry_decision` records whether the request
         // was replayed once, refused replay (outcome unknown), or the recovery
         // itself failed.
         let retry_span = tracing::info_span!(
@@ -266,19 +326,30 @@ impl LocalAgentHandle {
             retry_decision = tracing::field::Empty,
         );
         async move {
+            log::info!(
+                "remote session {session_id} {}: attachment_id={attachment_id} failed ({error}); \
+                 replacing it",
+                operation.as_str(),
+            );
             let recovered = self
                 .replace_failed_remote_attachment(
                     session_id,
                     attachment_id,
                     resolved.session_ref.remote_node_id(),
-                    false,
+                    windowed,
                 )
                 .await
                 .map_err(|error| {
                     tracing::Span::current().record("retry_decision", "recovery_failed");
-                    if !failure.proven_not_delivered() {
-                        SessionOperationError::OutcomeUnknown { session_id: session_id.to_owned(), operation, failure: failure.clone() }
-                    } else { SessionOperationError::Connect(error) }
+                    if replay == ReplayRule::PerOperation && !failure.proven_not_delivered() {
+                        SessionOperationError::OutcomeUnknown {
+                            session_id: session_id.to_owned(),
+                            operation,
+                            failure: failure.clone(),
+                        }
+                    } else {
+                        SessionOperationError::Connect(error)
+                    }
                 })?;
 
             // Only ambiguous keyed submissions depend on an actor-local receipt.
@@ -291,7 +362,9 @@ impl LocalAgentHandle {
                 }
                 _ => false,
             };
-            if !operation.can_retry_after_recovery(&failure, same_remote_actor) {
+            if replay == ReplayRule::PerOperation
+                && !operation.can_retry_after_recovery(&failure, same_remote_actor)
+            {
                 tracing::Span::current().record("retry_decision", "outcome_unknown_no_replay");
                 log::warn!(
                     "remote session operation not replayed (session_id={}, operation={}, attachment_id={}, failure_kind={}, delivery={})",
@@ -315,14 +388,55 @@ impl LocalAgentHandle {
                 operation = operation.as_str(),
                 previous_attachment_id = attachment_id,
                 attachment_id = recovered.attachment_id,
-                "retrying remote session operation once after recovery"
+                "retrying remote session request once after recovery"
             );
-            invoke(&recovered.session_ref)
-                .await
-                .map_err(|error| SessionOperationError::after_retry(session_id, operation, &failure, error))
+            // `recovered` may itself be `Reused` when another caller installed a
+            // newer generation meanwhile; the call is not repeated a second time.
+            let recovered = ResolvedSession::from_connected(recovered);
+            match call(recovered.clone()).await {
+                Ok(value) => Ok((value, recovered)),
+                Err(error) if replay == ReplayRule::Always => {
+                    Err(SessionOperationError::Failed(error))
+                }
+                Err(error) => Err(SessionOperationError::after_retry(
+                    session_id, operation, &failure, error,
+                )),
+            }
         }
         .instrument(retry_span)
         .await
+    }
+
+    /// [`Self::with_remote_attachment`] for operations that need only the
+    /// session reference and decide replay per operation.
+    pub(crate) async fn execute_session_operation<T, F>(
+        &self,
+        session_id: &str,
+        operation: SessionOperation,
+        invoke: F,
+    ) -> Result<T, SessionOperationError>
+    where
+        F: for<'a> FnMut(&'a SessionActorRef) -> BoxFuture<'a, Result<T, AgentError>> + Send,
+    {
+        // The engine's closure owns what it runs on, while `invoke` borrows its
+        // session reference: the borrow lives inside the future, and `invoke`
+        // is shared through a lock held only while the future is built.
+        let invoke = std::sync::Mutex::new(invoke);
+        let invoke = &invoke;
+        self.with_remote_attachment(
+            session_id,
+            operation,
+            ReplayRule::PerOperation,
+            false,
+            None,
+            move |resolved: ResolvedSession| async move {
+                let session_ref = resolved.session_ref;
+                let call = invoke.lock().expect("invoke lock poisoned")(&session_ref);
+                call.await
+            },
+        )
+        .await
+        .map(|(value, _)| value)
     }
 }
 

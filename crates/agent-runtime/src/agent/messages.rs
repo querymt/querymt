@@ -401,9 +401,7 @@ pub struct GetHistory;
 /// Reply: `Result<Vec<UserPromptRecord>, Error>`
 ///
 /// `message_ids: Some(ids)` restricts the reply to those prompt messages, so
-/// a peer transfers only prompts it does not hold yet. Owners that predate
-/// this message fail with a typed protocol mismatch; the requester then falls
-/// back to [`GetHistory`].
+/// a peer transfers only prompts it does not hold yet.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GetUserPrompts {
     #[serde(default)]
@@ -478,8 +476,8 @@ pub(crate) const MAX_EVENT_STREAM_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 ///   boundary when one fits within the limits. `after_source_seq` is an
 ///   exclusive lower bound.
 ///
-/// Owners that predate this message produce a typed transport failure; the
-/// requester falls back to [`GetEventStreamSince`] paging.
+/// The only history message between nodes. An owner that does not serve it
+/// runs an incompatible build.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GetEventStreamChunk {
     #[serde(default)]
@@ -541,6 +539,27 @@ pub struct UnsubscribeEvents {
     pub relay_actor_id: u64,
     /// Peer-scoped DHT name, matching the one sent in `SubscribeEvents`.
     pub relay_dht_name: String,
+}
+
+/// Ask the owner whether the sender's event relay is still subscribed.
+///
+/// Sent by an attaching agent before it uses an attachment whose connection to
+/// the owner was lost. The owner builds the relay key from the authenticated
+/// sender, as for `UnsubscribeEvents`.
+///
+/// Reply: `Result<AttachmentStatus, Error>`
+#[derive(Serialize, Deserialize)]
+pub struct VerifyAttachment {
+    pub relay_actor_id: u64,
+    /// Peer-scoped DHT name, matching the one sent in `SubscribeEvents`.
+    pub relay_dht_name: String,
+}
+
+/// Answer to [`VerifyAttachment`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentStatus {
+    /// The owner holds a running forwarder for the relay.
+    pub subscribed: bool,
 }
 
 /// Set planning context on a delegate session.

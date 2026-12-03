@@ -189,34 +189,6 @@ pub(crate) struct ConnectedRemoteSession {
     pub(crate) outcome: RemoteConnectOutcome,
 }
 
-impl ConnectedRemoteSession {
-    /// Whether `error`, returned by a call through this attachment, shows that
-    /// a reused attachment no longer reaches a live actor (for example after
-    /// the owner restarted) so that replacing it may help.
-    ///
-    /// A freshly installed attachment passed its health check moments ago;
-    /// its failures are reported as they are instead of reconnecting again.
-    pub(crate) fn reused_attachment_failed(&self, error: &AgentError) -> bool {
-        self.outcome == RemoteConnectOutcome::Reused && attachment_unreachable(error)
-    }
-}
-
-/// Whether `error` is a transport failure that a new attachment may fix.
-pub(crate) fn attachment_unreachable(error: &AgentError) -> bool {
-    error
-        .transport_failure()
-        .is_some_and(RemoteTransportFailure::is_retryable_kind)
-}
-
-/// Why [`LocalAgentHandle::call_through_remote_attachment`] failed.
-#[derive(Debug)]
-pub(crate) enum RemoteAttachmentCallError<E> {
-    /// The dead attachment could not be replaced.
-    Replace(RemoteSessionConnectError),
-    /// The call failed (on the replacement, when there was one).
-    Failed(E),
-}
-
 // ── Connect error ───────────────────────────────────────────────────────
 
 /// Typed connect failure. Codes are stable strings aligned with plan §13 so
@@ -915,6 +887,9 @@ impl LocalAgentHandle {
             if let Some(snapshot) = reuse_snapshot
                 && bookmark.is_some()
                 && session_ref.remote_node_id() == Some(node_id.as_str())
+                && self
+                    .verify_reused_attachment(session_id, &session_ref, snapshot, options.reason)
+                    .await?
             {
                 let id = snapshot.attachment_id;
                 log::info!(
@@ -951,6 +926,8 @@ impl LocalAgentHandle {
             .ok_or_else(|| RemoteSessionConnectError::MeshUnavailable {
                 node_id: node_id.clone(),
             })?;
+
+        self.ensure_attachment_watch_task(&mesh);
 
         // Network work starts here: refuse if this session failed recently.
         self.check_connect_cooldown(session_id, options.reason)?;
@@ -1002,6 +979,84 @@ impl LocalAgentHandle {
                 })
             }
         }
+    }
+
+    /// Whether a reusable attachment may be kept. An attachment whose
+    /// connection to the owner was lost is first checked with the owner: it
+    /// stays if the owner still serves the session and still delivers events to
+    /// this attachment, and is replaced if the owner answers "not running" (it
+    /// restarted, or the id belongs to another actor) or "not subscribed". Any
+    /// other failure leaves the attachment marked and is returned. The check is
+    /// network work, so it respects the session's connect cooldown.
+    async fn verify_reused_attachment(
+        &self,
+        session_id: &str,
+        session_ref: &SessionActorRef,
+        snapshot: &crate::agent::session_registry::RemoteAttachmentSnapshot,
+        reason: RemoteConnectReason,
+    ) -> Result<bool, RemoteSessionConnectError> {
+        use querymt_remote::RemoteTransportFailureKind;
+        if !snapshot.unverified {
+            return Ok(true);
+        }
+        self.check_connect_cooldown(session_id, reason)?;
+        let attachment_id = snapshot.attachment_id;
+        let span = tracing::info_span!(
+            "remote.session.attach.verify",
+            session_id,
+            attachment_id,
+            result = tracing::field::Empty,
+        );
+        async {
+            let status = session_ref
+                .verify_attachment(attachment_id, snapshot.relay_dht_name.clone())
+                .await;
+            let span = tracing::Span::current();
+            match status {
+                Ok(status) if status.subscribed => {
+                    span.record("result", "kept");
+                    // A connection loss recorded while the owner answered
+                    // keeps the mark: the next use verifies again.
+                    self.registry.lock().await.mark_remote_attachment_verified(
+                        session_id,
+                        attachment_id,
+                        snapshot.outages,
+                    );
+                    Ok(true)
+                }
+                Ok(_) => {
+                    span.record("result", "delivery_ended");
+                    log::info!(
+                        "remote session {session_id} connect: owner ended event delivery to \
+                         attachment_id={attachment_id}; replacing it"
+                    );
+                    Ok(false)
+                }
+                Err(AgentError::MeshAccessDenied) => Err(RemoteSessionConnectError::AccessDenied),
+                Err(error) => match error.transport_failure() {
+                    Some(failure)
+                        if failure.kind == RemoteTransportFailureKind::ActorUnavailable =>
+                    {
+                        span.record("result", "actor_not_running");
+                        log::info!(
+                            "remote session {session_id} connect: owner no longer runs the actor \
+                             of attachment_id={attachment_id}; replacing it"
+                        );
+                        Ok(false)
+                    }
+                    failure => {
+                        span.record("result", "failed");
+                        Err(RemoteSessionConnectError::HealthCheckFailed {
+                            session_id: session_id.to_string(),
+                            transport: failure.cloned(),
+                            message: error.to_string(),
+                        })
+                    }
+                },
+            }
+        }
+        .instrument(span)
+        .await
     }
 
     /// Recovery stages: handoff short-circuit → scoped DHT lookup →
@@ -1535,59 +1590,6 @@ impl LocalAgentHandle {
         })
     }
 
-    /// Run `call` through a connected remote session.
-    ///
-    /// A reused attachment can outlive the actor it points to (the owner
-    /// restarted before the link was seen to die). When `call` fails on a
-    /// reused attachment and `dead` says the failure shows that, the
-    /// attachment is replaced once and `call` repeated on the replacement.
-    /// A freshly installed attachment passed its health check moments ago, so
-    /// its failures are returned as they are.
-    ///
-    /// Returns the value and the session it was obtained through.
-    pub(crate) async fn call_through_remote_attachment<T, E, F, Fut>(
-        &self,
-        session_id: &str,
-        purpose: &str,
-        connected: ConnectedRemoteSession,
-        windowed: bool,
-        dead: impl Fn(&E) -> bool,
-        mut call: F,
-    ) -> Result<(T, ConnectedRemoteSession), RemoteAttachmentCallError<E>>
-    where
-        E: std::fmt::Display,
-        F: FnMut(ConnectedRemoteSession) -> Fut,
-        Fut: std::future::Future<Output = Result<T, E>>,
-    {
-        let error = match call(connected.clone()).await {
-            Ok(value) => return Ok((value, connected)),
-            Err(error) if connected.outcome == RemoteConnectOutcome::Reused && dead(&error) => {
-                error
-            }
-            Err(error) => return Err(RemoteAttachmentCallError::Failed(error)),
-        };
-        log::info!(
-            "remote session {session_id} {purpose}: reused attachment_id={} failed ({error}); \
-             replacing it",
-            connected.attachment_id,
-        );
-        let recovered = self
-            .replace_failed_remote_attachment(
-                session_id,
-                connected.attachment_id,
-                connected.session_ref.remote_node_id(),
-                windowed,
-            )
-            .await
-            .map_err(RemoteAttachmentCallError::Replace)?;
-        // `recovered` may itself be `Reused` when another caller installed a
-        // newer generation meanwhile; the call is not repeated a second time.
-        match call(recovered.clone()).await {
-            Ok(value) => Ok((value, recovered)),
-            Err(error) => Err(RemoteAttachmentCallError::Failed(error)),
-        }
-    }
-
     /// Make a connected remote session's recent history local before a load
     /// reads the journal (the sync barrier).
     ///
@@ -1614,7 +1616,15 @@ impl LocalAgentHandle {
                 &bookmark.node_id,
                 &bookmark.peer_label,
             );
+            // `open` sends at least one chunk request, which the owner
+            // authorises: its success is the history authorisation of this
+            // load, its denial is recorded by the request itself.
+            let generation = state.denial_generation();
             sync.open(windowed).await?;
+            state.note_history_authorization(generation);
+            if state.history_denied() {
+                return Err(crate::error::AgentError::MeshAccessDenied);
+            }
             // The fill outlives this load: a root span of its own, linked to
             // the load that started it instead of keeping the load's span open.
             let fill_span = tracing::info_span!(
@@ -1634,16 +1644,13 @@ impl LocalAgentHandle {
             );
         }
         state.wait_synced().await;
-        if connected.outcome != RemoteConnectOutcome::Reused {
-            // A fresh attachment passed this check moments ago; a denial its
-            // backfill met since then is recorded in `state`.
-            return if state.history_denied() {
-                Err(crate::error::AgentError::MeshAccessDenied)
-            } else {
-                Ok(())
-            };
+        // A fresh attachment passed the access check moments ago; a denial its
+        // backfill met since then is recorded in `state`.
+        if state.history_denied() {
+            Err(crate::error::AgentError::MeshAccessDenied)
+        } else {
+            Ok(())
         }
-        Self::authorize_remote_history(&state, &connected.session_ref).await
     }
 
     pub(super) async fn authorize_remote_history(
@@ -2375,8 +2382,7 @@ mod tests {
             .save_remote_session_bookmark(&test_bookmark(session_id, &peer))
             .await
             .unwrap();
-        let session_ref =
-            SessionActorRef::remote(remote, "test-node".into(), "test-session".into());
+        let session_ref = SessionActorRef::remote(remote, "test-node".into(), session_id.into());
 
         // Attach: one sync transfers the history.
         let sync = crate::agent::remote::event_backfill::RemoteSync::new(
@@ -3014,7 +3020,7 @@ mod tests {
     /// old session actor. Loading through that reused attachment must replace
     /// it and load again instead of failing with `remote_transfer_failed`.
     #[tokio::test]
-    async fn load_replaces_reused_attachment_whose_owner_actor_is_gone() {
+    async fn session_load_after_the_owner_restarted() {
         use crate::agent::remote::scope::{MeshScopeId, scoped_session};
         use crate::agent::remote::test_helpers::fixtures::get_test_mesh;
         use crate::session::projection::NewDurableEvent;
@@ -3104,20 +3110,10 @@ mod tests {
             dead.transport_failure().map(|failure| failure.kind),
             Some(querymt_remote::RemoteTransportFailureKind::ActorUnavailable),
         );
-        assert!(stale.reused_attachment_failed(&dead));
-        let fresh = ConnectedRemoteSession {
-            outcome: RemoteConnectOutcome::Resumed,
-            ..stale
-        };
         assert!(
-            !fresh.reused_attachment_failed(&dead),
-            "a freshly verified attachment is not replaced again"
+            dead.transport_failure()
+                .is_some_and(|f| f.is_retryable_kind())
         );
-        assert!(!fresh.reused_attachment_failed(&AgentError::MeshAccessDenied));
-        let stale = ConnectedRemoteSession {
-            outcome: RemoteConnectOutcome::Reused,
-            ..fresh
-        };
 
         let config_calls = AtomicUsize::new(0);
         let (snapshot, (), config) = viewer
@@ -3140,8 +3136,8 @@ mod tests {
         assert_eq!(config, vec![1]);
         assert_eq!(
             config_calls.load(Ordering::SeqCst),
-            2,
-            "the whole load is repeated on the replacement attachment"
+            1,
+            "only the sync step is repeated on the replacement attachment"
         );
         let current = viewer
             .registry
@@ -3160,6 +3156,434 @@ mod tests {
         crate::agent::session_registry::cleanup_installed_remote_attachment(attachment, true).await;
         mesh.deregister_actor(&published);
         after_restart.kill();
+    }
+
+    /// A viewer attached to a session whose owner can be restarted. The owner's
+    /// session is found through its DHT publication, so the fixture does not
+    /// depend on a node-manager name (see `session_load_after_the_owner_restarted`).
+    struct RestartingOwner {
+        mesh: crate::agent::remote::MeshHandle,
+        owner: LocalAgentHandle,
+        viewer: LocalAgentHandle,
+        session_id: String,
+        published: String,
+        actor: kameo::actor::ActorRef<SessionActor>,
+        first: ConnectedRemoteSession,
+        _dirs: (tempfile::TempDir, tempfile::TempDir),
+    }
+
+    impl RestartingOwner {
+        async fn attached() -> Self {
+            use crate::agent::remote::scope::{MeshScopeId, scoped_session};
+            use crate::session::projection::NewDurableEvent;
+
+            let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .clone();
+            let (owner, _owner_storage, owner_dir) = handle_with_real_storage().await;
+            let (viewer, storage, viewer_dir) = handle_with_real_storage().await;
+            viewer.set_mesh(mesh.clone());
+            let node_id = mesh.peer_id().to_string();
+            let session_id = owner
+                .config
+                .provider
+                .history_store()
+                .create_session(Some("owner session".into()), None, None, None)
+                .await
+                .unwrap()
+                .public_id;
+            let published = scoped_session(&MeshScopeId::lan_default(), &session_id);
+            owner
+                .config
+                .event_sink
+                .journal()
+                .append_durable(&NewDurableEvent {
+                    session_id: session_id.clone(),
+                    origin: querymt_agent_core::events::EventOrigin::Local,
+                    source_node: None,
+                    source_node_id: None,
+                    source_seq: None,
+                    session_seq: None,
+                    kind: AgentEventKind::PromptReceived {
+                        slash_command: None,
+                        content: "before owner restart".into(),
+                        message_id: None,
+                    },
+                })
+                .await
+                .unwrap();
+            storage
+                .session_store()
+                .save_remote_session_bookmark(&test_bookmark(&session_id, &node_id))
+                .await
+                .unwrap();
+            let actor = Self::spawn_actor(&owner, &mesh, &session_id);
+            mesh.register_actor(actor.clone(), published.clone()).await;
+            let first = viewer
+                .ensure_remote_session_connected(&session_id, None, RemoteConnectReason::Open)
+                .await
+                .unwrap();
+            viewer
+                .sync_remote_for_load(&session_id, &first, false)
+                .await
+                .unwrap();
+            Self {
+                mesh,
+                owner,
+                viewer,
+                session_id,
+                published,
+                actor,
+                first,
+                _dirs: (owner_dir, viewer_dir),
+            }
+        }
+
+        fn spawn_actor(
+            owner: &LocalAgentHandle,
+            mesh: &crate::agent::remote::MeshHandle,
+            session_id: &str,
+        ) -> kameo::actor::ActorRef<SessionActor> {
+            SessionActor::spawn(
+                SessionActor::new(
+                    owner.config.clone(),
+                    session_id.to_string(),
+                    SessionRuntime::new(
+                        None,
+                        Default::default(),
+                        crate::agent::core::McpToolState::empty(),
+                    ),
+                )
+                .with_mesh(Some(mesh.clone())),
+            )
+        }
+
+        /// The owner stops serving the session: the old actor is gone.
+        async fn stop_owner_actor(&self) {
+            self.mesh.deregister_actor(&self.published);
+            self.actor.kill();
+            self.actor.wait_for_shutdown().await;
+        }
+
+        /// The owner restarts: the old actor is gone and a new one is
+        /// published under the session's name.
+        async fn restart_owner(&mut self) {
+            self.stop_owner_actor().await;
+            self.actor = Self::spawn_actor(&self.owner, &self.mesh, &self.session_id);
+            self.mesh
+                .register_actor(self.actor.clone(), self.published.clone())
+                .await;
+        }
+
+        async fn installed(&self) -> crate::agent::session_registry::RemoteAttachmentSnapshot {
+            self.viewer
+                .registry
+                .lock()
+                .await
+                .remote_attachment(&self.session_id)
+                .expect("an attachment is installed")
+        }
+
+        async fn mark_unverified(&self) {
+            let node = self.mesh.peer_id().to_string();
+            let marked = self
+                .viewer
+                .registry
+                .lock()
+                .await
+                .mark_remote_attachments_unverified(Some(&node));
+            assert_eq!(marked, 1);
+        }
+
+        async fn emit_on_owner(&self, content: &str) {
+            self.owner
+                .config
+                .emit_event_persisted(
+                    &self.session_id,
+                    AgentEventKind::PromptReceived {
+                        slash_command: None,
+                        content: content.into(),
+                        message_id: None,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+
+        async fn clean_up(self) {
+            if let Some(attachment) = self
+                .viewer
+                .registry
+                .lock()
+                .await
+                .take_remote_attachment(&self.session_id)
+            {
+                crate::agent::session_registry::cleanup_installed_remote_attachment(
+                    attachment, true,
+                )
+                .await;
+            }
+            self.mesh.deregister_actor(&self.published);
+            self.actor.kill();
+        }
+    }
+
+    #[tokio::test]
+    async fn mode_change_after_the_owner_restarted() {
+        use crate::agent::core::AgentMode;
+        use crate::agent::handle::session_operation::SessionOperation;
+
+        let mut fixture = RestartingOwner::attached().await;
+        fixture.restart_owner().await;
+
+        fixture
+            .viewer
+            .execute_session_operation(
+                &fixture.session_id,
+                SessionOperation::SetMode,
+                |session_ref| Box::pin(session_ref.set_mode(AgentMode::Plan)),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("mode change after owner restart failed: {error:?}"));
+
+        assert_eq!(
+            fixture
+                .actor
+                .ask(crate::agent::messages::GetMode)
+                .await
+                .unwrap(),
+            AgentMode::Plan
+        );
+        assert_ne!(
+            fixture.installed().await.attachment_id,
+            fixture.first.attachment_id
+        );
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn session_no_longer_exists_on_the_owner() {
+        use crate::agent::core::AgentMode;
+        use crate::agent::handle::session_operation::{SessionOperation, SessionOperationError};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let fixture = RestartingOwner::attached().await;
+        fixture.stop_owner_actor().await;
+
+        let attempts = AtomicUsize::new(0);
+        let result = fixture
+            .viewer
+            .execute_session_operation(
+                &fixture.session_id,
+                SessionOperation::SetMode,
+                |session_ref| {
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                    Box::pin(session_ref.set_mode(AgentMode::Plan))
+                },
+            )
+            .await;
+        assert!(
+            matches!(result, Err(SessionOperationError::Connect(_))),
+            "the error of the failed replacement is returned: {result:?}"
+        );
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            1,
+            "no repeat without a replacement"
+        );
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn attachment_not_used_after_the_outage() {
+        let fixture = RestartingOwner::attached().await;
+        let (events, rx) = tokio::sync::broadcast::channel(8);
+        let started = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let watch = tokio::spawn(crate::agent::handle::remote_mesh::watch_attachments(
+            rx,
+            fixture.viewer.registry.clone(),
+            started,
+        ));
+        // Another peer's connection ending changes nothing.
+        events
+            .send(crate::agent::remote::mesh::PeerEvent::Expired(
+                libp2p::PeerId::random(),
+            ))
+            .unwrap();
+        events
+            .send(crate::agent::remote::mesh::PeerEvent::Expired(
+                *fixture.mesh.peer_id(),
+            ))
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !fixture.installed().await.unverified {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the attachment is marked unverified");
+        let installed = fixture.installed().await;
+        assert_eq!(installed.attachment_id, fixture.first.attachment_id);
+        assert!(installed.unverified);
+        watch.abort();
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn verify_attachment_reports_live_and_ended_delivery() {
+        let fixture = RestartingOwner::attached().await;
+        let installed = fixture.installed().await;
+        let session_ref = installed.session_ref.clone();
+        let name = installed.relay_dht_name.clone();
+
+        let live = session_ref
+            .verify_attachment(installed.attachment_id, name.clone())
+            .await
+            .unwrap();
+        assert!(live.subscribed);
+        let other_name = session_ref
+            .verify_attachment(installed.attachment_id, "other-name".into())
+            .await
+            .unwrap();
+        assert!(!other_name.subscribed, "the relay name must match");
+        let other_relay = session_ref
+            .verify_attachment(installed.attachment_id + 1, name.clone())
+            .await
+            .unwrap();
+        assert!(!other_relay.subscribed);
+
+        session_ref
+            .unsubscribe_events(installed.attachment_id, name.clone())
+            .await
+            .unwrap();
+        let ended = session_ref
+            .verify_attachment(installed.attachment_id, name)
+            .await
+            .unwrap();
+        assert!(!ended.subscribed, "an unsubscribed relay is not live");
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn owner_restarted_while_a_session_was_attached() {
+        let mut fixture = RestartingOwner::attached().await;
+        let mut live = fixture.viewer.config.event_sink.fanout().subscribe();
+        fixture.mark_unverified().await;
+        fixture.restart_owner().await;
+        fixture.emit_on_owner("after owner restart").await;
+
+        let connected = fixture
+            .viewer
+            .ensure_remote_session_connected(&fixture.session_id, None, RemoteConnectReason::Open)
+            .await
+            .unwrap();
+        assert_ne!(connected.outcome, RemoteConnectOutcome::Reused);
+        assert_ne!(connected.attachment_id, fixture.first.attachment_id);
+        let (snapshot, (), ()) = fixture
+            .viewer
+            .load_connected_remote_session(
+                &fixture.session_id,
+                connected,
+                None,
+                || async {},
+                || async { Ok::<(), agent_client_protocol::Error>(()) },
+            )
+            .await
+            .unwrap_or_else(|error| panic!("load after owner restart failed: {error:?}"));
+        let text = snapshot.to_string();
+        assert!(text.contains("before owner restart"));
+        assert!(
+            text.contains("after owner restart"),
+            "events produced after the restart are loaded"
+        );
+
+        fixture.emit_on_owner("live after replacement").await;
+        let delivered = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let event = live.recv().await.unwrap();
+                if matches!(
+                    event.kind(),
+                    AgentEventKind::PromptReceived { content, .. } if content == "live after replacement"
+                ) {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert!(
+            delivered.is_ok(),
+            "later events reach connected clients as live updates"
+        );
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn connection_lost_while_the_owner_kept_running() {
+        let fixture = RestartingOwner::attached().await;
+        fixture.mark_unverified().await;
+        let probe = crate::agent::load_telemetry::LoadProbe::start();
+
+        let connected = fixture
+            .viewer
+            .ensure_remote_session_connected(&fixture.session_id, None, RemoteConnectReason::Open)
+            .await
+            .unwrap();
+        assert_eq!(connected.outcome, RemoteConnectOutcome::Reused);
+        assert_eq!(connected.attachment_id, fixture.first.attachment_id);
+        let installed = fixture.installed().await;
+        assert!(
+            !installed.unverified,
+            "a verified attachment is not checked again"
+        );
+        fixture
+            .viewer
+            .sync_remote_for_load(&fixture.session_id, &connected, false)
+            .await
+            .unwrap();
+        let (requests, events) = probe.mesh_delta();
+        assert_eq!(requests, 1, "one history request: the incremental sync");
+        assert_eq!(events, 0, "no history crosses the mesh again");
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn owner_stopped_delivering_events_during_the_outage() {
+        let fixture = RestartingOwner::attached().await;
+        let mut live = fixture.viewer.config.event_sink.fanout().subscribe();
+        let installed = fixture.installed().await;
+        // The owner ended this attachment's delivery but still serves the session.
+        installed
+            .session_ref
+            .unsubscribe_events(installed.attachment_id, installed.relay_dht_name.clone())
+            .await
+            .unwrap();
+        fixture.mark_unverified().await;
+
+        let connected = fixture
+            .viewer
+            .ensure_remote_session_connected(&fixture.session_id, None, RemoteConnectReason::Open)
+            .await
+            .unwrap();
+        assert_ne!(connected.attachment_id, fixture.first.attachment_id);
+
+        fixture.emit_on_owner("live after replacement").await;
+        let delivered = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let event = live.recv().await.unwrap();
+                if matches!(
+                    event.kind(),
+                    AgentEventKind::PromptReceived { content, .. } if content == "live after replacement"
+                ) {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert!(
+            delivered.is_ok(),
+            "later events reach connected clients as live updates"
+        );
+        fixture.clean_up().await;
     }
 
     #[tokio::test]

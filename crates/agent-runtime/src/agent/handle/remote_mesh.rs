@@ -372,6 +372,27 @@ impl LocalAgentHandle {
         );
     }
 
+    /// Start (once per mesh) the task that marks remote attachments
+    /// unverified when the connection to their owner is lost: the owner may
+    /// have restarted or ended the event delivery meanwhile, and the holder
+    /// gets no other signal. A lagged receiver may have missed any peer, so
+    /// it marks every remote attachment.
+    #[cfg(feature = "remote")]
+    pub(super) fn ensure_attachment_watch_task(&self, mesh: &crate::agent::remote::MeshHandle) {
+        if self
+            .attachment_watch_started
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        tokio::spawn(watch_attachments(
+            mesh.subscribe_peer_events(),
+            Arc::clone(&self.registry),
+            Arc::clone(&self.attachment_watch_started),
+        ));
+    }
+
     #[cfg(feature = "remote")]
     pub(super) fn ensure_remote_node_cache_invalidation_task(
         &self,
@@ -417,5 +438,40 @@ impl LocalAgentHandle {
                 }
             }
         });
+    }
+}
+
+/// Mark attachments unverified as their owners' connections are lost (see
+/// [`LocalAgentHandle::ensure_attachment_watch_task`]). Ends when the channel
+/// closes, and then lets a later connect start the watch again.
+#[cfg(feature = "remote")]
+pub(super) async fn watch_attachments(
+    mut rx: tokio::sync::broadcast::Receiver<crate::agent::remote::mesh::PeerEvent>,
+    registry: Arc<tokio::sync::Mutex<crate::agent::session_registry::SessionRegistry>>,
+    started: Arc<std::sync::atomic::AtomicBool>,
+) {
+    loop {
+        let node = match rx.recv().await {
+            Ok(crate::agent::remote::mesh::PeerEvent::Expired(peer_id)) => {
+                Some(peer_id.to_string())
+            }
+            Ok(_) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                started.store(false, Ordering::SeqCst);
+                break;
+            }
+        };
+        let marked = registry
+            .lock()
+            .await
+            .mark_remote_attachments_unverified(node.as_deref());
+        if marked > 0 {
+            tracing::info!(
+                node = node.as_deref().unwrap_or("all"),
+                marked,
+                "connection to owner lost; attachments will be verified on next use"
+            );
+        }
     }
 }

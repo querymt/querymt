@@ -1061,7 +1061,7 @@ mod event_forwarder_stub {
 #[cfg(all(test, feature = "remote"))]
 mod node_manager_tests {
     use super::*;
-    use crate::agent::messages::{GetEventStream, GetMode};
+    use crate::agent::messages::GetMode;
     use crate::agent::remote::node_manager::{
         AdmissionRequest, AdmissionResponse, CreateRemoteSchedule, CreateRemoteSession,
         DeleteRemoteSchedule, ForkRemoteSession, GetNodeInfo, ListRemoteSchedules,
@@ -2088,6 +2088,56 @@ mod node_manager_tests {
     }
 
     #[tokio::test]
+    async fn paged_history_request_from_another_node() {
+        use crate::agent::messages::{ForSession, GetEventStream, GetEventStreamSince};
+        use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
+        use querymt_remote::mesh_ingress::MeshIngress;
+
+        let (mesh, session, peer, _dir) = session_owner_fixture(TEST_SESSION).await;
+        let ingress = mesh.inbound_router().unwrap();
+        let request = |message_remote_id: &'static str, payload: Vec<u8>| SwarmRequest::Ask {
+            actor_id: session.id(),
+            actor_remote_id: "querymt::SessionActor".into(),
+            message_remote_id: message_remote_id.into(),
+            payload,
+            mailbox_timeout: None,
+            reply_timeout: None,
+            immediate: false,
+        };
+        let since = request(
+            "querymt::GetEventStreamSince",
+            rmp_serde::to_vec_named(&ForSession {
+                session_id: TEST_SESSION.to_string(),
+                message: GetEventStreamSince {
+                    after_source_seq: None,
+                    limit: 10,
+                },
+            })
+            .unwrap(),
+        );
+        let whole = request(
+            "querymt::GetEventStream",
+            rmp_serde::to_vec_named(&ForSession {
+                session_id: TEST_SESSION.to_string(),
+                message: GetEventStream,
+            })
+            .unwrap(),
+        );
+        for removed in [since, whole] {
+            // The owner answers "unknown message" and returns no events.
+            assert!(
+                matches!(
+                    ingress.handle_v1(peer, removed).await,
+                    Ok(SwarmResponse::Ask(Err(
+                        RemoteSendError::UnknownMessage { .. }
+                    )))
+                ),
+                "a removed paged history request is not served"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn session_request_without_a_session_id() {
         use crate::agent::messages::SetMode;
         use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
@@ -2121,10 +2171,284 @@ mod node_manager_tests {
         assert_eq!(local.get_mode().await.unwrap(), before);
     }
 
+    /// A holder's request to a session actor that has stopped is refused as not
+    /// delivered, through the sharing protocol and the owner's ingress; the
+    /// recovery engine replaces the attachment on this failure.
+    #[tokio::test]
+    async fn holder_request_to_a_stopped_session_actor_is_not_delivered() {
+        use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
+        use querymt_remote::{DeliveryCertainty, NodeId, RemoteTransportFailureKind};
+
+        let (config, dir) = test_agent_config().await;
+        let mesh = bootstrap_guarded_lan(&dir).await;
+        let peer = *mesh.peer_id();
+        let store = mesh.quota_store().unwrap();
+        let key = PeerGrantKey {
+            host: NodeId::from_peer_id(peer),
+            peer: NodeId::from_peer_id(peer),
+        };
+        let initial = store.grant(&key).await.unwrap();
+        store
+            .replace_grant(
+                &key,
+                initial.revision,
+                PeerGrant::Custom {
+                    sessions: true,
+                    filesystem: false,
+                    shell: false,
+                    providers: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let (SessionActorRef::Local(session), id) =
+            spawn_test_session_with_id(config.clone(), "stopped-owner-actor").await
+        else {
+            panic!("expected local fixture");
+        };
+        crate::agent::remote::remote_actor_impl::register_session_routes(&mesh, &session, &id);
+        let holder = SessionActorRef::Remote(crate::agent::remote::actor_ref::RemoteSession {
+            actor_ref: session.clone().into_remote_ref().await,
+            peer_label: "owner".into(),
+            remote_node_id: Some(peer.to_string()),
+            mesh: Some(Arc::new(mesh.clone())),
+            session_id: id.clone(),
+        });
+
+        holder.get_mode().await.expect("the live actor answers");
+        session.kill();
+        session.wait_for_shutdown().await;
+        let failure = holder
+            .get_mode()
+            .await
+            .unwrap_err()
+            .transport_failure()
+            .cloned()
+            .expect("a typed transport failure");
+        assert_eq!(
+            failure.kind,
+            RemoteTransportFailureKind::ActorUnavailable,
+            "{failure:?}"
+        );
+        assert_eq!(failure.delivery, DeliveryCertainty::NotDelivered);
+    }
+
+    /// A viewer holding an attachment to a session of a guarded owner: the
+    /// holder's requests reach the owner's ingress as the sharing protocol
+    /// delivers them, so the owner's grant decides them.
+    struct ReusedAttachment {
+        viewer: crate::agent::handle::LocalAgentHandle,
+        owner: Arc<AgentConfig>,
+        session: kameo::actor::ActorRef<SessionActor>,
+        id: String,
+        connected: crate::agent::handle::remote_connect::ConnectedRemoteSession,
+        store: Arc<dyn querymt_remote::peer_access::quota::QuotaStore>,
+        key: querymt_remote::peer_access::PeerGrantKey,
+        grant: querymt_remote::peer_access::PeerGrant,
+        revision: Uuid,
+        _dirs: (TempDir, TempDir),
+    }
+
+    impl ReusedAttachment {
+        async fn new(name: &str) -> Self {
+            use crate::agent::handle::remote_connect::{
+                ConnectedRemoteSession, RemoteConnectOutcome,
+            };
+            use querymt_remote::NodeId;
+            use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
+
+            let (owner, owner_dir) = test_agent_config().await;
+            let mesh = bootstrap_guarded_lan(&owner_dir).await;
+            let peer = *mesh.peer_id();
+            let store = mesh.quota_store().unwrap();
+            let key = PeerGrantKey {
+                host: NodeId::from_peer_id(peer),
+                peer: NodeId::from_peer_id(peer),
+            };
+            let grant = PeerGrant::Custom {
+                sessions: true,
+                filesystem: false,
+                shell: false,
+                providers: vec![],
+            };
+            let initial = store.grant(&key).await.unwrap();
+            let allowed = store
+                .replace_grant(&key, initial.revision, grant.clone())
+                .await
+                .unwrap();
+            let (SessionActorRef::Local(session), id) =
+                spawn_test_session_with_id(owner.clone(), name).await
+            else {
+                panic!("expected local fixture");
+            };
+            crate::agent::remote::remote_actor_impl::register_session_routes(&mesh, &session, &id);
+            let (viewer_config, viewer_dir) = test_agent_config().await;
+            let viewer = crate::agent::handle::LocalAgentHandle::from_config(viewer_config);
+            let session_ref =
+                SessionActorRef::Remote(crate::agent::remote::actor_ref::RemoteSession {
+                    actor_ref: session.clone().into_remote_ref().await,
+                    peer_label: "owner".into(),
+                    remote_node_id: Some(peer.to_string()),
+                    mesh: Some(Arc::new(mesh.clone())),
+                    session_id: id.clone(),
+                });
+            let connected = ConnectedRemoteSession {
+                session_ref,
+                attachment_id: 1,
+                bookmark: Some(crate::session::store::RemoteSessionBookmark {
+                    session_id: id.clone(),
+                    node_id: peer.to_string(),
+                    peer_label: "owner".into(),
+                    cwd: None,
+                    created_at: 0,
+                    title: None,
+                    fork_origin: None,
+                }),
+                outcome: RemoteConnectOutcome::Reused,
+            };
+            Self {
+                viewer,
+                owner,
+                session,
+                id,
+                connected,
+                store: store.clone(),
+                key,
+                grant,
+                revision: allowed.revision,
+                _dirs: (owner_dir, viewer_dir),
+            }
+        }
+
+        async fn emit_on_owner(&self, count: usize) {
+            for _ in 0..count {
+                self.owner
+                    .emit_event_persisted(&self.id, AgentEventKind::SessionCreated)
+                    .await
+                    .unwrap();
+            }
+        }
+
+        async fn load(&self) -> Result<(), crate::error::AgentError> {
+            self.viewer
+                .sync_remote_for_load(&self.id, &self.connected, false)
+                .await
+        }
+    }
+
+    #[tokio::test]
+    async fn reopening_while_attached_asks_the_owner_once() {
+        let fixture = ReusedAttachment::new("reopen-once").await;
+        fixture.emit_on_owner(3).await;
+        fixture.load().await.expect("the first load");
+
+        // The attachment is still active and the owner has nothing new.
+        let probe = crate::agent::load_telemetry::LoadProbe::start();
+        fixture.load().await.expect("the reopening");
+        let (requests, events) = probe.mesh_delta();
+        assert_eq!(requests, 1, "one history request for the load");
+        assert_eq!(events, 0, "no event crosses the mesh again");
+        fixture.session.kill();
+    }
+
+    #[tokio::test]
+    async fn reopening_while_still_attached() {
+        let fixture = ReusedAttachment::new("reopen-attached").await;
+        fixture.emit_on_owner(3).await;
+        fixture.load().await.expect("the first load");
+        let held = || async {
+            fixture
+                .viewer
+                .config
+                .event_sink
+                .journal()
+                .load_remote_history(
+                    &fixture.id,
+                    &fixture.connected.bookmark.as_ref().unwrap().node_id,
+                )
+                .await
+                .unwrap()
+                .len()
+        };
+        let before = held().await;
+
+        // The attachment stays active while the owner gains events.
+        fixture.emit_on_owner(4).await;
+        fixture.load().await.expect("the reopening");
+        assert_eq!(held().await, before + 4, "the load includes the new events");
+        fixture.session.kill();
+    }
+
+    /// A gap in the events relayed live is repaired with chunked requests: the
+    /// owner serves no other history message.
+    #[tokio::test]
+    async fn gap_in_the_live_relay() {
+        let fixture = ReusedAttachment::new("relay-gap").await;
+        fixture.emit_on_owner(5).await;
+        let node_id = fixture.connected.bookmark.as_ref().unwrap().node_id.clone();
+        let sink = fixture.viewer.config.event_sink.clone();
+        let tip = crate::agent::remote::event_backfill::recover_source_gap(
+            &sink,
+            &fixture.connected.session_ref,
+            &fixture.id,
+            &node_id,
+            "owner",
+            0,
+            None,
+        )
+        .await
+        .expect("the gap is fetched with chunk requests");
+        let owner_tip = fixture
+            .owner
+            .event_sink
+            .journal()
+            .max_stream_seq(&fixture.id)
+            .await
+            .unwrap();
+        assert_eq!(tip, owner_tip);
+        let held = sink
+            .journal()
+            .load_session_stream(&fixture.id, None, None)
+            .await
+            .unwrap();
+        assert_eq!(held.len() as i64, owner_tip);
+        fixture.session.kill();
+    }
+
+    #[tokio::test]
+    async fn owner_denies_history_on_a_reused_attachment() {
+        use crate::error::AgentError;
+        use querymt_remote::peer_access::PeerGrant;
+
+        let fixture = ReusedAttachment::new("reopen-denied").await;
+        fixture.emit_on_owner(3).await;
+        fixture.load().await.expect("the first load");
+
+        let revoked = fixture
+            .store
+            .replace_grant(&fixture.key, fixture.revision, PeerGrant::None)
+            .await
+            .unwrap();
+        let error = fixture.load().await.expect_err("history is denied");
+        assert!(matches!(error, AgentError::MeshAccessDenied), "{error:?}");
+
+        // The denial holds, rather than being answered from the local copy,
+        // until the owner permits the read again.
+        let error = fixture.load().await.expect_err("still denied");
+        assert!(matches!(error, AgentError::MeshAccessDenied), "{error:?}");
+        fixture
+            .store
+            .replace_grant(&fixture.key, revoked.revision, fixture.grant.clone())
+            .await
+            .unwrap();
+        fixture.load().await.expect("loads again once permitted");
+        fixture.session.kill();
+    }
+
     #[tokio::test]
     async fn v1_subscription_survives_quota_edits_but_not_revocation() {
         use crate::agent::messages::{
-            EventStreamPage, GetEventStreamSince, SubscribeEvents, UnsubscribeEvents,
+            EventStreamChunk, GetEventStreamChunk, SubscribeEvents, UnsubscribeEvents,
         };
         use crate::agent::remote::EventRelayActor;
         use crate::agent::remote::event_relay::RelayLagged;
@@ -2202,9 +2526,12 @@ mod node_manager_tests {
         let replay = || {
             session_ask(
                 session.id(),
-                &GetEventStreamSince {
+                &GetEventStreamChunk {
                     after_source_seq: None,
-                    limit: 10,
+                    before_source_seq: None,
+                    tail: false,
+                    max_events: 10,
+                    max_bytes: crate::agent::messages::MAX_EVENT_STREAM_CHUNK_BYTES,
                 },
             )
         };
@@ -2288,7 +2615,7 @@ mod node_manager_tests {
         let Ok(SwarmResponse::Ask(Ok(bytes))) = ingress.handle_v1(peer, replay()).await else {
             panic!("a fresh history request must use the current grant");
         };
-        let page: EventStreamPage = rmp_serde::from_slice(&bytes).unwrap();
+        let page: EventStreamChunk = rmp_serde::from_slice(&bytes).unwrap();
         let [event] = page.events.as_slice() else {
             panic!("expected the durable event written after regrant");
         };
@@ -2663,8 +2990,6 @@ mod node_manager_tests {
         let expected_session = BTreeMap::from([
             ("querymt::GetHistory", Sessions),
             ("querymt::GetUserPrompts", Sessions),
-            ("querymt::GetEventStream", Sessions),
-            ("querymt::GetEventStreamSince", Sessions),
             ("querymt::GetEventStreamChunk", Sessions),
             ("querymt::SessionDeliveryBarrier", Sessions),
             ("querymt::GetSessionControl", Sessions),
@@ -2685,6 +3010,7 @@ mod node_manager_tests {
             ("querymt::ReadRemoteFile", Filesystem),
             ("querymt::SubscribeEvents", Sessions),
             ("querymt::UnsubscribeEvents", Sessions),
+            ("querymt::VerifyAttachment", Sessions),
             // Turns carry the peer into the actor, which checks it per turn.
             ("querymt::Prompt", Sessions),
             ("querymt::SubmitSessionInput", Sessions),
@@ -4573,7 +4899,7 @@ mod node_manager_tests {
             .await
             .expect("persist SessionCreated event");
 
-        // Force the wrapper's full-history read to cross a remote page boundary.
+        // More events than one page of the removed paged transfer.
         for _ in 0..crate::agent::messages::MAX_EVENT_STREAM_PAGE_SIZE + 1 {
             config
                 .emit_event_persisted(
@@ -4617,19 +4943,6 @@ mod node_manager_tests {
             other => panic!("expected DirectRemote handoff, got {other:?}"),
         };
 
-        let events: Vec<querymt_agent_core::events::AgentEvent> = tokio::time::timeout(
-            control_timeout,
-            querymt_remote::ask_remote_with_timeout(&session_ref, &GetEventStream, control_timeout),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("GetEventStream outer timeout after {control_timeout:?}"))
-        .unwrap_or_else(|err| match err {
-            RemoteSendError::ReplyTimeout => {
-                panic!("GetEventStream remote reply timed out after {control_timeout:?}")
-            }
-            other => panic!("GetEventStream RPC failed after {control_timeout:?}: {other}"),
-        });
-
         let paged = crate::agent::remote::SessionActorRef::remote(
             session_ref,
             "test-peer".into(),
@@ -4637,17 +4950,25 @@ mod node_manager_tests {
         )
         .get_event_stream()
         .await
-        .expect("paged remote history");
-        assert_eq!(paged.len(), events.len());
-        assert_eq!(
-            paged.iter().map(|event| event.seq).collect::<Vec<_>>(),
-            events.iter().map(|event| event.seq).collect::<Vec<_>>()
-        );
+        .expect("chunked remote history");
+        let events = paged;
         assert!(events.len() > crate::agent::messages::MAX_EVENT_STREAM_PAGE_SIZE);
+        assert!(events.windows(2).all(|pair| pair[0].seq < pair[1].seq));
         assert!(
-            events.iter().any(|e| e.session_id == resp.session_id),
+            events.iter().all(|e| e.session_id == resp.session_id),
             "events should belong to the resumed session"
         );
+        // Every event persisted before the stop is returned, the first one included.
+        let owner_seqs: Vec<i64> = config
+            .event_sink
+            .journal()
+            .load_session_stream(&resp.session_id, None, None)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|event| event.stream_seq)
+            .collect();
+        assert_eq!(events.iter().map(|e| e.seq).collect::<Vec<_>>(), owner_seqs);
     }
 
     /// Sequential resume of the same session must reuse the existing actor

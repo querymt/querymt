@@ -222,6 +222,13 @@ struct RemoteRelayRegistration {
     linked: bool,
     mesh: Option<crate::agent::remote::MeshHandle>,
     matched_scope: Option<MeshScopeId>,
+    /// Set when the connection to the owner was lost after the attachment was
+    /// verified: the owner may have restarted or ended the event delivery.
+    /// Cleared by a successful `VerifyAttachment`.
+    unverified: bool,
+    /// Counts the connection losses that marked this attachment, so a
+    /// verification answered before a later loss does not clear its mark.
+    outages: u64,
 }
 
 /// Read-only metadata for the currently installed remote attachment.
@@ -235,6 +242,14 @@ pub struct RemoteAttachmentSnapshot {
     pub node_id: Option<String>,
     pub peer_label: String,
     pub matched_scope: Option<MeshScopeId>,
+    /// The connection to the owner was lost since the attachment was last
+    /// verified; it is checked before its next use.
+    pub unverified: bool,
+    /// Connection losses recorded for this attachment; passed back to
+    /// [`SessionRegistry::mark_remote_attachment_verified`].
+    pub outages: u64,
+    /// Peer-scoped name of the attachment's event relay, as the owner holds it.
+    pub relay_dht_name: String,
 }
 
 /// Fully prepared control + relay attachment which has not yet been published
@@ -627,7 +642,51 @@ impl SessionRegistry {
             node_id,
             peer_label,
             matched_scope: registration.matched_scope.clone(),
+            unverified: registration.unverified,
+            outages: registration.outages,
+            relay_dht_name: registration.relay_dht_name.clone(),
         })
+    }
+
+    /// Mark the attachments whose owner is `node_id` as unverified. Returns
+    /// how many were marked.
+    #[cfg(feature = "remote")]
+    pub(crate) fn mark_remote_attachments_unverified(&mut self, node_id: Option<&str>) -> usize {
+        let mut marked = 0;
+        for (session_id, registration) in self.relay_actor_ids.iter_mut() {
+            let Some(SessionActorRef::Remote(remote)) = self.sessions.get(session_id) else {
+                continue;
+            };
+            if node_id.is_some_and(|node| remote.remote_node_id.as_deref() != Some(node)) {
+                continue;
+            }
+            registration.outages += 1;
+            if !registration.unverified {
+                registration.unverified = true;
+                marked += 1;
+            }
+        }
+        marked
+    }
+
+    /// Clear the unverified flag of generation `attachment_id`, if it is
+    /// still the installed one and no connection loss was recorded since the
+    /// snapshot (`outages`) the verification started from.
+    #[cfg(feature = "remote")]
+    pub(crate) fn mark_remote_attachment_verified(
+        &mut self,
+        session_id: &str,
+        attachment_id: u64,
+        outages: u64,
+    ) -> bool {
+        if let Some(registration) = self.relay_actor_ids.get_mut(session_id)
+            && registration.relay_actor_id == attachment_id
+            && registration.outages == outages
+        {
+            registration.unverified = false;
+            return true;
+        }
+        false
     }
 
     /// Atomically install a prepared attachment if the generation observed by
@@ -672,6 +731,8 @@ impl SessionRegistry {
                 linked: prepared.linked,
                 mesh: prepared.mesh.clone(),
                 matched_scope: prepared.matched_scope.clone(),
+                unverified: false,
+                outages: 0,
             },
         );
         prepared.armed = false;
@@ -1553,9 +1614,47 @@ mod tests {
                 linked: false,
                 mesh: None,
                 matched_scope: None,
+                unverified: false,
+                outages: 0,
             },
         );
         relay_actor_id
+    }
+
+    /// A verification answered before a later connection loss does not clear
+    /// the mark that loss set.
+    #[cfg(feature = "remote")]
+    #[tokio::test]
+    async fn verification_older_than_the_last_outage_keeps_the_mark() {
+        let mut fixture = RegistryFixture::new().await;
+        let current = install_test_registration(&mut fixture, "remote-session");
+        let mark = |registry: &mut SessionRegistry| {
+            let registration = registry.relay_actor_ids.get_mut("remote-session").unwrap();
+            registration.unverified = true;
+            registration.outages += 1;
+        };
+        mark(&mut fixture.registry);
+        // The verification started from the first outage; a second one
+        // happens before its answer is recorded.
+        mark(&mut fixture.registry);
+        assert!(
+            !fixture
+                .registry
+                .mark_remote_attachment_verified("remote-session", current, 1)
+        );
+        assert!(fixture.registry.relay_actor_ids["remote-session"].unverified);
+        assert!(
+            fixture
+                .registry
+                .mark_remote_attachment_verified("remote-session", current, 2)
+        );
+        assert!(!fixture.registry.relay_actor_ids["remote-session"].unverified);
+        assert!(
+            !fixture
+                .registry
+                .mark_remote_attachment_verified("remote-session", current + 1, 2),
+            "another generation is not cleared"
+        );
     }
 
     #[cfg(feature = "remote")]

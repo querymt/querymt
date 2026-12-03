@@ -30,7 +30,7 @@ use crate::agent::remote::event_relay::{EventRelayActor, RelayLagged, RelayedEve
 use crate::agent::remote::remote_call::{CallTimeouts, RemoteCallError};
 use crate::agent::session_actor::{
     PeerInteraction, PeerTurn, SessionActor, SubscribePeerEvents, TurnAuthority,
-    UnsubscribePeerEvents,
+    UnsubscribePeerEvents, VerifyPeerAttachment,
 };
 use crate::agent::undo::UndoError;
 use crate::error::AgentError;
@@ -291,8 +291,6 @@ pub(crate) fn register_session_history(
     let scope = SessionScope { actor, session_id };
     session_route_read::<messages::GetHistory>(router, scope);
     session_route_read::<messages::GetUserPrompts>(router, scope);
-    session_route_read::<messages::GetEventStream>(router, scope);
-    session_route_read::<messages::GetEventStreamSince>(router, scope);
     session_route_read::<messages::GetEventStreamChunk>(router, scope);
 }
 
@@ -574,6 +572,18 @@ pub(super) fn register_session_subscriptions(
             })
         },
     );
+    session_route::<messages::VerifyAttachment, _, _>(
+        router,
+        scope,
+        InboundAccess::Sessions,
+        FAST_INDEX,
+        |origin, message| {
+            Ok(VerifyPeerAttachment {
+                message,
+                peer: *origin.key().peer.as_peer_id(),
+            })
+        },
+    );
 }
 
 // ── RemoteActor ──────────────────────────────────────────────────────────
@@ -705,16 +715,6 @@ remote_msg_impl!(
     REG_GET_USER_PROMPTS
 );
 remote_msg_impl!(
-    messages::GetEventStream,
-    "querymt::GetEventStream",
-    REG_GET_EVENT_STREAM
-);
-remote_msg_impl!(
-    messages::GetEventStreamSince,
-    "querymt::GetEventStreamSince",
-    REG_GET_EVENT_STREAM_SINCE
-);
-remote_msg_impl!(
     messages::GetEventStreamChunk,
     "querymt::GetEventStreamChunk",
     REG_GET_EVENT_STREAM_CHUNK
@@ -753,6 +753,11 @@ remote_msg_impl!(
     messages::UnsubscribeEvents,
     "querymt::UnsubscribeEvents",
     REG_UNSUBSCRIBE_EVENTS
+);
+remote_msg_impl!(
+    messages::VerifyAttachment,
+    "querymt::VerifyAttachment",
+    REG_VERIFY_ATTACHMENT
 );
 remote_msg_impl!(
     messages::SetPlanningContext,

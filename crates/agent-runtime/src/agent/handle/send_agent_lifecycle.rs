@@ -481,7 +481,7 @@ impl LocalAgentHandle {
         session_id: &'a str,
         bookmark: crate::session::store::RemoteSessionBookmark,
     ) -> futures_util::future::BoxFuture<'a, Result<ResumeSessionResponse, Error>> {
-        use super::remote_connect::{RemoteAttachmentCallError, attachment_unreachable};
+        use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
         Box::pin(async move {
             let connected = self
                 .ensure_remote_session_connected(
@@ -492,19 +492,16 @@ impl LocalAgentHandle {
                 .await
                 .map_err(|error| error.to_acp_error())?;
             let (state, _) = self
-                .call_through_remote_attachment(
+                .with_remote_attachment(
                     session_id,
-                    "resume",
-                    connected,
+                    SessionOperation::Read,
+                    ReplayRule::Always,
                     false,
-                    attachment_unreachable,
-                    |connected| async move { connected.session_ref.get_session_control().await },
+                    Some(connected),
+                    |resolved| async move { resolved.session_ref.get_session_control().await },
                 )
                 .await
-                .map_err(|error| match error {
-                    RemoteAttachmentCallError::Replace(error) => error.to_acp_error(),
-                    RemoteAttachmentCallError::Failed(error) => Error::from(error),
-                })?;
+                .map_err(SessionOperationError::into_acp_error)?;
             let mode = state.active_mode;
             Ok(ResumeSessionResponse::new()
                 .modes(crate::agent::session_registry::mode_state(mode))

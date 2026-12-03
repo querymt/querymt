@@ -128,6 +128,8 @@ impl LocalAgentHandle {
             remote_connect_gates: Default::default(),
             #[cfg(feature = "remote")]
             remote_connect_cooldowns: Default::default(),
+            #[cfg(feature = "remote")]
+            attachment_watch_started: Default::default(),
             model_inventory,
             oauth_service,
             profiles,
@@ -426,22 +428,18 @@ impl LocalAgentHandle {
         &self,
         session_id: &str,
     ) -> Result<Vec<SessionConfigOption>, Error> {
-        let session_ref = self
-            .registry
-            .lock()
+        use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
+        let (state, _) = self
+            .with_remote_attachment(
+                session_id,
+                SessionOperation::Read,
+                ReplayRule::Always,
+                false,
+                None,
+                |resolved| async move { resolved.session_ref.get_session_control().await },
+            )
             .await
-            .remote_attachment(session_id)
-            .map(|attachment| attachment.session_ref)
-            .ok_or_else(|| {
-                Error::invalid_params().data(serde_json::json!({
-                    "message": "remote session is not attached",
-                    "sessionId": session_id,
-                }))
-            })?;
-        let state = session_ref
-            .get_session_control()
-            .await
-            .map_err(Error::from)?;
+            .map_err(SessionOperationError::into_acp_error)?;
         Ok(Self::remote_config_options(state))
     }
 
