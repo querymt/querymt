@@ -140,5 +140,5 @@ pub use stream_router_protocol::{
 pub use transport_failure::{
     DeliveryCertainty, RemoteTransportFailure, RemoteTransportFailureKind,
     classify_infallible_remote_send_error, classify_remote_send_error,
-    classify_remote_send_error_with_timeout_message,
+    classify_remote_send_error_with_timeout_message, destination_is_gone,
 };

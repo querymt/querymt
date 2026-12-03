@@ -23,3 +23,11 @@
 - Why: starting a run needs a provider fixture; the refusal happens before the actor is asked, which the typed failure and `mode_change_aimed_at_another_session` show.
 - Contradicts a requirement or design decision: no
 - Status: open
+
+## DEV-4: Task 5.1 started before groups 3 and 4
+- Ref: instructions (work through the groups in order), task 5.1
+- Planned: groups 3 and 4 before 5.
+- Implemented: 5.1's code was done before 3 and 4 because group 3 needs a two-node fixture that does not exist (see DEV-2), and my budget ended in the middle of the planning of group 3. No code of group 3 or 4 was changed. 5.1 is left unticked: `destination_is_gone` moved to `querymt-remote` (exported), `RelaySendError { Gone, Transient }`, `deliver_front` ends on `Gone` and `run` sends nothing afterwards (`Delivery::receiver_gone`), and `relay_expires_grace_when_the_receiver_stays_disconnected` became `client_restarts_mid_stream`, but that test does not assert the provider-request cancellation, and the transient-failure tests of 5.2 (`client_briefly_unreachable`, `client_unreachable_for_the_whole_grace`) do not exist: the unguarded `Owner::Local` fixture has no way to make the receiver time out (an unguarded `send_ack` has no timeout), so the grace-expiry path through transient errors lost its only test.
+- Why: budget, and the missing fixture.
+- Contradicts a requirement or design decision: no
+- Status: open
