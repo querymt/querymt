@@ -394,6 +394,15 @@ async fn glance_returns_status_even_without_a_completed_turn() {
         .await
         .unwrap();
     assert!(metadata["sessions"][0].get("glanceStatus").is_none());
+    let unpinned = call(
+        &f,
+        LOOKUP,
+        json!({"sessionIds": [&id], "includeLastTurn": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unpinned["sessions"][0]["glanceStatus"]["pinned"], false);
+    f.storage.set_session_pinned(&id, true).await.unwrap();
     let response = call(
         &f,
         LOOKUP,
@@ -405,6 +414,7 @@ async fn glance_returns_status_even_without_a_completed_turn() {
         response["sessions"][0]["glanceStatus"],
         json!({
             "lifecycle": {"archived": true, "resolved": false},
+            "pinned": true,
             "tasks": {"done": 1, "active": 1, "total": 2},
         })
     );

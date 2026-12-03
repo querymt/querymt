@@ -31,6 +31,16 @@ pub async fn session_glance(
             archived: state.archived,
             resolved: state.resolved,
         });
+    let pinned = if store.supports_session_pins() {
+        store
+            .get_session_pins(&[id.to_owned()])
+            .await
+            .ok()
+            .and_then(|mut pins| pins.remove(id))
+            .map(|pin| pin.pinned)
+    } else {
+        None
+    };
     let plans = match views {
         Some(views) => views.get_session_todo_plans(&[id.to_owned()]).await.ok(),
         None => None,
@@ -49,7 +59,11 @@ pub async fn session_glance(
         tasks
     });
     SessionGlance {
-        status: GlanceStatus { lifecycle, tasks },
+        status: GlanceStatus {
+            lifecycle,
+            pinned,
+            tasks,
+        },
         last_turn: last_turn_preview(journal, id).await.ok().flatten(),
     }
 }
