@@ -97,6 +97,8 @@ pub struct GlanceStatus {
     pub lifecycle: Option<GlanceLifecycle>,
     /// Null means unknown; a known empty plan has total zero.
     pub tasks: Option<GlanceTasks>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
