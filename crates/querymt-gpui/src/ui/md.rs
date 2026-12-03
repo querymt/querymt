@@ -285,40 +285,261 @@ impl LinkMenu {
             None => Some(link.clone()),
         })
         .link_tooltip(move |url, window, cx| {
-            let Some(summary) = url
-                .strip_prefix(SESSION_LINK)
-                .and_then(|id| references.summary(id, cx))
-            else {
+            let Some(id) = url.strip_prefix(SESSION_LINK) else {
                 return kit::wrap_tip(url.clone()).build(window, cx);
             };
-            let remote = summary.remote.as_ref();
-            let delegate = summary.fork_origin.as_deref() == Some("delegation");
-            let icon = if delegate {
-                IconName::Bot
-            } else if remote.is_some() {
-                IconName::Network
-            } else {
-                IconName::Monitor
-            };
-            let kind = if delegate { "delegate" } else { "session" };
-            let location = match remote {
-                Some(owner) => format!(
-                    "Remote {kind} on {}",
-                    owner.label.as_deref().unwrap_or(&owner.node_id)
-                ),
-                None => format!("Local {kind}"),
-            };
-            let title = format!("{location}: {}", summary.display_title());
-            gpui_kit::component::tooltip::Tooltip::element(move |_, _| {
-                h_flex()
-                    .gap_2()
-                    .max_w(px(360.))
-                    .child(kit::icon(icon, 12., p.muted))
-                    .child(div().min_w_0().child(title.clone()))
+            cx.new(|_| ReferenceGlance {
+                links: references.clone(),
+                id: id.into(),
+                palette: p,
+                visible: Rc::default(),
             })
-            .build(window, cx)
+            .into()
         })
     }
+}
+
+use querymt_agent_session_core::reference::{GlanceTasks, SessionGlance};
+
+struct ReferenceGlance {
+    links: ReferenceLinks,
+    id: SharedString,
+    palette: Palette,
+    visible: Rc<RefCell<Option<WeakEntity<GlanceHover>>>>,
+}
+
+struct GlanceHover {
+    stamp: Option<(u64, u64)>,
+    data: Option<SessionGlance>,
+    _task: Task<()>,
+}
+
+impl ReferenceGlance {
+    fn current<'a>(&self, cx: &'a App) -> Option<(&'a SessionSummary, Entity<AgentsStore>)> {
+        if self.links.pane.upgrade()?.read(cx).key(cx).as_ref() != Some(&self.links.session) {
+            return None;
+        }
+        Some((
+            self.links.summary(&self.id, cx)?,
+            self.links.store.upgrade()?,
+        ))
+    }
+}
+
+impl Render for ReferenceGlance {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let Some((summary, store)) = self.current(cx) else {
+            return div();
+        };
+        let store_read = store.read(cx);
+        let stamp = store_read.reference_glance_stamp(summary);
+        let data = self
+            .visible
+            .borrow()
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .and_then(|hover| {
+                let hover = hover.read(cx);
+                (hover.stamp == stamp)
+                    .then_some(hover.data.as_ref())
+                    .flatten()
+            });
+        let lifecycle = data
+            .and_then(|data| data.status.lifecycle)
+            .map(|state| (state.archived, state.resolved))
+            .or_else(|| {
+                summary
+                    .lifecycle_known
+                    .then_some((summary.archived, summary.resolved))
+            });
+        let tasks = data.and_then(|data| data.status.tasks).or_else(|| {
+            store_read.plan_digest(summary, cx).map(|plan| GlanceTasks {
+                done: u32::try_from(plan.done).unwrap_or(u32::MAX),
+                total: u32::try_from(plan.total).unwrap_or(u32::MAX),
+                active: u32::try_from(
+                    plan.entries
+                        .iter()
+                        .filter(|e| e.status == "in_progress")
+                        .count(),
+                )
+                .unwrap_or(u32::MAX),
+            })
+        });
+        let delegate = summary.fork_origin.as_deref() == Some("delegation");
+        let icon = if delegate {
+            IconName::Bot
+        } else if summary.remote.is_some() {
+            IconName::Network
+        } else {
+            IconName::Monitor
+        };
+        let kind = if delegate { "delegate" } else { "session" };
+        let location = match &summary.remote {
+            Some(owner) => format!(
+                "Remote {kind} on {}",
+                owner.label.as_deref().unwrap_or(&owner.node_id)
+            ),
+            None => format!("Local {kind}"),
+        };
+        let title = summary.display_title();
+        let mut card = v_flex()
+            .debug_selector(|| "session-glance".into())
+            .w(px(340.))
+            .max_w_full()
+            .gap_2()
+            .rounded_md()
+            .border_1()
+            .border_color(p.border)
+            .bg(p.bg)
+            .p_2()
+            .text_xs()
+            .text_color(p.text)
+            .child(glance_status_row(lifecycle, tasks, p))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .text_color(p.muted)
+                            .child(kit::icon(icon, 12., p.muted))
+                            .child(location),
+                    ),
+            );
+        if let Some(turn) = data.and_then(|data| data.last_turn.as_ref()) {
+            let mut section = v_flex()
+                .debug_selector(|| "session-glance-turn".into())
+                .gap_1()
+                .pt_2()
+                .border_t_1()
+                .border_color(p.border)
+                .child(div().text_color(p.muted).child("Last completed turn"));
+            for (label, excerpt) in [
+                ("You", &turn.prompt_excerpt),
+                ("Assistant", &turn.reply_excerpt),
+            ] {
+                if let Some(excerpt) = excerpt {
+                    section = section.child(
+                        div()
+                            .whitespace_normal()
+                            .child(format!("{label}: {excerpt}")),
+                    );
+                }
+            }
+            card = card.child(section);
+        }
+        let card_view = cx.entity().downgrade();
+        let lease_id = cx.entity_id();
+        let visible = self.visible.clone();
+        // TextView caches the tooltip entity. State touched only in a visible
+        // prepaint expires on exit, even if the cached tooltip survives.
+        div().child(
+            card.child(
+                canvas(
+                    move |_, window, cx| {
+                        let hover = window.use_keyed_state::<GlanceHover>(
+                            ElementId::View(lease_id),
+                            cx,
+                            |_, cx| {
+                                let task = cx.spawn(async move |hover, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(350))
+                                        .await;
+                                    if hover.upgrade().is_none() {
+                                        return;
+                                    }
+                                    let receiver = cx.update(|cx| {
+                                        let view = card_view.upgrade()?;
+                                        let (summary, store) = view.read(cx).current(cx)?;
+                                        let summary = summary.clone();
+                                        if store.read(cx).reference_glance_stamp(&summary) != stamp
+                                        {
+                                            return None;
+                                        }
+                                        store.update(cx, |store, cx| {
+                                            store.load_reference_glance(&summary, cx)
+                                        })
+                                    });
+                                    let Some(receiver) = receiver else { return };
+                                    let Ok(Some(data)) = receiver.await else {
+                                        return;
+                                    };
+                                    if hover.update(cx, |hover, _| hover.data = Some(data)).is_ok()
+                                    {
+                                        let _ = card_view.update(cx, |_, cx| cx.notify());
+                                    }
+                                });
+                                GlanceHover {
+                                    stamp,
+                                    data: None,
+                                    _task: task,
+                                }
+                            },
+                        );
+                        *visible.borrow_mut() = Some(hover.downgrade());
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_0(),
+            ),
+        )
+    }
+}
+
+fn glance_status_row(
+    lifecycle: Option<(bool, bool)>,
+    tasks: Option<GlanceTasks>,
+    p: Palette,
+) -> Div {
+    let mut row = h_flex().gap_2().flex_wrap().text_color(p.muted);
+    if let Some((archived, resolved)) = lifecycle {
+        row = row
+            .child(if archived { "Archived" } else { "Not archived" })
+            .child(if resolved { "Resolved" } else { "Unresolved" });
+    } else {
+        row = row.child("Lifecycle unknown");
+    }
+    let task_status = match tasks {
+        None => h_flex().child("Tasks unknown"),
+        Some(tasks) if tasks.total == 0 => h_flex().child("No tasks"),
+        Some(tasks) => {
+            let done = tasks.done.min(tasks.total);
+            let active = tasks.active.min(tasks.total - done);
+            let mut bar = h_flex()
+                .debug_selector(|| "session-glance-tasks".into())
+                .gap(px(2.))
+                .w(px(56.))
+                .h(px(4.));
+            if tasks.total <= 12 {
+                for i in 0..tasks.total {
+                    let color = if i < done {
+                        p.accent
+                    } else if i < done + active {
+                        p.accent.opacity(0.55)
+                    } else {
+                        p.accent.opacity(0.22)
+                    };
+                    bar = bar.child(div().flex_1().h_full().rounded_sm().bg(color));
+                }
+            } else {
+                bar = bar.rounded_full().bg(p.accent.opacity(0.22)).child(
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .bg(p.accent)
+                        .w(relative(done as f32 / tasks.total as f32)),
+                );
+            }
+            h_flex()
+                .gap_1p5()
+                .child(bar)
+                .child(format!("{done}/{} tasks", tasks.total))
+        }
+    };
+    row.child(task_status)
 }
 
 /// Render-only Markdown, with source offsets for copying the original table.
@@ -1940,6 +2161,92 @@ mod tests {
                 }
             }
             assert!(found, "no Copy link on the table's link");
+        }
+
+        #[gpui_kit::test]
+        fn transcript_session_glance_forgets_a_remote_turn_on_exit(cx: &mut TestAppContext) {
+            use super::super::{ReferenceLinks, SessionKey, SessionSummary};
+            use crate::session::SessionView;
+            use crate::ui::session_pane::open_pane_for_test;
+            use serde_json::{Value, json};
+            let agent = "test-agent";
+            let id = "01a17a64-9b92-7769-9277-2cebc12467da";
+            let (handle, doc) = open_doc(cx, &format!("`{id}`"));
+            let (_, pane) = open_pane_for_test(
+                cx,
+                crate::store::automations::schedule_ui_fixture(),
+                SessionView::new(agent, "parent", "/w", "Parent"),
+            );
+            let store = pane.read_with(cx, |pane, _| pane.store.clone());
+            let (rpc, requests) = store.update(cx, |store, _| {
+                let pair = store.rpc_for_test(agent);
+                let rt = store.runtime_mut_for_test(agent);
+                rt.capabilities = Some(json!({"methods": ["querymt/session/lookup"]}));
+                rt.sessions.push(SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "title": "Remote target", "cwd": "/other", "_meta": {"location": "remote", "nodeId": "owner"}})));
+                pair
+            });
+            doc.update(cx, |doc, cx| {
+                doc.references = Some(ReferenceLinks {
+                    store: store.downgrade(),
+                    pane: pane.downgrade(),
+                    session: SessionKey::new(agent, "parent"),
+                });
+                cx.notify();
+            });
+            frames(cx, handle);
+            let mouse = |cx: &mut TestAppContext, x, y| {
+                VisualTestContext::from_window(handle, cx).simulate_mouse_move(
+                    point(px(x), px(y)),
+                    None,
+                    Modifiers::none(),
+                );
+                frames(cx, handle);
+            };
+            let has = |cx: &mut TestAppContext, selector: &'static str| {
+                VisualTestContext::from_window(handle, cx)
+                    .debug_bounds(selector)
+                    .is_some()
+            };
+            let advance = |cx: &mut TestAppContext| {
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(350));
+                frames(cx, handle);
+            };
+            let read = || {
+                serde_json::from_str::<Value>(&requests.try_recv().expect("preview request"))
+                    .unwrap()
+            };
+            mouse(cx, 30., 10.);
+            assert!(has(cx, "session-glance"));
+            assert!(requests.is_empty());
+            mouse(cx, 4., 180.);
+            advance(cx);
+            assert!(requests.is_empty(), "a short hover performs no read");
+            mouse(cx, 30., 10.);
+            advance(cx);
+            let first = read();
+            assert_eq!(first["params"]["includeLastTurn"], true);
+            rpc.handle(&json!({"id": first["id"], "result": {"sessions": [{"sessionId": id, "status": "found", "location": "remote", "owner": {"nodeId": "owner"}, "title": "Remote target", "cwd": "/other", "lastTurn": {"completedAt": "2026-01-01T00:00:00Z", "replyExcerpt": "first hover"}, "glanceStatus": {"lifecycle": {"archived": true, "resolved": false}, "tasks": {"done": 2, "active": 0, "total": 2}}}]}}).to_string());
+            frames(cx, handle);
+            assert!(has(cx, "session-glance-turn"));
+            assert!(has(cx, "session-glance-tasks"));
+            mouse(cx, 4., 180.);
+            assert!(!has(cx, "session-glance-turn"));
+            mouse(cx, 30., 10.);
+            assert!(has(cx, "session-glance"));
+            assert!(
+                !has(cx, "session-glance-turn"),
+                "previous remote excerpt must not reopen"
+            );
+            advance(cx);
+            let second = read();
+            assert_ne!(first["id"], second["id"]);
+            mouse(cx, 4., 180.);
+            rpc.handle(&json!({"id": second["id"], "result": {"sessions": [{"sessionId": id, "status": "found", "location": "remote", "owner": {"nodeId": "owner"}, "title": "Remote target", "cwd": "/other", "lastTurn": {"completedAt": "2026-01-01T00:00:00Z", "replyExcerpt": "late reply"}}]}}).to_string());
+            frames(cx, handle);
+            assert!(!has(cx, "session-glance-turn"));
+            mouse(cx, 30., 10.);
+            assert!(!has(cx, "session-glance-turn"));
         }
 
         #[gpui_kit::test]

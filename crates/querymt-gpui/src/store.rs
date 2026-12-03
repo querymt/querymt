@@ -2578,6 +2578,8 @@ impl AgentsStore {
                         rt.sessions.retain(|x| x.id != session_id);
                         let id = session_id.to_ascii_lowercase();
                         rt.delegate_references.sessions.remove(&id);
+                        rt.delegate_references.glances.remove(&id);
+                        rt.delegate_references.glance_revisions.remove(&id);
                         rt.delegate_references.wanted.remove(&id);
                         rt.delegate_references.deleted.insert(id);
                         rt.children.remove(&session_id);
@@ -3788,12 +3790,14 @@ impl AgentsStore {
         message_id: String,
         cx: &mut Context<Self>,
     ) {
+        self.invalidate_reference_glance(&session.read(cx).key);
         let blocked = self.fork_pending_for(session.read(cx).key.agent.as_str());
         session.update(cx, |o, cx| o.undo_to(message_id, blocked, cx));
     }
 
     /// Re-apply the most recently undone turn (`querymt/session/redo`).
     pub fn redo_workspace(&mut self, session: &Entity<OpenSession>, cx: &mut Context<Self>) {
+        self.invalidate_reference_glance(&session.read(cx).key);
         let blocked = self.fork_pending_for(session.read(cx).key.agent.as_str());
         session.update(cx, |o, cx| o.redo(blocked, cx));
     }
@@ -4529,6 +4533,128 @@ impl AgentsStore {
     // ---- internals ----------------------------------------------------------
 
     /// Runtime of `id` if `generation` is still the current connection.
+    pub(crate) fn reference_glance_stamp(&self, summary: &SessionSummary) -> Option<(u64, u64)> {
+        let rt = self.runtime.get(&summary.agent_id)?;
+        rt.is_connected().then(|| {
+            (
+                rt.generation,
+                rt.delegate_references
+                    .glance_revisions
+                    .get(&summary.id)
+                    .copied()
+                    .unwrap_or_default(),
+            )
+        })
+    }
+
+    pub(crate) fn load_reference_glance(
+        &mut self,
+        summary: &SessionSummary,
+        cx: &mut Context<Self>,
+    ) -> Option<
+        futures::channel::oneshot::Receiver<
+            Option<querymt_agent_session_core::reference::SessionGlance>,
+        >,
+    > {
+        use futures::future::{Either, select};
+        use querymt_agent_session_core::reference::{
+            LOOKUP_METHOD, LookupResponse, LookupResult, ReferenceLocation, SessionGlance,
+        };
+        let rt = self.runtime.get_mut(&summary.agent_id)?;
+        if !rt.is_connected() || !rt.supports_method(LOOKUP_METHOD) {
+            return None;
+        }
+        let rpc = rt.rpc.clone()?;
+        let (send, receive) = futures::channel::oneshot::channel();
+        let references = &mut rt.delegate_references;
+        let remote = summary.remote.as_ref().map(|r| r.node_id.clone());
+        let id = summary.id.clone();
+        if remote.is_none()
+            && let Some((at, glance)) = references.glances.get(&id)
+            && now_ms() - at < 30_000.
+        {
+            let _ = send.send(Some(glance.clone()));
+            return Some(receive);
+        }
+        // Never join an authorization check from an earlier remote hover.
+        if !references.glance_in_flight.insert(id.clone()) {
+            return None;
+        }
+        let (agent, generation, revision) = (
+            summary.agent_id.clone(),
+            rt.generation,
+            *references.glance_revisions.entry(id.clone()).or_default(),
+        );
+        cx.spawn(async move |store, cx| {
+            let request = rpc.request(
+                "_querymt/session/lookup",
+                json!({"sessionIds": [&id], "includeLastTurn": true}),
+            );
+            let deadline = cx.background_executor().timer(Duration::from_secs(2));
+            let glance = match select(Box::pin(request), Box::pin(deadline)).await {
+                Either::Left((Ok(value), _)) => serde_json::from_value::<LookupResponse>(value)
+                    .ok()
+                    .and_then(|res| {
+                        let entry = res
+                            .sessions
+                            .into_iter()
+                            .find(|e| e.session_id.eq_ignore_ascii_case(&id))?;
+                        let LookupResult::Found {
+                            metadata,
+                            last_turn,
+                            glance_status,
+                        } = entry.result
+                        else {
+                            return None;
+                        };
+                        let matches_owner = match metadata.location {
+                            ReferenceLocation::Local => remote.is_none(),
+                            ReferenceLocation::Remote { owner } => {
+                                remote.as_deref() == Some(owner.node_id.as_str())
+                            }
+                        };
+                        matches_owner.then_some(SessionGlance {
+                            status: glance_status.map(|status| *status).unwrap_or_default(),
+                            last_turn: last_turn.flatten(),
+                        })
+                    }),
+                _ => None,
+            };
+            let glance = store
+                .update(cx, |store, _| {
+                    let rt = store.live(&agent, generation)?;
+                    let cache = &mut rt.delegate_references;
+                    cache.glance_in_flight.remove(&id);
+                    let glance = glance.filter(|_| {
+                        cache.glance_revisions.get(&id) == Some(&revision)
+                            && !cache.deleted.contains(&id.to_ascii_lowercase())
+                    })?;
+                    if remote.is_none() {
+                        cache.glances.retain(|_, (at, _)| now_ms() - *at < 30_000.);
+                        if cache.glances.len() < 64 {
+                            cache.glances.insert(id, (now_ms(), glance.clone()));
+                        }
+                    }
+                    Some(glance)
+                })
+                .ok()
+                .flatten();
+            let _ = send.send(glance);
+        })
+        .detach();
+        Some(receive)
+    }
+
+    fn invalidate_reference_glance(&mut self, key: &SessionKey) {
+        if let Some(rt) = self.runtime.get_mut(key.agent.as_str()) {
+            let cache = &mut rt.delegate_references;
+            cache.glances.remove(key.session.as_str());
+            if let Some(revision) = cache.glance_revisions.get_mut(key.session.as_str()) {
+                *revision = revision.wrapping_add(1);
+            }
+        }
+    }
+
     fn live(&mut self, id: &str, generation: u64) -> Option<&mut AgentRuntime> {
         self.runtime
             .get_mut(id)
@@ -4618,6 +4744,18 @@ impl AgentsStore {
                 // The open session an input is addressed to; inputs for a
                 // session no surface holds change no transcript.
                 let key = SessionKey::from_update(id, &params);
+                if let Some(key) = &key
+                    && (method.ends_with("session/stateUpdate")
+                        || method.ends_with("session/runtimeChanged")
+                        || method.ends_with("session/plansChanged")
+                        || method.contains("lifecycle")
+                        || params
+                            .pointer("/update/sessionUpdate")
+                            .and_then(Value::as_str)
+                            == Some("agent_message_chunk"))
+                {
+                    self.invalidate_reference_glance(key);
+                }
                 let target = key.as_ref().and_then(|k| self.live_session(k));
                 if method == "session/update" {
                     match &target {
@@ -4798,6 +4936,9 @@ struct DelegateReferences {
     deleted: std::collections::HashSet<String>,
     ambiguous: std::collections::HashSet<String>,
     misses: HashMap<String, f64>,
+    glances: HashMap<String, (f64, querymt_agent_session_core::reference::SessionGlance)>,
+    glance_revisions: HashMap<String, u64>,
+    glance_in_flight: std::collections::HashSet<String>,
     running: bool,
 }
 
@@ -5633,6 +5774,62 @@ mod tests {
         });
         discover(cx, &[id, other]);
         assert!(requests.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_local_glance_is_reused_until_invalidated(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let agent = "test-agent";
+        let id = "01a17a64-9b92-7769-9277-2cebc12467da";
+        let store = cx.new(|_| automations::schedule_ui_fixture());
+        let (rpc, requests) = cx.update(|cx| {
+            store.update(cx, |s, _| {
+                let pair = s.rpc_for_test(agent);
+                s.runtime_mut_for_test(agent).capabilities =
+                    Some(json!({"methods": ["querymt/session/lookup"]}));
+                pair
+            })
+        });
+        let summary = SessionSummary::from_list_entry(agent, &json!({"sessionId": id}));
+        let request = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| store.update(cx, |s, cx| s.load_reference_glance(&summary, cx).unwrap()))
+        };
+        let mut first = request(cx);
+        cx.run_until_parked();
+        let req: Value = serde_json::from_str(&requests.try_recv().unwrap()).unwrap();
+        rpc.handle(&json!({"id": req["id"], "result": {"sessions": [{"sessionId": id, "status": "found", "location": "local", "title": null, "cwd": null, "lastTurn": {"completedAt": "2026-01-01T00:00:00Z", "replyExcerpt": "done"}}]}}).to_string());
+        cx.run_until_parked();
+        assert!(
+            first
+                .try_recv()
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .last_turn
+                .is_some()
+        );
+        let mut cached = request(cx);
+        assert!(
+            cached
+                .try_recv()
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .last_turn
+                .is_some()
+        );
+        assert!(requests.is_empty());
+        cx.update(|cx| {
+            store.update(cx, |s, _| {
+                s.invalidate_reference_glance(&SessionKey::new(agent, id))
+            })
+        });
+        let _fresh = request(cx);
+        cx.run_until_parked();
+        assert!(
+            requests.try_recv().is_ok(),
+            "a rewritten session must be read again"
+        );
     }
 
     #[gpui_kit::test]
