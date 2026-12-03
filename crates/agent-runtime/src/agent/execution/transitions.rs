@@ -298,7 +298,8 @@ pub(super) async fn transition_before_llm_call(
 
     // The context hook sees durable history only (stored notices included).
     let mut messages = projected.messages;
-    let context_window = config.context_window(env.provider_name(), env.model_name());
+    let context_window =
+        config.context_window(&env.model.profile, env.provider_name(), env.model_name());
     let hook_span = info_span!(
         "agent.hooks.context",
         trigger,
@@ -4754,6 +4755,67 @@ mod tests {
             let tail = request.last().unwrap().text();
             assert!(tail.contains("durable only"), "{tail}");
             assert!(!tail.contains("saw objective"), "{tail}");
+        }
+
+        /// The profile of a provider that reports `window` tokens.
+        fn profile_reporting(window: u64) -> Arc<crate::middleware::ModelProfile> {
+            Arc::new(crate::middleware::ModelProfile {
+                capabilities: querymt::chat::ChatCapabilities::NONE
+                    .with_streaming(true)
+                    .with_context_window(std::num::NonZeroU64::new(window).unwrap()),
+                ..Default::default()
+            })
+        }
+
+        #[tokio::test]
+        async fn oversized_request_stopped_before_sending() {
+            let (fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            let (mut exec, mut turn) = fixture.turn().await;
+            exec.model.profile = profile_reporting(8_192);
+            // About 9,000 tokens of prompt.
+            let prompt = ChatMessage::user().text("word ".repeat(9_000)).build();
+            hold(&mut turn, &exec.session_id, &[prompt]);
+
+            let state = transition_before_llm_call_in_test(&fixture.config, &exec, &mut turn)
+                .await
+                .expect("before llm call");
+
+            let Step::Continue(Stage::Stopping(stop)) = state else {
+                panic!("expected a stop, got {state:?}");
+            };
+            assert_eq!(stop.stop_type, StopType::ContextThreshold);
+        }
+
+        #[tokio::test]
+        async fn context_hooks_see_the_reported_window() {
+            let (fixture, _factory) = timed_fixture(true, Vec::new(), "openai", None).await;
+            let (mut exec, mut turn) = fixture.turn().await;
+            exec.model.profile = profile_reporting(16_384);
+            let dir = tempfile::tempdir().unwrap();
+            let input = dir.path().join("input.json");
+            let command = format!(
+                r#"cat > '{}'; printf '{{"hook_specific_output":{{"hook_event_name":"context","additional_context":"seen"}}}}'"#,
+                input.display()
+            );
+            let hooks = crate::hooks::Hooks::new(
+                serde_json::from_value::<crate::hooks::HooksConfig>(serde_json::json!({
+                    "enabled": true,
+                    "context": [{"hooks": [{
+                        "type": "command", "command": command, "timeout_sec": 5
+                    }]}]
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            let mut config = (*fixture.config).clone();
+            config.hooks = hooks;
+            let prompt = ChatMessage::user().text("fix the build").build();
+
+            let _ = prepared_in(&config, &exec, &mut turn, vec![prompt], None).await;
+
+            let seen: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&input).unwrap()).unwrap();
+            assert_eq!(seen["context_window"], 16_384);
         }
 
         #[tokio::test]

@@ -48,7 +48,14 @@ pub struct LlamaCppConfig {
     )]
     #[schemars(schema_with = "querymt::params::schema_for_system_prompts")]
     pub system: Vec<String>,
-    /// Override model context length.
+    /// Context length in tokens. When not set, the fit picks it (the model's
+    /// trained size when that fits free memory, else the largest size that
+    /// fits); when no fit runs, plain requests use llama.cpp's 512-token
+    /// default and the load logs a warning. Tool requests and requests that use
+    /// speculative decoding (MTP) instead size their context to the prompt plus
+    /// `max_tokens`, up to the model's trained size. The provider reports the
+    /// configured or fitted size as the model's context window. `0` is not a
+    /// valid size: it is rejected when the fit runs, and by generation.
     pub n_ctx: Option<u32>,
     /// Batch size for llama.cpp decoding.
     pub n_batch: Option<u32>,
@@ -124,16 +131,22 @@ pub struct LlamaCppConfig {
     /// cached prompt prefixes at the cost of a full-size cache on every layer,
     /// and can exhaust GPU memory (`Decode Error -3`).
     pub swa_full: Option<bool>,
-    /// Fit the model to free device memory when it is loaded, as `llama-cli`
-    /// does by default (llama.cpp `--fit`). Defaults to `false`.
+    /// Fit the model to free device memory when it is loaded, as llama.cpp's
+    /// tools do (llama.cpp `--fit`). Defaults to `true`, as in llama.cpp.
+    /// Set `false` to turn it off. Picks `n_ctx` only when it is not set; with
+    /// `n_ctx` set, places the model so that context fits.
     ///
     /// Chooses `n_gpu_layers`, the tensor split and which expert tensors stay
     /// on the CPU so that the model and its KV cache fit. When `n_ctx` is not
-    /// set it also picks the largest context that fits (at least
-    /// `fit_min_ctx`). Like llama.cpp, fitting only changes what is still
+    /// set it also picks the context size: the model's trained size when that
+    /// fits, else the largest that fits (at least `fit_min_ctx`). Like
+    /// llama.cpp, fitting only changes what is still
     /// unset, so it is skipped (with a log message) when `n_gpu_layers`, a
     /// device placement (`devices`, `tensor_split`, `split_mode`,
     /// `main_gpu`) or `speculative` decoding is configured.
+    ///
+    /// The fit measures memory for one context, so a fitted model runs one
+    /// generation at a time; concurrent requests on it wait for their turn.
     pub fit: Option<bool>,
     /// Smallest context size `fit` may choose when `n_ctx` is not set.
     /// Defaults to 4096.

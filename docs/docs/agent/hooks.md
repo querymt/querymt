@@ -276,6 +276,8 @@ The `tool_response` input remains available as flattened text. The new `tool_res
 
 A `context` hook receives the durable history only: the stored messages of the session, including stored notices such as mode reminders and Stop-hook continuation messages. It does not receive the run objective or other hooks' `additional_context`, which are added to the request after the hook runs. `additional_context` from a `context` hook is sent in the trailing request message described above and is not stored; the hook must return it on every request it should apply to.
 
+The input's `context_window` is the model's context window: the window its provider reports, else the models.dev limit, or `u32::MAX` when neither is known.
+
 The input's `trigger` names what the request follows. QueryMT reads it from the newest stored message that is not a tool record and not a notice-only message (notices and hook context), so notices and tool records stored after that message do not change it:
 
 | `trigger` | The request follows |

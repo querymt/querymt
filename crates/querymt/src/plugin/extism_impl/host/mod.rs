@@ -1621,6 +1621,44 @@ mod tests {
     }
 
     #[test]
+    fn plugin_capabilities_carry_the_context_window() {
+        let provider = provider_over(wat_plugin(&[("capabilities", r#"{"streaming":true}"#)]));
+        assert_eq!(
+            HTTPChatProvider::capabilities(&provider).context_window,
+            None
+        );
+
+        let caps = r#"{"streaming":true,"context_window":8192}"#;
+        let provider = provider_over(wat_plugin(&[("capabilities", caps)]));
+        assert_eq!(
+            HTTPChatProvider::capabilities(&provider).context_window,
+            std::num::NonZeroU64::new(8192)
+        );
+    }
+
+    #[test]
+    fn plugin_capabilities_reporting_zero_window_report_none() {
+        let caps = r#"{"streaming":true,"context_window":0}"#;
+        let provider = provider_over(wat_plugin(&[("capabilities", caps)]));
+
+        let caps = HTTPChatProvider::capabilities(&provider);
+
+        assert_eq!(caps.context_window, None);
+        assert!(caps.streaming);
+    }
+
+    #[test]
+    fn capabilities_without_a_window_serialize_without_the_field() {
+        let json = serde_json::to_value(ChatCapabilities::NONE.with_streaming(true)).unwrap();
+        assert!(json.get("context_window").is_none());
+
+        let with =
+            ChatCapabilities::NONE.with_context_window(std::num::NonZeroU64::new(4096).unwrap());
+        let json = serde_json::to_value(with).unwrap();
+        assert_eq!(json["context_window"], 4096);
+    }
+
+    #[test]
     fn plugin_without_a_capability_declaration() {
         // No `capabilities` export and no stream parser: nothing is declared.
         let provider = provider_over(wat_plugin(&[]));

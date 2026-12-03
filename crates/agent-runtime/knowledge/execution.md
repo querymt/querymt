@@ -66,6 +66,12 @@ middleware that failed and keeps its source, `History` carries a failed read or 
 stored conversation with the store's error as its source, and `Other` wraps anything else. The session
 actor classifies a failed run by matching on it (`provider_failure_from_execution_error`).
 
+`transition_before_llm_call` measures the request against the context window from
+`AgentConfig::context_window(&env.model.profile, ..)`: the window the built provider reports in
+its capabilities, else the model catalog's limit (`ModelProfile::context_window`,
+`middleware/state.rs`). The `context` hook receives that window, and a request estimated at or
+above it is stopped before it is sent (`Stopping` with `StopType::ContextThreshold`).
+
 The labels that events and hooks carry are enums deriving `strum::IntoStaticStr`:
 `SteeringBoundary`, `ContextTrigger`, `StopHookKind` and `ExecutionOrigin`.
 

@@ -4,6 +4,7 @@ use querymt::LLMProvider;
 use querymt::chat::{ChatCall, estimate_chat_tokens};
 use querymt::providers::{ModelInfo, providers_registry};
 use serde_json::Value;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
@@ -52,14 +53,11 @@ pub trait RemoteProviderBackend: Send + Sync {
         let param = |key: &str| request.params.as_ref()?.get(key)?.as_u64();
         let configured_cap = param("max_tokens").and_then(|cap| u32::try_from(cap).ok());
         let system_tokens = configured_system_tokens(request.params.as_ref());
-        let n_ctx = matches!(request.provider_name.as_str(), "llama_cpp" | "llama-cpp")
-            .then(|| param("n_ctx"))
-            .flatten();
         let provider_name = request.provider_name.clone();
         let model = request.model.clone();
         let provider = self.build_provider(request).await?;
-        let output_cap = provider
-            .capabilities()
+        let capabilities = provider.capabilities();
+        let output_cap = capabilities
             .options
             .retain_supported(call.options)
             .max_tokens
@@ -69,7 +67,7 @@ pub trait RemoteProviderBackend: Send + Sync {
             &model,
             call,
             output_cap,
-            n_ctx,
+            capabilities.context_window,
             None,
             system_tokens,
         );
@@ -111,12 +109,16 @@ pub fn configured_system_tokens(params: Option<&Value>) -> usize {
 
 impl QuotaEstimate {
     /// Estimate chat usage for a host-resolved binding, not as a hard bound.
+    ///
+    /// `context_window` is the window the built provider reports; the
+    /// reservation never exceeds it. When it is `None` the ceiling is the
+    /// catalog's limit, else `profile_fallback`.
     pub fn for_chat(
         provider: &str,
         model: &str,
         call: &ChatCall<'_>,
         output_cap: Option<u32>,
-        n_ctx: Option<u64>,
+        context_window: Option<NonZeroU64>,
         profile_fallback: Option<usize>,
         system_tokens: usize,
     ) -> Self {
@@ -126,7 +128,7 @@ impl QuotaEstimate {
             call,
             model,
             output_cap,
-            n_ctx,
+            context_window,
             profile_fallback,
             system_tokens,
         )
@@ -136,7 +138,7 @@ impl QuotaEstimate {
         call: &ChatCall<'_>,
         model: Option<&ModelInfo>,
         output_cap: Option<u32>,
-        n_ctx: Option<u64>,
+        context_window: Option<NonZeroU64>,
         profile_fallback: Option<usize>,
         system_tokens: usize,
     ) -> Self {
@@ -149,7 +151,7 @@ impl QuotaEstimate {
             .map(u64::from)
             .or_else(|| model.and_then(ModelInfo::output_limit))
             .unwrap_or(32_000);
-        let ceiling = n_ctx.filter(|n| *n > 0).or_else(|| match model {
+        let ceiling = context_window.map(NonZeroU64::get).or_else(|| match model {
             Some(model) => model.context_limit(),
             // models.dev has no entry, so the profile fallback is the only configured
             // context size we have. ContextMiddleware uses it for the same case.
@@ -237,13 +239,16 @@ mod tests {
         .unwrap();
         let messages = [ChatMessage::user().text("abcdefgh").build()];
         let call = ChatCall::new(&messages);
-        let estimate = |call: &ChatCall<'_>, cap, n_ctx| {
-            QuotaEstimate::from_call(call, Some(&model), cap, n_ctx, Some(3), 0)
+        let estimate = |call: &ChatCall<'_>, cap, window| {
+            QuotaEstimate::from_call(call, Some(&model), cap, window, Some(3), 0)
         };
         assert_eq!(estimate(&call, None, None).prompt_tokens, 6);
         assert_eq!(estimate(&call, None, None).reserved_tokens, 46);
         assert_eq!(estimate(&call, Some(100), None).reserved_tokens, 60);
-        assert_eq!(estimate(&call, Some(100), Some(50)).reserved_tokens, 50);
+        assert_eq!(
+            estimate(&call, Some(100), NonZeroU64::new(50)).reserved_tokens,
+            50
+        );
         assert_eq!(estimate(&call, Some(20), None).reserved_tokens, 26);
     }
 
@@ -264,6 +269,40 @@ mod tests {
             QuotaEstimate::from_call(&call, Some(&model), None, None, Some(500), 0).reserved_tokens,
             32_000
         );
+    }
+
+    /// A call whose prompt is estimated at several thousand tokens.
+    fn large_prompt() -> Vec<querymt::chat::ChatMessage> {
+        vec![
+            querymt::chat::ChatMessage::user()
+                .text("a".repeat(24_000))
+                .build(),
+        ]
+    }
+
+    #[test]
+    fn host_quota_capped_at_the_reported_window() {
+        let messages = large_prompt();
+        let call = ChatCall::new(&messages);
+        let estimate =
+            QuotaEstimate::from_call(&call, None, Some(4_000), NonZeroU64::new(8_192), None, 0);
+        assert!(
+            estimate.prompt_tokens > 4_192,
+            "the request exceeds the window"
+        );
+        assert_eq!(estimate.reserved_tokens, 8_192);
+    }
+
+    #[test]
+    fn host_quota_keeps_the_catalog_ceiling() {
+        let model: ModelInfo = serde_json::from_value(json!({
+            "id": "model", "name": "Model", "limit": {"context": 200000, "output": 40000}
+        }))
+        .unwrap();
+        let messages = large_prompt();
+        let call = ChatCall::new(&messages);
+        let estimate = QuotaEstimate::from_call(&call, Some(&model), Some(4_000), None, None, 0);
+        assert_eq!(estimate.reserved_tokens, estimate.prompt_tokens + 4_000);
     }
 
     #[tokio::test]

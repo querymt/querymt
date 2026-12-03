@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt;
+use std::num::NonZeroU64;
 
 use crate::{ToolCall, Usage, error::LLMError};
 use futures::Stream;
@@ -950,7 +951,17 @@ impl PromptCacheCapabilities {
     }
 }
 
+/// Reads an optional window and maps `0` to `None`, so a provider that sends
+/// `0` reports no window and its other capabilities are still read.
+fn window_or_none<'de, D>(deserializer: D) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<u64>::deserialize(deserializer)?.and_then(NonZeroU64::new))
+}
+
 /// What a provider supports for chat calls.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ChatCapabilities {
     /// Prompt-cache support for the configured model and endpoint. A provider
@@ -970,16 +981,35 @@ pub struct ChatCapabilities {
     /// it, and the caller never sends it a tool-change message.
     #[serde(default)]
     pub tool_updates: bool,
+    /// Context window of the configured model, in tokens. `None` when the
+    /// provider does not know it; the caller then uses its catalog. A value of
+    /// `0` is read as `None` when deserializing, although the generated schema
+    /// gives a minimum of 1.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "window_or_none"
+    )]
+    pub context_window: Option<NonZeroU64>,
 }
 
 impl ChatCapabilities {
-    /// No streaming, no per-request options and no tool updates.
+    /// No streaming, no per-request options, no tool updates and no known
+    /// context window.
     pub const NONE: Self = Self {
         prompt_cache: PromptCacheCapabilities::NONE,
         streaming: false,
         options: GenerationOptionSupport::NONE,
         tool_updates: false,
+        context_window: None,
     };
+
+    /// Sets the context window of the configured model, in tokens.
+    #[must_use]
+    pub const fn with_context_window(mut self, window: NonZeroU64) -> Self {
+        self.context_window = Some(window);
+        self
+    }
 
     /// Sets the prompt-cache declaration.
     #[must_use]

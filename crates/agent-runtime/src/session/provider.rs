@@ -54,14 +54,17 @@ type DeclarationCache = Arc<Mutex<HashMap<u64, PromptCacheCapabilities>>>;
 ///
 /// Provider construction is cached at two levels:
 ///
-/// 1. **Global cache** (`cached_provider`): A single-entry cache keyed on
-///    `LLMConfig.id`. Avoids rebuilding identical providers across turns.
-///    For multi-model scenarios consider an LRU at the factory level.
+/// 1. **Shared cache** (`cached_provider`): A single-entry cache used by
+///    `build_provider_for_session`, keyed on `LLMConfig.id`, the provider node
+///    and the mesh-fallback policy.
 ///
-/// 2. **Per-turn cache** (`SessionHandle::cached_llm_provider`): Each
-///    `SessionHandle` lazily caches its resolved provider for the lifetime of
-///    the turn. This means the global cache is consulted at most once per turn
-///    instead of on every state-machine transition (~8× reduction).
+/// 2. **Per-handle cache** (`SessionHandle::cached_llm_provider`): Each
+///    `SessionHandle` builds its provider once through `snapshot()` /
+///    `build_provider_snapshot`, without reading the shared cache, and shares
+///    it across its clones for the lifetime of the turn.
+///
+/// Neither cache prevents a second model instance; sharing a loaded model is
+/// up to the provider plugin (the llama.cpp factory keeps a single-slot cache).
 ///
 /// Model switches via the dashboard write a new `llm_config_id` to the DB but
 /// take effect only when the **next** `SessionHandle` is constructed (i.e. the
@@ -732,8 +735,6 @@ impl SessionProvider {
             self.cache_ttl_secs.load(Ordering::Relaxed),
         )?;
         #[cfg(feature = "remote")]
-        let llama_cpp_n_ctx = llama_cpp_context_limit(factory.name(), &pruned_config_str);
-        #[cfg(feature = "remote")]
         let system_tokens = querymt_remote::provider_backend::configured_system_tokens(
             serde_json::from_str(&pruned_config_str).ok().as_ref(),
         );
@@ -799,8 +800,6 @@ impl SessionProvider {
                     output_caps,
                     reasoning_effort,
                     #[cfg(feature = "remote")]
-                    llama_cpp_n_ctx,
-                    #[cfg(feature = "remote")]
                     system_tokens,
                 });
             }
@@ -825,8 +824,6 @@ impl SessionProvider {
                     output_caps,
                     reasoning_effort,
                     #[cfg(feature = "remote")]
-                    llama_cpp_n_ctx,
-                    #[cfg(feature = "remote")]
                     system_tokens,
                 });
             }
@@ -843,8 +840,6 @@ impl SessionProvider {
                 output_caps,
                 reasoning_effort,
                 #[cfg(feature = "remote")]
-                llama_cpp_n_ctx,
-                #[cfg(feature = "remote")]
                 system_tokens,
             });
         }
@@ -858,8 +853,6 @@ impl SessionProvider {
             settings,
             output_caps,
             reasoning_effort,
-            #[cfg(feature = "remote")]
-            llama_cpp_n_ctx,
             #[cfg(feature = "remote")]
             system_tokens,
         })
@@ -1063,8 +1056,6 @@ pub(crate) struct CompactionModel {
 pub(crate) struct ProviderSnapshot {
     pub(crate) provider: Arc<dyn LLMProvider>,
     #[cfg(feature = "remote")]
-    llama_cpp_n_ctx: Option<u64>,
-    #[cfg(feature = "remote")]
     system_tokens: usize,
     settings: crate::agent::utils::genai::GenerationSettings,
     /// Output caps resolved with the provider; `None` when unknown.
@@ -1074,22 +1065,12 @@ pub(crate) struct ProviderSnapshot {
 }
 
 #[cfg(feature = "remote")]
-fn llama_cpp_context_limit(factory_name: &str, resolved_config: &str) -> Option<u64> {
-    // The logical provider ID can be an alias. Only the native factory's
-    // resolved n_ctx is relevant; a context middleware override is not.
-    if !matches!(factory_name, "llama_cpp" | "llama.cpp") {
-        return None;
-    }
-    let config: serde_json::Value = serde_json::from_str(resolved_config).ok()?;
-    config.get("n_ctx")?.as_u64().filter(|&limit| limit > 0)
-}
-
-#[cfg(feature = "remote")]
 #[derive(Clone, Copy)]
 pub(crate) struct ProviderQuotaInputs {
     initial_max_tokens: Option<u32>,
     options: querymt::chat::GenerationOptionSupport,
-    llama_cpp_n_ctx: Option<u64>,
+    /// The window the built provider reports.
+    context_window: Option<std::num::NonZeroU64>,
     context_fallback: Option<usize>,
     system_tokens: usize,
 }
@@ -1112,7 +1093,7 @@ impl ProviderQuotaInputs {
             model,
             call,
             output_cap,
-            self.llama_cpp_n_ctx,
+            self.context_window,
             self.context_fallback,
             self.system_tokens,
         )
@@ -1122,10 +1103,11 @@ impl ProviderQuotaInputs {
 impl ProviderSnapshot {
     #[cfg(feature = "remote")]
     pub(crate) fn quota_inputs(&self, context_fallback: Option<usize>) -> ProviderQuotaInputs {
+        let capabilities = self.provider.capabilities();
         ProviderQuotaInputs {
             initial_max_tokens: self.output_caps.map(|caps| caps.initial),
-            options: self.provider.capabilities().options,
-            llama_cpp_n_ctx: self.llama_cpp_n_ctx,
+            options: capabilities.options,
+            context_window: capabilities.context_window,
             context_fallback,
             system_tokens: self.system_tokens,
         }
@@ -1151,7 +1133,6 @@ impl ProviderSnapshot {
                 .zip(info.generation.output_ceiling)
                 .map(|(initial, ceiling)| OutputCaps { initial, ceiling }),
             reasoning_effort: info.generation.reasoning_effort,
-            llama_cpp_n_ctx: None,
             system_tokens: 0,
         }
     }
@@ -1340,7 +1321,6 @@ impl SessionHandle {
     }
 
     /// The mesh node the session's model is pinned to, if any.
-    #[cfg(feature = "remote")]
     pub(crate) fn provider_node_id(&self) -> Option<&str> {
         self.provider_node_id.as_deref()
     }
@@ -2268,13 +2248,69 @@ pub mod tests {
         assert!(!replays(None));
     }
 
+    fn snapshot_of(provider: MockProvider) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider: Arc::new(provider),
+            settings: Default::default(),
+            output_caps: None,
+            reasoning_effort: None,
+            #[cfg(feature = "remote")]
+            system_tokens: 0,
+        }
+    }
+
     #[cfg(feature = "remote")]
     #[test]
-    fn quota_context_limit_reads_only_the_llama_cpp_factory_config() {
-        let config = r#"{"n_ctx":4096,"speculative":{}}"#;
-        assert_eq!(llama_cpp_context_limit("llama_cpp", config), Some(4096));
-        assert_eq!(llama_cpp_context_limit("fixture", config), None);
-        assert_eq!(llama_cpp_context_limit("llama_cpp", "{}"), None);
+    fn quota_inputs_read_the_reported_window() {
+        use querymt::chat::{ChatCall, ChatMessage};
+        let messages = [ChatMessage::user().text("a".repeat(24_000)).build()];
+        let call = ChatCall::new(&messages);
+        // The provider name is an alias: only the reported window counts.
+        for provider_name in ["llama_cpp", "my-local-alias"] {
+            let snapshot = snapshot_of(MockProvider::new().with_context_window(8_192));
+            let estimate = snapshot
+                .quota_inputs(None)
+                .estimate(provider_name, "model", &call);
+            assert!(estimate.prompt_tokens > 5_000);
+            assert_eq!(estimate.reserved_tokens, 8_192, "{provider_name}");
+        }
+    }
+
+    #[cfg(feature = "remote")]
+    #[test]
+    fn remote_llama_cpp_window_reaches_the_client() {
+        let host = snapshot_of(MockProvider::new().with_context_window(24_576));
+
+        // The contract crosses the mesh as JSON.
+        let wire = serde_json::to_string(&host.contract_info()).unwrap();
+        let contract: querymt_remote::ProviderContractInfo = serde_json::from_str(&wire).unwrap();
+
+        // The client-side provider reports the negotiated contract's
+        // capabilities, which the run copies onto its profile.
+        let profile = crate::middleware::ModelProfile {
+            capabilities: contract.capabilities,
+            ..Default::default()
+        };
+        assert_eq!(
+            profile.context_window("llama_cpp", "local-model"),
+            std::num::NonZeroU64::new(24_576)
+        );
+    }
+
+    #[cfg(feature = "remote")]
+    #[test]
+    fn peer_without_the_window_falls_back_to_the_catalog() {
+        // A contract from a peer built before the field existed.
+        let wire = r#"{"capabilities":{"streaming":true}}"#;
+        let contract: querymt_remote::ProviderContractInfo = serde_json::from_str(wire).unwrap();
+        assert_eq!(contract.capabilities.context_window, None);
+
+        // No window on the contract: the catalog's limit is the window.
+        let window = crate::middleware::state::first_known_window(
+            contract.capabilities.context_window,
+            || Some(200_000),
+        );
+        assert_eq!(window, std::num::NonZeroU64::new(200_000));
     }
 
     #[cfg(feature = "remote")]
@@ -2295,7 +2331,6 @@ pub mod tests {
                 settings: Default::default(),
                 output_caps: Some(caps),
                 reasoning_effort: Some(querymt::chat::ReasoningEffort::High),
-                llama_cpp_n_ctx: None,
                 system_tokens: 0,
             };
             assert_eq!(
@@ -2374,6 +2409,7 @@ pub mod tests {
     /// Mock LLM provider for testing
     pub struct MockProvider {
         response_text: String,
+        window: Option<std::num::NonZeroU64>,
     }
 
     impl Default for MockProvider {
@@ -2386,6 +2422,7 @@ pub mod tests {
         pub fn new() -> Self {
             Self {
                 response_text: "Mock response".to_string(),
+                window: None,
             }
         }
 
@@ -2393,7 +2430,14 @@ pub mod tests {
         pub fn with_response(response: String) -> Self {
             Self {
                 response_text: response,
+                window: None,
             }
+        }
+
+        /// A provider that reports a context window of `window` tokens.
+        pub fn with_context_window(mut self, window: u64) -> Self {
+            self.window = std::num::NonZeroU64::new(window);
+            self
         }
     }
 
@@ -2423,6 +2467,13 @@ pub mod tests {
 
     #[async_trait::async_trait]
     impl querymt::chat::ChatProvider for MockProvider {
+        fn capabilities(&self) -> querymt::chat::ChatCapabilities {
+            match self.window {
+                Some(window) => querymt::chat::ChatCapabilities::NONE.with_context_window(window),
+                None => querymt::chat::ChatCapabilities::NONE,
+            }
+        }
+
         async fn chat(&self, _call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
             Ok(MockChatResponse {
                 content: self.response_text.clone(),
