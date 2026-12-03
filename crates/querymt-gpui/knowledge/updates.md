@@ -2,9 +2,9 @@
 id: gpui-updates
 title: Self-update and the bundled qmtcode
 description: How QueryMT Desktop updates itself (build channel, schedule, signed release.json, install kinds, download, per-platform installers, restart) and which qmtcode a bare `qmtcode` process agent runs.
-tags: update, self-update, updater, release, nightly, stable, channel, manifest, release.json, minisign, signature, verify, download, install, appimage, nsis, macos bundle, translocation, restart, skip version, bundled qmtcode, local agent
-knowledge_paths: ["crates/querymt-gpui/src/update/**", "crates/querymt-gpui/src/store/updates.rs", "crates/querymt-gpui/src/ui/updates.rs", "crates/querymt-gpui/src/local_agent.rs"]
-knowledge_sources: ["crates/querymt-gpui/src/update/mod.rs", "crates/querymt-gpui/src/update/verify.rs", "crates/querymt-gpui/src/update/install_kind.rs", "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates", "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update"]
+tags: usage data, telemetry, QMT_NO_TELEMETRY, otel.query.mt, update, self-update, updater, release, nightly, stable, channel, manifest, release.json, minisign, signature, verify, download, install, appimage, nsis, macos bundle, translocation, restart, skip version, bundled qmtcode, local agent
+knowledge_paths: ["crates/querymt-gpui/src/update/**", "crates/querymt-gpui/src/store/updates.rs", "crates/querymt-gpui/src/ui/updates.rs", "crates/querymt-gpui/src/local_agent.rs", "crates/querymt-gpui/src/usage_data.rs", "crates/querymt-gpui/src/store/usage_data.rs", "crates/querymt-gpui/src/ui/usage_data.rs", "crates/querymt-gpui/src/telemetry.rs"]
+knowledge_sources: ["crates/querymt-gpui/src/update/mod.rs", "crates/querymt-gpui/src/update/verify.rs", "crates/querymt-gpui/src/update/install_kind.rs", "crates/querymt-gpui/src/usage_data.rs", "crates/querymt-gpui/src/store/usage_data.rs", "crates/querymt-gpui/src/store/updates.rs#AgentsStore::check_updates", "crates/querymt-gpui/src/store/updates.rs#AgentsStore::install_update"]
 ---
 
 # Self-update and the bundled qmtcode
@@ -53,6 +53,47 @@ only; the web build has no updater, only the preference types (`UpdatePrefs`, `C
   rolling `download/nightly/release.json`; the signature is the same URL plus `.minisig`.
   Manifest and signature sizes are capped. Downloads run on a dedicated `std::thread`
   (15 min timeout) and report `Progress` over a channel.
+
+## Usage data
+
+One saved choice, `Prefs::telemetry` (`Option<bool>`), governs three things, opt-out
+(`src/usage_data.rs` holds the pure rules, `src/store/usage_data.rs` the store side):
+
+| What | On | Off or not asked yet |
+|------|----|----------------------|
+| Update checks and downloads | Through `query.mt` (`/updates/desktop/<channel>/release.json?v=&t=`, `/download/desktop/release/<tag>/<file>`), which counts event, channel, version, platform and country, then redirects to the GitHub release. | Straight to the GitHub release; `query.mt` is not asked. |
+| Local agent processes | Started as they are. | Started with `QMT_NO_TELEMETRY=1`. |
+| The app's own OpenTelemetry export | To `https://otel.query.mt` (the collector `qmtcode` uses). | Nowhere. |
+
+- **Undecided is off.** A fresh install has `None` until the setup page (`Step::UsageData`, right
+  after Welcome, native only) is passed; the switch there is preset on, and nothing is shared
+  until Continue (or Skip, which keeps the preset). Skipping setup earlier, or an existing user
+  upgrading (a saved state without the field), takes the default: on. Reset app data goes back
+  to `None`. A first run whose readiness is already complete opens setup at this page instead
+  of finishing silently. The Done step lists Usage data as "Shared" or "Not shared".
+- **`QMT_NO_TELEMETRY` in the app's environment wins** over the saved value (`env_forbids`); the
+  switch is then off and disabled.
+- **Per request, not per start.** `request_feed()` decides tracked or not for every check and
+  download, so a change applies at once. A tracked request falls back to GitHub when the site is
+  unreachable or answers an error (`fetch_manifest`; for the installer a `HEAD` probe in
+  `resolve_asset_url`, which the worker does not count), so the site is never a single point of
+  failure. Trust never rests on the site: the manifest signature and the installer digest are
+  checked as always.
+- **Local agents keep what they were started with.** `set_telemetry` restarts them at once
+  only during first-run setup (no session exists); later Settings shows "Local agents use the
+  previous setting" with a Restart local agents button (`telemetry_restart_pending`).
+- **The app's exporter** (`telemetry::init(usage_data)`) gets the choice in `main` before the
+  store exists (`usage_data::persisted_effective`, over `store::persisted_telemetry`). Turning it off later closes export at once (a dynamic per-layer
+  filter and `enabled()`); turning it on later applies at the next start. A user-set
+  `OTEL_EXPORTER_OTLP_ENDPOINT` replaces `otel.query.mt`, exports in full detail and ignores
+  the switch (`telemetry::destination`).
+- **Not anonymised.** The update counter keeps only coarse fields, but the diagnostics can carry
+  agent names, commands, file paths and error messages; the UI says so
+  (`ui/usage_data.rs`; one short line in the row, the details behind an (i) in Settings and always
+  shown on the setup page), and must not call the setting anonymous until scrubbing exists.
+- The worker side is in the website repository (`worker.js`, `src/data/landing.ts`:
+  `parseDesktopAppFeed`, `parseDesktopAppDownloadPath`); the signature request is redirected but
+  not counted.
 
 ## Trust
 
@@ -119,13 +160,17 @@ card and the sidebar item.
 | `../src/update/channel.rs` | Build channel from `QMT_VERSION`; included by `build.rs`. |
 | `../src/update/schedule.rs` | When automatic checks are due. |
 | `../src/update/check.rs` | One check and the `UpdateState` it leads to. |
-| `../src/update/fetch.rs` | Release feed URLs, manifest fetch, installer download. |
+| `../src/update/fetch.rs` | Release feed URLs (GitHub and the tracked `query.mt` routes), manifest fetch with fallback, installer download. |
 | `../src/update/verify.rs` | Manifest signature and installer checks. |
 | `../src/update/install_kind.rs` | How the app was installed; self-replace or notify only. |
 | `../src/update/install/mod.rs` | Installers per install kind. |
 | `../src/update/install/restart.rs` | Free the instance socket, start the new version, quit. |
 | `../src/store/updates.rs` | Update state, scheduler, check/install/restart on `AgentsStore`. |
 | `../src/ui/updates.rs` | Settings Updates card and sidebar item. |
+| `../src/usage_data.rs` | The Usage data choice: upgrade default, effective value, environment override. |
+| `../src/store/usage_data.rs` | Usage data on `AgentsStore`: `set_telemetry`, restarting local agents started under the other value. |
+| `../src/ui/usage_data.rs` | The Usage data switch block of the setup page and Settings > General. |
+| `../src/telemetry.rs` | The app's own OpenTelemetry export and where it goes. |
 | `../src/local_agent.rs` | Which `qmtcode` a process agent runs. |
 
 Related: [agent-connection.md](agent-connection.md) for process agents and the store,
