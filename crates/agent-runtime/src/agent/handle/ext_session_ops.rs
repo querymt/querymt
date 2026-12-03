@@ -167,7 +167,6 @@ impl LocalAgentHandle {
         // that do not come through this handler.
         crate::slash_commands::builtin::Builtin::parse_for(&parsed.prompt, delivery.into())?;
         let session_id = parsed.session_id.clone();
-        #[cfg(feature = "remote")]
         let operation = session_operation::SessionOperation::SubmitInput {
             has_key: parsed.client_input_id.is_some(),
         };
@@ -178,20 +177,12 @@ impl LocalAgentHandle {
             delivery,
             prompt: parsed.prompt,
         };
-        #[cfg(feature = "remote")]
         let result = self
             .execute_session_operation(&session_id, operation, |session_ref| {
                 Box::pin(session_ref.submit_input(message.clone()))
             })
             .await
             .map_err(session_operation::SessionOperationError::into_acp_error)?;
-        #[cfg(not(feature = "remote"))]
-        let result = self
-            .session_ref_for_agent_session(&session_id)
-            .await?
-            .submit_input(message)
-            .await
-            .map_err(Error::from)?;
         ext_json_response(&result)
     }
 
@@ -202,7 +193,6 @@ impl LocalAgentHandle {
         let parsed: DiscardQueuedInputRequest = parse_session_op_request(&req)?;
         let session_id = parsed.session_id;
         let input_id = parsed.input_id;
-        #[cfg(feature = "remote")]
         let result = self
             .execute_session_operation(
                 &session_id,
@@ -211,13 +201,6 @@ impl LocalAgentHandle {
             )
             .await
             .map_err(session_operation::SessionOperationError::into_acp_error)?;
-        #[cfg(not(feature = "remote"))]
-        let result = self
-            .session_ref_for_agent_session(&session_id)
-            .await?
-            .discard_queued_input(input_id)
-            .await
-            .map_err(Error::from)?;
         ext_json_response(&result)
     }
 
@@ -300,9 +283,17 @@ impl LocalAgentHandle {
             .await?;
         let profile_handle = self.profile_session_op_handle(&parsed.session_id).await?;
         let session_handle = profile_handle.as_deref().unwrap_or(self);
-        let result = session_handle
-            .undo(&parsed.session_id, &parsed.message_id)
-            .await;
+        // An unknown session is a request error (`-32602 session_not_found`),
+        // like every other session operation; the owner's refusals stay in
+        // the response.
+        let result = match session_handle
+            .undo_routed(&parsed.session_id, &parsed.message_id)
+            .await
+        {
+            Ok(result) => result,
+            Err(error) if error.is_unknown_session() => return Err(error.into_acp_error()),
+            Err(error) => Err(error.into_undo_error(&parsed.session_id)),
+        };
         let undo_stack = session_handle.load_ext_undo_stack(&parsed.session_id).await;
 
         match result {
@@ -333,7 +324,12 @@ impl LocalAgentHandle {
             .await?;
         let profile_handle = self.profile_session_op_handle(&parsed.session_id).await?;
         let session_handle = profile_handle.as_deref().unwrap_or(self);
-        let result = session_handle.redo(&parsed.session_id).await;
+        // Reported like undo: an unknown session is a request error.
+        let result = match session_handle.redo_routed(&parsed.session_id).await {
+            Ok(result) => result,
+            Err(error) if error.is_unknown_session() => return Err(error.into_acp_error()),
+            Err(error) => Err(error.into_undo_error(&parsed.session_id)),
+        };
         let undo_stack = session_handle.load_ext_undo_stack(&parsed.session_id).await;
 
         match result {

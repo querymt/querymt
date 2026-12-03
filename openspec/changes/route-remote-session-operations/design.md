@@ -60,10 +60,11 @@ flowchart TD
 - Remove `#[cfg(feature = "remote")]` from `mod session_operation` in `handle/mod.rs`.
 - Inside the module, gate only these:
   - the `SessionLocation::Remote` arm's connect/reuse;
-  - the recovery branch of `with_remote_attachment` (`replace_failed_remote_attachment`);
-  - `ResolvedSession::connected`;
+  - `with_remote_attachment` / `with_remote_attachment_until` with their recovery (`replace_failed_remote_attachment`), `ReplayRule`, `can_retry*` and `after_retry`. Every caller of the two engine functions is remote-only and passes remote types, so they are gated as a whole; `execute_session_operation` is built in every configuration and, without `remote`, resolves the session and invokes once (DEV-2);
+  - `ResolvedSession::{connected, from_connected}`;
   - `SessionOperationError::Connect`;
   - `OutcomeUnknown` (it carries a `RemoteTransportFailure` from `querymt-remote`, which is only linked with `remote`).
+- Items read only by the remote paths (`SessionOperationSafety`, `SessionOperation::{safety, Read}`, `ResolvedSession::attachment_id`) carry `cfg_attr(not(feature = "remote"), allow(dead_code))` (DEV-4).
 - Without `remote`, a remote bookmark resolves to a new `SessionOperationError::RemoteUnsupported { session_id }`. It maps to `-32602` with `code: "remote_unsupported"`, matching `session_lifecycle.rs`'s "requires the remote feature" handling.
 
 Rules applied:
@@ -96,11 +97,12 @@ Alternative considered: a new `session_not_loaded` code. Rejected because it wou
 | `undo` / `redo` (`session_config.rs`) | `execute_session_operation` (Decision 4) | new `Undo`, `Redo` (NonIdempotent) |
 | `Session::steer` / `Session::queue` (`api/session.rs`) | `execute_session_operation` | existing `SubmitInput { has_key: false }` |
 | `set_provider` (`session_config.rs`) | already `select_session_model` | `SetModel` |
-| `slash_command_catalog` (`core.rs`) | "is remote" comes from `remote_owner_bookmark(..).is_some()` (`cfg(remote)`; `false` otherwise), not from the registry | — |
+| `slash_command_catalog` (`core.rs`) | "is remote" (`is_remote_session`) is an installed remote attachment or `remote_owner_bookmark(..).is_some()` (`cfg(remote)`; `false` otherwise), so an unattached bookmarked session counts (DEV-8) | — |
 | `WorktreeHost::is_local` and the cwd resolution (`ext_worktree_ops.rs`) | same bookmark check | — |
 | reply-stream retirement check (`ext_worktree_ops.rs`) | `owned_session_ref(..).is_none()`. It only looks and never builds a runtime, which is the intent ("a session without an actor"). | — |
 | `set_session_bridge` (`core.rs`), `confirm_session_profile` (`send_agent_config.rs`) | unchanged: `local_session_ref`. Bridges and profile bindings only exist for local sessions; documented at the call site. | — |
 
+- `session_ref_for_operation` resolves `SessionLocation::NotFound` through `local_session_ref` first: a live actor registered on this agent without a stored row is known. Only when no actor exists is the error `session_not_found` (DEV-8).
 - The new `SessionOperation` variants are listed explicitly in `safety()`, with no wildcard (`pat-exhaustive-enum`).
 - Undo, redo and LLM-config changes modify state on the owner. Marking them `NonIdempotent` means they are only repeated after a replacement when the transport proves the request was not delivered (`SessionOperation::can_retry_after_recovery`).
 
@@ -110,7 +112,8 @@ Alternative considered: a new `session_not_loaded` code. Rejected because it wou
   - `UndoError::Transport(f)` → `Err(AgentError::RemoteTransport(f))`, so it can be recovered;
   - `UndoError::AccessDenied` → `Err(AgentError::MeshAccessDenied)`;
   - every other `UndoError` → `Ok(Err(e))`, returned to the caller unchanged.
-- The split is one method, `UndoError::into_routed(self) -> Result<UndoError, AgentError>`. It sits next to the existing `RemoteCallError for UndoError` impl, so the transport classification lives in one place.
+- The split is one method, `UndoError::into_routed(self) -> Result<UndoError, AgentError>`. It sits in `agent/undo.rs` next to `UndoError::from_transport_failure`, because `remote_call.rs` is compiled only with `remote` and undo/redo are routed in every build (DEV-5).
+- `undo_routed` / `redo_routed` return the routing failure (`SessionOperationError`) apart from the undo result. The ext handlers turn an unknown session into the `-32602` `session_not_found` error. The public `undo` / `redo` fold the failure into `UndoError` as before (DEV-6).
 
 Rules applied:
 - **`err-from-impl`:** a `From<UndoError> for AgentError` would erase the undo domain errors the ext response reports (`NothingToRedo`, `WorkspaceMismatch`), so it is not used. The explicit split keeps both types.

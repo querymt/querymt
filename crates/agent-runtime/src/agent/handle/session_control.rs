@@ -157,11 +157,20 @@ impl LocalAgentHandle {
         None
     }
 
+    /// The actor of `session_id` registered on this agent (or on the runtime
+    /// the session is bound to).
+    ///
+    /// This is a registry lookup only: it never consults remote bookmarks and
+    /// never connects a remote owner. Operations that must reach a remote
+    /// session go through [`Self::execute_session_operation`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid-params error ("unknown session", or "unknown session
+    /// for bound runtime") when no actor is registered for the session, and
+    /// the binding lookup's error when the session's binding cannot be read.
     #[doc(hidden)]
-    pub async fn session_ref_for_agent_session(
-        &self,
-        session_id: &str,
-    ) -> Result<SessionActorRef, Error> {
+    pub async fn local_session_ref(&self, session_id: &str) -> Result<SessionActorRef, Error> {
         if let Some((session_handle, binding)) = self.bound_session_handle(session_id).await? {
             let local_handle = &*session_handle;
             let registry = local_handle.registry.lock().await;

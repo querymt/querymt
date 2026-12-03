@@ -497,7 +497,7 @@ impl Run {
         let actor = self
             .fixture
             .handle
-            .session_ref_for_agent_session(&self.session)
+            .local_session_ref(&self.session)
             .await
             .expect("session actor");
         let events = Arc::new(tokio::sync::Mutex::new(
@@ -1085,7 +1085,7 @@ async fn continuation_and_mode_reminder_share_one_message() {
     .await;
     run.fixture
         .handle
-        .session_ref_for_agent_session(&run.session)
+        .local_session_ref(&run.session)
         .await
         .expect("session actor")
         .set_mode(AgentMode::Plan)
@@ -1568,7 +1568,7 @@ async fn mode_reminder_compacted_away_is_stored_again() {
     .await;
     run.fixture
         .handle
-        .session_ref_for_agent_session(&run.session)
+        .local_session_ref(&run.session)
         .await
         .expect("session actor")
         .set_mode(AgentMode::Plan)
@@ -2051,7 +2051,7 @@ async fn a_panicking_scheduled_run_emits_scheduled_failed() {
     let actor = run
         .fixture
         .handle
-        .session_ref_for_agent_session(&run.session)
+        .local_session_ref(&run.session)
         .await
         .expect("session actor");
 

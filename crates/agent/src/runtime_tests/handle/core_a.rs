@@ -1318,7 +1318,7 @@ async fn test_profile_bound_delegate_session_resolves_delegate_actor() {
 
     let resolved = f
         .handle
-        .session_ref_for_agent_session(session_id)
+        .local_session_ref(session_id)
         .await
         .expect("delegate actor should resolve");
 

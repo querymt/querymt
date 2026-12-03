@@ -37,7 +37,6 @@ pub(crate) mod send_agent_lifecycle;
 pub(crate) mod session_config;
 pub(crate) mod session_control;
 pub(crate) mod session_lifecycle;
-#[cfg(feature = "remote")]
 pub(crate) mod session_operation;
 pub(crate) mod utils;
 
