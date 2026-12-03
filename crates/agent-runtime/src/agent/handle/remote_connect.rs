@@ -2491,18 +2491,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let actor = SessionActor::spawn(
-            SessionActor::new(
-                owner.config.clone(),
-                session_id.into(),
-                SessionRuntime::new(
-                    None,
-                    Default::default(),
-                    crate::agent::core::McpToolState::empty(),
-                ),
-            )
-            .with_mesh(Some(mesh.clone())),
-        );
+        let actor = spawn_on_mesh(&owner.config, &mesh, session_id).await;
         let remote = actor.clone().into_remote_ref().await;
         let peer = mesh.peer_id().to_string();
         viewer_storage
@@ -2566,18 +2555,7 @@ mod tests {
         let (handle, storage, _tmp) = handle_with_real_storage().await;
         handle.set_mesh(mesh.clone());
         let session_id = "candidate-validation";
-        let actor = SessionActor::spawn(
-            SessionActor::new(
-                handle.config.clone(),
-                session_id.into(),
-                SessionRuntime::new(
-                    None,
-                    Default::default(),
-                    crate::agent::core::McpToolState::empty(),
-                ),
-            )
-            .with_mesh(Some(mesh.clone())),
-        );
+        let actor = spawn_on_mesh(&handle.config, &mesh, session_id).await;
         let remote = actor.clone().into_remote_ref().await;
         let peer = mesh.peer_id().to_string();
         let bookmark = test_bookmark(session_id, &peer);
@@ -2639,18 +2617,7 @@ mod tests {
             .commit_remote_attachment(session_id, attached, None)
             .await
             .unwrap();
-        let other_actor = SessionActor::spawn(
-            SessionActor::new(
-                handle.config.clone(),
-                session_id.into(),
-                SessionRuntime::new(
-                    None,
-                    Default::default(),
-                    crate::agent::core::McpToolState::empty(),
-                ),
-            )
-            .with_mesh(Some(mesh.clone())),
-        );
+        let other_actor = spawn_on_mesh(&handle.config, &mesh, session_id).await;
         let dead = other_actor.clone().into_remote_ref().await;
         other_actor.kill();
         other_actor.wait_for_shutdown().await;
@@ -2701,18 +2668,7 @@ mod tests {
         let (handle, _storage, _tmp) = handle_with_real_storage().await;
         handle.set_mesh(mesh.clone());
         let session_id = "commit-cancellation";
-        let actor = SessionActor::spawn(
-            SessionActor::new(
-                handle.config.clone(),
-                session_id.into(),
-                SessionRuntime::new(
-                    None,
-                    Default::default(),
-                    crate::agent::core::McpToolState::empty(),
-                ),
-            )
-            .with_mesh(Some(mesh.clone())),
-        );
+        let actor = spawn_on_mesh(&handle.config, &mesh, session_id).await;
         let remote = actor.clone().into_remote_ref().await;
         let bookmark = test_bookmark(session_id, &mesh.peer_id().to_string());
         let slot = Arc::new(std::sync::Mutex::new(None));
@@ -2763,15 +2719,20 @@ mod tests {
         );
     }
 
-    /// A verified candidate for a fresh actor of `session_id` on the test mesh.
-    async fn verified_candidate(
-        handle: &LocalAgentHandle,
+    /// A session actor of `session_id` on `mesh`, ready for remote requests.
+    ///
+    /// The actor exports its routes to the mesh's router when it starts
+    /// (`SessionActor::on_start`), and `spawn` does not wait for that: a
+    /// request sent before then finds no route and fails as "actor not
+    /// running".
+    async fn spawn_on_mesh(
+        config: &Arc<crate::agent::agent_config::AgentConfig>,
         mesh: &crate::agent::remote::MeshHandle,
         session_id: &str,
-    ) -> VerifiedRemoteAttachment {
+    ) -> kameo::actor::ActorRef<SessionActor> {
         let actor = SessionActor::spawn(
             SessionActor::new(
-                handle.config.clone(),
+                config.clone(),
                 session_id.into(),
                 SessionRuntime::new(
                     None,
@@ -2781,6 +2742,17 @@ mod tests {
             )
             .with_mesh(Some(mesh.clone())),
         );
+        actor.wait_for_startup().await;
+        actor
+    }
+
+    /// A verified candidate for a fresh actor of `session_id` on the test mesh.
+    async fn verified_candidate(
+        handle: &LocalAgentHandle,
+        mesh: &crate::agent::remote::MeshHandle,
+        session_id: &str,
+    ) -> VerifiedRemoteAttachment {
+        let actor = spawn_on_mesh(&handle.config, mesh, session_id).await;
         let remote = actor.clone().into_remote_ref().await;
         let bookmark = test_bookmark(session_id, &mesh.peer_id().to_string());
         let slot = Arc::new(std::sync::Mutex::new(None));
@@ -3186,21 +3158,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let spawn_owner_actor = || {
-            SessionActor::spawn(
-                SessionActor::new(
-                    owner.config.clone(),
-                    session_id.clone(),
-                    SessionRuntime::new(
-                        None,
-                        Default::default(),
-                        crate::agent::core::McpToolState::empty(),
-                    ),
-                )
-                .with_mesh(Some(mesh.clone())),
-            )
-        };
-        let before_restart = spawn_owner_actor();
+        let before_restart = spawn_on_mesh(&owner.config, mesh, &session_id).await;
         mesh.register_actor(before_restart.clone(), published.clone())
             .await;
         storage
@@ -3224,7 +3182,7 @@ mod tests {
         mesh.deregister_actor(&published);
         before_restart.kill();
         before_restart.wait_for_shutdown().await;
-        let after_restart = spawn_owner_actor();
+        let after_restart = spawn_on_mesh(&owner.config, mesh, &session_id).await;
         mesh.register_actor(after_restart.clone(), published.clone())
             .await;
 
@@ -3348,7 +3306,7 @@ mod tests {
                 .save_remote_session_bookmark(&test_bookmark(&session_id, &node_id))
                 .await
                 .unwrap();
-            let actor = Self::spawn_actor(&owner, &mesh, &session_id);
+            let actor = spawn_on_mesh(&owner.config, &mesh, &session_id).await;
             mesh.register_actor(actor.clone(), published.clone()).await;
             let first = viewer
                 .ensure_remote_session_connected(&session_id, None, RemoteConnectReason::Open)
@@ -3370,25 +3328,6 @@ mod tests {
             }
         }
 
-        fn spawn_actor(
-            owner: &LocalAgentHandle,
-            mesh: &crate::agent::remote::MeshHandle,
-            session_id: &str,
-        ) -> kameo::actor::ActorRef<SessionActor> {
-            SessionActor::spawn(
-                SessionActor::new(
-                    owner.config.clone(),
-                    session_id.to_string(),
-                    SessionRuntime::new(
-                        None,
-                        Default::default(),
-                        crate::agent::core::McpToolState::empty(),
-                    ),
-                )
-                .with_mesh(Some(mesh.clone())),
-            )
-        }
-
         /// The owner stops serving the session: the old actor is gone.
         async fn stop_owner_actor(&self) {
             self.mesh.deregister_actor(&self.published);
@@ -3400,7 +3339,7 @@ mod tests {
         /// published under the session's name.
         async fn restart_owner(&mut self) {
             self.stop_owner_actor().await;
-            self.actor = Self::spawn_actor(&self.owner, &self.mesh, &self.session_id);
+            self.actor = spawn_on_mesh(&self.owner.config, &self.mesh, &self.session_id).await;
             self.mesh
                 .register_actor(self.actor.clone(), self.published.clone())
                 .await;

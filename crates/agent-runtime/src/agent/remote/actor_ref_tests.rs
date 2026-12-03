@@ -90,7 +90,8 @@ mod remote_paths {
     }
 
     /// The session actor and its session id. An actor started after the test
-    /// mesh exports its routes on it under that id.
+    /// mesh exports its routes on it under that id; the spawn waits for that,
+    /// so a remote request does not race the export ("actor not running").
     async fn workspace_session_with_id(
         fixture: &AgentConfigFixture,
         workspace: &TempDir,
@@ -117,14 +118,13 @@ mod remote_paths {
             .await
             .expect("persist fixture session");
         let id = session.public_id.clone();
-        (
-            SessionActor::spawn(SessionActor::new(
-                fixture.config.clone(),
-                session.public_id,
-                runtime,
-            )),
-            id,
-        )
+        let actor = SessionActor::spawn(SessionActor::new(
+            fixture.config.clone(),
+            session.public_id,
+            runtime,
+        ));
+        actor.wait_for_startup().await;
+        (actor, id)
     }
 
     fn assert_selected_line(response: ReadRemoteFileResponse) {
@@ -146,7 +146,6 @@ mod remote_paths {
         let (local, session_id) = workspace_session_with_id(&fixture, &workspace).await;
         let dht_name = format!("test-file-proxy-{}", Uuid::new_v4());
         mesh.register_actor(local.clone(), &dht_name).await;
-        crate::agent::remote::remote_actor_impl::register_session_routes(mesh, &local, &session_id);
         let actor = mesh
             .lookup_actor_with_timeout::<SessionActor>(&dht_name, TIMEOUT)
             .await
@@ -258,7 +257,6 @@ mod remote_paths {
             unreachable!()
         };
         let node_id = mesh.peer_id().to_string();
-        crate::agent::remote::remote_actor_impl::register_session_routes(mesh, actor, &session_id);
         let reference = SessionActorRef::Remote(RemoteSession {
             actor_ref: actor.into_remote_ref().await,
             peer_label: "fixture owner".into(),

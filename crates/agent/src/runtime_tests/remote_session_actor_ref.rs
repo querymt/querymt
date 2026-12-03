@@ -104,6 +104,7 @@ mod session_actor_ref_remote_tests {
         let actor =
             SessionActor::new(config, session_id.clone(), runtime).with_mesh(Some(mesh.clone()));
         let local_ref = SessionActor::spawn(actor);
+        local_ref.wait_for_startup().await;
 
         let dht_name = crate::agent::remote::scope::scoped_session(
             &crate::agent::remote::scope::MeshScopeId::lan_default(),

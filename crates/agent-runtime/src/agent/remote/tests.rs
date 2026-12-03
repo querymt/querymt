@@ -90,6 +90,7 @@ async fn spawn_test_session_with_id(
     );
     let actor = SessionActor::new(config, public_id.clone(), runtime);
     let actor_ref = SessionActor::spawn(actor);
+    actor_ref.wait_for_startup().await;
     (SessionActorRef::Local(actor_ref), public_id)
 }
 
@@ -1097,7 +1098,11 @@ mod node_manager_tests {
     -> (ActorRef<RemoteNodeManager>, Arc<AgentConfig>, TempDir) {
         let mesh = get_test_mesh().await;
         let (config, td) = test_agent_config().await;
-        let registry = Arc::new(Mutex::new(SessionRegistry::new(config.clone())));
+        let mut registry = SessionRegistry::new(config.clone());
+        // As the agent handle does: sessions the node manager materializes are
+        // exported on the mesh when registered, before their handoff is sent.
+        registry.set_mesh(Some(mesh.clone()));
+        let registry = Arc::new(Mutex::new(registry));
         let nm = RemoteNodeManager::new(
             config.clone(),
             registry,
@@ -1721,6 +1726,7 @@ mod node_manager_tests {
             .await
             .unwrap();
         let session = SessionActor::spawn(SessionActor::new(config.clone(), id.clone(), runtime));
+        session.wait_for_startup().await;
         let host = *mesh.peer_id();
         let peer = libp2p::PeerId::random();
         let store = Arc::new(Store(
@@ -3122,6 +3128,7 @@ mod node_manager_tests {
             .await
             .unwrap();
         let session = SessionActor::spawn(SessionActor::new(config.clone(), id.clone(), runtime));
+        session.wait_for_startup().await;
         crate::agent::remote::remote_actor_impl::register_session_routes(&mesh, &session, &id);
         let input = SubmitSessionInput::new(SubmitInput {
             session_id: id.clone(),
@@ -5074,6 +5081,7 @@ async fn test_from_actor_ref_into_local() {
     );
     let actor = SessionActor::new(config, "from-test".to_string(), runtime);
     let actor_ref = SessionActor::spawn(actor);
+    actor_ref.wait_for_startup().await;
 
     // Test the From<ActorRef<SessionActor>> conversion
     let session_ref: SessionActorRef = actor_ref.into();
@@ -5124,6 +5132,7 @@ async fn test_registry_insert_via_actor_ref() {
     );
     let actor = SessionActor::new(config.clone(), "raw-actor".to_string(), runtime);
     let actor_ref = SessionActor::spawn(actor);
+    actor_ref.wait_for_startup().await;
 
     let mut registry = SessionRegistry::new(config);
     // insert() accepts `impl Into<SessionActorRef>`, including bare ActorRef

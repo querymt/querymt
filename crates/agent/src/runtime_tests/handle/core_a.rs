@@ -448,6 +448,7 @@ async fn test_acp_set_model_routes_local_provider_back_to_caller() {
     )
     .with_mesh(Some(mesh.clone()));
     let local_ref = SessionActor::spawn(actor);
+    local_ref.wait_for_startup().await;
     let dht_name = scoped_session(&MeshScopeId::lan_default(), &session.public_id);
     mesh.register_actor(local_ref.clone(), dht_name.clone())
         .await;
@@ -520,6 +521,7 @@ async fn test_cancel_known_remote_session_routes_cancel_to_session_ref() {
     )
     .with_mesh(Some(mesh.clone()));
     let local_ref = SessionActor::spawn(actor);
+    local_ref.wait_for_startup().await;
     let dht_name = scoped_session(&MeshScopeId::lan_default(), &session_id);
     mesh.register_actor(local_ref.clone(), dht_name.clone())
         .await;

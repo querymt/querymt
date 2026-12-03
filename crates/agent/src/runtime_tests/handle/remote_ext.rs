@@ -2220,6 +2220,7 @@ async fn owner_and_viewer_with_image_prompts(
         session_id.clone(),
         runtime,
     ));
+    actor.wait_for_startup().await;
     viewer
         .handle
         .registry

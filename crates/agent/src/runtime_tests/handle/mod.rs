@@ -362,6 +362,7 @@ async fn register_bound_test_session(f: &HandleFixture, session_id: &str, profil
         ),
     );
     let actor_ref = SessionActor::spawn(actor);
+    actor_ref.wait_for_startup().await;
     profile_handle
         .registry
         .lock()
@@ -380,6 +381,7 @@ async fn register_test_session(f: &HandleFixture, session_id: &str) {
         ),
     );
     let actor_ref = SessionActor::spawn(actor);
+    actor_ref.wait_for_startup().await;
     f.handle
         .registry
         .lock()
