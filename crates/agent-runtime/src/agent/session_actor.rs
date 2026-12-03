@@ -336,6 +336,21 @@ impl Actor for SessionActor {
         // itself is dropped) means it is free once `shutdown()` returns; an
         // unmatched `run_started` is then closed by reconciliation.
         self.run.cancel();
+        // The stream receivers this session created for hosted provider
+        // streams end with it. A stream still in progress ends from both
+        // sides: the cancelled run drops it, and the host's next relay to the
+        // released receiver is refused.
+        #[cfg(feature = "remote")]
+        {
+            let mesh = self
+                .config
+                .provider
+                .mesh_handle()
+                .or_else(|| self.mesh.clone().map(Arc::new));
+            if let Some(mesh) = mesh {
+                querymt_remote::release_session_stream_receivers(&mesh, &self.session_id).await;
+            }
+        }
         for queued in self.queued_prompts.drain(..) {
             let _ = queued
                 .reply
@@ -2781,6 +2796,60 @@ impl Message<UnsubscribePeerEvents> for SessionActor {
             self.relay_forwarder_handles.remove(&id);
         }
         Ok(())
+    }
+}
+
+/// [`crate::agent::messages::VerifyAttachment`] with the authenticated sender.
+#[cfg(feature = "remote")]
+pub(crate) struct VerifyPeerAttachment {
+    pub(crate) message: crate::agent::messages::VerifyAttachment,
+    pub(crate) peer: libp2p::PeerId,
+}
+
+#[cfg(feature = "remote")]
+impl Message<VerifyPeerAttachment> for SessionActor {
+    type Reply = Result<crate::agent::messages::AttachmentStatus, AgentError>;
+
+    async fn handle(
+        &mut self,
+        msg: VerifyPeerAttachment,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let id = kameo::actor::ActorId::new_with_peer_id(msg.message.relay_actor_id, msg.peer);
+        // A forwarder that ended (grant lost, relay gone, a handler error from
+        // the relay) stays in the map until replaced or unsubscribed, so both
+        // checks are needed.
+        let subscribed = self
+            .relay_forwarder_handles
+            .get(&id)
+            .is_some_and(|(name, handle)| {
+                name.as_deref() == Some(msg.message.relay_dht_name.as_str())
+                    && !handle.is_finished()
+            });
+        Ok(crate::agent::messages::AttachmentStatus { subscribed })
+    }
+}
+
+/// Local form of `VerifyAttachment` (no authenticated sender): matches the
+/// relay by sequence id and name. The mesh route uses [`VerifyPeerAttachment`].
+#[cfg(feature = "remote")]
+impl Message<crate::agent::messages::VerifyAttachment> for SessionActor {
+    type Reply = Result<crate::agent::messages::AttachmentStatus, AgentError>;
+
+    async fn handle(
+        &mut self,
+        msg: crate::agent::messages::VerifyAttachment,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let subscribed = self
+            .relay_forwarder_handles
+            .iter()
+            .any(|(id, (name, handle))| {
+                id.sequence_id() == msg.relay_actor_id
+                    && name.as_deref() == Some(msg.relay_dht_name.as_str())
+                    && !handle.is_finished()
+            });
+        Ok(crate::agent::messages::AttachmentStatus { subscribed })
     }
 }
 
@@ -6516,30 +6585,31 @@ mod tests {
                 .unwrap();
         }
 
-        let session_ref = crate::agent::remote::SessionActorRef::from(fixture.actor_ref.clone());
+        let since = |after, limit| {
+            fixture
+                .actor_ref
+                .ask(crate::agent::messages::GetEventStreamSince {
+                    after_source_seq: after,
+                    limit,
+                })
+        };
 
         // Full page from the beginning includes the host stream tip.
-        let page = session_ref.get_event_stream_since(None, 10).await.unwrap();
+        let page = since(None, 10).await.unwrap();
         assert_eq!(page.events.len(), 3);
         assert_eq!(page.latest_source_seq, 3);
         assert_eq!(page.events[0].seq, 1);
         assert_eq!(page.events[2].seq, 3);
 
         // Paging after a cursor returns only the strictly-later tail.
-        let tail = session_ref
-            .get_event_stream_since(Some(1), 10)
-            .await
-            .unwrap();
+        let tail = since(Some(1), 10).await.unwrap();
         assert_eq!(tail.events.len(), 2);
         assert_eq!(tail.events[0].seq, 2);
         assert_eq!(tail.latest_source_seq, 3);
 
         // At the tip the page is empty but the tip is still reported, which
         // is the loop-termination signal for backfill (§16.5).
-        let at_tip = session_ref
-            .get_event_stream_since(Some(3), 10)
-            .await
-            .unwrap();
+        let at_tip = since(Some(3), 10).await.unwrap();
         assert!(at_tip.events.is_empty());
         assert_eq!(at_tip.latest_source_seq, 3);
     }
@@ -6633,8 +6703,8 @@ mod tests {
 
     #[cfg(feature = "remote")]
     #[tokio::test]
-    async fn typical_remote_session_transfers_in_one_request_without_live_updates() {
-        let mut rig = SyncRig::new(3_000).await;
+    async fn first_open_of_a_remote_session() {
+        let mut rig = SyncRig::new(4_000).await;
         let sync = rig.sync();
         let tip = rig.owner_tip().await;
         sync.sync_all(false, None).await.unwrap();
@@ -6642,7 +6712,7 @@ mod tests {
         assert_eq!(
             (requests, received, inserted),
             (1, tip as u64, tip as u64),
-            "3,000 events take exactly one request"
+            "4,000 events cross the mesh exactly once, in one request"
         );
         assert_eq!(rig.local_positions().await, (1..=tip).collect::<Vec<_>>());
         // History is persisted without publishing.
@@ -6702,7 +6772,7 @@ mod tests {
 
     #[cfg(feature = "remote")]
     #[tokio::test]
-    async fn on_demand_and_fill_transfer_each_event_once() {
+    async fn overlapping_fetches() {
         let rig = SyncRig::new(200).await;
         let tip = rig.owner_tip().await;
         let sync = rig.sync().with_window_events(20);
@@ -6723,7 +6793,7 @@ mod tests {
 
     #[cfg(feature = "remote")]
     #[tokio::test]
-    async fn undone_turns_disappear_after_epoch_resync() {
+    async fn undo_on_the_owner() {
         let rig = SyncRig::new(30).await;
         let sync = rig.sync();
         sync.sync_all(false, None).await.unwrap();
@@ -6830,7 +6900,7 @@ mod tests {
 
     #[cfg(feature = "remote")]
     #[tokio::test]
-    async fn reopen_transfers_only_new_events() {
+    async fn reopening_without_new_activity() {
         let rig = SyncRig::new(100).await;
         let sync = rig.sync();
         sync.sync_all(false, None).await.unwrap();
@@ -6839,7 +6909,16 @@ mod tests {
         // Reopen with no changes: no history events cross the mesh.
         assert_eq!(sync.open(false).await.unwrap(), 0);
         assert_eq!(sync.state().transfers().1, before);
+    }
 
+    #[cfg(feature = "remote")]
+    #[tokio::test]
+    async fn reopening_after_new_activity() {
+        let rig = SyncRig::new(100).await;
+        let sync = rig.sync();
+        sync.sync_all(false, None).await.unwrap();
+
+        let (_, before, _) = sync.state().transfers();
         // 30 new events: exactly those 30 cross, on the same state (reused
         // attachment) and on a fresh node state after restart.
         rig.owner.append_owner_events(30).await;
@@ -9034,6 +9113,50 @@ mod tests {
             .max_tokens(16_384)
             .parameter("enable_thinking", false)
             .parameter("n_ctx", 32_768)
+    }
+
+    /// A stopped session leaves no stream receiver behind; another session's
+    /// receiver stays.
+    #[cfg(feature = "remote")]
+    #[tokio::test]
+    async fn stopping_a_session_releases_its_stream_receivers() {
+        use kameo::actor::Spawn;
+        use querymt_remote::RemoteProviderClientTransport;
+
+        let mesh = crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+            .await
+            .clone();
+        let fixture = SelectionFixture::build(|actor| actor.with_mesh(Some(mesh.clone()))).await;
+        let host = crate::agent::remote::provider_host_backend::provider_host_from_config(
+            fixture.config.clone(),
+        );
+        let host = querymt_remote::ProviderHostActor::spawn(host)
+            .into_remote_ref()
+            .await;
+        let transport = querymt_remote::KameoMeshClientTransport::new(mesh.clone());
+        let (consumer, _frames) = tokio::sync::mpsc::unbounded_channel();
+        for session in [fixture.session_id.as_str(), "another-session"] {
+            transport
+                .prepare_stream_router(&host, session, "request", consumer.clone())
+                .await
+                .expect("a receiver is cached for the session");
+            assert_eq!(
+                querymt_remote::session_stream_receiver_count(&mesh, session).await,
+                1
+            );
+        }
+
+        fixture.actor_ref.stop_gracefully().await.unwrap();
+        fixture.actor_ref.wait_for_shutdown().await;
+        assert_eq!(
+            querymt_remote::session_stream_receiver_count(&mesh, &fixture.session_id).await,
+            0
+        );
+        assert_eq!(
+            querymt_remote::session_stream_receiver_count(&mesh, "another-session").await,
+            1
+        );
+        querymt_remote::release_session_stream_receivers(&mesh, "another-session").await;
     }
 
     /// Session actor over real storage, so config deduplication is exercised.

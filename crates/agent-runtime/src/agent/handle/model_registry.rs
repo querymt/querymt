@@ -94,10 +94,11 @@ impl LocalAgentHandle {
     /// configuration, requested concurrently (see [`join_remote_load_requests`]).
     ///
     /// A reused attachment can outlive the actor it points to (the owner
-    /// restarted before the link was seen to die). When the snapshot fails
-    /// because of that, the attachment is replaced once and the whole load
-    /// is repeated on the new one. `profile` and `config` are called again
-    /// for the repeated load.
+    /// restarted before the link was seen to die). The sync step of the
+    /// snapshot runs through [`Self::with_remote_attachment`], which replaces
+    /// the attachment once when that step fails because of it; the snapshot is
+    /// then built through the replacement. The configuration read goes
+    /// through the same engine.
     ///
     /// Failing to replace the attachment returns [`RemoteLoadError::Connect`],
     /// so callers handle it like a failed initial connect (for example by
@@ -108,43 +109,21 @@ impl LocalAgentHandle {
         session_id: &str,
         connected: super::remote_connect::ConnectedRemoteSession,
         window: Option<crate::session::history_window::LoadWindow>,
-        profile: impl Fn() -> Pf,
-        config: impl Fn() -> Cf,
+        profile: impl FnOnce() -> Pf,
+        config: impl FnOnce() -> Cf,
     ) -> Result<(serde_json::Value, P, C), RemoteLoadError>
     where
         Pf: std::future::Future<Output = P>,
         Cf: std::future::Future<Output = Result<C, agent_client_protocol::Error>>,
         C: Default,
     {
-        use super::remote_connect::RemoteAttachmentCallError;
-        self.call_through_remote_attachment(
+        join_remote_load_requests(
             session_id,
-            "load",
-            connected,
-            window.is_some(),
-            |error| matches!(error, RemoteSnapshotError::DeadAttachment(_)),
-            // Boxed inside the closure: the retry helper then holds pointers,
-            // not two copies of the joined load futures.
-            |connected| {
-                Box::pin(join_remote_load_requests(
-                    session_id,
-                    async move {
-                        self.load_remote_snapshot(session_id, &connected, window)
-                            .await
-                    },
-                    profile(),
-                    config(),
-                ))
-            },
+            self.load_remote_snapshot(session_id, &connected, window),
+            profile(),
+            config(),
         )
         .await
-        .map(|(loaded, _)| loaded)
-        .map_err(|error| match error {
-            RemoteAttachmentCallError::Replace(error) => RemoteLoadError::Connect(error),
-            RemoteAttachmentCallError::Failed(error) => {
-                RemoteLoadError::Failed(error.into_acp(session_id))
-            }
-        })
     }
 
     /// Connect to a remote session and load it: the one path behind
@@ -202,12 +181,22 @@ impl LocalAgentHandle {
                         None
                     };
                     match stale {
-                        Some(snapshot) => Ok(OpenedRemoteSession {
-                            snapshot,
-                            profile: None,
-                            config_options: Vec::new(),
-                            attached: false,
-                        }),
+                        Some(snapshot) => {
+                            // Nothing is attached: changes to the session
+                            // connect on demand, and the load says so.
+                            tracing::warn!(
+                                session_id,
+                                node_id,
+                                error = %error,
+                                "owner unreachable on open; serving the local copy without an attachment"
+                            );
+                            Ok(OpenedRemoteSession {
+                                snapshot,
+                                profile: None,
+                                config_options: Vec::new(),
+                                attached: false,
+                            })
+                        }
                         None => Err(error.to_acp_error()),
                     }
                 }
@@ -227,12 +216,17 @@ impl LocalAgentHandle {
         window: Option<crate::session::history_window::LoadWindow>,
         node_manager: Option<NodeManagerRef>,
     ) -> futures_util::future::BoxFuture<'a, Result<OpenedRemoteLoad, RemoteLoadError>> {
+        // The configuration read starts from the snapshot's attachment.
+        let config_connected = connected.clone();
+        let windowed = window.is_some();
         Box::pin(self.load_connected_remote_session(
             session_id,
             connected,
             window,
             move || self.remote_session_profile(node_id, session_id, node_manager.clone()),
-            move || self.remote_session_config_options(session_id),
+            move || {
+                self.remote_session_config_options(session_id, Some(config_connected), windowed)
+            },
         ))
     }
 
@@ -244,45 +238,69 @@ impl LocalAgentHandle {
     /// stale, unless access is known to be denied. A transfer that exceeds
     /// its budget fails with a retryable `remote_transfer_failed` error.
     ///
-    /// A reused attachment whose actor cannot be reached is reported as
-    /// [`RemoteSnapshotError::DeadAttachment`] before anything is built, so
-    /// the caller can replace it (see [`Self::load_connected_remote_session`]).
+    /// The sync step runs through [`Self::with_remote_attachment`]: a reused
+    /// attachment whose actor cannot be reached is replaced once before
+    /// anything is built (see [`Self::load_connected_remote_session`]).
     #[cfg(feature = "remote")]
     pub(crate) async fn load_remote_snapshot(
         &self,
         session_id: &str,
         connected: &super::remote_connect::ConnectedRemoteSession,
         window: Option<crate::session::history_window::LoadWindow>,
-    ) -> Result<serde_json::Value, RemoteSnapshotError> {
+    ) -> Result<serde_json::Value, RemoteLoadError> {
+        use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
         // One deadline for the sync and the snapshot's own backfill.
         let deadline = tokio::time::Instant::now() + remote_transfer_budget();
-        let sync = match tokio::time::timeout_at(
-            deadline,
-            self.sync_remote_for_load(session_id, connected, window.is_some()),
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(_) => Err(crate::error::AgentError::RemoteTransferFailed {
-                session_id: session_id.to_owned(),
-                message: "history transfer timed out".into(),
-            }),
-        };
-        let sync = match sync {
-            Err(error) if connected.reused_attachment_failed(&error) => {
-                return Err(RemoteSnapshotError::DeadAttachment(error));
+        let windowed = window.is_some();
+        let synced = self
+            .with_remote_attachment_until(
+                session_id,
+                SessionOperation::Read,
+                ReplayRule::Always,
+                windowed,
+                Some(connected.clone()),
+                // The transfer's deadline also bounds a replacement of the
+                // attachment, not only the sync attempts.
+                Some(deadline),
+                |resolved| async move {
+                    let connected = resolved
+                        .connected
+                        .as_ref()
+                        .expect("a remote attachment carries its connection result");
+                    match tokio::time::timeout_at(
+                        deadline,
+                        self.sync_remote_for_load(session_id, connected, windowed),
+                    )
+                    .await
+                    {
+                        Ok(result) => result,
+                        Err(_) => Err(crate::error::AgentError::RemoteTransferFailed {
+                            session_id: session_id.to_owned(),
+                            message: "history transfer timed out".into(),
+                        }),
+                    }
+                },
+            )
+            .await;
+        let (sync, bookmark) = match synced {
+            Ok(((), resolved)) => (
+                Ok(()),
+                resolved.connected.and_then(|connected| connected.bookmark),
+            ),
+            Err(SessionOperationError::Connect(error)) => {
+                return Err(RemoteLoadError::Connect(error));
             }
-            Err(error) => {
+            Err(SessionOperationError::Failed(error)) => {
                 log::warn!(
                     "remote history sync before load failed: session_id={session_id}: {error}"
                 );
-                Err(error)
+                (Err(error), connected.bookmark.clone())
             }
-            Ok(()) => Ok(()),
+            Err(other) => return Err(RemoteLoadError::Failed(other.into_acp_error())),
         };
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         // The connect coordinator already read the bookmark under its gate.
-        match connected.bookmark.clone() {
+        match bookmark {
             Some(bookmark) => {
                 self.build_remote_snapshot(session_id, bookmark, window, sync, remaining)
                     .await
@@ -292,7 +310,7 @@ impl LocalAgentHandle {
                     .await
             }
         }
-        .map_err(RemoteSnapshotError::Failed)
+        .map_err(RemoteLoadError::Failed)
     }
 
     /// The full event history of an attached remote session, read from the
@@ -515,6 +533,13 @@ impl LocalAgentHandle {
         if state.history_denied() {
             return Err(AgentError::MeshAccessDenied.into());
         }
+        // An owner on an incompatible build is reported as such, not as a
+        // failed transfer.
+        if let Err(AgentError::RemoteNodeUpgradeRequired { node }) = &sync {
+            return Err(agent_client_protocol::Error::from(
+                AgentError::RemoteNodeUpgradeRequired { node: node.clone() },
+            ));
+        }
         if let Err(error) = &sync
             && !error
                 .transport_failure()
@@ -643,44 +668,6 @@ impl LocalAgentHandle {
         let value = serde_json::to_value(snapshot).map_err(|error| internal(error.to_string()))?;
         probe.log_finished("remote_attach", session_id, &value);
         Ok(value)
-    }
-}
-
-/// Why the snapshot of a connected remote session could not be built.
-#[cfg(feature = "remote")]
-#[derive(Debug)]
-pub(crate) enum RemoteSnapshotError {
-    /// The reused attachment no longer reaches a live actor; nothing was
-    /// built. Replacing the attachment may help.
-    DeadAttachment(crate::error::AgentError),
-    /// Any other failure, already in its client-facing form.
-    Failed(agent_client_protocol::Error),
-}
-
-#[cfg(feature = "remote")]
-impl RemoteSnapshotError {
-    /// The client-facing error. A dead attachment that cannot be replaced
-    /// any more is a failed history transfer (retryable).
-    pub(crate) fn into_acp(self, session_id: &str) -> agent_client_protocol::Error {
-        match self {
-            Self::DeadAttachment(error) => {
-                agent_client_protocol::Error::from(crate::error::AgentError::RemoteTransferFailed {
-                    session_id: session_id.to_owned(),
-                    message: error.to_string(),
-                })
-            }
-            Self::Failed(error) => error,
-        }
-    }
-}
-
-#[cfg(feature = "remote")]
-impl std::fmt::Display for RemoteSnapshotError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::DeadAttachment(error) => error.fmt(f),
-            Self::Failed(error) => error.fmt(f),
-        }
     }
 }
 

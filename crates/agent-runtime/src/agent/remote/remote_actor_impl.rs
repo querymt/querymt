@@ -30,7 +30,7 @@ use crate::agent::remote::event_relay::{EventRelayActor, RelayLagged, RelayedEve
 use crate::agent::remote::remote_call::{CallTimeouts, RemoteCallError};
 use crate::agent::session_actor::{
     PeerInteraction, PeerTurn, SessionActor, SubscribePeerEvents, TurnAuthority,
-    UnsubscribePeerEvents,
+    UnsubscribePeerEvents, VerifyPeerAttachment,
 };
 use crate::agent::undo::UndoError;
 use crate::error::AgentError;
@@ -199,41 +199,133 @@ where
     route_direct::<A, M>(router, actor, InboundAccess::Sessions, READ);
 }
 
-pub(crate) fn register_session_history(router: &InboundRouter, actor: &ActorRef<SessionActor>) {
-    route_read::<_, messages::GetHistory>(router, actor);
-    route_read::<_, messages::GetUserPrompts>(router, actor);
-    route_read::<_, messages::GetEventStream>(router, actor);
-    route_read::<_, messages::GetEventStreamSince>(router, actor);
-    route_read::<_, messages::GetEventStreamChunk>(router, actor);
+/// The session a session actor serves, as a peer must name it in a request.
+#[derive(Clone, Copy)]
+pub(crate) struct SessionScope<'a> {
+    pub(crate) actor: &'a ActorRef<SessionActor>,
+    pub(crate) session_id: &'a str,
+}
+
+/// Install the guarded route for session message `M` on a session actor.
+///
+/// The wire payload is [`messages::ForSession<M>`]. A request that names
+/// another session than the one the actor serves is refused as "actor not
+/// running, not delivered" before any effect, as when the actor is gone. Only
+/// the sharing protocol is accepted: a legacy-format request carries no session
+/// id.
+pub(crate) fn session_route<M, W, F>(
+    router: &InboundRouter,
+    scope: SessionScope<'_>,
+    access: InboundAccess,
+    timeouts: CallTimeouts,
+    local: F,
+) where
+    SessionActor: RemoteMessage<M> + Message<W>,
+    M: serde::de::DeserializeOwned + Send + 'static,
+    W: Send + 'static,
+    F: Fn(PeerRequest, M) -> Result<W, ReplyWire<SessionActor, W>> + Send + Sync + 'static,
+    <<SessionActor as Message<W>>::Reply as Reply>::Ok: serde::Serialize + Send,
+    <<SessionActor as Message<W>>::Reply as Reply>::Error: WireError,
+{
+    let weak = scope.actor.downgrade();
+    let session_id: Arc<str> = Arc::from(scope.session_id);
+    let handler = move |origin, wrapped: messages::ForSession<M>| {
+        let weak = weak.clone();
+        let session_id = session_id.clone();
+        let message = if wrapped.session_id == *session_id {
+            local(origin, wrapped.message)
+        } else {
+            tracing::debug!(
+                requested = %wrapped.session_id,
+                "mesh request for a session this actor does not serve"
+            );
+            Err(ReplyWire::<SessionActor, W>::transport(
+                RemoteTransportFailure::new(
+                    RemoteTransportFailureKind::ActorUnavailable,
+                    DeliveryCertainty::NotDelivered,
+                    "actor not running",
+                ),
+            ))
+        };
+        async move { ask_local(&weak, message?, timeouts).await }
+    };
+    router.register::<SessionActor, messages::ForSession<M>, _, _, _, _>(
+        scope.actor.id(),
+        InboundDelivery::V1Ask,
+        access,
+        handler,
+    );
+}
+
+/// Route a session message the actor handles as received.
+pub(crate) fn session_route_direct<M>(
+    router: &InboundRouter,
+    scope: SessionScope<'_>,
+    access: InboundAccess,
+    timeouts: CallTimeouts,
+) where
+    SessionActor: RemoteMessage<M> + Message<M>,
+    M: serde::de::DeserializeOwned + Send + 'static,
+    <<SessionActor as Message<M>>::Reply as Reply>::Ok: serde::Serialize + Send,
+    <<SessionActor as Message<M>>::Reply as Reply>::Error: WireError,
+{
+    session_route::<M, M, _>(router, scope, access, timeouts, |_, message| Ok(message));
+}
+
+/// Session counterpart of [`route_read`].
+pub(crate) fn session_route_read<M>(router: &InboundRouter, scope: SessionScope<'_>)
+where
+    SessionActor: RemoteMessage<M> + Message<M>,
+    M: serde::de::DeserializeOwned + Send + 'static,
+    <<SessionActor as Message<M>>::Reply as Reply>::Ok: serde::Serialize + Send,
+    <<SessionActor as Message<M>>::Reply as Reply>::Error: WireError,
+{
+    session_route_direct::<M>(router, scope, InboundAccess::Sessions, READ);
+}
+
+pub(crate) fn register_session_history(
+    router: &InboundRouter,
+    actor: &ActorRef<SessionActor>,
+    session_id: &str,
+) {
+    let scope = SessionScope { actor, session_id };
+    session_route_read::<messages::GetHistory>(router, scope);
+    session_route_read::<messages::GetUserPrompts>(router, scope);
+    session_route_read::<messages::GetEventStreamChunk>(router, scope);
 }
 
 pub(crate) fn register_session_routes(
     mesh: &querymt_remote::MeshHandle,
     actor: &ActorRef<SessionActor>,
+    session_id: &str,
 ) {
     let (Some(router), Some(store)) = (mesh.inbound_router(), mesh.quota_store()) else {
         return;
     };
-    register_session_history(router, actor);
-    register_session_controls(router, actor);
-    register_file_proxy(router, actor);
-    register_session_subscriptions(router, mesh, store.clone(), actor);
-    register_session_turns(router, store.clone(), actor);
-    register_session_interactions(router, store.clone(), actor);
+    register_session_history(router, actor, session_id);
+    register_session_controls(router, actor, session_id);
+    register_file_proxy(router, actor, session_id);
+    register_session_subscriptions(router, mesh, store.clone(), actor, session_id);
+    register_session_turns(router, store.clone(), actor, session_id);
+    register_session_interactions(router, store.clone(), actor, session_id);
 }
 
 /// Reads of session state, and controls that change the session's model,
 /// tools context or workspace. Those controls are not bounded by a session
 /// grant's model and tool limits, so they need full access.
-fn register_session_controls(router: &InboundRouter, actor: &ActorRef<SessionActor>) {
-    route_read::<_, messages::SessionDeliveryBarrier>(router, actor);
-    route_read::<_, messages::GetSessionControl>(router, actor);
-    route_read::<_, messages::GetMode>(router, actor);
-    route_read::<_, messages::GetSessionLimits>(router, actor);
-    route::<_, messages::GetLlmConfig, _, _>(
+fn register_session_controls(
+    router: &InboundRouter,
+    actor: &ActorRef<SessionActor>,
+    session_id: &str,
+) {
+    let scope = SessionScope { actor, session_id };
+    session_route_read::<messages::SessionDeliveryBarrier>(router, scope);
+    session_route_read::<messages::GetSessionControl>(router, scope);
+    session_route_read::<messages::GetMode>(router, scope);
+    session_route_read::<messages::GetSessionLimits>(router, scope);
+    session_route::<messages::GetLlmConfig, _, _>(
         router,
-        actor,
-        InboundDelivery::Ask,
+        scope,
         InboundAccess::Sessions,
         READ,
         |origin, _| {
@@ -245,10 +337,10 @@ fn register_session_controls(router: &InboundRouter, actor: &ActorRef<SessionAct
             })
         },
     );
-    route_read::<_, messages::GetReasoningEffort>(router, actor);
+    session_route_read::<messages::GetReasoningEffort>(router, scope);
     macro_rules! full {
         ($($message:ty),+ $(,)?) => {
-            $(route_direct::<_, $message>(router, actor, InboundAccess::Full, READ);)+
+            $(session_route_direct::<$message>(router, scope, InboundAccess::Full, READ);)+
         };
     }
     full!(
@@ -265,10 +357,9 @@ fn register_session_controls(router: &InboundRouter, actor: &ActorRef<SessionAct
     // access, this host's access (a third node). The binding alone confers no
     // use of the model, so the session grant is enough. Selecting one of this
     // host's own models still needs full access.
-    route::<_, messages::SetSessionModel, _, _>(
+    session_route::<messages::SetSessionModel, _, _>(
         router,
-        actor,
-        InboundDelivery::Ask,
+        scope,
         InboundAccess::Sessions,
         READ,
         |origin, message: messages::SetSessionModel| {
@@ -311,22 +402,20 @@ fn register_session_interactions(
     router: &InboundRouter,
     store: Arc<dyn GrantStore>,
     actor: &ActorRef<SessionActor>,
+    session_id: &str,
 ) {
-    fn interaction<M>(
-        router: &InboundRouter,
-        store: &Arc<dyn GrantStore>,
-        actor: &ActorRef<SessionActor>,
-    ) where
+    let scope = SessionScope { actor, session_id };
+    fn interaction<M>(router: &InboundRouter, store: &Arc<dyn GrantStore>, scope: SessionScope<'_>)
+    where
         SessionActor: RemoteMessage<M> + Message<PeerInteraction<M>>,
         <SessionActor as Message<PeerInteraction<M>>>::Reply:
             Reply<Error = AgentError, Ok: serde::Serialize + Send>,
         M: serde::de::DeserializeOwned + Send + 'static,
     {
         let store = store.clone();
-        route::<SessionActor, M, _, _>(
+        session_route::<M, _, _>(
             router,
-            actor,
-            InboundDelivery::Ask,
+            scope,
             InboundAccess::Sessions,
             CONTROL,
             move |origin, message| {
@@ -335,9 +424,9 @@ fn register_session_interactions(
             },
         );
     }
-    interaction::<messages::ListPendingInteractions>(router, &store, actor);
-    interaction::<messages::ClaimInteractionDelivery>(router, &store, actor);
-    interaction::<messages::ResolveInteraction>(router, &store, actor);
+    interaction::<messages::ListPendingInteractions>(router, &store, scope);
+    interaction::<messages::ClaimInteractionDelivery>(router, &store, scope);
+    interaction::<messages::ResolveInteraction>(router, &store, scope);
 }
 
 #[allow(
@@ -348,11 +437,13 @@ pub(super) fn register_session_turns(
     router: &InboundRouter,
     store: Arc<dyn GrantStore>,
     actor: &ActorRef<SessionActor>,
+    session_id: &str,
 ) {
+    let scope = SessionScope { actor, session_id };
     fn turn<M>(
         router: &InboundRouter,
         store: &Arc<dyn GrantStore>,
-        actor: &ActorRef<SessionActor>,
+        scope: SessionScope<'_>,
         timeouts: CallTimeouts,
         authority: fn(&mut M) -> &mut TurnAuthority,
         pass: fn(&mut M) -> Option<querymt_remote::ModelPass>,
@@ -363,10 +454,9 @@ pub(super) fn register_session_turns(
         M: serde::de::DeserializeOwned + Send + 'static,
     {
         let store = store.clone();
-        route::<SessionActor, M, M, _>(
+        session_route::<M, M, _>(
             router,
-            actor,
-            InboundDelivery::Ask,
+            scope,
             InboundAccess::Sessions,
             timeouts,
             move |origin, mut message| {
@@ -381,7 +471,7 @@ pub(super) fn register_session_turns(
     turn::<messages::Prompt>(
         router,
         &store,
-        actor,
+        scope,
         TURN,
         |msg| &mut msg.authority,
         |msg| msg.pass.take(),
@@ -389,7 +479,7 @@ pub(super) fn register_session_turns(
     turn::<messages::SubmitSessionInput>(
         router,
         &store,
-        actor,
+        scope,
         CONTROL,
         |msg| &mut msg.authority,
         |msg| msg.pass.take(),
@@ -397,7 +487,7 @@ pub(super) fn register_session_turns(
     turn::<messages::DiscardQueuedInput>(
         router,
         &store,
-        actor,
+        scope,
         CONTROL,
         |msg| &mut msg.authority,
         |_| None,
@@ -405,7 +495,7 @@ pub(super) fn register_session_turns(
     turn::<messages::GetRuntimeStatus>(
         router,
         &store,
-        actor,
+        scope,
         CONTROL,
         |msg| &mut msg.authority,
         |_| None,
@@ -413,28 +503,31 @@ pub(super) fn register_session_turns(
     turn::<messages::Cancel>(
         router,
         &store,
-        actor,
+        scope,
         CONTROL,
         |msg| &mut msg.authority,
         |_| None,
     );
 }
 
-pub(super) fn register_file_proxy(router: &InboundRouter, actor: &ActorRef<SessionActor>) {
+pub(super) fn register_file_proxy(
+    router: &InboundRouter,
+    actor: &ActorRef<SessionActor>,
+    session_id: &str,
+) {
     use crate::agent::session_actor::{GetPeerFileIndex, ReadPeerFile};
 
-    route::<_, messages::GetFileIndex, _, _>(
+    let scope = SessionScope { actor, session_id };
+    session_route::<messages::GetFileIndex, _, _>(
         router,
-        actor,
-        InboundDelivery::Ask,
+        scope,
         InboundAccess::Filesystem,
         FAST_INDEX,
         |_, _| Ok(GetPeerFileIndex),
     );
-    route::<_, messages::ReadRemoteFile, _, _>(
+    session_route::<messages::ReadRemoteFile, _, _>(
         router,
-        actor,
-        InboundDelivery::Ask,
+        scope,
         InboundAccess::Filesystem,
         FAST_READ,
         |_, message| Ok(ReadPeerFile(message)),
@@ -446,12 +539,13 @@ pub(super) fn register_session_subscriptions(
     mesh: &querymt_remote::MeshHandle,
     store: Arc<dyn GrantStore>,
     actor: &ActorRef<SessionActor>,
+    session_id: &str,
 ) {
+    let scope = SessionScope { actor, session_id };
     let egress = mesh.sharing_egress();
-    route::<_, messages::SubscribeEvents, _, _>(
+    session_route::<messages::SubscribeEvents, _, _>(
         router,
-        actor,
-        InboundDelivery::Ask,
+        scope,
         InboundAccess::Sessions,
         FAST_INDEX,
         move |origin, message| {
@@ -466,14 +560,25 @@ pub(super) fn register_session_subscriptions(
             })
         },
     );
-    route::<_, messages::UnsubscribeEvents, _, _>(
+    session_route::<messages::UnsubscribeEvents, _, _>(
         router,
-        actor,
-        InboundDelivery::Ask,
+        scope,
         InboundAccess::Sessions,
         FAST_INDEX,
         |origin, message| {
             Ok(UnsubscribePeerEvents {
+                message,
+                peer: *origin.key().peer.as_peer_id(),
+            })
+        },
+    );
+    session_route::<messages::VerifyAttachment, _, _>(
+        router,
+        scope,
+        InboundAccess::Sessions,
+        FAST_INDEX,
+        |origin, message| {
+            Ok(VerifyPeerAttachment {
                 message,
                 peer: *origin.key().peer.as_peer_id(),
             })
@@ -566,6 +671,15 @@ macro_rules! remote_msg_impl {
     };
 }
 
+/// A session request over the sharing protocol keeps the message id of the
+/// message it carries; only the payload type differs.
+impl<M> kameo::remote::RemoteMessage<messages::ForSession<M>> for SessionActor
+where
+    SessionActor: kameo::remote::RemoteMessage<M>,
+{
+    const REMOTE_ID: &'static str = <SessionActor as kameo::remote::RemoteMessage<M>>::REMOTE_ID;
+}
+
 // ── Register all remotely-accessible messages ────────────────────────────
 
 remote_msg_impl!(messages::Prompt, "querymt::Prompt", REG_PROMPT);
@@ -599,16 +713,6 @@ remote_msg_impl!(
     messages::GetUserPrompts,
     "querymt::GetUserPrompts",
     REG_GET_USER_PROMPTS
-);
-remote_msg_impl!(
-    messages::GetEventStream,
-    "querymt::GetEventStream",
-    REG_GET_EVENT_STREAM
-);
-remote_msg_impl!(
-    messages::GetEventStreamSince,
-    "querymt::GetEventStreamSince",
-    REG_GET_EVENT_STREAM_SINCE
 );
 remote_msg_impl!(
     messages::GetEventStreamChunk,
@@ -649,6 +753,11 @@ remote_msg_impl!(
     messages::UnsubscribeEvents,
     "querymt::UnsubscribeEvents",
     REG_UNSUBSCRIBE_EVENTS
+);
+remote_msg_impl!(
+    messages::VerifyAttachment,
+    "querymt::VerifyAttachment",
+    REG_VERIFY_ATTACHMENT
 );
 remote_msg_impl!(
     messages::SetPlanningContext,
@@ -864,3 +973,44 @@ static REG_RELAYED_EVENT: (
         }) as _internal::RemoteTryTellFn,
     },
 );
+
+#[cfg(test)]
+mod for_session_tests {
+    use super::*;
+
+    #[test]
+    fn for_session_round_trips_unit_and_struct_messages() {
+        let wrapped = messages::ForSession {
+            session_id: "s-1".to_string(),
+            message: messages::GetMode,
+        };
+        let bytes = rmp_serde::to_vec_named(&wrapped).unwrap();
+        let decoded: messages::ForSession<messages::GetMode> =
+            rmp_serde::from_slice(&bytes).unwrap();
+        assert_eq!(decoded.session_id, "s-1");
+
+        let wrapped = messages::ForSession {
+            session_id: "s-2".to_string(),
+            message: messages::SetMode {
+                mode: crate::agent::core::AgentMode::Plan,
+            },
+        };
+        let bytes = rmp_serde::to_vec_named(&wrapped).unwrap();
+        let decoded: messages::ForSession<messages::SetMode> =
+            rmp_serde::from_slice(&bytes).unwrap();
+        assert_eq!(decoded.session_id, "s-2");
+        assert_eq!(decoded.message.mode, crate::agent::core::AgentMode::Plan);
+    }
+
+    #[test]
+    fn for_session_keeps_the_inner_message_id() {
+        assert_eq!(
+            <SessionActor as RemoteMessage<messages::ForSession<messages::Cancel>>>::REMOTE_ID,
+            <SessionActor as RemoteMessage<messages::Cancel>>::REMOTE_ID,
+        );
+        assert_eq!(
+            <SessionActor as RemoteMessage<messages::ForSession<messages::GetMode>>>::REMOTE_ID,
+            "querymt::GetMode"
+        );
+    }
+}

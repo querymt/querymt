@@ -183,6 +183,13 @@ impl MeshHandle {
         }
     }
 
+    /// Whether this runtime negotiates the sharing protocol with its peers
+    /// (a mesh started with access policy). Without it every request uses the
+    /// legacy wire format.
+    pub fn sharing_enabled(&self) -> bool {
+        self.sharing_enabled
+    }
+
     /// Select the protocol on a guarded mesh. An older local runtime has only
     /// the legacy transport; it cannot negotiate v1.
     pub async fn select_sharing_protocol(

@@ -19,7 +19,7 @@ use kameo::error::RemoteSendError;
 use super::event_relay::{EventRelayActor, RelayLagged, RelayedEvent};
 #[cfg(feature = "remote")]
 use querymt_remote::{
-    MeshHandle,
+    MeshHandle, destination_is_gone,
     mesh_ingress::PeerRequest,
     peer_access::{GrantStore, PolicyChange, PolicyEffect, SharingProtocol},
 };
@@ -147,18 +147,6 @@ impl Drop for EventForwarderHandle {
 /// remote EventRelayActor.
 #[cfg(feature = "remote")]
 pub struct EventForwarder;
-
-#[cfg(feature = "remote")]
-fn destination_is_gone<E>(error: &RemoteSendError<E>) -> bool {
-    matches!(
-        error,
-        RemoteSendError::ActorNotRunning
-            | RemoteSendError::ActorStopped
-            | RemoteSendError::UnknownActor { .. }
-            | RemoteSendError::UnknownMessage { .. }
-            | RemoteSendError::BadActorType
-    )
-}
 
 #[cfg(feature = "remote")]
 impl EventForwarder {

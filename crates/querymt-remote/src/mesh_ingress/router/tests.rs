@@ -664,3 +664,126 @@ async fn handler_route_delivers_when_the_grant_is_unchanged_during_the_read() {
         Ok(SwarmResponse::Ask(Ok(_)))
     ));
 }
+
+#[derive(kameo::Actor)]
+struct OtherKindActor;
+
+impl RemoteActor for OtherKindActor {
+    const REMOTE_ID: &'static str = "fixture::OtherKind";
+}
+
+impl RemoteMessage<Echo> for OtherKindActor {
+    const REMOTE_ID: &'static str = "fixture::Echo";
+}
+
+#[derive(Serialize, Deserialize)]
+struct Unserved;
+
+impl RemoteMessage<Unserved> for FixtureActor {
+    const REMOTE_ID: &'static str = "fixture::Unserved";
+}
+
+async fn router_with_full_peer() -> (InboundRouter, PeerId, PeerId, Arc<AtomicBool>) {
+    let host = PeerId::random();
+    let peer = PeerId::random();
+    let store = Arc::new(TestStore::default());
+    store
+        .replace_grant(&key(host, peer), Uuid::nil(), PeerGrant::Full)
+        .await
+        .unwrap();
+    (
+        InboundRouter::new(host, store),
+        host,
+        peer,
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+#[tokio::test]
+async fn reference_reused_by_an_actor_of_another_kind() {
+    let (router, host, peer, ran) = router_with_full_peer().await;
+    let actor = ActorId::new_with_peer_id(3, host);
+    let ran_in_handler = ran.clone();
+    // The id now belongs to an actor of another kind, as after a restart.
+    router.register::<OtherKindActor, Echo, _, (), _, _>(
+        actor,
+        InboundDelivery::V1Ask,
+        InboundAccess::Sessions,
+        move |_, _| {
+            let ran = ran_in_handler.clone();
+            async move {
+                ran.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        },
+    );
+    // A request for the previous kind of actor, with a message that the new
+    // actor also serves, is refused as not running on both protocols.
+    assert!(matches!(
+        router.handle_v1(peer, request(actor, peer)).await,
+        Ok(SwarmResponse::Ask(Err(RemoteSendError::ActorNotRunning)))
+    ));
+    assert!(!ran.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn reference_unknown_after_a_restart() {
+    let (router, host, peer, ran) = router_with_full_peer().await;
+    let registered = ActorId::new_with_peer_id(1, host);
+    let ran_in_handler = ran.clone();
+    router.register::<FixtureActor, Echo, _, (), _, _>(
+        registered,
+        InboundDelivery::V1Ask,
+        InboundAccess::Sessions,
+        move |_, _| {
+            let ran = ran_in_handler.clone();
+            async move {
+                ran.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        },
+    );
+    let unknown = ActorId::new_with_peer_id(2, host);
+    assert!(matches!(
+        router.handle_v1(peer, request(unknown, peer)).await,
+        Ok(SwarmResponse::Ask(Err(RemoteSendError::ActorNotRunning)))
+    ));
+    assert!(matches!(
+        router.ask(peer, request(unknown, peer)).await,
+        Err(RemoteSendError::ActorNotRunning)
+    ));
+    assert!(!ran.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn unknown_message_for_a_live_actor() {
+    let (router, host, peer, ran) = router_with_full_peer().await;
+    let actor = ActorId::new_with_peer_id(1, host);
+    let ran_in_handler = ran.clone();
+    router.register::<FixtureActor, Echo, _, (), _, _>(
+        actor,
+        InboundDelivery::V1Ask,
+        InboundAccess::Sessions,
+        move |_, _| {
+            let ran = ran_in_handler.clone();
+            async move {
+                ran.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        },
+    );
+    let mut unserved = request(actor, peer);
+    if let SwarmRequest::Ask {
+        message_remote_id, ..
+    } = &mut unserved
+    {
+        *message_remote_id = <FixtureActor as RemoteMessage<Unserved>>::REMOTE_ID.into();
+    }
+    assert!(matches!(
+        router.handle_v1(peer, unserved).await,
+        Ok(SwarmResponse::Ask(Err(
+            RemoteSendError::UnknownMessage { .. }
+        )))
+    ));
+    assert!(!ran.load(Ordering::SeqCst));
+}

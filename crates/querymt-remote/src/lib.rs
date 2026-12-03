@@ -63,7 +63,10 @@ pub use iroh_diagnostics::{
     IrohTransportDiagnostics,
 };
 #[cfg(feature = "kameo-mesh")]
-pub use mesh_client::{KameoMeshClientTransport, MeshChatProvider, find_provider_on_mesh};
+pub use mesh_client::{
+    KameoMeshClientTransport, MeshChatProvider, find_provider_on_mesh,
+    release_session_stream_receivers, session_stream_receiver_count,
+};
 pub use mesh_config::{MeshError, MeshTransportMode};
 #[cfg(feature = "kameo-mesh")]
 pub use mesh_events::{MeshEvent, PeerEvent};
@@ -140,5 +143,5 @@ pub use stream_router_protocol::{
 pub use transport_failure::{
     DeliveryCertainty, RemoteTransportFailure, RemoteTransportFailureKind,
     classify_infallible_remote_send_error, classify_remote_send_error,
-    classify_remote_send_error_with_timeout_message,
+    classify_remote_send_error_with_timeout_message, destination_is_gone,
 };

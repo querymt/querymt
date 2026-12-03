@@ -207,8 +207,12 @@ The owner view SHALL distinguish what this host shares from what the selected pe
 An upgraded client SHALL support existing shared resources of a host whose legacy protocol is confirmed through authenticated negotiation. It SHALL report this as legacy sharing without granular controls, not as a Full access grant. It SHALL NOT create a reverse grant or select legacy mode after a denial, timeout, or failure to verify the host's protocol.
 
 #### Scenario: Legacy sharing does not create a reverse grant
-- **WHEN** an upgraded client connects to a confirmed legacy host and uses a session or provider that host shares
+- **WHEN** an upgraded client connects to a confirmed legacy host and uses a provider that host shares
 - **THEN** the supported operation proceeds, Nodes labels the remote sharing as legacy, and the upgraded client grants no access to its own resources
+
+#### Scenario: Legacy hosts' sessions are not attached
+- **WHEN** an upgraded client with access policy negotiates the legacy protocol with a host and would send it a session request
+- **THEN** the client fails the request as a protocol mismatch (the host's node must be upgraded) and does not send a bare session message
 
 #### Scenario: Failure does not trigger a legacy downgrade
 - **WHEN** an upgraded host denies a request or protocol negotiation times out or cannot be verified
@@ -216,16 +220,20 @@ An upgraded client SHALL support existing shared resources of a host whose legac
 
 ### Requirement: Legacy requests to upgraded hosts require Full access
 
-An upgraded host SHALL serve protected requests in a legacy wire format only for peers whose current effective grant is Full access, saved or from a host default, identified by the authenticated transport. It SHALL apply the same authorization and revocation rules as for upgraded clients. Custom grants SHALL require the new sharing protocol. A legacy operation the host cannot authorize SHALL be refused even under Full access.
+An upgraded host SHALL serve protected non-session requests in a legacy wire format only for peers whose current effective grant is Full access, saved or from a host default, identified by the authenticated transport. It SHALL apply the same authorization and revocation rules as for upgraded clients. Custom grants SHALL require the new sharing protocol. A legacy operation the host cannot authorize SHALL be refused even under Full access.
 
 #### Scenario: Legacy client needs explicit Full access
-- **WHEN** a legacy client requests sessions, workspace files, or models on an upgraded host before and after its owner grants that peer Full access
+- **WHEN** a legacy client requests node information or provider calls on an upgraded host before and after its owner grants that peer Full access
 - **THEN** the host exposes only identity before the grant, and after the grant serves supported protected requests from that peer without requiring a client upgrade
 
 #### Scenario: Legacy wire format does not satisfy a Custom grant
 - **WHEN** a client with a Custom grant sends a protected legacy request or a Full access client sends a legacy operation the host cannot authorize
 - **THEN** the host refuses the operation without returning protected data or doing upstream work
 
+#### Scenario: Session requests are excluded
+- **WHEN** a peer with Full access sends a session request in a legacy wire format, which carries no session id
+- **THEN** the host refuses it, as defined by `reject-stale-mesh-references` (`mesh-actor-references / Session request without a session id`)
+
 #### Scenario: Legacy sharing stops when Full access is removed
-- **WHEN** the upgraded host replaces a legacy client's Full grant with Custom or No access during an active session subscription or provider stream
+- **WHEN** the upgraded host replaces a legacy client's Full grant with Custom or No access during an active provider stream
 - **THEN** new protected legacy requests are refused, existing protected delivery stops, and affected work is cancelled at the next supported boundary

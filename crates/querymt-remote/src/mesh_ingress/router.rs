@@ -30,8 +30,14 @@ type AskResult = Result<Vec<u8>, RemoteSendError<Vec<u8>>>;
 type ReplyCheck = fn(&[u8], &PeerGrant, SharingProtocol) -> bool;
 type Handler =
     dyn Fn(PeerRequest, Vec<u8>) -> Pin<Box<dyn Future<Output = AskResult> + Send>> + Send + Sync;
-type RouteKey = (&'static str, &'static str);
-type Routes = HashMap<ActorId, HashMap<RouteKey, Arc<Route>>>;
+type Routes = HashMap<ActorId, ActorRoutes>;
+
+/// The routes of one exported actor. An actor id denotes exactly one actor, so
+/// its kind is stored once; a request naming another kind is a stale reference.
+struct ActorRoutes {
+    actor: &'static str,
+    messages: HashMap<&'static str, Arc<Route>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Delivery {
@@ -334,11 +340,19 @@ impl InboundRouter {
                 }
             })
         });
-        self.routes.write().entry(actor_id).or_default().insert(
-            (
-                <A as RemoteActor>::REMOTE_ID,
-                <A as RemoteMessage<M>>::REMOTE_ID,
-            ),
+        let actor = <A as RemoteActor>::REMOTE_ID;
+        let mut routes = self.routes.write();
+        let entry = routes.entry(actor_id).or_insert_with(|| ActorRoutes {
+            actor,
+            messages: HashMap::new(),
+        });
+        if entry.actor != actor {
+            // The id now belongs to another kind of actor; drop the old routes.
+            entry.actor = actor;
+            entry.messages.clear();
+        }
+        entry.messages.insert(
+            <A as RemoteMessage<M>>::REMOTE_ID,
             Arc::new(Route {
                 delivery,
                 access,
@@ -361,8 +375,9 @@ impl InboundRouter {
             .get(&actor)
             .map(|routes| {
                 routes
+                    .messages
                     .iter()
-                    .map(|((_, message), route)| (*message, route.access))
+                    .map(|(message, route)| (*message, route.access))
                     .collect()
             })
             .unwrap_or_default()
@@ -425,14 +440,17 @@ impl InboundRouter {
         if actor_id.peer_id() != Some(&self.host) {
             return Ok(Err(RemoteSendError::BadActorType));
         }
-        let route_key = (actor_remote_id.as_ref(), message_remote_id.as_ref());
+        let message_key: &str = &message_remote_id;
         let route = {
             let routes = self.routes.read();
-            let Some(actor_routes) = routes.get(&actor_id) else {
-                // No exported actor has this ID: it stopped, or the reference
-                // predates a restart of this node. Report it as gone so the
-                // caller re-resolves the actor instead of seeing a version
-                // mismatch.
+            let Some(actor_routes) = routes
+                .get(&actor_id)
+                .filter(|exported| exported.actor == &*actor_remote_id)
+            else {
+                // No exported actor of this kind has this ID: it stopped, or
+                // the reference predates a restart of this node and the ID now
+                // belongs to another actor. Report it as gone so the caller
+                // re-resolves the actor instead of seeing a version mismatch.
                 tracing::debug!(
                     %peer,
                     actor = %actor_remote_id,
@@ -442,7 +460,8 @@ impl InboundRouter {
                 return Ok(Err(RemoteSendError::ActorNotRunning));
             };
             actor_routes
-                .get(&route_key)
+                .messages
+                .get(message_key)
                 .filter(|route| route.delivery.accepts(protocol, delivery))
                 .cloned()
         };
@@ -501,7 +520,7 @@ impl InboundRouter {
             self.routes
                 .read()
                 .get(&actor_id)
-                .and_then(|routes| routes.get(&route_key))
+                .and_then(|routes| routes.messages.get(message_key))
                 .is_some_and(|current| Arc::ptr_eq(current, &route))
         };
         if !is_current {

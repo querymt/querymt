@@ -857,12 +857,13 @@ mod remote_session_lifecycle_integration_tests {
         .expect("session lookup")
         .expect("session not in DHT");
 
-        let session_ref = SessionActorRef::Remote {
+        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
             mesh: None,
-        };
+            session_id: resp.session_id.clone(),
+        });
 
         assert!(session_ref.is_remote());
         assert_eq!(session_ref.node_label(), "beta");
@@ -923,12 +924,13 @@ mod remote_session_lifecycle_integration_tests {
         .expect("lookup")
         .expect("not found");
 
-        let session_ref = SessionActorRef::Remote {
+        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
             mesh: None,
-        };
+            session_id: resp.session_id.clone(),
+        });
 
         within_timeout("set_mode", session_ref.set_mode(AgentMode::Plan))
             .await
@@ -1021,12 +1023,13 @@ mod remote_session_lifecycle_integration_tests {
             .expect("lookup")
             .expect("not found");
 
-        let session_ref = SessionActorRef::Remote {
+        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
             mesh: None,
-        };
+            session_id: resp.session_id.clone(),
+        });
 
         session_ref
             .subscribe_events_direct(1, relay_remote_ref, relay_dht_name)
@@ -1093,12 +1096,13 @@ mod remote_session_lifecycle_integration_tests {
             .expect("lookup")
             .expect("not found");
 
-        let session_ref = SessionActorRef::Remote {
+        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
             mesh: None,
-        };
+            session_id: resp.session_id.clone(),
+        });
 
         let result = session_ref.cancel().await;
         assert!(

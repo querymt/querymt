@@ -1200,6 +1200,34 @@
 
 ### Breaking
 
+- **BREAKING (mesh): session requests carry a session id, and sessions are
+  served only over the sharing protocol. Upgrade every mesh node together.**
+  A reference to an actor on another node is a peer id plus a sequence number,
+  and the sequence restarts at 0 in each process, so after a restart of the
+  owner a reference held by a peer can denote another actor. Every request to a
+  session on another node over the sharing protocol now names the session it is
+  for, and the owner refuses a request for any other session as "actor not
+  running, not delivered". The ingress also refuses a request whose actor kind
+  differs from that of the actor now exported under the id, instead of
+  answering "unknown message". A node with access policy accepts session
+  requests only over the sharing protocol: a session request in the legacy wire
+  format has no session id and is refused whatever the sender's grant. A mesh
+  without access policy (test helpers, provider-only embeddings) that
+  negotiates the legacy format still sends a bare message through
+  `RemoteSession::ask`, without a session id, so its owner cannot compare
+  session identity. A node on an older build fails session requests
+  with `RemoteNodeUpgradeRequired` ("must be upgraded: it runs an incompatible
+  build"); a protocol mismatch is never retried and never selects a fallback.
+  `SessionActorRef::Remote` is now `SessionActorRef::Remote(RemoteSession)` and
+  `SessionActorRef::remote` takes the session id.
+  Chunked transfer is now the only history transfer between nodes: the paged
+  history requests (`GetEventStream`, `GetEventStreamSince`) are no longer
+  served on the mesh, the fallback to paging for owners without chunk support
+  and the per-process memory of which owners support chunks are removed, and
+  `SessionActorRef::get_event_stream_since` and
+  `SessionActorRef::owner_supports_chunks` are gone. The gap repair of the live
+  relay and the history access check use chunk requests.
+
 - **BREAKING (llama.cpp): the model is fitted to free device memory by default,
   as `llama-server` does, with or without `n_ctx`.** Unless `fit = false`, the
   fit chooses the placement (`n_gpu_layers`, tensor split, MoE experts kept on
@@ -1549,6 +1577,28 @@
   way.
 
 ### Fixed
+
+- **A provider stream relay ends at once when the consuming node no longer has
+  its receiver.** When the receiving node answers a relay message with "actor
+  not running" (it restarted, or its session stopped), the host stops relaying,
+  cancels the provider request and releases the stream, instead of retrying for
+  the whole reconnect grace and logging a warning per message on the other
+  node. Timeouts and closed connections keep the retry until the grace expires.
+  `querymt_remote::destination_is_gone` is the shared predicate.
+- **Stream receivers are released when their session stops.** A node created a
+  receiver for each session and provider host and never removed it, nor its
+  relay route. A stopping session now calls the new
+  `querymt_remote::release_session_stream_receivers(mesh, session_id)` from
+  `SessionActor::on_stop`: the receivers are withdrawn from the ingress and
+  stopped, and a later stream gets a new one. Receivers of other sessions and
+  of provider calls outside a session are kept. `chat_stream` of the remote
+  provider no longer leaves its setup span entered on the thread between polls.
+- **Stale session attachments are recovered through one path, and verified
+  after an outage.** Loads, reads, config options and operations on a remote
+  session replace an attachment whose owner restarted, with a single retry
+  rule. After a lost mesh connection to the owner, an attachment is verified
+  once on its next use (`VerifyAttachment`); a session nobody uses shows no
+  live events until then.
 
 - **Provider-locked profiles check every provider they use before the runtime
   starts.** A `locked` profile in the `[agent]` shape could name an undeclared

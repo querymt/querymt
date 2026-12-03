@@ -732,6 +732,57 @@ pub async fn find_provider_on_mesh(
     None
 }
 
+/// Release the stream receivers this node created for `session_id`'s provider
+/// streams, for every provider host: the cache entries go, their relay routes
+/// are withdrawn, and the receivers are stopped. A relay message for a
+/// released receiver is refused as "actor not running", which ends the host's
+/// relay. A later stream of the same session gets a new receiver. Receivers
+/// of other sessions, and of provider calls that name no session, are kept.
+///
+/// Called when a session stops running on this node.
+pub async fn release_session_stream_receivers(mesh: &MeshHandle, session_id: &str) {
+    let local = *mesh.peer_id();
+    let released = {
+        // Holding the write lock keeps `get_or_create_stream_router` from
+        // handing out a receiver that is being withdrawn.
+        let mut routers = KameoMeshClientTransport::stream_router_cache()
+            .write()
+            .await;
+        let keys: Vec<_> = routers
+            .keys()
+            .filter(|(peer, _, session)| *peer == local && session == session_id)
+            .cloned()
+            .collect();
+        let mut released = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some(actor) = routers.remove(&key) {
+                if let Some(ingress) = mesh.inbound_router() {
+                    ingress.withdraw_actor(actor.id());
+                }
+                actor.kill();
+                released.push(actor);
+            }
+        }
+        released
+    };
+    for actor in released {
+        actor.wait_for_shutdown().await;
+    }
+}
+
+/// The number of stream receivers cached for `session_id` on this node, for
+/// tests.
+#[doc(hidden)]
+pub async fn session_stream_receiver_count(mesh: &MeshHandle, session_id: &str) -> usize {
+    let local = *mesh.peer_id();
+    KameoMeshClientTransport::stream_router_cache()
+        .read()
+        .await
+        .keys()
+        .filter(|(peer, _, session)| *peer == local && session == session_id)
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -966,5 +1017,168 @@ mod tests {
         assert!(
             matches!(error, LLMError::ProviderError(message) if message.contains(&locator) && message.contains("not found"))
         );
+    }
+
+    /// A mesh with an ingress router, so receivers register relay routes.
+    fn guarded_mesh_fixture() -> (MeshHandle, tempfile::TempDir) {
+        use crate::mesh_handle::MeshPolicy;
+        use crate::mesh_ingress::InboundRouter;
+        use crate::peer_access::quota::QuotaStore;
+
+        let (mut mesh, _) = mesh_fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let store: Arc<dyn QuotaStore> = Arc::new(crate::MeshAccessStore::new(
+            crate::MeshStateStore::shared(&dir.path().join("mesh_state.json")).unwrap(),
+        ));
+        mesh.policy = Some(MeshPolicy {
+            router: Arc::new(InboundRouter::new(*mesh.peer_id(), store.clone())),
+            store,
+        });
+        (mesh, dir)
+    }
+
+    async fn receiver(
+        transport: &KameoMeshClientTransport,
+        session_id: &str,
+        host: PeerId,
+    ) -> kameo::actor::ActorRef<ProviderStreamRouterActor> {
+        transport
+            .get_or_create_stream_router(session_id, host)
+            .await
+    }
+
+    fn relay_routes(
+        mesh: &MeshHandle,
+        actor: &kameo::actor::ActorRef<ProviderStreamRouterActor>,
+    ) -> usize {
+        mesh.inbound_router()
+            .unwrap()
+            .registered_messages(actor.id())
+            .len()
+    }
+
+    #[tokio::test]
+    async fn session_stops_after_its_streams_ended() {
+        use crate::mesh_ingress::MeshIngress;
+        use kameo::error::RemoteSendError;
+        use kameo::remote::messaging::{SwarmRequest, SwarmResponse};
+
+        let (mesh, _dir) = guarded_mesh_fixture();
+        let transport = KameoMeshClientTransport::new(mesh.clone());
+        let host = PeerId::random();
+        let first = receiver(&transport, "stopping", host).await;
+        let second = receiver(&transport, "stopping", PeerId::random()).await;
+        assert_eq!(session_stream_receiver_count(&mesh, "stopping").await, 2);
+        assert_eq!(relay_routes(&mesh, &first), 1);
+
+        release_session_stream_receivers(&mesh, "stopping").await;
+        assert_eq!(session_stream_receiver_count(&mesh, "stopping").await, 0);
+        assert!(!first.is_alive() && !second.is_alive());
+        assert_eq!(relay_routes(&mesh, &first), 0);
+
+        let store = mesh.quota_store().unwrap();
+        let key = crate::peer_access::PeerGrantKey {
+            host: NodeId::from_peer_id(*mesh.peer_id()),
+            peer: NodeId::from_peer_id(host),
+        };
+        let initial = store.grant(&key).await.unwrap();
+        store
+            .replace_grant(&key, initial.revision, crate::peer_access::PeerGrant::Full)
+            .await
+            .unwrap();
+
+        // A relay message for the released receiver is refused as "actor not running".
+        let relay = SwarmRequest::Ask {
+            actor_id: kameo::actor::ActorId::new_with_peer_id(
+                first.id().sequence_id(),
+                *mesh.peer_id(),
+            ),
+            actor_remote_id: <ProviderStreamRouterActor as kameo::remote::RemoteActor>::REMOTE_ID
+                .into(),
+            message_remote_id: <ProviderStreamRouterActor as kameo::remote::RemoteMessage<
+                crate::RoutedStreamRelayMessage,
+            >>::REMOTE_ID
+                .into(),
+            payload: rmp_serde::to_vec_named(&crate::RoutedStreamRelayMessage {
+                request_id: "gone".into(),
+                message: StreamRelayMessage::Heartbeat {
+                    phase: crate::ProviderStreamPhase::Streaming,
+                    elapsed_ms: 0,
+                    idle_ms: 0,
+                    chunk_count: 0,
+                },
+                seq: None,
+            })
+            .unwrap(),
+            mailbox_timeout: None,
+            reply_timeout: None,
+            immediate: false,
+        };
+        let reply = mesh.inbound_router().unwrap().handle_v1(host, relay).await;
+        assert!(
+            matches!(
+                reply,
+                Ok(SwarmResponse::Ask(Err(RemoteSendError::ActorNotRunning)))
+            ),
+            "{reply:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn session_loaded_again_after_it_stopped() {
+        let (mesh, _dir) = guarded_mesh_fixture();
+        let transport = KameoMeshClientTransport::new(mesh.clone());
+        let host = PeerId::random();
+        let old = receiver(&transport, "reloaded", host).await;
+        release_session_stream_receivers(&mesh, "reloaded").await;
+
+        let new = receiver(&transport, "reloaded", host).await;
+        assert_ne!(
+            new.id(),
+            old.id(),
+            "a new receiver serves the loaded session"
+        );
+        assert!(new.is_alive());
+        assert_eq!(relay_routes(&mesh, &new), 1);
+        assert_eq!(session_stream_receiver_count(&mesh, "reloaded").await, 1);
+        release_session_stream_receivers(&mesh, "reloaded").await;
+    }
+
+    #[tokio::test]
+    async fn another_session_keeps_its_stream() {
+        let (mesh, _dir) = guarded_mesh_fixture();
+        let transport = KameoMeshClientTransport::new(mesh.clone());
+        let host = PeerId::random();
+        let stopped = receiver(&transport, "stopped", host).await;
+        let other = receiver(&transport, "running", host).await;
+
+        release_session_stream_receivers(&mesh, "stopped").await;
+        assert!(!stopped.is_alive());
+        assert!(other.is_alive());
+        assert_eq!(relay_routes(&mesh, &other), 1);
+        assert_eq!(session_stream_receiver_count(&mesh, "running").await, 1);
+        release_session_stream_receivers(&mesh, "running").await;
+    }
+
+    #[tokio::test]
+    async fn provider_call_outside_a_session() {
+        let (mesh, _dir) = guarded_mesh_fixture();
+        let transport = KameoMeshClientTransport::new(mesh.clone());
+        let host = PeerId::random();
+        let unnamed = ["standalone", "unknown-session"];
+        let mut kept = Vec::new();
+        for name in unnamed {
+            kept.push(receiver(&transport, name, host).await);
+        }
+        let stopped = receiver(&transport, "a-session", host).await;
+
+        release_session_stream_receivers(&mesh, "a-session").await;
+        assert!(!stopped.is_alive());
+        for (name, actor) in unnamed.into_iter().zip(&kept) {
+            assert!(actor.is_alive(), "{name}");
+            assert_eq!(relay_routes(&mesh, actor), 1, "{name}");
+            assert_eq!(session_stream_receiver_count(&mesh, name).await, 1);
+            release_session_stream_receivers(&mesh, name).await;
+        }
     }
 }

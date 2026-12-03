@@ -128,6 +128,8 @@ impl LocalAgentHandle {
             remote_connect_gates: Default::default(),
             #[cfg(feature = "remote")]
             remote_connect_cooldowns: Default::default(),
+            #[cfg(feature = "remote")]
+            attachment_watch_started: Default::default(),
             model_inventory,
             oauth_service,
             profiles,
@@ -350,30 +352,47 @@ impl LocalAgentHandle {
                 .get_session_control()
                 .await
                 .map_err(Error::from)?;
-            // Remote profiles belong to the owner, not this viewing node.
-            let mut options = if session_ref.is_remote() {
-                crate::agent::session_registry::config_options(
-                    state.active_mode,
-                    state.reasoning_effort,
-                )
-            } else {
-                self.session_profile_config_options(
-                    Some(session_id),
-                    state.active_mode,
-                    state.reasoning_effort,
-                )
-                .await?
-            };
-            let binding = state.effective_model;
-            options.push(crate::agent::session_registry::model_config_option(
-                &binding.provider,
-                &binding.model,
-                binding.provider_node_id.as_deref(),
-            ));
-            return Ok(options);
+            return self
+                .config_options_for_state(session_id, session_ref.is_remote(), &state)
+                .await;
         }
         self.session_profile_config_options(None, mode, reasoning_effort)
             .await
+    }
+
+    /// The configuration options of a session, built from its authoritative
+    /// control state (the one a setter's transition already carries), so a
+    /// change does not need a second round trip to read the state back.
+    pub(crate) async fn config_options_for_state(
+        &self,
+        session_id: &str,
+        is_remote: bool,
+        state: &crate::agent::session_control::SessionControlState,
+    ) -> Result<Vec<SessionConfigOption>, Error> {
+        // Remote profiles belong to the owner, not this viewing node.
+        if is_remote {
+            return Ok(Self::remote_config_options(state));
+        }
+        let mut options = self
+            .session_profile_config_options(
+                Some(session_id),
+                state.active_mode,
+                state.reasoning_effort,
+            )
+            .await?;
+        options.push(Self::model_option_of(state));
+        Ok(options)
+    }
+
+    fn model_option_of(
+        state: &crate::agent::session_control::SessionControlState,
+    ) -> SessionConfigOption {
+        let binding = &state.effective_model;
+        crate::agent::session_registry::model_config_option(
+            &binding.provider,
+            &binding.model,
+            binding.provider_node_id.as_deref(),
+        )
     }
 
     #[doc(hidden)]
@@ -421,45 +440,43 @@ impl LocalAgentHandle {
     }
 
     /// Configuration is read from the attached owner, never this node's profile.
+    ///
+    /// A load passes the attachment its snapshot is built through, so both
+    /// reads start from the same attachment and a replacement of a stale one is
+    /// shared (the connect coordinator reuses a newer generation). `windowed`
+    /// is the load's, so a replacement made by this read does not start a
+    /// full-history transfer under a windowed load.
     #[cfg(feature = "remote")]
     pub(crate) async fn remote_session_config_options(
         &self,
         session_id: &str,
+        connected: Option<super::remote_connect::ConnectedRemoteSession>,
+        windowed: bool,
     ) -> Result<Vec<SessionConfigOption>, Error> {
-        let session_ref = self
-            .registry
-            .lock()
+        use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
+        let (state, _) = self
+            .with_remote_attachment(
+                session_id,
+                SessionOperation::Read,
+                ReplayRule::Always,
+                windowed,
+                connected,
+                |resolved| async move { resolved.session_ref.get_session_control().await },
+            )
             .await
-            .remote_attachment(session_id)
-            .map(|attachment| attachment.session_ref)
-            .ok_or_else(|| {
-                Error::invalid_params().data(serde_json::json!({
-                    "message": "remote session is not attached",
-                    "sessionId": session_id,
-                }))
-            })?;
-        let state = session_ref
-            .get_session_control()
-            .await
-            .map_err(Error::from)?;
-        Ok(Self::remote_config_options(state))
+            .map_err(SessionOperationError::into_acp_error)?;
+        Ok(Self::remote_config_options(&state))
     }
 
     /// Configuration options of an owner's session control state.
-    #[cfg(feature = "remote")]
     pub(crate) fn remote_config_options(
-        state: crate::agent::session_control::SessionControlState,
+        state: &crate::agent::session_control::SessionControlState,
     ) -> Vec<SessionConfigOption> {
         let mut options = crate::agent::session_registry::config_options(
             state.active_mode,
             state.reasoning_effort,
         );
-        let binding = state.effective_model;
-        options.push(crate::agent::session_registry::model_config_option(
-            &binding.provider,
-            &binding.model,
-            binding.provider_node_id.as_deref(),
-        ));
+        options.push(Self::model_option_of(state));
         options
     }
 

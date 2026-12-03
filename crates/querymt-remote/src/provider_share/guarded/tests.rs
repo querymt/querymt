@@ -1110,6 +1110,14 @@ fn disconnect(reply: ResponseSender) {
     reply.send(Err(SharingCallError::Unavailable)).unwrap();
 }
 
+fn time_out(reply: ResponseSender) {
+    reply
+        .send(Err(SharingCallError::Transport(
+            libp2p::request_response::OutboundFailure::Timeout,
+        )))
+        .unwrap();
+}
+
 fn assert_transport(
     relay: RoutedStreamRelayMessage,
     expected_kind: TransportErrorKind,
@@ -1390,13 +1398,14 @@ async fn stopping_host_cancels_and_settles_a_guarded_stream_with_egress_blocked(
 }
 
 #[tokio::test]
-async fn guarded_stream_reconnect_retries_data_and_terminal_without_restarting_inference() {
+async fn client_briefly_unreachable() {
     let mut fixture = StreamFixture::new(StreamEnding::Done).await;
     let request = fixture.request();
     fixture.call::<_, ()>(&request).await.unwrap();
     let (first, reply) = fixture.relay(&request).await;
     assert_eq!(first.seq, Some(0));
-    disconnect(reply);
+    // The relay message times out; the node answers a later attempt.
+    time_out(reply);
     let (notice, reply) = fixture.relay(&request).await;
     assert!(matches!(
         notice.message,
@@ -1558,8 +1567,47 @@ async fn revoked_disconnected_stream_sends_only_scoped_error_after_grace_expires
     ack(reply);
 }
 
+/// The consuming node stopped the session: its stream receiver is released
+/// and its ingress answers the relay with "actor not running". The host ends
+/// the relay at once, sends nothing more, and cancels the provider request.
 #[tokio::test]
-async fn guarded_stream_grace_expiration_settles_before_delivering_scoped_timeout() {
+async fn session_stops_mid_stream() {
+    let mut fixture = StreamFixture::new(StreamEnding::Done).await;
+    let request = fixture.request();
+    fixture.call::<_, ()>(&request).await.unwrap();
+    let (first, reply) = fixture.relay(&request).await;
+    assert_eq!(first.seq, Some(0));
+    reply
+        .send(Ok(SharingResponse::Actor(Ok(SwarmResponse::Ask(Err(
+            RemoteSendError::ActorNotRunning,
+        ))))))
+        .unwrap();
+
+    // Well inside the reconnect grace (one second): the stream is gone and
+    // its attempt is settled, which cancels the provider request.
+    let started = std::time::Instant::now();
+    timeout(Duration::from_millis(600), async {
+        while fixture
+            .call::<_, Option<ProviderStreamStatus>>(&stream_status(&request))
+            .await
+            .unwrap()
+            .is_some()
+            || fixture.store.settled.lock().is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the relay must end without waiting for the reconnect grace");
+    assert!(started.elapsed() < Duration::from_secs(request.reconnect_grace_secs));
+    fixture.assert_settled(&request, AttemptUsage::Unknown);
+    // No retry, reconnect notice or terminal follows the refusal.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(fixture.commands.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn client_unreachable_for_the_whole_grace() {
     let mut fixture = StreamFixture::new(StreamEnding::Done).await;
     let request = fixture.request();
     fixture.call::<_, ()>(&request).await.unwrap();

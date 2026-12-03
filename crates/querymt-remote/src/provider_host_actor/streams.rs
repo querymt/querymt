@@ -369,6 +369,15 @@ impl Relay {
             // Guarded failures must pass a held gap, without replaying data.
             delivery.queue.clear();
         }
+        if delivery.receiver_gone {
+            // The receiver refused the relay: there is nobody to send the
+            // terminal to. Release the stream; dropping the provider stream
+            // cancels the request behind it.
+            if self.guarded() {
+                self.unregister();
+            }
+            return;
+        }
         let (terminal, sequenced) = match outcome {
             Ok(Some(message)) => (message, true),
             Ok(None) => return,
@@ -535,13 +544,18 @@ impl Relay {
                         delivery.queue.replayable_count()
                     },
                 };
-                if self
+                match self
                     .send_with_grace(delivery, self.frame(notice, None), true)
                     .await
-                    .is_ok()
                 {
-                    delivery.acknowledged();
-                    ready = true;
+                    Ok(()) => {
+                        delivery.acknowledged();
+                        ready = true;
+                    }
+                    Err(RelaySendError::Gone(reason)) => {
+                        return Err(self.receiver_gone(delivery, reason));
+                    }
+                    Err(RelaySendError::Transient(_)) => {}
                 }
             }
             if ready {
@@ -607,7 +621,11 @@ impl Relay {
                         delivery.disconnected_at = None;
                         return Ok(());
                     }
-                    Err(reason) if connected && !self.guarded() => {
+                    Err(RelaySendError::Gone(reason)) => {
+                        return Err(self.receiver_gone(delivery, reason));
+                    }
+                    Err(error) if connected && !self.guarded() => {
+                        let reason = error.reason();
                         let _ = self
                             .receiver
                             .tell(&self.frame(
@@ -633,6 +651,26 @@ impl Relay {
         }
     }
 
+    /// The receiving node reported that the receiver no longer exists. Take the
+    /// exit of an expired reconnect grace at once, and send nothing more.
+    fn receiver_gone(&self, delivery: &mut Delivery, reason: String) -> RemoteProviderHostError {
+        tracing::debug!(
+            request_id = %self.active.key.request_id,
+            reason,
+            "provider stream receiver no longer exists; ending the relay"
+        );
+        delivery.grace_expired = true;
+        delivery.receiver_gone = true;
+        self.active.progress.lock().connected = false;
+        if !self.guarded() {
+            self.active.progress.lock().phase = ProviderStreamPhase::GraceExpired;
+        }
+        host_error(&transport(
+            TransportErrorKind::ConnectionClosed,
+            "provider stream receiver no longer exists",
+        ))
+    }
+
     fn frame(&self, message: StreamRelayMessage, seq: Option<u64>) -> RoutedStreamRelayMessage {
         RoutedStreamRelayMessage {
             request_id: self.active.key.request_id.clone(),
@@ -646,39 +684,78 @@ impl Relay {
         delivery: &Delivery,
         frame: RoutedStreamRelayMessage,
         ack: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), RelaySendError> {
         if self.guarded()
             && let Some(at) = delivery.disconnected_at
         {
             let remaining = self.grace.saturating_sub(at.elapsed());
             if remaining.is_zero() {
-                return Err("provider stream reconnect grace expired".into());
+                return Err(RelaySendError::Transient(
+                    "provider stream reconnect grace expired".into(),
+                ));
             }
             return time::timeout(remaining, self.send(frame, ack))
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| RelaySendError::Transient(error.to_string()))?;
         }
         self.send(frame, ack).await
     }
 
-    async fn send(&self, frame: RoutedStreamRelayMessage, ack: bool) -> Result<(), String> {
+    async fn send(&self, frame: RoutedStreamRelayMessage, ack: bool) -> Result<(), RelaySendError> {
         #[cfg(feature = "kameo-mesh")]
         if let Owner::Peer(_, SharingProtocol::V1) = &self.active.key.owner {
             let mesh = self.mesh.as_ref().expect("V1 relay has a mesh handle");
             return ask_sharing_v1::<_, _, (), String>(mesh, &self.receiver, &frame, RELAY_TIMEOUT)
                 .await
-                .map_err(|error| error.to_string());
+                .map_err(|error| {
+                    let gone = matches!(
+                        &error,
+                        crate::request_timeout::SharingAskError::Actor(error)
+                            if crate::destination_is_gone(error)
+                    );
+                    RelaySendError::new(gone, error.to_string())
+                });
         }
         let tell = self.receiver.tell(&frame);
         if !ack {
-            tell.send().map_err(|error| error.to_string())
+            tell.send().map_err(RelaySendError::from_remote)
         } else if self.guarded() {
             time::timeout(RELAY_TIMEOUT, tell.send_ack())
                 .await
-                .map_err(|error| error.to_string())?
-                .map_err(|error| error.to_string())
+                .map_err(|error| RelaySendError::Transient(error.to_string()))?
+                .map_err(RelaySendError::from_remote)
         } else {
-            tell.send_ack().await.map_err(|error| error.to_string())
+            tell.send_ack().await.map_err(RelaySendError::from_remote)
+        }
+    }
+}
+
+/// Why a relay message could not be sent to the receiving node.
+#[derive(Debug)]
+enum RelaySendError {
+    /// The receiving node answered that the receiver, or the message on it,
+    /// does not exist. Retrying cannot help.
+    Gone(String),
+    /// The receiver's existence is unknown (timeout, closed connection, ...).
+    Transient(String),
+}
+
+impl RelaySendError {
+    fn new(gone: bool, reason: String) -> Self {
+        if gone {
+            Self::Gone(reason)
+        } else {
+            Self::Transient(reason)
+        }
+    }
+
+    fn from_remote<E: std::fmt::Display>(error: kameo::error::RemoteSendError<E>) -> Self {
+        Self::new(crate::destination_is_gone(&error), error.to_string())
+    }
+
+    fn reason(self) -> String {
+        match self {
+            Self::Gone(reason) | Self::Transient(reason) => reason,
         }
     }
 }
@@ -688,6 +765,8 @@ struct Delivery {
     batch: Vec<StreamChunk>,
     disconnected_at: Option<Instant>,
     grace_expired: bool,
+    /// The receiving node refused a relay message as "not running".
+    receiver_gone: bool,
     unacked: u32,
     last_ack: Instant,
 }
@@ -699,6 +778,7 @@ impl Default for Delivery {
             batch: Vec::with_capacity(MAX_BATCH_SIZE),
             disconnected_at: None,
             grace_expired: false,
+            receiver_gone: false,
             unacked: 0,
             last_ack: Instant::now(),
         }
@@ -1046,8 +1126,11 @@ mod tests {
         fixture.assert_unregistered().await;
     }
 
+    /// The receiving node restarted: its answer to the relay is "actor not
+    /// running". The host ends the relay at once instead of retrying for the
+    /// reconnect grace.
     #[tokio::test]
-    async fn relay_expires_grace_when_the_receiver_stays_disconnected() {
+    async fn client_restarts_mid_stream() {
         let fixture = Fixture::new(None).await;
         fixture.router.kill();
         fixture.router.wait_for_shutdown().await;
@@ -1061,8 +1144,9 @@ mod tests {
         )
         .unwrap();
         let mut delivery = Delivery::default();
+        let started = Instant::now();
         let error = time::timeout(
-            Duration::from_secs(5),
+            relay.grace / 2,
             relay.deliver(
                 &mut delivery,
                 StreamRelayMessage::Chunk(StreamChunk::Done {
@@ -1072,24 +1156,52 @@ mod tests {
             ),
         )
         .await
-        .expect("delivery must stop after reconnect grace")
+        .expect("a refused relay must end without waiting for the reconnect grace")
         .unwrap_err();
+        assert!(started.elapsed() < relay.grace);
         assert!(matches!(
             LLMError::from_payload(error.to_payload()),
             LLMError::Transport {
-                kind: TransportErrorKind::Timeout,
+                kind: TransportErrorKind::ConnectionClosed,
                 ..
             }
         ));
+        // The relay sends nothing more: `run` ends without a terminal send.
+        assert!(delivery.receiver_gone && delivery.grace_expired);
         let status = relay.active.status();
         assert_eq!(status.phase, ProviderStreamPhase::GraceExpired);
         assert!(!status.receiver_connected);
-        assert_eq!(
-            delivery.queue.front_cloned().unwrap().0,
-            Some(0),
-            "failed frame remains available for replay"
-        );
         drop(relay);
+        assert!(streams.lock().is_empty());
+
+        // The provider request behind the relay is cancelled: `run` ends at
+        // the first refusal and drops the upstream reader.
+        let (tx, rx) = mpsc::unbounded_channel();
+        let upstream: ChatStream =
+            Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx));
+        let relay = Relay::new(
+            streams.clone(),
+            &fixture.request,
+            Owner::Local,
+            CancellationToken::new(),
+            None,
+        )
+        .unwrap();
+        let grace = relay.grace;
+        // Data frames are acknowledged only now and then, so the refusal
+        // surfaces on a later one.
+        tx.send(Ok(StreamChunk::Text("first".into()))).unwrap();
+        let more = tx.clone();
+        tokio::spawn(async move {
+            time::sleep(Duration::from_millis(100)).await;
+            let _ = more.send(Ok(StreamChunk::Text("second".into())));
+        });
+        let started = Instant::now();
+        time::timeout(grace / 2, relay.run(async move { Ok(upstream) }, None))
+            .await
+            .expect("a refused relay must end without waiting for the reconnect grace");
+        assert!(started.elapsed() < grace);
+        assert!(tx.is_closed(), "the provider request must be cancelled");
         assert!(streams.lock().is_empty());
     }
 }

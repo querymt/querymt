@@ -20,8 +20,19 @@ The owner of a session SHALL serve its events in chunks of at most 5,000 events 
 - **WHEN** the next event alone exceeds 4 MiB
 - **THEN** the owner returns a chunk containing that event, so the transfer still advances
 
+### Requirement: Chunked transfer is the only history transfer between nodes
+A session owner SHALL serve its events to other nodes only through chunked transfer. The attaching agent SHALL use chunked requests for every read of a remote session's events, including the check that it may read the history and the repair of a gap in the live relay.
+
+#### Scenario: Paged history request from another node
+- **WHEN** a node sends a session owner the removed paged history request
+- **THEN** the owner answers "unknown message" and returns no events
+
+#### Scenario: Gap in the live relay
+- **WHEN** the attaching agent detects a gap in the events relayed live for a remote session
+- **THEN** it fetches the missing events with a chunked request
+
 ### Requirement: Each remote event transferred once
-When a remote session is loaded or attached, including the client connection subscribing to it, the attaching agent SHALL transfer each event from the owner at most once and SHALL build every response from its local copy of the session's events. An event MAY be transferred again only to repair a detected gap, after falling back from a failed chunk request, or after the owner's history was rewritten. Concurrent fetches that cover the same range SHALL NOT both transfer it.
+When a remote session is loaded or attached, including the client connection subscribing to it, the attaching agent SHALL transfer each event from the owner at most once and SHALL build every response from its local copy of the session's events. An event MAY be transferred again only to repair a detected gap or after the owner's history was rewritten. Concurrent fetches that cover the same range SHALL NOT both transfer it.
 
 #### Scenario: First open of a remote session
 - **WHEN** a remote session with 4,000 events is opened for the first time, through session load or through remote attach
@@ -57,7 +68,7 @@ On the first open of a remote session with a load window, the attaching agent SH
 - **THEN** the load response is returned after the recent window has been transferred, without waiting for the older events
 
 ### Requirement: Incremental transfer on reopen
-When a remote session whose owner supports chunked transfer is reopened, the attaching agent SHALL transfer only events newer than those it already holds locally, and the load response SHALL include them, whether or not an existing attachment is reused.
+When a remote session is reopened, the attaching agent SHALL transfer only events newer than those it already holds locally, and the load response SHALL include them, whether or not an existing attachment is reused. A load through a reused attachment SHALL establish that the owner permits the history read with the same request that fetches the newer events.
 
 #### Scenario: Reopening after new activity
 - **WHEN** a remote session that was previously synced has gained 30 events since, and is reopened
@@ -71,17 +82,20 @@ When a remote session whose owner supports chunked transfer is reopened, the att
 - **WHEN** a remote session is reopened while its attachment is still active, and the owner has gained events
 - **THEN** the load response includes those events
 
-### Requirement: Rewritten owner history is detected
-When the owner of a session that supports chunked transfer changes its history other than by appending, such as after an undo, the attaching agent SHALL detect the change on its next sync and SHALL replace the affected part of its local copy before answering a load. An owner without chunked transfer cannot report such a change, so for it the attaching agent SHALL instead replace its local copy with a full transfer on each sync.
+#### Scenario: Reopening while attached asks the owner once
+- **WHEN** a remote session is reopened while its attachment is still active, and the owner has no new events
+- **THEN** the attaching agent sends the owner exactly one history request for that load
+
+#### Scenario: Owner denies history on a reused attachment
+- **WHEN** a remote session is reopened through an active attachment after the owner withdrew the peer's session access
+- **THEN** the load fails with an access error and is not answered from the local copy
+
+### Requirement: Owner history rewrites are detected
+When the owner of a session changes its history other than by appending, such as after an undo, the attaching agent SHALL detect the change on its next sync and SHALL replace the affected part of its local copy before answering a load.
 
 #### Scenario: Undo on the owner
 - **WHEN** turns are undone on the owner and the session is then reopened from another node
 - **THEN** the undone turns do not appear in the load response
-
-#### Scenario: Undo on an older owner
-- **WHEN** turns are undone on an owner without chunked transfer and the session is then reopened from another node
-- **THEN** the attaching agent replaces its local copy with a full paged transfer
-- **AND** the undone turns do not appear in the load response
 
 ### Requirement: Older history available from the attaching agent
 An older-history request for a remote session SHALL be answered from the attaching agent's local copy, transferring any part of the requested range that is not yet local.
@@ -104,17 +118,6 @@ After a remote session is connected, the attaching agent SHALL obtain the sessio
 #### Scenario: Runtime status unavailable
 - **WHEN** the runtime status request fails
 - **THEN** the load still succeeds without runtime status
-
-### Requirement: Older owners remain supported
-When the owner does not support chunked transfer, the attaching agent SHALL fall back to the existing paged transfer and the load SHALL still succeed with the same content. The attaching agent SHALL remember that the owner lacks support, so later transfers do not repeat the failed request. Incremental transfer, tail-first transfer and epoch-based rewrite detection are not available for such an owner; each sync replaces the local copy with a full paged transfer.
-
-#### Scenario: Owner on an older version
-- **WHEN** a remote session is opened from an owner that rejects chunked requests as unknown
-- **THEN** the attaching agent transfers the events with paged requests and the load succeeds
-
-#### Scenario: Second open from the same older owner
-- **WHEN** another session from the same older owner is opened
-- **THEN** the attaching agent uses paged requests without first sending a chunked request
 
 ### Requirement: Incomplete transfer is reported, not hidden
 If the attaching agent cannot transfer the events required for a load within the load's transfer budget, the load SHALL fail with a typed error identifying the remote transfer and marked retryable, and SHALL NOT return a response that omits events within the requested window.

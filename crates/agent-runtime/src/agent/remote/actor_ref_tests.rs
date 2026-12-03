@@ -50,6 +50,7 @@ fn local_prompt_transport_error_remains_internal() {
 #[cfg(feature = "remote")]
 mod remote_paths {
     use super::SessionActorRef;
+    use crate::agent::remote::RemoteSession;
     use crate::agent::{
         core::{AgentMode, McpToolState, SessionRuntime},
         file_proxy::{FileProxyError, GetFileIndexResponse, ReadRemoteFileResponse},
@@ -78,11 +79,21 @@ mod remote_paths {
     use uuid::Uuid;
 
     const TIMEOUT: Duration = Duration::from_secs(15);
+    /// The session the router fixtures export their actor for.
+    const SESSION_ID: &str = "fixture-session";
 
     async fn workspace_session(
         fixture: &AgentConfigFixture,
         workspace: &TempDir,
     ) -> ActorRef<SessionActor> {
+        workspace_session_with_id(fixture, workspace).await.0
+    }
+
+    /// The session actor and the persisted id it serves.
+    async fn workspace_session_with_id(
+        fixture: &AgentConfigFixture,
+        workspace: &TempDir,
+    ) -> (ActorRef<SessionActor>, String) {
         let cwd = workspace.path().canonicalize().unwrap();
         std::fs::write(
             cwd.join("example.txt"),
@@ -104,11 +115,13 @@ mod remote_paths {
             .create_session(Some("actor reference fixture".into()), None, None, None)
             .await
             .expect("persist fixture session");
-        SessionActor::spawn(SessionActor::new(
+        let session_id = session.public_id;
+        let actor = SessionActor::spawn(SessionActor::new(
             fixture.config.clone(),
-            session.public_id,
+            session_id.clone(),
             runtime,
-        ))
+        ));
+        (actor, session_id)
     }
 
     fn assert_selected_line(response: ReadRemoteFileResponse) {
@@ -136,7 +149,7 @@ mod remote_paths {
             .expect("lookup succeeds")
             .expect("session registered");
         mesh.deregister_actor(&dht_name);
-        let reference = SessionActorRef::remote(actor, dht_name.clone());
+        let reference = SessionActorRef::remote(actor, dht_name.clone(), "fixture-session".into());
         assert!(reference.is_remote());
         assert_eq!(reference.node_label(), dht_name);
         assert!(reference.remote_node_id().is_none());
@@ -188,12 +201,13 @@ mod remote_paths {
         let SessionActorRef::Local(actor) = &local else {
             unreachable!()
         };
-        let reference = SessionActorRef::Remote {
+        let reference = SessionActorRef::Remote(RemoteSession {
             actor_ref: actor.into_remote_ref().await,
             peer_label: "fixture owner".into(),
             remote_node_id: Some(mesh.peer_id().to_string()),
             mesh: Some(Arc::new(mesh.clone())),
-        };
+            session_id: SESSION_ID.into(),
+        });
         let store = Arc::new(querymt_remote::MeshAccessStore::new(
             querymt_remote::MeshStateStore::shared(
                 &workspace.path().join("peer-turn.mesh_state.json"),
@@ -222,17 +236,20 @@ mod remote_paths {
         let mesh = get_test_mesh().await;
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
-        let local = SessionActorRef::from(workspace_session(&fixture, &workspace).await);
+        let (actor, persisted_id) = workspace_session_with_id(&fixture, &workspace).await;
+        let local = SessionActorRef::from(actor);
         let SessionActorRef::Local(actor) = &local else {
             unreachable!()
         };
         let node_id = mesh.peer_id().to_string();
-        let reference = SessionActorRef::Remote {
+        // The session the actor serves, so history of its events is accepted.
+        let reference = SessionActorRef::Remote(RemoteSession {
             actor_ref: actor.into_remote_ref().await,
             peer_label: "fixture owner".into(),
             remote_node_id: Some(node_id.clone()),
             mesh: Some(Arc::new(mesh.clone())),
-        };
+            session_id: persisted_id,
+        });
         assert_eq!(reference.remote_node_id(), Some(node_id.as_str()));
         reference.check_history_access().await.unwrap();
         let control = reference.get_session_control().await.unwrap();
@@ -280,8 +297,6 @@ mod remote_paths {
         let observation = reference.session_delivery_barrier().await.unwrap();
         assert_eq!(observation.runtime, status);
         assert!(observation.tip > 0);
-        assert!(reference.owner_supports_chunks().await.unwrap());
-        assert!(reference.owner_supports_chunks().await.unwrap());
         let chunk = reference
             .get_event_stream_chunk(messages::GetEventStreamChunk {
                 after_source_seq: Some(i64::MAX),
@@ -309,7 +324,18 @@ mod remote_paths {
         );
     }
 
-    fn session_ask<M: serde::Serialize>(actor_id: ActorId, message: &M) -> SwarmRequest
+    fn session_ask<M: serde::Serialize>(actor_id: ActorId, message: M) -> SwarmRequest
+    where
+        SessionActor: RemoteMessage<M>,
+    {
+        session_ask_for(actor_id, SESSION_ID, message)
+    }
+
+    fn session_ask_for<M: serde::Serialize>(
+        actor_id: ActorId,
+        session_id: &str,
+        message: M,
+    ) -> SwarmRequest
     where
         SessionActor: RemoteMessage<M>,
     {
@@ -317,7 +343,11 @@ mod remote_paths {
             actor_id,
             actor_remote_id: <SessionActor as RemoteActor>::REMOTE_ID.into(),
             message_remote_id: <SessionActor as RemoteMessage<M>>::REMOTE_ID.into(),
-            payload: rmp_serde::to_vec_named(message).unwrap(),
+            payload: rmp_serde::to_vec_named(&messages::ForSession {
+                session_id: session_id.to_string(),
+                message,
+            })
+            .unwrap(),
             mailbox_timeout: None,
             reply_timeout: None,
             immediate: false,
@@ -364,9 +394,9 @@ mod remote_paths {
             .await
             .unwrap();
         let router = InboundRouter::new(host, store);
-        register_file_proxy(&router, &actor);
+        register_file_proxy(&router, &actor, SESSION_ID);
         let reply = router
-            .handle_v1(peer, session_ask(actor.id(), &messages::GetFileIndex))
+            .handle_v1(peer, session_ask(actor.id(), messages::GetFileIndex))
             .await;
         let Ok(SwarmResponse::Ask(Ok(bytes))) = reply else {
             panic!("expected the confined index: {reply:?}")
@@ -419,12 +449,12 @@ mod remote_paths {
             .await
             .unwrap();
         let router = InboundRouter::new(host, store.clone());
-        register_file_proxy(&router, &actor);
-        let index_request = || session_ask(actor.id(), &messages::GetFileIndex);
+        register_file_proxy(&router, &actor, SESSION_ID);
+        let index_request = || session_ask(actor.id(), messages::GetFileIndex);
         let read_request = |path: &str| {
             session_ask(
                 actor.id(),
-                &messages::ReadRemoteFile {
+                messages::ReadRemoteFile {
                     path: path.into(),
                     offset: 1,
                     limit: 1,
@@ -496,5 +526,85 @@ mod remote_paths {
                 Err(SharingRejection::Denied)
             ));
         }
+    }
+}
+
+#[cfg(feature = "remote")]
+mod incompatible_build {
+    use super::*;
+    use crate::acp::protocol::Error as AcpError;
+    use crate::agent::remote::actor_ref::translate_failure_for_test;
+    use crate::agent::remote::remote_call::CallTimeouts;
+    use kameo::error::RemoteSendError;
+    use querymt_remote::request_timeout::RemoteAskFailure;
+    use std::time::Duration;
+
+    fn unknown_message() -> RemoteAskFailure<AgentError> {
+        RemoteSendError::<AgentError>::UnknownMessage {
+            actor_remote_id: "querymt::SessionActor".into(),
+            message_remote_id: "querymt::GetEventStreamChunk".into(),
+        }
+        .into()
+    }
+
+    #[test]
+    fn owner_on_an_incompatible_build() {
+        let timeouts = CallTimeouts::uniform(Duration::from_secs(1));
+        let error: AgentError = translate_failure_for_test("old-node", timeouts, unknown_message());
+        assert!(
+            matches!(&error, AgentError::RemoteNodeUpgradeRequired { node } if node == "old-node"),
+            "unexpected error: {error:?}"
+        );
+        // The error carries no transport failure, so no recovery engine retries it.
+        assert!(error.transport_failure().is_none());
+        let acp: AcpError = error.into();
+        assert!(acp.message.contains("must be upgraded"));
+        assert!(acp.message.contains("incompatible build"));
+        // A mismatch from the sharing protocol itself reads the same.
+        let error: AgentError = translate_failure_for_test(
+            "old-node",
+            timeouts,
+            querymt_remote::request_timeout::SharingAskError::<AgentError>::Sharing(
+                querymt_remote::mesh_ingress::SharingCallError::UnsupportedProtocol,
+            )
+            .into(),
+        );
+        assert!(matches!(
+            error,
+            AgentError::RemoteNodeUpgradeRequired { .. }
+        ));
+    }
+
+    #[test]
+    fn later_request_to_the_same_node() {
+        let timeouts = CallTimeouts::uniform(Duration::from_secs(1));
+        let first: AgentError = translate_failure_for_test("n", timeouts, unknown_message());
+        assert!(matches!(
+            first,
+            AgentError::RemoteNodeUpgradeRequired { .. }
+        ));
+        // Nothing is remembered: a transient failure to the same node is a
+        // plain transport failure, and a handler error passes through.
+        let timeout: AgentError = translate_failure_for_test(
+            "n",
+            timeouts,
+            RemoteSendError::<AgentError>::ReplyTimeout.into(),
+        );
+        assert!(
+            timeout
+                .transport_failure()
+                .is_some_and(|failure| failure.is_retryable_kind())
+        );
+        let handler: AgentError = translate_failure_for_test(
+            "n",
+            timeouts,
+            RemoteAskFailure::Handler(AgentError::Internal("boom".into())),
+        );
+        assert!(matches!(handler, AgentError::Internal(_)));
+        let again: AgentError = translate_failure_for_test("n", timeouts, unknown_message());
+        assert!(matches!(
+            again,
+            AgentError::RemoteNodeUpgradeRequired { .. }
+        ));
     }
 }
