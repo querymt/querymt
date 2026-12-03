@@ -20,7 +20,7 @@ use crate::peer_access::quota::{
     AttemptUsage, DispatchedAttempt, QuotaAttempt, QuotaError, QuotaEstimate, QuotaStore,
     ReservedAttempt, StreamMeter,
 };
-use crate::peer_access::{PeerGrant, PeerGrantKey, SharingProtocol, wait_for_policy_loss};
+use crate::peer_access::{PeerGrant, PeerGrantKey, wait_for_policy_loss};
 
 type Estimate = dyn Fn(&ChatCall<'_>) -> QuotaEstimate + Send + Sync;
 type Revocation = Pin<Box<dyn Future<Output = LLMError> + Send>>;
@@ -29,7 +29,6 @@ type Revocation = Pin<Box<dyn Future<Output = LLMError> + Send>>;
 pub(crate) struct MeteredAccess {
     store: Arc<dyn QuotaStore>,
     peer: PeerGrantKey,
-    protocol: SharingProtocol,
     provider: String,
     model: String,
     // Direct calls require an advertised binding. Hosted turns instead require session access.
@@ -49,7 +48,6 @@ impl MeteredAccess {
         let access = Self {
             store,
             peer: peer.key().clone(),
-            protocol: peer.protocol(),
             provider,
             model,
             catalog: Some(catalog),
@@ -80,7 +78,7 @@ impl MeteredAccess {
     }
 
     fn check_grant(&self, grant: &PeerGrant) -> Result<(), LLMError> {
-        let allowed = grant.allows_model(self.protocol, &self.provider, &self.model);
+        let allowed = grant.allows_model(&self.provider, &self.model);
         match &self.catalog {
             Some(catalog)
                 if !allowed
@@ -96,7 +94,7 @@ impl MeteredAccess {
                     "provider or model is not shared",
                 ))
             }
-            None if !allowed || !grant.allows_sessions(self.protocol) => Err(denied()),
+            None if !allowed || !grant.allows_sessions() => Err(denied()),
             _ => Ok(()),
         }
     }
@@ -134,7 +132,6 @@ impl MeteredProvider {
         inner: Arc<dyn LLMProvider>,
         store: Arc<dyn QuotaStore>,
         peer: PeerGrantKey,
-        protocol: SharingProtocol,
         binding: (String, String),
         estimate: impl Fn(&ChatCall<'_>) -> QuotaEstimate + Send + Sync + 'static,
     ) -> Self {
@@ -144,7 +141,6 @@ impl MeteredProvider {
             access: MeteredAccess {
                 store,
                 peer,
-                protocol,
                 provider,
                 model,
                 catalog: None,
@@ -200,7 +196,6 @@ impl MeteredProvider {
             error = revoked => Err(error),
             result = ReservedAttempt::reserve_with_policy(self.access.store.clone(), QuotaAttempt {
                 peer: self.access.peer.clone(),
-                protocol: self.access.protocol,
                 provider_id: self.access.provider.clone(),
                 model_id: self.access.model.clone(),
                 request_id,

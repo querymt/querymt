@@ -34,8 +34,7 @@ pub async fn start_shared_runtime(spec: MeshSpec) -> Result<MeshRuntimeHandle> {
         .get_or_try_init(|| {
             let requested_cfg = requested_cfg.clone();
             async move {
-                let runtime =
-                    querymt_remote::bootstrap_mesh_runtime_guarded(&requested_cfg).await?;
+                let runtime = querymt_remote::bootstrap_mesh_runtime(&requested_cfg).await?;
                 Ok::<SharedMeshState, anyhow::Error>(SharedMeshState {
                     runtime,
                     config: requested_cfg,

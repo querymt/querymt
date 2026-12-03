@@ -93,6 +93,9 @@ mod event_relay_mesh_tests {
             remote_relay,
             "test-source-f1".to_string(),
             "s-f1".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         // Publish a durable event to the source fanout
@@ -141,6 +144,9 @@ mod event_relay_mesh_tests {
             remote_relay,
             "test-source-f1-dead".to_string(),
             "s-f1-dead".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         relay_ref.kill();
@@ -192,6 +198,9 @@ mod event_relay_mesh_tests {
             remote_relay,
             "source-f2".to_string(),
             "s-f2".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         for i in 1i64..=5 {
@@ -282,6 +291,9 @@ mod event_relay_mesh_tests {
             remote_relay,
             "source-f2-1000".to_string(),
             "s-f2-1000".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         for i in 0..COUNT {
@@ -389,6 +401,7 @@ mod event_relay_mesh_tests {
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
+        session_ref_local.wait_for_startup().await;
         let session_ref = SessionActorRef::Local(session_ref_local);
 
         let relay_dht_name =
@@ -472,6 +485,7 @@ mod event_relay_mesh_tests {
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
+        session_ref_local.wait_for_startup().await;
         let session_ref = SessionActorRef::Local(session_ref_local);
 
         // Intentionally do NOT register the relay in the DHT.
@@ -523,6 +537,7 @@ mod event_relay_mesh_tests {
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
+        session_ref_local.wait_for_startup().await;
         let session_ref = SessionActorRef::Local(session_ref_local);
 
         // Register relay expected by SubscribeEvents.
@@ -609,6 +624,9 @@ mod event_relay_mesh_tests {
             remote_relay,
             "test-source-f5b".to_string(),
             "target-session".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         // Publish event for a DIFFERENT session — must be dropped by forwarder
@@ -705,18 +723,27 @@ mod event_relay_mesh_tests {
             remote_a,
             "fwd-a".to_string(),
             "session-a".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
         let _h_b = EventForwarder::start(
             source_fanout.clone(),
             remote_b,
             "fwd-b".to_string(),
             "session-b".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
         let _h_c = EventForwarder::start(
             source_fanout.clone(),
             remote_c,
             "fwd-c".to_string(),
             "session-c".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         // Publish event for session-a only
@@ -773,6 +800,7 @@ mod event_relay_mesh_tests {
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
+        session_ref_local.wait_for_startup().await;
         let session_ref = SessionActorRef::Local(session_ref_local);
 
         // Register a relay so subscribe actually starts a forwarder.
@@ -830,6 +858,7 @@ mod event_relay_mesh_tests {
         )
         .with_mesh(Some(mesh.clone()));
         let local_ref = SessionActor::spawn(actor);
+        local_ref.wait_for_startup().await;
         let session_dht = crate::agent::remote::scope::scoped_session(
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
             &session_id,
@@ -919,6 +948,7 @@ mod event_relay_mesh_tests {
             )
             .with_mesh(Some(mesh.clone())),
         );
+        local_ref.wait_for_startup().await;
         let session_dht = crate::agent::remote::scope::scoped_session(
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
             &session_id,
@@ -995,6 +1025,7 @@ mod event_relay_mesh_tests {
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
+        session_ref_local.wait_for_startup().await;
 
         // Register session in DHT so attach can find it
         let session_dht = crate::agent::remote::scope::scoped_session(

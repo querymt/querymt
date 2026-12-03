@@ -11,13 +11,11 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::NodeId;
-use crate::mesh_ingress::{
-    InboundAccess, InboundDelivery, InboundRouter, PeerRequest, SharingRejection,
-};
+use crate::mesh_ingress::{InboundAccess, InboundRouter, PeerRequest, SharingRejection};
 use crate::metered_provider::{MeteredAccess, MeteredProvider};
 use crate::model_pass::{ModelPass, ModelPassExpectation};
 use crate::peer_access::quota::{QuotaError, QuotaStore};
-use crate::peer_access::{PeerGrant, PeerGrantState, SharingProtocol};
+use crate::peer_access::{PeerGrant, PeerGrantState};
 use crate::provider_host_actor::validate_item_aware_request;
 use crate::{
     GetProviderCatalog, GetProviderContractInfo, ProviderBuildRequest, ProviderCatalogActor,
@@ -84,7 +82,6 @@ impl GuardedProvider {
         let service = self.clone();
         router.register_checked::<ProviderCatalogActor, GetProviderCatalog, _, _, _, _>(
             catalog,
-            InboundDelivery::Ask,
             InboundAccess::Providers,
             move |peer, msg| {
                 let service = service.clone();
@@ -94,12 +91,11 @@ impl GuardedProvider {
         );
         let host = host.downgrade();
         macro_rules! host_route {
-            ($message:ty, $delivery:ident, $access:ident, |$service:ident, $peer:ident, $msg:ident| $call:expr) => {{
+            ($message:ty, $access:ident, |$service:ident, $peer:ident, $msg:ident| $call:expr) => {{
                 let service = self.clone();
                 let host = host.clone();
                 router.register::<ProviderHostActor, $message, _, _, _, _>(
                     host_id,
-                    InboundDelivery::$delivery,
                     InboundAccess::$access,
                     move |$peer, $msg| {
                         let $service = service.clone();
@@ -109,41 +105,20 @@ impl GuardedProvider {
                 );
             }};
         }
-        host_route!(
-            GetProviderContractInfo,
-            Ask,
-            Handler,
-            |service, peer, msg| service.contract(&peer, msg)
-        );
-        host_route!(
-            ProviderChatRequest,
-            LegacyAsk,
-            Full,
-            |service, peer, msg| async move {
-                // This route serves the sender's own access. A request that
-                // carries a pass must never be charged to the sender instead.
-                if msg.pass.is_some() {
-                    return Err(quota_error(QuotaError::Denied));
-                }
-                service.chat(&peer, msg, Uuid::now_v7()).await
-            }
-        );
-        host_route!(
-            MeteredChat,
-            V1Ask,
-            Handler,
-            |service, peer, msg| async move {
-                let peer = service
-                    .authorize(
-                        &peer,
-                        msg.request.pass.as_ref(),
-                        &msg.request.provider,
-                        &msg.request.model,
-                    )
-                    .await?;
-                service.chat(&peer, msg.request, msg.request_id).await
-            }
-        );
+        host_route!(GetProviderContractInfo, Handler, |service, peer, msg| {
+            service.contract(&peer, msg)
+        });
+        host_route!(MeteredChat, Handler, |service, peer, msg| async move {
+            let peer = service
+                .authorize(
+                    &peer,
+                    msg.request.pass.as_ref(),
+                    &msg.request.provider,
+                    &msg.request.model,
+                )
+                .await?;
+            service.chat(&peer, msg.request, msg.request_id).await
+        });
 
         let router = Arc::downgrade(router);
         tokio::spawn(async move {
@@ -213,11 +188,6 @@ impl GuardedProvider {
                 "mesh policy unavailable",
             )
         })?;
-        if peer.protocol() == crate::peer_access::SharingProtocol::Legacy
-            && state.grant != PeerGrant::Full
-        {
-            return Err(quota_error(QuotaError::Denied));
-        }
         Ok(state)
     }
 
@@ -232,14 +202,9 @@ impl GuardedProvider {
             .map_err(|error| error.to_string())?
             .grant;
         let mut snapshot = self.catalog.snapshot();
-        snapshot.providers.retain(|entry| {
-            catalog_entry_allowed(
-                &grant,
-                peer.protocol(),
-                &entry.provider,
-                entry.model.as_deref(),
-            )
-        });
+        snapshot
+            .providers
+            .retain(|entry| catalog_entry_allowed(&grant, &entry.provider, entry.model.as_deref()));
         // Discovery of provider sharing is not evidence of session or shell access.
         snapshot.node.capabilities.clear();
         Ok(snapshot)
@@ -363,23 +328,19 @@ async fn while_host_alive<R>(
     }
 }
 
-fn catalog_entry_allowed(
-    grant: &PeerGrant,
-    protocol: SharingProtocol,
-    provider: &str,
-    model: Option<&str>,
-) -> bool {
+fn catalog_entry_allowed(grant: &PeerGrant, provider: &str, model: Option<&str>) -> bool {
     match model {
-        Some(model) => grant.allows_model(protocol, provider, model),
+        Some(model) => grant.allows_model(provider, model),
         None => *grant == PeerGrant::Full,
     }
 }
 
-fn catalog_reply_allowed(reply: &[u8], grant: &PeerGrant, protocol: SharingProtocol) -> bool {
+fn catalog_reply_allowed(reply: &[u8], grant: &PeerGrant) -> bool {
     rmp_serde::from_slice::<ProviderCatalogSnapshot>(reply).is_ok_and(|snapshot| {
-        snapshot.providers.iter().all(|entry| {
-            catalog_entry_allowed(grant, protocol, &entry.provider, entry.model.as_deref())
-        })
+        snapshot
+            .providers
+            .iter()
+            .all(|entry| catalog_entry_allowed(grant, &entry.provider, entry.model.as_deref()))
     })
 }
 

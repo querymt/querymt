@@ -62,31 +62,7 @@ impl ProviderShare {
     /// the existing guarded handlers or their active stream state.
     #[cfg(feature = "kameo-mesh")]
     pub async fn register_scope(&self, runtime: &MeshRuntimeHandle, scope: &MeshScopeId) {
-        let mesh = runtime.as_mesh_handle();
-        if let (Some(router), Some(store)) = (mesh.inbound_router(), mesh.quota_store()) {
-            // Kameo has one mesh runtime per process, so the same share is
-            // registered once and then published under multiple names.
-            self.guarded_registration.get_or_init(|| {
-                let provider = Arc::new(guarded::GuardedProvider {
-                    backend: self.backend.clone(),
-                    catalog: self.catalog.clone(),
-                    store: store.clone(),
-                });
-                guarded::streams::install(
-                    provider.clone(),
-                    mesh,
-                    router,
-                    self.provider_host.id(),
-                    &self.provider_host,
-                );
-                provider.install(
-                    router,
-                    self.provider_catalog.id(),
-                    self.provider_host.id(),
-                    &self.provider_host,
-                );
-            });
-        }
+        self.install_guarded(runtime.as_mesh_handle());
         runtime
             .register_actor(
                 self.provider_host.clone(),
@@ -99,5 +75,34 @@ impl ProviderShare {
                 scoped_provider_catalog(scope, runtime.peer_id()),
             )
             .await;
+    }
+
+    /// Install the guarded routes of this share on the mesh's inbound router,
+    /// once, whatever the number of scopes it is published in.
+    #[cfg(feature = "kameo-mesh")]
+    pub(crate) fn install_guarded(&self, mesh: &crate::MeshHandle) {
+        let (router, store) = (mesh.inbound_router(), mesh.quota_store());
+        // Kameo has one mesh runtime per process, so the same share is
+        // registered once and then published under multiple names.
+        self.guarded_registration.get_or_init(|| {
+            let provider = Arc::new(guarded::GuardedProvider {
+                backend: self.backend.clone(),
+                catalog: self.catalog.clone(),
+                store: store.clone(),
+            });
+            guarded::streams::install(
+                provider.clone(),
+                mesh,
+                router,
+                self.provider_host.id(),
+                &self.provider_host,
+            );
+            provider.install(
+                router,
+                self.provider_catalog.id(),
+                self.provider_host.id(),
+                &self.provider_host,
+            );
+        });
     }
 }

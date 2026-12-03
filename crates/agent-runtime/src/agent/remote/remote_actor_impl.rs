@@ -11,9 +11,9 @@
 //! `kameo/remote` is enabled. We can't conditionally apply derive macros
 //! with `#[cfg]`, so we implement the traits manually behind a feature gate.
 //!
-//! The `linkme::distributed_slice` registrations that the macros normally
-//! generate are also included here — they are required for kameo's remote
-//! dispatch to find our actor and message handlers at runtime.
+//! Only the trait implementations live here: a node never dispatches through
+//! kameo's own message registry, and the messages are reachable through the
+//! routes installed on the `InboundRouter`.
 //!
 //! ## Guarded routes
 //!
@@ -37,9 +37,9 @@ use crate::error::AgentError;
 use kameo::actor::{ActorRef, WeakActorRef};
 use kameo::error::SendError;
 use kameo::message::Message;
-use kameo::remote::{_internal, RemoteActor, RemoteMessage};
+use kameo::remote::{RemoteActor, RemoteMessage};
 use kameo::reply::Reply;
-use querymt_remote::mesh_ingress::{InboundAccess, InboundDelivery, InboundRouter, PeerRequest};
+use querymt_remote::mesh_ingress::{InboundAccess, InboundRouter, PeerRequest};
 use querymt_remote::peer_access::GrantStore;
 use querymt_remote::{DeliveryCertainty, RemoteTransportFailure, RemoteTransportFailureKind};
 use std::sync::Arc;
@@ -144,7 +144,6 @@ where
 pub(crate) fn route<A, M, W, F>(
     router: &InboundRouter,
     actor: &ActorRef<A>,
-    delivery: InboundDelivery,
     access: InboundAccess,
     timeouts: CallTimeouts,
     local: F,
@@ -162,7 +161,7 @@ pub(crate) fn route<A, M, W, F>(
         let message = local(origin, message);
         async move { ask_local(&weak, message?, timeouts).await }
     };
-    router.register::<A, M, _, _, _, _>(actor.id(), delivery, access, handler);
+    router.register::<A, M, _, _, _, _>(actor.id(), access, handler);
 }
 
 /// Route a message the actor handles as received.
@@ -177,14 +176,7 @@ pub(crate) fn route_direct<A, M>(
     <A::Reply as Reply>::Ok: serde::Serialize + Send,
     <A::Reply as Reply>::Error: WireError,
 {
-    route::<A, M, M, _>(
-        router,
-        actor,
-        InboundDelivery::Ask,
-        access,
-        timeouts,
-        |_, message| Ok(message),
-    );
+    route::<A, M, M, _>(router, actor, access, timeouts, |_, message| Ok(message));
 }
 
 /// Use only for reads that are safe under the session grant. Mutations must
@@ -251,7 +243,6 @@ pub(crate) fn session_route<M, W, F>(
     };
     router.register::<SessionActor, messages::ForSession<M>, _, _, _, _>(
         scope.actor.id(),
-        InboundDelivery::V1Ask,
         access,
         handler,
     );
@@ -299,9 +290,7 @@ pub(crate) fn register_session_routes(
     actor: &ActorRef<SessionActor>,
     session_id: &str,
 ) {
-    let (Some(router), Some(store)) = (mesh.inbound_router(), mesh.quota_store()) else {
-        return;
-    };
+    let (router, store) = (mesh.inbound_router(), mesh.quota_store());
     register_session_history(router, actor, session_id);
     register_session_controls(router, actor, session_id);
     register_file_proxy(router, actor, session_id);
@@ -592,82 +581,17 @@ impl kameo::remote::RemoteActor for SessionActor {
     const REMOTE_ID: &'static str = "querymt::SessionActor";
 }
 
-#[_internal::linkme::distributed_slice(_internal::REMOTE_ACTORS)]
-#[linkme(crate = _internal::linkme)]
-static SESSION_ACTOR_REG: (&'static str, _internal::RemoteActorFns) = (
-    <SessionActor as kameo::remote::RemoteActor>::REMOTE_ID,
-    _internal::RemoteActorFns {
-        link: (|actor_id, sibling_id, sibling_remote_id| {
-            Box::pin(_internal::link::<SessionActor>(
-                actor_id,
-                sibling_id,
-                sibling_remote_id,
-            ))
-        }) as _internal::RemoteLinkFn,
-        unlink: (|actor_id, sibling_id| {
-            Box::pin(_internal::unlink::<SessionActor>(actor_id, sibling_id))
-        }) as _internal::RemoteUnlinkFn,
-        signal_link_died: (|dead_actor_id, notified_actor_id, stop_reason| {
-            Box::pin(_internal::signal_link_died::<SessionActor>(
-                dead_actor_id,
-                notified_actor_id,
-                stop_reason,
-            ))
-        }) as _internal::RemoteSignalLinkDiedFn,
-    },
-);
-
 // ── RemoteMessage implementations ────────────────────────────────────────
 //
-// Each message type needs:
-// 1. `impl RemoteMessage<Msg> for SessionActor { const REMOTE_ID = "..."; }`
-// 2. A `distributed_slice` entry registering ask/tell/try_ask/try_tell handlers
+// Each message type needs `impl RemoteMessage<Msg> for SessionActor`, which
+// gives it the id the sharing protocol routes on. The messages are reachable
+// only through the routes installed on the `InboundRouter`.
 
 macro_rules! remote_msg_impl {
-    ($msg_ty:ty, $remote_id:expr, $static_name:ident) => {
+    ($msg_ty:ty, $remote_id:expr) => {
         impl kameo::remote::RemoteMessage<$msg_ty> for SessionActor {
             const REMOTE_ID: &'static str = $remote_id;
         }
-
-        #[_internal::linkme::distributed_slice(_internal::REMOTE_MESSAGES)]
-        #[linkme(crate = _internal::linkme)]
-        static $static_name: (
-            _internal::RemoteMessageRegistrationID<'static>,
-            _internal::RemoteMessageFns,
-        ) = (
-            _internal::RemoteMessageRegistrationID {
-                actor_remote_id: <SessionActor as kameo::remote::RemoteActor>::REMOTE_ID,
-                message_remote_id:
-                    <SessionActor as kameo::remote::RemoteMessage<$msg_ty>>::REMOTE_ID,
-            },
-            _internal::RemoteMessageFns {
-                ask: (|actor_id, msg, mailbox_timeout, reply_timeout| {
-                    Box::pin(_internal::ask::<SessionActor, $msg_ty>(
-                        actor_id,
-                        msg,
-                        mailbox_timeout,
-                        reply_timeout,
-                    ))
-                }) as _internal::RemoteAskFn,
-                try_ask: (|actor_id, msg, reply_timeout| {
-                    Box::pin(_internal::try_ask::<SessionActor, $msg_ty>(
-                        actor_id,
-                        msg,
-                        reply_timeout,
-                    ))
-                }) as _internal::RemoteTryAskFn,
-                tell: (|actor_id, msg, mailbox_timeout| {
-                    Box::pin(_internal::tell::<SessionActor, $msg_ty>(
-                        actor_id,
-                        msg,
-                        mailbox_timeout,
-                    ))
-                }) as _internal::RemoteTellFn,
-                try_tell: (|actor_id, msg| {
-                    Box::pin(_internal::try_tell::<SessionActor, $msg_ty>(actor_id, msg))
-                }) as _internal::RemoteTryTellFn,
-            },
-        );
     };
 }
 
@@ -682,124 +606,48 @@ where
 
 // ── Register all remotely-accessible messages ────────────────────────────
 
-remote_msg_impl!(messages::Prompt, "querymt::Prompt", REG_PROMPT);
-remote_msg_impl!(
-    messages::SubmitSessionInput,
-    "querymt::SubmitSessionInput",
-    REG_SUBMIT_SESSION_INPUT
-);
-remote_msg_impl!(
-    messages::DiscardQueuedInput,
-    "querymt::DiscardQueuedInput",
-    REG_DISCARD_QUEUED_INPUT
-);
-remote_msg_impl!(messages::Cancel, "querymt::Cancel", REG_CANCEL);
-remote_msg_impl!(messages::SetMode, "querymt::SetMode", REG_SET_MODE);
-remote_msg_impl!(messages::GetMode, "querymt::GetMode", REG_GET_MODE);
-remote_msg_impl!(
-    messages::GetSessionControl,
-    "querymt::GetSessionControl",
-    REG_GET_SESSION_CONTROL
-);
-remote_msg_impl!(messages::Undo, "querymt::Undo", REG_UNDO);
-remote_msg_impl!(messages::Redo, "querymt::Redo", REG_REDO);
-remote_msg_impl!(
-    messages::SetSessionModel,
-    "querymt::SetSessionModel",
-    REG_SET_SESSION_MODEL
-);
-remote_msg_impl!(messages::GetHistory, "querymt::GetHistory", REG_GET_HISTORY);
-remote_msg_impl!(
-    messages::GetUserPrompts,
-    "querymt::GetUserPrompts",
-    REG_GET_USER_PROMPTS
-);
+remote_msg_impl!(messages::Prompt, "querymt::Prompt");
+remote_msg_impl!(messages::SubmitSessionInput, "querymt::SubmitSessionInput");
+remote_msg_impl!(messages::DiscardQueuedInput, "querymt::DiscardQueuedInput");
+remote_msg_impl!(messages::Cancel, "querymt::Cancel");
+remote_msg_impl!(messages::SetMode, "querymt::SetMode");
+remote_msg_impl!(messages::GetMode, "querymt::GetMode");
+remote_msg_impl!(messages::GetSessionControl, "querymt::GetSessionControl");
+remote_msg_impl!(messages::Undo, "querymt::Undo");
+remote_msg_impl!(messages::Redo, "querymt::Redo");
+remote_msg_impl!(messages::SetSessionModel, "querymt::SetSessionModel");
+remote_msg_impl!(messages::GetHistory, "querymt::GetHistory");
+remote_msg_impl!(messages::GetUserPrompts, "querymt::GetUserPrompts");
 remote_msg_impl!(
     messages::GetEventStreamChunk,
-    "querymt::GetEventStreamChunk",
-    REG_GET_EVENT_STREAM_CHUNK
+    "querymt::GetEventStreamChunk"
 );
-remote_msg_impl!(
-    messages::GetLlmConfig,
-    "querymt::GetLlmConfig",
-    REG_GET_LLM_CONFIG
-);
-remote_msg_impl!(
-    messages::GetSessionLimits,
-    "querymt::GetSessionLimits",
-    REG_GET_SESSION_LIMITS
-);
-remote_msg_impl!(
-    messages::GetRuntimeStatus,
-    "querymt::GetRuntimeStatus",
-    REG_GET_RUNTIME_STATUS
-);
+remote_msg_impl!(messages::GetLlmConfig, "querymt::GetLlmConfig");
+remote_msg_impl!(messages::GetSessionLimits, "querymt::GetSessionLimits");
+remote_msg_impl!(messages::GetRuntimeStatus, "querymt::GetRuntimeStatus");
 remote_msg_impl!(
     messages::SessionDeliveryBarrier,
-    "querymt::SessionDeliveryBarrier",
-    REG_SESSION_DELIVERY_BARRIER
+    "querymt::SessionDeliveryBarrier"
 );
-remote_msg_impl!(
-    messages::SetLlmConfig,
-    "querymt::SetLlmConfig",
-    REG_SET_LLM_CONFIG
-);
-remote_msg_impl!(
-    messages::SubscribeEvents,
-    "querymt::SubscribeEvents",
-    REG_SUBSCRIBE_EVENTS
-);
-remote_msg_impl!(
-    messages::UnsubscribeEvents,
-    "querymt::UnsubscribeEvents",
-    REG_UNSUBSCRIBE_EVENTS
-);
-remote_msg_impl!(
-    messages::VerifyAttachment,
-    "querymt::VerifyAttachment",
-    REG_VERIFY_ATTACHMENT
-);
-remote_msg_impl!(
-    messages::SetPlanningContext,
-    "querymt::SetPlanningContext",
-    REG_SET_PLANNING_CONTEXT
-);
-remote_msg_impl!(
-    messages::GetFileIndex,
-    "querymt::GetFileIndex",
-    REG_GET_FILE_INDEX
-);
-remote_msg_impl!(
-    messages::ReadRemoteFile,
-    "querymt::ReadRemoteFile",
-    REG_READ_REMOTE_FILE
-);
-remote_msg_impl!(
-    messages::SetReasoningEffort,
-    "querymt::SetReasoningEffort",
-    REG_SET_REASONING_EFFORT
-);
-remote_msg_impl!(
-    messages::GetReasoningEffort,
-    "querymt::GetReasoningEffort",
-    REG_GET_REASONING_EFFORT
-);
+remote_msg_impl!(messages::SetLlmConfig, "querymt::SetLlmConfig");
+remote_msg_impl!(messages::SubscribeEvents, "querymt::SubscribeEvents");
+remote_msg_impl!(messages::UnsubscribeEvents, "querymt::UnsubscribeEvents");
+remote_msg_impl!(messages::VerifyAttachment, "querymt::VerifyAttachment");
+remote_msg_impl!(messages::SetPlanningContext, "querymt::SetPlanningContext");
+remote_msg_impl!(messages::GetFileIndex, "querymt::GetFileIndex");
+remote_msg_impl!(messages::ReadRemoteFile, "querymt::ReadRemoteFile");
+remote_msg_impl!(messages::SetReasoningEffort, "querymt::SetReasoningEffort");
+remote_msg_impl!(messages::GetReasoningEffort, "querymt::GetReasoningEffort");
 
 remote_msg_impl!(
     messages::ListPendingInteractions,
-    "querymt::ListPendingInteractions",
-    REG_LIST_PENDING_INTERACTIONS
+    "querymt::ListPendingInteractions"
 );
 remote_msg_impl!(
     messages::ClaimInteractionDelivery,
-    "querymt::ClaimInteractionDelivery",
-    REG_CLAIM_INTERACTION_DELIVERY
+    "querymt::ClaimInteractionDelivery"
 );
-remote_msg_impl!(
-    messages::ResolveInteraction,
-    "querymt::ResolveInteraction",
-    REG_RESOLVE_INTERACTION
-);
+remote_msg_impl!(messages::ResolveInteraction, "querymt::ResolveInteraction");
 
 /// Accept callbacks only from the session owner selected at attachment time.
 /// The destination is specific to one attachment and authorizes no other RPC.
@@ -835,7 +683,6 @@ pub(crate) fn register_session_relay(
             };
             router.register::<EventRelayActor, $message, _, _, _, _>(
                 relay.id(),
-                InboundDelivery::LegacyTellV1Ask,
                 InboundAccess::Identity,
                 deliver,
             );
@@ -855,124 +702,15 @@ impl kameo::remote::RemoteActor for EventRelayActor {
     const REMOTE_ID: &'static str = "querymt::EventRelayActor";
 }
 
-#[_internal::linkme::distributed_slice(_internal::REMOTE_ACTORS)]
-#[linkme(crate = _internal::linkme)]
-static EVENT_RELAY_ACTOR_REG: (&'static str, _internal::RemoteActorFns) = (
-    <EventRelayActor as kameo::remote::RemoteActor>::REMOTE_ID,
-    _internal::RemoteActorFns {
-        link: (|actor_id, sibling_id, sibling_remote_id| {
-            Box::pin(_internal::link::<EventRelayActor>(
-                actor_id,
-                sibling_id,
-                sibling_remote_id,
-            ))
-        }) as _internal::RemoteLinkFn,
-        unlink: (|actor_id, sibling_id| {
-            Box::pin(_internal::unlink::<EventRelayActor>(actor_id, sibling_id))
-        }) as _internal::RemoteUnlinkFn,
-        signal_link_died: (|dead_actor_id, notified_actor_id, stop_reason| {
-            Box::pin(_internal::signal_link_died::<EventRelayActor>(
-                dead_actor_id,
-                notified_actor_id,
-                stop_reason,
-            ))
-        }) as _internal::RemoteSignalLinkDiedFn,
-    },
-);
-
 // ── EventRelayActor RemoteMessage ────────────────────────────────────────
 
 impl kameo::remote::RemoteMessage<RelayLagged> for EventRelayActor {
     const REMOTE_ID: &'static str = "querymt::RelayLagged";
 }
 
-#[_internal::linkme::distributed_slice(_internal::REMOTE_MESSAGES)]
-#[linkme(crate = _internal::linkme)]
-static REG_RELAY_LAGGED: (
-    _internal::RemoteMessageRegistrationID<'static>,
-    _internal::RemoteMessageFns,
-) = (
-    _internal::RemoteMessageRegistrationID {
-        actor_remote_id: <EventRelayActor as kameo::remote::RemoteActor>::REMOTE_ID,
-        message_remote_id:
-            <EventRelayActor as kameo::remote::RemoteMessage<RelayLagged>>::REMOTE_ID,
-    },
-    _internal::RemoteMessageFns {
-        ask: (|actor_id, msg, mailbox_timeout, reply_timeout| {
-            Box::pin(_internal::ask::<EventRelayActor, RelayLagged>(
-                actor_id,
-                msg,
-                mailbox_timeout,
-                reply_timeout,
-            ))
-        }) as _internal::RemoteAskFn,
-        try_ask: (|actor_id, msg, reply_timeout| {
-            Box::pin(_internal::try_ask::<EventRelayActor, RelayLagged>(
-                actor_id,
-                msg,
-                reply_timeout,
-            ))
-        }) as _internal::RemoteTryAskFn,
-        tell: (|actor_id, msg, mailbox_timeout| {
-            Box::pin(_internal::tell::<EventRelayActor, RelayLagged>(
-                actor_id,
-                msg,
-                mailbox_timeout,
-            ))
-        }) as _internal::RemoteTellFn,
-        try_tell: (|actor_id, msg| {
-            Box::pin(_internal::try_tell::<EventRelayActor, RelayLagged>(
-                actor_id, msg,
-            ))
-        }) as _internal::RemoteTryTellFn,
-    },
-);
-
 impl kameo::remote::RemoteMessage<RelayedEvent> for EventRelayActor {
     const REMOTE_ID: &'static str = "querymt::RelayedEvent";
 }
-
-#[_internal::linkme::distributed_slice(_internal::REMOTE_MESSAGES)]
-#[linkme(crate = _internal::linkme)]
-static REG_RELAYED_EVENT: (
-    _internal::RemoteMessageRegistrationID<'static>,
-    _internal::RemoteMessageFns,
-) = (
-    _internal::RemoteMessageRegistrationID {
-        actor_remote_id: <EventRelayActor as kameo::remote::RemoteActor>::REMOTE_ID,
-        message_remote_id:
-            <EventRelayActor as kameo::remote::RemoteMessage<RelayedEvent>>::REMOTE_ID,
-    },
-    _internal::RemoteMessageFns {
-        ask: (|actor_id, msg, mailbox_timeout, reply_timeout| {
-            Box::pin(_internal::ask::<EventRelayActor, RelayedEvent>(
-                actor_id,
-                msg,
-                mailbox_timeout,
-                reply_timeout,
-            ))
-        }) as _internal::RemoteAskFn,
-        try_ask: (|actor_id, msg, reply_timeout| {
-            Box::pin(_internal::try_ask::<EventRelayActor, RelayedEvent>(
-                actor_id,
-                msg,
-                reply_timeout,
-            ))
-        }) as _internal::RemoteTryAskFn,
-        tell: (|actor_id, msg, mailbox_timeout| {
-            Box::pin(_internal::tell::<EventRelayActor, RelayedEvent>(
-                actor_id,
-                msg,
-                mailbox_timeout,
-            ))
-        }) as _internal::RemoteTellFn,
-        try_tell: (|actor_id, msg| {
-            Box::pin(_internal::try_tell::<EventRelayActor, RelayedEvent>(
-                actor_id, msg,
-            ))
-        }) as _internal::RemoteTryTellFn,
-    },
-);
 
 #[cfg(test)]
 mod for_session_tests {

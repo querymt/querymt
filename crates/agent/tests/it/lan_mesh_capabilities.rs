@@ -66,10 +66,9 @@ async fn lan_mesh_reports_lan_transport_and_rejects_invites() {
         .handle();
     let mesh = runtime.as_mesh_handle().clone();
     assert!(Arc::ptr_eq(
-        mesh.quota_store().unwrap(),
-        reused.as_mesh_handle().quota_store().unwrap(),
+        mesh.quota_store(),
+        reused.as_mesh_handle().quota_store(),
     ));
-    assert!(mesh.inbound_router().is_some());
     assert!(Arc::ptr_eq(
         mesh.mesh_state_store().unwrap(),
         reused.mesh_state_store().unwrap()
@@ -175,8 +174,8 @@ async fn lan_mesh_reports_lan_transport_and_rejects_invites() {
 
     // Use the same durable store as inference, so the ACP reset is tested against
     // an actual outstanding reservation, not a simulated ACP error response.
+    use querymt_remote::peer_access::PeerGrantKey;
     use querymt_remote::peer_access::quota::{AttemptUsage, QuotaAttempt};
-    use querymt_remote::peer_access::{PeerGrantKey, SharingProtocol};
     let grant = serde_json::json!({"mode":"custom", "sessions":true, "filesystem":false,
         "providers":[{"provider_id":"fixture", "models":{"mode":"selected", "model_ids":["offline"]}}]});
     let set_grant = |revision, grant| {
@@ -225,14 +224,13 @@ async fn lan_mesh_reports_lan_transport_and_rejects_invites() {
     let nodes: serde_json::Value = serde_json::from_str(reply.0.get()).unwrap();
     assert_eq!(nodes["managed_peer_ids"], serde_json::json!([peer]));
 
-    let store = mesh.quota_store().unwrap();
+    let store = mesh.quota_store();
     let reserved = store
         .reserve(QuotaAttempt {
             peer: PeerGrantKey {
                 host: querymt_remote::NodeId::from_peer_id(*mesh.peer_id()),
                 peer: querymt_remote::NodeId::parse(&peer).unwrap(),
             },
-            protocol: SharingProtocol::V1,
             provider_id: "fixture".into(),
             model_id: "offline".into(),
             request_id: uuid::Uuid::now_v7(),

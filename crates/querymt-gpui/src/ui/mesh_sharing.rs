@@ -2682,9 +2682,6 @@ fn incoming_view(peer: &PeerView, access: &PeerAccess, p: &Palette) -> Div {
         Some(Incoming::Incompatible) => v_flex().child(subtle_text(p).child(format!(
             "{name} runs an older QueryMT that cannot report what it shares."
         ))),
-        Some(Incoming::Legacy) => v_flex().child(subtle_text(p).child(format!(
-            "{name} uses legacy sharing: it shares without per-peer settings."
-        ))),
     };
     v_flex().gap_2().child(title).child(body)
 }

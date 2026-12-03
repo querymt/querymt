@@ -26,16 +26,6 @@ pub enum GrantSource {
     Default { defaults: Vec<String> },
 }
 
-/// Wire contract under which a protected operation was received.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SharingProtocol {
-    /// Legacy wire format: only an effective Full grant, saved or from a host
-    /// default, permits resource access.
-    Legacy,
-    /// The grant-aware mesh sharing contract.
-    V1,
-}
-
 /// Durable key for one direction of sharing between two authenticated peers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PeerGrantKey {
@@ -186,37 +176,34 @@ impl PeerGrant {
     }
 
     /// Whether the peer may access host sessions.
-    pub fn allows_sessions(&self, protocol: SharingProtocol) -> bool {
-        matches!(self, Self::Full)
-            || protocol == SharingProtocol::V1
-                && matches!(self, Self::Custom { sessions: true, .. })
+    pub fn allows_sessions(&self) -> bool {
+        matches!(self, Self::Full | Self::Custom { sessions: true, .. })
     }
 
     /// Whether the peer may access session workspace files, subject to confinement.
-    pub fn allows_filesystem(&self, protocol: SharingProtocol) -> bool {
-        matches!(self, Self::Full)
-            || protocol == SharingProtocol::V1
-                && matches!(
-                    self,
-                    Self::Custom {
-                        sessions: true,
-                        filesystem: true,
-                        ..
-                    }
-                )
+    pub fn allows_filesystem(&self) -> bool {
+        matches!(
+            self,
+            Self::Full
+                | Self::Custom {
+                    sessions: true,
+                    filesystem: true,
+                    ..
+                }
+        )
     }
 
     /// Whether the peer may invoke the unsandboxed shell, subject to host tool policy.
-    pub fn allows_shell(&self, protocol: SharingProtocol) -> bool {
+    pub fn allows_shell(&self) -> bool {
         matches!(self, Self::Full)
-            || self.allows_filesystem(protocol) && matches!(self, Self::Custom { shell: true, .. })
+            || self.allows_filesystem() && matches!(self, Self::Custom { shell: true, .. })
     }
 
     /// Check a resolved host provider/model pair. This does not check available quota.
-    pub fn allows_model(&self, protocol: SharingProtocol, provider: &str, model: &str) -> bool {
+    pub fn allows_model(&self, provider: &str, model: &str) -> bool {
         match self {
             Self::Full => true,
-            Self::Custom { providers, .. } if protocol == SharingProtocol::V1 => providers
+            Self::Custom { providers, .. } => providers
                 .iter()
                 .find(|grant| grant.provider_id == provider)
                 .is_some_and(|grant| match &grant.models {
@@ -225,7 +212,7 @@ impl PeerGrant {
                         model_ids.iter().any(|id| id == model)
                     }
                 }),
-            _ => false,
+            Self::None => false,
         }
     }
 }
@@ -242,12 +229,10 @@ mod tests {
     #[test]
     fn peer_access_defaults_to_no_access() {
         let grant = PeerGrant::default();
-        for protocol in [SharingProtocol::V1, SharingProtocol::Legacy] {
-            assert!(!grant.allows_sessions(protocol));
-            assert!(!grant.allows_filesystem(protocol));
-            assert!(!grant.allows_model(protocol, "example", "model-1"));
-        }
-        assert!(!grant.allows_shell(SharingProtocol::V1));
+        assert!(!grant.allows_sessions());
+        assert!(!grant.allows_filesystem());
+        assert!(!grant.allows_model("example", "model-1"));
+        assert!(!grant.allows_shell());
     }
 
     #[test]
@@ -270,12 +255,11 @@ mod tests {
         let grant: PeerGrant = serde_json::from_value(json).unwrap();
         assert_eq!(grant, custom(true, true, false));
         assert_eq!(serde_json::to_value(&grant).unwrap()["shell"], false);
-        assert!(!grant.allows_shell(SharingProtocol::V1));
+        assert!(!grant.allows_shell());
         let grant = custom(true, true, true);
         grant.validate().unwrap();
-        assert!(grant.allows_shell(SharingProtocol::V1));
-        assert!(!grant.allows_shell(SharingProtocol::Legacy));
-        assert!(PeerGrant::Full.allows_shell(SharingProtocol::Legacy));
+        assert!(grant.allows_shell());
+        assert!(PeerGrant::Full.allows_shell());
     }
 
     #[test]
@@ -298,11 +282,10 @@ mod tests {
             ],
         };
         grant.validate().unwrap();
-        assert!(grant.allows_model(SharingProtocol::V1, "selected", "model-1"));
-        assert!(!grant.allows_model(SharingProtocol::V1, "selected", "new-model"));
-        assert!(grant.allows_model(SharingProtocol::V1, "all", "new-model"));
-        assert!(!grant.allows_model(SharingProtocol::V1, "other", "model-1"));
-        assert!(!grant.allows_model(SharingProtocol::Legacy, "all", "new-model"));
-        assert!(PeerGrant::Full.allows_model(SharingProtocol::Legacy, "all", "new-model"));
+        assert!(grant.allows_model("selected", "model-1"));
+        assert!(!grant.allows_model("selected", "new-model"));
+        assert!(grant.allows_model("all", "new-model"));
+        assert!(!grant.allows_model("other", "model-1"));
+        assert!(PeerGrant::Full.allows_model("all", "new-model"));
     }
 }

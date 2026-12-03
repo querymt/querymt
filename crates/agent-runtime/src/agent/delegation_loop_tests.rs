@@ -63,7 +63,7 @@ async fn custom_delegate_runs_on_host_under_its_stored_authority() {
         .unwrap();
     let mesh = mesh.as_mesh_handle();
     harness.delegator.set_mesh(mesh.clone());
-    let store = mesh.quota_store().unwrap();
+    let store = mesh.quota_store();
     let key = PeerGrantKey {
         host: NodeId::from_peer_id(*mesh.peer_id()),
         peer: NodeId::from_peer_id(libp2p::PeerId::random()),
@@ -2069,6 +2069,7 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct(
             )
             .with_node_name("verifier-owner".to_string()),
         );
+        crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &manager);
         mesh.register_actor(
             manager.clone(),
             crate::agent::remote::scope::scoped_node_manager_for_peer(

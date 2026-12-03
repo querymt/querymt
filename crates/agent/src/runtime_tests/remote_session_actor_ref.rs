@@ -76,6 +76,8 @@ mod session_actor_ref_remote_tests {
         String,
     ) {
         let mesh = get_test_mesh().await;
+        // The host authorizes and meters turns of a peer through its mesh.
+        config.provider.set_mesh(Some(mesh.clone()));
         let store = config.provider.history_store();
         let session = store
             .create_session(Some(format!("remote-e-{label}")), None, None, None)
@@ -102,6 +104,7 @@ mod session_actor_ref_remote_tests {
         let actor =
             SessionActor::new(config, session_id.clone(), runtime).with_mesh(Some(mesh.clone()));
         let local_ref = SessionActor::spawn(actor);
+        local_ref.wait_for_startup().await;
 
         let dht_name = crate::agent::remote::scope::scoped_session(
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
@@ -121,12 +124,19 @@ mod session_actor_ref_remote_tests {
         let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: label.to_string(),
-            remote_node_id: None,
-            mesh: None,
+            remote_node_id: Some(mesh.peer_id().to_string()),
+            mesh: Some(std::sync::Arc::new(mesh.clone())),
             session_id: session_id.clone(),
         });
 
         (session_ref, local_ref, host_config, session_id)
+    }
+
+    /// The host session runs a turn of the loopback peer: a peer reaches the
+    /// pending interactions of a session only while its own turn runs. The
+    /// fixture registers interactions under the returned run id.
+    async fn seed_peer_run(local: &kameo::actor::ActorRef<SessionActor>) -> String {
+        crate::agent::session_actor::seed_loopback_peer_run(local, get_test_mesh().await).await
     }
 
     // ── E.1 ──────────────────────────────────────────────────────────────────
@@ -205,6 +215,7 @@ mod session_actor_ref_remote_tests {
             )
             .with_node_name("status-owner".to_string()),
         );
+        crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &manager);
         mesh.register_actor(
             manager.clone(),
             crate::agent::remote::scope::scoped_node_manager_for_peer(
@@ -583,7 +594,7 @@ mod session_actor_ref_remote_tests {
         use crate::session::sqlite_storage::SqliteStorage;
         use std::sync::Arc;
 
-        let (session_ref, _local) = remote_session_ref("e8").await;
+        let (session_ref, _local, _config, session_id) = remote_session_ref_with_host("e8").await;
         let mesh = get_test_mesh().await;
 
         // Phase-5 contract: a relay name that is not published in the DHT must
@@ -609,24 +620,32 @@ mod session_actor_ref_remote_tests {
         ));
         let relay = EventRelayActor::new(
             event_sink,
-            "remote-e-e8".to_string(),
+            session_id.clone(),
             "event_relay::test::peer-e8".to_string(),
             None,
             None,
         );
         let relay_ref = EventRelayActor::spawn(relay);
-        let relay_dht_name = dht_name::event_relay("remote-e-e8", mesh.peer_id());
+        let relay_dht_name = dht_name::event_relay(&session_id, mesh.peer_id());
         mesh.register_actor(relay_ref.clone(), relay_dht_name.clone())
             .await;
         // Give DHT a moment to propagate (same-process, should be instant).
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
+        // The host binds the subscription to the relay it resolves: the id must
+        // be the relay's own.
+        let relay_id = relay_ref.id().sequence_id();
         let result = session_ref
-            .subscribe_events(99, relay_dht_name.clone())
+            .subscribe_events(relay_id, relay_dht_name.clone())
             .await;
-        assert!(result.is_ok(), "subscribe_events should return Ok");
+        assert!(
+            result.is_ok(),
+            "subscribe_events should return Ok: {result:?}"
+        );
 
-        let result = session_ref.unsubscribe_events(99, relay_dht_name).await;
+        let result = session_ref
+            .unsubscribe_events(relay_id, relay_dht_name)
+            .await;
         assert!(result.is_ok(), "unsubscribe_events should return Ok");
     }
 
@@ -754,12 +773,6 @@ mod session_actor_ref_remote_tests {
             )
             .await
             .unwrap();
-        let SessionActorRef::Remote(crate::agent::remote::RemoteSession { actor_ref, .. }) =
-            &session
-        else {
-            unreachable!()
-        };
-        relay.link_remote(actor_ref).await.unwrap();
         let prompt_session = session.clone();
         let request =
             crate::acp::protocol::PromptRequest::new(id.clone(), vec!["finish on owner".into()]);
@@ -1200,8 +1213,9 @@ mod session_actor_ref_remote_tests {
             PendingElicitationRegistration,
         };
 
-        let (session_ref, _local, host_config, session_id) =
+        let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e13").await;
+        let run_id = seed_peer_run(&local).await;
         let (tx, rx) = tokio::sync::oneshot::channel();
         crate::elicitation::register_pending_elicitation(
             &host_config.pending_elicitations,
@@ -1210,7 +1224,7 @@ mod session_actor_ref_remote_tests {
                 session_id: session_id.clone(),
                 form: PendingElicitationForm::default(),
                 owner_authority: None,
-                run_id: None,
+                run_id: Some(run_id),
                 tool_call_id: None,
             },
             tx,
@@ -1279,6 +1293,7 @@ mod session_actor_ref_remote_tests {
 
         let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host(label).await;
+        let run_id = seed_peer_run(&local).await;
         let alpha = crate::test_utils::TestAgent::new().await;
         alpha
             .handle
@@ -1303,7 +1318,7 @@ mod session_actor_ref_remote_tests {
                     source: "test".to_string(),
                 },
                 owner_authority: None,
-                run_id: None,
+                run_id: Some(run_id),
                 tool_call_id: None,
             },
             tx,
@@ -1535,8 +1550,9 @@ mod session_actor_ref_remote_tests {
             deliver_claimed_websocket_permission, route_websocket_response,
         };
 
-        let (session_ref, _local, host_config, session_id) =
+        let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e15").await;
+        let run_id = seed_peer_run(&local).await;
         let alpha = crate::test_utils::TestAgent::new().await;
         alpha
             .handle
@@ -1570,7 +1586,7 @@ mod session_actor_ref_remote_tests {
             "remote-call".to_string(),
             session_id.clone(),
             request,
-            Some("run".to_string()),
+            Some(run_id.clone()),
             Some("remote-call".to_string()),
             tx,
         )
@@ -1641,8 +1657,9 @@ mod session_actor_ref_remote_tests {
             ElicitationRecoveryRegistry,
         };
 
-        let (session_ref, _local, host_config, session_id) =
+        let (session_ref, local, host_config, session_id) =
             remote_session_ref_with_host("e15b").await;
+        let run_id = seed_peer_run(&local).await;
         let alpha = crate::test_utils::TestAgent::new().await;
         alpha
             .handle
@@ -1669,7 +1686,7 @@ mod session_actor_ref_remote_tests {
             "remote-perm".to_string(),
             session_id.clone(),
             request,
-            Some("run".to_string()),
+            Some(run_id.clone()),
             Some("remote-call".to_string()),
             tx,
         )

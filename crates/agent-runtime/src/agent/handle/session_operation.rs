@@ -648,6 +648,10 @@ mod tests {
         };
         let original = make_actor();
         let replacement = make_actor();
+        // Each actor exports its routes to the mesh when it starts; a remote
+        // request sent before then finds no route ("actor not running").
+        original.wait_for_startup().await;
+        replacement.wait_for_startup().await;
         let replacement_remote = replacement.clone().into_remote_ref().await;
         handle
             .attach_remote_session(

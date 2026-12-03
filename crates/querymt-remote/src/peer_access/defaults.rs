@@ -860,8 +860,8 @@ mod tests {
                 defaults: vec!["lan".into(), "trust:eng".into()]
             }
         );
-        assert!(grant.allows_sessions(crate::peer_access::SharingProtocol::V1));
-        assert!(grant.allows_model(crate::peer_access::SharingProtocol::V1, "p", "any"));
+        assert!(grant.allows_sessions());
+        assert!(grant.allows_model("p", "any"));
 
         let mut bad = config.clone();
         bad.trust[0].token =

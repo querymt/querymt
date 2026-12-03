@@ -53,20 +53,16 @@ Delivery from the receiving peer to the local stream consumer SHALL NOT drop mes
 - **WHEN** the host relays more messages than the consumer reads during a pause
 - **THEN** after the pause the consumer receives every message in host order.
 
-### Requirement: Unsequenced and mixed-version relays keep current behaviour
-Relay messages without a sequence number, such as heartbeats, connection notices, or messages from a host without sequencing, SHALL be delivered immediately as received. A peer without sequencing SHALL be able to decode messages from a peer with sequencing, and the reverse.
+### Requirement: Unsequenced relay messages are delivered immediately
+Relay messages without a sequence number, such as heartbeats and connection notices, SHALL be delivered immediately as received, and SHALL NOT release or reorder sequenced messages held for a gap.
 
-#### Scenario: Old host, new client
-- **WHEN** a host that does not sequence messages streams to a client with ordered delivery
-- **THEN** messages are delivered as received and the stream completes as before.
-
-#### Scenario: New host, old client
-- **WHEN** a host that sequences messages streams to a client without ordered delivery
-- **THEN** the client decodes every message and ignores the sequence number.
-
-#### Scenario: Heartbeat during a held gap
+#### Scenario: Heartbeat while sequenced messages are held
 - **WHEN** a heartbeat arrives while sequenced messages are held for a gap
-- **THEN** the heartbeat is handled immediately and does not release or reorder held data.
+- **THEN** the heartbeat is handled immediately and does not release or reorder held data
+
+#### Scenario: Connection notice before the first batch
+- **WHEN** a connection notice without a sequence number arrives before the first sequenced batch of a request
+- **THEN** it is delivered at once, and the batches that follow are delivered in host order
 
 ### Requirement: A relay whose receiver no longer exists ends at once
 When the receiving peer answers a relay message with "actor not running", or with any other failure stating that the message cannot be served by that receiver, the host SHALL stop relaying that stream, cancel the provider request behind it and release the stream, without waiting for the reconnect grace. Failures that leave the receiver's existence unknown, such as a timeout or a closed connection, SHALL keep the existing behaviour: the host retries until the reconnect grace expires.

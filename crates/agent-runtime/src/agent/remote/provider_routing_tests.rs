@@ -73,10 +73,14 @@ mod provider_routing_integration_tests {
             .expect("lookup beta")
             .expect("beta not found");
 
-        let resp = beta_mesh_ref
-            .ask(&CreateRemoteSession { cwd: None })
-            .await
-            .expect("create session on beta");
+        let resp = crate::agent::remote::test_helpers::fixtures::ask_through_router(
+            f.mesh,
+            &beta_mesh_ref,
+            &CreateRemoteSession { cwd: None },
+            std::time::Duration::from_secs(10),
+        )
+        .await
+        .expect("create session on beta");
 
         let session_id = resp.session_id.clone();
         let provider_node_id_name = format!("alpha-{}", test_id);

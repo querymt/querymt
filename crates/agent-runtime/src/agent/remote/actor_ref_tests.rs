@@ -89,7 +89,9 @@ mod remote_paths {
         workspace_session_with_id(fixture, workspace).await.0
     }
 
-    /// The session actor and the persisted id it serves.
+    /// The session actor and its session id. An actor started after the test
+    /// mesh exports its routes on it under that id; the spawn waits for that,
+    /// so a remote request does not race the export ("actor not running").
     async fn workspace_session_with_id(
         fixture: &AgentConfigFixture,
         workspace: &TempDir,
@@ -115,13 +117,14 @@ mod remote_paths {
             .create_session(Some("actor reference fixture".into()), None, None, None)
             .await
             .expect("persist fixture session");
-        let session_id = session.public_id;
+        let id = session.public_id.clone();
         let actor = SessionActor::spawn(SessionActor::new(
             fixture.config.clone(),
-            session_id.clone(),
+            session.public_id,
             runtime,
         ));
-        (actor, session_id)
+        actor.wait_for_startup().await;
+        (actor, id)
     }
 
     fn assert_selected_line(response: ReadRemoteFileResponse) {
@@ -140,7 +143,7 @@ mod remote_paths {
         let mesh = get_test_mesh().await;
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
-        let local = workspace_session(&fixture, &workspace).await;
+        let (local, session_id) = workspace_session_with_id(&fixture, &workspace).await;
         let dht_name = format!("test-file-proxy-{}", Uuid::new_v4());
         mesh.register_actor(local.clone(), &dht_name).await;
         let actor = mesh
@@ -149,7 +152,10 @@ mod remote_paths {
             .expect("lookup succeeds")
             .expect("session registered");
         mesh.deregister_actor(&dht_name);
-        let reference = SessionActorRef::remote(actor, dht_name.clone(), "fixture-session".into());
+        let reference = crate::agent::remote::test_helpers::fixtures::with_test_mesh(
+            SessionActorRef::remote(actor, dht_name.clone(), session_id.clone()),
+        )
+        .await;
         assert!(reference.is_remote());
         assert_eq!(reference.node_label(), dht_name);
         assert!(reference.remote_node_id().is_none());
@@ -165,15 +171,24 @@ mod remote_paths {
                 .to_string()
         );
         assert!(index.files.iter().any(|entry| entry.path == "example.txt"));
-        assert_selected_line(
-            reference
-                .read_remote_file("example.txt".into(), 1, 1)
-                .await
-                .unwrap(),
+        let read = reference.read_remote_file("example.txt".into(), 1, 1).await;
+        // The host confines reads with Linux-only primitives (see
+        // `render_confined_file`); other hosts refuse them.
+        #[cfg(target_os = "linux")]
+        assert_selected_line(read.unwrap());
+        // The owner's handler ran and refused: not a missing route or a timeout.
+        #[cfg(not(target_os = "linux"))]
+        assert!(
+            matches!(&read, Err(FileProxyError::ReadError(message)) if message.contains("not supported on this host")),
+            "{read:?}"
         );
+        // A peer's read goes through the confined route, which reports a
+        // missing file as a read error (see
+        // `file_proxy_filters_index_and_rechecks_filesystem_grant`).
+        #[cfg(target_os = "linux")]
         assert!(matches!(
             reference.read_remote_file("missing.txt".into(), 0, 1).await,
-            Err(FileProxyError::PathResolution(_))
+            Err(FileProxyError::ReadError(_))
         ));
 
         SessionActorRef::from(local)
@@ -236,19 +251,18 @@ mod remote_paths {
         let mesh = get_test_mesh().await;
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
-        let (actor, persisted_id) = workspace_session_with_id(&fixture, &workspace).await;
+        let (actor, session_id) = workspace_session_with_id(&fixture, &workspace).await;
         let local = SessionActorRef::from(actor);
         let SessionActorRef::Local(actor) = &local else {
             unreachable!()
         };
         let node_id = mesh.peer_id().to_string();
-        // The session the actor serves, so history of its events is accepted.
         let reference = SessionActorRef::Remote(RemoteSession {
             actor_ref: actor.into_remote_ref().await,
             peer_label: "fixture owner".into(),
             remote_node_id: Some(node_id.clone()),
             mesh: Some(Arc::new(mesh.clone())),
-            session_id: persisted_id,
+            session_id: session_id.clone(),
         });
         assert_eq!(reference.remote_node_id(), Some(node_id.as_str()));
         reference.check_history_access().await.unwrap();

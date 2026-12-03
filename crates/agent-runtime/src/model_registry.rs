@@ -403,7 +403,7 @@ fn dedupe_models(models: Vec<ModelEntry>) -> Vec<ModelEntry> {
 /// Shared remote enumerator used by UI + ACP.
 #[cfg(feature = "remote")]
 async fn enumerate_remote_models(mesh: &crate::agent::remote::MeshHandle) -> Vec<ModelEntry> {
-    use querymt_remote::request_timeout::ask_with_sharing;
+    use querymt_remote::request_timeout::ask;
     use querymt_remote::{GetProviderCatalog, ProviderCatalogActor, scoped_provider_catalog};
 
     let mut all_remote = Vec::new();
@@ -426,10 +426,11 @@ async fn enumerate_remote_models(mesh: &crate::agent::remote::MeshHandle) -> Vec
             if catalog_ref.id().peer_id() != Some(&peer_id) {
                 continue;
             }
-            let snapshot = match ask_with_sharing(
+            let snapshot = match ask::<_, _, querymt_remote::ProviderCatalogSnapshot, String>(
                 mesh,
                 &catalog_ref,
                 &GetProviderCatalog,
+                std::time::Duration::from_secs(10),
                 std::time::Duration::from_secs(10),
             )
             .await

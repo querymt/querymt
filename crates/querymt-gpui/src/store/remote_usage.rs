@@ -505,7 +505,6 @@ pub(crate) mod fixtures {
         assert_eq!(source(&s).as_deref(), Some("Mesh grant"));
         for incoming in [
             Incoming::Denied,
-            Incoming::Legacy,
             Incoming::Incompatible,
             Incoming::Unavailable,
         ] {

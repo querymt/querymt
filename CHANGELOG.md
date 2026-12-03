@@ -922,7 +922,7 @@
   `single`, not `quorum`.
 - **BREAKING (mesh sharing):** Agent mesh runtimes start with no sharing grants.
   Joining a scope does not grant access in either direction. Use ACP to grant
-  access explicitly; pre-upgrade clients require Full access on an upgraded host.
+  access explicitly. All mesh nodes must be upgraded together.
 - **Mesh default access:** peers without a saved grant get the union of host
   defaults. `[mesh] lan_access` (CLI `--mesh-lan-access`, env
   `QMT_MESH_LAN_ACCESS`, Python `MeshRuntime.lan(lan_access=...)`) applies to
@@ -1200,6 +1200,68 @@
 
 ### Breaking
 
+- **BREAKING (mesh): one mesh protocol and one mode. Upgrade every mesh node
+  together.** A node serves protected requests only in the sharing protocol and
+  always enforces peer access, however it is started: by the agent, through the
+  Rust library or through the Python binding. The legacy kameo-format wire, the
+  mode that served requests without a grant, the choice of protocol per peer and
+  the fallback between them are gone. A node never serves a request in the
+  legacy format, whatever the sender's grant, and never repeats a refused request
+  in another format. A node on an older build can no longer use or serve
+  anything on the mesh: its requests fail with an error saying its node must run
+  a compatible build, and the peer access report shows it as `incompatible`.
+  `kameo` keeps actor discovery; its inbound message dispatch is not used, so
+  the `linkme` registrations of remotely reachable messages, `link_remote` and
+  link-death notices of session attachments are removed (attachment liveness is
+  verified on next use). A saved `mesh_state.json` and stored schedules are read
+  unchanged; a stored `"protocol"` key of a peer schedule origin is ignored.
+  Roll back by reverting every node together.
+
+- **BREAKING (`querymt-remote` API).** Removed:
+  `bootstrap_mesh_runtime_guarded` and `bootstrap_mesh_handle`; the `ingress`
+  and `use_mesh_state_policy` parameters of the bootstrap with ingress;
+  `MeshHandle::sharing_enabled`, `select_sharing_protocol` and `known_sharing`;
+  `SharingProtocol` and its parameter of `InboundAccess::permits`, the
+  `PeerGrant::allows_*` methods, `PeerRequest::protocol`, quota reservations and
+  `Owner::Peer`; `InboundDelivery` and the `delivery` parameter of
+  `InboundRouter::register`; `LegacyWire`, `Legacy` and `MeshIngress::handle_legacy`;
+  `ask_remote_with_timeout`, `ask_with_sharing`, `ask_with_sharing_timeouts` and
+  `with_sharing_protocol` (one `request_timeout::ask` remains);
+  the legacy size preflight of `provider_transport` and the `ProviderChatRequest`
+  host route (chat uses `MeteredChat`). Changed: `bootstrap_mesh_runtime` opens
+  the mesh state file beside the identity; `MeshStateStore::in_memory()` is new
+  and `bootstrap_mesh_runtime_with_policy` takes a store (also an in-memory one);
+  `MeshHandle::policy` is not optional, `inbound_router()` and `quota_store()`
+  return references, and `MeshHandle` derefs to the new `MeshEgress`, which
+  `sharing_egress()` returns; `MeshHandle::sharing_protocol` is a boolean probe.
+
+- **BREAKING (`querymt-agent-runtime` API).** Removed: the `registry_exchange`
+  module (`RegistryExchangeActor`, `GetRegistrations`, `NotifyRegistration`,
+  `RegistrationEntry`) and the cache prewarm of `CachedMeshTransport` that used
+  it (the lookup cache fills on a miss and is evicted on peer expiry as before);
+  the protocol in node info, admission, account usage and session
+  subscriptions; `SessionRegistry::link_remote` and `unlink_remote`.
+  `querymt-agent-core`: `ScheduleOrigin::Peer` has no `protocol` and
+  `SchedulePeerProtocol` is removed.
+
+- **BREAKING (ACP): `querymt/mesh/getPeerAccess` never reports `legacy`.** The
+  `incoming` status is one of `granted`, `denied`, `unavailable` or
+  `incompatible`; a peer that does not support the sharing protocol is
+  `incompatible`. Desktop no longer shows a "Legacy sharing" state.
+
+- **BREAKING (Python): `querymt.MeshRuntime.lan()` always enforces peer
+  access, and shares nothing by default.** Without `peer_access_store`, grants
+  are kept in memory and start empty; `lan_access` (`"none"` default, or
+  `"full"`) is accepted with or without a store, and any other value raises
+  `ValueError`. A script that shared a provider with `MeshRuntime.lan()` alone,
+  relying on the former mode without grants, now refuses every request with an
+  access error, and hides the provider from the peer's catalog (a Python
+  client's `find_provider` reports it not found): pass `lan_access="full"` on a
+  trusted network, or a `peer_access_store` with grants. `share_provider` logs
+  a warning and issues a Python `UserWarning` when the runtime has no saved
+  grant and `lan_access` is `"none"`. A client needs no
+  grants of its own to use what a host shares.
+
 - **BREAKING (mesh): session requests carry a session id, and sessions are
   served only over the sharing protocol. Upgrade every mesh node together.**
   A reference to an actor on another node is a peer id plus a sequence number,
@@ -1209,15 +1271,13 @@
   for, and the owner refuses a request for any other session as "actor not
   running, not delivered". The ingress also refuses a request whose actor kind
   differs from that of the actor now exported under the id, instead of
-  answering "unknown message". A node with access policy accepts session
-  requests only over the sharing protocol: a session request in the legacy wire
-  format has no session id and is refused whatever the sender's grant. A mesh
-  without access policy (test helpers, provider-only embeddings) that
-  negotiates the legacy format still sends a bare message through
-  `RemoteSession::ask`, without a session id, so its owner cannot compare
-  session identity. A node on an older build fails session requests
-  with `RemoteNodeUpgradeRequired` ("must be upgraded: it runs an incompatible
-  build"); a protocol mismatch is never retried and never selects a fallback.
+  answering "unknown message". Session requests are accepted only over the
+  sharing protocol: a session request in the legacy wire format has no session
+  id and is refused whatever the sender's grant, and no node sends one
+  (`RemoteSession::ask` always names the session). A node on an older build
+  fails session requests with `RemoteNodeUpgradeRequired` ("must be upgraded:
+  it runs an incompatible build"); a protocol mismatch is never retried and
+  never selects a fallback.
   `SessionActorRef::Remote` is now `SessionActorRef::Remote(RemoteSession)` and
   `SessionActorRef::remote` takes the session id.
   Chunked transfer is now the only history transfer between nodes: the paged

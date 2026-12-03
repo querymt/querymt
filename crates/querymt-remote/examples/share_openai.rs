@@ -1,8 +1,10 @@
 use anyhow::Result;
 use qmt_openai::create_http_factory;
+use querymt_remote::peer_access::{MeshAccessConfig, PeerGrant};
 use querymt_remote::{
-    LanDiscovery, LanMeshConfig, MeshRuntimeConfig, ModelAllowlistBackend, ProviderShare,
-    RegistryProviderBackend, StaticCatalogBackend, bootstrap_mesh_runtime,
+    LanDiscovery, LanMeshConfig, MeshAccessStore, MeshRuntimeConfig, MeshStateStore,
+    ModelAllowlistBackend, ProviderShare, RegistryProviderBackend, StaticCatalogBackend,
+    bootstrap_mesh_runtime_with_policy,
 };
 use std::sync::Arc;
 
@@ -17,25 +19,39 @@ async fn main() -> Result<()> {
         .map(ToOwned::to_owned)
         .collect::<Vec<_>>();
 
-    let runtime = bootstrap_mesh_runtime(&MeshRuntimeConfig {
-        enabled: true,
-        lan: Some(LanMeshConfig {
-            listen: Some("/ip4/0.0.0.0/tcp/0".to_string()),
-            discovery: LanDiscovery::Mdns,
-            directory: querymt_remote::mesh_runtime_config::DirectoryMode::Cached,
-        }),
-        iroh_enabled: false,
-        iroh_gso: true,
-        iroh_dns: None,
-        iroh_scopes: Vec::new(),
-        identity_file: None,
-        request_timeout: std::time::Duration::from_secs(300),
-        stream_reconnect_grace: std::time::Duration::from_secs(120),
-        node_name: label.clone(),
-        peers: Vec::new(),
-        auto_fallback: false,
-        access: Default::default(),
-    })
+    // Peers on a private network get no access unless QMT_LAN_ACCESS=full. Grants
+    // live in memory: this example writes no policy file.
+    let lan = match std::env::var("QMT_LAN_ACCESS").as_deref() {
+        Err(_) | Ok("none") => PeerGrant::None,
+        Ok("full") => PeerGrant::Full,
+        Ok(other) => anyhow::bail!("QMT_LAN_ACCESS must be 'none' or 'full', not '{other}'"),
+    };
+    let policy = Arc::new(MeshAccessStore::new(MeshStateStore::in_memory()));
+    let runtime = bootstrap_mesh_runtime_with_policy(
+        &MeshRuntimeConfig {
+            enabled: true,
+            lan: Some(LanMeshConfig {
+                listen: Some("/ip4/0.0.0.0/tcp/0".to_string()),
+                discovery: LanDiscovery::Mdns,
+                directory: querymt_remote::mesh_runtime_config::DirectoryMode::Cached,
+            }),
+            iroh_enabled: false,
+            iroh_gso: true,
+            iroh_dns: None,
+            iroh_scopes: Vec::new(),
+            identity_file: None,
+            request_timeout: std::time::Duration::from_secs(300),
+            stream_reconnect_grace: std::time::Duration::from_secs(120),
+            node_name: label.clone(),
+            peers: Vec::new(),
+            auto_fallback: false,
+            access: MeshAccessConfig {
+                lan: lan.clone(),
+                trust: Vec::new(),
+            },
+        },
+        policy,
+    )
     .await?;
 
     let registry = Arc::new(querymt::PluginRegistry::empty());
@@ -59,6 +75,7 @@ async fn main() -> Result<()> {
         runtime.peer_id()
     );
     println!("set OPENAI_API_KEY before connecting clients");
+    println!("lan access for peers without a grant: {lan:?} (set QMT_LAN_ACCESS=full to allow)");
 
     futures_util::future::pending::<()>().await;
     Ok(())

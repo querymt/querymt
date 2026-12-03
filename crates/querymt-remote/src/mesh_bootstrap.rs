@@ -3,7 +3,7 @@ use crate::mesh_handle::ReRegisterFn;
 use crate::mesh_routes::RouteTable;
 use crate::mesh_runtime_support::SwarmCommand;
 use crate::{
-    InviteStore, MeshError, MeshHandle, MeshStateStore, MeshTransportMode, default_identity_path,
+    InviteStore, MeshEgress, MeshError, MeshStateStore, MeshTransportMode, default_identity_path,
     default_invite_store_path, default_mesh_state_path,
 };
 use libp2p::{Multiaddr, PeerId};
@@ -31,14 +31,14 @@ pub(crate) fn finalize_bootstrap(
     transport_mode: MeshTransportMode,
     swarm_cmd_tx: mpsc::UnboundedSender<SwarmCommand>,
     stream_reconnect_grace: std::time::Duration,
-) -> MeshHandle {
+) -> MeshEgress {
     log::info!(
         "Kameo mesh bootstrapped: peer_id={}, listen={}",
         local_peer_id,
         listen_label,
     );
 
-    MeshHandle::new(
+    MeshEgress::new(
         local_peer_id,
         ctx.peer_events_tx,
         ctx.routes,

@@ -1,7 +1,6 @@
 use crate::scope::{MeshScopeId, scoped_provider_host};
 use kameo::Actor;
 use kameo::message::{Context, Message};
-use kameo::remote::_internal;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -61,82 +60,9 @@ impl kameo::remote::RemoteActor for ProviderCatalogActor {
     const REMOTE_ID: &'static str = "querymt::ProviderCatalogActor";
 }
 
-#[_internal::linkme::distributed_slice(_internal::REMOTE_ACTORS)]
-#[linkme(crate = _internal::linkme)]
-static PROVIDER_CATALOG_ACTOR_REG: (&'static str, _internal::RemoteActorFns) = (
-    <ProviderCatalogActor as kameo::remote::RemoteActor>::REMOTE_ID,
-    _internal::RemoteActorFns {
-        link: (|actor_id, sibling_id, sibling_remote_id| {
-            Box::pin(_internal::link::<ProviderCatalogActor>(
-                actor_id,
-                sibling_id,
-                sibling_remote_id,
-            ))
-        }) as _internal::RemoteLinkFn,
-        unlink: (|actor_id, sibling_id| {
-            Box::pin(_internal::unlink::<ProviderCatalogActor>(
-                actor_id, sibling_id,
-            ))
-        }) as _internal::RemoteUnlinkFn,
-        signal_link_died: (|dead_actor_id, notified_actor_id, stop_reason| {
-            Box::pin(_internal::signal_link_died::<ProviderCatalogActor>(
-                dead_actor_id,
-                notified_actor_id,
-                stop_reason,
-            ))
-        }) as _internal::RemoteSignalLinkDiedFn,
-    },
-);
-
 impl kameo::remote::RemoteMessage<GetProviderCatalog> for ProviderCatalogActor {
     const REMOTE_ID: &'static str = "querymt::GetProviderCatalog";
 }
-
-#[_internal::linkme::distributed_slice(_internal::REMOTE_MESSAGES)]
-#[linkme(crate = _internal::linkme)]
-static REG_GET_PROVIDER_CATALOG: (
-    _internal::RemoteMessageRegistrationID<'static>,
-    _internal::RemoteMessageFns,
-) = (
-    _internal::RemoteMessageRegistrationID {
-        actor_remote_id: <ProviderCatalogActor as kameo::remote::RemoteActor>::REMOTE_ID,
-        message_remote_id: <ProviderCatalogActor as kameo::remote::RemoteMessage<
-            GetProviderCatalog,
-        >>::REMOTE_ID,
-    },
-    _internal::RemoteMessageFns {
-        ask: (|actor_id, msg, mailbox_timeout, reply_timeout| {
-            Box::pin(_internal::ask::<ProviderCatalogActor, GetProviderCatalog>(
-                actor_id,
-                msg,
-                mailbox_timeout,
-                reply_timeout,
-            ))
-        }) as _internal::RemoteAskFn,
-        try_ask: (|actor_id, msg, reply_timeout| {
-            Box::pin(
-                _internal::try_ask::<ProviderCatalogActor, GetProviderCatalog>(
-                    actor_id,
-                    msg,
-                    reply_timeout,
-                ),
-            )
-        }) as _internal::RemoteTryAskFn,
-        tell: (|actor_id, msg, mailbox_timeout| {
-            Box::pin(_internal::tell::<ProviderCatalogActor, GetProviderCatalog>(
-                actor_id,
-                msg,
-                mailbox_timeout,
-            ))
-        }) as _internal::RemoteTellFn,
-        try_tell: (|actor_id, msg| {
-            Box::pin(_internal::try_tell::<
-                ProviderCatalogActor,
-                GetProviderCatalog,
-            >(actor_id, msg))
-        }) as _internal::RemoteTryTellFn,
-    },
-);
 
 pub fn fallback_provider_host_catalog(
     scope: &MeshScopeId,
