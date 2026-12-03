@@ -11,6 +11,7 @@ use crate::agent::file_proxy::{FileProxyError, GetFileIndexResponse, ReadRemoteF
 use crate::agent::messages;
 #[cfg(feature = "remote")]
 use crate::agent::remote::remote_actor_impl::WireError;
+#[cfg(feature = "remote")]
 use crate::agent::remote::remote_call::{CallTimeouts, RemoteCallError};
 use crate::agent::session_actor::SessionActor;
 use crate::agent::session_control::{
