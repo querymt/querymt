@@ -96,6 +96,52 @@ pub(crate) fn shortcut_from_keystroke(keystroke: &Keystroke) -> Option<String> {
     Some(out)
 }
 
+/// A shortcut string as comparable parts: the modifiers (by their canonical
+/// names, sorted) and the key, all lower case.
+fn shortcut_parts(shortcut: &str) -> (Vec<&'static str>, String) {
+    let mut modifiers = Vec::new();
+    let mut key = String::new();
+    for token in shortcut.split('+').map(str::trim).filter(|t| !t.is_empty()) {
+        match token.to_ascii_lowercase().as_str() {
+            "control" | "ctrl" => modifiers.push("control"),
+            "alt" | "option" => modifiers.push("alt"),
+            "shift" => modifiers.push("shift"),
+            "meta" | "cmd" | "command" | "super" => modifiers.push("meta"),
+            other => key = other.to_owned(),
+        }
+    }
+    modifiers.sort_unstable();
+    modifiers.dedup();
+    (modifiers, key)
+}
+
+/// Whether `keystroke` is the panel's own `shortcut` (empty: the default).
+///
+/// The global shortcut opens the panel while its keys are still held; the
+/// key's auto-repeat then reaches the panel as ordinary key presses. On
+/// Windows Ctrl+Alt is AltGr, so Ctrl+Alt+Space types a space, and every
+/// repeat would land in the composer. The panel swallows these.
+pub(crate) fn is_shortcut(keystroke: &Keystroke, shortcut: &str) -> bool {
+    let shortcut = if shortcut.is_empty() {
+        default_shortcut()
+    } else {
+        shortcut
+    };
+    shortcut_from_keystroke(keystroke)
+        .is_some_and(|pressed| shortcut_parts(&pressed) == shortcut_parts(shortcut))
+}
+
+/// The shortcut whose keys the panel swallows: the registered one, which a
+/// failed change leaves in place (the saved preference then names the
+/// rejected one); the saved one when none is registered (no backend yet, or
+/// a shortcut bound by hand in the desktop's settings).
+pub(crate) fn held_shortcut<'a>(status: &'a HotkeyStatus, saved: &'a str) -> &'a str {
+    match status {
+        HotkeyStatus::Active(active) => active,
+        HotkeyStatus::Off | HotkeyStatus::Unavailable(_) => saved,
+    }
+}
+
 /// A shortcut as people read it: `⌥ Space` on macOS, `Ctrl+Alt+Space` elsewhere.
 pub(crate) fn describe(shortcut: &str) -> String {
     let mac = cfg!(target_os = "macos");
@@ -500,7 +546,10 @@ mod tests {
 
     use gpui_kit::{Keystroke, Modifiers};
 
-    use super::{Backend, Registry, describe, portal_trigger, shortcut_from_keystroke};
+    use super::{
+        Backend, HotkeyStatus, Registry, default_shortcut, describe, held_shortcut, is_shortcut,
+        portal_trigger, shortcut_from_keystroke,
+    };
 
     fn stroke(modifiers: Modifiers, key: &str) -> Keystroke {
         Keystroke {
@@ -518,6 +567,51 @@ mod tests {
             platform,
             function: false,
         }
+    }
+
+    /// The panel recognizes its own shortcut (and the auto-repeat of it),
+    /// however the saved string spells it, and nothing else.
+    #[test]
+    fn a_keystroke_is_recognized_as_the_panel_shortcut() {
+        let ctrl_alt = mods(true, true, false, false);
+        let space = stroke(ctrl_alt, "space");
+        assert!(is_shortcut(&space, "control+alt+Space"));
+        assert!(is_shortcut(&space, "Ctrl+Alt+space"));
+        assert!(is_shortcut(&space, "alt+control+Space"));
+        // A typed space, or another combination, is not the shortcut.
+        assert!(!is_shortcut(
+            &stroke(Modifiers::default(), "space"),
+            "control+alt+Space"
+        ));
+        assert!(!is_shortcut(
+            &stroke(mods(true, false, false, false), "space"),
+            "control+alt+Space"
+        ));
+        assert!(!is_shortcut(&stroke(ctrl_alt, "k"), "control+alt+Space"));
+        assert!(is_shortcut(&stroke(ctrl_alt, "k"), "control+alt+KeyK"));
+        // Nothing saved: the default.
+        let default = default_shortcut();
+        let pressed = if cfg!(target_os = "macos") {
+            stroke(mods(false, true, false, false), "space")
+        } else {
+            space
+        };
+        assert!(is_shortcut(&pressed, ""), "{default}");
+    }
+
+    /// After a failed change the saved preference names the rejected
+    /// shortcut; the panel follows the one still registered.
+    #[test]
+    fn the_panel_follows_the_registered_shortcut() {
+        let active = HotkeyStatus::Active("control+alt+Space".into());
+        assert_eq!(held_shortcut(&active, "control+KeyK"), "control+alt+Space");
+        // Nothing registered: the saved one (empty: the default).
+        assert_eq!(
+            held_shortcut(&HotkeyStatus::Off, "control+KeyK"),
+            "control+KeyK"
+        );
+        let unavailable = HotkeyStatus::Unavailable("no portal".into());
+        assert_eq!(held_shortcut(&unavailable, ""), "");
     }
 
     #[test]

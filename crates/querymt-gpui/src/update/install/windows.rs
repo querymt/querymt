@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 
 use super::{InstallError, Launch};
 
+/// The log the setup appends to in `%TEMP%` when run with `/UPDATE`
+/// (`installer.nsi`, `UPDATE_LOG`): why it gave up, if it did.
+pub const LOG_FILE: &str = "QueryMT-Desktop-update.log";
+
 /// Where the setup is downloaded: `%TEMP%\QueryMT-Desktop-update-<version>.exe`.
 pub fn setup_path(temp: &Path, version: &str) -> PathBuf {
     // The version comes from a signed manifest; still, never let it add a

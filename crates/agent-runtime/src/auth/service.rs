@@ -684,9 +684,7 @@ impl OAuthService {
                     }
 
                     stop_listener_for_flow(&self.listener_slot, &self.flows, flow_id, false).await;
-                    self.config.invalidate_provider_cache().await;
-                    self.model_inventory.invalidate_all().await;
-                    self.account_cache.clear();
+                    self.invalidate_auth_caches().await;
 
                     CompleteFlowResult {
                         provider: flow.provider.clone(),
@@ -797,9 +795,7 @@ impl OAuthService {
                     }
                     stop_listener_for_owner_provider(&self.listener_slot, owner, &provider_name)
                         .await;
-                    self.config.invalidate_provider_cache().await;
-                    self.model_inventory.invalidate_all().await;
-                    self.account_cache.clear();
+                    self.invalidate_auth_caches().await;
 
                     LogoutResult {
                         provider: provider_name,
@@ -1031,7 +1027,9 @@ impl OAuthService {
         }
     }
 
-    /// Drop cached providers and model inventory after credential changes.
+    /// Drop cached providers, the model inventory (which starts a rebuild
+    /// that is announced to every client) and provider accounts after a
+    /// credential change.
     async fn invalidate_auth_caches(&self) {
         self.config.invalidate_provider_cache().await;
         self.model_inventory.invalidate_all().await;
@@ -1477,9 +1475,7 @@ async fn run_callback_listener_task(
                 }
             }
 
-            svc.config.invalidate_provider_cache().await;
-            svc.model_inventory.invalidate_all().await;
-            svc.account_cache.clear();
+            svc.invalidate_auth_caches().await;
 
             log::info!(
                 "OAuth callback flow completed successfully for provider '{}' (flow '{}')",

@@ -54,6 +54,10 @@ pub struct Updates {
     /// A channel switch asked for a check while another one was running: the
     /// next end of a check starts it.
     recheck: bool,
+    /// The shown `Failed` state says the last install did not finish; an
+    /// automatic check must not replace it with the same offer as if nothing
+    /// had happened. A manual check clears it.
+    hold_failure: bool,
 }
 
 impl Default for Updates {
@@ -72,6 +76,7 @@ impl Default for Updates {
             schedule: None,
             generation: 0,
             recheck: false,
+            hold_failure: false,
         }
     }
 }
@@ -82,6 +87,7 @@ impl Updates {
     /// install that is already under way is left to finish.
     pub(super) fn invalidate(&mut self) {
         self.generation += 1;
+        self.hold_failure = false;
         let busy = matches!(
             self.state,
             check::UpdateState::Downloading(_)
@@ -172,6 +178,7 @@ impl AgentsStore {
     /// Start the schedule: the first check 30 seconds after start, then every
     /// 6 hours. Development builds start none.
     pub(super) fn start_update_scheduler(&mut self, cx: &mut Context<Self>) {
+        self.review_pending_install();
         if !self.updates_available() {
             return;
         }
@@ -203,6 +210,27 @@ impl AgentsStore {
         }));
     }
 
+    /// After a Windows update: the setup was started for
+    /// `prefs.updates.pending_install` and the app quit. A version still older
+    /// than that means the setup did not install it (it gave up waiting for
+    /// the app's files, or could not write them); say so, once.
+    fn review_pending_install(&mut self) {
+        let Some(pending) = self.prefs.updates.pending_install.take() else {
+            return;
+        };
+        if crate::update::install_unfinished(&self.updates.running, &pending) {
+            tracing::warn!(
+                target: "update",
+                "the update to {pending} did not finish; {} is still installed",
+                self.updates.running
+            );
+            self.updates.state =
+                check::UpdateState::Failed(unfinished_message(&pending, &self.updates.running));
+            self.updates.hold_failure = true;
+        }
+        self.save();
+    }
+
     /// Check for a newer release. `manual`: the user asked, so a skipped
     /// version is shown and a failure is reported. Returns whether a check
     /// started: not when this build cannot update, a check is running, or an
@@ -225,6 +253,9 @@ impl AgentsStore {
             return false;
         }
         cx.notify();
+        if manual {
+            self.updates.hold_failure = false;
+        }
         let feed = self.updates.feed.clone();
         let key = self.updates.public_key.clone();
         let running = self.updates.running.clone();
@@ -264,13 +295,14 @@ impl AgentsStore {
         if let Some(line) = &transition.log {
             tracing::warn!(target: "update", "{line}");
         }
-        // A download or install in progress is not replaced by a check.
+        // A download or install in progress is not replaced by a check, nor
+        // is the report of an unfinished install by an automatic one.
         let busy = matches!(
             self.updates.state,
             check::UpdateState::Downloading(_)
                 | check::UpdateState::Installing
                 | check::UpdateState::ReadyToRestart { .. }
-        );
+        ) || (!manual && self.updates.hold_failure);
         if let (Some(state), false) = (transition.state, busy) {
             self.updates.state = state;
         }
@@ -626,9 +658,19 @@ async fn run_install(
                 return Err(why);
             }
             let launch = windows::launch(&setup, &dir);
+            let version = offer.version.clone();
             let started = this
-                .update(cx, |_, cx| {
-                    restart::relaunch(&mut restart::AppEffects { cx }, &launch)
+                .update(cx, |s, cx| {
+                    // Saved before the app quits: the next start checks that
+                    // the setup really installed this version.
+                    s.prefs.updates.pending_install = Some(version);
+                    s.save();
+                    let started = restart::relaunch(&mut restart::AppEffects { cx }, &launch);
+                    if started.is_err() {
+                        s.prefs.updates.pending_install = None;
+                        s.save();
+                    }
+                    started
                 })
                 .map_err(|_| "The app is closing.".to_string())?;
             if let Err(err) = started {
@@ -638,6 +680,16 @@ async fn run_install(
             Ok(Installed::Relaunching)
         }
     }
+}
+
+/// The Updates card's text for a Windows setup that did not install `pending`.
+fn unfinished_message(pending: &str, running: &str) -> String {
+    let log = std::env::temp_dir().join(install::windows::LOG_FILE);
+    format!(
+        "The update to version {pending} did not finish, so version {running} is still \
+         installed. Check for updates to try again. Details are in {}.",
+        log.display()
+    )
 }
 
 fn unix_seconds() -> u64 {
@@ -789,6 +841,64 @@ mod tests {
                 UpdateState::Available(_)
             ));
             assert!(store.read(cx).prefs.updates.last_check.is_some());
+        });
+    }
+
+    /// The Windows setup gave up (the app's files stayed locked): the next
+    /// start says the update did not finish, and the automatic check does not
+    /// paper over that with the same offer. A manual check offers it again.
+    #[gpui_kit::test]
+    fn an_unfinished_install_is_reported_once(cx: &mut gpui_kit::TestAppContext) {
+        let stub = Stub::start();
+        let key = TestKey::new(7);
+        publish_stable(&stub, &key, NEWER);
+        let store = store_for(cx, BuildChannel::Stable, &stub, &key);
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.prefs.updates.pending_install = Some(NEWER.into());
+                s.start_update_scheduler(cx);
+                assert_eq!(s.prefs.updates.pending_install, None, "reported once");
+                let UpdateState::Failed(why) = &s.updates.state else {
+                    panic!("expected the unfinished install, got {:?}", s.updates.state);
+                };
+                assert!(why.contains(NEWER) && why.contains(RUNNING), "{why}");
+                s.updates.skew = Duration::from_secs(31);
+            });
+        });
+        // The automatic check runs but leaves the report.
+        cx.executor().advance_clock(Duration::from_secs(61));
+        cx.run_until_parked();
+        assert_eq!(stub.hit_count(), 2, "{:?}", stub.hits());
+        cx.update(|cx| {
+            assert!(matches!(
+                store.read(cx).updates.state,
+                UpdateState::Failed(_)
+            ));
+        });
+        // "Check now" offers the update again.
+        cx.update(|cx| assert!(store.update(cx, |s, cx| s.check_updates(true, cx))));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(matches!(
+                store.read(cx).updates.state,
+                UpdateState::Available(_)
+            ));
+        });
+    }
+
+    /// The new version started: the record goes, and nothing is reported.
+    #[gpui_kit::test]
+    fn a_finished_install_is_not_reported(cx: &mut gpui_kit::TestAppContext) {
+        let stub = Stub::start();
+        let key = TestKey::new(7);
+        let store = store_for(cx, BuildChannel::Stable, &stub, &key);
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.prefs.updates.pending_install = Some(RUNNING.into());
+                s.start_update_scheduler(cx);
+                assert_eq!(s.prefs.updates.pending_install, None);
+                assert_eq!(s.updates.state, UpdateState::Idle);
+            });
         });
     }
 

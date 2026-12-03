@@ -1011,6 +1011,43 @@ async fn test_querymt_refresh_models_ext_method_returns_immediately_with_trigger
     assert!(meta.contains_key("refresh_trigger"));
     assert!(meta.contains_key("started_new_refresh"));
     assert!(meta.contains_key("wait_for_completion"));
+    assert_eq!(meta["waited"], serde_json::json!(false));
+    assert!(meta["provider_errors"].is_object());
+}
+
+#[tokio::test]
+async fn test_querymt_refresh_models_waits_for_completion_when_asked() {
+    let f = HandleFixture::new().await;
+    let params = std::sync::Arc::from(
+        serde_json::value::RawValue::from_string(r#"{"wait_for_completion":true}"#.to_string())
+            .unwrap(),
+    );
+    let req = crate::acp::protocol::ExtRequest::new("querymt/refreshModels", params);
+    let resp = tokio::time::timeout(
+        tokio::time::Duration::from_secs(10),
+        f.handle.ext_method(req),
+    )
+    .await
+    .expect("a waiting refresh still completes")
+    .expect("ext_method");
+    let value: serde_json::Value = serde_json::from_str(resp.0.get()).expect("valid JSON");
+    assert_eq!(value["meta"]["waited"], serde_json::json!(true));
+    assert_eq!(
+        value["meta"]["refresh_in_progress"],
+        serde_json::json!(false),
+        "the answer comes after the refresh completed"
+    );
+}
+
+#[tokio::test]
+async fn test_querymt_refresh_models_rejects_malformed_params() {
+    let f = HandleFixture::new().await;
+    let params = std::sync::Arc::from(
+        serde_json::value::RawValue::from_string(r#"{"wait_for_completion":"yes"}"#.to_string())
+            .unwrap(),
+    );
+    let req = crate::acp::protocol::ExtRequest::new("querymt/refreshModels", params);
+    assert!(f.handle.ext_method(req).await.is_err());
 }
 
 #[tokio::test]

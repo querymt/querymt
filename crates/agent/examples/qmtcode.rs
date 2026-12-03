@@ -57,6 +57,15 @@ use std::sync::Arc;
 #[cfg(feature = "api")]
 const DEFAULT_SERVER_ADDR: &str = "127.0.0.1:3000";
 const DEFAULT_ACP_WS_ADDR: &str = "127.0.0.1:3030";
+/// How long teardown (agent, profiles, mesh) may take once serving ended.
+/// A process that hangs past its client (an app that quit and closed stdin)
+/// is never cleaned up; on Windows it also keeps `qmtcode.exe` locked.
+const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long exporting the last telemetry may take; an unreachable collector
+/// would otherwise hold the exit for the exporters' retries.
+const TELEMETRY_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long the runtime waits for blocking tasks before the process exits.
+const RUNTIME_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(feature = "remote")]
 const DEFAULT_MESH_ADDR: &str = "/ip4/0.0.0.0/tcp/0";
 #[cfg(feature = "remote")]
@@ -590,10 +599,13 @@ fn load_stored_iroh_scopes() -> anyhow::Result<Vec<querymt_agent::agent::remote:
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let hf_download_config = querymt_provider_common::configure_hf_download_concurrency();
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()?
-        .block_on(run(hf_download_config))
+        .build()?;
+    let result = runtime.block_on(run(hf_download_config));
+    // Dropping the runtime would wait for every blocking task without limit.
+    runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+    result
 }
 
 async fn run(
@@ -974,13 +986,25 @@ async fn run(
         eprintln!("Received Ctrl+C, shutting down mesh node...");
     }
 
-    // Await mesh transport teardown before exiting the runtime; finalize telemetry last.
-    runner.shutdown().await;
-    #[cfg(feature = "remote")]
-    if let Some(runtime) = mesh_runtime.take() {
-        runtime.shutdown().await;
+    // Await mesh transport teardown before exiting the runtime, but not
+    // forever; finalize telemetry last.
+    let teardown = async {
+        runner.shutdown().await;
+        #[cfg(feature = "remote")]
+        if let Some(runtime) = mesh_runtime.take() {
+            runtime.shutdown().await;
+        }
+    };
+    if tokio::time::timeout(SHUTDOWN_TIMEOUT, teardown)
+        .await
+        .is_err()
+    {
+        log::warn!(
+            "Shutdown did not finish within {}s; exiting anyway",
+            SHUTDOWN_TIMEOUT.as_secs()
+        );
     }
-    querymt_utils::telemetry::flush_telemetry();
+    querymt_utils::telemetry::flush_telemetry_within(TELEMETRY_FLUSH_TIMEOUT);
 
     Ok(())
 }

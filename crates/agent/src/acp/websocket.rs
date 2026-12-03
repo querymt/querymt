@@ -1610,37 +1610,8 @@ fn spawn_global_notification_forwarders(state: WsServerState, connection: Connec
         ),
     );
 
-    let mut model_updates = state.agent.model_inventory.subscribe_updates();
-    let tx = connection.tx.clone();
-    #[allow(
-        clippy::redundant_clone,
-        reason = "`connection` is read again by the `remote` block below"
-    )]
-    let cancel = connection.connection_cancel.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                result = model_updates.recv() => match result {
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                },
-            }
-            let params = crate::control::notifications::ModelsChangedNotification {
-                reason: "refresh_completed".to_string(),
-            };
-            if send_websocket_notification(
-                &tx,
-                crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED,
-                &params,
-            )
-            .await
-            .is_err()
-            {
-                break;
-            }
-        }
-    });
+    // `querymt/models/changed` reaches this connection through the broadcast
+    // above: the agent announces catalog refreshes once for every transport.
 
     #[cfg(feature = "remote")]
     if let Some(mesh) = state.agent.mesh() {

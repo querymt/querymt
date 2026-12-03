@@ -14,6 +14,8 @@
 // console so `eprintln!` logs stay visible during development.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(not(target_family = "wasm"))]
+mod agent_lifetime;
 #[cfg(test)]
 mod film;
 mod highlight;
@@ -247,7 +249,13 @@ fn run(app: Application, #[cfg(not(target_family = "wasm"))] args: CliArgs, pane
 
         cx.on_action(|_: &Quit, cx| cx.quit());
         #[cfg(not(target_family = "wasm"))]
-        cx.on_app_quit(|_| async { telemetry::shutdown() }).detach();
+        cx.on_app_quit(|_| async {
+            // Local agents must not outlive the app (a leftover `qmtcode.exe`
+            // also blocks the next Windows update).
+            agent_lifetime::kill_all();
+            telemetry::shutdown()
+        })
+        .detach();
         cx.bind_keys([
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("cmd-q", Quit, None),

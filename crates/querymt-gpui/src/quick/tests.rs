@@ -1060,6 +1060,40 @@ fn keystrokes_during_the_opening_animation_reach_the_composer(cx: &mut TestAppCo
     assert_eq!(draft(cx, &panel), "hello");
 }
 
+/// The shortcut that opened the panel is still held, and its auto-repeat
+/// reaches the panel. On Windows Ctrl+Alt is AltGr, so each repeat carries a
+/// space; none may reach the composer. Other typing still does.
+#[gpui_kit::test]
+fn the_held_shortcut_types_nothing_into_the_composer(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.store.update(cx, |s, _| {
+        s.prefs.quick.shortcut = "control+alt+Space".into();
+    });
+    let (window, panel) = rig.open_panel(cx);
+    settle(cx, window);
+    let repeat = gpui_kit::Keystroke {
+        modifiers: gpui_kit::Modifiers {
+            control: true,
+            alt: true,
+            ..Default::default()
+        },
+        key: "space".into(),
+        key_char: Some(" ".into()),
+    };
+    for _ in 0..3 {
+        let handled = cx
+            .update_window(window, |_, window, cx| {
+                window.dispatch_keystroke(repeat.clone(), cx)
+            })
+            .unwrap();
+        assert!(handled, "the panel takes the shortcut");
+    }
+    assert_eq!(draft(cx, &panel), "");
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_input("a b");
+    assert_eq!(draft(cx, &panel), "a b");
+}
+
 #[gpui_kit::test]
 fn glass_chrome_is_only_reported_with_a_material(cx: &mut TestAppContext) {
     // The test platform has no window material, so the panel is opaque.

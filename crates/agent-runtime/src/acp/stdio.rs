@@ -481,7 +481,30 @@ async fn run_bridge_task(
     log::info!("Client bridge task started");
     let mut notification_forwarding = NotificationForwardingState::default();
 
-    while let Some(msg) = rx.recv().await {
+    // The connection future (`connect_with`) runs until this task returns;
+    // the library does not end it when the client goes away. So stop when
+    // stdin reaches EOF (the client quit, or closed the pipe) or the
+    // connection ends otherwise. Without this, `qmtcode --acp` outlives the
+    // app that started it.
+    let incoming_closed = connection.incoming_closed();
+    let terminated = connection.terminated();
+    tokio::pin!(incoming_closed, terminated);
+
+    loop {
+        let msg = tokio::select! {
+            msg = rx.recv() => match msg {
+                Some(msg) => msg,
+                None => break,
+            },
+            () = &mut incoming_closed => {
+                log::info!("Client closed stdin; ending the ACP stdio connection");
+                break;
+            }
+            termination = &mut terminated => {
+                log::info!("ACP stdio connection terminated: {termination:?}");
+                break;
+            }
+        };
         match msg {
             ClientBridgeMessage::Notification(notif) => {
                 let _span = info_span!("acp.notification").entered();
@@ -1663,8 +1686,12 @@ pub async fn serve_stdio(agent: Arc<crate::agent::LocalAgentHandle>) -> anyhow::
     if shutdown_triggered {
         log::info!("Initiating graceful shutdown...");
         log::info!("Shutting down agent...");
-        agent.shutdown().await;
-        log::info!("Agent shutdown complete");
+        // Bounded: a client that closed stdin is gone, and a process that
+        // hangs here outlives it (on Windows it also keeps its exe locked).
+        match tokio::time::timeout(std::time::Duration::from_secs(5), agent.shutdown()).await {
+            Ok(()) => log::info!("Agent shutdown complete"),
+            Err(_) => log::warn!("Agent shutdown did not finish within 5s, continuing"),
+        }
 
         log::info!("Waiting for the event forwarder to stop...");
         let forwarder_wait = tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -3111,6 +3138,31 @@ mod stdio_tests {
 
         client_task.abort();
         let _ = client_task.await;
+    }
+
+    /// A client that goes away (its app quit: stdin reaches EOF) ends the
+    /// connection, even though the agent still holds the bridge sender.
+    /// Otherwise `qmtcode --acp` would outlive the app that started it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stdin_eof_ends_the_connection_while_the_bridge_is_open() {
+        let (client_stream, server_stream) = tokio::io::duplex(4096);
+        let (server_read, server_write) = split(server_stream);
+        let (bridge_tx, bridge_rx) = mpsc::channel::<ClientBridgeMessage>(4);
+        let server = Agent.v1().connect_with(
+            ByteStreams::new(server_write.compat_write(), server_read.compat()),
+            async move |connection| {
+                run_bridge_task(bridge_rx, connection).await;
+                Ok(())
+            },
+        );
+        // The client end closes: the server's read side sees EOF.
+        drop(client_stream);
+        timeout(Duration::from_secs(5), server)
+            .await
+            .expect("the connection should end when stdin closes")
+            .expect("the connection should end cleanly");
+        // Held until here: the bridge closing is not what ended it.
+        drop(bridge_tx);
     }
 
     #[tokio::test]

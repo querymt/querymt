@@ -149,6 +149,17 @@ mod native {
     pub fn is_suppressed(manual: bool, skipped: Option<&str>, offered: &str) -> bool {
         !manual && skipped == Some(offered)
     }
+
+    /// Whether an install of `pending` (started before the last quit) did not
+    /// happen: the running version is still older. A version that cannot be
+    /// read counts as finished, so the app never claims a failure it cannot
+    /// show.
+    pub fn install_unfinished(running: &str, pending: &str) -> bool {
+        match (parse_version(running), parse_version(pending)) {
+            (Ok(running), Ok(pending)) => pending > running,
+            _ => false,
+        }
+    }
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -279,6 +290,19 @@ mod tests {
     }
 
     #[test]
+    fn an_install_that_left_an_older_version_is_unfinished() {
+        let nightly = "0.6.1-nightly.20261201000000";
+        let next = "0.6.1-nightly.20261202000000";
+        assert!(install_unfinished(nightly, next));
+        // The new version started: done.
+        assert!(!install_unfinished(next, next));
+        assert!(!install_unfinished(next, nightly));
+        assert!(install_unfinished("v0.6.0", "0.6.1"));
+        // Unreadable: never reported.
+        assert!(!install_unfinished("0.6.0", "latest"));
+    }
+
+    #[test]
     fn skipped_version_stays_quiet() {
         // The user skipped 0.6.1; an automatic check finds it again.
         assert!(is_suppressed(false, Some("0.6.1"), "0.6.1"));
@@ -316,6 +340,7 @@ mod tests {
             auto_check: false,
             skipped_version: Some("0.6.1".into()),
             last_check: Some(1_790_000_000),
+            pending_install: Some("0.6.2".into()),
         };
         let text = serde_json::to_string(&saved).unwrap();
         assert!(text.contains(r#""channel":"nightly""#), "{text}");
