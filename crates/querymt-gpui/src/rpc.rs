@@ -55,11 +55,25 @@ impl std::fmt::Display for RpcError {
 
 /// A request awaiting its response, and the `rpc.request` span timing it.
 type Pending = (oneshot::Sender<Result<Value, RpcError>>, tracing::Span);
+type PendingRequests = RefCell<HashMap<u64, Pending>>;
+
+struct RequestGuard {
+    id: u64,
+    pending: std::rc::Weak<PendingRequests>,
+}
+
+impl Drop for RequestGuard {
+    fn drop(&mut self) {
+        if let Some(pending) = self.pending.upgrade() {
+            pending.borrow_mut().remove(&self.id);
+        }
+    }
+}
 
 pub struct RpcClient {
     outgoing: Sender<String>,
     next_id: Cell<u64>,
-    pending: RefCell<HashMap<u64, Pending>>,
+    pending: Rc<PendingRequests>,
     /// Records the traffic for the debug events viewer (Developer mode).
     wire: RefCell<Option<Rc<WireLog>>>,
 }
@@ -69,7 +83,7 @@ impl RpcClient {
         Rc::new(Self {
             outgoing,
             next_id: Cell::new(1),
-            pending: RefCell::new(HashMap::new()),
+            pending: Rc::default(),
             wire: RefCell::new(None),
         })
     }
@@ -120,7 +134,12 @@ impl RpcClient {
             wire.sent_request(id, method, &params, &text);
         }
         let outgoing = self.outgoing.clone();
+        let guard = RequestGuard {
+            id,
+            pending: Rc::downgrade(&self.pending),
+        };
         let request = async move {
+            let _guard = guard;
             outgoing
                 .send(text)
                 .await
@@ -157,15 +176,26 @@ impl RpcClient {
 
     /// Route one inbound line: resolves responses, returns notifications and requests.
     pub fn handle(&self, text: &str) -> Option<Incoming> {
-        #[cfg(not(target_family = "wasm"))]
-        if std::env::var_os("QMT_DEBUG").is_some() {
-            eprintln!("[rpc <-] {}", text.chars().take(200).collect::<String>());
-        }
         let parse_started = crate::util::now_ms();
         let message: Value = serde_json::from_str(text).ok()?;
         let parse_ms = crate::util::now_ms() - parse_started;
-        if let Some(wire) = self.recording() {
-            wire.received(&message, text);
+        // Preview text is ephemeral, including responses that arrive after timeout.
+        let contains_excerpt = message
+            .pointer("/result/sessions")
+            .and_then(Value::as_array)
+            .is_some_and(|sessions| {
+                sessions
+                    .iter()
+                    .any(|entry| entry.get("lastTurn").is_some_and(Value::is_object))
+            });
+        if !contains_excerpt {
+            #[cfg(not(target_family = "wasm"))]
+            if std::env::var_os("QMT_DEBUG").is_some() {
+                eprintln!("[rpc <-] {}", text.chars().take(200).collect::<String>());
+            }
+            if let Some(wire) = self.recording() {
+                wire.received(&message, text);
+            }
         }
         if let Some(method) = message.get("method").and_then(Value::as_str) {
             let params = message.get("params").cloned().unwrap_or(Value::Null);
