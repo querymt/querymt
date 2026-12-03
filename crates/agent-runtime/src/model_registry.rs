@@ -167,8 +167,22 @@ impl ModelRegistry {
 
 // ── Shared local enumerator ───────────────────────────────────────────────────
 
+/// Local models and the providers whose model listing failed.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LocalCatalog {
+    pub(crate) models: Vec<ModelEntry>,
+    /// Provider name -> why listing its models failed. Providers that are
+    /// simply not configured (no credentials) are not listed.
+    pub(crate) provider_errors: std::collections::BTreeMap<String, String>,
+}
+
 /// Shared local enumerator used by UI, ACP, and RemoteNodeManager.
 pub(crate) async fn enumerate_local_models(config: &AgentConfig) -> Vec<ModelEntry> {
+    enumerate_local_catalog(config).await.models
+}
+
+/// [`enumerate_local_models`] with the per-provider listing errors.
+pub(crate) async fn enumerate_local_catalog(config: &AgentConfig) -> LocalCatalog {
     let registry = config.provider.plugin_registry();
     registry.load_all_plugins().await;
 
@@ -185,7 +199,11 @@ pub(crate) async fn enumerate_local_models(config: &AgentConfig) -> Vec<ModelEnt
         .map(|(provider_name, factory)| {
             let config = config.clone();
             async move {
-                let mut models = fetch_catalog_models(&config, &provider_name).await;
+                let (mut models, error) = match fetch_catalog_models(&config, &provider_name).await
+                {
+                    Ok(models) => (models, None),
+                    Err(error) => (Vec::new(), Some(error)),
+                };
                 let catalog_count = models.len();
 
                 if factory.supports_custom_models() {
@@ -210,7 +228,7 @@ pub(crate) async fn enumerate_local_models(config: &AgentConfig) -> Vec<ModelEnt
                         custom_count,
                         deduped.len()
                     );
-                    deduped
+                    (provider_name, deduped, error)
                 } else {
                     let deduped = dedupe_models(models);
                     log::debug!(
@@ -219,24 +237,36 @@ pub(crate) async fn enumerate_local_models(config: &AgentConfig) -> Vec<ModelEnt
                         catalog_count,
                         deduped.len()
                     );
-                    deduped
+                    (provider_name, deduped, error)
                 }
             }
         })
         .collect();
 
-    let results: Vec<Vec<ModelEntry>> = future::join_all(futures).await;
-    let all: Vec<ModelEntry> = results.into_iter().flatten().collect();
+    let mut catalog = LocalCatalog::default();
+    for (provider_name, models, error) in future::join_all(futures).await {
+        catalog.models.extend(models);
+        if let Some(error) = error {
+            catalog.provider_errors.insert(provider_name, error);
+        }
+    }
     log::debug!(
-        "enumerate_local_models: returning {} total models",
-        all.len()
+        "enumerate_local_models: returning {} total models, {} provider errors",
+        catalog.models.len(),
+        catalog.provider_errors.len()
     );
-    all
+    catalog
 }
 
 // ── Provider-level helpers ────────────────────────────────────────────────────
 
-async fn fetch_catalog_models(config: &AgentConfig, provider_name: &str) -> Vec<ModelEntry> {
+/// The catalog of one provider. A provider that cannot be resolved or has no
+/// credentials is skipped (`Ok` with no models); `Err` is a listing that was
+/// attempted and failed, e.g. a rejected token.
+async fn fetch_catalog_models(
+    config: &AgentConfig,
+    provider_name: &str,
+) -> Result<Vec<ModelEntry>, String> {
     let resolver = config.provider.provider_resolver();
     let binding = match resolver.resolve(provider_name).await {
         Ok(binding) => binding,
@@ -246,7 +276,7 @@ async fn fetch_catalog_models(config: &AgentConfig, provider_name: &str) -> Vec<
                 provider_name,
                 err
             );
-            return Vec::new();
+            return Ok(Vec::new());
         }
     };
     let factory = binding.factory.clone();
@@ -264,12 +294,12 @@ async fn fetch_catalog_models(config: &AgentConfig, provider_name: &str) -> Vec<
                 provider_name,
                 err
             );
-            return Vec::new();
+            return Ok(Vec::new());
         }
     };
 
     match factory.list_models(&resolved.pruned_config_str).await {
-        Ok(model_list) => model_list
+        Ok(model_list) => Ok(model_list
             .into_iter()
             .map(|model| ModelEntry {
                 id: format!("{}/{}", provider_name, model),
@@ -282,14 +312,14 @@ async fn fetch_catalog_models(config: &AgentConfig, provider_name: &str) -> Vec<
                 family: None,
                 quant: None,
             })
-            .collect(),
+            .collect()),
         Err(err) => {
             log::warn!(
                 "fetch_catalog_models: failed to list models for {}: {}",
                 provider_name,
                 err
             );
-            Vec::new()
+            Err(err.to_string())
         }
     }
 }

@@ -128,6 +128,16 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
   "std", "CGColor", "CGPath", "CGAffineTransform", "CGGeometry",
 ] }
 
+[target.'cfg(unix)'.dependencies]
+# Local agents: process groups and the parent-death signal (src/agent_lifetime.rs).
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# Local agents join a kill-on-close job object (src/agent_lifetime.rs).
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading",
+] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # Wayland shortcuts go through the GlobalShortcuts portal. Only the feature is
 # added: gpui-base already selects the async runtime of the crate.
@@ -172,6 +182,8 @@ gpui-pre-apple = "=0.3.14"
 
 [build-dependencies]
 dirs.workspace = true
+# The Windows exe's icon and version resource (build.rs); GPUI already builds it.
+embed-resource = "3"
 sha2 = "0.10"
 tempfile = "3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }

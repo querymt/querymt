@@ -1076,10 +1076,18 @@ mod access {
 
             fixture.set_models(&[]);
             inventory.invalidate_local().await;
-            let invalidation = tokio::time::timeout(deadline, updates.recv())
-                .await
-                .expect("catalog refresh should invalidate the owner view")
-                .unwrap();
+            // The same refresh is also announced as `querymt/models/changed`.
+            let invalidation = tokio::time::timeout(deadline, async {
+                loop {
+                    let update = updates.recv().await.unwrap();
+                    if update.method.as_ref() != crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+                    {
+                        break update;
+                    }
+                }
+            })
+            .await
+            .expect("catalog refresh should invalidate the owner view");
             assert_eq!(
                 invalidation.method.as_ref(),
                 "querymt/mesh/peerAccessChanged"

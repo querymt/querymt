@@ -869,10 +869,15 @@ pub const TITLE_BTN: f32 = 30.;
 pub const TITLE_ICON: f32 = 15.;
 
 /// Empty title-bar chip (shape, size, hover background); add the icon yourself.
+///
+/// It occludes the title bar's drag area: on Windows the drag area is the
+/// OS caption (`HTCAPTION`), which would start a window move on press and
+/// swallow the click.
 pub fn title_chip(id: impl Into<ElementId>, p: &Palette) -> Stateful<Div> {
     let hover = p.card;
     div()
         .id(id)
+        .occlude()
         .flex_none()
         .size(px(TITLE_BTN))
         .flex()

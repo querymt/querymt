@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, broadcast, watch};
 
 use crate::agent::agent_config::AgentConfig;
-use crate::model_registry::{ModelEntry, enumerate_local_models};
+use crate::model_registry::{LocalCatalog, ModelEntry, enumerate_local_catalog};
 #[cfg(feature = "remote")]
 use querymt_remote::MeshRuntimeHandle;
 
@@ -32,6 +32,9 @@ pub struct SnapshotMeta {
     pub remote_node_count: usize,
     /// Reachability of nodes whose catalogs are present in the snapshot.
     pub remote_node_availability: std::collections::BTreeMap<String, RemoteModelAvailability>,
+    /// Local providers whose model listing failed in the last refresh:
+    /// provider name -> error. Unconfigured providers are not listed.
+    pub provider_errors: std::collections::BTreeMap<String, String>,
 }
 
 /// Latest catalog reachability, not provider credentials or inference health.
@@ -185,8 +188,9 @@ impl Default for ModelInventoryConfig {
 /// This ensures that all clones see the same model data and refresh state,
 /// which is critical for the control plane to work correctly.
 struct ModelInventoryInner {
-    /// Current local model snapshot (fast reads via arc-swap)
-    local_snapshot: ArcSwap<Vec<ModelEntry>>,
+    /// Current local models and their providers' listing errors, published
+    /// together so a reader never mixes two refreshes (fast reads via arc-swap)
+    local_snapshot: ArcSwap<LocalCatalog>,
     /// Current remote model snapshot (fast reads via arc-swap)
     remote_snapshot: ArcSwap<RemoteModelSnapshot>,
     /// Mutable refresh state (protected by mutex)
@@ -420,7 +424,7 @@ impl ModelInventory {
         let (update_version_tx, _rx) = broadcast::channel(16);
         Self {
             inner: Arc::new(ModelInventoryInner {
-                local_snapshot: ArcSwap::from(Arc::new(Vec::new())),
+                local_snapshot: ArcSwap::from_pointee(LocalCatalog::default()),
                 remote_snapshot: ArcSwap::from_pointee(RemoteModelSnapshot::default()),
                 refresh_state: Mutex::new(RefreshState {
                     local_refreshing: false,
@@ -484,7 +488,7 @@ impl ModelInventory {
     }
 
     pub fn local_snapshot_entries_blocking(&self) -> Vec<ModelEntry> {
-        (*self.inner.local_snapshot.load_full()).clone()
+        self.inner.local_snapshot.load().models.clone()
     }
 
     /// Get current model snapshot immediately (never blocks).
@@ -504,7 +508,7 @@ impl ModelInventory {
         let local = self.inner.local_snapshot.load_full();
         let remote = self.inner.remote_snapshot.load_full();
 
-        let mut all = (*local).clone();
+        let mut all = local.models.clone();
         all.extend(remote.models.iter().cloned());
 
         let state = self.inner.refresh_state.lock().await;
@@ -516,6 +520,7 @@ impl ModelInventory {
             remote_timeout_count: state.remote_timeout_count,
             remote_node_count: state.remote_node_count,
             remote_node_availability: remote.availability.clone(),
+            provider_errors: local.provider_errors.clone(),
         };
 
         tracing::Span::current().record("model_count", all.len());
@@ -664,7 +669,7 @@ impl ModelInventory {
 
     /// Invalidate local cache and trigger refresh
     pub async fn invalidate_local(&self) {
-        self.inner.local_snapshot.store(Arc::new(Vec::new()));
+        self.store_local(LocalCatalog::default());
         {
             let mut state = self.inner.refresh_state.lock().await;
             state.local_updated_at = None;
@@ -701,7 +706,7 @@ impl ModelInventory {
         if let Some(mesh) = self.mesh() {
             mesh.invalidate_catalog_refreshes();
         }
-        self.inner.local_snapshot.store(Arc::new(Vec::new()));
+        self.store_local(LocalCatalog::default());
         self.inner
             .remote_snapshot
             .store(Arc::new(RemoteModelSnapshot::default()));
@@ -765,8 +770,8 @@ impl ModelInventory {
 
             // Update local snapshot
             if let Ok(local_models) = local_result {
-                tracing::Span::current().record("local_model_count", local_models.len());
-                self.inner.local_snapshot.store(Arc::new(local_models));
+                tracing::Span::current().record("local_model_count", local_models.models.len());
+                self.store_local(local_models);
 
                 // Update local timestamp on success
                 let mut state = self.inner.refresh_state.lock().await;
@@ -815,8 +820,8 @@ impl ModelInventory {
 
             // Update local snapshot
             if let Ok(local_models) = local_result {
-                tracing::Span::current().record("local_model_count", local_models.len());
-                self.inner.local_snapshot.store(Arc::new(local_models));
+                tracing::Span::current().record("local_model_count", local_models.models.len());
+                self.store_local(local_models);
 
                 // Update local timestamp on success
                 let mut state = self.inner.refresh_state.lock().await;
@@ -825,29 +830,12 @@ impl ModelInventory {
             }
         }
 
-        // Mark refresh complete. If invalidation requested a follow-up refresh
-        // while this cycle was running, immediately start a new cycle with the
-        // latest state after signalling current waiters.
+        // Mark refresh complete, unless invalidation requested a follow-up
+        // refresh while this cycle was running (see `finish_cycle`).
         let mut state = self.inner.refresh_state.lock().await;
         state.local_refreshing = false;
         state.remote_refreshing = false;
-        let rerun = state.refresh_requested_after_current;
-        state.refresh_requested_after_current = false;
-        let _ = state.refresh_done_tx.send(true);
-        let next_version = self
-            .inner
-            .update_version
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1;
-        let _ = self.inner.update_version_tx.send(next_version);
-
-        if rerun {
-            state.last_triggered_at = Some(Instant::now());
-            state.local_refreshing = true;
-            state.remote_refreshing = true;
-            let (refresh_done_tx, _refresh_done_rx) = watch::channel(false);
-            state.refresh_done_tx = refresh_done_tx;
-        }
+        let rerun = self.finish_cycle(&mut state);
         drop(state);
 
         if rerun {
@@ -861,9 +849,65 @@ impl ModelInventory {
         );
     }
 
-    async fn refresh_local(&self) -> Result<Vec<ModelEntry>, ()> {
-        let models = enumerate_local_models(&self.inner.config).await;
-        Ok(models)
+    /// Ends a refresh cycle with the refresh state locked; returns whether a
+    /// follow-up cycle must be spawned.
+    ///
+    /// Normally the cycle's waiters are released and the update is published.
+    /// When an invalidation arrived while the cycle ran, its result may predate
+    /// the change (for example a catalog listed with the old credentials), so
+    /// the follow-up is reserved instead: the completion channel is kept,
+    /// waiters of this cycle are released by the follow-up, and only the
+    /// follow-up publishes an update.
+    fn finish_cycle(&self, state: &mut RefreshState) -> bool {
+        let rerun = std::mem::take(&mut state.refresh_requested_after_current);
+        if rerun {
+            state.last_triggered_at = Some(Instant::now());
+            state.local_refreshing = true;
+            state.remote_refreshing = true;
+            return true;
+        }
+        let _ = state.refresh_done_tx.send(true);
+        let next_version = self
+            .inner
+            .update_version
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let _ = self.inner.update_version_tx.send(next_version);
+        false
+    }
+
+    /// Starts a refresh (or joins the running one) and returns its handle
+    /// with the snapshot: the one at the time of the call, or with `wait` the
+    /// one after the refresh completed, including a follow-up cycle that an
+    /// invalidation requested meanwhile.
+    pub async fn refresh_snapshot(
+        &self,
+        wait: bool,
+    ) -> (RefreshHandle, Vec<ModelEntry>, SnapshotMeta) {
+        let handle = self.trigger_refresh().await;
+        if wait {
+            handle.wait().await;
+        }
+        let (models, meta) = self.get_snapshot().await;
+        (handle, models, meta)
+    }
+
+    /// The current models; when there are none, waits for a refresh first.
+    pub async fn models_or_refresh(&self) -> Vec<ModelEntry> {
+        let models = self.get_all_models().await;
+        if !models.is_empty() {
+            return models;
+        }
+        self.refresh_snapshot(true).await.1
+    }
+
+    async fn refresh_local(&self) -> Result<LocalCatalog, ()> {
+        Ok(enumerate_local_catalog(&self.inner.config).await)
+    }
+
+    /// Replaces the local models and their listing errors together.
+    fn store_local(&self, catalog: LocalCatalog) {
+        self.inner.local_snapshot.store(Arc::new(catalog));
     }
 
     #[tracing::instrument(
@@ -873,27 +917,13 @@ impl ModelInventory {
     )]
     async fn run_local_refresh(&self) {
         if let Ok(local_models) = self.refresh_local().await {
-            tracing::Span::current().record("local_model_count", local_models.len());
-            self.inner.local_snapshot.store(Arc::new(local_models));
+            tracing::Span::current().record("local_model_count", local_models.models.len());
+            self.store_local(local_models);
 
             let mut state = self.inner.refresh_state.lock().await;
             state.local_updated_at = Some(Instant::now());
             state.local_refreshing = false;
-            let rerun = state.refresh_requested_after_current;
-            state.refresh_requested_after_current = false;
-            let _ = state.refresh_done_tx.send(true);
-            let next_version = self
-                .inner
-                .update_version
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                + 1;
-            let _ = self.inner.update_version_tx.send(next_version);
-            if rerun {
-                state.last_triggered_at = Some(Instant::now());
-                state.local_refreshing = true;
-                state.remote_refreshing = true;
-                state.refresh_done_tx = watch::channel(false).0;
-            }
+            let rerun = self.finish_cycle(&mut state);
             drop(state);
 
             if rerun {
@@ -1143,6 +1173,7 @@ pub(crate) mod catalog_fixture {
     pub(crate) struct CatalogFixture {
         models: parking_lot::Mutex<Vec<String>>,
         next_listing_gate: parking_lot::Mutex<Option<ListingGate>>,
+        listing_error: parking_lot::Mutex<Option<String>>,
     }
 
     impl CatalogFixture {
@@ -1151,6 +1182,7 @@ pub(crate) mod catalog_fixture {
             let fixture = Arc::new(Self {
                 models: parking_lot::Mutex::new(vec!["old-model".into()]),
                 next_listing_gate: parking_lot::Mutex::new(None),
+                listing_error: parking_lot::Mutex::new(None),
             });
             plugins.register_static(fixture.clone());
             let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
@@ -1165,6 +1197,11 @@ pub(crate) mod catalog_fixture {
 
         pub(crate) fn set_models(&self, models: &[&str]) {
             *self.models.lock() = models.iter().map(|model| (*model).into()).collect();
+        }
+
+        /// Makes listings fail with `error` (`None` lists again).
+        pub(crate) fn fail_listing(&self, error: Option<&str>) {
+            *self.listing_error.lock() = error.map(str::to_owned);
         }
 
         pub(super) fn pause_next_listing(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
@@ -1195,6 +1232,9 @@ pub(crate) mod catalog_fixture {
                 if let Some((captured, release)) = gate {
                     let _ = captured.send(());
                     let _ = release.await;
+                }
+                if let Some(error) = self.listing_error.lock().clone() {
+                    return Err(LLMError::AuthError(error));
                 }
                 Ok(models)
             })
@@ -1576,10 +1616,8 @@ mod tests {
         };
 
         let inventory = ModelInventory::new(make_test_config().await);
-        inventory
-            .inner
-            .local_snapshot
-            .store(Arc::new(vec![ModelEntry {
+        inventory.store_local(LocalCatalog {
+            models: vec![ModelEntry {
                 id: "local".into(),
                 label: "local".into(),
                 source: "catalog".into(),
@@ -1589,7 +1627,9 @@ mod tests {
                 node_label: None,
                 family: None,
                 quant: None,
-            }]));
+            }],
+            ..LocalCatalog::default()
+        });
 
         let (_, info_spans) = capture_info(inventory.get_snapshot()).await;
         assert!(
@@ -1992,10 +2032,10 @@ mod tests {
             family: None,
             quant: None,
         }];
-        cloned
-            .inner
-            .local_snapshot
-            .store(Arc::new(test_models.clone()));
+        cloned.store_local(LocalCatalog {
+            models: test_models.clone(),
+            ..LocalCatalog::default()
+        });
 
         // Check if original sees the models
         let (original_models, _) = original.get_snapshot().await;
@@ -2098,6 +2138,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn waiting_refresh_snapshot_returns_the_refreshed_catalog() {
+        let (config, fixture, _dir) = catalog_fixture::CatalogFixture::config().await;
+        let inventory = ModelInventory::new(config);
+        let deadline = Duration::from_secs(5);
+        let (captured, release) = fixture.pause_next_listing();
+
+        let waiting = tokio::spawn({
+            let inventory = inventory.clone();
+            async move { inventory.refresh_snapshot(true).await }
+        });
+        tokio::time::timeout(deadline, captured)
+            .await
+            .expect("the refresh should list the catalog")
+            .unwrap();
+        fixture.set_models(&["new-model"]);
+        // A credential change while the listing is in flight: the waiter
+        // must get the follow-up's catalog, not the stale one.
+        inventory.invalidate_all().await;
+        release.send(()).unwrap();
+
+        let (_, models, meta) = tokio::time::timeout(deadline, waiting)
+            .await
+            .expect("the waiting refresh should complete")
+            .unwrap();
+        assert_eq!(
+            models
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["fixture/new-model"]
+        );
+        assert!(!meta.refresh_in_progress);
+
+        let (_, now, _) = inventory.refresh_snapshot(false).await;
+        assert_eq!(
+            now.len(),
+            1,
+            "without waiting the current snapshot is returned"
+        );
+    }
+
+    #[tokio::test]
+    async fn listing_failures_are_reported_per_provider_until_a_refresh_succeeds() {
+        let (config, fixture, _dir) = catalog_fixture::CatalogFixture::config().await;
+        let inventory = ModelInventory::new(config);
+        fixture.fail_listing(Some("401 token rejected"));
+
+        let (_, models, meta) = inventory.refresh_snapshot(true).await;
+        assert!(models.is_empty());
+        let error = meta
+            .provider_errors
+            .get("fixture")
+            .expect("the failed provider is reported");
+        assert!(error.contains("401 token rejected"), "{error}");
+
+        fixture.fail_listing(None);
+        inventory.invalidate_all().await;
+        let (_, meta) = inventory.get_snapshot().await;
+        assert!(
+            meta.provider_errors.is_empty(),
+            "invalidation clears errors"
+        );
+        let (_, models, meta) = inventory.refresh_snapshot(true).await;
+        assert_eq!(models.len(), 1);
+        assert!(meta.provider_errors.is_empty());
+    }
+
+    #[tokio::test]
     async fn invalidation_during_local_refresh_publishes_the_latest_catalog() {
         let (config, fixture, _dir) = catalog_fixture::CatalogFixture::config().await;
         let inventory = ModelInventory::new(config);
@@ -2105,7 +2213,7 @@ mod tests {
         let (captured, release) = fixture.pause_next_listing();
         let deadline = Duration::from_secs(5);
 
-        let _refresh = inventory.ensure_local_refresh().await;
+        let refresh = inventory.ensure_local_refresh().await;
         tokio::time::timeout(deadline, captured)
             .await
             .expect("initial refresh should read the old catalog")
@@ -2114,12 +2222,29 @@ mod tests {
         inventory.invalidate_local().await;
         release.send(()).unwrap();
 
-        tokio::time::timeout(deadline, async {
-            updates.recv().await.unwrap();
-            updates.recv().await.unwrap();
-        })
-        .await
-        .expect("in-flight invalidation should publish a follow-up refresh");
+        tokio::time::timeout(deadline, updates.recv())
+            .await
+            .expect("in-flight invalidation should publish a follow-up refresh")
+            .unwrap();
+        let models = inventory.local_snapshot_entries_blocking();
+        assert_eq!(
+            models
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["fixture/new-model"],
+            "the stale cycle must not publish; the first update is the follow-up"
+        );
+        tokio::time::timeout(deadline, refresh.wait())
+            .await
+            .expect("the waiter of the stale cycle is released by the follow-up");
+        assert!(
+            matches!(
+                updates.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            ),
+            "one update for the invalidated cycle and its follow-up"
+        );
         let models = inventory.local_snapshot_entries_blocking();
         assert_eq!(
             models

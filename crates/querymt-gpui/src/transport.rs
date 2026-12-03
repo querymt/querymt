@@ -231,8 +231,8 @@ mod native {
     #[cfg(windows)]
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    /// The command for an agent process: stdio piped to the app and, on
-    /// Windows, no console window.
+    /// The command for an agent process: stdio piped to the app, tied to the
+    /// app's lifetime (`agent_lifetime`) and, on Windows, no console window.
     fn agent_command(program: &std::path::Path, args: &[String]) -> Command {
         let mut command = Command::new(program);
         command
@@ -245,6 +245,7 @@ mod native {
             use std::os::windows::process::CommandExt as _;
             command.creation_flags(CREATE_NO_WINDOW);
         }
+        crate::agent_lifetime::prepare(&mut command);
         command
     }
 
@@ -278,6 +279,7 @@ mod native {
         let stdout = child.stdout.take().ok_or("No stdout")?;
         let stderr = child.stderr.take().ok_or("No stderr")?;
         let _ = in_tx.try_send(Inbound::Note(start_note(&resolved, command_line, pid)));
+        let child = crate::agent_lifetime::adopt(child);
 
         let tx = in_tx.clone();
         std::thread::spawn(move || {
@@ -311,7 +313,10 @@ mod native {
                     break;
                 }
             }
-            let _ = child.kill();
+            let mut child = child
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::agent_lifetime::kill(&mut child);
             let _ = child.wait();
             exited.mark();
         });

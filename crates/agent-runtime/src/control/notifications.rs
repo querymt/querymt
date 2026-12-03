@@ -207,6 +207,51 @@ where
     true
 }
 
+/// `reason` of the `querymt/models/changed` notification sent after a model
+/// catalog refresh cycle completed.
+pub const MODELS_CHANGED_REASON_REFRESH_COMPLETED: &str = "refresh_completed";
+
+/// Announce every completed model catalog refresh to all clients as
+/// `querymt/models/changed`.
+///
+/// One announcer runs per agent handle, whatever the transport: WebSocket
+/// connections forward the agent's extension broadcast, the stdio client
+/// gets it through the bridge. Updates that queued up while a notification
+/// was being sent are coalesced into one, and a lag is announced too, since
+/// the catalog changed in any case. Returns when the inventory is dropped.
+pub(crate) async fn announce_model_catalog_updates(
+    mut updates: tokio::sync::broadcast::Receiver<u64>,
+    notifier: crate::agent::handle::core::ClientNotifier,
+) {
+    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+
+    let params = ModelsChangedNotification {
+        reason: MODELS_CHANGED_REASON_REFRESH_COMPLETED.to_string(),
+    };
+    loop {
+        match updates.recv().await {
+            Ok(_) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => break,
+        }
+        // Clients re-read the whole catalog: one notification per burst.
+        loop {
+            match updates.try_recv() {
+                Ok(_) | Err(TryRecvError::Lagged(_)) => continue,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Closed) => {
+                    notifier
+                        .notify(crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED, &params)
+                        .await;
+                    return;
+                }
+            }
+        }
+        notifier
+            .notify(crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED, &params)
+            .await;
+    }
+}
+
 pub(crate) async fn emit_session_pins_changed_notification(
     agent: &crate::LocalAgentHandle,
     session_id: &str,

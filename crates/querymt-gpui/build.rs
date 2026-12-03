@@ -58,13 +58,106 @@ fn main() {
         println!("cargo:rerun-if-env-changed={variable}");
     }
     prepare_fonts().unwrap_or_else(|err| panic!("failed to prepare embedded fonts: {err}"));
-    set_build_version();
+    let version = set_build_version();
+    embed_windows_resources(&version);
+}
+
+/// The Windows exe's icon and version information. GPUI loads the window and
+/// taskbar icon from icon resource 1 of the exe, and Explorer, the Start menu
+/// shortcut and the Apps list show the same one; without it every one of them
+/// shows the generic program icon. The version information names the app in
+/// Task Manager and in the file's properties.
+///
+/// Release builds (CI) must embed it; elsewhere a missing resource compiler
+/// is only a warning.
+fn embed_windows_resources(version: &str) {
+    println!("cargo:rerun-if-env-changed=CI");
+    // The target, not the host: a build script runs on the host.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let manifest_dir =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let icon = manifest_dir.join("packaging/icons/icon.ico");
+    println!("cargo:rerun-if-changed={}", icon.display());
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let rc = out_dir.join("querymt-gpui.rc");
+    fs::write(&rc, windows_rc(&icon, version))
+        .unwrap_or_else(|err| panic!("failed to write {}: {err}", rc.display()));
+    let result = embed_resource::compile(&rc, embed_resource::NONE);
+    let required = env::var_os("CI").is_some_and(|ci| !ci.is_empty() && ci != "false");
+    let outcome = if required {
+        result.manifest_required()
+    } else {
+        result.manifest_optional()
+    };
+    if let Err(err) = outcome {
+        panic!("failed to embed the Windows icon and version: {err}");
+    }
+}
+
+/// A resource script with the icon as resource 1 and a version block for
+/// `version` (`0.6.1`, `0.6.1-nightly.<timestamp>`).
+fn windows_rc(icon: &Path, version: &str) -> String {
+    let numbers: Vec<u16> = version
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default()
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .chain(std::iter::repeat(0))
+        .take(4)
+        .collect();
+    let numeric = format!(
+        "{},{},{},{}",
+        numbers[0], numbers[1], numbers[2], numbers[3]
+    );
+    // Release versions are [0-9A-Za-z.+-]; drop anything else rather than
+    // break the quoted string.
+    let text: String = version
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+        .collect();
+    let icon = icon.display().to_string().replace('\\', "\\\\");
+    format!(
+        r#"1 ICON "{icon}"
+
+1 VERSIONINFO
+FILEVERSION {numeric}
+PRODUCTVERSION {numeric}
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "QueryMT"
+      VALUE "FileDescription", "QueryMT Desktop"
+      VALUE "FileVersion", "{text}"
+      VALUE "InternalName", "querymt-gpui"
+      VALUE "OriginalFilename", "querymt-gpui.exe"
+      VALUE "ProductName", "QueryMT Desktop"
+      VALUE "ProductVersion", "{text}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#
+    )
 }
 
 /// The version the app reports (`util::APP_VERSION`): release and nightly CI pass
 /// the published version (`v0.6.0`, `0.6.0-nightly.<timestamp>`) as `QMT_VERSION`,
 /// like the qmt binaries; local builds fall back to the crate version.
-fn set_build_version() {
+/// Returns that version.
+fn set_build_version() -> String {
     println!("cargo:rerun-if-env-changed=QMT_VERSION");
     let version = env::var("QMT_VERSION")
         .ok()
@@ -75,6 +168,7 @@ fn set_build_version() {
     println!("cargo:rustc-env=QMT_BUILD_VERSION={normalized}");
     version::emit_cli_version(normalized);
     set_update_channel();
+    normalized.to_owned()
 }
 
 /// The update channel of this build (`dev`, `nightly` or `stable`). Only a

@@ -74,6 +74,10 @@ fn window_control(control: Control, p: &Palette) -> impl IntoElement {
     };
     div()
         .id(id)
+        // The header is a drag area. Without occluding it, GPUI's Windows
+        // hit test finds the header's `Drag` first (parents register before
+        // children) and reports `HTCAPTION`, so the button never acts.
+        .occlude()
         .flex()
         .flex_none()
         .items_center()
@@ -270,6 +274,7 @@ impl QmtApp {
 
         h_flex()
             .id("app-header")
+            .debug_selector(|| "app-header".into())
             .flex_none()
             .h(HEADER_HEIGHT)
             .w_full()
@@ -279,9 +284,10 @@ impl QmtApp {
             // No background here: the root paints a rounded `p.bg` underneath,
             // and GPUI's overflow mask is rectangular, so a square quad flush
             // with the top would overpaint the frame's rounded corners.
-            // The whole bar is the drag handle. Controls inside it claim their
-            // press with `prevent_default` (as GPUI Kit's `Button` does) instead
-            // of stopping propagation, and the bar ignores claimed presses.
+            // The whole bar is the drag handle. Controls inside it occlude it
+            // (on Windows the drag area is the OS caption, which would swallow
+            // their clicks) and claim their press with `prevent_default` (as
+            // GPUI Kit's `Button` does); the bar ignores claimed presses.
             .when(!IS_WEB, |el| {
                 el.window_control_area(WindowControlArea::Drag)
                     .on_mouse_down(
@@ -292,6 +298,13 @@ impl QmtApp {
                         }),
                     )
                     .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.header_drag = false),
+                    )
+                    // A release the bar does not get: elsewhere, or over a
+                    // control that occludes it. A drag left armed would move
+                    // the window on the next hover, with no button held.
+                    .on_mouse_up_out(
                         MouseButton::Left,
                         cx.listener(|this, _, _, _| this.header_drag = false),
                     )
@@ -367,6 +380,7 @@ impl QmtApp {
                             "Toggle theme",
                             &p,
                         )
+                        .debug_selector(|| "hdr-theme".into())
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 this.store.update(cx, |s, _| s.set_dark(!dark));

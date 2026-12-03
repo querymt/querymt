@@ -43,8 +43,11 @@ nix develop -c crates/querymt-gpui/web/build.sh [--release]           # wasm int
 
 CI (`.github/workflows/test-gpui.yml`): clippy with `-D warnings`, then
 `cargo llvm-cov nextest -p querymt-gpui --bins --locked` on Ubuntu, and the release web
-build. It runs when the crate, `crates/agent-session-core`, `crates/agent-protocol-types`
-or the workspace manifests change. Formatting and the workspace-hack check are in
+build. It runs when the crate, `crates/agent-session-core`, `crates/agent-protocol-types`,
+`crates/querymt`, the workspace manifests and toolchain or cargo configuration, or the
+files through which `qmtcode --dashboard` embeds the web build (`crates/agent/build.rs`,
+`build_support/`, `dashboard-placeholder/`, `Cargo.toml`, `src/server.rs`,
+`src/acp/websocket.rs`) change. Formatting and the workspace-hack check are in
 `lint.yml`. Code must compile on both native and `wasm32-unknown-unknown`: native-only
 code (quick panel, processes, sockets, tray) is gated with
 `#[cfg(not(target_family = "wasm"))]`.
@@ -149,6 +152,14 @@ instead of the direct dependency. Background: the archived OpenSpec change
 `build.rs` downloads five IBM Plex fonts from a pinned commit, verifies SHA-256 and caches
 them in the OS cache dir (`QMT_FONT_CACHE` overrides). `CARGO_NET_OFFLINE=true` refuses to
 download; the first uncached build needs network. The Nix build pre-fetches them.
+
+For Windows targets `build.rs` also embeds the exe's icon (`packaging/icons/icon.ico`,
+resource 1, which GPUI uses for the window and taskbar) and its version information
+(`embed-resource`, a build dependency), generated from the same version as
+`QMT_BUILD_VERSION`. When the `CI` environment variable is set a failure to embed it fails
+the build; elsewhere a missing resource compiler is only a warning. The crate's platform
+dependencies include `libc` on Unix and `windows-sys` on Windows, both for
+`src/agent_lifetime.rs` (see [updates.md](updates.md)).
 
 ## Golden session files
 

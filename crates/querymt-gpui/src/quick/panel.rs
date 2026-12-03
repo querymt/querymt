@@ -3204,6 +3204,20 @@ impl Render for QuickPanel {
             .text_color(p.text)
             // Before the composer, so it cannot swallow Esc.
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                // The shortcut that opened the panel is still held: its
+                // auto-repeat must not type into the composer (a space, on
+                // Windows, where Ctrl+Alt is AltGr). Stopping it here also
+                // keeps the platform from turning it into a character.
+                let status = super::QuickHost::global(cx)
+                    .map_or(super::hotkey::HotkeyStatus::Off, |host| {
+                        host.read(cx).hotkey_status()
+                    });
+                let saved = &this.store.read(cx).prefs.quick.shortcut;
+                let shortcut = super::hotkey::held_shortcut(&status, saved);
+                if super::hotkey::is_shortcut(&ev.keystroke, shortcut) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if ev.keystroke.key == "escape" {
                     cx.stop_propagation();
                     if this

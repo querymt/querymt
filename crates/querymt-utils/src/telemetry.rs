@@ -472,6 +472,34 @@ pub fn flush_telemetry() {
     }
 }
 
+/// [`flush_telemetry`], but give up after `timeout`. Returns whether the flush
+/// finished. The exporters block while they retry an unreachable collector
+/// (OTLP is on by default), so a process that must exit promptly, such as an
+/// agent whose client has gone, uses this. The flush keeps running on its own
+/// thread; it does not hold up the process exit.
+pub fn flush_telemetry_within(timeout: std::time::Duration) -> bool {
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("telemetry-flush".into())
+        .spawn(move || {
+            flush_telemetry();
+            let _ = done_tx.send(());
+        });
+    if let Err(error) = spawned {
+        // Flushing here instead would not be bounded by `timeout`.
+        log::warn!("Could not start the telemetry flush thread ({error}); exiting without it");
+        return false;
+    }
+    let finished = done_rx.recv_timeout(timeout).is_ok();
+    if !finished {
+        log::warn!(
+            "Telemetry flush did not finish within {}s; exiting without it",
+            timeout.as_secs_f32()
+        );
+    }
+    finished
+}
+
 // ─── Convenience wrapper (panics on failure) ───────────────────────────────────
 
 pub fn setup_telemetry(service_name: &str, service_version: &str, use_stderr: bool) {

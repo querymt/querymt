@@ -36,6 +36,39 @@ pub(super) fn with_skipped_list(
     meta
 }
 
+/// Agent-wide notification fan-out: the WebSocket connections through the
+/// broadcast, the stdio client through the bridge (see
+/// [`LocalAgentHandle::notify_all_clients`]). The two reach different
+/// clients, so nothing arrives twice.
+#[derive(Clone)]
+pub(crate) struct ClientNotifier {
+    ext_notifications: broadcast::Sender<ExtNotification>,
+    bridge: Arc<StdMutex<Option<ClientBridgeSender>>>,
+}
+
+impl ClientNotifier {
+    /// Sends `method` with `params` to every client. Failures are logged:
+    /// the change being announced already happened.
+    pub(crate) async fn notify(&self, method: &'static str, params: &impl serde::Serialize) {
+        let raw = match serde_json::value::to_raw_value(params) {
+            Ok(raw) => raw,
+            Err(error) => {
+                log::warn!("Failed to encode {method} notification: {error}");
+                return;
+            }
+        };
+        let notification = ExtNotification::new(method, std::sync::Arc::from(raw));
+        let _ = self.ext_notifications.send(notification.clone());
+
+        let bridge = self.bridge.lock().ok().and_then(|guard| guard.clone());
+        if let Some(bridge) = bridge
+            && let Err(error) = bridge.notify_ext(notification).await
+        {
+            log::warn!("Failed to send {method} notification: {error}");
+        }
+    }
+}
+
 impl LocalAgentHandle {
     /// Construct a `LocalAgentHandle` from a shared `AgentConfig`.
     ///
@@ -89,6 +122,21 @@ impl LocalAgentHandle {
         let session_materializer = Arc::new(SessionMaterializer::new(config.clone()));
         let model_inventory = crate::model_inventory::ModelInventory::new(config.clone());
         let (ext_notifications, _) = broadcast::channel(64);
+        let bridge = Arc::new(StdMutex::new(None));
+        // Every client hears when the model catalog was rebuilt (credential
+        // change, plugin update, mesh change), whatever its transport.
+        // Handles built outside a runtime (some tests) have no announcer.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(
+                crate::control::notifications::announce_model_catalog_updates(
+                    model_inventory.subscribe_updates(),
+                    ClientNotifier {
+                        ext_notifications: ext_notifications.clone(),
+                        bridge: Arc::clone(&bridge),
+                    },
+                ),
+            );
+        }
         let profiles: ProfileRuntimeSlot = Arc::new(ArcSwap::from_pointee(None));
         let oauth_service = crate::auth::service::OAuthService::new(
             config.clone(),
@@ -108,7 +156,7 @@ impl LocalAgentHandle {
             registry,
             session_materializer,
             client_state: Arc::new(StdMutex::new(None)),
-            bridge: Arc::new(StdMutex::new(None)),
+            bridge,
             ext_notifications,
             default_mode: StdMutex::new(default_mode),
             default_reasoning_effort: ArcSwap::from_pointee(None),
@@ -634,21 +682,15 @@ impl LocalAgentHandle {
         method: &'static str,
         params: &impl serde::Serialize,
     ) {
-        let raw = match serde_json::value::to_raw_value(params) {
-            Ok(raw) => raw,
-            Err(error) => {
-                log::warn!("Failed to encode {method} notification: {error}");
-                return;
-            }
-        };
-        let notification = ExtNotification::new(method, std::sync::Arc::from(raw));
-        self.broadcast_ext_notification(notification.clone());
+        self.client_notifier().notify(method, params).await;
+    }
 
-        let bridge = self.bridge.lock().ok().and_then(|guard| guard.clone());
-        if let Some(bridge) = bridge
-            && let Err(error) = bridge.notify_ext(notification).await
-        {
-            log::warn!("Failed to send {method} notification: {error}");
+    /// The [`ClientNotifier`] of this handle, for background tasks that
+    /// announce agent-wide changes without holding the handle.
+    pub(crate) fn client_notifier(&self) -> ClientNotifier {
+        ClientNotifier {
+            ext_notifications: self.ext_notifications.clone(),
+            bridge: self.bridge.clone(),
         }
     }
 
@@ -1441,6 +1483,42 @@ mod notify_all_clients_tests {
                 assert_eq!(notification.method.as_ref(), METHOD);
                 assert_eq!(notification.params.get(), r#"{"n":1}"#);
             }
+            other => panic!("expected an extension notification, got {other:?}"),
+        }
+        assert!(matches!(broadcast.try_recv(), Err(TryRecvError::Empty)));
+        assert!(bridge.try_recv().is_err(), "the bridge got it once");
+    }
+
+    /// A completed model catalog refresh reaches the stdio client (bridge)
+    /// and the WebSocket connections (broadcast) once each.
+    #[tokio::test]
+    async fn model_catalog_refresh_is_announced_to_every_transport_once() {
+        let fixture = TestAgent::new().await;
+        let mut broadcast = fixture.handle.subscribe_ext_notifications();
+        let (tx, mut bridge) = tokio::sync::mpsc::channel(8);
+        fixture.handle.set_bridge(ClientBridgeSender::new(tx)).await;
+
+        fixture.handle.model_inventory.refresh_snapshot(true).await;
+
+        let timeout = std::time::Duration::from_secs(5);
+        let global = tokio::time::timeout(timeout, broadcast.recv())
+            .await
+            .expect("broadcast announcement")
+            .expect("broadcast open");
+        assert_eq!(
+            global.method.as_ref(),
+            crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+        );
+        assert_eq!(global.params.get(), r#"{"reason":"refresh_completed"}"#);
+        match tokio::time::timeout(timeout, bridge.recv())
+            .await
+            .expect("bridge announcement")
+            .expect("bridge open")
+        {
+            ClientBridgeMessage::ExtNotification(notification) => assert_eq!(
+                notification.method.as_ref(),
+                crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+            ),
             other => panic!("expected an extension notification, got {other:?}"),
         }
         assert!(matches!(broadcast.try_recv(), Err(TryRecvError::Empty)));
