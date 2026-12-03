@@ -25,7 +25,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="zensical-0.1.4">
+      <meta name="generator" content="zensical-0.1.5">
     
     
       
@@ -2455,6 +2455,7 @@ the raw versus effective argument rules.</p>
 <a id="__codelineno-8-7" name="__codelineno-8-7"></a><span class="p">}</span>
 </code></pre></div></td></tr></table></div>
 <p>A <code>context</code> hook receives the durable history only: the stored messages of the session, including stored notices such as mode reminders and Stop-hook continuation messages. It does not receive the run objective or other hooks' <code>additional_context</code>, which are added to the request after the hook runs. <code>additional_context</code> from a <code>context</code> hook is sent in the trailing request message described above and is not stored; the hook must return it on every request it should apply to.</p>
+<p>The input's <code>context_window</code> is the model's context window: the window its provider reports, else the models.dev limit, or <code>u32::MAX</code> when neither is known.</p>
 <p>The input's <code>trigger</code> names what the request follows. QueryMT reads it from the newest stored message that is not a tool record and not a notice-only message (notices and hook context), so notices and tool records stored after that message do not change it:</p>
 <table>
 <thead>
