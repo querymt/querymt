@@ -2310,6 +2310,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#look-up-session-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Look up session references
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#subagent-updates-for-delegations" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3741,6 +3752,30 @@
 <p><strong>Snapshots and history pages.</strong> The <code>querymt/sessionLoadSnapshot.v1</code> object in a <code>session/load</code> response and each <code>querymt/session/history</code> response carry <code>cursorUpdates</code>: the same cursors, with the same ids, that replaying the events they hold announces, each once, in event order. Each element is a <code>cursor_update</code> without the <code>sessionUpdate</code> tag. A load replaces a client's cursors with its list; a page adds its own. A client that did not advertise <code>session.cursors</code> receives no <code>cursorUpdates</code>, and one that did not advertise <code>compaction</code> receives no compaction cursors (it was never sent the compactions they follow).</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-36-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1"></a><span class="p">{</span><span class="nt">"method"</span><span class="p">:</span><span class="w"> </span><span class="s2">"session/fork"</span><span class="p">,</span><span class="w"> </span><span class="nt">"params"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"sessionId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cwd"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/work"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cursorId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;opaque&gt;"</span><span class="p">}}</span>
 </code></pre></div></td></tr></table></div>
+<h3 id="look-up-session-references">Look up session references</h3>
+<p>An agent advertises <code>querymt/session/lookup</code> in its capabilities. For JSON-RPC
+transports that prefix extension methods, call <code>_querymt/session/lookup</code> with
+<code>{"sessionIds": ["&lt;uuid&gt;"]}</code>. Supply 1 to 64 full hyphenated UUIDs. The agent
+normalizes case and returns <code>{"sessions": [...]}</code> in first-seen ID order.</p>
+<p>Each entry contains <code>sessionId</code> and a <code>status</code>: <code>found</code>, <code>notFound</code>, or
+<code>ambiguous</code>. Only <code>found</code> entries include <code>title</code>, <code>cwd</code> (both nullable),
+<code>location</code> (<code>local</code> or <code>remote</code>), and <code>forkOrigin</code> when known. A remote entry
+also includes <code>owner</code> with <code>nodeId</code> and optional <code>label</code>. Metadata-only lookup
+uses local session rows and saved bookmarks without paging, reading history, or
+contacting peers.</p>
+<p>For exactly one ID, add <code>"includeLastTurn": true</code> to request <code>lastTurn</code>. On
+<code>found</code> it is either <code>null</code> or an object with RFC 3339 <code>completedAt</code> and optional
+<code>promptExcerpt</code> and <code>replyExcerpt</code>. Excerpts use only the last completed
+visible turn and are limited to 140 and 280 Unicode scalar values,
+respectively. The agent does not start the session or run a model. A remote
+preview is read only from its recorded owner under the current history grant.
+Denial, an unavailable owner, or a turn that cannot be read within the preview
+budget leaves <code>lastTurn</code> null without losing the metadata. The preview response
+can also include <code>glanceStatus</code>: <code>lifecycle</code> with <code>archived</code> and <code>resolved</code>,
+<code>pinned</code> when known, and <code>tasks</code> with <code>done</code>, <code>active</code>, and <code>total</code>. A null or
+omitted field means unknown; a
+known empty plan has <code>total: 0</code>. Status can be present without a completed turn.
+For remote sessions the same owner request supplies both status and excerpts.</p>
 <h3 id="subagent-updates-for-delegations">Subagent updates for delegations</h3>
 <p>A client that advertises the top-level <code>clientCapabilities.subagents</code> capability (omitted or <code>null</code> means unsupported) receives each delegated child session as a <code>subagent_update</code> sent on the <strong>parent</strong> session. See <a href="../delegation/#subagents-over-acp">Delegation</a> for the lifecycle and the full mapping.</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-37-1">1</a></span>
