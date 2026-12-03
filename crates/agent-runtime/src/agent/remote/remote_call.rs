@@ -42,6 +42,14 @@ pub(crate) trait RemoteCallError: Sized {
     /// The request failed in transport.
     fn transport(failure: RemoteTransportFailure) -> Self;
 
+    /// Another node does not serve a requested message: the two nodes run
+    /// incompatible builds. Defaults to the typed transport failure, which is
+    /// never retried.
+    fn incompatible_build(node: &str, failure: RemoteTransportFailure) -> Self {
+        let _ = node;
+        Self::transport(failure)
+    }
+
     /// Translate a failed ask whose remote handler error converts into `Self`.
     fn from_remote<E: Into<Self>>(failure: RemoteAskFailure<E>) -> Self {
         match failure {
@@ -60,6 +68,12 @@ impl RemoteCallError for AgentError {
     fn transport(failure: RemoteTransportFailure) -> Self {
         Self::from_transport_failure(failure)
     }
+
+    fn incompatible_build(node: &str, _failure: RemoteTransportFailure) -> Self {
+        Self::RemoteNodeUpgradeRequired {
+            node: node.to_string(),
+        }
+    }
 }
 
 impl RemoteCallError for agent_client_protocol::Error {
@@ -70,11 +84,24 @@ impl RemoteCallError for agent_client_protocol::Error {
     fn transport(failure: RemoteTransportFailure) -> Self {
         AgentError::from_transport_failure(failure).into()
     }
+
+    fn incompatible_build(node: &str, failure: RemoteTransportFailure) -> Self {
+        AgentError::incompatible_build(node, failure).into()
+    }
 }
 
 impl RemoteCallError for FileProxyError {
     fn access_denied() -> Self {
         Self::AccessDenied
+    }
+
+    fn incompatible_build(node: &str, _failure: RemoteTransportFailure) -> Self {
+        Self::ActorSend(
+            AgentError::RemoteNodeUpgradeRequired {
+                node: node.to_string(),
+            }
+            .to_string(),
+        )
     }
 
     fn transport(failure: RemoteTransportFailure) -> Self {
@@ -85,6 +112,15 @@ impl RemoteCallError for FileProxyError {
 impl RemoteCallError for UndoError {
     fn access_denied() -> Self {
         Self::AccessDenied
+    }
+
+    fn incompatible_build(node: &str, _failure: RemoteTransportFailure) -> Self {
+        Self::Other(
+            AgentError::RemoteNodeUpgradeRequired {
+                node: node.to_string(),
+            }
+            .to_string(),
+        )
     }
 
     fn transport(failure: RemoteTransportFailure) -> Self {

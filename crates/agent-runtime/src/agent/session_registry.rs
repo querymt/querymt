@@ -310,7 +310,7 @@ impl LocalSessionExport {
             return Vec::new();
         };
         if !self.routed {
-            crate::agent::remote::remote_actor_impl::register_session_routes(mesh, &actor);
+            crate::agent::remote::remote_actor_impl::register_session_routes(mesh, &actor, id);
             self.routed = true;
         }
         scopes
@@ -588,11 +588,11 @@ impl SessionRegistry {
         self.sessions
             .iter()
             .filter_map(|(id, r)| match r {
-                SessionActorRef::Remote {
-                    peer_label,
-                    remote_node_id,
-                    ..
-                } => Some((id.clone(), peer_label.clone(), remote_node_id.clone())),
+                SessionActorRef::Remote(remote) => Some((
+                    id.clone(),
+                    remote.peer_label.clone(),
+                    remote.remote_node_id.clone(),
+                )),
                 SessionActorRef::Local(_) => None,
             })
             .collect()
@@ -614,18 +614,12 @@ impl SessionRegistry {
     pub fn remote_attachment(&self, session_id: &str) -> Option<RemoteAttachmentSnapshot> {
         let session_ref = self.sessions.get(session_id)?.clone();
         let registration = self.relay_actor_ids.get(session_id)?;
-        let SessionActorRef::Remote {
-            actor_ref,
-            peer_label,
-            remote_node_id,
-            ..
-        } = &session_ref
-        else {
+        let SessionActorRef::Remote(remote) = &session_ref else {
             return None;
         };
-        let remote_actor_id = actor_ref.id().sequence_id();
-        let node_id = remote_node_id.clone();
-        let peer_label = peer_label.clone();
+        let remote_actor_id = remote.actor_ref.id().sequence_id();
+        let node_id = remote.remote_node_id.clone();
+        let peer_label = remote.peer_label.clone();
         Some(RemoteAttachmentSnapshot {
             session_ref,
             attachment_id: registration.relay_actor_id,
@@ -718,7 +712,7 @@ impl SessionRegistry {
         self.sessions.remove(session_id);
         self.local_actor_refs.remove(session_id);
         let remote_actor_id = match &session_ref {
-            SessionActorRef::Remote { actor_ref, .. } => actor_ref.id().sequence_id(),
+            SessionActorRef::Remote(remote) => remote.actor_ref.id().sequence_id(),
             SessionActorRef::Local(_) => 0,
         };
         Some(InstalledRemoteAttachment {
@@ -837,12 +831,13 @@ pub(crate) async fn prepare_remote_attachment(
 ) -> Result<PreparedRemoteAttachment, AgentError> {
     use crate::agent::remote::EventRelayActor;
 
-    let session_ref = SessionActorRef::Remote {
+    let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
         actor_ref: remote_ref.clone(),
         peer_label: peer_label.clone(),
         remote_node_id: remote_node_id.clone(),
         mesh: mesh.clone().map(Arc::new),
-    };
+        session_id: session_id.clone(),
+    });
     let relay_ref = EventRelayActor::spawn(
         EventRelayActor::new(
             context.event_sink,
@@ -1070,8 +1065,8 @@ async fn cleanup_attachment_parts(parts: RemoteAttachmentCleanupParts<'_>, notif
     if notify_remote {
         let mut may_unsubscribe = true;
         if linked
-            && let SessionActorRef::Remote { actor_ref, .. } = session_ref
-            && let Err(error) = relay_ref.unlink_remote(actor_ref).await
+            && let SessionActorRef::Remote(remote) = session_ref
+            && let Err(error) = relay_ref.unlink_remote(&remote.actor_ref).await
         {
             // Keep the owner's observer marker until the still-linked relay
             // dies; unsubscribing now would misclassify it as an unrelated failure.
@@ -1108,15 +1103,10 @@ async fn cleanup_attachment_parts(parts: RemoteAttachmentCleanupParts<'_>, notif
     }
     relay_ref.kill();
     let (remote_actor_id, node_id, peer_label) = match session_ref {
-        SessionActorRef::Remote {
-            actor_ref,
-            remote_node_id,
-            peer_label,
-            ..
-        } => (
-            actor_ref.id().sequence_id(),
-            remote_node_id.as_deref().unwrap_or(""),
-            peer_label.as_str(),
+        SessionActorRef::Remote(remote) => (
+            remote.actor_ref.id().sequence_id(),
+            remote.remote_node_id.as_deref().unwrap_or(""),
+            remote.peer_label.as_str(),
         ),
         SessionActorRef::Local(_) => (0, "", ""),
     };

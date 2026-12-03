@@ -1200,6 +1200,22 @@
 
 ### Breaking
 
+- **BREAKING (mesh): session requests carry a session id, and sessions are
+  served only over the sharing protocol. Upgrade every mesh node together.**
+  A reference to an actor on another node is a peer id plus a sequence number,
+  and the sequence restarts at 0 in each process, so after a restart of the
+  owner a reference held by a peer can denote another actor. Every request to a
+  session on another node now names the session it is for, and the owner
+  refuses a request for any other session as "actor not running, not delivered".
+  The ingress also refuses a request whose actor kind differs from that of the
+  actor now exported under the id, instead of answering "unknown message".
+  A session request in the legacy wire format has no session id and is refused
+  whatever the sender's grant. A node on an older build fails session requests
+  with `RemoteNodeUpgradeRequired` ("must be upgraded: it runs an incompatible
+  build"); a protocol mismatch is never retried and never selects a fallback.
+  `SessionActorRef::Remote` is now `SessionActorRef::Remote(RemoteSession)` and
+  `SessionActorRef::remote` takes the session id.
+
 - **BREAKING (llama.cpp): the model is fitted to free device memory by default,
   as `llama-server` does, with or without `n_ctx`.** Unless `fit = false`, the
   fit chooses the placement (`n_gpu_layers`, tensor split, MoE experts kept on

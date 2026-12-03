@@ -2375,7 +2375,8 @@ mod tests {
             .save_remote_session_bookmark(&test_bookmark(session_id, &peer))
             .await
             .unwrap();
-        let session_ref = SessionActorRef::remote(remote, "test-node".into());
+        let session_ref =
+            SessionActorRef::remote(remote, "test-node".into(), "test-session".into());
 
         // Attach: one sync transfers the history.
         let sync = crate::agent::remote::event_backfill::RemoteSync::new(

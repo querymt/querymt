@@ -216,7 +216,7 @@ An upgraded client SHALL support existing shared resources of a host whose legac
 
 ### Requirement: Legacy requests to upgraded hosts require Full access
 
-An upgraded host SHALL serve protected requests in a legacy wire format only for peers whose current effective grant is Full access, saved or from a host default, identified by the authenticated transport. It SHALL apply the same authorization and revocation rules as for upgraded clients. Custom grants SHALL require the new sharing protocol. A legacy operation the host cannot authorize SHALL be refused even under Full access.
+An upgraded host SHALL serve protected non-session requests in a legacy wire format only for peers whose current effective grant is Full access, saved or from a host default, identified by the authenticated transport. It SHALL apply the same authorization and revocation rules as for upgraded clients. Custom grants SHALL require the new sharing protocol. A legacy operation the host cannot authorize SHALL be refused even under Full access.
 
 #### Scenario: Legacy client needs explicit Full access
 - **WHEN** a legacy client requests sessions, workspace files, or models on an upgraded host before and after its owner grants that peer Full access
@@ -225,6 +225,10 @@ An upgraded host SHALL serve protected requests in a legacy wire format only for
 #### Scenario: Legacy wire format does not satisfy a Custom grant
 - **WHEN** a client with a Custom grant sends a protected legacy request or a Full access client sends a legacy operation the host cannot authorize
 - **THEN** the host refuses the operation without returning protected data or doing upstream work
+
+#### Scenario: Session requests are excluded
+- **WHEN** a peer with Full access sends a session request in a legacy wire format, which carries no session id
+- **THEN** the host refuses it, as defined by `reject-stale-mesh-references` (`mesh-actor-references / Session request without a session id`)
 
 #### Scenario: Legacy sharing stops when Full access is removed
 - **WHEN** the upgraded host replaces a legacy client's Full grant with Custom or No access during an active session subscription or provider stream

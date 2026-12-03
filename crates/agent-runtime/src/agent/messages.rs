@@ -25,6 +25,19 @@ pub use querymt_agent_core::runtime_status::{
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
+/// Wire payload of a request to a session on another node.
+///
+/// The owner compares `session_id` with the session the addressed actor serves
+/// and refuses a mismatch as "actor not running", so a stale reference that now
+/// belongs to another session cannot act on it. The message id on the wire is
+/// that of `M` (see the `RemoteMessage<ForSession<M>>` implementation).
+#[cfg(feature = "remote")]
+#[derive(Serialize, Deserialize)]
+pub struct ForSession<M> {
+    pub session_id: String,
+    pub message: M,
+}
+
 // ══════════════════════════════════════════════════════════════════════════
 //  Execution
 // ══════════════════════════════════════════════════════════════════════════

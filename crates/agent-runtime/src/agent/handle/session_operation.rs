@@ -283,21 +283,11 @@ impl LocalAgentHandle {
 
             // Only ambiguous keyed submissions depend on an actor-local receipt.
             let same_remote_actor = match (&resolved.session_ref, &recovered.session_ref) {
-                (
-                    SessionActorRef::Remote {
-                        actor_ref: failed_ref,
-                        remote_node_id: failed_node,
-                        ..
-                    },
-                    SessionActorRef::Remote {
-                        actor_ref: recovered_ref,
-                        remote_node_id: recovered_node,
-                        ..
-                    },
-                ) => {
-                    failed_ref.id().peer_id() == recovered_ref.id().peer_id()
-                        && failed_ref.id().sequence_id() == recovered_ref.id().sequence_id()
-                        && failed_node == recovered_node
+                (SessionActorRef::Remote(failed), SessionActorRef::Remote(recovered)) => {
+                    failed.actor_ref.id().peer_id() == recovered.actor_ref.id().peer_id()
+                        && failed.actor_ref.id().sequence_id()
+                            == recovered.actor_ref.id().sequence_id()
+                        && failed.remote_node_id == recovered.remote_node_id
                 }
                 _ => false,
             };
@@ -568,8 +558,8 @@ mod tests {
         }
         let installed = handle.registry.lock().await.get(&id).cloned().unwrap();
         match installed {
-            SessionActorRef::Remote { actor_ref, .. } => {
-                assert_eq!(actor_ref.id(), replacement_remote.id())
+            SessionActorRef::Remote(remote) => {
+                assert_eq!(remote.actor_ref.id(), replacement_remote.id())
             }
             _ => panic!("recovery created a local replacement"),
         }

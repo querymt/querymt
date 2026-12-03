@@ -118,12 +118,13 @@ mod session_actor_ref_remote_tests {
             .expect("DHT lookup succeeded")
             .unwrap_or_else(|| panic!("session '{}' not found in DHT", dht_name));
 
-        let session_ref = SessionActorRef::Remote {
+        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: label.to_string(),
             remote_node_id: None,
             mesh: None,
-        };
+            session_id: session_id.clone(),
+        });
 
         (session_ref, local_ref, host_config, session_id)
     }
@@ -753,7 +754,8 @@ mod session_actor_ref_remote_tests {
             )
             .await
             .unwrap();
-        let SessionActorRef::Remote { actor_ref, .. } = &session else {
+        let SessionActorRef::Remote(crate::agent::remote::RemoteSession { actor_ref, .. }) = &session
+        else {
             unreachable!()
         };
         relay.link_remote(actor_ref).await.unwrap();
