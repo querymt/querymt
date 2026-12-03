@@ -1390,6 +1390,35 @@ mod tests {
         Python::attach(f);
     }
 
+    /// Whether the calling test runs here, in a process of its own.
+    ///
+    /// A process holds one mesh runtime (the libp2p swarm is global) and one
+    /// `log` logger, but `cargo test` runs every test of the crate in one
+    /// process. A test that starts a runtime therefore begins with
+    /// `if !own_process("tests::name") { return; }`: the first call re-runs
+    /// that test alone in a child process and checks its outcome, the call in
+    /// the child returns `true`.
+    fn own_process(test: &str) -> bool {
+        const ISOLATED: &str = "QMT_PY_TEST_ISOLATED";
+        if std::env::var(ISOLATED).is_ok_and(|isolated| isolated == test) {
+            return true;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--test-threads=1"])
+            .env(ISOLATED, test)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // `--exact` with a misspelled name runs nothing and still succeeds.
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+            "{test} in its own process: {}\n{stdout}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        false
+    }
+
     #[test]
     fn invalid_lan_access_value() {
         with_python(|py| {
@@ -1720,6 +1749,9 @@ else:
 
     #[tokio::test]
     async fn python_share_with_default_arguments() {
+        if !own_process("tests::python_share_with_default_arguments") {
+            return;
+        }
         let (outcomes, calls) = mesh_fixture::request_models(None, None, &["allowed"]).await;
         assert_access_error(&outcomes[0]);
         assert_eq!(calls, 0, "no upstream request was made");
@@ -1727,6 +1759,9 @@ else:
 
     #[tokio::test]
     async fn python_share_on_a_trusted_network() {
+        if !own_process("tests::python_share_on_a_trusted_network") {
+            return;
+        }
         let (outcomes, calls) =
             mesh_fixture::request_models(Some("full"), None, &["allowed", "unlisted"]).await;
         assert!(outcomes[0].is_ok(), "{:?}", outcomes[0]);
@@ -1738,6 +1773,9 @@ else:
 
     #[tokio::test]
     async fn python_share_with_a_policy_file() {
+        if !own_process("tests::python_share_with_a_policy_file") {
+            return;
+        }
         let state = tempfile::tempdir().unwrap();
         let path = state.path().join("mesh_state.json");
         // The grant lists a model the host's allowlist does not: it narrows
@@ -1773,6 +1811,9 @@ else:
 
     #[tokio::test]
     async fn share_without_any_access_warns() {
+        if !own_process("tests::share_without_any_access_warns") {
+            return;
+        }
         use querymt_remote::peer_access::PeerGrantKey;
 
         static LOG: WarningLog = WarningLog(std::sync::Mutex::new(Vec::new()));
