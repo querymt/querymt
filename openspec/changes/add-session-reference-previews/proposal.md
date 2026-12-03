@@ -9,7 +9,7 @@ A session UUID in a GPUI transcript should be an actionable reference: the reade
 - Make verified full session UUIDs clickable in GPUI user messages and assistant replies, preserving the original text, formatting, selection, and copy. Leave unresolved IDs, code blocks, and existing links alone.
 - Open verified targets in the current pane, support Back and Copy session ID, and identify local, remote, and delegated sessions in the tooltip.
 - Add an advertised, read-only `querymt/session/lookup` ACP extension for batched exact UUID resolution. Replace the local draft's delegate-page fallback with metadata-only lookup, including the recorded owner for a saved remote bookmark.
-- Show title and location immediately on hover. After a short dwell, optionally show bounded plain-text excerpts from the latest completed turn. For a mesh-routed target, ask only the known owner and require the current history-read grant. If a preview is unavailable, keep the metadata and the link.
+- Start the hover card with archived/resolved status and a compact Quick Panel-style task progress bar and count, followed by title and location. After a short dwell, optionally show bounded plain-text excerpts from the latest completed turn. For a mesh-routed target, ask only the known owner and require the current history-read grant. If a preview is unavailable, keep the metadata and the link.
 
 ## Non-goals
 

@@ -45,8 +45,16 @@ GPUI SHALL reuse known session metadata before sending batched exact lookups for
 - **WHEN** an agent does not advertise lookup and a transcript contains both known and unknown UUIDs
 - **THEN** the known IDs remain links and the unknown IDs remain plain text, with no lookup or catalog scan
 
+### Requirement: Glance status row
+GPUI SHALL show separate archive, resolution, and task status indicators above the target title. A nonempty plan SHALL show a compact Quick Panel-style progress bar and a completed/total count. GPUI SHALL distinguish no tasks from unavailable task information and SHALL NOT infer session resolution from task completion.
+
+#### Scenario: Lifecycle and task progress are independent
+- **WHEN** a referenced session is unresolved and archived with all its tasks completed
+- **THEN** the first row independently shows Archived, Unresolved, and a full task bar with its count
+- **AND** a missing plan or unavailable metadata does not appear as completed tasks
+
 ### Requirement: Hover loads preview on demand
-GPUI SHALL show the target title and location without waiting for history. It SHALL fetch the optional last-turn preview only after a sustained hover and SHALL render returned excerpts as non-interactive plain text with user and assistant labels. A preview failure SHALL NOT delay or disable navigation.
+GPUI SHALL show already-known status, title, and location without waiting for history. After sustained hover it SHALL fetch current status and the optional last completed turn in one request. It SHALL render excerpts as non-interactive plain text with user and assistant labels. Preview failure SHALL NOT delay or disable navigation.
 
 #### Scenario: The title identifies the kind of target
 - **WHEN** a verified reference points to a local, remote, or delegated session

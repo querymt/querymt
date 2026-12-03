@@ -41,6 +41,13 @@ For a single ID with `includeLastTurn: true`, QueryMT SHALL return optional `las
 - **WHEN** a session has no eligible text, or the latest completed run cannot be identified and read within the preview budget
 - **THEN** the response still returns the session metadata with `lastTurn: null`, without falling back to a full history read or guessing an older turn
 
+### Requirement: Status in the glance response
+A found preview-mode response MAY include `glanceStatus` separately from `lastTurn`. It SHALL report archived and resolved only when known, and summarize the current task plan with done, active, and total counts when available. It SHALL report task status even when no completed turn is available, and SHALL NOT return task descriptions. Metadata-only lookup SHALL omit this projection and SHALL NOT perform status or plan reads for it.
+
+#### Scenario: A session with tasks but no completed turn
+- **WHEN** preview mode reads a session with a persisted lifecycle and task plan but no eligible completed turn
+- **THEN** it returns lifecycle flags and task counts, with `lastTurn: null`
+
 ### Requirement: Owner-authorized mesh preview
 For a mesh-routed bookmark, QueryMT SHALL request a fresh excerpt only from its recorded owner and SHALL require the owner's current session history-read authorization. It SHALL enforce a short deadline and SHALL NOT use a local history mirror as a fallback or search peers for an unknown owner.
 
