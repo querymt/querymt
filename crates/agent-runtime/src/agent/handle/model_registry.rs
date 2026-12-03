@@ -181,12 +181,22 @@ impl LocalAgentHandle {
                         None
                     };
                     match stale {
-                        Some(snapshot) => Ok(OpenedRemoteSession {
-                            snapshot,
-                            profile: None,
-                            config_options: Vec::new(),
-                            attached: false,
-                        }),
+                        Some(snapshot) => {
+                            // Nothing is attached: changes to the session
+                            // connect on demand, and the load says so.
+                            tracing::warn!(
+                                session_id,
+                                node_id,
+                                error = %error,
+                                "owner unreachable on open; serving the local copy without an attachment"
+                            );
+                            Ok(OpenedRemoteSession {
+                                snapshot,
+                                profile: None,
+                                config_options: Vec::new(),
+                                attached: false,
+                            })
+                        }
                         None => Err(error.to_acp_error()),
                     }
                 }
@@ -206,12 +216,17 @@ impl LocalAgentHandle {
         window: Option<crate::session::history_window::LoadWindow>,
         node_manager: Option<NodeManagerRef>,
     ) -> futures_util::future::BoxFuture<'a, Result<OpenedRemoteLoad, RemoteLoadError>> {
+        // The configuration read starts from the snapshot's attachment.
+        let config_connected = connected.clone();
+        let windowed = window.is_some();
         Box::pin(self.load_connected_remote_session(
             session_id,
             connected,
             window,
             move || self.remote_session_profile(node_id, session_id, node_manager.clone()),
-            move || self.remote_session_config_options(session_id),
+            move || {
+                self.remote_session_config_options(session_id, Some(config_connected), windowed)
+            },
         ))
     }
 
@@ -238,12 +253,15 @@ impl LocalAgentHandle {
         let deadline = tokio::time::Instant::now() + remote_transfer_budget();
         let windowed = window.is_some();
         let synced = self
-            .with_remote_attachment(
+            .with_remote_attachment_until(
                 session_id,
                 SessionOperation::Read,
                 ReplayRule::Always,
                 windowed,
                 Some(connected.clone()),
+                // The transfer's deadline also bounds a replacement of the
+                // attachment, not only the sync attempts.
+                Some(deadline),
                 |resolved| async move {
                     let connected = resolved
                         .connected

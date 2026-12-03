@@ -505,7 +505,7 @@ impl LocalAgentHandle {
             let mode = state.active_mode;
             Ok(ResumeSessionResponse::new()
                 .modes(crate::agent::session_registry::mode_state(mode))
-                .config_options(Self::remote_config_options(state)))
+                .config_options(Self::remote_config_options(&state)))
         })
     }
 }

@@ -86,6 +86,14 @@ mod remote_paths {
         fixture: &AgentConfigFixture,
         workspace: &TempDir,
     ) -> ActorRef<SessionActor> {
+        workspace_session_with_id(fixture, workspace).await.0
+    }
+
+    /// The session actor and the persisted id it serves.
+    async fn workspace_session_with_id(
+        fixture: &AgentConfigFixture,
+        workspace: &TempDir,
+    ) -> (ActorRef<SessionActor>, String) {
         let cwd = workspace.path().canonicalize().unwrap();
         std::fs::write(
             cwd.join("example.txt"),
@@ -107,11 +115,13 @@ mod remote_paths {
             .create_session(Some("actor reference fixture".into()), None, None, None)
             .await
             .expect("persist fixture session");
-        SessionActor::spawn(SessionActor::new(
+        let session_id = session.public_id;
+        let actor = SessionActor::spawn(SessionActor::new(
             fixture.config.clone(),
-            session.public_id,
+            session_id.clone(),
             runtime,
-        ))
+        ));
+        (actor, session_id)
     }
 
     fn assert_selected_line(response: ReadRemoteFileResponse) {
@@ -226,17 +236,19 @@ mod remote_paths {
         let mesh = get_test_mesh().await;
         let fixture = AgentConfigFixture::new().await;
         let workspace = tempfile::tempdir().unwrap();
-        let local = SessionActorRef::from(workspace_session(&fixture, &workspace).await);
+        let (actor, persisted_id) = workspace_session_with_id(&fixture, &workspace).await;
+        let local = SessionActorRef::from(actor);
         let SessionActorRef::Local(actor) = &local else {
             unreachable!()
         };
         let node_id = mesh.peer_id().to_string();
+        // The session the actor serves, so history of its events is accepted.
         let reference = SessionActorRef::Remote(RemoteSession {
             actor_ref: actor.into_remote_ref().await,
             peer_label: "fixture owner".into(),
             remote_node_id: Some(node_id.clone()),
             mesh: Some(Arc::new(mesh.clone())),
-            session_id: SESSION_ID.into(),
+            session_id: persisted_id,
         });
         assert_eq!(reference.remote_node_id(), Some(node_id.as_str()));
         reference.check_history_access().await.unwrap();

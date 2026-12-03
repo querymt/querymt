@@ -266,6 +266,19 @@ pub(crate) struct PreparedRemoteAttachment {
     linked: bool,
     mesh: Option<crate::agent::remote::MeshHandle>,
     matched_scope: Option<MeshScopeId>,
+    /// The registry's connection-loss count when preparation began. A loss
+    /// recorded since then may have ended this candidate's owner connection
+    /// after its health check, so it is installed unverified.
+    observed_outage_epoch: Option<u64>,
+}
+
+#[cfg(feature = "remote")]
+impl PreparedRemoteAttachment {
+    /// Record the registry's [`SessionRegistry::outage_epoch`] read before
+    /// the candidate's owner was first contacted.
+    pub(crate) fn observe_outages(&mut self, epoch: u64) {
+        self.observed_outage_epoch = Some(epoch);
+    }
 }
 
 /// Complete installed attachment returned when registry ownership is removed.
@@ -434,6 +447,10 @@ pub struct SessionRegistry {
     pub(crate) exports: Arc<parking_lot::Mutex<SessionExports>>,
     #[cfg(feature = "remote")]
     remote_disconnect_tx: Option<mpsc::UnboundedSender<RemoteSessionDisconnect>>,
+    /// Counts recorded owner connection losses, whether or not an installed
+    /// attachment was affected, so a candidate still being prepared notices.
+    #[cfg(feature = "remote")]
+    outage_epoch: u64,
 }
 
 impl SessionRegistry {
@@ -448,7 +465,15 @@ impl SessionRegistry {
             exports: Default::default(),
             #[cfg(feature = "remote")]
             remote_disconnect_tx: None,
+            #[cfg(feature = "remote")]
+            outage_epoch: 0,
         }
+    }
+
+    /// The number of owner connection losses recorded so far.
+    #[cfg(feature = "remote")]
+    pub(crate) fn outage_epoch(&self) -> u64 {
+        self.outage_epoch
     }
 
     #[cfg(feature = "remote")]
@@ -652,6 +677,7 @@ impl SessionRegistry {
     /// how many were marked.
     #[cfg(feature = "remote")]
     pub(crate) fn mark_remote_attachments_unverified(&mut self, node_id: Option<&str>) -> usize {
+        self.outage_epoch += 1;
         let mut marked = 0;
         for (session_id, registration) in self.relay_actor_ids.iter_mut() {
             let Some(SessionActorRef::Remote(remote)) = self.sessions.get(session_id) else {
@@ -716,6 +742,11 @@ impl SessionRegistry {
             )));
         }
 
+        // A connection loss recorded while the candidate was prepared may
+        // have ended its owner connection after the health check.
+        let lost_meanwhile = prepared
+            .observed_outage_epoch
+            .is_some_and(|epoch| epoch != self.outage_epoch);
         let session_id = prepared.session_id.clone();
         let old = self.take_remote_attachment_if_current(&session_id, expected_attachment_id);
         self.sessions
@@ -731,8 +762,8 @@ impl SessionRegistry {
                 linked: prepared.linked,
                 mesh: prepared.mesh.clone(),
                 matched_scope: prepared.matched_scope.clone(),
-                unverified: false,
-                outages: 0,
+                unverified: lost_meanwhile,
+                outages: u64::from(lost_meanwhile),
             },
         );
         prepared.armed = false;
@@ -921,6 +952,7 @@ pub(crate) async fn prepare_remote_attachment(
         linked: false,
         mesh,
         matched_scope: None,
+        observed_outage_epoch: None,
     };
 
     if let Some(mesh) = candidate.mesh.clone() {
@@ -1628,15 +1660,45 @@ mod tests {
     async fn verification_older_than_the_last_outage_keeps_the_mark() {
         let mut fixture = RegistryFixture::new().await;
         let current = install_test_registration(&mut fixture, "remote-session");
-        let mark = |registry: &mut SessionRegistry| {
-            let registration = registry.relay_actor_ids.get_mut("remote-session").unwrap();
-            registration.unverified = true;
-            registration.outages += 1;
-        };
-        mark(&mut fixture.registry);
+        // Attachments are marked only for a remote session of the lost node.
+        // A remote reference needs a bootstrapped swarm.
+        crate::agent::remote::test_helpers::fixtures::get_test_mesh().await;
+        let remote_ref = fixture.spawn_actor().into_remote_ref().await;
+        fixture.registry.sessions.insert(
+            "remote-session".to_string(),
+            SessionActorRef::Remote(crate::agent::remote::RemoteSession {
+                actor_ref: remote_ref,
+                peer_label: "peer".to_string(),
+                remote_node_id: Some("owner-node".to_string()),
+                mesh: None,
+                session_id: "remote-session".to_string(),
+            }),
+        );
+        let epoch = fixture.registry.outage_epoch();
+        assert_eq!(
+            fixture
+                .registry
+                .mark_remote_attachments_unverified(Some("other-node")),
+            0,
+            "another node's connection loss marks nothing"
+        );
+        assert!(!fixture.registry.relay_actor_ids["remote-session"].unverified);
+        assert_eq!(
+            fixture
+                .registry
+                .mark_remote_attachments_unverified(Some("owner-node")),
+            1
+        );
         // The verification started from the first outage; a second one
         // happens before its answer is recorded.
-        mark(&mut fixture.registry);
+        assert_eq!(
+            fixture
+                .registry
+                .mark_remote_attachments_unverified(Some("owner-node")),
+            0,
+            "already marked"
+        );
+        assert!(fixture.registry.outage_epoch() > epoch);
         assert!(
             !fixture
                 .registry

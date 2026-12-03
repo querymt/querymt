@@ -7,7 +7,7 @@ Defines what a mesh node answers when a peer uses a reference that no longer den
 ## ADDED Requirements
 
 ### Requirement: A stale reference is refused as not running
-A node SHALL refuse a mesh request whose reference does not denote a currently exported actor of the kind the request names, with the same "actor not running" failure it gives for a reference it does not know. The failure SHALL state that the request was not delivered, and no handler SHALL run. The node SHALL NOT log this refusal at warning level.
+A node that routes requests through the mesh ingress (every node with access policy) SHALL refuse a mesh request whose reference does not denote a currently exported actor of the kind the request names, with the same "actor not running" failure it gives for a reference it does not know. The failure SHALL state that the request was not delivered, and no handler SHALL run. The node SHALL NOT log this refusal at warning level.
 
 #### Scenario: Reference reused by an actor of another kind
 - **WHEN** a node restarts, and a peer sends a session request to a reference that the restarted node has since given to a provider stream receiver
@@ -23,7 +23,7 @@ A node SHALL refuse a mesh request whose reference does not denote a currently e
 - **THEN** the node answers "unknown message", and logs the refusal at warning level
 
 ### Requirement: Session requests name their session
-Every mesh request to a session SHALL carry the id of the session it is meant for. The owner SHALL refuse a request whose session id differs from the session the addressed actor serves, with "actor not running" and delivery "not delivered", and SHALL NOT apply any effect of the request.
+Every mesh request to a session over the sharing protocol SHALL carry the id of the session it is meant for. A mesh without access policy, which does not use the sharing protocol, is out of scope: it sends session messages without a session id and its owner does not compare session identity. The owner SHALL refuse a request whose session id differs from the session the addressed actor serves, with "actor not running" and delivery "not delivered", and SHALL NOT apply any effect of the request.
 
 #### Scenario: Reference reused by another session
 - **WHEN** a session owner restarts, and a peer sends a cancel request for session A to a reference that now belongs to session B

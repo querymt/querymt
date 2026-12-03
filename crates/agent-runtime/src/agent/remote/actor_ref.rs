@@ -958,6 +958,9 @@ impl SessionActorRef {
                 // Fix the boundary on the first chunk, rather than chasing
                 // events the owner writes meanwhile.
                 let mut boundary: Option<i64> = None;
+                // An undo on the owner rewrites history and bumps the epoch:
+                // chunks of two epochs must not be joined into one history.
+                let mut epoch: Option<u64> = None;
                 loop {
                     let chunk = self
                         .get_event_stream_chunk(messages::GetEventStreamChunk {
@@ -969,6 +972,11 @@ impl SessionActorRef {
                         })
                         .await
                         .map_err(AcpError::from)?;
+                    if *epoch.get_or_insert(chunk.history_epoch) != chunk.history_epoch {
+                        return Err(AcpError::from(AgentError::Internal(
+                            "remote history was rewritten during the transfer".into(),
+                        )));
+                    }
                     let tip = *boundary.get_or_insert(chunk.latest_source_seq);
                     let mut previous = after;
                     for event in &chunk.events {

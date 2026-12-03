@@ -21,6 +21,7 @@ pub(crate) enum SessionOperation {
     Cancel,
     SetMode,
     SetModel,
+    SetReasoningEffort,
     /// A read of the session (load, resume, history, configuration).
     Read,
 }
@@ -35,6 +36,7 @@ impl SessionOperation {
             Self::Cancel => "cancel",
             Self::SetMode => "set_mode",
             Self::SetModel => "set_model",
+            Self::SetReasoningEffort => "set_reasoning_effort",
         }
     }
 
@@ -46,7 +48,8 @@ impl SessionOperation {
             | Self::SubmitInput { has_key: false }
             | Self::Cancel
             | Self::SetMode
-            | Self::SetModel => SessionOperationSafety::NonIdempotent,
+            | Self::SetModel
+            | Self::SetReasoningEffort => SessionOperationSafety::NonIdempotent,
         }
     }
 
@@ -284,6 +287,32 @@ impl LocalAgentHandle {
         replay: ReplayRule,
         windowed: bool,
         initial: Option<remote_connect::ConnectedRemoteSession>,
+        call: F,
+    ) -> Result<(T, ResolvedSession), SessionOperationError>
+    where
+        F: FnMut(ResolvedSession) -> Fut,
+        Fut: std::future::Future<Output = Result<T, AgentError>>,
+    {
+        self.with_remote_attachment_until(
+            session_id, operation, replay, windowed, initial, None, call,
+        )
+        .await
+    }
+
+    /// [`Self::with_remote_attachment`] under an absolute `deadline` that also
+    /// bounds the replacement of a stale attachment (waiting for the connect
+    /// gate included), so a caller with its own budget does not spend a second
+    /// one on recovery. A replacement that runs out of time fails as a connect
+    /// timeout.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn with_remote_attachment_until<T, F, Fut>(
+        &self,
+        session_id: &str,
+        operation: SessionOperation,
+        replay: ReplayRule,
+        windowed: bool,
+        initial: Option<remote_connect::ConnectedRemoteSession>,
+        deadline: Option<tokio::time::Instant>,
         mut call: F,
     ) -> Result<(T, ResolvedSession), SessionOperationError>
     where
@@ -337,6 +366,7 @@ impl LocalAgentHandle {
                     attachment_id,
                     resolved.session_ref.remote_node_id(),
                     windowed,
+                    deadline,
                 )
                 .await
                 .map_err(|error| {

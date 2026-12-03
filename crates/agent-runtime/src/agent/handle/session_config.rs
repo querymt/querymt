@@ -32,16 +32,9 @@ impl LocalAgentHandle {
         provider: &str,
         model: &str,
     ) -> Result<(), Error> {
-        let session_ref = self.session_ref_for_agent_session(session_id).await?;
-        let selection = crate::agent::session_control::SessionModelSelection {
-            model_id: format!("{provider}/{model}"),
-            provider_node_id: None,
-        };
-        session_ref
-            .set_session_model(selection)
+        self.select_session_model(session_id, format!("{provider}/{model}"), None)
             .await
             .map(|_| ())
-            .map_err(Error::from)
     }
 
     /// Switch provider configuration for a session (advanced form).

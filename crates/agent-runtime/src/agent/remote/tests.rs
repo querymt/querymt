@@ -1209,21 +1209,12 @@ mod node_manager_tests {
         assert_eq!(info.active_sessions, None);
     }
 
-    /// The session the fixtures export their actors for.
+    /// The session of fixtures that only need some id for their routes. A
+    /// fixture with a persisted session registers its actor under that
+    /// session's id instead.
     const TEST_SESSION: &str = "test-session";
 
-    /// A session request in the sharing-protocol format.
-    fn session_ask<M>(
-        actor_id: kameo::actor::ActorId,
-        message: &M,
-    ) -> kameo::remote::messaging::SwarmRequest
-    where
-        SessionActor: kameo::remote::RemoteMessage<M>,
-        M: serde::Serialize,
-    {
-        session_ask_for(actor_id, TEST_SESSION, message)
-    }
-
+    /// A session request in the sharing-protocol format, for `session_id`.
     fn session_ask_for<M>(
         actor_id: kameo::actor::ActorId,
         session_id: &str,
@@ -1368,15 +1359,15 @@ mod node_manager_tests {
         crate::agent::remote::remote_actor_impl::register_session_history(
             &ingress,
             &session,
-            TEST_SESSION,
+            &session_id,
         );
         crate::agent::remote::remote_actor_impl::register_file_proxy(
             &ingress,
             &session,
-            TEST_SESSION,
+            &session_id,
         );
         let actor = session.id();
-        let history = || session_ask(actor, &crate::agent::messages::GetHistory);
+        let history = || session_ask_for(actor, &session_id, &crate::agent::messages::GetHistory);
         let listing = || {
             node_ask::<RemoteNodeManager, _>(
                 manager.id(),
@@ -1395,8 +1386,9 @@ mod node_manager_tests {
             Ok(SwarmResponse::Ask(Ok(_)))
         ));
         let read = |path: &str| {
-            session_ask(
+            session_ask_for(
                 actor,
+                &session_id,
                 &crate::agent::messages::ReadRemoteFile {
                     path: path.to_owned(),
                     offset: 0,
@@ -1412,7 +1404,7 @@ mod node_manager_tests {
             ingress
                 .handle_v1(
                     peer,
-                    session_ask(actor, &crate::agent::messages::GetFileIndex)
+                    session_ask_for(actor, &session_id, &crate::agent::messages::GetFileIndex)
                 )
                 .await,
             Err(SharingRejection::Denied)
@@ -1747,7 +1739,7 @@ mod node_manager_tests {
             }
         };
         let ingress = InboundRouter::new(host, store.clone());
-        register_session_turns(&ingress, store.clone(), &session, TEST_SESSION);
+        register_session_turns(&ingress, store.clone(), &session, &id);
         let input = |delivery, expected_run_id| {
             SubmitSessionInput::new(SubmitInput {
                 session_id: id.clone(),
@@ -1757,7 +1749,7 @@ mod node_manager_tests {
                 prompt: vec!["inert prompt".into()],
             })
         };
-        let queue = || session_ask(session.id(), &input(InputDelivery::Queue, None));
+        let queue = || session_ask_for(session.id(), &id, &input(InputDelivery::Queue, None));
         let read_receipt = |response| {
             let SwarmResponse::Ask(Ok(bytes)) = response else {
                 panic!("expected successful turn receipt: {response:?}");
@@ -1830,7 +1822,7 @@ mod node_manager_tests {
             crate::agent::session_actor::TurnAuthority::Local
         ));
         let response = ingress
-            .handle_v1(peer, session_ask(session.id(), &prompt))
+            .handle_v1(peer, session_ask_for(session.id(), &id, &prompt))
             .await;
         let Ok(SwarmResponse::Ask(Err(RemoteSendError::HandlerError(bytes)))) = response else {
             panic!("expected Prompt to return a typed handler error: {response:?}");
@@ -1849,7 +1841,7 @@ mod node_manager_tests {
         else {
             panic!("owner prompt must start");
         };
-        let status_request = || session_ask(session.id(), &GetRuntimeStatus);
+        let status_request = || session_ask_for(session.id(), &id, &GetRuntimeStatus);
         let Ok(SwarmResponse::Ask(Ok(bytes))) = ingress.handle_v1(peer, status_request()).await
         else {
             panic!("peer should be able to observe the owner's active run");
@@ -1862,13 +1854,13 @@ mod node_manager_tests {
         let steer = input(InputDelivery::Steer, Some(owner_run.clone()));
         denied(
             ingress
-                .handle_v1(peer, session_ask(session.id(), &steer))
+                .handle_v1(peer, session_ask_for(session.id(), &id, &steer))
                 .await
                 .unwrap(),
         );
         denied(
             ingress
-                .handle_v1(peer, session_ask(session.id(), &Cancel))
+                .handle_v1(peer, session_ask_for(session.id(), &id, &Cancel))
                 .await
                 .unwrap(),
         );
@@ -1897,7 +1889,7 @@ mod node_manager_tests {
         assert!(matches!(owner_queue, SubmitInputResult::Queued { .. }));
         let discard = DiscardQueuedInput::new("owner-pending".into());
         let result = ingress
-            .handle_v1(peer, session_ask(session.id(), &discard))
+            .handle_v1(peer, session_ask_for(session.id(), &id, &discard))
             .await
             .unwrap();
         let SwarmResponse::Ask(Ok(bytes)) = result else {
@@ -2487,7 +2479,7 @@ mod node_manager_tests {
         else {
             panic!("expected local fixture");
         };
-        register_session_routes(&owner_mesh, &session, TEST_SESSION);
+        register_session_routes(&owner_mesh, &session, &id);
         let (viewer, _viewer_dir) = test_agent_config().await;
         let relay = EventRelayActor::spawn(
             EventRelayActor::new(
@@ -2504,8 +2496,9 @@ mod node_manager_tests {
         let relay_actor_id = relay_ref.id().sequence_id();
         let relay_name = "revision-bound-relay";
         let subscribe = || {
-            session_ask(
+            session_ask_for(
                 session.id(),
+                &id,
                 &SubscribeEvents {
                     relay_actor_id,
                     relay_ref: Some(relay_ref.clone()),
@@ -2515,8 +2508,9 @@ mod node_manager_tests {
             )
         };
         let unsubscribe = |name: &str| {
-            session_ask(
+            session_ask_for(
                 session.id(),
+                &id,
                 &UnsubscribeEvents {
                     relay_actor_id,
                     relay_dht_name: name.into(),
@@ -2524,8 +2518,9 @@ mod node_manager_tests {
             )
         };
         let replay = || {
-            session_ask(
+            session_ask_for(
                 session.id(),
+                &id,
                 &GetEventStreamChunk {
                     after_source_seq: None,
                     before_source_seq: None,
@@ -3031,12 +3026,12 @@ mod node_manager_tests {
             mesh.quota_store().unwrap().clone(),
             &manager,
         );
-        let (SessionActorRef::Local(session), _) =
+        let (SessionActorRef::Local(session), id) =
             spawn_test_session_with_id(config, "route-coverage").await
         else {
             panic!("expected local fixture");
         };
-        register_session_routes(&mesh, &session, TEST_SESSION);
+        register_session_routes(&mesh, &session, &id);
 
         for (actor, actor_id, expected) in [
             (
@@ -3171,11 +3166,7 @@ mod node_manager_tests {
             .await
             .unwrap();
         let session = SessionActor::spawn(SessionActor::new(config.clone(), id.clone(), runtime));
-        crate::agent::remote::remote_actor_impl::register_session_routes(
-            &mesh,
-            &session,
-            TEST_SESSION,
-        );
+        crate::agent::remote::remote_actor_impl::register_session_routes(&mesh, &session, &id);
         let input = SubmitSessionInput::new(SubmitInput {
             session_id: id.clone(),
             client_input_id: None,
@@ -3185,7 +3176,7 @@ mod node_manager_tests {
         });
         let SubmitInputResult::Started { run_id, .. } = successful_ask(
             router
-                .handle_v1(peer, session_ask(session.id(), &input))
+                .handle_v1(peer, session_ask_for(session.id(), &id, &input))
                 .await,
         ) else {
             panic!("expected the peer to start a run");
@@ -3205,7 +3196,7 @@ mod node_manager_tests {
         crate::elicitation::register_pending_permission(
             &config.pending_elicitations,
             interaction_id.clone(),
-            id,
+            id.clone(),
             permission,
             Some(run_id),
             Some("tool-fixture".into()),
@@ -3217,8 +3208,9 @@ mod node_manager_tests {
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         ));
 
-        let list = session_ask(
+        let list = session_ask_for(
             session.id(),
+            &id,
             &ListPendingInteractions {
                 assign_authority: Some("recovery-verifier".into()),
             },
@@ -3230,8 +3222,9 @@ mod node_manager_tests {
             pending[0].owner_authority.as_deref(),
             Some("recovery-verifier")
         );
-        let claim = session_ask(
+        let claim = session_ask_for(
             session.id(),
+            &id,
             &ClaimInteractionDelivery {
                 interaction_id: None,
                 connection_id: "connection".into(),
@@ -3243,8 +3236,9 @@ mod node_manager_tests {
         assert_eq!(deliveries.len(), 1);
         assert_eq!(deliveries[0].elicitation_id, interaction_id);
         let resolve = || {
-            session_ask(
+            session_ask_for(
                 session.id(),
+                &id,
                 &ResolveInteraction {
                     interaction_id: interaction_id.clone(),
                     connection_id: "connection".into(),
@@ -4246,15 +4240,16 @@ mod node_manager_tests {
             )
             .await
             .unwrap();
-        let (SessionActorRef::Local(session), _) =
+        let (SessionActorRef::Local(session), id) =
             spawn_test_session_with_id(config, "peer-model-selection").await
         else {
             panic!("expected local fixture");
         };
-        register_session_routes(&mesh, &session, TEST_SESSION);
+        register_session_routes(&mesh, &session, &id);
         let select = |node: Option<String>| {
-            session_ask(
+            session_ask_for(
                 session.id(),
+                &id,
                 &crate::agent::messages::SetSessionModel {
                     selection: SessionModelSelection {
                         model_id: "mock/peer-model".into(),
@@ -4899,15 +4894,16 @@ mod node_manager_tests {
             .await
             .expect("persist SessionCreated event");
 
-        // More events than one page of the removed paged transfer.
-        for _ in 0..crate::agent::messages::MAX_EVENT_STREAM_PAGE_SIZE + 1 {
+        // More events than one chunk holds, so the read must continue across
+        // the chunk boundary (the first event, SessionCreated, makes it +2).
+        for _ in 0..crate::agent::messages::MAX_EVENT_STREAM_CHUNK_EVENTS + 1 {
             config
                 .emit_event_persisted(
                     &resp.session_id,
                     querymt_agent_core::events::AgentEventKind::Cancelled,
                 )
                 .await
-                .expect("persist paging event");
+                .expect("persist chunk event");
         }
 
         // Stop the live actor so the session is no longer in-memory.
@@ -4952,7 +4948,7 @@ mod node_manager_tests {
         .await
         .expect("chunked remote history");
         let events = paged;
-        assert!(events.len() > crate::agent::messages::MAX_EVENT_STREAM_PAGE_SIZE);
+        assert!(events.len() > crate::agent::messages::MAX_EVENT_STREAM_CHUNK_EVENTS);
         assert!(events.windows(2).all(|pair| pair[0].seq < pair[1].seq));
         assert!(
             events.iter().all(|e| e.session_id == resp.session_id),

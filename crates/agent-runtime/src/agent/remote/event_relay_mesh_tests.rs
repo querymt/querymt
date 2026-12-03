@@ -899,6 +899,79 @@ mod event_relay_mesh_tests {
         crate::agent::session_registry::cleanup_installed_remote_attachment(current, true).await;
     }
 
+    /// An owner connection that ends after a candidate's health check, while
+    /// nothing is installed yet to mark, must not leave the candidate verified:
+    /// the next use checks it with the owner.
+    #[tokio::test]
+    async fn candidate_whose_connection_was_lost_before_install_is_unverified() {
+        let mesh = get_test_mesh().await;
+        let fixture = AgentConfigFixture::new().await;
+        let session_id = format!("s-outage-{}", Uuid::now_v7());
+        let local_ref = SessionActor::spawn(
+            SessionActor::new(
+                fixture.config.clone(),
+                session_id.clone(),
+                SessionRuntime::new(
+                    None,
+                    HashMap::new(),
+                    crate::agent::core::McpToolState::empty(),
+                ),
+            )
+            .with_mesh(Some(mesh.clone())),
+        );
+        let session_dht = crate::agent::remote::scope::scoped_session(
+            &crate::agent::remote::scope::MeshScopeId::lan_default(),
+            &session_id,
+        );
+        mesh.register_actor(local_ref.clone(), session_dht.clone())
+            .await;
+        let remote_ref = mesh
+            .lookup_actor::<SessionActor>(&session_dht)
+            .await
+            .expect("DHT lookup")
+            .expect("remote session");
+
+        let mut registry = crate::agent::session_registry::SessionRegistry::new(fixture.config);
+        let prepare = |registry: &crate::agent::session_registry::SessionRegistry| {
+            crate::agent::session_registry::prepare_remote_attachment(
+                registry.remote_attachment_prepare_context(),
+                session_id.clone(),
+                remote_ref.clone(),
+                "peer".to_string(),
+                Some(mesh.clone()),
+                None,
+                None,
+            )
+        };
+
+        // The connection is lost after the epoch was read, with nothing installed.
+        let mut lost = prepare(&registry).await.expect("prepare lost candidate");
+        lost.observe_outages(registry.outage_epoch());
+        assert_eq!(registry.mark_remote_attachments_unverified(None), 0);
+        let lost_id = lost.attachment_id();
+        assert!(registry.install_remote_attachment(lost, None).is_ok());
+        let installed = registry.remote_attachment(&session_id).unwrap();
+        assert_eq!(installed.attachment_id, lost_id);
+        assert!(installed.unverified, "the loss must keep the mark");
+        assert_eq!(installed.outages, 1);
+
+        // A loss recorded before preparation began does not mark the next one.
+        let mut calm = prepare(&registry).await.expect("prepare calm candidate");
+        calm.observe_outages(registry.outage_epoch());
+        let calm_id = calm.attachment_id();
+        let old = registry
+            .install_remote_attachment(calm, Some(lost_id))
+            .ok()
+            .flatten()
+            .expect("old attachment returned");
+        assert!(!registry.remote_attachment(&session_id).unwrap().unverified);
+        assert_eq!(registry.remote_attachment_id(&session_id), Some(calm_id));
+
+        crate::agent::session_registry::cleanup_installed_remote_attachment(old, true).await;
+        let current = registry.take_remote_attachment(&session_id).unwrap();
+        crate::agent::session_registry::cleanup_installed_remote_attachment(current, true).await;
+    }
+
     // ── F.7 — Detach lifecycle (unsubscribe on remove) ───────────────────────
 
     /// When a remote session is detached via `SessionRegistry::detach_remote_session`,

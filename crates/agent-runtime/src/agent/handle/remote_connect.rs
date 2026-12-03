@@ -137,6 +137,10 @@ impl RemoteConnectReason {
     }
 }
 
+/// The DHT lookup stage may use `1 / DHT_LOOKUP_BUDGET_DIVISOR` of the connect
+/// budget; the rest is kept for the node-manager resume and the attach.
+const DHT_LOOKUP_BUDGET_DIVISOR: u32 = 3;
+
 /// Whether an already-installed attachment may satisfy a connect request.
 //
 // `ReplaceCurrent`/`ReplaceIfMatches` are used by Phase 6 recovery callers and
@@ -227,6 +231,10 @@ pub(crate) enum RemoteSessionConnectError {
         transport: Option<RemoteTransportFailure>,
         message: String,
     },
+    /// The owner's node does not serve a message the attachment needs: it
+    /// runs an incompatible build. Never retried, never counted toward the
+    /// cooldown, and reported to the caller as such.
+    RemoteNodeUpgradeRequired { node: String },
     /// The host is reachable but explicitly reports the session does not exist
     /// there (resume-side `RemoteSessionNotFound`). Kept distinct so callers
     /// get a not-found (-32002) response, not a transient-looking failure.
@@ -258,6 +266,7 @@ impl RemoteSessionConnectError {
             Self::RecoveryFailed { .. } => "remote_recovery_failed",
             Self::TimedOut { .. } => "remote_recovery_timeout",
             Self::HealthCheckFailed { .. } => "remote_recovery_failed",
+            Self::RemoteNodeUpgradeRequired { .. } => "remote_upgrade_required",
             Self::SessionNotFoundOnHost { .. } => "remote_session_not_found_on_host",
             Self::CoolingDown { .. } => "remote_connect_cooling_down",
         }
@@ -315,6 +324,7 @@ impl RemoteSessionConnectError {
             | Self::BookmarkSaveFailed { .. }
             | Self::LocationConflict { .. }
             | Self::SessionNotFoundOnHost { .. }
+            | Self::RemoteNodeUpgradeRequired { .. }
             | Self::AccessDenied => false,
             Self::MeshUnavailable { .. }
             | Self::NodeUnavailable { .. }
@@ -349,6 +359,10 @@ impl RemoteSessionConnectError {
             }
             Self::MeshUnavailable { node_id } | Self::NodeUnavailable { node_id, .. } => {
                 data["node_id"] = serde_json::Value::String(node_id.clone());
+            }
+            Self::RemoteNodeUpgradeRequired { node } => {
+                data["category"] = serde_json::Value::String("remote_upgrade_required".into());
+                data["node"] = serde_json::Value::String(node.clone());
             }
             Self::SessionNotFoundOnHost {
                 session_id,
@@ -446,6 +460,10 @@ impl std::fmt::Display for RemoteSessionConnectError {
             } => write!(
                 f,
                 "remote session '{session_id}' attachment failed health verification: {message}"
+            ),
+            Self::RemoteNodeUpgradeRequired { node } => write!(
+                f,
+                "remote node '{node}' must be upgraded: it runs an incompatible build"
             ),
         }
     }
@@ -669,6 +687,7 @@ impl LocalAgentHandle {
         attachment_id: u64,
         node_hint: Option<&str>,
         windowed: bool,
+        deadline: Option<tokio::time::Instant>,
     ) -> Result<ConnectedRemoteSession, RemoteSessionConnectError> {
         let stale = {
             let mut registry = self.registry.lock().await;
@@ -677,7 +696,7 @@ impl LocalAgentHandle {
         if let Some(stale) = stale {
             crate::agent::session_registry::cleanup_installed_remote_attachment(stale, false).await;
         }
-        self.connect_remote_session(
+        self.connect_remote_session_until(
             session_id,
             RemoteConnectOptions {
                 node_hint,
@@ -689,6 +708,7 @@ impl LocalAgentHandle {
                 windowed,
                 fork_origin: None,
             },
+            deadline,
         )
         .await
     }
@@ -707,13 +727,29 @@ impl LocalAgentHandle {
         'a,
         Result<ConnectedRemoteSession, RemoteSessionConnectError>,
     > {
-        Box::pin(self.connect_remote_session_unboxed(session_id, options))
+        self.connect_remote_session_until(session_id, options, None)
+    }
+
+    /// [`Self::connect_remote_session`] that also stops at `deadline`: the
+    /// wait for the connect gate and the recovery share it with the reason's
+    /// own budget, whichever ends first.
+    pub(crate) fn connect_remote_session_until<'a>(
+        &'a self,
+        session_id: &'a str,
+        options: RemoteConnectOptions<'a>,
+        deadline: Option<tokio::time::Instant>,
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<ConnectedRemoteSession, RemoteSessionConnectError>,
+    > {
+        Box::pin(self.connect_remote_session_unboxed(session_id, options, deadline))
     }
 
     async fn connect_remote_session_unboxed(
         &self,
         session_id: &str,
         options: RemoteConnectOptions<'_>,
+        cap: Option<tokio::time::Instant>,
     ) -> Result<ConnectedRemoteSession, RemoteSessionConnectError> {
         let started = Instant::now();
         let span = tracing::info_span!(
@@ -726,7 +762,17 @@ impl LocalAgentHandle {
             elapsed_ms = tracing::field::Empty,
             error = tracing::field::Empty,
         );
-        let gate = RemoteConnectGate::acquire(&self.remote_connect_gates, session_id).await;
+        let gate = match cap {
+            Some(cap) => tokio::time::timeout_at(
+                cap,
+                RemoteConnectGate::acquire(&self.remote_connect_gates, session_id),
+            )
+            .await
+            .map_err(|_| RemoteSessionConnectError::TimedOut {
+                budget_ms: options.reason.connect_budget().as_millis() as u64,
+            })?,
+            None => RemoteConnectGate::acquire(&self.remote_connect_gates, session_id).await,
+        };
         let mut scope = Some(ConnectScope {
             session_id: session_id.to_string(),
             started,
@@ -735,7 +781,7 @@ impl LocalAgentHandle {
             gate,
         });
         let result = self
-            .connect_remote_session_gated(session_id, options, &mut scope)
+            .connect_remote_session_gated(session_id, options, cap, &mut scope)
             .instrument(span)
             .await;
         // Still ours unless the commit task took it over and finished it.
@@ -793,6 +839,7 @@ impl LocalAgentHandle {
         &self,
         session_id: &str,
         mut options: RemoteConnectOptions<'_>,
+        cap: Option<tokio::time::Instant>,
         scope: &mut Option<ConnectScope>,
     ) -> Result<ConnectedRemoteSession, RemoteSessionConnectError> {
         use crate::session::location::{SessionLocation, resolve_session_location};
@@ -835,6 +882,14 @@ impl LocalAgentHandle {
             options.replace = RemoteReplacePolicy::ReplaceCurrent;
             tracing::Span::current().record("reason", options.reason.as_str());
         }
+
+        // One deadline for the whole connect: the owner check of a reused
+        // attachment and the replacement it selects share the reason's budget.
+        let budget = options.reason.connect_budget();
+        let deadline = {
+            let own = tokio::time::Instant::now() + budget;
+            cap.map_or(own, |cap| cap.min(own))
+        };
 
         // Attachment reuse/replacement decision. Replacement preparation keeps
         // this generation installed until the candidate is fully validated.
@@ -888,7 +943,13 @@ impl LocalAgentHandle {
                 && bookmark.is_some()
                 && session_ref.remote_node_id() == Some(node_id.as_str())
                 && self
-                    .verify_reused_attachment(session_id, &session_ref, snapshot, options.reason)
+                    .verify_reused_attachment(
+                        session_id,
+                        &session_ref,
+                        snapshot,
+                        options.reason,
+                        deadline,
+                    )
                     .await?
             {
                 let id = snapshot.attachment_id;
@@ -932,12 +993,11 @@ impl LocalAgentHandle {
         // Network work starts here: refuse if this session failed recently.
         self.check_connect_cooldown(session_id, options.reason)?;
 
-        // ── Bounded recovery.
-        let budget = options.reason.connect_budget();
+        // ── Bounded recovery, within what the owner check left of the budget.
         let prepared_slot: PreparedCandidateSlot = std::sync::Arc::new(std::sync::Mutex::new(None));
         let state = self.config.event_sink.remote_sync(session_id, &node_id);
-        let recovery = tokio::time::timeout(
-            budget,
+        let recovery = tokio::time::timeout_at(
+            deadline,
             self.recover_remote_attachment(
                 session_id,
                 options,
@@ -994,6 +1054,7 @@ impl LocalAgentHandle {
         session_ref: &SessionActorRef,
         snapshot: &crate::agent::session_registry::RemoteAttachmentSnapshot,
         reason: RemoteConnectReason,
+        deadline: tokio::time::Instant,
     ) -> Result<bool, RemoteSessionConnectError> {
         use querymt_remote::RemoteTransportFailureKind;
         if !snapshot.unverified {
@@ -1008,10 +1069,18 @@ impl LocalAgentHandle {
             result = tracing::field::Empty,
         );
         async {
-            let status = session_ref
-                .verify_attachment(attachment_id, snapshot.relay_dht_name.clone())
-                .await;
+            let status = tokio::time::timeout_at(
+                deadline,
+                session_ref.verify_attachment(attachment_id, snapshot.relay_dht_name.clone()),
+            )
+            .await;
             let span = tracing::Span::current();
+            let Ok(status) = status else {
+                span.record("result", "timed_out");
+                return Err(RemoteSessionConnectError::TimedOut {
+                    budget_ms: reason.connect_budget().as_millis() as u64,
+                });
+            };
             match status {
                 Ok(status) if status.subscribed => {
                     span.record("result", "kept");
@@ -1032,7 +1101,21 @@ impl LocalAgentHandle {
                     );
                     Ok(false)
                 }
-                Err(AgentError::MeshAccessDenied) => Err(RemoteSessionConnectError::AccessDenied),
+                Err(AgentError::MeshAccessDenied) => {
+                    span.record("result", "access_denied");
+                    // Recorded as the recovery path records its denials.
+                    if let Some(node) = session_ref.remote_node_id() {
+                        self.config
+                            .event_sink
+                            .remote_sync(session_id, node)
+                            .note_history_denial();
+                    }
+                    Err(RemoteSessionConnectError::AccessDenied)
+                }
+                Err(AgentError::RemoteNodeUpgradeRequired { node }) => {
+                    span.record("result", "upgrade_required");
+                    Err(RemoteSessionConnectError::RemoteNodeUpgradeRequired { node })
+                }
                 Err(error) => match error.transport_failure() {
                     Some(failure)
                         if failure.kind == RemoteTransportFailureKind::ActorUnavailable =>
@@ -1134,11 +1217,27 @@ impl LocalAgentHandle {
             node_id = node_id.as_str(),
         );
         // A lookup error only means this stage found nothing; resume follows.
-        let dht_hit = Self::lookup_remote_session_actor(&mesh, session_id, &node_id)
-            .instrument(lookup_span)
-            .await
-            .ok()
-            .flatten();
+        // The lookup gets a share of the budget, not all of it: a slow DHT
+        // must not leave the resume stage (which asks the owner directly and
+        // answers in tens of milliseconds) without time.
+        let lookup_budget = options.reason.connect_budget() / DHT_LOOKUP_BUDGET_DIVISOR;
+        let dht_hit = match tokio::time::timeout(
+            lookup_budget,
+            Self::lookup_remote_session_actor(&mesh, session_id, &node_id).instrument(lookup_span),
+        )
+        .await
+        {
+            Ok(found) => found.ok().flatten(),
+            Err(_) => {
+                log::info!(
+                    "remote session {} connect: DHT lookup exceeded {}ms; falling back to \
+                     node-manager resume",
+                    session_id,
+                    lookup_budget.as_millis(),
+                );
+                None
+            }
+        };
 
         if let Some((remote_ref, matched_scope)) = dht_hit {
             let merged = Self::build_connect_bookmark(
@@ -1303,11 +1402,12 @@ impl LocalAgentHandle {
                 message: "remote actor peer disagrees with the durable owner".to_string(),
             });
         }
-        let (context, expected_attachment_id) = {
+        let (context, expected_attachment_id, outage_epoch) = {
             let registry = self.registry.lock().await;
             (
                 registry.remote_attachment_prepare_context(),
                 registry.remote_attachment_id(session_id),
+                registry.outage_epoch(),
             )
         };
         let backfill_sink = context.event_sink.clone();
@@ -1327,7 +1427,7 @@ impl LocalAgentHandle {
             node_id = bookmark.node_id.as_str(),
             previous_attachment_id = ?expected_attachment_id,
         );
-        let prepared = crate::agent::session_registry::prepare_remote_attachment(
+        let mut prepared = crate::agent::session_registry::prepare_remote_attachment(
             context,
             session_id.to_string(),
             remote_ref,
@@ -1340,12 +1440,18 @@ impl LocalAgentHandle {
         .await
         .map_err(|error| match error {
             AgentError::MeshAccessDenied => RemoteSessionConnectError::AccessDenied,
+            AgentError::RemoteNodeUpgradeRequired { node } => {
+                RemoteSessionConnectError::RemoteNodeUpgradeRequired { node }
+            }
             error => RemoteSessionConnectError::HealthCheckFailed {
                 session_id: session_id.to_string(),
                 transport: None,
                 message: error.to_string(),
             },
         })?;
+        // A connection loss recorded from here on may have ended this
+        // candidate's connection after its health check.
+        prepared.observe_outages(outage_epoch);
         let session_ref = prepared.session_ref().clone();
         let attachment_id = prepared.attachment_id();
 
@@ -1394,6 +1500,9 @@ impl LocalAgentHandle {
                 }),
             },
             Ok(Err(AgentError::MeshAccessDenied)) => Some(RemoteSessionConnectError::AccessDenied),
+            Ok(Err(AgentError::RemoteNodeUpgradeRequired { node })) => {
+                Some(RemoteSessionConnectError::RemoteNodeUpgradeRequired { node })
+            }
             Ok(Err(error)) => {
                 log::warn!(
                     "remote session {} connect: candidate attachment_id={} failed health check: {}",
@@ -2045,6 +2154,25 @@ mod tests {
         let data = acp.data.expect("data");
         assert_eq!(data["retry_after_ms"], 1_500);
         assert_eq!(data["retriable"], true);
+    }
+
+    /// An incompatible build is reported as such, never retried, and neither
+    /// counts toward the cooldown nor reads as an unreachable owner.
+    #[test]
+    fn incompatible_owner_build_keeps_its_category_and_is_not_retried() {
+        let err = RemoteSessionConnectError::RemoteNodeUpgradeRequired {
+            node: "old-node".into(),
+        };
+        assert_eq!(err.code(), "remote_upgrade_required");
+        assert!(!err.is_retriable());
+        assert!(!err.counts_toward_cooldown());
+        assert!(!err.owner_unreachable());
+        assert!(err.transport_failure().is_none());
+        let acp = err.to_acp_error();
+        let data = acp.data.expect("data");
+        assert_eq!(data["category"], "remote_upgrade_required");
+        assert_eq!(data["node"], "old-node");
+        assert_eq!(data["retriable"], false);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3361,8 +3489,159 @@ mod tests {
         fixture.clean_up().await;
     }
 
+    impl RestartingOwner {
+        /// The viewer is left with the bookmark only, as after an open whose
+        /// connect budget ran out: the history is served from the local copy
+        /// and no attachment is installed.
+        async fn detach_viewer(&self) {
+            let attachment = self
+                .viewer
+                .registry
+                .lock()
+                .await
+                .take_remote_attachment(&self.session_id)
+                .expect("an attachment to remove");
+            crate::agent::session_registry::cleanup_installed_remote_attachment(attachment, true)
+                .await;
+            assert!(
+                self.viewer
+                    .registry
+                    .lock()
+                    .await
+                    .get(&self.session_id)
+                    .is_none(),
+                "the viewer has no session actor registered"
+            );
+        }
+    }
+
+    fn option_value(options: &[crate::acp::protocol::SessionConfigOption], id: &str) -> String {
+        let options = serde_json::to_value(options).expect("serialize options");
+        options
+            .as_array()
+            .and_then(|list| list.iter().find(|option| option["id"] == id))
+            .and_then(|option| option["currentValue"].as_str())
+            .unwrap_or_else(|| panic!("option {id} with a value in {options}"))
+            .to_string()
+    }
+
+    fn config_request(
+        fixture: &RestartingOwner,
+        config_id: &str,
+        value: &str,
+    ) -> crate::acp::protocol::SetSessionConfigOptionRequest {
+        crate::acp::protocol::SetSessionConfigOptionRequest::new(
+            fixture.session_id.clone(),
+            config_id.to_string(),
+            value,
+        )
+    }
+
+    /// The session of a bookmark whose open could not reach the owner is
+    /// connected by the change itself instead of failing as "unknown session".
     #[tokio::test]
-    async fn session_no_longer_exists_on_the_owner() {
+    async fn reasoning_effort_change_connects_an_unattached_remote_session() {
+        use crate::send_agent::SendAgent;
+
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+
+        let response = SendAgent::set_session_config_option(
+            &fixture.viewer,
+            config_request(&fixture, "reasoning_effort", "high"),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("effort change on an unattached session: {error:?}"));
+
+        assert_eq!(
+            option_value(&response.config_options, "reasoning_effort"),
+            "high",
+            "the answer carries the owner's state"
+        );
+        assert_eq!(
+            fixture
+                .actor
+                .ask(crate::agent::messages::GetSessionControl)
+                .await
+                .unwrap()
+                .reasoning_effort,
+            Some(querymt::chat::ReasoningEffort::High),
+            "the owner applied it"
+        );
+        fixture.installed().await;
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn model_change_connects_an_unattached_remote_session() {
+        use crate::send_agent::SendAgent;
+
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+        let model = fixture
+            .actor
+            .ask(crate::agent::messages::GetSessionControl)
+            .await
+            .unwrap()
+            .effective_model
+            .model_id;
+
+        // Through `session/set_config_option`, as the app sends it.
+        let response = SendAgent::set_session_config_option(
+            &fixture.viewer,
+            config_request(&fixture, "model", &model),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("model change on an unattached session: {error:?}"));
+        assert!(
+            !option_value(&response.config_options, "model").is_empty(),
+            "the answer carries the owner's model"
+        );
+        fixture.installed().await;
+
+        // And through `session/set_model`, which shares the path.
+        fixture.detach_viewer().await;
+        SendAgent::set_session_model(
+            &fixture.viewer,
+            crate::acp::protocol::SetSessionModelRequest::new(
+                fixture.session_id.clone(),
+                model.clone(),
+            ),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("set_model on an unattached session: {error:?}"));
+        fixture.installed().await;
+        fixture.clean_up().await;
+    }
+
+    /// A session that is neither registered nor bookmarked is still rejected
+    /// as invalid params, not routed anywhere.
+    #[tokio::test]
+    async fn config_change_of_an_unknown_session_is_invalid_params() {
+        use crate::send_agent::SendAgent;
+
+        let fixture = RestartingOwner::attached().await;
+        let error = SendAgent::set_session_config_option(
+            &fixture.viewer,
+            crate::acp::protocol::SetSessionConfigOptionRequest::new(
+                "no-such-session",
+                "reasoning_effort",
+                "high",
+            ),
+        )
+        .await
+        .expect_err("an unknown session is refused");
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::INVALID_PARAMS);
+        fixture.clean_up().await;
+    }
+
+    /// The owner's actor is gone and no replacement can be made (the owner
+    /// publishes nothing under the session's name): the error of the failed
+    /// replacement is returned and the operation is not repeated. A durable
+    /// "session not found on host" answer needs the owner's node manager and is
+    /// covered with the resume stage.
+    #[tokio::test]
+    async fn failed_replacement_is_returned_without_a_repeat() {
         use crate::agent::core::AgentMode;
         use crate::agent::handle::session_operation::{SessionOperation, SessionOperationError};
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3404,7 +3683,8 @@ mod tests {
             fixture.viewer.registry.clone(),
             started,
         ));
-        // Another peer's connection ending changes nothing.
+        // Another peer's connection ending changes nothing: events are
+        // handled in order, so once the owner's is seen the first was too.
         events
             .send(crate::agent::remote::mesh::PeerEvent::Expired(
                 libp2p::PeerId::random(),
@@ -3425,6 +3705,10 @@ mod tests {
         let installed = fixture.installed().await;
         assert_eq!(installed.attachment_id, fixture.first.attachment_id);
         assert!(installed.unverified);
+        assert_eq!(
+            installed.outages, 1,
+            "only the owner's connection loss was counted"
+        );
         watch.abort();
         fixture.clean_up().await;
     }
