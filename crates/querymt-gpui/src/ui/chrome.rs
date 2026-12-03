@@ -74,6 +74,10 @@ fn window_control(control: Control, p: &Palette) -> impl IntoElement {
     };
     div()
         .id(id)
+        // The header is a drag area. Without occluding it, GPUI's Windows
+        // hit test finds the header's `Drag` first (parents register before
+        // children) and reports `HTCAPTION`, so the button never acts.
+        .occlude()
         .flex()
         .flex_none()
         .items_center()
@@ -279,9 +283,10 @@ impl QmtApp {
             // No background here: the root paints a rounded `p.bg` underneath,
             // and GPUI's overflow mask is rectangular, so a square quad flush
             // with the top would overpaint the frame's rounded corners.
-            // The whole bar is the drag handle. Controls inside it claim their
-            // press with `prevent_default` (as GPUI Kit's `Button` does) instead
-            // of stopping propagation, and the bar ignores claimed presses.
+            // The whole bar is the drag handle. Controls inside it occlude it
+            // (on Windows the drag area is the OS caption, which would swallow
+            // their clicks) and claim their press with `prevent_default` (as
+            // GPUI Kit's `Button` does); the bar ignores claimed presses.
             .when(!IS_WEB, |el| {
                 el.window_control_area(WindowControlArea::Drag)
                     .on_mouse_down(

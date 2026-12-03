@@ -4769,6 +4769,8 @@ impl SessionPane {
             let dim = p.dim;
             div()
                 .id("title-workspace")
+                // Occludes the title bar's drag area (see `kit::title_chip`).
+                .occlude()
                 .relative()
                 // Shrinks with the title (down to a few letters) on narrow windows.
                 .flex_shrink(1.)
@@ -5341,6 +5343,8 @@ impl SessionPane {
             let hover = p.card;
             let trigger = h_flex()
                 .id("plan-toggle")
+                // Occludes the title bar's drag area (see `kit::title_chip`).
+                .occlude()
                 .flex_none()
                 .h(px(kit::TITLE_BTN))
                 .px_1p5()

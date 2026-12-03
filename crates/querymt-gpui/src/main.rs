@@ -10,6 +10,9 @@
 
 // The browser starts through wasm-bindgen, not Rust's executable entry point.
 #![cfg_attr(target_family = "wasm", no_main)]
+// A GUI app on Windows: no console window behind it. Debug builds keep the
+// console so `eprintln!` logs stay visible during development.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(test)]
 mod film;
