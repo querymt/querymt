@@ -334,6 +334,14 @@ fn copy_via_textarea(document: &Document, text: &str) -> Result<(), JsValue> {
 
     let copied = (|| {
         temporary.focus()?;
+        // If focus stayed on GPUI's IME textarea, its copy listener would
+        // re-enter the app from inside this platform call. Do not copy then.
+        let focused = document.active_element().is_some_and(|element| {
+            AsRef::<JsValue>::as_ref(&element) == AsRef::<JsValue>::as_ref(&temporary)
+        });
+        if !focused {
+            return Err(JsValue::from_str("could not focus the clipboard textarea"));
+        }
         temporary.select();
         // The copy event targets this sibling, never GPUI's IME textarea.
         let exec =
