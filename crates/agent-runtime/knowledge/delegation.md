@@ -1,10 +1,10 @@
 ---
 id: agent-delegation
 title: Delegation lifecycle
-description: How the root agent's delegation request is claimed, run in a child session (optionally in an isolated worktree), summarized, verified, completed or cancelled, and how the parent waits for it.
-tags: delegation, roster, orchestrator, worktree, isolation, cancellation
+description: How the root agent's delegation request is claimed, run in a child session (optionally in an isolated worktree), summarized, verified, completed, cancelled or stopped as stalled, and how the parent waits for it.
+tags: delegation, roster, orchestrator, worktree, isolation, cancellation, watchdog, stall
 knowledge_paths: ["crates/agent-runtime/src/delegation/*.rs", "crates/agent-core/src/delegation/*.rs"]
-knowledge_sources: ["crates/agent-runtime/src/delegation/core.rs", "crates/agent-runtime/src/delegation/roster.rs", "crates/agent-core/src/delegation/model_overrides.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/config/delegates.rs"]
+knowledge_sources: ["crates/agent-runtime/src/delegation/core.rs", "crates/agent-runtime/src/delegation/roster.rs", "crates/agent-runtime/src/delegation/watchdog.rs", "crates/agent-core/src/delegation/model_overrides.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/config/delegates.rs"]
 ---
 
 # Delegation lifecycle
@@ -28,8 +28,10 @@ fields are described in the agent-config note; user documentation is
   parts are added with builder methods (`with_summarizer`, `with_budget_cap`,
   `with_budget_pricing`, ...).
 - `DelegationOrchestratorConfig`: `cwd`, `run_verification`, `wait_policy`,
-  `wait_timeout_secs`, `cancel_grace_secs`, `max_parallel_delegations`, built from the
-  configured `DelegationSettings` (`config/delegates.rs`) by `DelegationOrchestratorConfig::new`.
+  `wait_timeout` (`Option<Duration>`: the silence limit of the stall watchdog), `cancel_grace_secs`,
+  `max_parallel_delegations`, built from the configured `DelegationSettings`
+  (`config/delegates.rs`) by `DelegationOrchestratorConfig::new`, which maps
+  `wait_timeout_secs = 0` to `None` and caps larger values at `MAX_WAIT_TIMEOUT` (one year).
   The orchestrator never writes into the parent's history: results reach the parent only
   through its delegation wait (see "How the parent waits").
 - `AgentRoster` (`roster.rs`): the members the root can delegate to, each with its `AgentInfo`
@@ -91,13 +93,17 @@ In order:
     `set_planning_context`. The summary is charged to the cycle that requested the
     delegation. A refused (price cap) or failed summary is skipped; the delegate still runs.
 11. **Prompt.** The child is prompted with `build_delegation_prompt`; the call is raced against
-    the cancellation token.
+    a stop future (`prompt_or_stop`): the cancellation token, or the stall watchdog (see
+    "Stalled delegates"). The prompt is polled first, so a prompt that finishes in the same
+    poll as a stop keeps its result.
 
 ## Outcomes
 
-- **Cancelled** during the prompt: the child session is cancelled, status moves
-  `Running` to `Cancelled`, `DelegationCancelled` is emitted, and the retained workspace
-  location (if any) is announced. Nothing is integrated or deleted.
+- **Cancelled** during the prompt (requested, or stopped as stalled): the child session is
+  cancelled, status moves `Running` to `Cancelled`, `DelegationCancelled` is emitted (with a
+  `reason` only for a stall), and the retained workspace location (if any) is announced.
+  Nothing is integrated or deleted. A stall is therefore reported as a cancellation, not a
+  failure.
 - **Stop reason other than `EndTurn`** (context limit, max turns, refusal): failure
   ("stopped prematurely"), because the output is likely incomplete.
 - **Prompt error:** failure.
@@ -123,30 +129,47 @@ silently ends the task.
 ## Cancellation and shutdown
 
 - `DelegationCancelRequested` cancels one delegation's token, then waits up to
-  `cancel_grace_secs` for the task to finish before aborting it.
+  `cancel_grace_secs` for the task to finish before aborting it. A cancel that claimed the
+  terminal status but left the child unresolved (shutdown, or a run aborted after the grace
+  period) is finished by `DelegationCancellation`.
 - A parent `Cancelled` event does the same for every active delegation of that session.
 - `cancel_active_delegations` (shutdown) sets `shutting_down`, cancels all, waits 1 second per
   task, aborts, and records `Cancelled`; the orchestrator ignores events afterwards.
 - `DelegationCancellation` resolves the child's terminal attempt exactly once, whichever path
   gets there first.
 
+## Stalled delegates
+
+`delegation/watchdog.rs` (`stalled`) watches one running delegation: a `BroadcastStream` over
+the root's `EventFanout`, filtered to the child session, with `StreamExt::timeout`. Any child
+event restarts the clock; `wait_timeout_secs` (`DelegationOrchestratorConfig::wait_timeout`,
+`None` for 0) is the limit. On expiry it skips the cancel while the delegate waits for the user
+(pending-question map of a local delegate, or the last child event being
+`PermissionRequested`/`ElicitationRequested` for a remote one). Otherwise it returns a
+`StallReport`, and the cancel arm of `execute_delegation_inner_unboxed` (`StopCause::Stalled`)
+cancels the child, marks the delegation `cancelled` and emits `DelegationCancelled` with the
+report as `reason`. That arm is the only emitter of `DelegationCancelled`. The clock starts when
+the prompt is sent, so queue time is not charged. The reason reaches the parent through
+`match_wait_event` (live and journal recovery alike).
+
 ## How the parent waits
 
 The parent's execution loop (`crates/agent-runtime/src/agent/execution/wait.rs`) enters a
 delegation wait after the tool call. With `delegation_wait_policy = any` it resumes on the
 first delegation outcome (completion, failure or cancellation); with `all` it waits for every
-outstanding delegation. In the `all` path `delegation_wait_timeout_secs` is a no-progress
-timeout that is re-armed each time one finishes, so queued delegations do not spend their
-budget waiting for a permit; `0` disables it. New user steering interrupts either wait and
-leaves the running delegations to be reconciled later (`Turn::suspended_delegations`, read
-before every model request). A run never ends with suspended delegations: `Ending` moves them
+outstanding delegation. The wait has no timer of its own: it ends on outcomes, steering or
+cancellation of the run. Stalled delegates are cancelled by the orchestrator (see "Stalled
+delegates"), which surfaces to the wait as an ordinary cancellation outcome. New user steering
+interrupts either wait and leaves the running delegations to be reconciled later
+(`Turn::suspended_delegations`, read before every model request). A run never ends with suspended delegations: `Ending` moves them
 back into a delegation wait, so their results reach the model.
 
 The wait matches `DelegationCompleted`, `DelegationFailed` and `DelegationCancelled` for its
 delegation ids (`match_wait_event`; terminals missed on the live stream are recovered from
 the journal with `load_delegation_terminals`) and stores the outcome as a user message of
 the run (`inject_wait_message`): the summary or error for one outcome
-(`format_wait_outcome`), a "Delegation batch completed" list for `all`. This is the only way
+(`format_wait_outcome`, which adds `Reason:` for a cancellation that carries one), a
+"Delegation batch completed" list for `all` (`format_wait_all_item`). This is the only way
 a delegate's summary or failure enters the parent's history.
 
 ## Invariants
@@ -159,6 +182,6 @@ a delegate's summary or failure enters the parent's history.
 - A failed summary never fails a delegation.
 - Model overrides are applied before reasoning effort.
 
-Source: `crates/agent-runtime/src/delegation/core.rs`, `summarizer.rs`,
+Source: `crates/agent-runtime/src/delegation/core.rs`, `watchdog.rs`, `summarizer.rs`,
 `crates/agent-core/src/delegation/model_overrides.rs`,
 `crates/agent-runtime/src/agent/execution/wait.rs`.

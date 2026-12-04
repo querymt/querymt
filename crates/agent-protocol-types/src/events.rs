@@ -979,6 +979,11 @@ pub enum AgentEventKind {
     },
     DelegationCancelled {
         delegation_id: String,
+        /// Why the runtime cancelled the delegation, when it did so on its
+        /// own (for example the activity watchdog). Absent when the user
+        /// cancelled, and on older events.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     DelegationCancelRequested {
         delegation_id: String,
@@ -3255,6 +3260,41 @@ mod tests {
             classify_durability(&AgentEventKind::SessionCreated),
             Durability::Durable
         );
+    }
+
+    #[test]
+    fn delegation_cancelled_without_reason_omits_field() {
+        let kind = AgentEventKind::DelegationCancelled {
+            delegation_id: "d".into(),
+            reason: None,
+        };
+        let value = serde_json::to_value(&kind).unwrap();
+        assert!(value["data"].get("reason").is_none());
+        let old: AgentEventKind = serde_json::from_value(serde_json::json!({
+            "type": "delegation_cancelled",
+            "data": {"delegation_id": "d"}
+        }))
+        .unwrap();
+        assert!(matches!(
+            old,
+            AgentEventKind::DelegationCancelled { reason: None, .. }
+        ));
+    }
+
+    #[test]
+    fn delegation_cancelled_reason_round_trips() {
+        let kind = AgentEventKind::DelegationCancelled {
+            delegation_id: "d".into(),
+            reason: Some("no delegate activity".into()),
+        };
+        let value = serde_json::to_value(&kind).unwrap();
+        assert_eq!(value["data"]["reason"], "no delegate activity");
+        let back: AgentEventKind = serde_json::from_value(value).unwrap();
+        assert!(matches!(
+            back,
+            AgentEventKind::DelegationCancelled { reason: Some(r), .. }
+                if r == "no delegate activity"
+        ));
     }
 
     #[test]

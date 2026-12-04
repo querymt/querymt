@@ -2652,7 +2652,7 @@ async fn delegation_settings_default_when_omitted() {
     let single = load_single(AGENT_HEAD.to_string()).await.unwrap();
     let settings = &single.agent.delegation;
     assert_eq!(settings.wait_policy, DelegationWaitPolicy::Any);
-    assert_eq!(settings.wait_timeout_secs, 120);
+    assert_eq!(settings.wait_timeout_secs, 600);
     assert_eq!(settings.cancel_grace_secs, 5);
     assert_eq!(settings.max_parallel.get(), 5);
     assert!(!settings.verification);
@@ -2833,6 +2833,28 @@ async fn invalid_snapshot_policy_is_rejected() {
     );
 }
 
+/// The deprecated `[quorum] delegation_wait_timeout_secs` keeps its key, and
+/// its default matches `[agent.delegation] wait_timeout_secs`.
+#[tokio::test]
+async fn deprecated_quorum_wait_timeout_keeps_mapping() {
+    let load = |extra: &str| {
+        let toml =
+            format!("[quorum]\n{extra}\n[planner]\nprovider = \"test\"\nmodel = \"model\"\n");
+        async move {
+            let Config::Multi(config) = load_config(ConfigSource::Toml(toml)).await.unwrap() else {
+                panic!("expected the quorum form");
+            };
+            config.quorum.delegation_wait_timeout_secs
+        }
+    };
+    assert_eq!(load("").await, 600);
+    assert_eq!(load("delegation_wait_timeout_secs = 300").await, 300);
+    assert_eq!(
+        load("").await,
+        crate::config::DelegationSettings::default().wait_timeout_secs
+    );
+}
+
 /// The two migration examples of `configuration.md` ("Migrating from
 /// `[quorum]`") must load and describe the same agent.
 #[tokio::test]
@@ -2907,7 +2929,7 @@ async fn documented_agent_delegation_example_loads() {
             settings.cancel_grace_secs,
             settings.max_parallel.get()
         ),
-        (120, 5, 5)
+        (600, 5, 5)
     );
     assert!(settings.summary.is_some());
 }

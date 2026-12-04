@@ -18,14 +18,14 @@ use tokio::sync::Notify;
 const WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
-pub(super) enum Terminal {
+pub(crate) enum Terminal {
     Completed(String),
     Failed(String),
     Cancelled,
 }
 
 impl Terminal {
-    pub(super) fn completed(self) -> String {
+    pub(crate) fn completed(self) -> String {
         match self {
             Self::Completed(text) => text,
             other => panic!("expected the delegation to complete, got {other:?}"),
@@ -60,7 +60,7 @@ impl SessionMcpAttachmentSource for FailingAttachments {
 
 /// Records a delegation of the harness's parent session and asks the
 /// orchestrator to run it on behalf of `parent_session`.
-pub(super) async fn request(
+pub(crate) async fn request(
     h: &TestHarness,
     parent_session: &str,
     target: &str,
@@ -98,7 +98,7 @@ pub(super) async fn request(
     (delegation, events)
 }
 
-pub(super) async fn wait_terminal(
+pub(crate) async fn wait_terminal(
     events: &mut tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events::EventEnvelope>>,
     delegation_id: &str,
 ) -> Terminal {
@@ -116,9 +116,9 @@ pub(super) async fn wait_terminal(
                     delegation_id: id,
                     error,
                 } if id == delegation_id => return Terminal::Failed(error.clone()),
-                AgentEventKind::DelegationCancelled { delegation_id: id }
-                    if id == delegation_id =>
-                {
+                AgentEventKind::DelegationCancelled {
+                    delegation_id: id, ..
+                } if id == delegation_id => {
                     return Terminal::Cancelled;
                 }
                 _ => {}

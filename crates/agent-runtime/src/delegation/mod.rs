@@ -5,6 +5,7 @@ pub mod root;
 pub mod roster;
 use querymt_agent_core::delegation::model_overrides;
 mod summarizer;
+pub(crate) mod watchdog;
 
 // Re-export public items from core
 pub use core::*;
@@ -20,7 +21,7 @@ pub use root::{RootParts, build_root, delegation_enabled};
 pub use summarizer::DelegationSummarizer;
 
 #[cfg(test)]
-mod handoff_tests;
+pub(crate) mod handoff_tests;
 #[cfg(test)]
 mod member_tests;
 #[cfg(test)]

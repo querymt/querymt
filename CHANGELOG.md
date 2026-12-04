@@ -4,6 +4,15 @@
 
 ### Added
 
+- **`delegation_cancelled` carries the reason of a runtime cancellation.** The
+  event has an optional `reason`, omitted when the user cancelled and on older
+  events, so older readers still parse it. A watchdog cancellation reads, for
+  example, `no delegate activity for 600s (wait_timeout_secs = 600); last event
+  snapshot_start 600s ago` for a `shell` call that hangs. The delegating agent's outcome message contains the
+  same text, from the live event and from journal recovery alike.
+  querymt-desktop may show it in its delegation views; no change is needed for
+  it to keep working.
+
 - **The context window of a local llama.cpp model is reported to the agent,
   clients and mesh peers.** Chat capabilities carry an optional
   `context_window`; llama.cpp reports the `n_ctx` it was configured or fitted
@@ -1223,6 +1232,41 @@
 
 
 ### Breaking
+
+- **BREAKING: `[agent.delegation] wait_timeout_secs` is a per-delegation silence
+  limit under both wait policies, and its default is 600 (was 120).** The
+  orchestrator watches each running delegate: every event of the delegate's
+  session (streamed output, tool progress) restarts a clock of
+  `wait_timeout_secs`, and a delegate that stays silent that long has its
+  delegation cancelled (status `cancelled`, an isolated worktree is kept). Time
+  waiting for the user's answer to a permission request or question does not
+  count. The clock of a delegation starts when its prompt is handed to the
+  delegate, so queue time is not charged, and one stalled delegation no longer
+  takes others of its batch with it. Nothing is sent to any model. `0` still
+  turns it off. The key keeps its name and type, so existing configs load; the
+  deprecated `[quorum] delegation_wait_timeout_secs` maps to it, with the same
+  new default. The parent's wait has no timer of its own any more: it ends on
+  outcomes, steering or cancellation. Before, the timer existed only under
+  `wait_policy = "all"`, was reset only when a delegation finished, and so
+  limited the total running time of a single delegation. **Migration:** a budget
+  such as `2400` meant total time; set the longest silence you expect instead,
+  `600` for most setups, and raise it when your delegates run tool calls that are
+  silent for longer. The shipped `coder_delegate.toml` and `coder_team.toml` use
+  `600` now.
+
+- **BREAKING (Rust): `AgentConfigBuilder::with_delegation_wait_timeout_secs` and
+  `with_delegation_cancel_grace_secs` are removed**, with the `AgentConfig`
+  fields behind them; nothing read them once the parent's timer was gone. Set
+  the values in `DelegationSettings`. `DelegationOrchestratorConfig::
+  wait_timeout_secs` is now `wait_timeout: Option<Duration>`, and
+  `AgentEventKind::DelegationCancelled` has a `reason` field (construct it with
+  `reason: None`, match it with `{ delegation_id, .. }`).
+
+- **Known limit:** a delegation that no orchestrator claims (its session is not
+  bound to a profile, or the orchestrator's channel lagged past the request)
+  stays `requested`, and an `all` wait for it no longer ends by itself, because
+  the parent's timer that used to cancel it is gone. Cancel the delegation or the
+  run.
 
 - **BREAKING (mesh): one mesh protocol and one mode. Upgrade every mesh node
   together.** A node serves protected requests only in the sharing protocol and

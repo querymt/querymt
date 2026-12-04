@@ -434,7 +434,7 @@ snapshot_policy = "diff"                     # "none" | "metadata" | "diff"
 
 [agent.delegation]
 wait_policy = "any"          # "any" | "all"
-wait_timeout_secs = 120
+wait_timeout_secs = 600
 cancel_grace_secs = 5
 max_parallel = 5
 verification = false
@@ -455,7 +455,7 @@ tools = ["edit", "write_file", "shell", "read_tool"]
 |---|---|---|---|
 | `[agent] snapshot_policy` | string | `"diff"` | `"none"`, `"metadata"` or `"diff"`; anything else fails loading. The root and every delegate use it. |
 | `[agent.delegation] wait_policy` | string | `"any"` | `"any"` continues when the first delegation completes, `"all"` waits for all. |
-| `wait_timeout_secs` | integer | `120` | Zero or more, in seconds. `0` means no timeout. The window restarts whenever a delegation finishes. |
+| `wait_timeout_secs` | integer | `600` | Zero or more, in seconds. The longest a running delegate may stay silent before its delegation is cancelled, under both wait policies. Every event of the delegate's session restarts the clock; time spent waiting for the user to answer a permission request or question does not count. `0` turns the limit off. The cancellation reason names this key and the delegate's last event. |
 | `cancel_grace_secs` | integer | `5` | Zero or more, in seconds. |
 | `max_parallel` | integer | `5` | At least 1; `0` fails loading. |
 | `verification` | boolean | `false` | Run the verification pass after a delegation completes. |
@@ -736,7 +736,7 @@ cwd = "."
 verification = true
 snapshot_policy = "diff"
 delegation_wait_policy = "any"
-delegation_wait_timeout_secs = 120
+delegation_wait_timeout_secs = 600
 max_parallel_delegations = 5
 
 [planner]
@@ -763,7 +763,7 @@ tools = ["delegate", "read_tool", "shell"]
 [agent.delegation]
 verification = true
 wait_policy = "any"
-wait_timeout_secs = 120
+wait_timeout_secs = 600
 max_parallel = 5
 
 [agent.execution.snapshot]
@@ -784,7 +784,7 @@ backend = "git"
 | `[planner]` and `[planner.*]` | `[agent]` and `[agent.*]` |
 | `[[planner.middleware]]` | `[[middleware]]` |
 | `[quorum] cwd`, `[quorum.workspace]`, `[quorum.repository_knowledge]` | `[agent] cwd`, `[agent.workspace]`, `[agent.repository_knowledge]` |
-| `delegation_wait_policy`, `delegation_wait_timeout_secs`, `delegation_cancel_grace_secs`, `max_parallel_delegations`, `verification` | `[agent.delegation]` `wait_policy`, `wait_timeout_secs`, `cancel_grace_secs`, `max_parallel`, `verification` |
+| `delegation_wait_policy`, `delegation_wait_timeout_secs` (default `600`), `delegation_cancel_grace_secs`, `max_parallel_delegations`, `verification` | `[agent.delegation]` `wait_policy`, `wait_timeout_secs`, `cancel_grace_secs`, `max_parallel`, `verification` |
 | `[quorum.delegation_summary]` | `[agent.delegation.summary]` |
 | `delegation = false` | leave `delegate` out of `[agent] tools` |
 | `snapshot_policy = "diff"` | `[agent.execution.snapshot] backend = "git"` on the agent and on each delegate (the undo/redo backend); `[agent] snapshot_policy = "diff"` is the default |

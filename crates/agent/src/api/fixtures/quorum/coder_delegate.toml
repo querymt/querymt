@@ -15,7 +15,7 @@ delegation = true
 verification = true
 snapshot_policy = "diff"
 delegation_wait_policy = "all"
-delegation_wait_timeout_secs = 2400
+delegation_wait_timeout_secs = 600
 delegation_cancel_grace_secs = 5
 max_parallel_delegations = 5
 

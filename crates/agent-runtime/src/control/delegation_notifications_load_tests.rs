@@ -231,6 +231,7 @@ fn seeding_history_enriches_lifecycle_behind_live_stage_watermark() {
         (
             Some(AgentEventKind::DelegationCancelled {
                 delegation_id: "delegation-1".into(),
+                reason: None,
             }),
             DelegationUpdateState::Cancelled,
         ),
