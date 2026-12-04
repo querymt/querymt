@@ -41,6 +41,7 @@ async fn ctx_for(
             skills_project_root: dir.path().to_path_buf(),
             workspace_service: None,
             repository_knowledge: None,
+            repository_retrieval_usable: Default::default(),
         },
         Default::default(),
         storage,
@@ -230,5 +231,219 @@ mod member_spec {
             params.api_key.as_deref(),
             Some("${QMT_TEST_SECRET_NOT_EXPANDED}")
         );
+    }
+}
+
+/// Repository knowledge for delegates (spec: delegate-repository-knowledge).
+mod repository_knowledge {
+    use super::*;
+    use crate::config::{
+        DelegateConfig, RepositoryKnowledgeDeliverySettings, RepositoryKnowledgeSettings, ToolRef,
+    };
+    use crate::delegation::member::{available_local_tool_names, build_member_for_tests};
+    use crate::knowledge::repository::RepositoryKnowledgeRegistry;
+    use crate::tools::builtins::REPOSITORY_TOOL_NAMES;
+    use serde::Deserialize;
+
+    pub(super) fn delegate(toml: &str) -> DelegateConfig {
+        #[derive(Deserialize)]
+        struct Wrapper {
+            delegates: Vec<DelegateConfig>,
+        }
+        toml::from_str::<Wrapper>(toml)
+            .expect("parses")
+            .delegates
+            .remove(0)
+    }
+
+    pub(super) fn spec_of(delegate: DelegateConfig) -> MemberBuildSpec {
+        MemberBuildSpec::from_delegate_config(delegate, &[], &available_local_tool_names())
+            .expect("lowers")
+    }
+
+    pub(super) async fn build(
+        spec: &MemberBuildSpec,
+        registry: Option<Arc<RepositoryKnowledgeRegistry>>,
+    ) -> (Arc<LocalAgentHandle>, tempfile::TempDir) {
+        let (plugins, dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let mut params = DelegateBuildParams::for_tests(Arc::new(plugins));
+        params.repository_knowledge = registry;
+        (
+            build_member_for_tests(spec, params, storage).expect("member builds"),
+            dir,
+        )
+    }
+
+    pub(super) fn registry_with(
+        delivery: RepositoryKnowledgeDeliverySettings,
+    ) -> (Arc<RepositoryKnowledgeRegistry>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = RepositoryKnowledgeRegistry::from_settings_in(
+            &RepositoryKnowledgeSettings {
+                delivery,
+                ..RepositoryKnowledgeSettings::enabled()
+            },
+            dir.path().join("config"),
+        )
+        .expect("enabled settings make a registry");
+        (registry, dir)
+    }
+
+    const HEAD: &str =
+        "[[delegates]]\nid = \"explorer\"\nprovider = \"mock\"\nmodel = \"mock-model\"\n";
+
+    fn allowed(handle: &LocalAgentHandle, name: &str) -> bool {
+        handle.config.tool_registry.find(name).is_some()
+            && handle.config.tool_config.allows(ToolRef::builtin(name))
+    }
+
+    #[tokio::test]
+    async fn delegate_with_listed_repository_tools_is_offered_them() {
+        let (registry, _kb) = registry_with(Default::default());
+        let spec = spec_of(delegate(&format!(
+            "{HEAD}tools = [\"read_tool\", \"repo_knowledge_query\", \"repo_knowledge_get\"]\n"
+        )));
+        let (handle, _dir) = build(&spec, Some(registry)).await;
+        assert!(allowed(&handle, "repo_knowledge_query"));
+        assert!(allowed(&handle, "repo_knowledge_get"));
+        assert!(!allowed(&handle, "repo_knowledge_list"));
+        assert!(!allowed(&handle, "repo_knowledge_stats"));
+        assert!(allowed(&handle, "read_tool"));
+    }
+
+    #[tokio::test]
+    async fn delegate_without_listed_repository_tools_is_not_offered_them() {
+        let (registry, _kb) = registry_with(Default::default());
+        let spec = spec_of(delegate(&format!(
+            "{HEAD}tools = [\"read_tool\", \"edit\"]\n"
+        )));
+        let (handle, _dir) = build(&spec, Some(registry)).await;
+        for name in REPOSITORY_TOOL_NAMES {
+            assert!(!allowed(&handle, name), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn delegate_answers_a_repository_query_from_its_own_checkout() {
+        use crate::tools::{ToolContext, ToolError};
+        struct Ctx {
+            cwd: std::path::PathBuf,
+            registry: Arc<RepositoryKnowledgeRegistry>,
+        }
+        #[async_trait::async_trait]
+        impl ToolContext for Ctx {
+            fn session_id(&self) -> &str {
+                "sess-test"
+            }
+            fn cwd(&self) -> Option<&std::path::Path> {
+                Some(&self.cwd)
+            }
+            fn repository_knowledge(&self) -> Option<Arc<RepositoryKnowledgeRegistry>> {
+                Some(self.registry.clone())
+            }
+            async fn record_progress(
+                &self,
+                _kind: &str,
+                _content: String,
+                _metadata: Option<serde_json::Value>,
+            ) -> Result<String, ToolError> {
+                Ok(String::new())
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join(".git")).unwrap();
+        std::fs::create_dir_all(repo.path().join(".qmt")).unwrap();
+        std::fs::create_dir_all(repo.path().join("docs")).unwrap();
+        std::fs::write(
+            repo.path().join(".qmt/knowledge.toml"),
+            "version = 1\n[documents]\ninclude = [\"docs/**/*.md\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.path().join("docs/arch.md"),
+            "# Architecture\n## Scheduling\nThe scheduler dispatches queued tasks to workers.\n",
+        )
+        .unwrap();
+
+        let (registry, _kb) = registry_with(Default::default());
+        let spec = spec_of(delegate(&format!(
+            "{HEAD}tools = [\"repo_knowledge_query\"]\n"
+        )));
+        let (handle, _dir) = build(&spec, Some(registry.clone())).await;
+        let tool = handle
+            .config
+            .tool_registry
+            .find("repo_knowledge_query")
+            .expect("registered");
+        let ctx = Ctx {
+            cwd: repo.path().to_path_buf(),
+            registry,
+        };
+        let parts = tool
+            .call(
+                serde_json::json!({"question": "how does the scheduler dispatch tasks?"}),
+                &ctx,
+            )
+            .await
+            .expect("the query succeeds");
+        let text = format!("{parts:?}");
+        assert!(text.contains("docs/arch.md"), "{text}");
+    }
+    #[tokio::test]
+    async fn delegate_without_a_delivery_override_inherits_the_profiles_delivery_settings() {
+        let (registry, _kb) = registry_with(RepositoryKnowledgeDeliverySettings {
+            orientation: true,
+            max_cards: 3,
+            ..Default::default()
+        });
+        let spec = spec_of(delegate(HEAD));
+        let (handle, _dir) = build(&spec, Some(registry)).await;
+        let delivery = handle.config.repository_delivery().expect("feature is on");
+        assert!(delivery.orientation && !delivery.index_context);
+        assert_eq!(
+            (delivery.max_cards, delivery.max_tokens, delivery.max_bytes),
+            (3, 600, 4096)
+        );
+    }
+
+    #[tokio::test]
+    async fn delegate_delivery_override_replaces_only_the_keys_it_sets() {
+        let profile = RepositoryKnowledgeDeliverySettings {
+            orientation: true,
+            index_context: true,
+            max_cards: 2,
+            ..Default::default()
+        };
+        let (registry, _kb) = registry_with(profile.clone());
+        let spec = spec_of(delegate(&format!(
+            "{HEAD}\n[delegates.repository_knowledge.delivery]\nindex_context = false\nmax_cards = 1\n"
+        )));
+        let (handle, _dir) = build(&spec, Some(registry.clone())).await;
+        let delivery = handle.config.repository_delivery().expect("feature is on");
+        assert!(delivery.orientation && !delivery.index_context);
+        assert_eq!(
+            (delivery.max_cards, delivery.max_tokens, delivery.max_bytes),
+            (1, 600, 4096)
+        );
+        // The root's settings are the profile's, unchanged.
+        assert_eq!(registry.settings().delivery, profile);
+    }
+
+    #[tokio::test]
+    async fn delivery_override_above_the_caps_is_lowered_to_the_caps() {
+        let (registry, _kb) = registry_with(Default::default());
+        let spec = spec_of(delegate(&format!(
+            "{HEAD}\n[delegates.repository_knowledge.delivery]\nmax_cards = 10\nmax_tokens = 5000\nmax_bytes = 100000\n"
+        )));
+        let (handle, _dir) = build(&spec, Some(registry)).await;
+        let delivery = handle.config.repository_delivery().expect("feature is on");
+        assert_eq!(delivery.effective_max_cards(), 4);
+        assert_eq!(delivery.effective_max_tokens(), 2_000);
+        assert_eq!(delivery.effective_max_bytes(), 16 * 1024);
     }
 }

@@ -8,7 +8,7 @@
         "crates/agent-knowledge/src/gate.rs": "sha256-v1:70949ee383740554625bb5c6eab15de464351a2598db19f27c3efdeaa1cb4b7b",
         "crates/agent-knowledge/src/maintenance.rs": "sha256-v1:a35f1dd3f6e76b02c1549f7394f2d98c09dc17d363e1ecfacaab06d3e14cac02"
       },
-      "text": "sha256-v1:29347c827378948ed9746fc98cfcb8e2d623f3aee93c6221235f93c35b28bff2"
+      "text": "sha256-v1:f5059b4c60c714c7679abe6814e15942ad5068dd6be6c3016bbca6938499b533"
     },
     "section:[\"Repository knowledge delivery\",\"Maintenance\"]": {
       "dependencies": {

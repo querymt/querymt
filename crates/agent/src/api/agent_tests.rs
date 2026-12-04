@@ -3548,6 +3548,7 @@ async fn target_sees_only_its_server_skills_and_parent_sees_both() -> Result<()>
             skills_project_root: dir.path().to_path_buf(),
             workspace_service: None,
             repository_knowledge: None,
+            repository_retrieval_usable: Default::default(),
         },
         storage,
     )
@@ -5837,4 +5838,127 @@ async fn built_agent_reads_global_command_files_without_a_restart() -> Result<()
             .is_some()
     );
     Ok(())
+}
+
+// ── Repository knowledge for delegates (add-delegate-repository-knowledge) ──
+
+mod delegate_repository_knowledge {
+    use super::*;
+    use crate::config::{Config, ConfigSource, load_config};
+    use crate::prelude::AgentBuilder;
+    use crate::tools::builtins::REPOSITORY_TOOL_NAMES;
+
+    async fn infra() -> (AgentInfra, tempfile::TempDir) {
+        let (registry, dir) = empty_plugin_registry().expect("empty registry");
+        let storage = Arc::new(
+            crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+                .await
+                .expect("storage"),
+        );
+        (
+            AgentInfra {
+                plugin_registry: Arc::new(registry),
+                storage: Some(storage),
+                session_mcp_attachment_source: None,
+                event_fanout: None,
+            },
+            dir,
+        )
+    }
+
+    fn quorum_toml(repository_knowledge: &str, delegate: &str) -> String {
+        format!(
+            "[quorum]\ncwd = \".\"\n{repository_knowledge}\n\
+             [planner]\nprovider = \"p\"\nmodel = \"m\"\ntools = [\"delegate\", \"repo_knowledge_query\"]\n\n\
+             [[delegates]]\nid = \"explorer\"\nprovider = \"p\"\nmodel = \"m\"\n{delegate}\n"
+        )
+    }
+
+    #[allow(deprecated)]
+    async fn quorum_builder(toml: String) -> Result<AgentBuilder> {
+        let Config::Multi(config) = load_config(ConfigSource::Toml(toml)).await? else {
+            panic!("expected a quorum config");
+        };
+        Agent::builder_from_quorum_config(*config)
+    }
+
+    #[tokio::test]
+    async fn quorum_planner_with_listed_repository_tools_loads() -> Result<()> {
+        let toml = quorum_toml(
+            "[quorum.repository_knowledge]\nenabled = true\n",
+            "tools = [\"read_tool\", \"repo_knowledge_get\"]",
+        );
+        let (infra, _dir) = infra().await;
+        let agent = quorum_builder(toml).await?.infra(infra).build().await?;
+        agent.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn quorum_delegate_inherits_the_quorums_delivery_settings() -> Result<()> {
+        let toml = quorum_toml(
+            "[quorum.repository_knowledge]\nenabled = true\n\
+             [quorum.repository_knowledge.delivery]\norientation = true\n",
+            "[delegates.repository_knowledge.delivery]\nmax_cards = 1\n",
+        );
+        let (infra, _dir) = infra().await;
+        let agent = quorum_builder(toml).await?.infra(infra).build().await?;
+        let explorer = agent.delegate("explorer").expect("delegate");
+        let delivery = explorer
+            .config
+            .repository_delivery()
+            .expect("the feature is on");
+        assert!(delivery.orientation && !delivery.index_context);
+        assert_eq!(delivery.max_cards, 1);
+        assert_eq!((delivery.max_tokens, delivery.max_bytes), (600, 4096));
+        agent.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn builder_delegate_lists_a_repository_tool_while_the_feature_is_disabled() {
+        let (infra, _dir) = infra().await;
+        let err = Agent::builder()
+            .cwd("/tmp")
+            .provider("openai", "gpt-4")
+            .tools(["delegate"])
+            .delegate("explorer", |d| {
+                d.provider("openai", "gpt-4")
+                    .tools(["read_tool", "repo_knowledge_query"])
+            })
+            .infra(infra)
+            .build()
+            .await
+            .err()
+            .expect("the feature is off");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("explorer") && text.contains("repo_knowledge_query"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn root_agent_listing_repository_tools_still_loads_while_the_feature_is_disabled() {
+        let (infra, _dir) = infra().await;
+        let tools: Vec<&str> = ["read_tool"]
+            .into_iter()
+            .chain(REPOSITORY_TOOL_NAMES)
+            .collect();
+        let agent = Agent::builder()
+            .cwd("/tmp")
+            .provider("openai", "gpt-4")
+            .tools(tools)
+            .infra(infra)
+            .build()
+            .await
+            .expect("the root is not validated");
+        for name in REPOSITORY_TOOL_NAMES {
+            assert!(
+                agent.handle().config.tool_registry.find(name).is_none(),
+                "{name}"
+            );
+        }
+        agent.shutdown().await;
+    }
 }

@@ -56,6 +56,16 @@ retrieval. Each cited record is labeled by its evidence against current sources:
 `missing` (a supporting source vanished; only the citation and label are delivered, not the
 text). A failure to evaluate evidence reads as `unverified`.
 
+Delivery is decided per agent. The registry, index and limits are shared by a runtime, but each
+`AgentConfig` carries its effective delivery settings (`repository_delivery()`): the profile's
+`[agent.repository_knowledge.delivery]`, with a delegate's
+`RepositoryKnowledgeDeliveryOverride` (`settings.rs`, from
+`[delegates.repository_knowledge.delivery]`) applied by `apply`. Orientation, index context,
+the turn budget, post-compaction re-delivery and the session-start warm-up read those
+settings, so one delegate can receive cards while the root and the other delegates do not.
+Retrieval guidance is attached per agent; the "retrieval tools excluded" warning is logged
+only when no agent of the runtime can use `repo_knowledge_query` and `repo_knowledge_get`.
+
 `budget.rs` charges both stages to one per-turn allowance (two cards, 600 estimated
 tokens, 4 KiB) in stable order and refuses cards already represented in effective
 history. Delivery state is rebuilt from card provenance marks on resume and after

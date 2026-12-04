@@ -88,7 +88,7 @@ Delivery diagnostics (`registry.diagnostics()`) stay one set of counters per reg
 
 ### D5. The "retrieval tools excluded" warning asks the runtime, not the agent
 
-A runtime-scoped marker (`Arc<AtomicBool>`) is created in `AgentBuilder::build` next to the registry and handed to the root's `AgentConfigBuilder` and to `DelegateBuildParams`. `AgentConfigBuilder::build` sets it when the agent it builds has a registry and `knowledge::repository::policy::should_attach` holds for its tool registry and tool policy. `attach_policy` logs the warning only when the marker is unset.
+A runtime-scoped marker (`Arc<AtomicUsize>`, a count of the agents that can use both retrieval tools) is created in `AgentBuilder::build` next to the registry and handed to the root's `AgentConfigBuilder` and to `DelegateBuildParams`. `AgentConfigBuilder::build` increments it, and records on the built `AgentConfig` that it did (`counted_in_retrieval_usable`), when the agent it builds has a registry and `knowledge::repository::policy::should_attach` holds for its tool registry and tool policy. `attach_policy` logs the warning only when no agent other than the session's own is counted (`AgentConfig::another_agent_has_retrieval_tools`). A count rather than a boolean keeps the agent's own build-time contribution out of its own report, which the existing test below needs (it denies `repo_knowledge_get` on an already built configuration); see DEV-1.
 
 Configured members are built in `delegation/root.rs` `build_roster` before any session exists, so the marker is final by the time the first session is created. A member added at runtime sets it when it is built.
 

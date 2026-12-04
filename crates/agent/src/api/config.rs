@@ -1,7 +1,7 @@
 //! Delegate configuration for the simple builder API
 
 use crate::agent::core::AgentMode;
-use crate::config::{Permissions, SkillsConfig};
+use crate::config::{Permissions, RepositoryKnowledgeDeliveryOverride, SkillsConfig};
 use crate::delegation::member::{MemberBuildSpec, infer_required_capabilities, parse_tool_specs};
 use crate::delegation::roster::AgentId;
 use crate::worktree::DelegationIsolation;
@@ -127,6 +127,15 @@ impl DelegateConfigBuilder {
     /// non-`Inherit` value on the `delegate` tool call still wins.
     pub fn isolation(mut self, isolation: DelegationIsolation) -> Self {
         self.config.isolation = isolation;
+        self
+    }
+
+    /// Override the profile's automatic repository knowledge delivery for this
+    /// delegate. Keys that are unset inherit the profile's value. It has no
+    /// effect while repository knowledge is not enabled, and it never adds a
+    /// repository tool to [`Self::tools`].
+    pub fn repository_delivery(mut self, delivery: RepositoryKnowledgeDeliveryOverride) -> Self {
+        self.config.repository_delivery = delivery;
         self
     }
 

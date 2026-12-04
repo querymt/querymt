@@ -319,6 +319,27 @@ starts at 0 and increases by one for every successful add or remove.
 }
 ```
 
+A local member can also select the `repo_knowledge_*` tools and override the profile's
+automatic repository knowledge delivery for itself. Both need
+`[agent.repository_knowledge] enabled = true` on the runtime; see
+[Repository Knowledge](repository_knowledge.md#delegates):
+
+```json
+{
+  "method": "querymt/agents/add",
+  "params": {
+    "agent": {
+      "kind": "local",
+      "id": "scout",
+      "provider": "anthropic",
+      "model": "claude-haiku-4-5",
+      "tools": ["read_tool", "repo_knowledge_query", "repo_knowledge_get"],
+      "repository_knowledge": {"delivery": {"orientation": true, "max_cards": 1}}
+    }
+  }
+}
+```
+
 A remote member takes the keys of a `[[remote_agents]]` entry and needs a running
 mesh. The peer is not contacted when the member is added:
 
@@ -352,6 +373,10 @@ The request fails, naming the cause and leaving the roster unchanged, when:
 - a local member sets `peer` (only configured delegates can use peer routing);
 - a remote member is added to a runtime without a running mesh;
 - a local member is `isolated` and the runtime has no workspace service;
+- a local member selects a `repo_knowledge_*` tool and `[agent.repository_knowledge] enabled`
+  is not `true` (the error names the member, the tool and the key);
+- a local member's `repository_knowledge` has an unknown key (only `delivery` is accepted,
+  with `orientation`, `index_context`, `max_cards`, `max_tokens` and `max_bytes`);
 - a `system` part names a file. The runtime does not read files on a client's behalf;
   send the prompt text instead.
 

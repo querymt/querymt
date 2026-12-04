@@ -199,6 +199,16 @@ pub struct AgentConfig {
     /// the feature; no root is resolved until a session uses it.
     pub repository_knowledge:
         Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    /// This agent's effective automatic delivery settings: the profile's,
+    /// with the agent's own override applied. `None` without a registry.
+    pub repository_delivery:
+        Option<crate::knowledge::repository::settings::RepositoryKnowledgeDeliverySettings>,
+    /// Runtime-wide count of the agents that can use both retrieval tools,
+    /// shared by every agent built for the runtime.
+    pub(crate) repository_retrieval_usable: Arc<std::sync::atomic::AtomicUsize>,
+    /// Whether this agent counted itself in `repository_retrieval_usable`
+    /// when it was built.
+    pub(crate) counted_in_retrieval_usable: bool,
     /// Test seam: the context window `transition_before_llm_call` checks the
     /// prepared request against, in place of the model catalog's figure. The
     /// mock models of run-level tests are not in the catalog, so without it
@@ -434,6 +444,23 @@ impl AgentConfig {
         &self,
     ) -> Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>> {
         self.repository_knowledge.clone()
+    }
+
+    /// Effective automatic delivery settings of this agent; `None` when the
+    /// host did not enable repository knowledge.
+    pub fn repository_delivery(
+        &self,
+    ) -> Option<&crate::knowledge::repository::settings::RepositoryKnowledgeDeliverySettings> {
+        self.repository_delivery.as_ref()
+    }
+
+    /// Whether an agent of this runtime other than this one can use both
+    /// retrieval tools.
+    pub(crate) fn another_agent_has_retrieval_tools(&self) -> bool {
+        let count = self
+            .repository_retrieval_usable
+            .load(std::sync::atomic::Ordering::Relaxed);
+        count > usize::from(self.counted_in_retrieval_usable)
     }
 
     /// Managed worktree workspace service, when configured.

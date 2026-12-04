@@ -39,6 +39,13 @@ fields are described in the agent-config note; user documentation is
   and location (local handle or remote node). Members are built on first use and the roster
   can change while the runtime runs; the `delegate` tool and the orchestrator read the same
   snapshot.
+- Repository knowledge per member (`member.rs`): `available_local_tool_names` accepts the four
+  `repo_knowledge_*` names for every local member; `MemberBuildSpec::check_against` rejects an
+  inheriting member that selects one while the runtime has no repository registry
+  (`RosterError::RepositoryKnowledgeDisabled`), and the config loader does the same at load
+  time. `MemberBuildSpec::repository_delivery` (from `[delegates.repository_knowledge.delivery]`)
+  reaches the member's `AgentConfig::repository_delivery()` through `inherit_runtime`. All
+  members share the runtime's one registry; protocol (`.agents`) targets get none.
 - `DelegationSummarizer` (`summarizer.rs`): optional LLM call that writes an implementation
   brief from the parent history.
 - `DelegateModelOverrideStore` (`agent-core/src/delegation/model_overrides.rs`): per

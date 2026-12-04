@@ -28,7 +28,8 @@ class SubagentError(RuntimeError):
     ``code`` is one of ``invalid_id``, ``duplicate_id``, ``unknown_agent``,
     ``delegation_disabled`` (the root's ``tools`` must include ``delegate``),
     ``mesh_required``, ``peer_routing_unsupported``, ``file_prompt_part``,
-    ``isolation_without_workspace`` or ``build_failed``.
+    ``isolation_without_workspace``, ``repository_knowledge_disabled`` or
+    ``build_failed``.
     """
 
     code: str

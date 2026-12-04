@@ -75,12 +75,15 @@ After resolution the parts are all inline.
   parse as a `SnapshotPolicy`; delegate IDs must be unique; each delegate's MCP servers and
   permissions pass the checks above; peer delegates are checked as below; and a delegate with
   `isolation = "isolated"` requires `[agent.workspace] enabled = true`.
-  `[agent.delegation] max_parallel = 0` is a deserialization error (`NonZeroUsize`).
+  `[agent.delegation] max_parallel = 0` is a deserialization error (`NonZeroUsize`). A delegate
+  whose `tools` select a `repo_knowledge_*` tool while `[agent.repository_knowledge] enabled`
+  is false is rejected (`validate_delegate_repository_tools`); the root's `tools` are not checked.
 - **Peer delegates** (`validate_peer_delegates`, both shapes): a delegate with `peer`
   requires `[mesh] enabled = true`.
 - **Quorum delegate isolation** (`validate_delegate_isolation`): any delegate with
-  `isolation = "isolated"` requires `[quorum.workspace] enabled = true`. Both isolation
-  checks make the mistake surface at load rather than at the first delegation.
+  `isolation = "isolated"` requires `[quorum.workspace] enabled = true`, and a delegate that
+  selects a `repo_knowledge_*` tool requires `[quorum.repository_knowledge] enabled = true`.
+  These checks make the mistake surface at load rather than at the first delegation.
 
 ## Path anchoring
 
@@ -99,7 +102,8 @@ set to the config directory. Quorum configs anchor `quorum.workspace` and
 tool segments. A bare name never matches an MCP tool. `ToolSet` is the normalized set
 (built-in names plus per-server `All` or `Only`), with `contains` for a concrete `ToolRef` and
 `covers` for a selector. `resolve_tools` turns an agent's selectors plus global and delegate
-MCP lists into `ResolvedTools` and fails on an unknown built-in or MCP server name.
+MCP lists into `ResolvedTools` and fails on an unknown built-in or MCP server name. For delegates
+the known built-in names include the four `repo_knowledge_*` tools (`available_local_tool_names`).
 
 ## Approval permissions
 
@@ -121,8 +125,11 @@ used at runtime is in the delegation note.
 
 A `DelegateConfig` carries `id`, `provider`, `model`, `api_key`, `description`,
 `capabilities`, `tools`, `mode`, `system`, `parameters`, `mcp`, `middleware`, `execution`,
-`skills`, `permissions`, `peer` and `isolation`; the same entry shape is used by both config
-shapes.
+`skills`, `permissions`, `peer`, `isolation` and `repository_knowledge`
+(`DelegateRepositoryKnowledge`, whose only key `delivery` is a
+`RepositoryKnowledgeDeliveryOverride`: optional `orientation`, `index_context`, `max_cards`,
+`max_tokens` and `max_bytes` that replace the profile's delivery settings for that delegate);
+the same entry shape is used by both config shapes.
 
 ## Quorum shape (deprecated)
 
