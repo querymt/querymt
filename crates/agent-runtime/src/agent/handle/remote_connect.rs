@@ -146,6 +146,9 @@ tokio::task_local! {
     /// Makes the directory lookup of the test task that scopes it never
     /// complete. The flag records that the lookup was reached.
     static STALL_DIRECTORY_LOOKUP: Arc<std::sync::atomic::AtomicBool>;
+    /// Makes every history sync of a load in the test task that scopes it
+    /// fail as if the owner's connection closed. Counts the attempts.
+    static FAIL_HISTORY_SYNC: Arc<std::sync::atomic::AtomicUsize>;
 }
 
 /// Whether an already-installed attachment may satisfy a connect request.
@@ -805,26 +808,10 @@ impl LocalAgentHandle {
         session_id: &str,
         reason: RemoteConnectReason,
     ) -> Result<(), RemoteSessionConnectError> {
-        let Some(state) = self
-            .remote_connect_cooldowns
-            .lock()
-            .get(session_id)
-            .copied()
-        else {
+        let Some((state, remaining)) = self.connect_cooldown_remaining(session_id, reason) else {
             return Ok(());
         };
-        let wait = if reason == RemoteConnectReason::ExplicitReconnect {
-            state
-                .wait
-                .min(Duration::from_millis(EXPLICIT_RECONNECT_COOLDOWN_MAX_MS))
-        } else {
-            state.wait
-        };
-        let elapsed = state.failed_at.elapsed();
-        if elapsed >= wait {
-            return Ok(());
-        }
-        let retry_after_ms = (wait - elapsed).as_millis() as u64;
+        let retry_after_ms = (remaining.as_millis() as u64).max(1);
         log::debug!(
             "remote session {} connect: cooling down after {} failures (reason={}, retry in {}ms)",
             session_id,
@@ -837,6 +824,38 @@ impl LocalAgentHandle {
             retry_after_ms,
             owner_unreachable: state.owner_unreachable,
         })
+    }
+
+    /// The session's cooldown entry and the time left of it for a connect
+    /// with `reason`; `None` when the session is not cooling down. The lock
+    /// is released before returning, so callers never hold it across an
+    /// `.await`.
+    fn connect_cooldown_remaining(
+        &self,
+        session_id: &str,
+        reason: RemoteConnectReason,
+    ) -> Option<(ConnectCooldown, Duration)> {
+        let state = self
+            .remote_connect_cooldowns
+            .lock()
+            .get(session_id)
+            .copied()?;
+        let wait = if reason == RemoteConnectReason::ExplicitReconnect {
+            state
+                .wait
+                .min(Duration::from_millis(EXPLICIT_RECONNECT_COOLDOWN_MAX_MS))
+        } else {
+            state.wait
+        };
+        let remaining = wait.checked_sub(state.failed_at.elapsed())?;
+        (!remaining.is_zero()).then_some((state, remaining))
+    }
+
+    /// How long a load of `session_id` is refused connects for, after a
+    /// failed connect: the time the session's cooldown has left.
+    pub(crate) fn load_retry_after(&self, session_id: &str) -> Option<Duration> {
+        self.connect_cooldown_remaining(session_id, RemoteConnectReason::Open)
+            .map(|(_, remaining)| remaining)
     }
 
     /// The recovery behind the gate. `scope` is taken (and finished by the
@@ -1718,6 +1737,19 @@ impl LocalAgentHandle {
         connected: &ConnectedRemoteSession,
         windowed: bool,
     ) -> Result<(), crate::error::AgentError> {
+        #[cfg(test)]
+        if FAIL_HISTORY_SYNC
+            .try_with(|attempts| attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+            .is_ok()
+        {
+            return Err(crate::error::AgentError::from_transport_failure(
+                RemoteTransportFailure::new(
+                    querymt_remote::RemoteTransportFailureKind::ConnectionClosed,
+                    querymt_remote::DeliveryCertainty::NotDelivered,
+                    "history request failed",
+                ),
+            ));
+        }
         let Some(bookmark) = connected.bookmark.as_ref() else {
             return Ok(());
         };
@@ -4046,6 +4078,283 @@ mod tests {
             "{fields:?}"
         );
         assert!(fields.contains_key("error"), "{fields:?}");
+        fixture.clean_up().await;
+    }
+
+    // ── Attachment state of a load, last-known options ──────────────────
+
+    async fn load_response(fixture: &RestartingOwner) -> crate::acp::protocol::LoadSessionResponse {
+        use crate::send_agent::SendAgent;
+        SendAgent::load_session(
+            &*fixture.viewer,
+            crate::acp::protocol::LoadSessionRequest::new(
+                fixture.session_id.clone(),
+                std::path::PathBuf::new(),
+            ),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("load of the remote session failed: {error:?}"))
+    }
+
+    /// `_meta.querymt.remoteAttachment` of a load response.
+    fn remote_attachment(
+        response: &crate::acp::protocol::LoadSessionResponse,
+    ) -> Option<serde_json::Value> {
+        response
+            .meta
+            .as_ref()?
+            .get(crate::acp::shared::QUERYMT_META_NAMESPACE)?
+            .get("remoteAttachment")
+            .cloned()
+    }
+
+    #[tokio::test]
+    async fn load_of_a_reachable_remote_session_reports_attached() {
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+
+        let response = load_response(&fixture).await;
+
+        let state = remote_attachment(&response).expect("a remote load reports its attachment");
+        assert_eq!(state["state"], "attached", "{state}");
+        assert_eq!(state["nodeId"], fixture.mesh.peer_id().to_string());
+        assert_eq!(state["nodeLabel"], "test-node");
+        assert!(state.get("reason").is_none() && state.get("retryAfterMs").is_none());
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn load_with_the_owner_unreachable_reports_detached() {
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+        fixture.stop_owner_actor().await;
+
+        let response = load_response(&fixture).await;
+
+        let state = remote_attachment(&response).expect("a remote load reports its attachment");
+        assert_eq!(state["state"], "detached", "{state}");
+        assert_eq!(state["reason"], "owner_unreachable");
+        assert_eq!(state["nodeId"], fixture.mesh.peer_id().to_string());
+        let snapshot = &response.meta.as_ref().unwrap()
+            [crate::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY];
+        assert_eq!(snapshot["history"]["stale"], true, "{snapshot}");
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn load_during_a_connect_cooldown_reports_when_to_retry() {
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+        fixture.stop_owner_actor().await;
+        load_response(&fixture).await;
+
+        let response = load_response(&fixture).await;
+
+        let state = remote_attachment(&response).expect("a remote load reports its attachment");
+        assert_eq!(state["state"], "detached", "{state}");
+        assert!(
+            state["retryAfterMs"].as_u64().is_some_and(|ms| ms > 0),
+            "{state}"
+        );
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn local_session_has_no_attachment_state() {
+        use crate::session::domain_schedule::ScheduleOrigin;
+
+        let (handle, _storage, tmp) = handle_with_real_storage().await;
+        let session = handle
+            .config
+            .provider
+            .create_peer_session(
+                ScheduleOrigin::Peer {
+                    host: "owner".into(),
+                    peer: "creator".into(),
+                },
+                &handle.config.execution_config_snapshot(),
+            )
+            .await
+            .unwrap();
+        let response = handle
+            .load_session(crate::acp::protocol::LoadSessionRequest::new(
+                session.session().public_id.clone(),
+                tmp.path().to_owned(),
+            ))
+            .await
+            .unwrap();
+
+        assert!(remote_attachment(&response).is_none());
+    }
+
+    impl RestartingOwner {
+        /// The owner records a configuration and a model change, and the
+        /// viewer's local copy takes them over.
+        async fn record_owner_config(&self) {
+            for kind in [
+                AgentEventKind::SessionConfigChanged {
+                    mode: crate::agent::core::AgentMode::Plan,
+                    reasoning_effort: Some("high".into()),
+                },
+                AgentEventKind::ProviderChanged {
+                    provider: "anthropic".into(),
+                    model: "claude-sonnet-4".into(),
+                    config_id: 1,
+                    context_limit: None,
+                    provider_node_id: Some("nas".into()),
+                },
+            ] {
+                self.owner
+                    .config
+                    .emit_event_persisted(&self.session_id, kind)
+                    .await
+                    .unwrap();
+            }
+            // Only a reused attachment pulls the owner's new events on a
+            // sync: for the fresh `first` attachment the sync just waits on a
+            // backfill that is already done, and the events would arrive
+            // through the live relay, racing the detach that follows.
+            let connected = self
+                .viewer
+                .ensure_remote_session_connected(&self.session_id, None, RemoteConnectReason::Open)
+                .await
+                .unwrap();
+            assert_eq!(connected.outcome, RemoteConnectOutcome::Reused);
+            self.viewer
+                .sync_remote_for_load(&self.session_id, &connected, false)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn detached_load_shows_the_last_model() {
+        let fixture = RestartingOwner::attached().await;
+        fixture.record_owner_config().await;
+        fixture.detach_viewer().await;
+        fixture.stop_owner_actor().await;
+
+        let response = load_response(&fixture).await;
+        let config = response.config_options.clone().unwrap_or_default();
+
+        assert_eq!(remote_attachment(&response).unwrap()["state"], "detached");
+        assert_eq!(option_value(&config, "mode"), "plan");
+        assert_eq!(option_value(&config, "reasoning_effort"), "high");
+        assert_eq!(option_value(&config, "model"), "anthropic/claude-sonnet-4");
+        let options = serde_json::to_value(&config).unwrap();
+        let model = options
+            .as_array()
+            .and_then(|list| list.iter().find(|option| option["id"] == "model"))
+            .unwrap();
+        assert_eq!(model["_meta"]["querymt"]["modelEntry"]["node_id"], "nas");
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn detached_load_without_recorded_configuration() {
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+        fixture.stop_owner_actor().await;
+
+        let response = load_response(&fixture).await;
+
+        assert_eq!(remote_attachment(&response).unwrap()["state"], "detached");
+        assert!(
+            response
+                .config_options
+                .is_none_or(|options| options.is_empty())
+        );
+        fixture.clean_up().await;
+    }
+
+    /// The attachment is installed but the owner fails the history request,
+    /// so the transcript is the local copy: the load is attached and stale.
+    #[tokio::test]
+    async fn history_sync_fails_on_a_working_attachment() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let fixture = RestartingOwner::attached().await;
+        let attempts = Arc::new(AtomicUsize::new(0));
+
+        let response = FAIL_HISTORY_SYNC
+            .scope(attempts.clone(), load_response(&fixture))
+            .await;
+
+        assert!(
+            attempts.load(Ordering::SeqCst) >= 1,
+            "the history sync was attempted"
+        );
+        let state = remote_attachment(&response).expect("a remote load reports its attachment");
+        assert_eq!(state["state"], "attached", "{state}");
+        let snapshot = &response.meta.as_ref().unwrap()
+            [crate::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY];
+        assert_eq!(snapshot["history"]["stale"], true, "{snapshot}");
+        fixture.installed().await;
+        fixture.clean_up().await;
+    }
+
+    /// `_querymt/remote/attachSession` over the extension dispatcher.
+    async fn attach_session(fixture: &RestartingOwner) -> serde_json::Value {
+        let params = serde_json::json!({
+            "session_id": fixture.session_id,
+            "node_id": fixture.mesh.peer_id().to_string(),
+        });
+        let request = ExtRequest::new(
+            "querymt/remote/attachSession",
+            Arc::from(serde_json::value::RawValue::from_string(params.to_string()).unwrap()),
+        );
+        let response = fixture
+            .viewer
+            .handle_ext_method(request)
+            .await
+            .unwrap_or_else(|error| panic!("attachSession failed: {error:?}"));
+        serde_json::from_str(response.0.get()).expect("attachSession answers JSON")
+    }
+
+    #[tokio::test]
+    async fn attach_while_the_owner_is_still_unreachable() {
+        let fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+        fixture.stop_owner_actor().await;
+
+        let info = attach_session(&fixture).await;
+
+        assert_eq!(info["attached"], false, "{info}");
+        assert!(
+            fixture
+                .viewer
+                .registry
+                .lock()
+                .await
+                .get(&fixture.session_id)
+                .is_none(),
+            "no attachment is installed"
+        );
+        fixture.clean_up().await;
+    }
+
+    #[tokio::test]
+    async fn attach_after_the_owner_is_back() {
+        let mut fixture = RestartingOwner::attached().await;
+        fixture.detach_viewer().await;
+        fixture.stop_owner_actor().await;
+        let detached = load_response(&fixture).await;
+        assert_eq!(remote_attachment(&detached).unwrap()["state"], "detached");
+
+        fixture.restart_owner().await;
+        // The failed open started a cooldown; the test does not wait it out.
+        fixture.viewer.remote_connect_cooldowns.lock().clear();
+        let info = attach_session(&fixture).await;
+
+        assert_eq!(info["attached"], true, "{info}");
+        let options = info["config_options"].as_array().expect("options");
+        for id in ["mode", "reasoning_effort", "model"] {
+            assert!(
+                options.iter().any(|option| option["id"] == id),
+                "option {id} in {info}"
+            );
+        }
+        fixture.installed().await;
         fixture.clean_up().await;
     }
 

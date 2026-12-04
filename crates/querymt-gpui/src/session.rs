@@ -10,6 +10,13 @@ use serde_json::Value;
 
 use crate::usage::{Accounting, Breakdown};
 
+// A monotonic clock on every target: `std::time::Instant::now` panics in
+// the browser build.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use std::time::Instant;
+#[cfg(target_family = "wasm")]
+pub(crate) use web_time::Instant;
+
 pub(crate) mod commands;
 #[cfg(test)]
 mod golden;
@@ -543,6 +550,28 @@ pub enum ItemKind {
     },
     /// Context-compaction boundary (desktop `SessionCompactionDivider`).
     Compaction(Box<Compaction>),
+    /// A slash command the agent runs itself: the reply of a command, or a
+    /// prompt that names one and has no answer yet.
+    Command {
+        /// Command name without the slash.
+        name: String,
+        /// The trimmed text after the name; empty when there is none.
+        arguments: String,
+        /// The reply text (a JSON object or array indented) or the sending
+        /// error; empty while `Running`.
+        output: String,
+        state: CommandState,
+    },
+}
+
+/// Progress of a command row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandState {
+    /// Sent; the agent has not answered yet.
+    Running,
+    Done,
+    /// The agent refused or failed it (an error code), or sending failed.
+    Failed,
 }
 
 /// The slash command behind a user message: what the model received instead
@@ -966,6 +995,10 @@ pub struct SessionView {
     pub after_load_notice: Option<String>,
     /// The agent serves this session read-only (`_meta.querymt.sessionAccess`).
     pub access: Option<SessionAccess>,
+    /// The session's owner node and whether the agent is attached to it, as
+    /// the last load said (`_meta.querymt.remoteAttachment`); `None` for a
+    /// local session or a load that did not say.
+    pub remote_link: Option<RemoteLink>,
     /// Inputs waiting for the next flush (a burst of chunks is one batch), or
     /// for a background load to finish; always applied in arrival order.
     queue: Vec<querymt_agent_session_core::input::SessionInput>,
@@ -1050,6 +1083,64 @@ impl SessionAccess {
             }
             _ => "This conversation is read-only.",
         }
+    }
+}
+
+/// A remote session's connection to its owner node, as its load reported it
+/// (`_meta.querymt.remoteAttachment`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteLink {
+    pub node_id: String,
+    pub node_label: Option<String>,
+    /// Set while the agent serves the session from its local copy.
+    pub detached: Option<Detached>,
+}
+
+/// A load served from the local copy because the owner did not answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detached {
+    /// How long after the load the agent refuses connects (`retryAfterMs`).
+    pub retry_after: Option<std::time::Duration>,
+    /// When the load that reported this arrived.
+    pub loaded_at: Instant,
+    /// A manual reconnect found the owner still unreachable.
+    pub still_unreachable: bool,
+}
+
+impl RemoteLink {
+    /// `_meta.querymt.remoteAttachment` of a `session/load` response. An
+    /// unknown `state` is not guessed: it parses as `None`.
+    pub fn parse(response: &Value) -> Option<Self> {
+        let attachment = response.pointer("/_meta/querymt/remoteAttachment")?;
+        let text = |key: &str| {
+            attachment
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .map(str::to_owned)
+        };
+        let detached = match attachment.get("state").and_then(Value::as_str)? {
+            "attached" => None,
+            "detached" => Some(Detached {
+                retry_after: attachment
+                    .get("retryAfterMs")
+                    .and_then(Value::as_u64)
+                    .map(std::time::Duration::from_millis),
+                loaded_at: Instant::now(),
+                still_unreachable: false,
+            }),
+            _ => return None,
+        };
+        Some(Self {
+            node_id: text("nodeId")?,
+            node_label: text("nodeLabel"),
+            detached,
+        })
+    }
+
+    /// The node as the user knows it: its label, else its id.
+    pub fn node_name(&self) -> &str {
+        self.node_label.as_deref().unwrap_or(&self.node_id)
     }
 }
 
@@ -1199,8 +1290,8 @@ mod diff_tests {
 
 #[cfg(test)]
 pub(crate) mod undo_tests {
-    use super::UndoFrame;
-    use serde_json::json;
+    use super::{RemoteLink, UndoFrame};
+    use serde_json::{Value, json};
 
     /// Edit tool call `id` changing `path` from `old` to `new`.
     pub(crate) fn edit(id: &str, path: &str, old: &str, new: &str) -> serde_json::Value {
@@ -1227,6 +1318,57 @@ pub(crate) mod undo_tests {
         // Only an explicit read-only grant counts.
         assert_eq!(load(json!({ "mode": "read_write" })), None);
         assert_eq!(SessionAccess::parse(&json!({})), None);
+    }
+
+    fn remote_response(attachment: Value) -> Value {
+        json!({ "_meta": { "querymt": { "remoteAttachment": attachment } } })
+    }
+
+    #[test]
+    fn remote_link_parses_detached_with_retry() {
+        let link = RemoteLink::parse(&remote_response(json!({
+            "state": "detached",
+            "reason": "owner_unreachable",
+            "nodeId": "12D3KooWabc",
+            "nodeLabel": "nas",
+            "retryAfterMs": 60000,
+        })))
+        .expect("a detached link");
+        assert_eq!(link.node_name(), "nas");
+        let detached = link.detached.expect("detached");
+        assert_eq!(
+            detached.retry_after,
+            Some(std::time::Duration::from_secs(60))
+        );
+        assert!(!detached.still_unreachable);
+    }
+
+    #[test]
+    fn remote_link_parses_attached() {
+        let link = RemoteLink::parse(&remote_response(json!({
+            "state": "attached",
+            "nodeId": "12D3KooWabc",
+        })))
+        .expect("an attached link");
+        assert_eq!(link.detached, None);
+        assert_eq!(link.node_name(), "12D3KooWabc", "no label: the id names it");
+    }
+
+    #[test]
+    fn remote_link_ignores_unknown_state() {
+        let unknown = remote_response(json!({ "state": "hibernating", "nodeId": "n" }));
+        assert_eq!(RemoteLink::parse(&unknown), None);
+        let no_node = remote_response(json!({ "state": "detached" }));
+        assert_eq!(RemoteLink::parse(&no_node), None);
+    }
+
+    #[test]
+    fn remote_link_absent_for_local_session() {
+        assert_eq!(RemoteLink::parse(&json!({})), None);
+        assert_eq!(
+            RemoteLink::parse(&json!({ "_meta": { "querymt": {} } })),
+            None
+        );
     }
 
     #[test]

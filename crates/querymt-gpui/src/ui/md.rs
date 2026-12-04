@@ -1539,7 +1539,7 @@ impl RenderOnce for TableCard {
                         .top(px(4.))
                         .right(px(4.))
                         .rounded(px(6.))
-                        .bg(p.surface)
+                        .bg(kit::overlay_fill(&p))
                         .opacity(opacity)
                         .child(button),
                 )

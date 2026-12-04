@@ -34,6 +34,7 @@ pub(crate) struct Indexes {
     pub user: BTreeMap<String, i64>,
     pub prompt: BTreeMap<String, i64>,
     pub compaction: BTreeMap<String, i64>,
+    pub command_reply: BTreeMap<String, i64>,
     pub reasoning: BTreeMap<(String, String), i64>,
 }
 
@@ -220,7 +221,10 @@ impl Store {
     /// reports none) a user message or a compaction opens a turn and other
     /// entries join the last one.
     pub(crate) fn push(&mut self, id: String, kind: EntryKind, hint: TurnHint) -> i64 {
-        let opens_turn = matches!(kind, EntryKind::UserMessage(_) | EntryKind::Compaction(_));
+        let opens_turn = matches!(
+            kind,
+            EntryKind::UserMessage(_) | EntryKind::Compaction(_) | EntryKind::CommandReply(_)
+        );
         let key = self.hi;
         self.hi += 1;
         self.rev += 1;
@@ -279,6 +283,11 @@ impl Store {
 
     pub(crate) fn kind(&self, key: i64) -> Option<&EntryKind> {
         self.items.get(&key).map(|slot| &slot.entry.kind)
+    }
+
+    /// Id of the turn that holds the entry stored under `key`.
+    pub(crate) fn turn_of(&self, key: i64) -> Option<&str> {
+        self.items.get(&key).map(|slot| slot.turn.as_str())
     }
 
     /// Id of the entry stored under `key`.
@@ -404,6 +413,7 @@ impl Store {
         merge(&mut self.idx.user, other.idx.user, shift);
         merge(&mut self.idx.prompt, other.idx.prompt, shift);
         merge(&mut self.idx.compaction, other.idx.compaction, shift);
+        merge(&mut self.idx.command_reply, other.idx.command_reply, shift);
         merge(&mut self.idx.reasoning, other.idx.reasoning, shift);
         merge(
             &mut self.by_entry,

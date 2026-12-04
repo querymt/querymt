@@ -171,17 +171,30 @@ impl LocalAgentHandle {
                     snapshot,
                     profile,
                     config_options,
-                    attached: true,
+                    attachment: RemoteAttachment::Attached,
                 }),
                 Err(RemoteLoadError::Failed(error)) => Err(error),
                 Err(RemoteLoadError::Connect(error)) => {
+                    let refused_at = std::time::Instant::now();
                     let stale = if error.owner_unreachable() {
                         self.stale_remote_snapshot(session_id, window).await?
                     } else {
                         None
                     };
                     match stale {
-                        Some(snapshot) => {
+                        Some((snapshot, config_options)) => {
+                            // A refused connect carries its own wait, less the
+                            // time the local copy took; after a fresh failure
+                            // the cooldown entry holds it.
+                            let retry_after = match &error {
+                                super::remote_connect::RemoteSessionConnectError::CoolingDown {
+                                    retry_after_ms,
+                                    ..
+                                } => std::time::Duration::from_millis(*retry_after_ms)
+                                    .checked_sub(refused_at.elapsed())
+                                    .filter(|wait| !wait.is_zero()),
+                                _ => self.load_retry_after(session_id),
+                            };
                             // Nothing is attached: changes to the session
                             // connect on demand, and the load says so.
                             tracing::warn!(
@@ -193,8 +206,11 @@ impl LocalAgentHandle {
                             Ok(OpenedRemoteSession {
                                 snapshot,
                                 profile: None,
-                                config_options: Vec::new(),
-                                attached: false,
+                                config_options,
+                                attachment: RemoteAttachment::Detached {
+                                    reason: DetachReason::OwnerUnreachable,
+                                    retry_after,
+                                },
                             })
                         }
                         None => Err(error.to_acp_error()),
@@ -440,13 +456,21 @@ impl LocalAgentHandle {
     }
 
     /// A snapshot served purely from the local copy when the owner cannot be
-    /// reached at all; `None` when the requested window is not already local.
+    /// reached at all, with the configuration options the local copy last
+    /// recorded (empty unless it holds mode, effort and model); `None` when
+    /// the requested window is not already local.
     #[cfg(feature = "remote")]
     pub(crate) async fn stale_remote_snapshot(
         &self,
         session_id: &str,
         window: Option<crate::session::history_window::LoadWindow>,
-    ) -> Result<Option<serde_json::Value>, agent_client_protocol::Error> {
+    ) -> Result<
+        Option<(
+            serde_json::Value,
+            Vec<crate::acp::protocol::SessionConfigOption>,
+        )>,
+        agent_client_protocol::Error,
+    > {
         use crate::error::AgentError;
         let offline =
             AgentError::from_transport_failure(querymt_remote::RemoteTransportFailure::new(
@@ -463,10 +487,62 @@ impl LocalAgentHandle {
             )
             .await
         {
-            Ok(snapshot) => Ok(Some(snapshot)),
+            Ok(snapshot) => {
+                let config_options = self.last_known_config_options(session_id).await;
+                Ok(Some((snapshot, config_options)))
+            }
             Err(error) if AgentError::is_acp_mesh_access_denied(&error) => Err(error),
             Err(_) => Ok(None),
         }
+    }
+
+    /// The configuration options the local copy of a remote session last
+    /// recorded: its journal folded through the config projection. Empty when
+    /// the copy does not hold mode, reasoning effort and model.
+    #[cfg(feature = "remote")]
+    async fn last_known_config_options(
+        &self,
+        session_id: &str,
+    ) -> Vec<crate::acp::protocol::SessionConfigOption> {
+        use crate::session::config_projection::SessionConfigProjection;
+        let bookmark = match self
+            .config
+            .provider
+            .history_store()
+            .get_remote_session_bookmark(session_id)
+            .await
+        {
+            Ok(Some(bookmark)) => bookmark,
+            Ok(None) => return Vec::new(),
+            Err(error) => {
+                tracing::warn!(session_id, %error, "could not read the bookmark for last-known options");
+                return Vec::new();
+            }
+        };
+        let history = match self
+            .config
+            .event_sink
+            .journal()
+            .load_remote_history(session_id, &bookmark.node_id)
+            .await
+        {
+            Ok(history) => history,
+            Err(error) => {
+                tracing::warn!(session_id, %error, "could not read the local copy for last-known options");
+                return Vec::new();
+            }
+        };
+        history
+            .into_iter()
+            .fold(
+                SessionConfigProjection::default(),
+                |mut projection, (_, durable)| {
+                    projection.observe(&querymt_agent_core::events::AgentEvent::from(durable).kind);
+                    projection
+                },
+            )
+            .snapshot()
+            .unwrap_or_default()
     }
 
     /// Build the load snapshot of a remote session from the local journal,
@@ -680,8 +756,94 @@ pub(crate) struct OpenedRemoteSession {
     pub(crate) profile: Option<Option<crate::agent::remote::RemoteSessionProfile>>,
     /// The owner's configuration; empty when it was unavailable.
     pub(crate) config_options: Vec<crate::acp::protocol::SessionConfigOption>,
-    /// `false` when the owner was unreachable and a local copy was served.
-    pub(crate) attached: bool,
+    /// Whether the owner's attachment is installed.
+    pub(crate) attachment: RemoteAttachment,
+}
+
+/// Whether a loaded remote session is attached to its owner.
+#[cfg(feature = "remote")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemoteAttachment {
+    Attached,
+    /// The owner did not answer and the local copy was served.
+    Detached {
+        reason: DetachReason,
+        /// How long the agent refuses connects to the session, when it is
+        /// cooling down after failed connects.
+        retry_after: Option<std::time::Duration>,
+    },
+}
+
+#[cfg(feature = "remote")]
+impl RemoteAttachment {
+    pub(crate) fn is_attached(&self) -> bool {
+        matches!(self, Self::Attached)
+    }
+}
+
+/// Why a loaded remote session is detached.
+#[cfg(feature = "remote")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DetachReason {
+    OwnerUnreachable,
+}
+
+/// `_meta.querymt.remoteAttachment` of a `session/load` response.
+#[cfg(feature = "remote")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoteAttachmentMeta {
+    state: AttachmentState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<DetachReasonMeta>,
+    node_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    node_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_after_ms: Option<u64>,
+}
+
+#[cfg(feature = "remote")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum AttachmentState {
+    Attached,
+    Detached,
+}
+
+#[cfg(feature = "remote")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DetachReasonMeta {
+    OwnerUnreachable,
+}
+
+#[cfg(feature = "remote")]
+impl RemoteAttachmentMeta {
+    pub(crate) fn new(
+        attachment: RemoteAttachment,
+        node_id: impl Into<String>,
+        node_label: Option<String>,
+    ) -> Self {
+        let (state, reason, retry_after_ms) = match attachment {
+            RemoteAttachment::Attached => (AttachmentState::Attached, None, None),
+            RemoteAttachment::Detached {
+                reason: DetachReason::OwnerUnreachable,
+                retry_after,
+            } => (
+                AttachmentState::Detached,
+                Some(DetachReasonMeta::OwnerUnreachable),
+                retry_after.map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
+            ),
+        };
+        Self {
+            state,
+            reason,
+            node_id: node_id.into(),
+            node_label,
+            retry_after_ms,
+        }
+    }
 }
 
 /// A reference to a mesh node's node manager.
@@ -841,5 +1003,50 @@ mod join_tests {
         )
         .await;
         assert!(result.is_err());
+    }
+}
+
+#[cfg(all(test, feature = "remote"))]
+mod remote_attachment_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn remote_attachment_meta_omits_empty_fields() {
+        let attached = RemoteAttachmentMeta::new(RemoteAttachment::Attached, "12D3KooWabc", None);
+        assert_eq!(
+            serde_json::to_value(attached).unwrap(),
+            serde_json::json!({ "state": "attached", "nodeId": "12D3KooWabc" })
+        );
+
+        let detached = RemoteAttachmentMeta::new(
+            RemoteAttachment::Detached {
+                reason: DetachReason::OwnerUnreachable,
+                retry_after: Some(Duration::from_millis(1_500)),
+            },
+            "12D3KooWabc",
+            Some("nas".into()),
+        );
+        assert_eq!(
+            serde_json::to_value(detached).unwrap(),
+            serde_json::json!({
+                "state": "detached",
+                "reason": "owner_unreachable",
+                "nodeId": "12D3KooWabc",
+                "nodeLabel": "nas",
+                "retryAfterMs": 1500,
+            })
+        );
+
+        let no_wait = RemoteAttachmentMeta::new(
+            RemoteAttachment::Detached {
+                reason: DetachReason::OwnerUnreachable,
+                retry_after: None,
+            },
+            "n",
+            None,
+        );
+        let value = serde_json::to_value(no_wait).unwrap();
+        assert!(value.get("retryAfterMs").is_none() && value.get("nodeLabel").is_none());
     }
 }

@@ -88,16 +88,13 @@ runs:
       with:
         target: ${{ inputs.target }}
 
-    # Registry and git downloads only (`cache-targets: false`), so every variant of
-    # every native provider can share one entry per OS/arch instead of storing its
-    # own copy under a per-target, per-feature key (about 37 entries). Only the
-    # default branch saves: tag refs can never restore each other's caches.
-    - name: Cache Cargo dependencies
-      uses: swatinem/rust-cache@v2
-      with:
-        shared-key: native-registry
-        cache-targets: "false"
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+    # No rust-cache step on purpose. Even registry-only (`cache-targets: false`),
+    # each entry was about 1.3 GB: `~/.cargo/git/db` holds full clones of the git
+    # dependencies (mistral.rs, llama-cpp-rs, izwi). rust-cache also keys on the
+    # build environment, so the variants (default, CUDA, ROCm, Vulkan, Metal, ...)
+    # wrote several entries per OS/arch. Together they filled the 10 GB repository
+    # cache and evicted the test caches pull requests restore. Re-downloading
+    # costs a few minutes in jobs that take 15 minutes to over 2 hours.
 
     # ── CUDA steps (conditional) ──────────────────────────────────────────
 

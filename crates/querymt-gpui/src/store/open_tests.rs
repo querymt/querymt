@@ -2328,3 +2328,166 @@ mod mode_models {
         assert_eq!(picked(cx, &agent, "plan").as_deref(), Some("gpt-5"));
     }
 }
+
+// ---- detached remote sessions (show-detached-remote-sessions) -------------
+
+mod detached {
+    use gpui_kit::{Entity, TestAppContext};
+    use serde_json::{Value, json};
+
+    use super::{Agent, transcript};
+    use crate::session::open::OpenSession;
+
+    /// The agent lists `querymt/remote/attachSession`.
+    fn enable(cx: &mut TestAppContext, agent: &Agent) {
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent").capabilities =
+                    Some(json!({ "methods": ["querymt/remote/attachSession"] }));
+            })
+        });
+    }
+
+    /// A `session/load` response of a session whose owner did not answer.
+    fn detached_load(label: Option<&str>, retry_after_ms: Option<u64>) -> Value {
+        let mut attachment = json!({
+            "state": "detached",
+            "reason": "owner_unreachable",
+            "nodeId": "12D3KooWabc",
+        });
+        if let Some(label) = label {
+            attachment["nodeLabel"] = json!(label);
+        }
+        if let Some(ms) = retry_after_ms {
+            attachment["retryAfterMs"] = json!(ms);
+        }
+        json!({ "_meta": { "querymt": { "remoteAttachment": attachment } } })
+    }
+
+    fn model_options(model: &str) -> Value {
+        json!([{ "id": "model", "name": "Model", "type": "select", "currentValue": model,
+            "options": [] }])
+    }
+
+    /// Open `session` on an agent that can reconnect, answering its load as
+    /// detached.
+    fn open(cx: &mut TestAppContext, agent: &Agent, session: &str) -> Entity<OpenSession> {
+        enable(cx, agent);
+        let open = agent.open(cx, session);
+        let loads: Vec<Value> = agent
+            .sent(cx)
+            .into_iter()
+            .filter(|r| r["method"] == "session/load")
+            .collect();
+        assert_eq!(loads.len(), 1);
+        agent.reply(cx, &loads[0], detached_load(Some("nas"), None));
+        assert!(is_detached(cx, &open));
+        open
+    }
+
+    fn is_detached(cx: &mut TestAppContext, open: &Entity<OpenSession>) -> bool {
+        open.read_with(cx, |o, _| {
+            o.view
+                .remote_link
+                .as_ref()
+                .is_some_and(|link| link.detached.is_some())
+        })
+    }
+
+    #[gpui_kit::test]
+    fn model_change_reconnects_the_session(cx: &mut TestAppContext) {
+        let agent = Agent::new(cx);
+        let open = open(cx, &agent, "s");
+
+        open.update(cx, |o, cx| o.set_option("model", "m2", None, None, cx));
+        let sent = agent.sent(cx);
+        let change = sent
+            .iter()
+            .find(|r| r["method"] == "session/set_config_option")
+            .expect("the change is sent");
+        agent.reply(cx, change, json!({ "configOptions": model_options("m2") }));
+
+        assert!(!is_detached(cx, &open), "the change connected the owner");
+        assert_eq!(
+            open.read_with(cx, |o, _| o.view.model.clone()).as_deref(),
+            Some("m2")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn failed_change_keeps_the_notice(cx: &mut TestAppContext) {
+        let agent = Agent::new(cx);
+        let open = open(cx, &agent, "s");
+
+        open.update(cx, |o, cx| o.set_option("mode", "plan", None, None, cx));
+        let sent = agent.sent(cx);
+        let change = sent
+            .iter()
+            .find(|r| r["method"] == "session/set_config_option")
+            .expect("the change is sent");
+        agent.rpc.handle(
+            &json!({ "id": change["id"], "error": { "code": -32000,
+                "message": "remote connect failed" } })
+            .to_string(),
+        );
+        cx.run_until_parked();
+
+        assert!(is_detached(cx, &open), "the owner is still not connected");
+        let shown = transcript(cx, &open);
+        assert!(shown.contains("Could not change mode"), "{shown}");
+    }
+
+    #[gpui_kit::test]
+    fn a_prompt_that_succeeds_clears_the_notice(cx: &mut TestAppContext) {
+        let agent = Agent::new(cx);
+        let open = open(cx, &agent, "s");
+
+        open.update(cx, |o, cx| {
+            o.start_prompt(&[json!({ "type": "text", "text": "hi" })], cx)
+        });
+        let sent = agent.sent(cx);
+        let prompt = sent
+            .iter()
+            .find(|r| r["method"] == "session/prompt")
+            .expect("the prompt is sent");
+        agent.reply(cx, prompt, json!({ "stopReason": "end_turn" }));
+
+        assert!(!is_detached(cx, &open));
+    }
+
+    /// The automatic gate with an injected clock: nothing sleeps.
+    #[gpui_kit::test]
+    fn automatic_reconnects_are_spaced_by_the_injected_clock(cx: &mut TestAppContext) {
+        use crate::session::open::ReconnectOrigin::Automatic;
+        use std::time::{Duration, Instant};
+
+        let agent = Agent::new(cx);
+        let open = open(cx, &agent, "s");
+        let t0 = Instant::now() + Duration::from_secs(31);
+        let attempts = |cx: &mut TestAppContext, at: Instant| {
+            open.update(cx, |o, cx| o.reconnect_at(Automatic, at, cx));
+            agent
+                .sent(cx)
+                .into_iter()
+                .filter(|r| r["method"] == "_querymt/remote/attachSession")
+                .collect::<Vec<_>>()
+        };
+
+        let first = attempts(cx, t0);
+        assert_eq!(first.len(), 1, "open after 30 s");
+        agent.reply(
+            cx,
+            &first[0],
+            json!({ "attached": false, "config_options": [] }),
+        );
+        assert!(
+            attempts(cx, t0 + Duration::from_secs(10)).is_empty(),
+            "10 s later"
+        );
+        assert_eq!(
+            attempts(cx, t0 + Duration::from_secs(30)).len(),
+            1,
+            "30 s later"
+        );
+    }
+}

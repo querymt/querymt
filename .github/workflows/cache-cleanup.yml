@@ -1,0 +1,28 @@
+name: Cache cleanup
+
+# Delete a pull request's caches once it is closed or merged. They are scoped to
+# the PR's merge ref (refs/pull/<n>/merge), so nothing else can ever restore
+# them, but they count against the repository's 10 GB cache quota and would
+# otherwise evict main's caches until they age out (7 days without access).
+#
+# pull_request_target, so the token can delete caches for pull requests from
+# forks too. Safe: the job checks out nothing and runs no code from the PR.
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete the pull request's caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$REF" --limit 10000 \
+            --json sizeInBytes --jq '"Deleting \(length) caches (\(map(.sizeInBytes) | add // 0 | . / 1e6 | floor) MB) for \(env.REF)"'
+          gh cache delete --repo "$GITHUB_REPOSITORY" --all --ref "$REF" --succeed-on-no-caches

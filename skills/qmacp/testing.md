@@ -10,6 +10,12 @@ Pass `--cwd` to the qmtcode checkout or fixture workspace, not this qmacp repo
 unless that is the session under test. Follow the development task's isolation
 requirements; do not alter unrelated sessions or user-run services.
 
+To test a client (or qmacp itself) without a real agent, use the scripted mock
+agent `qmacp serve --script FILE` (README "Mock agent"). A rule that answers
+`_querymt/*` with `-32601` makes it an agent without QueryMT extensions; run a
+client against it with `qmacp --spawn 'qmacp serve --script FILE' …`. See
+[connecting](connecting.md).
+
 ## Select only the checks you need
 
 - Handshake: `caps` for protocol version, ACP session features, and QueryMT

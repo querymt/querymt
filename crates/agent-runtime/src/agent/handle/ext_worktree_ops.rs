@@ -17,9 +17,9 @@ use crate::acp::delivery::with_event_tip;
 use crate::acp::protocol::{ContentBlock, StopReason};
 use crate::agent::session_materializer::ReadOnlyReason;
 use crate::worktree::{
-    FollowUp, HandoffHost, HandoffOptions, HandoffSummary, IsolatedSessionSpawner, MergeOptions,
-    OwnerHost, WorkspaceTarget, WorktreeCreateRequest, WorktreeError, WorktreeOpError, WorktreeOps,
-    WorktreeRecoverResponse,
+    FollowUp, HandoffHost, HandoffOptions, HandoffSummary, IsolatedSessionSpawner, Issuer,
+    MergeOptions, OwnerHost, WorkspaceTarget, WorktreeCreateRequest, WorktreeError,
+    WorktreeOpError, WorktreeOps, WorktreeRecoverResponse,
 };
 use querymt_agent_core::events::{AgentEventKind, ArchiveMerge, ArchiveRemoval};
 use serde::{Deserialize, Serialize};
@@ -359,15 +359,9 @@ impl NativeCommand {
 /// Native commands are parsed before prompt expansion and never sent to a model.
 pub(super) fn native_worktree_command(
     prompt: &[ContentBlock],
-) -> Result<Option<Vec<String>>, Error> {
-    use crate::slash_commands::builtin::{Builtin, BuiltinInvocation};
-    Ok(match Builtin::parse(prompt)? {
-        Some(BuiltinInvocation {
-            builtin: Builtin::Worktree,
-            args,
-        }) => Some(args.split_whitespace().map(str::to_owned).collect()),
-        _ => None,
-    })
+) -> Result<Option<crate::slash_commands::builtin::BuiltinInvocation>, Error> {
+    use crate::slash_commands::builtin::Builtin;
+    Ok(Builtin::parse(prompt)?.filter(|invocation| invocation.builtin == Builtin::Worktree))
 }
 
 /// Creates worktree sessions for [`WorktreeOps::create`] through the same
@@ -524,6 +518,7 @@ impl OwnerHost for LocalAgentHandle {
         owner: &str,
         workspace_id: &str,
         by_session_id: Option<&str>,
+        slash_command: Option<&querymt_agent_core::events::SlashCommandRecord>,
         removal: Option<ArchiveRemoval>,
         merged: Option<ArchiveMerge>,
     ) -> Option<i64> {
@@ -532,7 +527,7 @@ impl OwnerHost for LocalAgentHandle {
             .emit_event_persisted(
                 owner,
                 AgentEventKind::WorktreeArchived {
-                    slash_command: None,
+                    slash_command: slash_command.cloned(),
                     workspace_id: workspace_id.to_string(),
                     by_session_id: by_session_id.map(str::to_owned),
                     removal,
@@ -614,13 +609,14 @@ impl HandoffHost for LocalAgentHandle {
         workspace_id: &str,
         successor: &str,
         summary_seeded: bool,
+        slash_command: Option<&querymt_agent_core::events::SlashCommandRecord>,
     ) -> Option<i64> {
         let config = self.hosting_config(previous).await?;
         let event = config
             .emit_event_persisted(
                 previous,
                 querymt_agent_core::events::AgentEventKind::WorktreeOwnershipTransferred {
-                    slash_command: None,
+                    slash_command: slash_command.cloned(),
                     workspace_id: workspace_id.to_string(),
                     successor_session_id: successor.to_string(),
                     summary_seeded,
@@ -957,7 +953,8 @@ impl LocalAgentHandle {
             .await
             .map(|history| !history.is_empty())
             .unwrap_or(false);
-        self.announce_handoff(previous, workspace_id, successor, seeded)
+        // Recovery finishes a command from an earlier run: no record.
+        self.announce_handoff(previous, workspace_id, successor, seeded, None)
             .await;
     }
 
@@ -1117,9 +1114,14 @@ impl LocalAgentHandle {
         &self,
         req: &PromptRequest,
     ) -> Result<Option<PromptResponse>, Error> {
-        let Some(words) = native_worktree_command(&req.prompt)? else {
+        let Some(invocation) = native_worktree_command(&req.prompt)? else {
             return Ok(None);
         };
+        let words: Vec<String> = invocation
+            .args
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
         let session_id = req.session_id.to_string();
         // Require an accessible, locally hosted session before any
         // administration. A read-only session has no actor, so locality comes
@@ -1144,6 +1146,13 @@ impl LocalAgentHandle {
             return Err(reason.error(&session_id));
         }
 
+        // The command is recognised and runs from here on, so its reply
+        // carries the record; a refused request above produced none. A usage
+        // error is a reply too.
+        let record = invocation.record(crate::slash_commands::builtin::client_prompt_id_from_meta(
+            req.meta.as_ref(),
+        ));
+
         // Every failure below, usage errors included, is a visible reply: a
         // successful turn carrying the error code, never a bare JSON-RPC error.
         let parsed = NativeCommand::parse(&words);
@@ -1161,7 +1170,7 @@ impl LocalAgentHandle {
                         None,
                     )
                 }
-                _ => self.run_native_command(&session_id, command).await,
+                _ => self.run_native_command(&session_id, command, &record).await,
             },
         };
 
@@ -1191,14 +1200,14 @@ impl LocalAgentHandle {
             None => match self.hosting_config(&session_id).await {
                 Some(config) => {
                     let transient = AgentEventKind::WorktreeCommandOutput {
-                        code: None,
-                        slash_command: None,
+                        code: code.clone(),
+                        slash_command: Some(record.clone()),
                         text: text.clone(),
                     };
                     let tip = match durable_command {
                         Some(command) => {
                             let reply = AgentEventKind::WorktreeCommandCompleted {
-                                slash_command: None,
+                                slash_command: Some(record.clone()),
                                 id: uuid::Uuid::now_v7().to_string(),
                                 command: command.to_owned(),
                                 code,
@@ -1246,10 +1255,11 @@ impl LocalAgentHandle {
         &self,
         session_id: &str,
         command: NativeCommand,
+        record: &querymt_agent_core::events::SlashCommandRecord,
     ) -> (Result<serde_json::Value, WorktreeOpError>, Option<i64>) {
         let mut tip = None;
         let result = self
-            .run_native_command_inner(session_id, command, &mut tip)
+            .run_native_command_inner(session_id, command, record, &mut tip)
             .await;
         (result, tip)
     }
@@ -1258,8 +1268,15 @@ impl LocalAgentHandle {
         &self,
         session_id: &str,
         command: NativeCommand,
+        record: &querymt_agent_core::events::SlashCommandRecord,
         tip: &mut Option<i64>,
     ) -> Result<serde_json::Value, WorktreeOpError> {
+        // The session and its record, for the announcements that reply to
+        // this command on the session's own stream.
+        let issuer = Issuer {
+            session_id,
+            slash_command: Some(record),
+        };
         fn to_value<T: Serialize>(value: &T) -> Result<serde_json::Value, WorktreeOpError> {
             serde_json::to_value(value).map_err(|e| WorktreeOpError::Internal(e.to_string()))
         }
@@ -1304,7 +1321,9 @@ impl LocalAgentHandle {
             // The owner actor is unloaded by the handoff, so the reply is the
             // durable announcement on the previous owner's stream.
             NativeCommand::Handoff(options) => {
-                let (response, announced) = ops.handoff_announced(self, &own, options).await?;
+                let (response, announced) = ops
+                    .handoff_announced(self, &own, options, Some(record))
+                    .await?;
                 *tip = announced;
                 return to_value(&response);
             }
@@ -1329,7 +1348,7 @@ impl LocalAgentHandle {
                         self,
                         &target,
                         MergeOptions { commit, follow_up },
-                        Some(session_id),
+                        Some(issuer),
                     )
                     .await?;
                 *tip = outcome
@@ -1342,7 +1361,7 @@ impl LocalAgentHandle {
                 let target = native_target(id, session_id);
                 let outcome = ops_for(&target)
                     .await?
-                    .remove_announced(self, &target, archive, Some(session_id))
+                    .remove_announced(self, &target, archive, Some(issuer))
                     .await;
                 // The archived update states the removal outcome, refused or
                 // not, so on the issuer's own stream it is the reply.
@@ -1362,7 +1381,7 @@ impl LocalAgentHandle {
                 let target = native_target(id, session_id);
                 let outcome = ops_for(&target)
                     .await?
-                    .archive_announced(self, &target, Some(session_id))
+                    .archive_announced(self, &target, Some(issuer))
                     .await?;
                 *tip = outcome
                     .announcement

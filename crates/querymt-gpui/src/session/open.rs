@@ -19,7 +19,7 @@ use gpui_kit::{Context, EventEmitter};
 use serde_json::{Value, json};
 use tracing::Instrument as _;
 
-use super::{ContentFetch, PendingInput, SessionView, UndoFrame};
+use super::{ContentFetch, Detached, Instant, PendingInput, SessionView, UndoFrame};
 use crate::rpc::RpcClient;
 use crate::store::mcp_notice::{self, SkippedMcp};
 use crate::store::mcp_secrets::SecretError;
@@ -164,6 +164,9 @@ pub(crate) struct SessionCaps {
     pub(crate) mcp_replace: bool,
     /// `querymt/session/tools`: the session's tool inventory can be read.
     pub(crate) session_tools: bool,
+    /// `querymt/remote/attachSession`: a detached remote session can be
+    /// reconnected.
+    pub(crate) remote_attach: bool,
 }
 
 /// The connection an open session talks through. The store hands it over
@@ -236,6 +239,41 @@ pub(crate) struct OpenSession {
     model_wanted: Option<WantedModel>,
     /// The model (selection key) of the model change in flight.
     model_inflight: Option<String>,
+    /// The reconnect of a detached remote session.
+    reconnect: ReconnectState,
+    /// When the last automatic reconnect started.
+    last_auto_reconnect: Option<Instant>,
+}
+
+/// The least time between two automatic reconnects of one session.
+const AUTO_RECONNECT_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Who asked for a reconnect: the user (the button) or the app (the window
+/// became active).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReconnectOrigin {
+    Manual,
+    Automatic,
+}
+
+/// A reconnect of a detached remote session is idle or in flight. At most one
+/// runs per session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReconnectState {
+    Idle,
+    Running { origin: ReconnectOrigin },
+}
+
+/// Whether an automatic reconnect may start at `now`: not before the agent's
+/// `retryAfterMs` (counted from the load that reported it), and at most once
+/// per [`AUTO_RECONNECT_INTERVAL`] (counted from the last automatic attempt,
+/// else from the load).
+fn may_retry(now: Instant, last_attempt: Option<Instant>, detached: &Detached) -> bool {
+    let cooled_down = detached
+        .retry_after
+        .is_none_or(|wait| now.saturating_duration_since(detached.loaded_at) >= wait);
+    let since = last_attempt.unwrap_or(detached.loaded_at);
+    cooled_down && now.saturating_duration_since(since) >= AUTO_RECONNECT_INTERVAL
 }
 
 /// A model change waiting for the one in flight.
@@ -260,6 +298,8 @@ impl OpenSession {
             mode_models: HashMap::new(),
             model_wanted: None,
             model_inflight: None,
+            reconnect: ReconnectState::Idle,
+            last_auto_reconnect: None,
         }
     }
 
@@ -524,6 +564,121 @@ impl OpenSession {
         view.phase = old.phase.clone();
         self.view = view;
         self.load(cx);
+    }
+
+    // ---- detached remote session ---------------------------------------------
+
+    /// A manual reconnect is in flight (the button shows it).
+    pub(crate) fn reconnecting(&self) -> bool {
+        self.reconnect
+            == ReconnectState::Running {
+                origin: ReconnectOrigin::Manual,
+            }
+    }
+
+    /// Whether a detached session can be reconnected from here.
+    pub(crate) fn can_reconnect(&self) -> bool {
+        self.link.caps.remote_attach
+            && self
+                .view
+                .remote_link
+                .as_ref()
+                .is_some_and(|link| link.detached.is_some())
+    }
+
+    /// A prompt or option change of the session succeeded: the agent
+    /// connected the owner for it, so the session is no longer detached.
+    pub(crate) fn note_owner_reached(&mut self) {
+        if let Some(link) = &mut self.view.remote_link {
+            link.detached = None;
+        }
+    }
+
+    /// Reconnect a detached remote session (`_querymt/remote/attachSession`).
+    pub(crate) fn reconnect(&mut self, origin: ReconnectOrigin, cx: &mut Context<Self>) {
+        self.reconnect_at(origin, Instant::now(), cx);
+    }
+
+    /// [`Self::reconnect`] at `now`. A manual attempt shows its busy state and
+    /// its failure; an automatic one runs only when [`may_retry`] says so and
+    /// leaves the view as it was unless it attaches. A result is applied only
+    /// if no load started since and the session is still detached.
+    pub(crate) fn reconnect_at(
+        &mut self,
+        origin: ReconnectOrigin,
+        now: Instant,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_reconnect() || self.reconnect != ReconnectState::Idle {
+            return;
+        }
+        let Some(rpc) = self.link.rpc.clone().filter(|_| self.link.connected) else {
+            return;
+        };
+        let Some(link) = self.view.remote_link.as_ref() else {
+            return;
+        };
+        let Some(detached) = link.detached.as_ref() else {
+            return;
+        };
+        if origin == ReconnectOrigin::Automatic {
+            if !may_retry(now, self.last_auto_reconnect, detached) {
+                return;
+            }
+            self.last_auto_reconnect = Some(now);
+        }
+        let request = rpc.request(
+            "_querymt/remote/attachSession",
+            json!({
+                "session_id": self.key.session.as_str(),
+                "node_id": link.node_id,
+            }),
+        );
+        self.reconnect = ReconnectState::Running { origin };
+        let load_seq = self.load_seq;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |o, cx| o.finish_reconnect(origin, load_seq, result, cx));
+        })
+        .detach();
+    }
+
+    fn finish_reconnect(
+        &mut self,
+        origin: ReconnectOrigin,
+        load_seq: u64,
+        result: Result<Value, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.reconnect = ReconnectState::Idle;
+        let still_detached = self.load_seq == load_seq
+            && self
+                .view
+                .remote_link
+                .as_ref()
+                .is_some_and(|link| link.detached.is_some());
+        if still_detached {
+            match result {
+                Ok(info) if info.get("attached").and_then(Value::as_bool) == Some(true) => {
+                    self.note_owner_reached();
+                    self.view.apply_config(info.get("config_options"));
+                    self.load(cx);
+                }
+                _ if origin == ReconnectOrigin::Manual => {
+                    if let Some(detached) = self
+                        .view
+                        .remote_link
+                        .as_mut()
+                        .and_then(|link| link.detached.as_mut())
+                    {
+                        detached.still_unreachable = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        cx.notify();
     }
 
     // ---- older history -----------------------------------------------------
@@ -980,6 +1135,10 @@ impl OpenSession {
         });
         let view = &mut self.view;
         view.prompting = false;
+        if result.is_ok() {
+            self.note_owner_reached();
+        }
+        let view = &mut self.view;
         // The outcome goes to the core in order with everything else: the
         // prompt is linked to its echo by id, or marked failed.
         match &result {
@@ -1141,6 +1300,10 @@ impl OpenSession {
                     let view = &mut o.view;
                     view.pending_options.remove(&key);
                     let ok = result.is_ok();
+                    if ok {
+                        o.note_owner_reached();
+                    }
+                    let view = &mut o.view;
                     match result {
                         Ok(resp) => {
                             if config_id.is_empty() {
@@ -1393,6 +1556,69 @@ mod tests {
         let first = model_requests(cx, &requests);
         answer(cx, &rpc, &first[0], Ok(json!({})));
         assert!(model_requests(cx, &requests).is_empty());
+    }
+
+    fn detached_at(loaded_at: Instant, retry_after: Option<Duration>) -> Detached {
+        Detached {
+            retry_after,
+            loaded_at,
+            still_unreachable: false,
+        }
+    }
+
+    #[test]
+    fn may_retry_waits_thirty_seconds() {
+        let loaded = Instant::now();
+        let detached = detached_at(loaded, None);
+        assert!(!may_retry(
+            loaded + Duration::from_secs(29),
+            None,
+            &detached
+        ));
+        assert!(may_retry(loaded + Duration::from_secs(30), None, &detached));
+        // Counted from the last automatic attempt once there is one.
+        let attempt = loaded + Duration::from_secs(100);
+        assert!(!may_retry(
+            attempt + Duration::from_secs(10),
+            Some(attempt),
+            &detached
+        ));
+        assert!(may_retry(
+            attempt + Duration::from_secs(30),
+            Some(attempt),
+            &detached
+        ));
+        // A clock that went back never panics and never allows.
+        assert!(!may_retry(
+            loaded,
+            Some(loaded + Duration::from_secs(5)),
+            &detached
+        ));
+    }
+
+    #[test]
+    fn may_retry_waits_for_retry_after() {
+        let loaded = Instant::now();
+        let detached = detached_at(loaded, Some(Duration::from_secs(60)));
+        // 40 s after the load: the 30 s interval passed, the agent's wait did not.
+        assert!(!may_retry(
+            loaded + Duration::from_secs(40),
+            None,
+            &detached
+        ));
+    }
+
+    #[test]
+    fn may_retry_allows_after_both() {
+        let loaded = Instant::now();
+        let detached = detached_at(loaded, Some(Duration::from_secs(60)));
+        assert!(may_retry(loaded + Duration::from_secs(61), None, &detached));
+        let attempt = loaded + Duration::from_secs(61);
+        assert!(may_retry(
+            attempt + Duration::from_secs(30),
+            Some(attempt),
+            &detached
+        ));
     }
 
     #[test]

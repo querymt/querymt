@@ -217,6 +217,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn qmcp_uses_a_full_url_as_given() {
+        let config =
+            BridgeConfig::new("ws://127.0.0.1:9000/", false, PermissionPolicy::default()).unwrap();
+        assert_eq!(config.url, "ws://127.0.0.1:9000/");
+        // The shorthand keeps the QueryMT defaults.
+        let config = BridgeConfig::new("127.0.0.1", false, PermissionPolicy::default()).unwrap();
+        assert_eq!(config.url, "ws://127.0.0.1:3030/acp/ws");
+    }
+
+    #[test]
     fn final_drain_closes_intake_and_preserves_buffered_events() {
         let (tx, mut rx) = mpsc::channel(2);
         tx.try_send(json!({"index": 1})).unwrap();

@@ -49,9 +49,6 @@ impl CommandTraits {
 
     /// The agent runs the command itself. False for a command without an
     /// effect: do not read `!is_action()` as "prompt".
-    // Part of the resolver's contract (design D1); its first caller is
-    // `add-slash-command-replies`, so only the tests use it for now.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn is_action(&self) -> bool {
         self.effect == Some(SlashCommandEffect::Action)
     }

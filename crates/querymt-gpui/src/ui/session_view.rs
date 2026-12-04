@@ -32,10 +32,10 @@ use super::kit::{accent_btn, flat_btn};
 use super::session_pane::{Blocked, SessionPane, SessionPaneEvent};
 use super::start::{mode_tone, toolbar_button};
 use crate::session::commands::{CommandTraits, recognise};
-use crate::session::open::{Delivery, SessionKey};
+use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
 use crate::session::{
-    COMPACTING_LABEL, Compaction, CompactionStatus, Diff, Item, ItemKind, SelectOption,
-    SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
+    COMPACTING_LABEL, CommandState, Compaction, CompactionStatus, Diff, Item, ItemKind,
+    SelectOption, SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
 };
 use crate::store::worktree::WorktreeAction;
 use crate::theme::Palette;
@@ -309,6 +309,7 @@ impl ScrollProbe {
             (_, ItemKind::Agent { .. }) => ("reply", 0),
             (_, ItemKind::Notice { .. }) => ("notice", 0),
             (_, ItemKind::Compaction(_)) => ("compaction", 0),
+            (_, ItemKind::Command { .. }) => ("command", 0),
         };
         crate::telemetry::record_row(ms, kind, entries);
         self.frame_started.get_or_insert(started);
@@ -493,6 +494,8 @@ struct RenderCtx {
     /// with the rem), so a change re-measures every row. Size monospace text
     /// with [`Self::mono_px`].
     mono_scale: f32,
+    /// The theme's corner radius ([`kit::radius`]), resolved once per frame.
+    radius: Pixels,
 }
 
 impl RenderCtx {
@@ -538,6 +541,8 @@ impl RenderCtx {
                     .contains(&expansion_key(&item.key))
                     .hash(&mut h);
             }
+            // The output's "more" toggle is keyed off the row's own key.
+            ItemKind::Command { .. } => self.expanded.contains(&more_key(&item.key)).hash(&mut h),
             _ => self.expanded.contains(&item.key).hash(&mut h),
         }
         self.hash_turn(ix, item, &mut h);
@@ -1514,6 +1519,13 @@ fn detail_section(
         )
 }
 
+/// Background tints of an added and a removed diff line. They tint the card's
+/// fill rather than repeat it, so they stay over a translucent palette.
+fn diff_tints(p: &Palette) -> (Hsla, Hsla) {
+    let alpha = if p.dark { 0.14 } else { 0.12 };
+    (p.success.opacity(alpha), p.danger.opacity(alpha))
+}
+
 /// Unified diff card: file header with +/- counts, then gutter line numbers
 /// (old | new), a sign column and the line, tinted per change. Snippet diffs
 /// (edit arguments) show every line; whole-file diffs collapse unchanged runs.
@@ -1532,10 +1544,7 @@ pub(super) fn diff_rows(
     let (mut adds, mut dels) = (0usize, 0usize);
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut shown = 0usize;
-    let (add_bg, del_bg) = (
-        p.success.opacity(if p.dark { 0.14 } else { 0.12 }),
-        p.danger.opacity(if p.dark { 0.14 } else { 0.12 }),
-    );
+    let (add_bg, del_bg) = diff_tints(p);
     let (add_gutter, del_gutter) = (p.success.opacity(0.28), p.danger.opacity(0.28));
     let gutter_fg = p.dim.opacity(0.8);
     // Offsets turn snippet-relative indices into file line numbers.
@@ -1772,7 +1781,6 @@ fn flat_frame(p: &Palette, mono: &SharedString, scale: f32) -> Div {
         .w_full()
         .px_3()
         .py_2()
-        .bg(p.bg)
         .font_family(mono.clone())
         .text_size(kit::mono_px_at(scale, 12.))
         .line_height(kit::mono_px_at(scale, TOOL_LINE_H))
@@ -1802,7 +1810,6 @@ fn card_heading(
                 .gap_2()
                 .px_3()
                 .pt_2()
-                .bg(p.bg)
                 .font_family(mono.clone())
                 .text_size(kit::mono_px_at(scale, 12.))
                 .child(div().flex_none().text_color(p.dim).child(prefix))
@@ -1818,7 +1825,6 @@ fn card_heading(
         .child(
             div()
                 .w_full()
-                .bg(p.bg)
                 .px(px(17.6))
                 .pt(px(6.4))
                 .child(div().w_full().h(px(1.)).bg(p.dim.opacity(0.35))),
@@ -1875,7 +1881,6 @@ fn scroll_area(
         key,
         area,
         bar: Some(bar),
-        bg: rc.p.bg,
     }
 }
 
@@ -1887,7 +1892,6 @@ struct FadingScroll {
     key: String,
     area: AnyElement,
     bar: Option<Scrollbar>,
-    bg: Hsla,
 }
 
 impl RenderOnce for FadingScroll {
@@ -1903,7 +1907,6 @@ impl RenderOnce for FadingScroll {
             .id(SharedString::from(format!("{}-wrap", self.key)))
             .relative()
             .w_full()
-            .bg(self.bg)
             .on_hover(move |hovered, _, cx| {
                 let reduce = cx.reduce_motion();
                 let _ = weak.update(cx, |f, cx| {
@@ -1922,13 +1925,7 @@ impl RenderOnce for FadingScroll {
 }
 
 fn flat_note(text: &'static str, p: &Palette) -> Div {
-    div()
-        .px_3()
-        .py_2()
-        .bg(p.bg)
-        .text_xs()
-        .text_color(p.dim)
-        .child(text)
+    div().px_3().py_2().text_xs().text_color(p.dim).child(text)
 }
 
 /// Skill metadata stays visible when the tool card is open; the long markdown
@@ -2482,6 +2479,38 @@ fn detail_well(p: &Palette) -> Div {
         .border_color(p.border.opacity(0.8))
 }
 
+/// Fill and border of the pills of the activity dock (the activity bar, the
+/// waiting-messages bubble, the scroll-to-latest button). Over a material they
+/// are faint pills like the composer under them: `chip` with a `border`
+/// hairline, and no glow (there is no page colour to glow with). Otherwise
+/// they are `bg` with the halo shadows, which the caller adds, so the border
+/// is `None`.
+fn dock_fill(p: &Palette, glass: bool) -> (Hsla, Option<Hsla>) {
+    if glass {
+        (p.chip, Some(p.border))
+    } else {
+        (p.bg, None)
+    }
+}
+
+/// Frame of an attached tool card, and the card's **only fill**.
+///
+/// Over a translucent palette (the quick panel over a material) every layer
+/// that paints `p.bg` darkens the material again, so the blocks inside the
+/// card (`FadingScroll`, `flat_frame`, `flat_note`, `card_heading`, the flat
+/// code card) paint nothing and let this fill show through. Do not add a
+/// background to them.
+fn tool_card_frame(p: &Palette) -> Div {
+    v_flex()
+        .mt_1()
+        .mb_2()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(p.border.opacity(0.8))
+        .overflow_hidden()
+        .bg(p.bg)
+}
+
 fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
     let hover = p.card_hover.opacity(0.55);
@@ -2676,15 +2705,8 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
         format!("tool-detail-{}", call.id),
     );
     if attached {
-        return v_flex()
+        return tool_card_frame(p)
             .debug_selector(move || card_selector)
-            .mt_1()
-            .mb_2()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(p.border.opacity(0.8))
-            .overflow_hidden()
-            .bg(p.bg)
             .child(row)
             .children(strip)
             .child(attached_content(call, rc))
@@ -3655,6 +3677,12 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
             .child(text.clone())
             .into_any_element(),
         ItemKind::Compaction(c) => render_compaction(item, c, rc),
+        ItemKind::Command {
+            name,
+            arguments,
+            output,
+            state,
+        } => render_command(item, name, arguments, output, *state, rc),
     };
     row_frame(ix, body, (true, true), rc)
 }
@@ -3843,6 +3871,147 @@ fn turn_actions_of(ix: usize, rc: &RenderCtx) -> Option<(usize, usize, usize)> {
         .get(&ix)
         .copied()
         .filter(|&(adds, dels, _)| !rc.live_turn(ix) || adds > 0 || dels > 0)
+}
+
+/// A slash command the agent runs itself: a record of an action, not a
+/// message. A command icon, `/name` and its arguments in the code face, the
+/// state at the end; no fill, a 1 px outline. The reply text follows in the
+/// tool-output block.
+fn render_command(
+    item: &Item,
+    name: &str,
+    arguments: &str,
+    output: &str,
+    state: CommandState,
+    rc: &RenderCtx,
+) -> AnyElement {
+    let p = &rc.p;
+    let key = item.key.clone();
+    let typed = if arguments.is_empty() {
+        format!("/{name}")
+    } else {
+        format!("/{name} {arguments}")
+    };
+    let group = SharedString::from(format!("cmdg-{key}"));
+    let copied = rc.copied.as_deref() == Some(item.key.as_str());
+    let tip = typed.clone();
+    let header = h_flex()
+        .id(SharedString::from(format!("cmd-{key}")))
+        .debug_selector(|| "command-row".into())
+        .w_full()
+        .gap_2()
+        .px_1p5()
+        .min_h(px(26.))
+        .items_center()
+        .rounded(rc.radius)
+        .border_1()
+        .border_color(p.border)
+        .text_xs()
+        .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+        .child(
+            div()
+                .debug_selector(|| "command-icon".into())
+                .flex_none()
+                .child(kit::icon(IconName::SquareSlash, 14., p.muted)),
+        )
+        .child(
+            h_flex()
+                .min_w_0()
+                .flex_1()
+                .gap_x_1p5()
+                .overflow_hidden()
+                .font_family(rc.mono.clone())
+                .text_size(kit::mono_px_at(rc.mono_scale, 12.))
+                .child(
+                    div()
+                        .debug_selector(|| "command-name".into())
+                        .flex_none()
+                        .text_color(p.text)
+                        .child(format!("/{name}")),
+                )
+                .when(!arguments.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "command-arguments".into())
+                            .min_w_0()
+                            .truncate()
+                            .text_color(p.muted)
+                            .child(arguments.replace('\n', " ")),
+                    )
+                }),
+        )
+        .child(match state {
+            CommandState::Running => div()
+                .debug_selector(|| "command-running".into())
+                .flex_none()
+                .child(kit::spinner(
+                    SharedString::from(format!("cmdspin-{key}")),
+                    13.,
+                    p.accent,
+                ))
+                .into_any_element(),
+            CommandState::Done => div().into_any_element(),
+            CommandState::Failed => div()
+                .debug_selector(|| "command-failed".into())
+                .flex_none()
+                .child(kit::icon(IconName::CircleAlert, 13., p.danger))
+                .into_any_element(),
+        });
+    let has_output = !output.trim().is_empty();
+    let cap = rc.density.output_lines();
+    let shown = output.to_owned();
+    let (text, more) = clipped_with_more(&item.key, output, cap, rc);
+    let (weak, copy_key) = (rc.weak.clone(), item.key.clone());
+    v_flex()
+        .group(group.clone())
+        .w_full()
+        .gap_1()
+        .child(header)
+        .when(has_output, |el| {
+            el.child(
+                v_flex()
+                    .w_full()
+                    .child(
+                        code_block(text, p, &rc.mono, rc.mono_scale)
+                            .debug_selector(|| "command-output".into())
+                            .text_color(if state == CommandState::Failed {
+                                p.danger
+                            } else {
+                                p.muted
+                            }),
+                    )
+                    .children(
+                        more.map(|more| div().debug_selector(|| "command-more".into()).child(more)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .h(px(26.))
+                    .pr_1()
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .when(copied, |el| el.visible())
+                    .child(
+                        kit::icon_button(
+                            SharedString::from(format!("cmdcopy-{key}")),
+                            if copied {
+                                IconName::Check
+                            } else {
+                                IconName::Copy
+                            },
+                            if copied { "Copied" } else { "Copy output" },
+                        )
+                        .xsmall()
+                        .debug_selector(|| "command-copy".into())
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(shown.clone()));
+                            let key = copy_key.clone();
+                            let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
+                        }),
+                    ),
+            )
+        })
+        .into_any_element()
 }
 
 /// Context-compaction divider (desktop `SessionCompactionDivider`): a rule
@@ -4039,6 +4208,11 @@ fn activity(view: &SessionView) -> (String, Option<String>) {
         },
         Some(ItemKind::Agent { .. }) => ("Responding…".into(), None),
         Some(ItemKind::User { local: true, .. }) => ("Sending prompt…".into(), None),
+        Some(ItemKind::Command {
+            name,
+            state: CommandState::Running,
+            ..
+        }) => (format!("Running /{name}…"), None),
         _ => ("Working…".into(), None),
     }
 }
@@ -4390,6 +4564,60 @@ impl SessionPane {
         cx.notify();
     }
 
+    /// Above the composer: the owner of a remote session did not answer on
+    /// open, so the transcript is the last saved copy. The composer stays
+    /// usable (the agent connects on demand); `Reconnect` attaches now.
+    pub(super) fn reconnect_notice(
+        &self,
+        view: &SessionView,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let link = view.remote_link.as_ref()?;
+        link.detached.as_ref()?;
+        let node = link.node_name().to_owned();
+        let text = detached_notice_text(link)?;
+        let session = self.session.as_ref()?.read(cx);
+        let (can_reconnect, busy) = (session.can_reconnect(), session.reconnecting());
+        Some(
+            h_flex()
+                .id("session-detached")
+                .debug_selector(|| "session-detached".into())
+                .w_full()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .rounded(px(14.))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.border)
+                .text_sm()
+                .text_color(p.muted)
+                .items_center()
+                .child(kit::icon(IconName::WifiOff, 14., p.muted))
+                .child(div().flex_1().min_w_0().child(text))
+                .when(can_reconnect, |row| {
+                    row.child(
+                        kit::button("session-reconnect")
+                            .ghost()
+                            .small()
+                            .label("Reconnect")
+                            .accessibility_label(format!("Reconnect to {node}"))
+                            .loading(busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.reconnect(cx))),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// `Reconnect`: attach the detached remote session now.
+    pub(super) fn reconnect(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.update(cx, |open, cx| open.reconnect(ReconnectOrigin::Manual, cx));
+        }
+    }
+
     /// Above the composer: MCP servers this session left out, with sign-in
     /// (desktop `session-mcp-auth-notice`). Hidden for read-only sessions.
     pub(super) fn mcp_notice(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -4578,7 +4806,7 @@ impl SessionPane {
                 .px_3()
                 .py_2p5()
                 .rounded(px(12.))
-                .bg(p.surface)
+                .bg(kit::overlay_fill(p))
                 .border_1()
                 .border_color(p.border)
                 .children(rows)
@@ -6084,6 +6312,7 @@ impl SessionPane {
             sans: kit::sans_family(cx),
             mono: kit::mono_family(cx),
             mono_scale: kit::mono_scale(cx),
+            radius: kit::radius(cx),
         });
         self.transcript.sync(&key, &view.items, &rc);
         if !self.transcript.scroll_hooked {
@@ -6349,7 +6578,8 @@ impl SessionPane {
 
         // ---- activity dock (desktop `session-activity-bar-dock`): the
         // waiting-messages bubble, then the activity bar. Both use the halo
-        // look: a page-coloured fill with a feathered page-coloured glow.
+        // look: a page-coloured fill with a feathered page-coloured glow, or,
+        // over a material, the composer's faint pill (`dock_fill`).
         let waiting = !requests.is_empty();
         let glass = self.glass;
         let halo_pill = |el: Stateful<Div>| {
@@ -6358,11 +6588,12 @@ impl SessionPane {
                 .h(kit::rpx(DOCK_ROW_H))
                 .rounded(px(8.))
                 .text_color(p.muted);
-            if glass {
-                // No page colour to glow with: a plain raised pill.
-                return el.bg(p.surface);
+            let (fill, border) = dock_fill(&p, glass);
+            if let Some(border) = border {
+                // No page colour to glow with: a faint pill like the composer.
+                return el.bg(fill).border_1().border_color(border);
             }
-            el.bg(p.bg).shadow(vec![
+            el.bg(fill).shadow(vec![
                 BoxShadow {
                     color: p.bg,
                     offset: point(px(0.), px(0.)),
@@ -6471,7 +6702,10 @@ impl SessionPane {
                 .gap(px(6.4))
                 .px(px(9.6))
                 .cursor_pointer()
-                .when(waiting_open, |el| el.text_color(text).bg(p.bg.blend(hover)))
+                .when(waiting_open, |el| {
+                    el.text_color(text)
+                        .bg(if glass { hover } else { p.bg.blend(hover) })
+                })
                 .hover(move |s| s.text_color(text).bg(hover))
                 .tooltip(move |window, cx| kit::wrap_tip(hint.clone()).build(window, cx))
                 .child(kit::icon(
@@ -6576,8 +6810,8 @@ impl SessionPane {
                 .rounded(px(12.))
                 .border_1()
                 .border_color(p.border)
-                .bg(p.surface)
-                .shadow_lg()
+                .bg(kit::overlay_fill(&p))
+                .when(p.overlay_shadow(), |el| el.shadow_lg())
                 .child(
                     v_flex()
                         .id("waiting-list")
@@ -6639,6 +6873,7 @@ impl SessionPane {
 
         // ---- requests + composer
         let mcp_notice = self.mcp_notice(&p, cx);
+        let reconnect_notice = self.reconnect_notice(&view_snapshot, &p, cx);
         let request_cards: Vec<AnyElement> = requests
             .iter()
             .filter_map(|k| {
@@ -6683,7 +6918,7 @@ impl SessionPane {
                 .px_4()
                 .py_3()
                 .rounded(px(14.))
-                .bg(p.surface)
+                .bg(kit::overlay_fill(&p))
                 .border_1()
                 .border_color(p.border)
                 .text_sm()
@@ -6759,6 +6994,7 @@ impl SessionPane {
                     .children(mcp_notice)
                     .children(request_cards)
                     .child(dock)
+                    .children(reconnect_notice)
                     .child(self.smooth_scroll.region("composer", composer)),
             );
 
@@ -6796,6 +7032,18 @@ impl SessionPane {
             .into_any_element();
         self.with_turn_diff(chat, window, cx)
     }
+}
+
+/// What the notice above the composer says about a detached remote session
+/// (`None` while it is attached). Names the node, never "Error".
+fn detached_notice_text(link: &crate::session::RemoteLink) -> Option<String> {
+    let detached = link.detached.as_ref()?;
+    let node = link.node_name();
+    Some(if detached.still_unreachable {
+        format!("{node} is still unreachable.")
+    } else {
+        format!("{node} is unreachable \u{2014} showing the last saved copy.")
+    })
 }
 
 impl Render for SessionPane {
@@ -7538,6 +7786,120 @@ mod compact_tests {
         );
     }
 
+    /// The fill a `Div` was given, if any.
+    fn fill_of(mut el: gpui_kit::Div) -> Option<gpui_kit::Fill> {
+        use gpui_kit::Styled as _;
+        el.style().background.clone()
+    }
+
+    fn glass_palette() -> crate::theme::Palette {
+        crate::quick::hud::hud_palette(&crate::theme::Palette::dark(), true)
+    }
+
+    // quick-panel / Expanded shell output over glass
+    #[gpui_kit::test]
+    fn expanded_shell_output_over_glass(cx: &mut gpui_kit::TestAppContext) {
+        let p = glass_palette();
+        let mono: gpui_kit::SharedString = "IBM Plex Mono".into();
+        // Only the card's frame fills; the blocks inside it do not.
+        assert!(fill_of(super::flat_frame(&p, &mono, 1.)).is_none());
+        assert!(fill_of(super::flat_note("note", &p)).is_none());
+        assert!(fill_of(super::flat_block("a".into(), &p, &mono, 1.)).is_none());
+        assert!(fill_of(super::tool_card_frame(&p)).is_some());
+
+        let (handle, pane) = pane(cx, 1, Density::Compact);
+        cx.update_window(handle, |_, _, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.set_palette(Some(glass_palette()), cx);
+                pane.set_glass(true, cx);
+            });
+        })
+        .unwrap();
+        expand(cx, handle, &pane, "t0");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-card-t0").is_some());
+    }
+
+    // quick-panel / Expanded file read and fetch over glass
+    #[gpui_kit::test]
+    fn expanded_file_read_and_fetch_over_glass() {
+        let p = glass_palette();
+        // `read_output(.., flat = true, ..)` draws its code cards with this fill.
+        assert!(super::super::code::card_fill(&p, true).is_none());
+        assert_eq!(super::super::code::card_fill(&p, false), Some(p.bg));
+    }
+
+    // quick-panel / Expanded edit over glass
+    #[gpui_kit::test]
+    fn expanded_edit_over_glass() {
+        let p = glass_palette();
+        let (add, del) = super::diff_tints(&p);
+        assert_eq!(add, p.success.opacity(0.14));
+        assert_eq!(del, p.danger.opacity(0.14));
+        let diff = crate::session::Diff {
+            path: "a.txt".into(),
+            old: Some("a\nb\n".into()),
+            new: "a\nc\n".into(),
+            old_start: None,
+            new_start: None,
+            snippet: true,
+        };
+        let (rows, adds, dels, _) = super::diff_rows(&diff, 50, &p, 1.);
+        assert_eq!((adds, dels), (1, 1));
+        assert!(!rows.is_empty());
+    }
+
+    // quick-panel / Expanded tool details without a material
+    #[gpui_kit::test]
+    fn expanded_tool_details_without_a_material() {
+        for p in [
+            crate::theme::Palette::dark(),
+            crate::theme::Palette::light(),
+        ] {
+            assert_eq!(
+                fill_of(super::tool_card_frame(&p)),
+                Some(gpui_kit::Fill::from(p.bg))
+            );
+        }
+    }
+
+    // quick-panel / Running tool over glass
+    #[gpui_kit::test]
+    fn running_tool_over_glass() {
+        let p = glass_palette();
+        let (fill, border) = super::dock_fill(&p, true);
+        assert!(fill.a < 0.2, "translucent, got {}", fill.a);
+        assert_eq!(fill, p.chip, "the composer's fill");
+        assert_eq!(border, Some(p.border));
+    }
+
+    // quick-panel / Waiting messages and scroll button over glass
+    #[gpui_kit::test]
+    fn waiting_messages_and_scroll_button_over_glass() {
+        // The three pills share one helper.
+        for user in [
+            crate::theme::Palette::dark(),
+            crate::theme::Palette::light(),
+        ] {
+            let p = crate::quick::hud::hud_palette(&user, true);
+            let (fill, _) = super::dock_fill(&p, true);
+            assert!(fill.a < 0.2);
+            assert_eq!(fill, p.chip);
+        }
+    }
+
+    // quick-panel / Activity row without a material
+    #[gpui_kit::test]
+    fn activity_row_without_a_material() {
+        for p in [
+            crate::theme::Palette::dark(),
+            crate::theme::Palette::light(),
+            crate::quick::hud::hud_palette(&crate::theme::Palette::dark(), false),
+        ] {
+            assert_eq!(super::dock_fill(&p, false), (p.bg, None));
+        }
+    }
+
     #[gpui_kit::test]
     fn compact_running_group_folds_to_its_last_block(cx: &mut gpui_kit::TestAppContext) {
         // Comfortable shows up to three calls of a running turn whole.
@@ -7724,6 +8086,7 @@ mod compact_tests {
             sans: super::kit::sans_family(cx),
             mono: super::kit::mono_family(cx),
             mono_scale: super::kit::mono_scale(cx),
+            radius: super::kit::radius(cx),
         });
         (item, rc)
     }
@@ -8348,6 +8711,115 @@ mod command_tests {
         assert!(vcx.debug_bounds("compaction-instructions").is_none());
     }
 
+    const WORKTREE_ACTION: &str = r#"{ "sessionUpdate": "available_commands_update",
+        "availableCommands": [{ "name": "worktree", "description": "",
+            "_meta": { "querymt": { "source": "builtin", "effect": "action" } } }] }"#;
+
+    fn worktree_reply(text: &str, code: Option<&str>) -> serde_json::Value {
+        let mut querymt = json!({ "slashCommand": {
+            "name": "worktree", "arguments": "list", "source": "builtin", "effect": "action" } });
+        if let Some(code) = code {
+            querymt["slashCommandError"] = json!(code);
+        }
+        json!({ "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": text },
+            "_meta": { "querymt": querymt } })
+    }
+
+    fn replying(text: &str, code: Option<&str>) -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        view.apply(&worktree_reply(text, code));
+        view
+    }
+
+    fn sending() -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        view.apply(&serde_json::from_str(WORKTREE_ACTION).unwrap());
+        view.prompt_optimistic("c1", &[json!({ "type": "text", "text": "/worktree list" })]);
+        view
+    }
+
+    #[gpui_kit::test]
+    fn command_row_is_not_a_prompt_bubble(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, replying("[]", None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-row").is_some());
+        assert!(vcx.debug_bounds("command-icon").is_some());
+        assert!(vcx.debug_bounds("command-name").is_some());
+        assert!(vcx.debug_bounds("command-arguments").is_some());
+        // None of the prompt bubble's parts, and no state mark when done.
+        assert!(vcx.debug_bounds("user-command-name").is_none());
+        assert!(vcx.debug_bounds("user-copy").is_none());
+        assert!(vcx.debug_bounds("command-running").is_none());
+        assert!(vcx.debug_bounds("command-failed").is_none());
+        // The reply is output under the row, not an assistant reply.
+        assert!(vcx.debug_bounds("command-output").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn failed_command_shows_the_alert_and_its_message(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, replying("The owner is busy.", Some("owner_active")));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-failed").is_some());
+        assert!(vcx.debug_bounds("command-running").is_none());
+        assert!(vcx.debug_bounds("command-output").is_some());
+        drop(vcx);
+        let output = cx.update(|cx| match &pane.read(cx).view(cx).unwrap().items[0].kind {
+            crate::session::ItemKind::Command { output, .. } => output.clone(),
+            _ => panic!("a command row"),
+        });
+        assert_eq!(output, "The owner is busy.");
+    }
+
+    #[gpui_kit::test]
+    fn running_command_shows_the_spinner_and_no_output(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, sending());
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-running").is_some());
+        assert!(vcx.debug_bounds("command-failed").is_none());
+        assert!(vcx.debug_bounds("command-output").is_none(), "no block");
+        assert!(vcx.debug_bounds("user-copy").is_none(), "no prompt bubble");
+    }
+
+    #[gpui_kit::test]
+    fn long_output_is_clipped_with_more(cx: &mut gpui_kit::TestAppContext) {
+        let long = (1..=120)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (handle, _pane) = open(cx, replying(&long, None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-more").is_some());
+        drop(vcx);
+        let (handle, _pane) = open(cx, replying("one\ntwo", None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-more").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn copy_copies_the_shown_output(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, replying(r#"{"a":1}"#, None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let name = vcx.debug_bounds("command-name").expect("the row");
+        vcx.simulate_mouse_move(name.center(), None, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        let copy = vcx
+            .debug_bounds("command-copy")
+            .expect("the copy button shows on hover");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("{\n  \"a\": 1\n}"));
+    }
+
+    #[test]
+    fn a_running_command_row_reads_running_the_command() {
+        assert_eq!(super::activity(&sending()).0, "Running /worktree…");
+        assert_ne!(
+            super::activity(&replying("[]", None)).0,
+            "Running /worktree…"
+        );
+    }
+
     #[test]
     fn an_active_compaction_still_reads_compacting_context() {
         let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
@@ -8565,5 +9037,368 @@ mod delegate_pill_tests {
             cx.update(|cx| pane.read(cx).expanded.contains("t1")),
             "the card expands"
         );
+    }
+}
+
+#[cfg(test)]
+mod detached_tests {
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
+    use serde_json::{Value, json};
+
+    use super::super::session_pane::{SessionPane, open_pane_for_test};
+    use super::detached_notice_text;
+    use crate::rpc::RpcClient;
+    use crate::session::SessionView;
+
+    struct Rig {
+        handle: AnyWindowHandle,
+        pane: Entity<SessionPane>,
+        rpc: Rc<RpcClient>,
+        requests: async_channel::Receiver<String>,
+    }
+
+    fn detached(label: Option<&str>) -> Value {
+        let mut attachment = json!({
+            "state": "detached", "reason": "owner_unreachable", "nodeId": "12D3KooWabc",
+        });
+        if let Some(label) = label {
+            attachment["nodeLabel"] = json!(label);
+        }
+        attachment
+    }
+
+    /// A pane showing a remote session loaded with `attachment`, on an agent
+    /// that can reconnect it.
+    fn rig(cx: &mut TestAppContext, attachment: Value) -> Rig {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.runtime_mut_for_test("test-agent").capabilities =
+            Some(json!({ "methods": ["querymt/remote/attachSession"] }));
+        let (rpc, requests) = store.rpc_for_test("test-agent");
+        let mut view = SessionView::new("test-agent", "s", "/w", "t");
+        view.load(json!({ "_meta": { "querymt": { "remoteAttachment": attachment } } }));
+        let (handle, pane) = open_pane_for_test(cx, store, view);
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        Rig {
+            handle,
+            pane,
+            rpc,
+            requests,
+        }
+    }
+
+    impl Rig {
+        fn sent(&self, cx: &mut TestAppContext) -> Vec<Value> {
+            cx.run_until_parked();
+            std::iter::from_fn(|| self.requests.try_recv().ok())
+                .map(|line| serde_json::from_str(&line).expect("a JSON-RPC line"))
+                .collect()
+        }
+
+        fn method(&self, cx: &mut TestAppContext, method: &str) -> Vec<Value> {
+            self.sent(cx)
+                .into_iter()
+                .filter(|request| request["method"] == method)
+                .collect()
+        }
+
+        fn reply(&self, cx: &mut TestAppContext, request: &Value, result: Value) {
+            self.rpc
+                .handle(&json!({ "id": request["id"], "result": result }).to_string());
+            cx.run_until_parked();
+            cx.update_window(self.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        }
+
+        fn notice(&self, cx: &mut TestAppContext) -> Option<String> {
+            cx.update(|cx| {
+                let link = self.pane.read(cx).view(cx)?.remote_link.clone()?;
+                detached_notice_text(&link)
+            })
+        }
+
+        fn has_button(&self, cx: &mut TestAppContext, label: &str) -> bool {
+            cx.update_window(self.handle, |_, window, _| {
+                window.try_find_by_label(label).is_some()
+            })
+            .unwrap()
+        }
+
+        fn drawn(&self, cx: &mut TestAppContext) -> bool {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(self.handle, cx);
+            vcx.debug_bounds("session-detached").is_some()
+        }
+
+        fn press_reconnect(&self, cx: &mut TestAppContext) {
+            cx.update_window(self.handle, |_, window, cx| {
+                window.click("session-reconnect", cx)
+            })
+            .unwrap();
+        }
+
+        /// Move the detached time of the shown session into the past, so a
+        /// gate that counts from it is open.
+        fn age(&self, cx: &mut TestAppContext, by: Duration) {
+            self.pane.update(cx, |pane, cx| {
+                let session = pane.session().expect("a session").clone();
+                session.update(cx, |open, _| {
+                    let detached = open
+                        .view
+                        .remote_link
+                        .as_mut()
+                        .and_then(|link| link.detached.as_mut())
+                        .expect("detached");
+                    detached.loaded_at = Instant::now() - by;
+                });
+            });
+        }
+
+        /// The window becomes the active one: the pane's activation
+        /// observer runs, as it does for a user returning to the app.
+        fn activate(&self, cx: &mut TestAppContext) {
+            cx.update_window(self.handle, |_, window, _| window.activate_window())
+                .unwrap();
+            cx.run_until_parked();
+        }
+
+        /// The user switches to another window, so the pane's window is no
+        /// longer active and a later [`Self::activate`] fires the observer
+        /// again (activating the active window does not).
+        fn activate_elsewhere(&self, cx: &mut TestAppContext) {
+            let (other, _) = cx.update(|cx| {
+                gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| Elsewhere))
+                    .unwrap()
+            });
+            cx.update_window(other, |_, window, _| window.activate_window())
+                .unwrap();
+            cx.run_until_parked();
+        }
+
+        fn composer_focused(&self, cx: &mut TestAppContext) -> bool {
+            cx.update_window(self.handle, |_, window, cx| {
+                self.pane.read(cx).composer_focused_for_test(window, cx)
+            })
+            .unwrap()
+        }
+    }
+
+    /// Another window's content.
+    struct Elsewhere;
+
+    impl gpui_kit::Render for Elsewhere {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            gpui_kit::div()
+        }
+    }
+
+    fn model_options(model: &str) -> Value {
+        json!([{ "id": "model", "name": "Model", "type": "select", "currentValue": model,
+            "options": [] }])
+    }
+
+    #[gpui_kit::test]
+    fn session_opened_while_its_owner_is_offline(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        assert!(rig.drawn(cx), "the notice is drawn");
+        assert_eq!(
+            rig.notice(cx).as_deref(),
+            Some("nas is unreachable \u{2014} showing the last saved copy.")
+        );
+        assert!(rig.has_button(cx, "Reconnect to nas"));
+        let ready = cx.update(|cx| rig.pane.read(cx).readiness(None, cx));
+        assert_eq!(ready, Ok(()), "the composer accepts a prompt");
+    }
+
+    #[gpui_kit::test]
+    fn attached_remote_session_shows_no_notice(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            json!({ "state": "attached", "nodeId": "12D3KooWabc", "nodeLabel": "nas" }),
+        );
+        assert!(!rig.drawn(cx));
+        assert_eq!(rig.notice(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn notice_without_a_node_label(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(None));
+        assert!(
+            rig.notice(cx)
+                .unwrap()
+                .starts_with("12D3KooWabc is unreachable")
+        );
+        assert!(rig.has_button(cx, "Reconnect to 12D3KooWabc"));
+    }
+
+    #[gpui_kit::test]
+    fn reconnect_after_the_owner_is_back(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.press_reconnect(cx);
+        let attach = rig.method(cx, "_querymt/remote/attachSession");
+        assert_eq!(attach.len(), 1);
+        assert_eq!(attach[0]["params"]["session_id"], "s");
+        assert_eq!(attach[0]["params"]["node_id"], "12D3KooWabc");
+
+        rig.reply(
+            cx,
+            &attach[0],
+            json!({ "attached": true, "config_options": model_options("m2") }),
+        );
+
+        assert_eq!(rig.notice(cx), None, "the notice is removed");
+        assert!(!rig.drawn(cx));
+        let model = cx.update(|cx| rig.pane.read(cx).view(cx).unwrap().model.clone());
+        assert_eq!(model.as_deref(), Some("m2"));
+        assert_eq!(
+            rig.method(cx, "session/load").len(),
+            1,
+            "the session is loaded again"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn reconnect_while_the_owner_is_still_offline(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.press_reconnect(cx);
+        let attach = rig.method(cx, "_querymt/remote/attachSession");
+        rig.reply(
+            cx,
+            &attach[0],
+            json!({ "attached": false, "config_options": [] }),
+        );
+
+        assert_eq!(rig.notice(cx).as_deref(), Some("nas is still unreachable."));
+        assert!(rig.method(cx, "session/load").is_empty(), "no load is sent");
+        assert!(rig.drawn(cx));
+    }
+
+    #[gpui_kit::test]
+    fn reconnect_pressed_twice(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.press_reconnect(cx);
+        rig.press_reconnect(cx);
+        assert_eq!(rig.method(cx, "_querymt/remote/attachSession").len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn reconnect_by_keyboard(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        let mut focused = false;
+        for _ in 0..30 {
+            focused = cx
+                .update_window(rig.handle, |_, window, cx| {
+                    window.press("tab", cx);
+                    window.find_by_label("Reconnect to nas").focused() == Some(true)
+                })
+                .unwrap();
+            if focused {
+                break;
+            }
+        }
+        assert!(focused, "Tab reaches Reconnect");
+        assert!(
+            rig.method(cx, "_querymt/remote/attachSession").is_empty(),
+            "moving the focus sends nothing"
+        );
+        cx.update_window(rig.handle, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        assert_eq!(rig.method(cx, "_querymt/remote/attachSession").len(), 1);
+        // Reconnect sits right before the composer in the focus order.
+        cx.update_window(rig.handle, |_, window, cx| window.press("tab", cx))
+            .unwrap();
+        assert!(rig.composer_focused(cx), "the composer follows Reconnect");
+    }
+
+    #[gpui_kit::test]
+    fn window_activated_after_the_owner_is_back(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.age(cx, Duration::from_secs(31));
+        rig.activate(cx);
+        let attach = rig.method(cx, "_querymt/remote/attachSession");
+        assert_eq!(attach.len(), 1);
+        rig.reply(
+            cx,
+            &attach[0],
+            json!({ "attached": true, "config_options": [] }),
+        );
+        assert_eq!(rig.notice(cx), None);
+        assert_eq!(rig.method(cx, "session/load").len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn window_activated_again_within_30_seconds(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.age(cx, Duration::from_secs(31));
+        rig.activate(cx);
+        let attach = rig.method(cx, "_querymt/remote/attachSession");
+        rig.reply(
+            cx,
+            &attach[0],
+            json!({ "attached": false, "config_options": [] }),
+        );
+
+        // The user leaves and comes back within 30 s: the observer runs, the
+        // gate keeps it from sending.
+        rig.activate_elsewhere(cx);
+        rig.activate(cx);
+
+        assert!(rig.method(cx, "_querymt/remote/attachSession").is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn window_activated_during_the_agents_cooldown(cx: &mut TestAppContext) {
+        let rig = rig(
+            cx,
+            json!({ "state": "detached", "reason": "owner_unreachable",
+                "nodeId": "12D3KooWabc", "nodeLabel": "nas", "retryAfterMs": 60000 }),
+        );
+        rig.age(cx, Duration::from_secs(40));
+        // `age` replaced the load time but kept the parsed wait.
+        rig.pane.update(cx, |pane, cx| {
+            let session = pane.session().unwrap().clone();
+            session.update(cx, |open, _| {
+                let detached = open
+                    .view
+                    .remote_link
+                    .as_mut()
+                    .unwrap()
+                    .detached
+                    .as_mut()
+                    .unwrap();
+                detached.retry_after = Some(Duration::from_secs(60));
+            });
+        });
+        rig.activate(cx);
+        assert!(rig.method(cx, "_querymt/remote/attachSession").is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn automatic_attempt_while_the_owner_is_still_offline(cx: &mut TestAppContext) {
+        let rig = rig(cx, detached(Some("nas")));
+        rig.age(cx, Duration::from_secs(31));
+        let before = rig.notice(cx);
+        rig.activate(cx);
+        let attach = rig.method(cx, "_querymt/remote/attachSession");
+        assert_eq!(attach.len(), 1);
+        rig.reply(
+            cx,
+            &attach[0],
+            json!({ "attached": false, "config_options": [] }),
+        );
+
+        assert_eq!(rig.notice(cx), before, "the notice text is unchanged");
+        assert!(rig.method(cx, "session/load").is_empty());
     }
 }

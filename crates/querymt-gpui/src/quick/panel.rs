@@ -30,7 +30,7 @@ use crate::store::{
 use crate::theme::{Palette, palette};
 use crate::ui::keys::{
     ChooseFolder, CycleReasoning, NewSession, OpenModelPicker, OpenSidebarSession,
-    ToggleSessionList,
+    ToggleSessionSwitcher,
 };
 use crate::ui::model_picker::{ModelPicker, ModelPickerEvent, PickerFrame, Target};
 use crate::ui::workspace_select::{WorkspaceEvent, WorkspaceField, home_dir};
@@ -913,13 +913,20 @@ impl QuickPanel {
         }
     }
 
-    /// Record `next` as the open sheet.
-    fn set_sheet(&mut self, next: Sheet, _window: &mut Window, _cx: &mut Context<Self>) {
+    /// Record `next` as the open sheet. Every change of sheet goes through
+    /// here, including the model picker and the folder chooser replacing the
+    /// session list.
+    fn set_sheet(&mut self, next: Sheet, window: &mut Window, cx: &mut Context<Self>) {
         let was = std::mem::replace(&mut self.sheet, next);
         // The focus moves with the sheet; checks of the frame before are stale.
         self.focus_epoch += 1;
         if next == Sheet::Sessions && was != Sheet::Sessions {
             self.last_pointer = None;
+        }
+        // The list always opens unfiltered, so the number on a row is the key
+        // that shows it with the list closed (design D7).
+        if was == Sheet::Sessions && next != Sheet::Sessions {
+            self.query.update(cx, |q, cx| q.set_value("", window, cx));
         }
     }
 
@@ -1300,7 +1307,7 @@ impl QuickPanel {
         });
     }
 
-    /// Cmd/Ctrl+K: open the session list, or close it when it is open.
+    /// Cmd/Ctrl+P: open the session list, or close it when it is open.
     fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let next = if self.sheet == Sheet::Sessions {
             Sheet::None
@@ -1310,13 +1317,18 @@ impl QuickPanel {
         self.switch_sheet(next, window, cx);
     }
 
-    /// Show the session in row `ix` of the open list (Cmd/Ctrl+1…8). False
-    /// when the list is closed or has no such row.
+    /// Show the session in row `ix` of the session list (Cmd/Ctrl+1…8), from
+    /// wherever the keyboard is in the panel. With the list open the rows are
+    /// the ones it shows (filtered by its search); closed, they are the
+    /// unfiltered list, which is how it opens. False when there is no such
+    /// row: nothing changes then, and an open sheet stays open.
     fn pick_nth(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.sheet != Sheet::Sessions {
-            return false;
-        }
-        let Some(row) = self.picker_rows(cx).into_iter().nth(ix) else {
+        let rows = if self.sheet == Sheet::Sessions {
+            self.picker_rows(cx)
+        } else {
+            picker_rows(self.store.read(cx), "", cx)
+        };
+        let Some(row) = rows.into_iter().nth(ix) else {
             return false;
         };
         self.pick(&row.summary, window, cx);
@@ -1897,7 +1909,8 @@ impl QuickPanel {
                     )
                     .child(kit::icon(IconName::ChevronDown, 14., p.muted))
                     .tooltip(|window, cx| {
-                        kit::tip_with_key("Sessions", &ToggleSessionList, window).build(window, cx)
+                        kit::tip_with_key("Sessions", &ToggleSessionSwitcher, window)
+                            .build(window, cx)
                     })
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(window, cx))),
             )
@@ -2789,7 +2802,7 @@ impl QuickPanel {
         // The session picker closes the row at its trailing end.
         let picker_button = label("quick-picker-toggle")
             .tooltip(|window, cx| {
-                kit::tip_with_key("Sessions", &ToggleSessionList, window).build(window, cx)
+                kit::tip_with_key("Sessions", &ToggleSessionSwitcher, window).build(window, cx)
             })
             .child(kit::icon(IconName::MessagesSquare, 14., p.dim))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(window, cx)));
@@ -3241,15 +3254,15 @@ impl Render for QuickPanel {
             .on_action(cx.listener(|this, _: &ChooseFolder, window, cx| {
                 this.open_folder_chooser(window, cx)
             }))
-            // Cmd/Ctrl+K opens and closes the session list.
-            .on_action(
-                cx.listener(|this, _: &ToggleSessionList, window, cx| {
-                    this.toggle_picker(window, cx)
-                }),
-            )
+            // Cmd/Ctrl+P, the main window's session switcher key, opens and
+            // closes the session list.
+            .on_action(cx.listener(|this, _: &ToggleSessionSwitcher, window, cx| {
+                this.toggle_picker(window, cx)
+            }))
             // Cmd/Ctrl+N starts a new quick chat in the panel.
             .on_action(cx.listener(|this, _: &NewSession, window, cx| this.new_chat(window, cx)))
-            // Cmd/Ctrl+1… shows the nth session of the open list.
+            // Cmd/Ctrl+1… shows the nth session of the list, wherever the
+            // keyboard is in the panel.
             .on_action(cx.listener(|this, a: &OpenSidebarSession, window, cx| {
                 this.pick_nth(a.index, window, cx);
             }))

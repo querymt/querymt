@@ -1,17 +1,16 @@
 name: "Build & Publish: llama-cpp Provider"
 
+# Native builds take up to three and a half hours (the CUDA variants compile
+# their kernels from scratch), so they no longer run on every push to main:
+# nightly when the provider changed (see the `changes` job), on release tags,
+# and on demand. The nightly build is what moves the `latest*` tags.
 on:
   push:
-    branches: [main]
     tags: [ 'v*.*.*' ]
-    paths:
-      - 'crates/providers/llama-cpp/**'
-      - 'crates/querymt/**'
-      - 'crates/provider-common/**'
-      - '.github/actions/native-setup/**'
-      - '.github/actions/native-publish/**'
-      - '.github/workflows/publish-llama-cpp.yml'
-      - '.github/workflows/native-create-manifests.yml'
+  schedule:
+    # 22:00 UTC, so the run is done before the 03:00 UTC app nightly
+    # (nightly.yml) and the two do not compete for the concurrent-job pool.
+    - cron: '0 22 * * *'
   workflow_dispatch:
 
 permissions:
@@ -20,15 +19,40 @@ permissions:
   id-token: write
 
 concurrency:
-  # One publish at a time per workflow and ref. A newer push to main replaces any
+  # One publish at a time per workflow and ref. A newer run on main replaces any
   # run still waiting, but never cancels one that is already building (these
-  # jobs take up to two hours). Tag builds have their own ref, so they are not
-  # affected.
+  # jobs take up to three and a half hours). Tag builds have their own ref, so
+  # they are not affected.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  # Scheduled runs build only when something the provider depends on changed
+  # since the last successful run; tags and manual runs always build.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          scripts/ci-native-changed.sh publish-llama-cpp.yml
+          crates/providers/llama-cpp crates/querymt crates/provider-common
+          .github/actions/native-setup .github/actions/native-publish
+          .github/workflows/publish-llama-cpp.yml .github/workflows/native-create-manifests.yml
+
   build:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false

@@ -11,7 +11,7 @@ use crate::acp::protocol::{
 use crate::agent::turn_control::InputDelivery;
 use crate::slash_commands::acp::{AcceptedSubmission, Subcommand, descriptor_meta};
 use crate::slash_commands::types::ArgumentsNeed;
-use querymt_agent_core::events::{SlashCommandEffect, SlashCommandSource};
+use querymt_agent_core::events::{SlashCommandEffect, SlashCommandRecord, SlashCommandSource};
 
 /// The operations `/worktree` advertises, in the order the palette lists
 /// them. A test in `agent::handle::ext_worktree_ops` checks that the parser
@@ -118,6 +118,33 @@ pub struct BuiltinInvocation {
     pub builtin: Builtin,
     /// Everything after the command name, trimmed. May span several lines.
     pub args: String,
+}
+
+impl BuiltinInvocation {
+    /// The record of this invocation, as it rides on the update that delivers
+    /// the command's outcome. Built-ins are always `builtin` actions.
+    pub fn record(&self, client_prompt_id: Option<String>) -> SlashCommandRecord {
+        SlashCommandRecord {
+            name: self.builtin.command_name().to_string(),
+            arguments: self.args.clone(),
+            source: SlashCommandSource::Builtin,
+            effect: SlashCommandEffect::Action,
+            client_prompt_id,
+        }
+    }
+}
+
+/// The id the client gave its prompt (`_meta.querymt.client_prompt_id`), so
+/// the record of a command's outcome can name the prompt it answers.
+pub(crate) fn client_prompt_id_from_meta(
+    meta: Option<&crate::acp::protocol::Meta>,
+) -> Option<String> {
+    meta.and_then(|meta| meta.get("querymt"))
+        .and_then(serde_json::Value::as_object)
+        .and_then(|querymt| querymt.get("client_prompt_id"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(ToOwned::to_owned)
 }
 
 /// What a session's host can run, which decides which built-ins it offers.

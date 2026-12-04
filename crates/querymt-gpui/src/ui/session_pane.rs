@@ -22,7 +22,7 @@ use super::start::AttachmentHost;
 use super::turn_diff::TurnDiff;
 use super::{Page, QmtApp, kit};
 use crate::session::SessionView;
-use crate::session::open::{Delivery, OpenSession, SessionKey, SessionRef};
+use crate::session::open::{Delivery, OpenSession, ReconnectOrigin, SessionKey, SessionRef};
 use crate::store::worktree::WorktreeAction;
 use crate::store::{AgentsStore, Attachment, StoreEvent};
 use crate::theme::Palette;
@@ -182,6 +182,17 @@ impl SessionPane {
             }),
             cx.subscribe(&store, |this, _, event: &StoreEvent, cx| {
                 this.on_store_event(event, cx)
+            }),
+            // A detached remote session tries to reconnect, quietly, when
+            // its window becomes active; the session decides whether it may.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active()
+                    && let Some(session) = &this.session
+                {
+                    session.update(cx, |open, cx| {
+                        open.reconnect(ReconnectOrigin::Automatic, cx)
+                    });
+                }
             }),
         ];
         Self {

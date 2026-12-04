@@ -3687,6 +3687,7 @@ impl AgentsStore {
                 history_window: windowed,
                 mcp_replace: rt.is_some_and(AgentRuntime::can_replace_session_mcp),
                 session_tools: has("querymt/session/tools"),
+                remote_attach: has("querymt/remote/attachSession"),
             },
             agent_line,
         }

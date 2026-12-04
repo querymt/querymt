@@ -22,33 +22,48 @@ pub fn permission_response(
     let selected =
         wanted.and_then(|kind| request.options.iter().find(|option| option.kind == kind));
     match selected {
-        Some(option) => (
-            acp::RequestPermissionResponse::new(acp::RequestPermissionOutcome::Selected(
-                acp::SelectedPermissionOutcome::new(option.option_id.clone()),
-            )),
-            json!({
-                "type": "permission",
-                "sessionId": request.session_id.to_string(),
-                "optionId": option.option_id.to_string(),
-                "kind": match option.kind {
-                    acp::PermissionOptionKind::AllowOnce => "allowOnce",
-                    acp::PermissionOptionKind::AllowAlways => "allowAlways",
-                    acp::PermissionOptionKind::RejectOnce => "rejectOnce",
-                    acp::PermissionOptionKind::RejectAlways => "rejectAlways",
-                    _ => "other",
-                },
-                "name": option.name,
-            }),
-        ),
-        _ => (
-            acp::RequestPermissionResponse::new(acp::RequestPermissionOutcome::Cancelled),
-            json!({
-                "type": "permission",
-                "sessionId": request.session_id.to_string(),
-                "cancelled": true,
-            }),
-        ),
+        Some(option) => permission_selected(request, option),
+        None => permission_cancelled(request),
     }
+}
+
+/// The response that selects `option`, and the `permission` event for it.
+pub fn permission_selected(
+    request: &acp::RequestPermissionRequest,
+    option: &acp::PermissionOption,
+) -> (acp::RequestPermissionResponse, Value) {
+    (
+        acp::RequestPermissionResponse::new(acp::RequestPermissionOutcome::Selected(
+            acp::SelectedPermissionOutcome::new(option.option_id.clone()),
+        )),
+        json!({
+            "type": "permission",
+            "sessionId": request.session_id.to_string(),
+            "optionId": option.option_id.to_string(),
+            "kind": match option.kind {
+                acp::PermissionOptionKind::AllowOnce => "allowOnce",
+                acp::PermissionOptionKind::AllowAlways => "allowAlways",
+                acp::PermissionOptionKind::RejectOnce => "rejectOnce",
+                acp::PermissionOptionKind::RejectAlways => "rejectAlways",
+                _ => "other",
+            },
+            "name": option.name,
+        }),
+    )
+}
+
+/// The cancelled response, and the `permission` event for it.
+pub fn permission_cancelled(
+    request: &acp::RequestPermissionRequest,
+) -> (acp::RequestPermissionResponse, Value) {
+    (
+        acp::RequestPermissionResponse::new(acp::RequestPermissionOutcome::Cancelled),
+        json!({
+            "type": "permission",
+            "sessionId": request.session_id.to_string(),
+            "cancelled": true,
+        }),
+    )
 }
 
 pub fn elicitation_cancel_response() -> acp::CreateElicitationResponse {
@@ -139,5 +154,25 @@ mod tests {
             ));
             assert_eq!(event["cancelled"], true);
         }
+    }
+
+    #[test]
+    fn allow_once_cancels_when_only_allow_always_is_offered() {
+        let request = acp::RequestPermissionRequest::new(
+            "session-1",
+            acp::ToolCallUpdate::new("tool-1", acp::ToolCallUpdateFields::new()),
+            vec![acp::PermissionOption::new(
+                "always",
+                "Allow always",
+                acp::PermissionOptionKind::AllowAlways,
+            )],
+        );
+        let (response, event) = permission_response(&request, PermissionPolicy::AllowOnce);
+        assert!(matches!(
+            response.outcome,
+            acp::RequestPermissionOutcome::Cancelled
+        ));
+        assert_eq!(event["type"], "permission");
+        assert_eq!(event["cancelled"], true);
     }
 }

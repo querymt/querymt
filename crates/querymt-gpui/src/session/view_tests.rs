@@ -874,3 +874,40 @@ fn no_usage_without_a_measurement() {
     assert_eq!(v.usage, None);
     assert_eq!(v.last_used, Some(12_000));
 }
+
+/// A detached remote session without recorded options answers with an empty
+/// list; the controls keep what they show.
+#[test]
+fn reload_of_a_detached_session_keeps_the_controls() {
+    let mut v = view();
+    let mut first = snapshot_response("small_snapshot");
+    first["configOptions"] = json!([
+        { "id": "mode", "name": "Mode", "type": "select", "currentValue": "plan", "options": [] },
+        { "id": "model", "name": "Model", "type": "select", "currentValue": "m1", "options": [] },
+    ]);
+    v.load(first);
+    assert_eq!(v.mode.as_deref(), Some("plan"));
+    assert_eq!(v.model.as_deref(), Some("m1"));
+
+    let mut again = snapshot_response("small_snapshot");
+    again["configOptions"] = json!([]);
+    again["_meta"] = json!({ "querymt": { "remoteAttachment": {
+        "state": "detached", "reason": "owner_unreachable", "nodeId": "n", "nodeLabel": "nas",
+    } } });
+    v.load(again);
+
+    assert_eq!(v.mode.as_deref(), Some("plan"));
+    assert_eq!(v.model.as_deref(), Some("m1"));
+    assert!(
+        v.remote_link
+            .as_ref()
+            .is_some_and(|link| link.detached.is_some()),
+        "the load's attachment is held"
+    );
+    assert!(
+        v.options
+            .iter()
+            .any(|option| option.get("id").and_then(Value::as_str) == Some("model")),
+        "the option list keeps its entries"
+    );
+}

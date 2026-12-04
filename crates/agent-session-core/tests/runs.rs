@@ -546,3 +546,134 @@ fn idle_of_an_older_run_does_not_end_the_current_one() {
     assert_eq!(core.header().active_run_id, None);
     assert_eq!(core.header().run_state, RunState::Idle);
 }
+
+// ── Command replies ────────────────────────────────────────────────────────
+
+fn command_reply(prompt_id: Option<&str>, run: Option<&str>) -> SessionInput {
+    let mut querymt = json!({ "slashCommand": {
+        "name": "worktree", "arguments": "list", "source": "builtin", "effect": "action"
+    } });
+    if let Some(id) = prompt_id {
+        querymt["slashCommand"]["clientPromptId"] = json!(id);
+    }
+    if let Some(run) = run {
+        querymt["runId"] = json!(run);
+    }
+    live(json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "[]" },
+        "_meta": { "querymt": querymt }
+    }))
+}
+
+fn compaction_with(
+    id: &str,
+    status: &str,
+    prompt_id: Option<&str>,
+    run: Option<&str>,
+) -> SessionInput {
+    let mut update = json!({
+        "sessionUpdate": "compaction_update", "compactionId": id, "status": status
+    });
+    let mut querymt = json!({});
+    if let Some(prompt_id) = prompt_id {
+        querymt["slashCommand"] = json!({
+            "name": "compact", "arguments": "", "source": "builtin", "effect": "action",
+            "clientPromptId": prompt_id
+        });
+    }
+    if let Some(run) = run {
+        querymt["runId"] = json!(run);
+    }
+    if querymt != json!({}) {
+        update["_meta"] = json!({ "querymt": querymt });
+    }
+    live(update)
+}
+
+fn kinds(core: &SessionCore) -> Vec<String> {
+    core.turn_ids()
+        .iter()
+        .flat_map(|id| core.turn(id).expect("turn").entries)
+        .map(|entry| match entry.kind {
+            EntryKind::UserMessage(user) => format!("user:{:?}", user.status),
+            EntryKind::CommandReply(_) => "command_reply".into(),
+            EntryKind::Compaction(_) => "compaction".into(),
+            EntryKind::AssistantMessage(_) => "assistant".into(),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn command_reply_outside_a_run_starts_a_turn() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[
+        user("m1", Some("r1")),
+        assistant("a1", Some("r1")),
+        user("m2", Some("r2")),
+        assistant("a2", Some("r2")),
+        command_reply(None, None),
+    ]);
+    let ids = core.turn_ids();
+    assert_eq!(ids.len(), 3, "turns: {ids:?}");
+    let last = core.turn(&ids[2]).expect("turn");
+    assert_eq!(last.entries.len(), 1);
+    assert!(matches!(last.entries[0].kind, EntryKind::CommandReply(_)));
+}
+
+#[test]
+fn command_reply_during_a_run_joins_the_running_turn() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[state("running", "r1"), command_reply(None, None)]);
+    assert_eq!(core.turn_ids(), ["run-r1"]);
+    let turn = core.turn("run-r1").expect("turn");
+    assert!(matches!(turn.entries[0].kind, EntryKind::CommandReply(_)));
+}
+
+#[test]
+fn command_reply_replaces_the_pending_prompt() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[optimistic("c1"), command_reply(Some("c1"), None)]);
+    assert_eq!(kinds(&core), ["command_reply"]);
+    assert!(core.turn("pending-c1").is_none());
+}
+
+#[test]
+fn manual_compaction_replaces_the_pending_prompt() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[
+        optimistic("c1"),
+        compaction_with("k1", "in_progress", Some("c1"), None),
+    ]);
+    assert_eq!(kinds(&core), ["compaction"]);
+    assert!(core.turn("pending-c1").is_none());
+}
+
+#[test]
+fn compaction_that_receives_its_record_later_replaces_the_pending_prompt() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[
+        optimistic("c1"),
+        live(json!({
+            "sessionUpdate": "compaction_summary_chunk", "compactionId": "k1",
+            "content": { "type": "text", "text": "summary" }
+        })),
+    ]);
+    assert_eq!(kinds(&core), ["compaction", "user:Pending"]);
+    core.apply(&[compaction_with("k1", "completed", Some("c1"), None)]);
+    assert_eq!(kinds(&core), ["compaction"]);
+}
+
+#[test]
+fn run_state_returns_to_idle_after_a_command_answered_without_a_run() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[state("running", "r1"), idle("r1", "end_turn")]);
+    core.apply(&[
+        optimistic("c1"),
+        command_reply(Some("c1"), None),
+        completed_without_message("c1"),
+    ]);
+    assert_eq!(core.header().run_state, RunState::Idle);
+    assert_eq!(kinds(&core), ["command_reply"]);
+}

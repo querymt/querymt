@@ -20,6 +20,7 @@ use crate::agent::LocalAgentHandle as AgentHandle;
 use crate::control::delegation_notifications::DelegationUpdateNotification;
 use crate::control::remote::{AttachRemoteSessionRequest, RemoteSessionAttachInfo};
 use crate::send_agent::SendAgent;
+use crate::session::config_projection::SessionConfigProjection;
 use crate::session::domain::ForkOrigin;
 use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventEnvelope};
 use querymt_agent_core::replay::{
@@ -2210,72 +2211,6 @@ impl SessionUsageProjection {
     }
 }
 
-#[derive(Default)]
-struct SessionConfigProjection {
-    options: Vec<crate::acp::protocol::SessionConfigOption>,
-}
-
-impl SessionConfigProjection {
-    fn merge(
-        &mut self,
-        options: impl IntoIterator<Item = crate::acp::protocol::SessionConfigOption>,
-    ) {
-        for option in options {
-            if let Some(current) = self
-                .options
-                .iter_mut()
-                .find(|current| current.id == option.id)
-            {
-                *current = option;
-            } else {
-                self.options.push(option);
-            }
-        }
-    }
-
-    fn observe(&mut self, kind: &AgentEventKind) {
-        match kind {
-            AgentEventKind::SessionConfigChanged {
-                mode,
-                reasoning_effort,
-            } => {
-                self.merge(session_config_options(
-                    *mode,
-                    reasoning_effort.as_deref().and_then(parse_reasoning_effort),
-                ));
-            }
-            AgentEventKind::SessionModeChanged { mode } => {
-                self.merge(session_config_options(*mode, None).into_iter().take(1));
-            }
-            AgentEventKind::ProviderChanged {
-                provider,
-                model,
-                provider_node_id,
-                ..
-            } => {
-                self.merge([crate::agent::session_registry::model_config_option(
-                    provider,
-                    model,
-                    provider_node_id.as_deref(),
-                )]);
-            }
-            _ => {}
-        }
-    }
-
-    fn snapshot(&self) -> Option<Vec<crate::acp::protocol::SessionConfigOption>> {
-        // Do not replace client state with a partial snapshot or guessed defaults.
-        ["mode", "reasoning_effort", "model"]
-            .iter()
-            .all(|id| {
-                self.options
-                    .iter()
-                    .any(|option| option.id.0.as_ref() == *id)
-            })
-            .then(|| self.options.clone())
-    }
-}
-
 pub struct AcpLiveEventTranslator {
     streamed_assistant_messages: HashSet<(String, String)>,
     structured_user_messages: HashSet<(String, String)>,
@@ -3791,14 +3726,6 @@ fn compaction_identity(explicit: Option<&str>, event: &EventEnvelope) -> Compact
     }
 }
 
-/// Parses a reasoning-effort wire string (`"auto"` maps to no override).
-fn parse_reasoning_effort(value: &str) -> Option<querymt::chat::ReasoningEffort> {
-    if value == "auto" {
-        return None;
-    }
-    serde_json::from_value(serde_json::json!(value)).ok()
-}
-
 /// Map tool names to ToolKind enum.
 pub use crate::agent::utils::tool_kind_for_tool;
 
@@ -3834,6 +3761,7 @@ pub async fn is_event_owned(
 
 /// Re-export from session_registry — the single source of truth for config option shape.
 /// Used by the config_option_update projection and by tests in this module.
+#[cfg(test)]
 use crate::agent::session_registry::config_options as session_config_options;
 
 /// Handle an RPC request and return a response.

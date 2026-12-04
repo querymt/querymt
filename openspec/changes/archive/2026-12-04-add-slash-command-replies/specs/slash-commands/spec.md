@@ -1,5 +1,24 @@
 # Spec Delta
 
+## MODIFIED Requirements
+
+### Requirement: Invocation record
+An invocation record SHALL be `_meta.querymt.slashCommand` with:
+- `name` without the slash;
+- `arguments`: the trimmed text after the name, an empty string when there is none;
+- `source` and `effect` as advertised;
+- `clientPromptId` when the prompt carried one.
+
+A record SHALL appear only on the updates of the user message, compaction or agent message that delivers the command's outcome.
+
+#### Scenario: Record carries the client prompt id
+- **WHEN** a client submits `/explain closures` with `_meta.querymt.client_prompt_id` `c1` and the project defines `explain`
+- **THEN** the user message that carries the record has `slashCommand.clientPromptId` `c1`
+
+#### Scenario: Queued command record has no client prompt id
+- **WHEN** a client queues `/explain closures` as input and its turn later starts
+- **THEN** the turn's user message carries a `slashCommand` without `clientPromptId`
+
 ## ADDED Requirements
 
 ### Requirement: Record on a native command reply
@@ -22,10 +41,26 @@ A native command that answers with an agent message update SHALL carry the recor
 - **THEN** the ownership-transferred announcement on that session's stream carries `slashCommand` with `arguments` `handoff review`
 - **AND** no other agent message update is sent for the command
 
+#### Scenario: Self-archiving merge announcement carries the record
+- **WHEN** a client submits `/worktree merge --archive` in the worktree session and it succeeds
+- **THEN** the archived announcement on that session's stream carries `slashCommand` with `arguments` `merge --archive`
+- **AND** no other agent message update is sent for the command
+
 #### Scenario: Archive issued from another session
 - **WHEN** session A submits `/worktree archive <id>` for a workspace owned by session B
 - **THEN** A's reply carries the record
 - **AND** the archived announcement on B's stream carries no `slashCommand`
+
+### Requirement: Error code on an archived announcement
+An archived announcement that carries a record and states a refused removal SHALL carry the refusal's code as `slashCommandError` when no merge preceded the archive. When a merge preceded it, the command succeeded and the announcement SHALL carry no `slashCommandError`.
+
+#### Scenario: Refused removal after an archive carries its error code
+- **WHEN** a client submits `/worktree remove --archive` in the worktree session, the workspace is archived and its removal is refused with `unpreserved_content`
+- **THEN** the archived announcement on that session's stream carries the record and `slashCommandError` `unpreserved_content`
+
+#### Scenario: Refused removal after a merge carries no error code
+- **WHEN** a client submits `/worktree merge --remove` in the worktree session, the merge and the archive succeed and the removal is refused
+- **THEN** the archived announcement on that session's stream carries the record and no `slashCommandError`
 
 ### Requirement: Command reply when nothing else reports the outcome
 An `action` command whose prompt completes without a compaction, an announcement or another reply SHALL be answered by one transient agent message update that carries the record and the outcome text. For a command submitted with `session/prompt`, the update SHALL be delivered before the prompt response. The agent SHALL NOT report these outcomes as a `notice`.
@@ -59,7 +94,7 @@ A durable native command reply SHALL be replayed with the record it carried live
 - **THEN** no update for that command is replayed
 
 ### Requirement: Action commands in the conversation
-A command reply SHALL be drawn as a command row: a command icon, `/name` and its arguments in a monospace face, no prompt bubble, aligned with the agent's column. The reply text SHALL be drawn under the row as command output, not as an assistant reply. Output that is a JSON document SHALL be shown indented. A reply with an error code SHALL mark the row as failed.
+A command reply SHALL be drawn as a command row: a command icon, `/name` and its arguments in a monospace face, no prompt bubble, aligned with the agent's column. The reply text SHALL be drawn under the row as command output, not as an assistant reply. Output that is a JSON object or array SHALL be shown indented. A reply with an error code SHALL mark the row as failed.
 
 #### Scenario: Worktree list and its output
 - **WHEN** the user sends `/worktree list` and the agent answers with the list

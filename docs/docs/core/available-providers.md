@@ -160,9 +160,9 @@ Every plugin image is published under tags that name a channel:
 | Tag | Meaning |
 |---|---|
 | `stable*` | The newest **release**. This is the recommendation for release hosts, and what the recipes below use. |
-| `latest*` | The newest build of the `main` branch. Use it with nightly hosts. |
+| `latest*` | The newest build of the `main` branch. Use it with nightly hosts. Wasm plugins are rebuilt on every change to `main`; native plugins (llama-cpp, mrs, izwi) nightly, so their `latest*` can be up to a day behind. |
 | `<version>*` (e.g. `0.6.0-metal`) | One release, for good. Written by the release build only and never overwritten. |
-| `<version>-dev.<sha7>*` | One commit of `main`. |
+| `<version>-dev.<sha7>*` | One commit of `main`. For native plugins, only the commits a nightly build ran on. |
 
 `*` stands for the feature suffix described below (`stable`, `stable-metal`, `0.6.0`, `0.6.0-metal`, ...). Builds of `main` never write a `<version>` or `stable` tag, so a release's artifacts cannot be replaced by a later commit. Tags without a version per platform (`darwin-arm64-metal`) are no longer published.
 

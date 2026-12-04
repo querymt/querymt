@@ -38,7 +38,7 @@ This separation of concerns—the core provider traits, HTTP-specific handling, 
 
 ### Plugin tags
 
-The examples on this page load plugins from `oci://ghcr.io/querymt/<name>:stable`. `stable` is the newest release and the recommendation for release hosts. `latest` is the newest build of `main`, for nightly hosts. `<version>` (e.g. `:0.6.0`) names one release for good, and `<version>-dev.<sha7>` names one `main` commit. HTTP providers are Wasm plugins; only local-inference providers (llama-cpp, mrs, izwi) are native plugins. See [Available Providers](available-providers.md#tag-channels-and-pinning) for pinning a release.
+The examples on this page load plugins from `oci://ghcr.io/querymt/<name>:stable`. `stable` is the newest release and the recommendation for release hosts. `latest` is the newest build of `main`, for nightly hosts (native plugins are rebuilt nightly, Wasm plugins on every change). `<version>` (e.g. `:0.6.0`) names one release for good, and `<version>-dev.<sha7>` names one `main` commit. HTTP providers are Wasm plugins; only local-inference providers (llama-cpp, mrs, izwi) are native plugins. See [Available Providers](available-providers.md#tag-channels-and-pinning) for pinning a release.
 
 ## Z.AI Provider Notes
 

@@ -396,6 +396,34 @@ mod tests {
         }
     }
 
+    // quick-panel / Activity text over a white window: the activity bar is a
+    // `chip` pill like the composer, so its text lies on `chip` over the
+    // tinted worst backdrop.
+    #[test]
+    fn activity_text_over_a_white_window() {
+        for user in [Palette::light(), Palette::dark()] {
+            for (kind, chrome) in every_chrome() {
+                let p = hud_palette(&user, chrome.glass);
+                let backdrop = Hsla {
+                    a: 1.,
+                    ..gpui_kit::hsla(0., 0., chrome.worst_backdrop(p.dark), 1.)
+                };
+                let surface = over(chrome.surfaces(&p).bg, backdrop);
+                // The dock's fill over a material is `chip`
+                // (`session_view::dock_fill`, held by its own test).
+                let under = over(p.chip, surface);
+                for (name, colour) in [("text", p.text), ("muted", p.muted)] {
+                    let ratio = contrast(colour, under);
+                    assert!(
+                        ratio >= 4.5,
+                        "{kind} (dark {}): {name} on the dock is {ratio:.2}:1",
+                        user.dark
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn over_a_material_the_surfaces_are_see_through() {
         for user in [Palette::dark(), Palette::light()] {

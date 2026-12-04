@@ -16,6 +16,7 @@ use hf_hub::HFClient;
 use log::{debug, info, warn};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const DEFAULT_HF_ENDPOINT: &str = "https://huggingface.co";
@@ -146,7 +147,10 @@ fn write_record(dir: &Path, repo: &str, tag: &str, record: &Record) -> std::io::
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    // Unique per write: concurrent resolutions in one process must not share a temporary file.
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.tmp-{}-{n}", std::process::id()));
     let json = serde_json::to_vec(record).map_err(std::io::Error::other)?;
     std::fs::write(&tmp, json)?;
     std::fs::rename(&tmp, &path).inspect_err(|_| {
@@ -201,28 +205,47 @@ fn request_manifest(
     })
 }
 
-/// Expand `file` to its parts and, for a split model, pin them to one commit after checking that
-/// every part exists in the repository.
+/// Expand `file` to its parts and pin them to one repository commit.
+///
+/// A split model needs the pin: every part must come from the same commit, so a failed lookup,
+/// or one without a commit, is an error unless `remembered` supplies the commit an earlier
+/// resolution pinned. Every part must exist in the repository. A single file is pinned only when
+/// `pin_single` is set, and best effort: without a commit it stays unpinned.
 fn expand_and_pin(
     repo: &str,
     file: &str,
     lookup: &dyn RepoLookup,
+    pin_single: bool,
+    remembered: Option<&str>,
 ) -> Result<HfModelFiles, ModelRefError> {
     let files = split_parts(file);
+    let split = files.len() > 1;
     let mut revision = None;
-    if files.len() > 1 {
+    if split || pin_single {
         match lookup.lookup(repo) {
             Ok(listing) => {
-                if let Some(missing) = files.iter().find(|f| !listing.files.contains(f)) {
+                if split && let Some(missing) = files.iter().find(|f| !listing.files.contains(f)) {
                     return Err(ModelRefError::Download(format!(
                         "part '{missing}' of the split model '{file}' is not in {repo}"
                     )));
                 }
-                revision = listing.sha;
+                revision = listing.sha.filter(|sha| !sha.is_empty());
+                if revision.is_none() {
+                    warn!("{repo} reported no commit to pin '{file}' to");
+                }
             }
             Err(err) => {
-                warn!("could not look up {repo} to pin the parts of '{file}': {err}");
+                warn!("could not look up {repo} to pin '{file}': {err}");
             }
+        }
+        if revision.is_none() {
+            revision = remembered.map(str::to_string);
+        }
+        if split && revision.is_none() {
+            return Err(ModelRefError::Download(format!(
+                "could not pin the parts of the split model '{file}' of {repo} to one commit; \
+                 try again when Hugging Face can be reached"
+            )));
         }
     }
     Ok(HfModelFiles {
@@ -288,7 +311,7 @@ fn resolve_core(
 ) -> Result<HfModelFiles, ModelRefError> {
     let repo = model.repo.as_str();
     let tag = match &model.selector {
-        HfSelector::File(file) => return expand_and_pin(repo, file, lookup),
+        HfSelector::File(file) => return expand_and_pin(repo, file, lookup, false, None),
         HfSelector::Tag(tag) => tag.as_str(),
     };
     validate_hf_tag(tag)?;
@@ -346,7 +369,11 @@ fn resolve_core(
         )));
     };
 
-    let resolved = expand_and_pin(repo, &rfilename, lookup)?;
+    // The commit an earlier resolution pinned the same files to, for when the lookup fails.
+    let remembered = read_record(records, repo, tag)
+        .filter(|record| record.files == split_parts(&rfilename))
+        .and_then(|record| record.revision);
+    let resolved = expand_and_pin(repo, &rfilename, lookup, true, remembered.as_deref())?;
     if let Some(dir) = records {
         let record = Record {
             files: resolved.files.clone(),
@@ -756,8 +783,10 @@ mod tests {
         let lookup = FakeLookup::failing();
         let files = resolve_tag(&hf.endpoint, None, &lookup, "Q6_K").unwrap();
         hf.finish();
-        assert_eq!(lookup.calls.get(), 0, "no repository lookup for one file");
-        assert_eq!(files.revision, None);
+        assert_eq!(
+            files.revision, None,
+            "a failed lookup leaves one file unpinned"
+        );
         let fetched = RefCell::new(Vec::new());
         let path = download_core(&files, &mut |f| {
             fetched.borrow_mut().push(f.clone());
@@ -769,6 +798,160 @@ mod tests {
             path,
             PathBuf::from("/cache/Qwen2.5-Coder-32B-Instruct-Q6_K.gguf")
         );
+    }
+
+    #[test]
+    fn single_file_tag_is_pinned_to_the_commit_it_is_fetched_at() {
+        let hf = MockHf::answering_file("model-Q4_K_M.gguf");
+        let lookup = FakeLookup::with("c0ffee", &["model-Q4_K_M.gguf"]);
+        let files = resolve_tag(&hf.endpoint, None, &lookup, "Q4_K_M").unwrap();
+        hf.finish();
+        assert_eq!(files.revision.as_deref(), Some("c0ffee"));
+        let revisions = RefCell::new(Vec::new());
+        download_core(&files, &mut |f| {
+            revisions.borrow_mut().push(f.revision.clone());
+            Ok(PathBuf::from(&f.file))
+        })
+        .unwrap();
+        assert_eq!(revisions.into_inner(), vec![Some("c0ffee".to_string())]);
+    }
+
+    #[test]
+    fn remembered_single_file_keeps_its_commit_after_the_branch_moves() {
+        let records = tempfile::tempdir().unwrap();
+        let file = "model-Q4_K_M.gguf";
+        let hf = MockHf::answering_file(file);
+        resolve_tag(
+            &hf.endpoint,
+            Some(records.path()),
+            &FakeLookup::with("old111", &[file]),
+            "Q4_K_M",
+        )
+        .unwrap();
+        hf.finish();
+
+        // Hugging Face answers the tag but the repository lookup fails: the pin is kept.
+        let hf = MockHf::answering_file(file);
+        let files = resolve_tag(
+            &hf.endpoint,
+            Some(records.path()),
+            &FakeLookup::failing(),
+            "Q4_K_M",
+        )
+        .unwrap();
+        hf.finish();
+        assert_eq!(files.revision.as_deref(), Some("old111"));
+
+        // The branch moved and the lookup works: the new commit replaces the pin.
+        let hf = MockHf::answering_file(file);
+        resolve_tag(
+            &hf.endpoint,
+            Some(records.path()),
+            &FakeLookup::with("new222", &[file]),
+            "Q4_K_M",
+        )
+        .unwrap();
+        hf.finish();
+        let offline = resolve_tag(
+            &unreachable_endpoint(),
+            Some(records.path()),
+            &FakeLookup::failing(),
+            "Q4_K_M",
+        )
+        .unwrap();
+        assert_eq!(offline.revision.as_deref(), Some("new222"));
+    }
+
+    #[test]
+    fn split_model_without_a_commit_is_an_error() {
+        let hf = MockHf::answering_file(PART1);
+        let err = error_text(resolve_tag(
+            &hf.endpoint,
+            None,
+            &FakeLookup::failing(),
+            "UD-Q5_K_M",
+        ));
+        hf.finish();
+        assert!(err.contains("one commit") && err.contains(PART1), "{err}");
+
+        let no_sha = FakeLookup {
+            listing: Ok(RepoListing {
+                sha: None,
+                files: vec![PART1.to_string(), PART2.to_string()],
+            }),
+            calls: Cell::new(0),
+        };
+        let hf = MockHf::answering_file(PART1);
+        let err = error_text(resolve_tag(&hf.endpoint, None, &no_sha, "UD-Q5_K_M"));
+        hf.finish();
+        assert!(err.contains("one commit"), "{err}");
+
+        let model = file_ref(REPO, PART2);
+        let err = resolve_core(
+            &model,
+            &unreachable_endpoint(),
+            None,
+            None,
+            &FakeLookup::failing(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("one commit"), "{err}");
+    }
+
+    #[test]
+    fn split_model_with_a_failed_lookup_uses_the_pinned_record() {
+        let records = tempfile::tempdir().unwrap();
+        let hf = MockHf::answering_file(PART1);
+        let lookup = FakeLookup::with("c0ffee", &[PART1, PART2]);
+        resolve_tag(&hf.endpoint, Some(records.path()), &lookup, "UD-Q5_K_M").unwrap();
+        hf.finish();
+
+        let hf = MockHf::answering_file(PART1);
+        let files = resolve_tag(
+            &hf.endpoint,
+            Some(records.path()),
+            &FakeLookup::failing(),
+            "UD-Q5_K_M",
+        )
+        .unwrap();
+        hf.finish();
+        assert_eq!(files.revision.as_deref(), Some("c0ffee"));
+        assert_eq!(files.files, vec![PART1, PART2]);
+
+        // The record still holds the pin.
+        let offline = resolve_tag(
+            &unreachable_endpoint(),
+            Some(records.path()),
+            &FakeLookup::failing(),
+            "UD-Q5_K_M",
+        )
+        .unwrap();
+        assert_eq!(offline.revision.as_deref(), Some("c0ffee"));
+    }
+
+    #[test]
+    fn concurrent_record_writes_do_not_share_a_temporary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let dir = dir.path();
+                scope.spawn(move || {
+                    for _ in 0..25 {
+                        let record = Record {
+                            files: vec![format!("model-{i}.gguf")],
+                            revision: None,
+                        };
+                        write_record(dir, REPO, "Q4_K_M", &record).unwrap();
+                    }
+                });
+            }
+        });
+        assert!(read_record(Some(dir.path()), REPO, "Q4_K_M").is_some());
+        let entries = std::fs::read_dir(dir.path().join(REPO.replace('/', "--")))
+            .unwrap()
+            .count();
+        assert_eq!(entries, 1, "no temporary file may be left behind");
     }
 
     #[test]
