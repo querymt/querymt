@@ -32,6 +32,7 @@ pub struct OpenedSession {
 }
 
 const SESSION_LOAD_SNAPSHOT_META_KEY: &str = "querymt/sessionLoadSnapshot.v1";
+const RUNTIME_STATE_METHOD: &str = "querymt/session/runtimeState";
 const INSPECT_TEXT_LIMIT: usize = 4_000;
 const FIND_PAGE_CAP: usize = 20;
 
@@ -550,7 +551,14 @@ pub async fn choose_delivery(
     if requested != Delivery::Auto {
         return Ok((requested, None));
     }
-    let state = runtime(client, session_id.to_string()).await?;
+    let state = match runtime(client, session_id.to_string()).await {
+        Ok(state) => state,
+        // An agent without runtime state cannot be steered or queued to: plain delivery (D10).
+        Err(error) if error.kind() == "unsupported" && client.runtime_state_unsupported() => {
+            return Ok((Delivery::Prompt, None));
+        }
+        Err(error) => return Err(error),
+    };
     let phase = require_observed_phase(&state)?;
     let steerable = state
         .pointer("/runtime/steerable")
@@ -626,13 +634,23 @@ async fn wait_until_idle_by(
     let mut last_runtime = Value::Null;
     tokio::time::timeout_at(deadline, async {
         loop {
-            let value = runtime_observation(client, session_id.to_string(), true).await
-                .map_err(|error| error.with_recovery(json!({"runtime": last_runtime})))?;
+            if client.output_closed() {
+                return Err(CliError::OutputClosed);
+            }
+            // The observation long-polls (`wait_for_updates`), so a closed stdout must also end it.
+            let value = tokio::select! {
+                value = runtime_observation(client, session_id.to_string(), true) => value
+                    .map_err(|error| error.with_recovery(json!({"runtime": last_runtime})))?,
+                () = client.wait_output_closed() => return Err(CliError::OutputClosed),
+            };
             last_runtime = value["runtime"].clone();
             if require_observed_phase(&value)? == "idle" {
                 return Ok(value);
             }
-            tokio::time::sleep(interval.max(Duration::from_millis(200))).await;
+            tokio::select! {
+                () = tokio::time::sleep(interval.max(Duration::from_millis(200))) => {}
+                () = client.wait_output_closed() => return Err(CliError::OutputClosed),
+            }
         }
     }).await.map_err(|_| CliError::Timeout(format!(
         "timed out after {}s waiting for session {session_id} to become idle (last phase: {}); remote work was not cancelled",
@@ -655,17 +673,41 @@ pub async fn runtime_observation(
     let recovery = json!({
         "sessionId": session_id, "stage": "observe", "observationState": "unavailable",
     });
+    if client.runtime_state_unsupported() {
+        return Err(CliError::unsupported(format!(
+            "the agent does not support _{RUNTIME_STATE_METHOD} (answered -32601 earlier on this connection)"
+        ))
+        .with_recovery(recovery));
+    }
     client
         .initialize()
         .await
         .map_err(|error| CliError::from_request(error).with_recovery(recovery.clone()))?;
     let response = client
         .extension(
-            "querymt/session/runtimeState",
+            RUNTIME_STATE_METHOD,
             json!({ "session_id": session_id, "wait_for_updates": wait_for_updates }),
         )
         .await
-        .map_err(|error| CliError::from_request(error).with_recovery(recovery))?;
+        .map_err(|error| {
+            let error = CliError::from_request(error);
+            let error = if error.kind() == "unsupported" {
+                // Cached per connection: later calls (and an `exec` batch) do not ask again.
+                client.set_runtime_state_unsupported();
+                match error {
+                    CliError::Unsupported { message, error } => CliError::Unsupported {
+                        message: format!(
+                            "the agent does not support _{RUNTIME_STATE_METHOD}: {message}"
+                        ),
+                        error,
+                    },
+                    other => other,
+                }
+            } else {
+                error
+            };
+            error.with_recovery(recovery)
+        })?;
     Ok(json!({
         "sessionId": session_id,
         "runtime": extension_payload(&response),
@@ -705,16 +747,44 @@ pub async fn open_session(
     session_id: String,
     cwd: PathBuf,
 ) -> Result<OpenedSession, CliError> {
-    let resumed_status = match client.resume_session(session_id.clone(), cwd.clone()).await {
-        Ok((response, raw)) => {
-            let status = config_status(&session_id, response.modes.as_ref(), &raw);
-            if status.get("model").is_some_and(|value| !value.is_null()) {
-                return Ok(OpenedSession { status });
+    // Only advertised methods are sent (D10): resume first, load second.
+    let initialized = client.initialize().await.map_err(CliError::from_request)?;
+    let can_resume = initialized
+        .agent_capabilities
+        .session_capabilities
+        .resume
+        .is_some();
+    let can_load = initialized.agent_capabilities.load_session;
+    if !can_resume && !can_load {
+        return Err(CliError::unsupported(format!(
+            "the agent advertises neither session/resume nor session/load, so session {session_id} cannot be opened"
+        )));
+    }
+    let mut resume_error = None;
+    let resumed_status = if can_resume {
+        match client.resume_session(session_id.clone(), cwd.clone()).await {
+            Ok((response, raw)) => {
+                let status = config_status(&session_id, response.modes.as_ref(), &raw);
+                if status.get("model").is_some_and(|value| !value.is_null()) {
+                    return Ok(OpenedSession { status });
+                }
+                Some(status)
             }
-            Some(status)
+            Err(error) => {
+                resume_error = Some(error);
+                None
+            }
         }
-        Err(_) => None,
+    } else {
+        None
     };
+    if !can_load {
+        return match (resumed_status, resume_error) {
+            (Some(status), _) => Ok(OpenedSession { status }),
+            (None, Some(error)) => Err(CliError::from_request(error)),
+            (None, None) => Err(CliError::unsupported("the agent cannot open the session")),
+        };
+    }
     match client.load_session(session_id.clone(), cwd).await {
         Ok((loaded, raw)) => Ok(OpenedSession {
             status: config_status(&session_id, loaded.modes.as_ref(), &raw),
@@ -770,6 +840,15 @@ pub async fn follow(
             wait_until_idle_by(client, session_id, deadline, timeout, interval).await
         }
         .await;
+    let result = result.map_err(|error| {
+        if error.kind() == "unsupported" && client.runtime_state_unsupported() {
+            error.with_hint(&format!(
+                "to watch a session on this agent use `qmacp listen --attach {session_id}`"
+            ))
+        } else {
+            error
+        }
+    });
     let (text, truncated) = client.finish_assistant_text().await;
     Ok(FollowResult {
         runtime: result?["runtime"].clone(),
@@ -788,7 +867,14 @@ pub async fn observe_prompt_completion(
     timeout: Duration,
 ) -> Result<Option<Value>, CliError> {
     if until_idle && stop_reason != "cancelled" {
-        return wait_until_idle(client, session_id, timeout).await.map(Some);
+        return match wait_until_idle(client, session_id, timeout).await {
+            Ok(state) => Ok(Some(state)),
+            // No runtime state on this agent: the prompt's own return is the completion (D10).
+            Err(error) if error.kind() == "unsupported" && client.runtime_state_unsupported() => {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        };
     }
     Ok(None)
 }

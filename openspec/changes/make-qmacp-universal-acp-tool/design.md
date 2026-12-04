@@ -42,7 +42,7 @@ See proposal.md for motivation and the specs for the required behavior. This sec
 
 ```mermaid
 flowchart TB
-  subgraph CLI["qmacp binary (main.rs, commands.rs, mesh.rs, new raw.rs / listen.rs / ext.rs / bridge.rs / ask.rs)"]
+  subgraph CLI["qmacp binary (main.rs, commands.rs, mesh.rs, new raw.rs / ext.rs / bridge.rs / ask.rs)"]
   end
   CLI --> Cfg["config + address (settings, named agents, AgentAddress)"]
   CLI --> Typed["client::AcpClient (typed ACP + QueryMT helpers)"]
@@ -52,14 +52,15 @@ flowchart TB
   Peer --> T{{"transport::Transport"}}
   T --> WS["transport::websocket (tokio-tungstenite, headers, TLS roots)"]
   T --> SP["transport::stdio_child (subprocess, NDJSON framing, process group)"]
-  T --> SI["transport::stdio_self (own stdin/stdout, for pipe/proxy/serve)"]
-  T --> WL["transport::websocket_listener (accept_async, for proxy/serve)"]
+  T --> SI["transport::stdio::stdio_self (own stdin/stdout, for proxy/serve)"]
+  T --> WL["transport::websocket::Listener (accept_async, for proxy/serve)"]
 ```
 
-- **`transport` module.** A minimal object-safe pair (`FrameSink`, `FrameStream`) carrying text frames, so `Box<dyn …>` can be chosen at runtime. A received item is either a JSON frame or raw text that failed to parse, so the trace and `pipe` can report bad input. WebSocket maps text messages to frames, answers pings and ignores binary. Stdio framing splits on `\n` and skips blank lines. On send it writes one line per frame: a frame whose text holds a newline is re-serialized compactly, never rejected.
+- **`transport` module.** A minimal object-safe pair (`FrameSink`, `FrameStream`) carrying text frames, so `Box<dyn …>` can be chosen at runtime. A received item is either a JSON frame (the value plus the text as received, which `pipe` and `proxy` forward when it is one line) or raw text that failed to parse, so the trace and `pipe` can report bad input. WebSocket maps text messages to frames, answers pings and ignores binary. Stdio framing splits on `\n` and skips blank lines. On send it writes one line per frame: a frame whose text holds a newline is re-serialized compactly, never rejected.
 - **`rpc::Peer`.** Takes over the writer and reader tasks from `connect_inner` and the id/pending logic from `request_raw`. Additions:
-  - `call(method, params, timeout) -> Result<Value, RpcError>` and `notify(method, params)` that wait for the flush ack, as `notify` does today.
-  - `respond(id, result | error)`.
+  - `call(method, params, timeout) -> anyhow::Result<Value>` and `notify(method, params)` that wait for the flush ack, as `notify` does today. A failed call carries an `RpcResponseError` for a peer error and an `RpcError` for every other failure (D2), so callers classify it by downcast.
+  - Replies are written through the peer's `Outgoing` handle (`Answer::into_reply`, `error_reply`); there is no separate `respond` method.
+  - `flush()`, a write barrier that also waits for spawned responder answers (D5).
   - An inbound dispatcher (D5).
   - Lossless taps for `listen` and extension events (D6).
   - An optional trace sink (D7).
@@ -67,23 +68,16 @@ flowchart TB
 - **`client::AcpClient`.** Keeps its public methods and wraps a `Peer`. `request_with_json` calls `Peer::call`. `extension()` keeps its `_` prefixing for compatibility. New `call_raw` and `notify_raw` pass methods through unchanged.
 - **QueryMT-specific compaction.** `events::compact_*`, assistant-text capture and cursor recording become a QueryMT inbound handler registered by `AcpClient`, not code inside the reader loop.
 
-**SDK evaluation (task 3.1).** An earlier draft rejected the SDK's connection layer because of a `Client` trait with typed `ExtRequest` hooks. Version 5.6.1 has no `ExtRequest`, `ClientSideConnection` or `Client` trait. It offers instead:
+**SDK evaluation (task 3.1): not adopted.** A throwaway client on `agent-client-protocol` 5.6.1 (with the `process` feature) was built and run against a local `tokio-tungstenite` server and against `sh` child agents; it was deleted afterwards. One line per check:
 
-- untyped messages and dispatch (`UntypedMessage`, `on_receive_dispatch`);
-- `Client`, `Agent`, `Proxy` and `Conductor` roles, and its proxy documentation says payloads are forwarded without re-encoding;
-- line and byte-stream transports (`Lines`, `ByteStreams`) that surface bad input as `TransportFrame::Malformed { raw, error }`;
-- `AcpAgent` (cargo feature `process`), which starts a subprocess agent in its own process group, escalates from stdin EOF to SIGTERM to SIGKILL on the group, and returns a bounded stderr tail after a failed exit.
+1. *Runtime-table answers: pass.* `Client.v1().on_receive_dispatch` with `Dispatch<UntypedMessage, UntypedMessage>` saw an unknown-at-compile-time request (`_com.example/ping`) and answered it from a table; an unmatched request answered with `Error::method_not_found()` reached the server as `-32601`.
+2. *Frame observation: fail.* Raw lines, malformed ones included, are only visible by wrapping `Lines` in a tee. The SDK also answers every malformed line on its own with `{"id":null,"error":{"code":-32700,...,"data":{"line":...}}}` written to the agent, and that cannot be switched off. qmacp's contract is to skip a non-JSON agent line with a diagnostic and send nothing (`Non-JSON stdout line is skipped`).
+3. *Pass-through for `pipe`: fail.* The `Builder` assigns UUID-string request ids. `Channel` frames are parsed into `RawJsonRpcMessage`: an unknown field (`"extra":1`) was dropped on both the inbound result and an outbound frame. `pipe` and `proxy` must forward the peer's frame without that loss, and today's client sends integer ids.
+4. *tokio and the `process` feature: cost is small, behavior does not fit.* It added one crate to `Cargo.lock` (`shell-words`); `async-io`, `async-process`, `rustix` and `windows-sys` were already locked, and the SDK ran fine under tokio. `AcpAgent` did kill the whole process group (a TERM-ignoring child and its background `sleep` were gone after the run). It does not fit D13: the shutdown bounds are crate-private (1 s after stdin EOF, then 2 s after SIGTERM; 3.0 s measured, D13 wants 5 s and 2 s); stderr is only reachable through a debug callback (no `--agent-stderr` pass-through); an exit is an error string (`Process exited with exit status: 3: boom`), not `status`/`signal`/`stderrTail` for `agentExit`; the pending request failed with `Incoming transport closed`; there is no signal re-raise and no Windows job object.
+5. *WebSocket: pass, by adapter.* The core crate has no WebSocket transport. A `Lines` adapter over the existing `tokio-tungstenite` split sink and stream (about 30 lines) carried a full exchange. Headers and TLS stay qmacp's own code either way.
+6. *qmcp compatibility: pass.* `cargo check -p qmcp` was green with the feature on. The SDK builder is a callback API (`connect_with` runs a main closure), so an `AcpClient` that is a long-lived value with `&self` methods would need an extra task and channel layer on top of it, to gain little.
 
-That is close to what `rpc::Peer`, `transport::stdio_child` and `proxy` need, so the choice is made by trying it, not by reading. Task 3.1 builds a throwaway client on the SDK and checks:
-
-1. An inbound request for a method unknown at compile time can be answered from a runtime table, with `-32601` as the default.
-2. Every inbound frame, including a malformed one, can be observed for `listen`, `pipe` and `--trace`.
-3. `pipe` can pass frames through without the SDK assigning ids or answering anything.
-4. It runs under tokio next to `tokio-tungstenite`. The `process` feature brings `async-io`, `async-process`, `shell-words`, `rustix` and `windows-sys`.
-5. WebSocket still works. The core crate has no WebSocket transport; its README points to a separate `agent-client-protocol-http` crate, which is not in `Cargo.lock`. A channel adapter over the existing `tokio-tungstenite` code is the likely fit.
-6. qmcp's use of `AcpClient` keeps compiling unchanged.
-
-The outcome is recorded in this section and in task 3.1 before task 3.2 starts. If every check passes, `Peer` and `stdio_child` are thin wrappers over SDK types. If any fails, they are written by hand as drawn. The module boundaries, the public API and every spec requirement are the same either way.
+Outcome: the SDK is not adopted for `rpc::Peer`, `transport::stdio_child`, `pipe` or `proxy`. They are written by hand as drawn. The SDK stays what it is today: schema types and `UntypedMessage`. Module boundaries, the public API and every spec requirement are the same.
 
 ### D2. Error model
 
@@ -93,20 +87,20 @@ The outcome is recorded in this section and in task 3.1 before task 3.2 starts. 
   - `AgentExited { status, signal, stderr_tail }`
   - `Timeout { method, after }`
   - `Decode { method, source }`
-- `RpcResponseError` stays as a public type that wraps `Response`, so `downcast_ref` call sites in `mesh.rs` and `session.rs` keep working.
+- `RpcResponseError` stays as a public type and is what the client returns for a peer error, so `downcast_ref` call sites in `mesh.rs` and `session.rs` keep working. It holds the peer's JSON-RPC error object verbatim (unknown fields survive into `rpcError`); `to_rpc_error()` gives the structured `Response`. `rpc::peer_error` reads the error object from either representation and is what `from_request` and `caps` use.
 - `CliError` becomes `#[non_exhaustive]` and gains `RpcResponse { message, error: Value }`, `Unsupported { message, error: Option<Value> }`, `AgentExited { message, exit: Value }`, `Decode(String)` and `OutputClosed`.
 - `CliError::from_request` downcasts in this order: `RpcResponseError` with code `-32601` → `Unsupported`; any other `RpcResponseError` → `RpcResponse`; `Timeout` → `Timeout`; `AgentExited` → `AgentExited`; `Transport` → `Connection`; `Decode` → `Decode`. The substring fallback is kept only for errors from outside `rpc`, such as the TLS setup and connect paths, which already go through `connection_with_cause`.
 - `CliError::kind()` returns the `kind` string of the CLI contract. `exit_code()` derives from it.
-- `output::write_error` adds `kind` always, `rpcError` when it finds a peer error (including one inside `Recovery`), and `agentExit` for `AgentExited`. It takes the target stream as an argument. `main` picks stderr for `listen`, `pipe`, `proxy` and `serve`, and for `OutputClosed` in any command; every other case stays on stdout.
+- `output::write_error` adds `kind` always, `rpcError` when it finds a peer error (including one inside `Recovery`), and `agentExit` for `AgentExited`. It takes the target stream (`output::Stream`) as an argument. `main` picks it with `output::error_stream(stream_command, &error)`: stderr for `listen`, `pipe`, `proxy` and `serve` (which pass `stream_command = true`), and for `OutputClosed` in any command; every other case stays on stdout.
 - `connection_with_cause` loses its `qmtcode --acp-ws` hint for addresses that are not the shorthand default.
 - This is the library break called out in the proposal. qmcp's `output.rs` only constructs variants, so it needs a recompile, not a rewrite.
 
 ### D3. Addresses, settings and startup order
 
-- **`address` module.** `AgentAddress` is `WebSocket(Url)` or `Stdio { program, args }`. `AgentAddress::parse` accepts the four forms of `qmacp-transports`; `@NAME` is resolved by the caller against the config. `label()` gives the text for logs and errors: `url::safe_endpoint_label` for WebSocket, and `stdio:PROGRAM` without arguments for stdio.
+- **`address` module.** `AgentAddress` is `WebSocket { url: String, shorthand: bool }`, `Stdio { program, args }` or `Named(String)`. The URL is kept as validated text, not a `url::Url`, because `Url` re-serializes (it adds `/` to an empty path and drops an explicit default port), which would break "used exactly as given"; `shorthand` records the `HOST[:PORT][/PATH]` form. `AgentAddress::parse` accepts the four forms of `qmacp-transports` and returns `Named` for `@NAME`, which the caller resolves against the config. `address::resolve` applies the flag, `QMACP_AGENT`, `default_agent`, default order and reports `is_default`, which gates the `qmtcode --acp-ws` hint. `label()` gives the text for logs and errors: `url::safe_endpoint_label` for WebSocket, and `stdio:PROGRAM` without arguments for stdio.
 - **URL rule.** `url::normalize_acp_ws_url` keeps its signature. A value that starts with `ws://` or `wss://` is validated (scheme, host, the `--allow-insecure` rule) and returned unchanged. Only the shorthand branch adds `DEFAULT_PORT` and `DEFAULT_PATH`. qmcp inherits the rule through `BridgeConfig::new`; its default value already spells port and path.
 - **`config` module.** `serde` structs with `deny_unknown_fields`, parsed with the workspace `toml` crate. The directory is `QMACP_CONFIG_DIR` when set, else `dirs::config_dir()` joined with `qmacp`. `dirs::config_dir()` ignores `XDG_CONFIG_HOME` on macOS and Windows, which is why tests and scripts use `QMACP_CONFIG_DIR`.
-- **`Settings`.** One resolved struct per invocation, built in the order of the CLI contract (flag, environment, agent entry, `[defaults]`, built-in). It turns into `ClientOptions` plus the address. Header merging is case-insensitive on the name.
+- **Settings.** Each source is a `config::SettingsLayer` (`None` or empty means not set). The resolved settings of one invocation are `flags.over(&entry.over(&defaults))`, in the order of the CLI contract (flag, environment, agent entry, `[defaults]`, built-in); `main.rs` turns the merged layer into `ClientOptions` plus the address. Header merging is case-insensitive on the name. For a stdio agent, `headers` and `cacert` from `[defaults]` are ignored (a shared table may hold WebSocket settings), while an `[agent.NAME]` entry whose address is `stdio:` and that sets `headers` or `cacert` is a config error naming the key, like `-H` or `--cacert` with a stdio address.
 - **Startup order in `main.rs` `run`:**
 
 ```mermaid
@@ -145,6 +139,10 @@ The branch that runs without connecting is new code: `run` always connects today
   | `trace` | D7 |
   | `diagnostics: Stderr \| Channel \| Discard` | where diagnostics go |
   | `extension_events: bool` | D6 |
+  | `permission`, `events` | the built-in permission policy and the compact-event sink (`Quiet`, `Stdout`, `Channel`) that `connect` and `connect_with_events` used to take as arguments |
+  | `headers`, `extra_roots` | D15, used by `AcpClient::connect_ws` |
+
+  `AcpClient::connect_with(transport, options)` runs over a connected transport; `connect_ws(url, endpoint, options)` opens the WebSocket first. Fields whose behavior belongs to later tasks are carried and inert until those tasks apply them.
 
 - **Meta merge.** Done in `Peer` on every outbound request and notification, including `initialize`. Replies, and frames passed on by `pipe` or `proxy`, are not touched. It is a deep merge where existing (qmacp-generated) leaves win. Non-object params produce `CliError::Usage`, raised before the frame is queued.
 - **Initialize.** `AcpClient::initialize` builds the request from the defaults in `client_capabilities()`, then applies the overrides. Capabilities are serialized to `Value`, patched, and sent through `call_raw`. The raw result is cached next to the typed `InitializeResponse`, for `caps --raw`, manifest gates and `ext list`. The typed parse tolerates a protocol version other than the requested one.
@@ -158,21 +156,27 @@ The branch that runs without connecting is new code: `run` always connects today
 flowchart LR
   F[inbound frame] --> R{has method?}
   R -- no --> P[resolve pending id]
-  R -- yes --> B[taps: listen / extension events]
-  B --> Q{has id?}
+  R -- yes --> Q{has id?}
   Q -- no --> N[notification handlers: QueryMT compaction]
   Q -- yes --> X{responder matches?}
-  X -- yes --> XR[result / error / exec / callback]
+  X -- yes --> XR[spawn: result / error / exec / ask]
   X -- no --> BI{built-in?}
   BI -- permission/elicitation --> PP[parse; on failure reply -32602]
   BI -- none --> MNF[reply -32601 and write a diagnostic]
+  N --> B[taps: listen]
+  XR --> B
+  PP --> B
+  MNF --> B
 ```
 
-Every frame, with or without a method, goes to the trace sink first (D7).
+Every frame, with or without a method, goes to the trace sink first (D7). The taps are fed after the handler has run, so a reply the handler queues is ahead of any `flush` a subscriber asks for once it has seen the frame (`listen --count`).
+
+`rpc::Peer` takes one `InboundHandler` (the built-in slot; `AcpClient` registers the QueryMT handler there) and `PeerConfig::responders` (the responder slot, consulted first). Selection among responders follows the table rules below once tasks 6.4 and 7.x build the table.
 
 - **`rules` module.** One implementation of method patterns (exact, or a prefix ending in `*`), `match` tables (`Value::pointer` equality), outcomes and the exact-placeholder substitution (`"{params:/ptr}"`, `"{id}"`). Responders, manifest `[[reply]]` tables and `serve` rules all use it. They differ only in which outcomes they allow and how a winner is picked.
 - **Responder table.** Built from the command line first, then from active manifests (D11). Selection: a command-line responder beats a manifest one; within a source an exact name beats a prefix and a longer prefix beats a shorter one. Duplicate patterns within a source fail at parse time.
-- **`--reply-exec`.** Runs through `tokio::process::Command` with arguments split by the shared quoting function (D8), with `kill_on_drop` and the `--reply-timeout` deadline. Each request is spawned onto its own task, so the reader loop is never blocked. A semaphore of 8 bounds how many programs run at once. Program stderr goes to the diagnostics sink.
+- **Spawned answers.** Every responder answer (scripted, exec, `ask`) runs on its own task in a `JoinSet` owned by the dispatcher, so the reader loop is never blocked. `Peer::flush` first waits for answers still running, so `listen --count` and the other commands do not exit before a reply is written. Replies from responders can therefore be written after the reply to a later request; JSON-RPC does not order replies. `Responder::answer` returns `Answered { answer, event }`; the client emits the event on its sink.
+- **`--reply-exec`.** Runs through `tokio::process::Command` with arguments split by the shared quoting function (D8), with `kill_on_drop` and the `--reply-timeout` deadline. A semaphore of 8 bounds how many programs run at once. Program stderr goes to the diagnostics sink. Because `main` ends with `std::process::exit` (D9), which runs no destructor, `main` calls `responder::stop_running` after dropping the client, so a program the command did not wait for is killed before qmacp exits. On Unix the SIGINT/SIGTERM/SIGHUP handler is installed for every address (not only stdio agents) and also calls `stop_running` before it re-raises the signal, because a signal sent to qmacp's pid alone does not reach the reply programs.
 - **`--permission ask`.** The binary's `--permission` flag gets its own four-value enum. The first three map to `qmacp::policy::PermissionPolicy`, which is unchanged, so the library and qmcp see no difference. `ask` registers an in-process responder for `session/request_permission` (`ask.rs`):
   - It opens the terminal device (`/dev/tty` on Unix, `CONIN$` and `CONOUT$` on Windows) once before connecting, so a missing terminal is a usage error with nothing sent.
   - A mutex serializes prompts, so two requests never interleave on screen.
@@ -193,8 +197,8 @@ Every frame, with or without a method, goes to the trace sink first (D7).
 
 ### D7. Trace and diagnostics
 
-- **Trace.** A `TraceSink` writes `{"conn","dir","ts","frame"}` lines to an append-mode file or to stderr, behind a `std::sync::Mutex<BufWriter>` and flushed per line. Each transport is wrapped with its `conn` label (and `n` under a WebSocket listener), so `Peer`, `pipe`, `proxy` and `serve` are all traced the same way and headers are never visible to the sink. Text that failed to parse is written with `raw`. Timestamps come from `std::time::SystemTime`, formatted as RFC 3339 by a small helper; no `chrono` or `time` dependency is added.
-- **Diagnostics.** The reader's `eprintln!` calls (`inbound error`, `WebSocket read failed`) go to `ClientOptions::diagnostics`. `Stderr` keeps today's behavior for the CLI and qmcp. `--quiet` maps to `Discard` for qmacp's own diagnostics only; a spawned agent's stderr is controlled separately (D13).
+- **Trace.** A `TraceSink` writes `{"conn","dir","ts","frame"}` lines to an append-mode file or to stderr, behind a `std::sync::Mutex<BufWriter>` and flushed per line. `TraceSink::conn(conn, n)` gives an `rpc::Trace` with its `conn` label (and `n` under a WebSocket listener). `Peer` records through that hook (`ClientOptions::trace`); `pipe`, `proxy` and `serve`, which have no `Peer`, wrap their transports with `trace::traced`. Both see frames only, so headers are never visible to the sink. Text that failed to parse is written with `raw`. Timestamps come from `std::time::SystemTime`, formatted as RFC 3339 by a small helper; no `chrono` or `time` dependency is added.
+- **Diagnostics.** The reader's `eprintln!` calls (`inbound error`, `WebSocket read failed`) go to `ClientOptions::diagnostics`. `Stderr` keeps today's behavior for the CLI and qmcp. `--quiet` maps to `Discard` for qmacp's own diagnostics only (`inbound error`, the skipped non-JSON line, the unhandled-request note, `--reply-exec` failures); a spawned agent's stderr is controlled separately (D13). `ClientOptions::diagnostics` is the one switch; there is no separate quiet flag.
 
 ### D8. Shared argument splitting
 
@@ -229,14 +233,14 @@ Every frame, with or without a method, goes to the trace sink first (D7).
 
 - **Format.** TOML, parsed with the workspace `toml` crate into `serde` structs with `deny_unknown_fields`. The `version` field gates future formats.
 - **Loading.** Happens after the static clap parse and the config load (D3), so `--ext`, `--no-ext` and the config's `ext` paths are ordinary parsed values. No pre-scan of `std::env::args_os` is needed. The embedded `querymt` manifest is shipped with `include_str!("../ext/querymt.toml")`. A map keyed by namespace keeps the last loaded manifest and records replaced and skipped sources for diagnostics and `ext list`.
-- **CLI wiring.** `ext` is a static clap subcommand that captures its remaining arguments unparsed (trailing var-arg, hyphen values allowed, its own help flag disabled). After loading, a runtime `clap::Command` tree is built (`list`, `describe`, then `namespace` → word-split `name` → args from `[[command.arg]]`) and parses those arguments, including `--help` at every level and `--force` before the namespace. `parse_exec_line` receives the same manifests so `exec` lines can use `ext`.
+- **CLI wiring.** `ext` is a static clap subcommand that captures its remaining arguments unparsed (trailing var-arg, hyphen values allowed, its own help flag disabled). After loading, a runtime `clap::Command` tree is built (`list`, `describe`, then `namespace` → word-split `name` → args from `[[command.arg]]`) and parses those arguments, including `--help` at every level and `--force` before the namespace. The loaded registry is installed once, process-wide (`manifest::install`, read through `manifest::registry()`), so the `ext` parser, `parse_exec_line` and `Command::reads_stdin` see the same manifests without threading them through every command. `commands::preflight` reads and parses the lines of an `exec` batch (including one from stdin) before connecting, because the namespaces of its `ext` lines decide `[advertise]` and `[[reply]]` before `initialize`; a batch that does not parse exits 1 before any connection.
 - **Arguments.** Flag names replace `_` with `-`. A non-positional boolean uses clap's optional value with `require_equals`, which gives `--name` and `--name=false`. `json` values go through the same reader as `call` PARAMS (inline, `@PATH`, `-`).
 - **Execution.**
   - Template substitution walks the `toml::Value` → `serde_json::Value` tree and replaces exact `"{name}"` strings, dropping object entries and array elements whose argument is absent.
   - `requires` uses `Value::pointer` on the cached raw initialize result. The method form reuses `call_raw` and caches by method for the connection, so several gated commands inside one `exec` cost one discovery request. A failed gate is `CliError::Unsupported`.
   - `unwrap` uses `Value::pointer`.
 - **Active namespaces.** The set is: the namespace of an `ext NAMESPACE …` command, every `--use-ext`, and, for `exec`, the namespaces of all `ext` lines found in preflight. It is known before connecting. The `[advertise]` tables of active manifests are merged into `ClientOptions::advertise` and their `[[reply]]` tables are appended to the responder table (D5), both below command-line values.
-- **Embedded manifest content.** It mirrors `crates/agent-runtime/src/agent/handle/ext.rs` `handle_ext_method`, minus the methods that already have typed commands. Methods are listed by their QueryMT advertised names, and the wire name is `_`-prefixed explicitly in the manifest, so the CLI never rewrites anything. Param shapes come from each handler's request struct. Commands for methods whose params are complex objects (`schedules/create`, `worktree/handoff` and similar) take a single `type = "json"` argument used as the whole params. It declares `[discovery]` for `_querymt/capabilities`.
+- **Embedded manifest content.** It mirrors `crates/agent-runtime/src/agent/handle/ext.rs` `handle_ext_method`, minus the methods that already have typed commands. Methods are listed by their QueryMT advertised names, and the wire name is `_`-prefixed explicitly in the manifest, so the CLI never rewrites anything. Param shapes come from each handler's request struct: ids are positional, optional fields are `--flags`, booleans are switches, and the template uses the wire names the struct declares (camelCase where it is `rename_all = "camelCase"`). Commands for methods whose params are complex objects (nested objects, or fields that must be able to be `null`: `agents/add`, `session/setDelegateModel`, `schedules/create`) take a single required `type = "json"` argument used as the whole params. `worktree/handoff` is flat and takes typed arguments. It declares `[discovery]` for `_querymt/capabilities`.
 - **Typed commands are not rewritten onto the manifest engine.** `pin` and `get-lifecycle` have capability checks on `features` plus `methods`, and recovery semantics, beyond one gated RPC. Rewriting them would change their output for no user benefit.
 
 ### D12. Extension discovery (`ext list`)
@@ -247,7 +251,7 @@ Every frame, with or without a method, goes to the trace sink first (D7).
 
 ### D13. Stdio agents
 
-- **Spawning.** A `std::process::Command` with piped stdin, stdout and stderr is put into its own process group (`CommandExt::process_group(0)` on Unix) and converted into a `tokio::process::Command`. On Windows the child joins a kill-on-close job object. Both follow `crates/querymt-gpui/src/agent_lifetime.rs` (`prepare`, `adopt` and its `job` module). If task 3.1 adopts the SDK, `AcpAgent` provides the Unix half.
+- **Spawning.** A `std::process::Command` with piped stdin, stdout and stderr is put into its own process group (`CommandExt::process_group(0)` on Unix) and converted into a `tokio::process::Command`. On Windows the child joins a kill-on-close job object. Both follow `crates/querymt-gpui/src/agent_lifetime.rs` (`prepare`, `adopt` and its `job` module). Task 3.1 did not adopt the SDK (see D1), so the Unix half is written here with `libc`.
 - **stderr.** A task copies the child's stderr to qmacp's stderr unless `--agent-stderr null`, and always keeps the last 4096 bytes in a ring buffer for `agentExit.stderrTail`.
 - **stdout.** A line that is not JSON goes to diagnostics and to the trace as `raw`.
 - **Early exit.** When stdout reaches EOF, the transport waits briefly for the exit status. Status 0 is a clean end. Anything else fails pending requests with `RpcError::AgentExited`.
@@ -266,7 +270,7 @@ flowchart LR
 ```
 
   On Windows the job object is closed in place of both signals.
-- **Signals.** The child is in its own process group, so the terminal's Ctrl-C no longer reaches it. qmacp therefore installs handlers (`tokio::signal`) whenever it has a spawned agent. After the shutdown above it restores the default disposition and raises the same signal, so its parent sees the usual wait status.
+- **Signals.** The child is in its own process group, so the terminal's Ctrl-C no longer reaches it. qmacp therefore installs handlers (`tokio::signal`) for every address (they also stop running `--reply-exec` programs, D5, and every agent `pipe` and `proxy` started). After the shutdown above it restores the default disposition and raises the same signal, so its parent sees the usual wait status.
 
 ### D14. `pipe`, `proxy` and `serve`
 
@@ -275,8 +279,8 @@ flowchart LR
   - `--rpc` adds a line parser in front of the send loop: `METHOD [PARAMS]` becomes a request with the next id from a counter, and a line starting with `{` bypasses it.
   - `--init` runs the handshake through the same counter and prints the responses, then starts the stdin loop.
   - With `--auto-reply` inbound requests also go through the D5 dispatcher.
-- **`proxy`.** Two transports per client plus frame forwarding in both directions; no `Peer`, no id tracking. Either side ending cancels the pair. For `--listen ws://…`, `tokio_tungstenite::accept_async` (already a dependency) handles each accepted TCP stream and each client gets a fresh agent connection, so a `stdio:` address starts one agent per client. The loopback check reuses `url::is_loopback_url`, made `pub(crate)`.
-- **`serve`.** The script is TOML with `deny_unknown_fields`, evaluated by the `rules` module (D5). Side effects run in the order of the transports spec. Requests the script sends use ids `serve-N` and a small pending map with a 10 s wait. It runs over `stdio_self` or `websocket_listener`.
+- **`proxy`.** Two transports per client plus frame forwarding in both directions; no `Peer`, no id tracking. Either side ending cancels the pair. For `--listen ws://…`, `tokio_tungstenite::accept_async` (already a dependency) handles each accepted TCP stream and each client gets a fresh agent connection, so a `stdio:` address starts one agent per client. The loopback check is `listen::Listen::parse`, on the parsed socket address.
+- **`serve`.** The script is TOML with `deny_unknown_fields`, evaluated by the `rules` module (D5). Side effects run in the order of the transports spec. Requests the script sends use ids `serve-N` and a small pending map with a 10 s wait. It runs over `transport::stdio::stdio_self` or `transport::websocket::Listener`.
 - **`serve` as fixture.** Group 4 builds `serve` before the stdio transport tests, which spawn `qmacp serve` as the agent. A script whose rules answer `_querymt/*` with `-32601` is the "agent without QueryMT extensions" for the D10 scenarios.
 - **Listening.** `--listen` on `proxy` and `serve` shares one parser (`-` or `ws://HOST:PORT[/PATH]`) and one `listening …` log line with the bound port.
 
@@ -289,18 +293,18 @@ flowchart LR
 
 ### D16. Crates, features, dependencies, builds
 
-- **`qmacp`.** New library modules `address`, `config`, `transport`, `rpc`, `options`, `rules`, `argv`, `manifest`, plus binary modules `raw`, `listen`, `ext`, `bridge` (pipe, proxy, serve) and `ask`.
+- **`qmacp`.** New library modules `address`, `config`, `transport`, `rpc`, `options`, `rules`, `argv`, `manifest`, `listen` (the `--listen` parser), `serve` (script model and evaluation), `responder` and `trace`, plus binary modules `raw`, `ext`, `bridge` (pipe, proxy, serve) and `ask`.
 - **Dependencies.**
   - Workspace `toml` and `dirs`, with default features.
-  - For D13 without the SDK: crate-local `libc = "0.2"` under `cfg(unix)` and `windows-sys = "0.61"` (features `Win32_Foundation`, `Win32_Security`, `Win32_System_JobObjects`, `Win32_System_Threading`) under `cfg(windows)`, the same versions `querymt-gpui` declares. Both are already in `Cargo.lock`.
-  - With the SDK: the `process` feature on the workspace `agent-client-protocol` entry, enabled only from `qmacp`.
+  - For D13 (task 3.1 chose this over the SDK `process` feature): crate-local `libc = "0.2"` under `cfg(unix)` and `windows-sys = "0.61"` (features `Win32_Foundation`, `Win32_Security`, `Win32_System_JobObjects`, `Win32_System_Threading`) under `cfg(windows)`, the same versions `querymt-gpui` declares. Both are already in `Cargo.lock`.
+  - The SDK `process` feature is not enabled (rejected in D1).
   - `tokio` already has `process` and `signal` through `full`. No new cfg features.
 - **`qmcp`.** Recompile, plus one test for the URL rule. It is checked in tasks.
 - **Unaffected builds.** wasm32-wasip1 providers, Python and mobile-ffi do not depend on `qmacp`. No session DB or persistence changes.
 
 ## Risks / Trade-offs
 
-- [The SDK evaluation changes how `Peer` is built] → It runs first in the refactor group and is time-boxed to one task. The module boundaries and specs do not depend on its outcome, so later groups are not blocked.
+- [The SDK evaluation changes how `Peer` is built] → Done in task 3.1: not adopted, `Peer` is hand-written.
 - [Full URLs are no longer completed with port and path] → Called out as BREAKING for qmacp and qmcp. Every URL in the repository's docs already spells both. An error from connecting to a bare `ws://host` names the address that was used, so the cause is visible.
 - [Lossless taps can grow without bound when stdout is slower than the agent] → Accepted: losing protocol messages silently is worse for this tool. `listen` filters before printing, and a closed stdout stops the command (D9).
 - [`--reply-exec` and manifest `reply.exec` run local programs on agent request] → Opt-in per method, no shell, at most 8 at once, bounded by `--reply-timeout`, and the request is sent as stdin data rather than argv. Manifest replies run only for active namespaces. Document that the agent controls the params.

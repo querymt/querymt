@@ -4,6 +4,47 @@
 
 ### Added
 
+- **qmacp connects to agents other than QueryMT.** `--agent`/`-a` accepts a URL,
+  the shorthand, `stdio:PROGRAM ARGS` (a spawned agent) or `@NAME` from the new
+  config file; `--spawn`, `--connect-timeout`, `-H`, `--cacert` and
+  `--agent-stderr` are new. Against an agent without the QueryMT extensions,
+  `prompt` ends with `observationState: "prompt_returned"` and existing sessions
+  are opened only with the advertised `session/resume` or `session/load`.
+  `qmacp serve --script FILE` is a scripted mock agent for client tests.
+
+- **qmacp is a universal ACP tool.** Everything below is additive; the BREAKING
+  changes are listed under Changed.
+  - Addresses and config: a config file (`<config dir>/config.toml`, or
+    `QMACP_CONFIG_DIR`, `--config`, `--no-config`) holds `default_agent`,
+    `[defaults]` and named `[agent.NAME]` entries selected with `@NAME`;
+    `QMACP_AGENT` names the default agent.
+  - Stdio agents: `stdio:PROGRAM ARGS` and `--spawn` start the agent in its own
+    process group, stop it with its descendants (also on SIGINT, SIGTERM and
+    SIGHUP), and report an early exit as `agent_exited` with its status, signal
+    and stderr tail.
+  - Raw RPC: `call` and `notify` send any method verbatim; `caps --raw` prints the
+    `initialize` result; `--meta`, `--request-timeout`, `--protocol-version`,
+    `--client-capabilities`, `--advertise`, `--client-name`, `--client-version`
+    and `--authenticate` shape the handshake and every request.
+  - `listen` prints the agent's inbound requests and notifications verbatim, with
+    `--method`, `--match`, `--count`, `--timeout` and `--attach`; `--trace` records
+    every frame as NDJSON; `--extension-events` adds `_`-prefixed notifications
+    to the event stream.
+  - Responders: `--reply`, `--reply-error` and `--reply-exec` answer inbound
+    requests (`--reply-timeout`); an unanswered request now gets `-32601`.
+  - `--permission ask` (or `permission = "ask"` in the config) asks on the
+    controlling terminal for each permission request.
+  - Extension manifests (`ext`, `--ext`, `--no-ext`, `--use-ext`, the embedded
+    `querymt` manifest): TOML manifests add typed commands, `[advertise]`,
+    `[[reply]]` and `[discovery]` for any ACP extension; `ext list` and
+    `ext describe` show what an agent and the manifests offer.
+  - `pipe` connects stdin and stdout to the agent (`--rpc`, `--init`, `--linger`,
+    `--auto-reply`); `proxy` forwards frames between stdio or WebSocket clients
+    and the agent, with one agent connection per WebSocket client and
+    `--listen-public` for a non-loopback listener; `serve` is the scripted mock
+    agent, also over a WebSocket listener. `pipe`, `proxy`, `serve` and `listen`
+    write only protocol frames to stdout and report errors on stderr.
+
 - **`delegation_cancelled` carries the reason of a runtime cancellation.** The
   event has an optional `reason`, omitted when the user cancelled and on older
   events, so older readers still parse it. A watchdog cancellation reads, for
@@ -401,6 +442,39 @@
   `AgentConfigBuilder::with_strict_mcp_tools` set it from code.
 
 ### Changed
+
+- **BREAKING: qmacp and qmcp use a full `ws://` or `wss://` URL as given.** A URL
+  without a port no longer gets port 3030 and a bare or `/` path no longer becomes
+  `/acp/ws`; a missing port is the scheme default. Only the `HOST[:PORT][/PATH]`
+  shorthand is completed. This applies to `qmacp --url`, `qmcp --url` and
+  `QMCP_ACP_URL`: spell out port and path, or use the shorthand.
+
+- **BREAKING (qmacp CLI and library): errors carry a `kind`, a closed stdout stops
+  the command, `caps` reports a failing QueryMT request, and `exec` has quoting
+  escapes.**
+  - Every error JSON object has `kind` (`usage`, `connection`, `agent_exited`,
+    `rpc`, `unsupported`, `decode`, `timeout`, `output_closed`). A JSON-RPC error
+    from the agent also carries `rpcError` with its `code`, `message` and `data`.
+    The exit code follows the failure kind, not the message text: an RPC error
+    that mentions a timeout now exits 3, an undecodable response exits 3, and a
+    request deadline exits 4.
+  - When stdout is closed (broken pipe), `follow`, `watch`, `prompt` and `exec`
+    stop, write `kind: "output_closed"` to stderr and exit 4. Remote work is not
+    cancelled. Before, they ran on and exited 0.
+  - `caps` reports `querymt: null` and no `querymtError` when the agent answers
+    `-32601`; any other RPC error is reported as `querymtError`, and a lost
+    connection during that request fails with exit 2. Before, every error became
+    `querymt: null`.
+  - `exec` lines split with `argv::split`: inside double quotes `\"` and `\\` are
+    escapes, backslashes elsewhere are literal, and an unterminated quote rejects
+    the whole batch (exit 1). Before, a backslash had no meaning and an
+    unterminated quote was accepted.
+  - Library: `qmacp::error::CliError` is `#[non_exhaustive]` and gains
+    `RpcResponse`, `Unsupported`, `AgentExited`, `Decode` and `OutputClosed`;
+    `output::write_error` takes the target stream. Library users that match
+    `CliError` exhaustively must add a wildcard arm.
+  - A permission request whose params do not parse is answered with `-32602`
+    instead of being left unanswered.
 
 - **BREAKING (ACP behavior): a detached `session/load` of a remote session
   carries the last-known configuration options.** When the owner does not answer
