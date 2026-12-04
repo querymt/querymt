@@ -360,10 +360,18 @@ fn fetch_cached_gguf_models(
         .into_iter()
         .map(|cached_model| {
             let id = canonical_id_from_hf(&cached_model.repo, &cached_model.filename);
+            // `filename` is the repository-relative path: it stays in the id, the label is the
+            // file name alone.
             let metadata = parse_gguf_metadata(&cached_model.filename);
+            let label = cached_model
+                .filename
+                .rsplit('/')
+                .next()
+                .unwrap_or(&cached_model.filename)
+                .to_string();
             ModelEntry {
                 id: format!("{}/{}", provider, id),
-                label: cached_model.filename,
+                label,
                 source: "cached".to_string(),
                 provider: provider.to_string(),
                 model: id,
@@ -521,19 +529,35 @@ mod tests {
     #[test]
     fn cached_gguf_uses_factory_eligibility_and_binding_identity() {
         let cached = fetch_cached_gguf_models("local-vision", "llama_cpp", || {
-            Ok(vec![querymt_provider_common::CachedGgufModel {
-                repo: "fixture/demo-GGUF".into(),
-                filename: "demo-Q4_K_M.gguf".into(),
-                path: "demo-Q4_K_M.gguf".into(),
-                size_bytes: 0,
-                modified: std::time::SystemTime::UNIX_EPOCH,
-            }])
+            Ok(vec![
+                querymt_provider_common::CachedGgufModel {
+                    repo: "fixture/demo-GGUF".into(),
+                    filename: "demo-Q4_K_M.gguf".into(),
+                    path: "demo-Q4_K_M.gguf".into(),
+                    size_bytes: 0,
+                    modified: std::time::SystemTime::UNIX_EPOCH,
+                },
+                querymt_provider_common::CachedGgufModel {
+                    repo: "unsloth/Qwen4-35B-A3B-GGUF".into(),
+                    filename: "Q8_0/Qwen4-35B-A3B-Q8_0.gguf".into(),
+                    path: "Q8_0/Qwen4-35B-A3B-Q8_0.gguf".into(),
+                    size_bytes: 0,
+                    modified: std::time::SystemTime::UNIX_EPOCH,
+                },
+            ])
         });
-        let [entry] = cached.as_slice() else {
-            panic!("expected one cached model")
+        let [entry, nested] = cached.as_slice() else {
+            panic!("expected two cached models")
         };
         assert_eq!(entry.provider, "local-vision");
         assert_eq!(entry.id, format!("local-vision/{}", entry.model));
+        assert_eq!(entry.label, "demo-Q4_K_M.gguf");
+        assert_eq!(
+            nested.model,
+            "hf:unsloth/Qwen4-35B-A3B-GGUF:Q8_0/Qwen4-35B-A3B-Q8_0.gguf"
+        );
+        assert_eq!(nested.label, "Qwen4-35B-A3B-Q8_0.gguf");
+        assert_eq!(nested.quant.as_deref(), Some("Q8_0"));
         assert!(
             fetch_cached_gguf_models("llama_cpp", "unrelated", || {
                 panic!("ineligible factory should not scan cache")

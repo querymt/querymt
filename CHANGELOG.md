@@ -1233,6 +1233,40 @@
 
 ### Breaking
 
+- **BREAKING: the llama-cpp provider resolves a quantization tag in `model` and
+  `speculative.model` through Hugging Face.** `<owner>/<repo>:<tag>` no longer
+  becomes the file name `<repo without -GGUF>-<tag>.gguf`; the provider asks
+  Hugging Face which GGUF file the tag names and uses the answer, so
+  repositories that keep each quantization in a folder
+  (`UD-Q5_K_M/<name>-UD-Q5_K_M-00001-of-00002.gguf`) load. Hugging Face's choice
+  is final, including for a partial tag (`Q4_K_XL` can load the `UD-Q4_K_XL`
+  file); the pick is logged at info level. A model split into parts is fetched
+  whole, at one repository commit, and loaded from its first part, for a tag and
+  for an explicit file naming any part. A tag that resolved once keeps working
+  without network. A tag Hugging Face rejects fails with its message and the
+  repository's GGUF files; an inaccessible repository names `HF_TOKEN`.
+  **Migration:** a selector that is not a quantization tag and only worked
+  because the guessed file name existed now fails; write the file as
+  `<owner>/<repo>:<path>.gguf`. `lora[].path`, `mmproj_path` and the `mistralrs`
+  provider keep resolving `<repo>:<selector>` by file name. The cached-model
+  list for `llama_cpp` and `mistralrs` now includes GGUF files in subfolders of
+  the Hugging Face cache and shows a split model once, by its repository-relative
+  path. Tags need `huggingface.co/v2/<repo>/manifests/<tag>` (or the same path on
+  `HF_ENDPOINT`), which Hugging Face does not document as a contract; explicit
+  files do not use it. The llama-cpp provider uses `llama-cpp-2` at its newest
+  `feat/bump_llamacpp` commit.
+
+- **BREAKING (Rust): `querymt-provider-common` model references carry a
+  selector.** `HfModelRef` has `selector: HfSelector` (`File` or `Tag`) instead of
+  `file`, and `impl From<&HfModelRef> for HfFileRef` is gone: use
+  `HfModelRef::conventional_file_ref()` for the file-name convention, or
+  `resolve_hf_model` and `download_hf_model_sync` to resolve a tag and fetch all
+  parts. `CachedGgufModel::filename` is the repository-relative path, and
+  `parse_gguf_metadata` ignores a folder and a split-part suffix. New:
+  `validate_hf_tag`, `split_parts`, `HfModelFiles`, `list_cached_gguf_models_in`.
+  The crate now depends on `reqwest` 0.13 (already in the build through
+  `hf-hub`), `serde` and `serde_json`.
+
 - **BREAKING: `[agent.delegation] wait_timeout_secs` is a per-delegation silence
   limit under both wait policies, and its default is 600 (was 120).** The
   orchestrator watches each running delegate: every event of the delegate's
