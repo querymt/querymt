@@ -5,6 +5,12 @@ pub const DEFAULT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_PORT: u16 = 3030;
 pub const DEFAULT_PATH: &str = "/acp/ws";
 
+/// Validate a WebSocket address and return the URL to connect to.
+///
+/// A value that starts with `ws://` or `wss://` is validated (scheme, host, the
+/// `allow_insecure` rule) and returned exactly as given: no port and no path is added to it.
+/// Only the `HOST[:PORT][/PATH]` shorthand gets `ws://`, port [`DEFAULT_PORT`] and path
+/// [`DEFAULT_PATH`].
 pub fn normalize_acp_ws_url(value: &str, allow_insecure: bool) -> Result<String> {
     let trimmed = value.trim();
     let trimmed = if trimmed.is_empty() {
@@ -12,31 +18,35 @@ pub fn normalize_acp_ws_url(value: &str, allow_insecure: bool) -> Result<String>
     } else {
         trimmed
     };
-    let candidate = if trimmed.starts_with("ws://") || trimmed.starts_with("wss://") {
-        trimmed.to_string()
-    } else {
-        if trimmed.contains("://") {
-            bail!("WebSocket URL must use ws:// or wss://");
+    if trimmed.starts_with("ws://") || trimmed.starts_with("wss://") {
+        explicit_port(trimmed)?;
+        let url = Url::parse(trimmed).context("invalid WebSocket URL")?;
+        if url.host_str().is_none() {
+            bail!("WebSocket URL is missing a host");
         }
-        let suffix_start = trimmed.find(['/', '?', '#']).unwrap_or(trimmed.len());
-        let (authority, suffix) = trimmed.split_at(suffix_start);
-        let authority = if authority.matches(':').count() > 1 && !authority.starts_with('[') {
-            format!("[{authority}]")
-        } else {
-            authority.to_string()
-        };
-        format!("ws://{authority}{suffix}")
+        if url.scheme() == "ws" && !is_loopback_url(&url) && !allow_insecure {
+            bail!("remote endpoints require wss://; pass --allow-insecure to use ws://");
+        }
+        return Ok(trimmed.to_string());
+    }
+    if is_full_url(trimmed) {
+        bail!("WebSocket URL must use ws:// or wss://");
+    }
+    let suffix_start = trimmed.find(['/', '?', '#']).unwrap_or(trimmed.len());
+    let (authority, suffix) = trimmed.split_at(suffix_start);
+    let authority = if authority.matches(':').count() > 1 && !authority.starts_with('[') {
+        format!("[{authority}]")
+    } else {
+        authority.to_string()
     };
+    let candidate = format!("ws://{authority}{suffix}");
 
     let explicit_port = explicit_port(&candidate)?;
     let mut url = Url::parse(&candidate).context("invalid WebSocket URL")?;
-    if !matches!(url.scheme(), "ws" | "wss") {
-        bail!("WebSocket URL must use ws:// or wss://");
-    }
     if url.host_str().is_none() {
         bail!("WebSocket URL is missing a host");
     }
-    if url.scheme() == "ws" && !is_loopback_url(&url) && !allow_insecure {
+    if !is_loopback_url(&url) && !allow_insecure {
         bail!("remote endpoints require wss://; pass --allow-insecure to use ws://");
     }
     if explicit_port.is_none() {
@@ -52,6 +62,11 @@ pub fn normalize_acp_ws_url(value: &str, allow_insecure: bool) -> Result<String>
         (Some(port), None) => Ok(insert_port(&normalized, port)),
         _ => Ok(normalized),
     }
+}
+
+/// Whether the value has a URL scheme (`scheme://`).
+pub fn is_full_url(value: &str) -> bool {
+    value.contains("://")
 }
 
 pub fn safe_endpoint_label(value: &str) -> Result<String> {
@@ -116,29 +131,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_websocket_urls_structurally() {
+    fn shorthand_keeps_the_querymt_defaults() {
         let cases = [
             ("127.0.0.1", "ws://127.0.0.1:3030/acp/ws"),
             ("localhost", "ws://localhost:3030/acp/ws"),
             ("::1", "ws://[::1]:3030/acp/ws"),
-            ("ws://[::1]", "ws://[::1]:3030/acp/ws"),
-            ("ws://host:80", "ws://host:80/acp/ws"),
-            ("wss://host:443", "wss://host:443/acp/ws"),
-            ("ws://[::1]:80", "ws://[::1]:80/acp/ws"),
-            ("ws://host:9000", "ws://host:9000/acp/ws"),
+            ("host:9000", "ws://host:9000/acp/ws"),
             ("host/custom", "ws://host:3030/custom"),
             ("host?token=test", "ws://host:3030/acp/ws?token=test"),
-            ("ws://127.0.0.1:3030/acp/ws", "ws://127.0.0.1:3030/acp/ws"),
-            ("ws://127.0.0.1:3030/ws", "ws://127.0.0.1:3030/ws"),
-            (
-                "wss://host:9443/custom?token=test",
-                "wss://host:9443/custom?token=test",
-            ),
         ];
-
         for (input, expected) in cases {
             assert_eq!(normalize_acp_ws_url(input, true).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn full_url_keeps_its_root_path_and_everything_else() {
+        let cases = [
+            "ws://127.0.0.1:9000/",
+            "ws://[::1]",
+            "ws://host:80",
+            "wss://host:443",
+            "ws://127.0.0.1:3030/ws",
+            "wss://host:9443/custom?token=test",
+            "wss://agent.example/acp",
+        ];
+        for input in cases {
+            assert_eq!(normalize_acp_ws_url(input, true).unwrap(), input);
+        }
+    }
+
+    #[test]
+    fn full_url_without_a_port_uses_the_scheme_default() {
+        let url = normalize_acp_ws_url("wss://agent.example/acp", false).unwrap();
+        assert_eq!(url, "wss://agent.example/acp");
+        assert_eq!(
+            safe_endpoint_label(&url).unwrap(),
+            "wss://agent.example:443/acp"
+        );
+        assert_eq!(Url::parse(&url).unwrap().port_or_known_default(), Some(443));
     }
 
     #[test]
@@ -152,7 +183,7 @@ mod tests {
         assert!(normalize_acp_ws_url("ws://remote.example", false).is_err());
         assert_eq!(
             normalize_acp_ws_url("wss://remote.example", false).unwrap(),
-            "wss://remote.example:3030/acp/ws"
+            "wss://remote.example"
         );
         assert_eq!(
             normalize_acp_ws_url("localhost", false).unwrap(),

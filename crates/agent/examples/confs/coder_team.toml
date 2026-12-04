@@ -7,7 +7,8 @@
 #   reviewer   isolated: takes over the coder's worktree (`handoff_from`), reviews
 #              the work against the objective, runs the project's checks, fixes
 #              what it finds in place and ends with a VERDICT.
-#   explorer   shared, read-only: answers questions about the codebase.
+#   explorer   shared, read-only: answers questions about the codebase. It also
+#              has the repository knowledge tools and gets orientation cards.
 #
 # The orchestrator merges the result with `accept_delegation_result`, which
 # always asks the user first (`always_ask` below).
@@ -28,6 +29,12 @@
 #   of the checkout, including uncommitted files that are not ignored.
 # - The worktree stays named by the coder's delegation: every review round and
 #   the final `accept_delegation_result` use that one id.
+# - Repository knowledge (`[agent.repository_knowledge]`) needs a
+#   `.qmt/knowledge.toml` in the checkout; without it nothing is read or built.
+#   Only the explorer uses it (tools and orientation cards). The coder and the
+#   reviewer run in fresh worktrees with a cold index, so they get neither cards
+#   nor a warm-up. Remove the explorer's `repo_knowledge_*` tools together with
+#   `enabled`: a delegate that lists them while the feature is off fails loading.
 
 [profile]
 id = "coder-team"
@@ -87,6 +94,7 @@ wait_policy = "all"
 wait_timeout_secs = 600
 cancel_grace_secs = 5
 # Parallel coders repeat the whole discovery and their merges can conflict.
+# The limit is per orchestrator session: other sessions have their own slots.
 max_parallel = 2
 verification = true
 
@@ -100,6 +108,12 @@ verification = true
 enabled = false
 provider = "anthropic"
 model = "claude-sonnet-5-5"
+
+# Portable repository knowledge: one lazy index of the checkout, shared by the
+# runtime. Automatic delivery is off for the profile; the explorer turns on
+# orientation for itself below.
+[agent.repository_knowledge]
+enabled = true
 
 # Undo/redo through git.
 [agent.execution.snapshot]
@@ -271,6 +285,8 @@ tools = [
   "read_tool",
   # Search & navigation
   "glob", "search_text", "index", "get_symbol", "get_function", "find_symbol_references",
+  # Repository knowledge (needs `.qmt/knowledge.toml` in the checkout)
+  "repo_knowledge_query", "repo_knowledge_get", "repo_knowledge_list", "repo_knowledge_stats",
   # Task management
   "todowrite", "todoread",
   # User interaction
@@ -294,12 +310,17 @@ Guidelines:
 - Use `get_symbol` to get info about symbols and their metadata
 - Use `get_function` to read one or more functions
 - Use `find_symbol_references` to find definitions and references for symbols across files
+- Use `repo_knowledge_query` to find the repository's documentation before searching the source
 - Return file paths as absolute paths in your final response
 - For clear communication, avoid using emojis
 - You cannot modify anything: report findings only
 
 Complete the search request efficiently and report your findings clearly."""
 ]
+
+# Orientation cards for the explorer only; the profile's delivery stays off.
+[delegates.repository_knowledge.delivery]
+orientation = true
 
 [[delegates.middleware]]
 type = "context"

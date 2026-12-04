@@ -1,12 +1,14 @@
 //! Inputs that come from the client rather than the agent: optimistic
 //! prompts, prompt outcomes and the run state they drive.
 
-use crate::core::SessionCore;
-use crate::entry::{EntryKind, PromptStatus, UserMessage};
+use crate::core::{PendingLink, SessionCore};
+use crate::entry::{DelegationStageUpdate, EntryKind, PromptStatus, UserMessage};
 use crate::input::UndoFrame;
 use crate::store::TurnHint;
 use crate::view::{ActiveTime, RunState};
-use querymt_agent_protocol_types::protocol::{ContentBlock, StopReason};
+use querymt_agent_protocol_types::protocol::{
+    ContentBlock, StopReason, ToolCallContent, ToolCallUpdate,
+};
 use querymt_agent_protocol_types::runtime_status::{SessionRuntimePhase, SessionRuntimeStatus};
 use querymt_agent_protocol_types::session::history::ToolContentPart;
 use querymt_agent_protocol_types::session::history::{
@@ -270,10 +272,67 @@ impl SessionCore {
             self.store.modify(key, |kind| match kind {
                 EntryKind::ToolCall(call) if call.child_session_id.as_deref() != Some(child) => {
                     call.child_session_id = Some(child.to_owned());
+                    call.delegation_stage = None;
                     true
                 }
                 _ => false,
             });
+        }
+    }
+
+    /// Apply the links and stages kept for tool calls that were outside the
+    /// window and are in the view now. Applied ones are dropped.
+    pub(crate) fn apply_pending_links(&mut self) {
+        let tools = &self.store.idx.tool;
+        let ready: Vec<(String, PendingLink)> = self
+            .pending_links
+            .extract_if(.., |id, _| tools.contains_key(id.as_str()))
+            .collect();
+        for (id, link) in ready {
+            self.apply_link(&id, link);
+        }
+    }
+
+    /// Apply what was kept for `tool_id`, now that it is in the view.
+    pub(crate) fn apply_pending_link(&mut self, tool_id: &str) {
+        if let Some(link) = self.pending_links.remove(tool_id) {
+            self.apply_link(tool_id, link);
+        }
+    }
+
+    /// A child link wins over a stage: a linked call has no stage.
+    fn apply_link(&mut self, tool_id: &str, link: PendingLink) {
+        if let Some(child) = &link.child {
+            self.link_child_session(tool_id, child);
+        } else if let Some(stage) = link.stage {
+            let stage = DelegationStageUpdate::Set(stage);
+            if let Some(key) = self.store.idx.tool.get(tool_id).copied() {
+                self.store.modify(key, |kind| match kind {
+                    EntryKind::ToolCall(call) => call.apply_delegation_stage(&stage),
+                    _ => false,
+                });
+            }
+        }
+    }
+
+    /// Keep the stage and child references of a delegation-only update for a
+    /// tool call the view does not hold. A live value replaces what a
+    /// snapshot kept; a `null` stage drops the kept stage.
+    pub(crate) fn keep_pending_link(&mut self, update: &ToolCallUpdate) {
+        let id = update.tool_call_id.0.to_string();
+        let link = self.pending_links.entry(id.clone()).or_default();
+        match crate::updates::delegation_stage_of(update) {
+            Some(DelegationStageUpdate::Set(stage)) => link.stage = Some(stage),
+            Some(DelegationStageUpdate::Clear) => link.stage = None,
+            None => {}
+        }
+        for item in update.fields.content.iter().flatten() {
+            if let ToolCallContent::Session(reference) = item {
+                link.child = Some(reference.session_id.0.to_string());
+            }
+        }
+        if *link == PendingLink::default() {
+            self.pending_links.remove(&id);
         }
     }
 
@@ -414,11 +473,22 @@ impl SessionCore {
     }
 
     /// Mark the still-pending prompt `client_prompt_id` as sent. Returns
-    /// whether it was pending, i.e. the agent never echoed it.
+    /// whether the agent answered it without a run: it was still pending
+    /// (never echoed), or a command reply or compaction that is not in a
+    /// run's turn stands for it.
     fn settle_unechoed_prompt(&mut self, client_prompt_id: &str) -> bool {
         let Some(key) = self.store.idx.prompt.get(client_prompt_id).copied() else {
             return false;
         };
+        if matches!(
+            self.store.kind(key),
+            Some(EntryKind::CommandReply(_) | EntryKind::Compaction(_))
+        ) {
+            return !self
+                .store
+                .turn_of(key)
+                .is_some_and(|turn| turn.starts_with("run-"));
+        }
         let pending = matches!(
             self.store.kind(key),
             Some(EntryKind::UserMessage(user)) if user.status == PromptStatus::Pending

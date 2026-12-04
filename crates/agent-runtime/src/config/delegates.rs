@@ -25,7 +25,10 @@ pub struct DelegationSettings {
     pub wait_timeout_secs: u64,
     /// Seconds in-flight delegates may keep running after the wait policy is met.
     pub cancel_grace_secs: u64,
-    /// Delegations that may run in parallel. Must be at least 1.
+    /// Delegations one parent session may run at once; further delegations of
+    /// that session wait for a free slot. Sessions do not share slots, and a
+    /// delegate that delegates counts as its own parent session. Must be at
+    /// least 1.
     pub max_parallel: std::num::NonZeroUsize,
     /// Run the verification pass after a delegation completes.
     pub verification: bool,
@@ -140,6 +143,27 @@ pub struct DelegateConfig {
     /// `[quorum.workspace] enabled = true`.
     #[serde(default)]
     pub isolation: crate::worktree::DelegationIsolation,
+
+    /// Repository knowledge settings of this delegate. Only automatic delivery
+    /// can be overridden; `enabled`, `root` and the limits stay profile-wide.
+    #[serde(default)]
+    pub repository_knowledge: DelegateRepositoryKnowledge,
+}
+
+/// `[delegates.repository_knowledge]`: the per-delegate part of the repository
+/// knowledge settings.
+///
+/// ```toml
+/// [delegates.repository_knowledge.delivery]
+/// orientation = true
+/// max_cards = 1
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct DelegateRepositoryKnowledge {
+    /// Overrides of `[agent.repository_knowledge.delivery]` for this delegate.
+    /// A key that is set replaces the profile's value; an absent key inherits it.
+    pub delivery: RepositoryKnowledgeDeliveryOverride,
 }
 
 /// `Debug` that never prints `api_key`: a `querymt/agents/add` request holds
@@ -165,6 +189,7 @@ impl std::fmt::Debug for DelegateConfig {
             .field("permissions", &self.permissions)
             .field("peer", &self.peer)
             .field("isolation", &self.isolation)
+            .field("repository_knowledge", &self.repository_knowledge)
             .finish()
     }
 }

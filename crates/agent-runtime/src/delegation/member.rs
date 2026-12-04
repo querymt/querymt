@@ -12,7 +12,8 @@ use crate::agent::builtin_tools::all_builtin_tools;
 use crate::agent::core::{AgentMode, SnapshotPolicy, ToolPolicy};
 use crate::config::{
     DelegateConfig, DelegationSettings, ExecutionPolicy, HooksConfig, McpServerConfig,
-    MiddlewareEntry, Permissions, RemoteAgentConfig, SkillsConfig, ToolSpec, ToolSpecError,
+    MiddlewareEntry, Permissions, RemoteAgentConfig, RepositoryKnowledgeDeliveryOverride,
+    SkillsConfig, ToolSpec, ToolSpecError,
 };
 use crate::delegation::AgentInfo;
 use crate::session::backend::StorageBackend;
@@ -74,12 +75,19 @@ impl MemberSpec {
     }
 }
 
-/// Names of the tools a local member may select: the built-in tools and `skill`.
+/// Names of the tools a local member may select: the built-in tools, `skill`
+/// and the repository knowledge tools. Whether repository knowledge is enabled
+/// is checked separately (`MemberBuildSpec::check_against`, the config loader).
 pub fn available_local_tool_names() -> HashSet<String> {
     let mut names: HashSet<String> = crate::agent::builtin_tools::builtin_tool_names()
         .into_iter()
         .collect();
     names.insert(crate::skills::SkillTool::NAME.to_string());
+    names.extend(
+        crate::tools::builtins::REPOSITORY_TOOL_NAMES
+            .iter()
+            .map(|name| name.to_string()),
+    );
     names
 }
 
@@ -174,6 +182,9 @@ pub struct MemberBuildSpec {
     /// vars overlaid with its own (merged when the config is loaded); a
     /// member added at runtime or from a `.agents` profile has none.
     pub template_vars: TemplateVars,
+    /// Override of the profile's automatic repository knowledge delivery for
+    /// this member.
+    pub repository_delivery: RepositoryKnowledgeDeliveryOverride,
 }
 
 impl MemberBuildSpec {
@@ -196,6 +207,7 @@ impl MemberBuildSpec {
             tool_policy: None,
             scope: RuntimeScope::Inherit,
             template_vars: TemplateVars::default(),
+            repository_delivery: RepositoryKnowledgeDeliveryOverride::default(),
         }
     }
 
@@ -311,6 +323,7 @@ impl MemberBuildSpec {
         spec.isolation = delegate.isolation;
         spec.template_vars = TemplateVars::new(delegate.vars, None)
             .map_err(|error| anyhow::anyhow!("delegate '{}': {error}", spec.id))?;
+        spec.repository_delivery = delegate.repository_knowledge.delivery;
         Ok(spec)
     }
 
@@ -329,6 +342,19 @@ impl MemberBuildSpec {
                 id: self.id.clone(),
             });
         }
+        if self.scope == RuntimeScope::Inherit
+            && ctx.params.repository_knowledge.is_none()
+            && let Some(tool) = self
+                .tools
+                .iter()
+                .filter_map(ToolSpec::as_builtin)
+                .find(|name| crate::tools::builtins::REPOSITORY_TOOL_NAMES.contains(name))
+        {
+            return Err(RosterError::RepositoryKnowledgeDisabled {
+                id: self.id.clone(),
+                tool: tool.to_string(),
+            });
+        }
         Ok(())
     }
 }
@@ -343,6 +369,9 @@ pub struct DelegateBuildParams {
     pub workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
     pub repository_knowledge:
         Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    /// Counts the agents of the runtime that can use `repo_knowledge_query`
+    /// and `repo_knowledge_get`; read by the "tools excluded" report.
+    pub repository_retrieval_usable: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl DelegateBuildParams {
@@ -355,6 +384,7 @@ impl DelegateBuildParams {
             skills_project_root: ".".into(),
             workspace_service: None,
             repository_knowledge: None,
+            repository_retrieval_usable: Arc::default(),
         }
     }
 }
@@ -511,7 +541,11 @@ fn inherit_runtime(
     if let Some(service) = params.workspace_service.clone() {
         b = b.with_workspace_service(service);
     }
-    Ok(b.with_repository_knowledge(params.repository_knowledge.clone()))
+    Ok(
+        b.with_repository_knowledge(params.repository_knowledge.clone())
+            .with_repository_delivery_override(spec.repository_delivery.clone())
+            .with_repository_retrieval_marker(params.repository_retrieval_usable.clone()),
+    )
 }
 
 /// Applies middleware from config entries (plus the shared defaults) to a builder.

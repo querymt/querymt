@@ -457,14 +457,41 @@ tools = ["edit", "write_file", "shell", "read_tool"]
 | `[agent.delegation] wait_policy` | string | `"any"` | `"any"` continues when the first delegation completes, `"all"` waits for all. |
 | `wait_timeout_secs` | integer | `600` | Zero or more, in seconds. The longest a running delegate may stay silent before its delegation is cancelled, under both wait policies. Every event of the delegate's session restarts the clock; time spent waiting for the user to answer a permission request or question does not count. `0` turns the limit off. The cancellation reason names this key and the delegate's last event. |
 | `cancel_grace_secs` | integer | `5` | Zero or more, in seconds. |
-| `max_parallel` | integer | `5` | At least 1; `0` fails loading. |
+| `max_parallel` | integer | `5` | At least 1; `0` fails loading. The delegations one parent session may run at once, per session and not per runtime or profile: sessions never wait for each other's delegations, and a delegate that delegates counts as its own parent session. |
 | `verification` | boolean | `false` | Run the verification pass after a delegation completes. |
 | `[agent.delegation.summary]` | table | absent (no planning summary) | Keys `provider` and `model` (required), `api_key`, `enabled` (default `true`), `max_tokens` (default 2000), `timeout_secs` (default 30), `min_history_tokens` (default 2000). |
 | `[[delegates]]` | array of tables | empty | The keys of a delegate below. Each entry becomes a roster member with origin `config`. |
 
-An unknown key in any of these tables, an invalid value, a duplicate delegate `id`, a delegate with `peer` while `[mesh]` is not enabled, and a delegate with `isolation = "isolated"` while `[agent.workspace] enabled` is false all fail loading with an error naming the key or delegate.
+An unknown key in any of these tables, an invalid value, a duplicate delegate `id`, a delegate with `peer` while `[mesh]` is not enabled, a delegate with `isolation = "isolated"` while `[agent.workspace] enabled` is false, and a delegate whose `tools` list selects a `repo_knowledge_*` tool while `[agent.repository_knowledge] enabled` is not `true` all fail loading with an error naming the key or delegate. The `[quorum]` shape fails the same way for `[quorum.repository_knowledge] enabled`.
 
-A delegate takes `id`, `provider`, `model`, `api_key`, `description`, `capabilities`, `tools`, `mode`, `system`, `parameters`, `mcp`, `middleware`, `execution`, `skills`, `permissions`, `peer`, `isolation` and `vars`. `system` file references resolve against the configuration file's directory.
+A delegate takes `id`, `provider`, `model`, `api_key`, `description`, `capabilities`, `tools`, `mode`, `system`, `parameters`, `mcp`, `middleware`, `execution`, `skills`, `permissions`, `peer`, `isolation`, `vars` and `repository_knowledge`. `system` file references resolve against the configuration file's directory.
+
+`repo_knowledge_query`, `repo_knowledge_get`, `repo_knowledge_list` and `repo_knowledge_stats` are valid in a delegate's `tools` when repository knowledge is enabled for the runtime (see [Repository Knowledge](repository_knowledge.md#delegates)). The optional `[delegates.repository_knowledge.delivery]` table overrides the automatic delivery of `[agent.repository_knowledge.delivery]` (`[quorum.repository_knowledge.delivery]` in a `[quorum]` configuration) for that delegate:
+
+```toml
+[[delegates]]
+id = "explorer"
+provider = "anthropic"
+model = "claude-haiku-4-5"
+tools = ["read_tool", "repo_knowledge_query", "repo_knowledge_get"]
+
+[delegates.repository_knowledge.delivery]
+orientation = true
+index_context = false
+max_cards = 1
+max_tokens = 400
+max_bytes = 2048
+```
+
+| Key | Type | Default | Limits |
+|---|---|---|---|
+| `[delegates.repository_knowledge.delivery] orientation` | boolean | inherits `[agent.repository_knowledge.delivery]` | Prompt-triggered orientation cards for this delegate's sessions. |
+| `index_context` | boolean | inherits `[agent.repository_knowledge.delivery]` | Knowledge-for-path context after this delegate's `index` calls. |
+| `max_cards` | integer | inherits `[agent.repository_knowledge.delivery]` | Zero or more; capped at 4 cards per turn. |
+| `max_tokens` | integer | inherits `[agent.repository_knowledge.delivery]` | Zero or more; capped at 2000 estimated tokens per turn. |
+| `max_bytes` | integer | inherits `[agent.repository_knowledge.delivery]` | Zero or more; capped at 16384 bytes per turn. |
+
+A key that is set replaces the profile's value; an absent key inherits it. `[delegates.repository_knowledge]` has no other key: `enabled`, `root`, `allowed_roots` and the limits stay profile-wide, so an unknown key, a value of the wrong type or a negative integer fails loading with an error naming the key. The override has no effect while repository knowledge is not enabled, and never adds a repository tool to `tools`.
 
 ### Template variables (`[agent.vars]`)
 
@@ -828,7 +855,7 @@ backend = "git"
 | `[planner]` and `[planner.*]` | `[agent]` and `[agent.*]` |
 | `[[planner.middleware]]` | `[[middleware]]` |
 | `[quorum] cwd`, `[quorum.workspace]`, `[quorum.repository_knowledge]` | `[agent] cwd`, `[agent.workspace]`, `[agent.repository_knowledge]` |
-| `delegation_wait_policy`, `delegation_wait_timeout_secs` (default `600`), `delegation_cancel_grace_secs`, `max_parallel_delegations`, `verification` | `[agent.delegation]` `wait_policy`, `wait_timeout_secs`, `cancel_grace_secs`, `max_parallel`, `verification` |
+| `delegation_wait_policy`, `delegation_wait_timeout_secs` (default `600`), `delegation_cancel_grace_secs`, `max_parallel_delegations` (per parent session), `verification` | `[agent.delegation]` `wait_policy`, `wait_timeout_secs`, `cancel_grace_secs`, `max_parallel` (per parent session), `verification` |
 | `[quorum.delegation_summary]` | `[agent.delegation.summary]` |
 | `delegation = false` | leave `delegate` out of `[agent] tools` |
 | `snapshot_policy = "diff"` | `[agent.execution.snapshot] backend = "git"` on the agent and on each delegate (the undo/redo backend); `[agent] snapshot_policy = "diff"` is the default |

@@ -73,6 +73,8 @@ pub struct AgentConfigBuilder {
     hooks: Hooks,
     workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
     repository_knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+    repository_delivery_override: crate::config::RepositoryKnowledgeDeliveryOverride,
+    repository_retrieval_usable: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(any(test, feature = "test-support"))]
     context_window_override: Option<u32>,
 }
@@ -134,6 +136,8 @@ impl AgentConfigBuilder {
             hooks: Hooks::disabled(),
             workspace_service: None,
             repository_knowledge: None,
+            repository_delivery_override: Default::default(),
+            repository_retrieval_usable: Arc::default(),
             #[cfg(any(test, feature = "test-support"))]
             context_window_override: None,
         }
@@ -189,6 +193,8 @@ impl AgentConfigBuilder {
             hooks: Hooks::disabled(),
             workspace_service: None,
             repository_knowledge: None,
+            repository_delivery_override: Default::default(),
+            repository_retrieval_usable: Arc::default(),
             #[cfg(any(test, feature = "test-support"))]
             context_window_override: None,
         }
@@ -224,7 +230,12 @@ impl AgentConfigBuilder {
         for driver in &self.middleware_drivers {
             driver.bind_agent(&tool_registry, &event_sink);
         }
-        AgentConfig {
+        // Resolved here so the order of the builder calls does not matter.
+        let repository_delivery = self.repository_knowledge.as_ref().map(|registry| {
+            self.repository_delivery_override
+                .apply(&registry.settings().delivery)
+        });
+        let mut config = AgentConfig {
             provider: self.provider,
             storage: self.storage,
             event_sink,
@@ -264,12 +275,29 @@ impl AgentConfigBuilder {
             workspace_service: self.workspace_service,
             owner_host: Arc::default(),
             repository_knowledge: self.repository_knowledge,
+            repository_delivery,
+            repository_retrieval_usable: self.repository_retrieval_usable,
+            counted_in_retrieval_usable: false,
             #[cfg(any(test, feature = "test-support"))]
             context_window_override: self.context_window_override,
             #[cfg(test)]
             // Tests that need another behaviour set the field on a clone.
             stored_shape_check: Default::default(),
+        };
+        if config.repository_knowledge.is_some()
+            && crate::knowledge::repository::policy::should_attach(|name| {
+                config.tool_registry.find(name).is_some()
+                    && config
+                        .tool_config
+                        .allows(crate::config::ToolRef::builtin(name))
+            })
+        {
+            config
+                .repository_retrieval_usable
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            config.counted_in_retrieval_usable = true;
         }
+        config
     }
 
     // ── Template context ──────────────────────────────────────────────────
@@ -527,6 +555,29 @@ impl AgentConfigBuilder {
             }
         }
         self.repository_knowledge = registry;
+        self
+    }
+
+    /// Override the profile's automatic repository knowledge delivery for this
+    /// agent. It only has an effect while a registry is bound; the order of
+    /// this call and [`Self::with_repository_knowledge`] does not matter.
+    #[must_use]
+    pub fn with_repository_delivery_override(
+        mut self,
+        delivery: crate::config::RepositoryKnowledgeDeliveryOverride,
+    ) -> Self {
+        self.repository_delivery_override = delivery;
+        self
+    }
+
+    /// Share the runtime-wide count of agents that can use both retrieval
+    /// tools; [`Self::build`] adds this agent when it can.
+    #[must_use]
+    pub fn with_repository_retrieval_marker(
+        mut self,
+        marker: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Self {
+        self.repository_retrieval_usable = marker;
         self
     }
 

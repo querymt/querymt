@@ -449,5 +449,18 @@ fn roster_docs_examples_parse() {
             None => assert!(example["generation"].is_u64(), "{example}"),
         }
     }
-    assert_eq!((adds, lists, notifications), (2, 1, 1));
+    assert_eq!((adds, lists, notifications), (3, 1, 1));
+}
+
+#[tokio::test]
+async fn runtime_added_member_with_an_unknown_delivery_key_is_rejected() {
+    let (root, _dir) = plain_root().await;
+    let mut agent = local("scout");
+    agent["repository_knowledge"] = json!({"delivery": {"cards": 1}});
+    let error = call(&root, "querymt/agents/add", json!({"agent": agent}))
+        .await
+        .unwrap_err();
+    assert!(message(&error).contains("cards"), "{error:?}");
+    assert_eq!(ids(&root).await, (0, vec![]));
+    root.shutdown().await;
 }

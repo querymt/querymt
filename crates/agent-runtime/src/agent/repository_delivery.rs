@@ -82,11 +82,15 @@ pub(crate) async fn attach_policy(config: &AgentConfig, session_id: &str) {
         return;
     };
     if !policy_applies(config) {
-        tracing::warn!(
-            session_id,
-            "repository knowledge is enabled but repo_knowledge_query/get are not usable; \
-             retrieval guidance omitted (tool allowlists are authoritative)"
-        );
+        // The report is about the runtime: an agent that does not select the
+        // tools is not a mismatch while another agent of the runtime can use them.
+        if !config.another_agent_has_retrieval_tools() {
+            tracing::warn!(
+                session_id,
+                "repository knowledge is enabled but repo_knowledge_query/get are not usable; \
+                 retrieval guidance omitted (tool allowlists are authoritative)"
+            );
+        }
         return;
     }
     let store = config.provider.history_store();
@@ -139,10 +143,10 @@ pub(crate) async fn restore_state(config: &AgentConfig, env: &TurnEnv, turn: &mu
 /// [`TurnEnv`] yet.
 async fn restore_state_of(config: &AgentConfig, session_id: &str, turn: &mut Turn) {
     use querymt_agent_core::model::MessagePart;
-    let Some(registry) = config.repository_knowledge() else {
+    let Some(delivery) = config.repository_delivery() else {
         return;
     };
-    if !registry.settings().delivery.any_enabled() {
+    if !delivery.any_enabled() {
         return;
     }
     // History is read once per budget lifetime. Cards admitted afterwards are
@@ -183,9 +187,7 @@ async fn restore_state_of(config: &AgentConfig, session_id: &str, turn: &mut Tur
         })
         .collect();
     turn.delivery_budget
-        .get_or_insert_with(|| {
-            crate::knowledge::repository::budget::DeliveryBudget::new(&registry.settings().delivery)
-        })
+        .get_or_insert_with(|| crate::knowledge::repository::budget::DeliveryBudget::new(delivery))
         .restore(contents, epoch);
 }
 
@@ -197,12 +199,14 @@ pub(crate) fn allocate(
     turn: &mut Turn,
     contributions: Vec<HookContextContribution>,
 ) -> Vec<HookContextContribution> {
-    let Some(registry) = config.repository_knowledge() else {
+    let (Some(registry), Some(delivery)) =
+        (config.repository_knowledge(), config.repository_delivery())
+    else {
         return contributions;
     };
-    let budget = turn.delivery_budget.get_or_insert_with(|| {
-        crate::knowledge::repository::budget::DeliveryBudget::new(&registry.settings().delivery)
-    });
+    let budget = turn
+        .delivery_budget
+        .get_or_insert_with(|| crate::knowledge::repository::budget::DeliveryBudget::new(delivery));
     // Counts matched/delivered/suppressed per stage; no card text is kept.
     crate::knowledge::repository::diagnostics::allocate_recorded(
         budget,
@@ -257,13 +261,15 @@ pub(crate) async fn orientation_contexts(
     prompt: &str,
     existing: &[HookContextContribution],
 ) -> Vec<HookContextContribution> {
-    let Some(registry) = config.repository_knowledge() else {
+    let (Some(registry), Some(delivery)) =
+        (config.repository_knowledge(), config.repository_delivery())
+    else {
         return Vec::new();
     };
-    if !registry.settings().orientation_active() {
+    if !delivery.orientation {
         return Vec::new();
     }
-    let max_cards = registry.settings().delivery.effective_max_cards();
+    let max_cards = delivery.effective_max_cards();
     restore_state_of(config, session_id, turn).await;
     // First task of the session: nothing from the user is stored yet. A
     // history failure reads as "not first", the conservative answer.
@@ -358,13 +364,15 @@ pub(crate) async fn index_contexts(
     call: &FinishedCall<'_>,
     existing: &[HookContextContribution],
 ) -> Vec<HookContextContribution> {
-    let Some(registry) = config.repository_knowledge() else {
+    let (Some(registry), Some(delivery)) =
+        (config.repository_knowledge(), config.repository_delivery())
+    else {
         return Vec::new();
     };
-    if !registry.settings().index_context_active() {
+    if !delivery.index_context {
         return Vec::new();
     }
-    let max_cards = registry.settings().delivery.effective_max_cards();
+    let max_cards = delivery.effective_max_cards();
     let fetch = fetch_available(config, &env.tool_config);
     let cwd = env.cwd().map(|path| path.to_path_buf());
     let owned = OwnedCall {
@@ -423,11 +431,12 @@ pub(crate) async fn post_compaction_contexts(
     before: &[querymt_agent_core::model::AgentMessage],
 ) -> Vec<HookContextContribution> {
     use querymt_agent_core::model::MessagePart;
-    let Some(registry) = config.repository_knowledge() else {
+    let (Some(registry), Some(delivery)) =
+        (config.repository_knowledge(), config.repository_delivery())
+    else {
         return Vec::new();
     };
-    let settings = registry.settings();
-    if !settings.delivery.any_enabled() {
+    if !delivery.any_enabled() {
         return Vec::new();
     }
     let prompt = before
@@ -443,7 +452,7 @@ pub(crate) async fn post_compaction_contexts(
             _ => None,
         });
     let mut recent_args: Vec<Value> = Vec::new();
-    if settings.index_context_active() {
+    if delivery.index_context {
         // Only calls that the live stage itself enriched are re-evaluated:
         // their persisted index-context cards name the call. That keeps the
         // built-in-only and not-suppressed eligibility decided at delivery
@@ -510,9 +519,9 @@ pub(crate) async fn post_compaction_contexts(
             Err(_) => Vec::new(),
         };
 
-    let orientation = settings.orientation_active();
-    let index = settings.index_context_active();
-    let max_cards = settings.delivery.effective_max_cards();
+    let orientation = delivery.orientation;
+    let index = delivery.index_context;
+    let max_cards = delivery.effective_max_cards();
     let fetch = fetch_available(config, &env.tool_config);
     let cwd = env.cwd().map(|path| path.to_path_buf());
     let deadline = tokio::time::Instant::now() + DELIVERY_TIMEOUT;
@@ -822,5 +831,158 @@ mod tests {
                 .await
                 .is_empty()
         );
+    }
+    // ── Several agents over one runtime (delegate-repository-knowledge) ─────
+
+    /// An agent over `registry` whose tools are restricted to `allow`, counted
+    /// in the runtime-wide retrieval marker `marker`.
+    async fn agent_over(
+        registry: &std::sync::Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>,
+        marker: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        allow: &[&str],
+    ) -> (AgentConfig, tempfile::TempDir) {
+        use crate::agent::agent_config_builder::AgentConfigBuilder;
+        let (plugins, dir) = crate::test_utils::helpers::empty_plugin_registry().unwrap();
+        let storage = std::sync::Arc::new(
+            crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
+                .await
+                .unwrap(),
+        );
+        let llm = querymt::LLMParams::new()
+            .provider("mock")
+            .model("mock-model")
+            .system("base one");
+        let config = AgentConfigBuilder::new(std::sync::Arc::new(plugins), storage, llm)
+            .with_repository_knowledge(Some(registry.clone()))
+            .with_repository_retrieval_marker(marker.clone())
+            .with_allowed_tools(
+                allow
+                    .iter()
+                    .map(|name| name.parse::<crate::config::ToolSpec>().unwrap())
+                    .collect::<Vec<_>>(),
+            )
+            .build();
+        (config, dir)
+    }
+
+    fn shared_registry() -> (
+        std::sync::Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>,
+        tempfile::TempDir,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let registry = crate::knowledge::repository::RepositoryKnowledgeRegistry::from_settings_in(
+            &crate::config::RepositoryKnowledgeSettings::enabled(),
+            tmp.path().join("config"),
+        )
+        .unwrap();
+        (registry, tmp)
+    }
+
+    async fn new_session_id(config: &AgentConfig) -> String {
+        config
+            .provider
+            .create_session(None, None, &config.execution_config_snapshot())
+            .await
+            .unwrap()
+            .session()
+            .public_id
+            .clone()
+    }
+
+    fn policy_count(system: &[querymt::params::SystemPrompt]) -> usize {
+        system
+            .iter()
+            .filter(|part| part.text() == crate::knowledge::repository::policy::RETRIEVAL_POLICY)
+            .count()
+    }
+
+    #[tokio::test]
+    async fn delegate_with_retrieval_tools_receives_guidance_when_the_root_does_not() {
+        let (registry, _tmp) = shared_registry();
+        let marker = Default::default();
+        let (root, _d1) = agent_over(&registry, &marker, &["read_tool"]).await;
+        let (explorer, _d2) = agent_over(
+            &registry,
+            &marker,
+            &["read_tool", "repo_knowledge_query", "repo_knowledge_get"],
+        )
+        .await;
+
+        let explorer_id = new_session_id(&explorer).await;
+        attach_policy(&explorer, &explorer_id).await;
+        assert_eq!(
+            policy_count(&session_system(&explorer, &explorer_id).await),
+            1
+        );
+
+        let root_id = new_session_id(&root).await;
+        attach_policy(&root, &root_id).await;
+        assert_eq!(policy_count(&session_system(&root, &root_id).await), 0);
+    }
+
+    #[tokio::test]
+    async fn delegate_without_the_fetch_tool_receives_no_guidance() {
+        let (registry, _tmp) = shared_registry();
+        let marker = Default::default();
+        let (explorer, _d) =
+            agent_over(&registry, &marker, &["read_tool", "repo_knowledge_query"]).await;
+        let id = new_session_id(&explorer).await;
+        attach_policy(&explorer, &id).await;
+        assert_eq!(policy_count(&session_system(&explorer, &id).await), 0);
+    }
+
+    #[derive(Clone, Default)]
+    struct Captured(std::sync::Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    const MISMATCH: &str = "repo_knowledge_query/get are not usable";
+
+    /// The warnings logged while `config` attaches the policy to a new session.
+    async fn warnings_of_root_session(config: &AgentConfig) -> String {
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let id = new_session_id(config).await;
+        attach_policy(config, &id).await;
+        String::from_utf8(captured.0.lock().unwrap().clone()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn root_without_retrieval_tools_is_not_reported_when_a_delegate_has_them() {
+        let (registry, _tmp) = shared_registry();
+        let marker = Default::default();
+        let (root, _d1) = agent_over(&registry, &marker, &["read_tool"]).await;
+        let (_explorer, _d2) = agent_over(
+            &registry,
+            &marker,
+            &["repo_knowledge_query", "repo_knowledge_get"],
+        )
+        .await;
+        let logs = warnings_of_root_session(&root).await;
+        assert!(!logs.contains(MISMATCH), "{logs}");
+    }
+
+    #[tokio::test]
+    async fn runtime_where_no_agent_has_retrieval_tools_is_reported() {
+        let (registry, _tmp) = shared_registry();
+        let marker = Default::default();
+        let (root, _d1) = agent_over(&registry, &marker, &["read_tool"]).await;
+        let (_coder, _d2) = agent_over(&registry, &marker, &["read_tool", "edit"]).await;
+        let logs = warnings_of_root_session(&root).await;
+        assert!(logs.contains(MISMATCH), "{logs}");
     }
 }

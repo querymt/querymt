@@ -62,13 +62,14 @@ pub(crate) async fn root_over(
     preregistered: Vec<super::roster::Member>,
     helper: bool,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
-    root_over_with_vars(
+    root_over_parts(
         mock,
         tools,
         protocol_plans,
         preregistered,
         helper,
         crate::template::TemplateVars::default(),
+        None,
     )
     .await
 }
@@ -82,6 +83,49 @@ pub(crate) async fn root_over_with_vars(
     helper: bool,
     template_vars: crate::template::TemplateVars,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+    root_over_parts(
+        mock,
+        tools,
+        protocol_plans,
+        preregistered,
+        helper,
+        template_vars,
+        None,
+    )
+    .await
+}
+
+/// [`root_over`] for a runtime whose repository knowledge is `knowledge`.
+pub(crate) async fn root_over_knowledge(
+    mock: MockLlmProvider,
+    tools: &[&str],
+    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    preregistered: Vec<super::roster::Member>,
+    helper: bool,
+    knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+    root_over_parts(
+        mock,
+        tools,
+        protocol_plans,
+        preregistered,
+        helper,
+        crate::template::TemplateVars::default(),
+        knowledge,
+    )
+    .await
+}
+
+/// [`root_over`] with the root's template `vars` and repository `knowledge`.
+async fn root_over_parts(
+    mock: MockLlmProvider,
+    tools: &[&str],
+    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    preregistered: Vec<super::roster::Member>,
+    helper: bool,
+    template_vars: crate::template::TemplateVars,
+    knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
         mock,
         vec![],
@@ -91,8 +135,11 @@ pub(crate) async fn root_over_with_vars(
     let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
 
     let llm = LLMParams::new().provider("mock").model("mock-model");
+    let retrieval_usable = Arc::<std::sync::atomic::AtomicUsize>::default();
     let mut builder = AgentConfigBuilder::new(registry.clone(), storage.clone(), llm.clone())
-        .with_template_vars(template_vars);
+        .with_template_vars(template_vars)
+        .with_repository_knowledge(knowledge.clone())
+        .with_repository_retrieval_marker(retrieval_usable.clone());
     if !tools.is_empty() {
         let specs: Vec<ToolSpec> = tools.iter().map(|t| t.parse().unwrap()).collect();
         builder = builder.with_allowed_tools(specs);
@@ -118,7 +165,8 @@ pub(crate) async fn root_over_with_vars(
                 snapshot_policy: SnapshotPolicy::None,
                 skills_project_root: ".".into(),
                 workspace_service: None,
-                repository_knowledge: None,
+                repository_knowledge: knowledge,
+                repository_retrieval_usable: retrieval_usable,
             },
             preregistered,
             protocol_plans,
@@ -1416,6 +1464,122 @@ mod roster_changes {
             notifications.try_recv().is_err(),
             "a failed add sends nothing"
         );
+        root.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn runtime_added_member_lists_a_repository_tool_while_the_feature_is_disabled() {
+        let (root, _dir, _seen) = plain_root().await;
+        let mut notifications = root.subscribe_ext_notifications();
+        let member: MemberSpec = serde_json::from_value(serde_json::json!({
+            "kind": "local", "id": "scout", "provider": "mock", "model": "mock-model",
+            "tools": ["read_tool", "repo_knowledge_get"]
+        }))
+        .unwrap();
+
+        let error = root.add_roster_member(member).await.unwrap_err();
+
+        assert!(
+            matches!(error, RosterError::RepositoryKnowledgeDisabled { .. }),
+            "{error}"
+        );
+        let text = error.to_string();
+        assert!(
+            text.contains("scout")
+                && text.contains("repo_knowledge_get")
+                && text.contains("[agent.repository_knowledge] enabled"),
+            "{text}"
+        );
+        assert_eq!(
+            root.config.roster().unwrap().snapshot().generation().get(),
+            0
+        );
+        assert!(
+            notifications.try_recv().is_err(),
+            "a failed add sends nothing"
+        );
+        root.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn runtime_added_member_with_a_delivery_override() {
+        use crate::config::RepositoryKnowledgeSettings;
+        use crate::knowledge::repository::RepositoryKnowledgeRegistry;
+
+        let repo = tempfile::tempdir().unwrap();
+        for (path, body) in [
+            (".git/HEAD", "ref: refs/heads/main\n"),
+            (
+                ".qmt/knowledge.toml",
+                "version = 1\n[documents]\ninclude = [\"docs/**/*.md\"]\n",
+            ),
+            (
+                "docs/arch.md",
+                "# Architecture\n## Scheduling\nThe scheduler dispatches queued tasks to workers using a priority queue.\n",
+            ),
+        ] {
+            let target = repo.path().join(path);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::write(target, body).unwrap();
+        }
+        let cache = tempfile::tempdir().unwrap();
+        // Both profile delivery stages are off.
+        let knowledge = RepositoryKnowledgeRegistry::from_settings_in(
+            &RepositoryKnowledgeSettings::enabled(),
+            cache.path().join("config"),
+        );
+        let (root, _dir, _) = root_over_knowledge(
+            scripted(&Seen::default(), None),
+            &[],
+            None,
+            vec![],
+            false,
+            knowledge,
+        )
+        .await;
+        let member: MemberSpec = serde_json::from_value(serde_json::json!({
+            "kind": "local", "id": "scout", "provider": "mock", "model": "mock-model",
+            "repository_knowledge": {"delivery": {"orientation": true}}
+        }))
+        .unwrap();
+        root.add_roster_member(member)
+            .await
+            .expect("member is added");
+
+        let roster = root.config.roster().unwrap().snapshot();
+        let scout = roster.get("scout").expect("scout is listed");
+        let Some(crate::delegation::roster::MemberAgent::Local(scout)) = scout.agent() else {
+            panic!("scout is local")
+        };
+        assert!(scout.config.repository_delivery().unwrap().orientation);
+        assert!(!root.config.repository_delivery().unwrap().orientation);
+
+        let orient = |config: Arc<crate::agent::agent_config::AgentConfig>| {
+            let cwd = repo.path().to_path_buf();
+            async move {
+                let store = config.storage.session_store();
+                let session = store.create_session(None, None, None, None).await.unwrap();
+                let state =
+                    crate::session::runtime::RuntimeContext::new(store, session.public_id.clone())
+                        .await
+                        .unwrap();
+                let mut turn = crate::agent::execution::turn::Turn::new(state);
+                crate::agent::repository_delivery::orientation_contexts(
+                    &config,
+                    &session.public_id,
+                    Some(&cwd),
+                    &config.tool_config,
+                    &mut turn,
+                    "the scheduler dispatches queued tasks to workers",
+                    &[],
+                )
+                .await
+            }
+        };
+        let cards = orient(scout.config.clone()).await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(cards[0].content.contains("docs/arch.md"));
+        assert!(orient(root.config.clone()).await.is_empty());
         root.shutdown().await;
     }
 

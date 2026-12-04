@@ -319,6 +319,27 @@ starts at 0 and increases by one for every successful add or remove.
 }
 ```
 
+A local member can also select the `repo_knowledge_*` tools and override the profile's
+automatic repository knowledge delivery for itself. Both need
+`[agent.repository_knowledge] enabled = true` on the runtime; see
+[Repository Knowledge](repository_knowledge.md#delegates):
+
+```json
+{
+  "method": "querymt/agents/add",
+  "params": {
+    "agent": {
+      "kind": "local",
+      "id": "scout",
+      "provider": "anthropic",
+      "model": "claude-haiku-4-5",
+      "tools": ["read_tool", "repo_knowledge_query", "repo_knowledge_get"],
+      "repository_knowledge": {"delivery": {"orientation": true, "max_cards": 1}}
+    }
+  }
+}
+```
+
 A remote member takes the keys of a `[[remote_agents]]` entry and needs a running
 mesh. The peer is not contacted when the member is added:
 
@@ -352,6 +373,10 @@ The request fails, naming the cause and leaving the roster unchanged, when:
 - a local member sets `peer` (only configured delegates can use peer routing);
 - a remote member is added to a runtime without a running mesh;
 - a local member is `isolated` and the runtime has no workspace service;
+- a local member selects a `repo_knowledge_*` tool and `[agent.repository_knowledge] enabled`
+  is not `true` (the error names the member, the tool and the key);
+- a local member's `repository_knowledge` has an unknown key (only `delivery` is accepted,
+  with `orientation`, `index_context`, `max_cards`, `max_tokens` and `max_bytes`);
 - a `system` part names a file. The runtime does not read files on a client's behalf;
   send the prompt text instead;
 - a local member has `vars`, literal values included. Only the loaded configuration
@@ -649,7 +674,19 @@ the tool runs.
 max_parallel = 5
 ```
 
-Maximum concurrent delegations.
+`max_parallel` is the number of delegations **one parent session** may run at
+once. The limit is per session, not per runtime or profile:
+
+- Further delegations of that session wait, in request order, until one of its
+  running delegations ends. Delegations of other sessions never wait for them.
+- A delegate that delegates is its own parent session and has its own slots, so
+  nested delegates do not compete with their parent's slots.
+- A delegation that waits has no child session yet. Clients show it as
+  `queued` on its delegate tool call until a slot is free, then `starting`, then
+  a link to the child session.
+- The wait does not count towards the silence limit (see the watchdog above).
+
+For a stricter limit, lower `max_parallel`. There is no cap across sessions.
 
 ### Grace Period
 
@@ -742,6 +779,7 @@ sequenceDiagram
     end
 ```
 
+- **Before the child exists.** A delegation that waits for a [parallel slot](#parallel-delegations) has no child, so no `subagent_update`. Its delegate tool call carries the stage in `_meta.querymt.delegation` (`{ "delegationId", "stage" }`) of a `tool_call_update` that has no other field: `queued` while it waits for a slot, `executing` once it holds one. The update is sent when the delegation is accepted and on each stage change, and stops once the child is announced. A delegation that ends without a child (it fails, or is cancelled while it waits) gets one last update with `"stage": null`, so clients stop showing it as waiting; the tool call's status is not changed. Load snapshots carry the same updates in `delegateToolCallUpdates`. Replayed history (`session/load` without a load snapshot) does not carry the stage.
 - **Announce first.** The announcement precedes any event of the child. For a child hosted on another mesh node, whose events can arrive before the fork event, the connection announces the child on the first event it sees.
 - **Tool call status.** The delegate call completes when the delegation is accepted, not when the child finishes. A delegation that fails or is cancelled sends a final `failed` update for that call. The child's outcome is otherwise reported through the child's state and the result injected into the parent.
 - **Cancelling.** While the delegation runs, the child advertises `cancel`. `session/cancel` for the child session cancels the delegation (the delegation is cancelled, the call is reported `failed` and the child becomes `idle`). The cancel is routed from the node that observed the delegation; a node that did not observe it treats the request as a plain session cancel.

@@ -4067,4 +4067,217 @@ mod repository_delivery {
             .insert(crate::config::ToolRef::builtin("repo_knowledge_query"));
         assert!(!crate::agent::repository_delivery::policy_applies(&config));
     }
+    // ── Per-agent delivery (delegate-repository-knowledge) ──────────────────
+
+    use crate::config::RepositoryKnowledgeDeliveryOverride;
+
+    /// An agent configuration sharing `harness`'s registry, with its own delivery
+    /// override and, when given, a `tools` allowlist.
+    fn agent_config(
+        harness: &TestHarness,
+        over: RepositoryKnowledgeDeliveryOverride,
+        allow: Option<&[&str]>,
+    ) -> Arc<AgentConfig> {
+        let mut registry = ToolRegistry::new();
+        registry.extend(vec![
+            Arc::new(crate::tools::builtins::IndexTool::new()) as Arc<dyn AgentTool>
+        ]);
+        let mut builder = crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+            harness.config.storage.clone(),
+            harness.config.provider.clone(),
+            harness.config.event_sink.journal().clone(),
+        )
+        .with_tool_policy(ToolPolicy::BuiltInOnly)
+        .with_tool_registry(registry)
+        .with_repository_knowledge(harness.config.repository_knowledge())
+        .with_repository_delivery_override(over);
+        if let Some(allow) = allow {
+            builder = builder.with_allowed_tools(
+                allow
+                    .iter()
+                    .map(|t| t.parse::<crate::config::ToolSpec>().unwrap())
+                    .collect::<Vec<_>>(),
+            );
+        }
+        Arc::new(builder.build())
+    }
+
+    async fn orient(
+        config: &AgentConfig,
+        harness: &mut TestHarness,
+        prompt: &str,
+    ) -> Vec<crate::hooks::HookContextContribution> {
+        harness.turn.delivery_budget = None; // a new turn
+        crate::agent::repository_delivery::orientation_contexts(
+            config,
+            &harness.env.session_id,
+            harness.env.cwd(),
+            &config.tool_config,
+            &mut harness.turn,
+            prompt,
+            &[],
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn orientation_enabled_for_one_delegate_only() {
+        let kb = kb();
+        let mut harness = TestHarness::new(vec![], None).await;
+        harness.with_repository_delivery(&kb, &settings(false, false), Vec::new());
+        let root = harness.config.clone();
+        let explorer = agent_config(
+            &harness,
+            RepositoryKnowledgeDeliveryOverride {
+                orientation: Some(true),
+                ..Default::default()
+            },
+            None,
+        );
+
+        let cards = orient(&explorer, &mut harness, PROMPT).await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(cards[0].content.contains("docs/arch.md"));
+        assert!(orient(&root, &mut harness, PROMPT).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn delegate_opts_out_of_profile_wide_delivery() {
+        let kb = kb();
+        let opt_out = RepositoryKnowledgeDeliveryOverride {
+            orientation: Some(false),
+            index_context: Some(false),
+            ..Default::default()
+        };
+
+        // The prompt: the root is delivered a card, the coder is not.
+        let mut harness = TestHarness::new(vec![], None).await;
+        harness.with_repository_delivery(&kb, &settings(true, true), Vec::new());
+        let root = harness.config.clone();
+        let coder = agent_config(&harness, opt_out.clone(), None);
+        assert_eq!(orient(&root, &mut harness, PROMPT).await.len(), 1);
+        assert!(orient(&coder, &mut harness, PROMPT).await.is_empty());
+
+        // The `index` call: a card for the root, none for the coder.
+        let with_index = |over: Option<RepositoryKnowledgeDeliveryOverride>| {
+            let kb = &kb;
+            async move {
+                let mut harness = TestHarness::new(vec![], None).await;
+                harness.with_repository_delivery(
+                    kb,
+                    &settings(true, true),
+                    vec![Arc::new(crate::tools::builtins::IndexTool::new())],
+                );
+                if let Some(over) = over {
+                    harness.config = agent_config(&harness, over, None);
+                }
+                let calls = vec![mock_querymt_tool_call(
+                    "a",
+                    "index",
+                    r#"{"path":"src/queue.rs"}"#,
+                )];
+                expect_tool_batch_then_done(&harness, calls, true).await;
+                assert_eq!(harness.run().await, CycleOutcome::Completed);
+                stored(&harness)
+            }
+        };
+        assert_eq!(with_index(None).await.contexts.len(), 1);
+        let coder_out = with_index(Some(opt_out)).await;
+        assert_eq!(coder_out.results.len(), 1);
+        assert!(coder_out.contexts.is_empty(), "{:?}", coder_out.contexts);
+    }
+
+    #[tokio::test]
+    async fn delegate_budget_override_limits_its_cards() {
+        let kb = kb();
+        std::fs::write(
+            kb.repo.path().join("docs/queue.md"),
+            "# Queue\n## Scheduling\nThe scheduler dispatches queued tasks to workers using a priority queue.\n",
+        )
+        .unwrap();
+        let mut harness = TestHarness::new(vec![], None).await;
+        let mut profile = settings(false, true);
+        profile.delivery.max_cards = 2;
+        harness.with_repository_delivery(&kb, &profile, Vec::new());
+        let root = harness.config.clone();
+        let explorer = agent_config(
+            &harness,
+            RepositoryKnowledgeDeliveryOverride {
+                max_cards: Some(1),
+                ..Default::default()
+            },
+            None,
+        );
+
+        assert_eq!(orient(&explorer, &mut harness, PROMPT).await.len(), 1);
+        assert_eq!(orient(&root, &mut harness, PROMPT).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn delivery_override_does_not_offer_repository_tools() {
+        let kb = kb();
+        let mut harness = TestHarness::new(vec![], None).await;
+        harness.with_repository_delivery(&kb, &settings(false, false), Vec::new());
+        let explorer = agent_config(
+            &harness,
+            RepositoryKnowledgeDeliveryOverride {
+                orientation: Some(true),
+                ..Default::default()
+            },
+            Some(&["read_tool"]),
+        );
+        for name in crate::tools::builtins::REPOSITORY_TOOL_NAMES {
+            assert!(
+                !explorer
+                    .tool_config
+                    .allows(crate::config::ToolRef::builtin(name)),
+                "{name}"
+            );
+        }
+        harness.env.tool_config = explorer.tool_config.clone();
+        let cards = orient(&explorer, &mut harness, PROMPT).await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(cards[0].content.contains("docs/arch.md"));
+        assert!(!cards[0].content.contains("repo_knowledge_get"));
+    }
+
+    #[tokio::test]
+    async fn delivery_override_without_the_feature_has_no_effect() {
+        let kb = kb();
+        let mut harness = TestHarness::new(vec![], None).await;
+        harness.with_repository_delivery(&kb, &settings(false, false), Vec::new());
+        // The same checkout, but this agent has no registry at all.
+        let config = Arc::new(
+            crate::agent::agent_config_builder::AgentConfigBuilder::from_provider(
+                harness.config.storage.clone(),
+                harness.config.provider.clone(),
+                harness.config.event_sink.journal().clone(),
+            )
+            .with_repository_delivery_override(RepositoryKnowledgeDeliveryOverride {
+                orientation: Some(true),
+                ..Default::default()
+            })
+            .build(),
+        );
+        assert_eq!(config.repository_delivery(), None);
+        assert!(orient(&config, &mut harness, PROMPT).await.is_empty());
+        let index_exists = |dir: &std::path::Path| walkdir_has_index(dir);
+        assert!(
+            !index_exists(kb.cache.path()),
+            "no knowledge index was created"
+        );
+        assert!(!kb.repo.path().join(".qmt/knowledge").exists());
+    }
+
+    /// Whether `dir` holds any file below a `knowledge` directory.
+    fn walkdir_has_index(dir: &std::path::Path) -> bool {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            path.is_dir()
+                && (path.file_name().is_some_and(|n| n == "knowledge") || walkdir_has_index(&path))
+        })
+    }
 }

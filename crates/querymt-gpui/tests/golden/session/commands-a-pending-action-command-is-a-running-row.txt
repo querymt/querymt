@@ -1,0 +1,1 @@
+Command { name: "compact", arguments: "keep the plan", output: "", state: "running" }

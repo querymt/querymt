@@ -379,12 +379,6 @@ async fn load_session_and_enqueue_replay(
             translator,
         )
         .await;
-        let recovered = match recovered {
-            Some(updates) => updates,
-            None => {
-                crate::acp::shared::restore_session_history(agent, &session_id, translator).await
-            }
-        };
         let enqueue_span = info_span!(
             "acp.replay.enqueue",
             event_count = outcome.event_count,
@@ -1186,7 +1180,7 @@ fn spawn_event_bridge_forwarder(
                             agent.config.event_sink.fanout(),
                         )
                         .await;
-                    translator
+                    let stage_updates = translator
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .restore_delegation_observations(&updates);
@@ -1213,10 +1207,12 @@ fn spawn_event_bridge_forwarder(
                         break;
                     }
                     // A lagged stream also drops the ephemeral rewind hint;
-                    // the stored plans say what the connection missed.
-                    for (session_id, update) in
-                        crate::acp::shared::reconcile_session_plans(&agent, &ids, &translator).await
-                    {
+                    // the stored plans say what the connection missed. The
+                    // pre-child stages changed meanwhile go first.
+                    let plans =
+                        crate::acp::shared::reconcile_session_plans(&agent, &ids, &translator)
+                            .await;
+                    for (session_id, update) in stage_updates.into_iter().chain(plans) {
                         if bridge
                             .notify(SessionNotification::new(
                                 SessionId::from(session_id),

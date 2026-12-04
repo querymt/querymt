@@ -1035,6 +1035,9 @@ impl AgentBuilder {
                 .and_then(crate::knowledge::host::registry_from_settings)
         });
         builder = builder.with_repository_knowledge(repository_knowledge.clone());
+        // One marker per runtime: any agent that can use the retrieval tools sets it.
+        let repository_retrieval_usable = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        builder = builder.with_repository_retrieval_marker(repository_retrieval_usable.clone());
 
         // Wire schedule repository and knowledge store from the storage backend.
         // These are optional — backends that don't support them return None.
@@ -1181,6 +1184,7 @@ impl AgentBuilder {
                     skills_project_root: cwd.clone().unwrap_or_else(|| PathBuf::from(".")),
                     workspace_service,
                     repository_knowledge,
+                    repository_retrieval_usable,
                 },
                 preregistered,
                 protocol_plans,

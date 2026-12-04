@@ -27,7 +27,8 @@ pub use crate::knowledge::repository::settings::{
     REPOSITORY_KNOWLEDGE_MAX_DELIVERY_BYTES, REPOSITORY_KNOWLEDGE_MAX_DELIVERY_CARDS,
     REPOSITORY_KNOWLEDGE_MAX_DELIVERY_TOKENS, REPOSITORY_KNOWLEDGE_MAX_RESPONSE_BYTES,
     REPOSITORY_KNOWLEDGE_MAX_RESULT_LIMIT, REPOSITORY_KNOWLEDGE_MIN_RESPONSE_BYTES,
-    RepositoryKnowledgeDeliverySettings, RepositoryKnowledgeSettings,
+    RepositoryKnowledgeDeliveryOverride, RepositoryKnowledgeDeliverySettings,
+    RepositoryKnowledgeSettings,
 };
 pub use crate::worktree::storage_root::resolved_storage_root;
 pub use delegates::*;

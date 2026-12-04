@@ -370,7 +370,8 @@ pub(crate) fn validate_peer_delegates(
 /// Fails at load time, naming the offender, for a duplicate delegate ID, a
 /// delegate configured `isolated` without `[agent.workspace] enabled = true`,
 /// a `peer` without an enabled mesh, an invalid MCP server or approval list,
-/// and `max_parallel = 0`.
+/// a repository knowledge tool selected while the feature is disabled, and
+/// `max_parallel = 0`.
 pub(crate) fn validate_agent_delegation(config: &SingleAgentConfig) -> Result<()> {
     if let Some(policy) = config.agent.snapshot_policy.as_deref() {
         policy
@@ -391,6 +392,11 @@ pub(crate) fn validate_agent_delegation(config: &SingleAgentConfig) -> Result<()
         )?;
     }
     validate_peer_delegates(&config.delegates, &config.mesh)?;
+    validate_delegate_repository_tools(
+        &config.delegates,
+        config.agent.repository_knowledge.enabled,
+        "agent.repository_knowledge",
+    )?;
     if !config.agent.workspace.enabled
         && let Some(delegate) = config
             .delegates
@@ -406,9 +412,46 @@ pub(crate) fn validate_agent_delegation(config: &SingleAgentConfig) -> Result<()
     Ok(())
 }
 
+/// The first repository knowledge tool a delegate's `tools` list selects.
+pub(crate) fn selected_repository_tool(delegate: &DelegateConfig) -> Option<&str> {
+    delegate
+        .tools
+        .iter()
+        .filter_map(ToolSpec::as_builtin)
+        .find(|name| crate::tools::builtins::REPOSITORY_TOOL_NAMES.contains(name))
+}
+
+/// A delegate that selects a repository knowledge tool needs the feature to be
+/// enabled for the runtime. `table` is the settings table named in the error.
+fn validate_delegate_repository_tools(
+    delegates: &[DelegateConfig],
+    enabled: bool,
+    table: &str,
+) -> Result<()> {
+    if enabled {
+        return Ok(());
+    }
+    match delegates
+        .iter()
+        .find_map(|d| selected_repository_tool(d).map(|tool| (d, tool)))
+    {
+        Some((delegate, tool)) => Err(anyhow!(
+            "delegate '{}' selects the repository knowledge tool `{tool}` but `[{table}] enabled` is false; \
+             enable repository knowledge or remove the tool from the delegate's `tools`",
+            delegate.id
+        )),
+        None => Ok(()),
+    }
+}
+
 /// A delegate configured `isolated` needs the quorum's workspace service; fail
 /// at load time rather than at the first delegation.
 pub(crate) fn validate_delegate_isolation(config: &QuorumConfig) -> Result<()> {
+    validate_delegate_repository_tools(
+        &config.delegates,
+        config.quorum.repository_knowledge.enabled,
+        "quorum.repository_knowledge",
+    )?;
     if config.quorum.workspace.enabled {
         return Ok(());
     }

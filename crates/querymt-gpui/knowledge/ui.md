@@ -98,6 +98,26 @@ invariant when touching the projection (see [sessions.md](sessions.md)). Markdow
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
 turn diffs `src/ui/turn_diff.rs`, slash commands `src/ui/slash.rs`.
 
+**Command rows.** `render_command` draws an `ItemKind::Command` (a slash command the agent runs
+itself; see "Command rows" in [sessions.md](sessions.md)) as a record, not a message: a 1 px
+`p.border` outline with the theme's corner radius (`RenderCtx.radius`, from `kit::radius`,
+resolved once per frame), a `SquareSlash` icon, `/name` and its arguments (one line,
+truncated) in the code face, and at the end a spinner while `Running` or a danger
+`CircleAlert` when `Failed` (nothing when `Done`). The reply is a `code_block` under the row
+(muted, danger when failed), clipped to the density's output lines with a "more" toggle
+keyed by `more_key(item.key)` (part of the row signature), and a hover-only copy button
+that copies the shown (indented) output. While the last row is a running command the
+activity line reads "Running /name…".
+
+**Delegate pill.** A delegate tool row carries a pill naming the target agent
+(`delegate-pill-{call id}`). `PillState::of` picks its look: `Linked` (a child session is
+known; the pill opens it) and `Inert` (no child and no stage) show an `ArrowUpRight` and the
+target; `Queued` (`delegation_stage = "queued"`) shows a `Clock` and "target · queued" with a
+tooltip (`QUEUED_PILL_TIP`) naming `[agent.delegation] max_parallel`; `Starting`
+(`"executing"`, no child yet) shows an `Hourglass` and "target · starting". A pill without a
+child stops mouse-down and click propagation, so clicking it neither toggles the tool card
+nor changes the shown session; the rest of the header row still toggles the card.
+
 **One fill per card.** An attached tool card's frame (`tool_card_frame` in
 `session_view.rs`) is the only part of the card that paints `p.bg`; the blocks inside it
 (`FadingScroll`, `flat_frame`, `flat_note`, `card_heading`, the flat code card of
@@ -485,7 +505,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
-| `../src/ui/session_view.rs` | Session page, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
+| `../src/ui/session_view.rs` | Session page, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), command rows (`render_command`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline); a permission's command summary fill (`summary_fill`). |
@@ -497,7 +517,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
 | `../src/ui/nav.rs` | `Route` and its URL paths, `initial_route` (URL, or `QMT_SESSION` / `--page` / `QMT_PAGE`), back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |
-| `../src/ui/kit.rs` | Small shared presentational helpers, including `overlay_fill` and `shortcut_label` (a shortcut hint read from the keymap). |
+| `../src/ui/kit.rs` | Small shared presentational helpers, including `overlay_fill`, `radius` (the theme's corner radius) and `shortcut_label` (a shortcut hint read from the keymap). |
 | `../src/ui/md.rs` | Transcript Markdown: styling, code/table/Mermaid cards (a table's copy chip on `overlay_fill`), verified session links and glances, `Kept` (and its find highlights). |
 | `../src/ui/find.rs` | Find in session: matcher, searchable text, `FindIndex`, and the find bar on `SessionPane`. |
 | `../src/ui/mermaid.rs` | Mermaid layout cache, `DiagramElement` (fit, zoom, pan), viewport maths, palette look; `mermaid/paint.rs` and `svg.rs` paint limu scenes with GPUI. |

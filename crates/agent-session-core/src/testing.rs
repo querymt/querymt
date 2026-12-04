@@ -92,6 +92,14 @@ pub struct TraceSpec {
     /// The first two turns each delegate to a child session: the first
     /// delegation completes, the second fails (see [`delegation_ids`]).
     pub delegations: bool,
+    /// The last turn also requests a delegation that stays queued for a
+    /// delegation slot: its delegate tool call ended `completed`, no child
+    /// session exists and its stage is `queued` (see [`queued_delegation_ids`]).
+    pub queued_delegation: bool,
+    /// With `queued_delegation`: that delegation is then cancelled before it
+    /// gets a slot (stage `cancel_requested`, `DelegationCancelled`, and the
+    /// workflow's final `null` stage). It never has a child.
+    pub cancel_queued_delegation: bool,
 }
 
 /// The ids the generator gives a delegation made in `turn` (0 completes, 1
@@ -104,6 +112,17 @@ pub fn delegation_ids(turn: usize) -> Option<DelegationIds> {
         child_session_id: format!("child{turn}"),
         completes: turn == 0,
     })
+}
+
+/// The ids of the delegation `TraceSpec::queued_delegation` adds: it has no
+/// child session, and never completes.
+pub fn queued_delegation_ids() -> DelegationIds {
+    DelegationIds {
+        tool_call_id: "delq".to_owned(),
+        delegation_id: "dq".to_owned(),
+        child_session_id: String::new(),
+        completes: false,
+    }
 }
 
 /// See [`delegation_ids`].
@@ -127,6 +146,8 @@ impl TraceSpec {
             model_calls: true,
             usage_gaps: false,
             delegations: false,
+            queued_delegation: false,
+            cancel_queued_delegation: false,
         }
     }
 
@@ -239,8 +260,8 @@ fn model_call(
 /// The events of one delegation as the agent journals them: the delegate tool
 /// call, the request, the child's fork, a live-only stage change and the
 /// outcome, with the tool call failed when the delegation failed.
-fn delegation(events: &mut Vec<Value>, seq: &mut i64, ids: &DelegationIds) {
-    let delegation: Delegation = serde_json::from_value(json!({
+fn generated_delegation(ids: &DelegationIds) -> Delegation {
+    serde_json::from_value(json!({
         "public_id": ids.delegation_id,
         "target_agent_id": "coder",
         "objective": format!("lorem {}", ids.delegation_id),
@@ -254,7 +275,11 @@ fn delegation(events: &mut Vec<Value>, seq: &mut i64, ids: &DelegationIds) {
         "created_at": "2026-01-01T00:00:00Z",
         "completed_at": null,
     }))
-    .expect("a generated delegation decodes");
+    .expect("a generated delegation decodes")
+}
+
+fn delegation(events: &mut Vec<Value>, seq: &mut i64, ids: &DelegationIds) {
+    let delegation = generated_delegation(ids);
     push(
         events,
         seq,
@@ -330,6 +355,82 @@ fn delegation(events: &mut Vec<Value>, seq: &mut i64, ids: &DelegationIds) {
             } else {
                 "sit amet".to_owned()
             },
+        },
+    );
+}
+
+/// The events of the queued delegation: the delegate tool call, which ends
+/// `completed` as soon as the delegation is accepted, the request, and the
+/// live-only `queued` stage, then, when `cancelled`, its cancellation while it
+/// still waits. The delegation never forks a child.
+fn queued_delegation(events: &mut Vec<Value>, seq: &mut i64, cancelled: bool) {
+    let ids = queued_delegation_ids();
+    push(
+        events,
+        seq,
+        AgentEventKind::ToolCallStart {
+            tool_call_id: ids.tool_call_id.clone(),
+            tool_name: "delegate".to_owned(),
+            arguments: "{\"target_agent_id\":\"coder\"}".to_owned(),
+        },
+    );
+    push(
+        events,
+        seq,
+        AgentEventKind::ToolCallEnd {
+            tool_call_id: ids.tool_call_id.clone(),
+            tool_name: "delegate".to_owned(),
+            is_error: false,
+            result: "{}".to_owned(),
+        },
+    );
+    push(
+        events,
+        seq,
+        AgentEventKind::DelegationRequested {
+            delegation: generated_delegation(&ids),
+            batch_id: None,
+            tool_call_id: Some(ids.tool_call_id.clone()),
+            cycle_id: None,
+            handoff_from: None,
+        },
+    );
+    push(
+        events,
+        seq,
+        AgentEventKind::DelegationStageChanged {
+            delegation_id: ids.delegation_id.clone(),
+            stage: Some(DelegationStage::Queued),
+            source_epoch: "epoch-q".to_owned(),
+        },
+    );
+    if !cancelled {
+        return;
+    }
+    push(
+        events,
+        seq,
+        AgentEventKind::DelegationStageChanged {
+            delegation_id: ids.delegation_id.clone(),
+            stage: Some(DelegationStage::CancelRequested),
+            source_epoch: "epoch-q".to_owned(),
+        },
+    );
+    push(
+        events,
+        seq,
+        AgentEventKind::DelegationCancelled {
+            delegation_id: ids.delegation_id.clone(),
+            reason: None,
+        },
+    );
+    push(
+        events,
+        seq,
+        AgentEventKind::DelegationStageChanged {
+            delegation_id: ids.delegation_id,
+            stage: None,
+            source_epoch: "epoch-q".to_owned(),
         },
     );
 }
@@ -548,6 +649,9 @@ pub fn generate(spec: TraceSpec) -> Trace {
             && let Some(ids) = delegation_ids(turn)
         {
             delegation(&mut events, &mut seq, &ids);
+        }
+        if spec.queued_delegation && turn + 1 == spec.turns {
+            queued_delegation(&mut events, &mut seq, spec.cancel_queued_delegation);
         }
         if spec.compaction_every > 0 && (turn + 1) % spec.compaction_every == 0 {
             let id = format!("c{turn}");

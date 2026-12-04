@@ -539,3 +539,143 @@ fn user_message_exposes_its_record() {
     // The chunk's content stays the message's blocks.
     assert_eq!(message.blocks.len(), 2);
 }
+
+fn command_chunk(
+    message_id: Option<&str>,
+    text: &str,
+    arguments: &str,
+    error: Option<&str>,
+) -> SessionInput {
+    let mut querymt = json!({ "slashCommand": {
+        "name": "worktree", "arguments": arguments, "source": "builtin", "effect": "action"
+    } });
+    if let Some(error) = error {
+        querymt["slashCommandError"] = json!(error);
+    }
+    let mut update = json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": text },
+        "_meta": { "querymt": querymt }
+    });
+    if let Some(id) = message_id {
+        update["messageId"] = json!(id);
+    }
+    live(update)
+}
+
+fn plain_chunk(text: &str) -> SessionInput {
+    live(json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": text }
+    }))
+}
+
+fn all_entries(core: &SessionCore) -> Vec<EntryKind> {
+    core.turn_ids()
+        .iter()
+        .flat_map(|id| core.turn(id).expect("turn").entries)
+        .map(|entry| entry.kind)
+        .collect()
+}
+
+#[test]
+fn command_reply_is_not_an_assistant_message() {
+    use querymt_agent_protocol_types::events::{
+        SlashCommandEffect, SlashCommandRecord, SlashCommandSource,
+    };
+    let mut core = SessionCore::new("s1");
+    core.apply(&[command_chunk(None, "[]", "list", None)]);
+    let entries = all_entries(&core);
+    assert_eq!(entries.len(), 1);
+    let EntryKind::CommandReply(reply) = &entries[0] else {
+        panic!("expected a command reply, got {:?}", entries[0]);
+    };
+    assert_eq!(reply.text, "[]");
+    assert_eq!(reply.code, None);
+    assert_eq!(
+        reply.slash_command,
+        SlashCommandRecord {
+            name: "worktree".into(),
+            arguments: "list".into(),
+            source: SlashCommandSource::Builtin,
+            effect: SlashCommandEffect::Action,
+            client_prompt_id: None,
+        }
+    );
+}
+
+#[test]
+fn command_reply_does_not_join_the_preceding_assistant_message() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[
+        plain_chunk("hello"),
+        command_chunk(None, "[]", "list", None),
+    ]);
+    let entries = all_entries(&core);
+    assert_eq!(entries.len(), 2);
+    assert!(matches!(&entries[0], EntryKind::AssistantMessage(m) if m.text == "hello"));
+    assert!(matches!(&entries[1], EntryKind::CommandReply(r) if r.text == "[]"));
+    // And an assistant chunk after the reply does not join it.
+    core.apply(&[plain_chunk(" more")]);
+    let entries = all_entries(&core);
+    assert_eq!(entries.len(), 3);
+    assert!(matches!(&entries[1], EntryKind::CommandReply(r) if r.text == "[]"));
+}
+
+#[test]
+fn command_reply_exposes_its_error_code() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[command_chunk(
+        None,
+        "owner is busy",
+        "archive",
+        Some("owner_active"),
+    )]);
+    let entries = all_entries(&core);
+    let EntryKind::CommandReply(reply) = &entries[0] else {
+        panic!("expected a command reply, got {:?}", entries[0]);
+    };
+    assert_eq!(reply.code.as_deref(), Some("owner_active"));
+}
+
+#[test]
+fn command_replies_without_a_message_id_stay_apart() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[
+        command_chunk(None, "first", "list", None),
+        command_chunk(None, "second", "list", None),
+    ]);
+    let texts: Vec<String> = all_entries(&core)
+        .into_iter()
+        .filter_map(|kind| match kind {
+            EntryKind::CommandReply(reply) => Some(reply.text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["first", "second"]);
+}
+
+#[test]
+fn command_reply_chunks_with_one_message_id_form_one_reply() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[
+        command_chunk(Some("m1"), "ab", "list", None),
+        command_chunk(Some("m1"), "cd", "list", None),
+    ]);
+    let entries = all_entries(&core);
+    assert_eq!(entries.len(), 1);
+    assert!(matches!(&entries[0], EntryKind::CommandReply(r) if r.text == "abcd"));
+}
+
+#[test]
+fn agent_message_without_a_record_stays_an_assistant_message() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[live(json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "{\"worktrees\":[]}" },
+        "_meta": { "querymt": { "worktreeCommand": { "name": "list" } } }
+    }))]);
+    let entries = all_entries(&core);
+    assert_eq!(entries.len(), 1);
+    assert!(matches!(&entries[0], EntryKind::AssistantMessage(_)));
+}

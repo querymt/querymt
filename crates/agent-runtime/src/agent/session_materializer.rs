@@ -1898,10 +1898,12 @@ impl SessionMaterializer {
                 // index would cost the first prompt its orientation. Build it
                 // in the background now; a checkout without a manifest is left
                 // untouched. Pull-only sessions stay fully lazy.
-                if let Some(registry) = repository_knowledge
-                    .as_ref()
-                    .filter(|registry| registry.settings().delivery_active())
-                {
+                if let Some(registry) = repository_knowledge.as_ref().filter(|_| {
+                    // This session's own agent decides, not the profile.
+                    self.config
+                        .repository_delivery()
+                        .is_some_and(|delivery| delivery.any_enabled())
+                }) {
                     registry.spawn_prewarm(cwd_path.clone());
                 }
                 tokio::spawn(async move {
@@ -5849,5 +5851,161 @@ mod worktree_binding_tests {
             .await
             .expect("fork on the owning session");
         assert_eq!(forked_messages(&fx, &response).await, 2);
+    }
+}
+
+#[cfg(test)]
+mod repository_warmup_tests {
+    use super::*;
+    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use crate::agent::core::ToolPolicy;
+    use crate::config::{
+        RepositoryKnowledgeDeliveryOverride, RepositoryKnowledgeDeliverySettings,
+        RepositoryKnowledgeSettings,
+    };
+    use crate::knowledge::repository::RepositoryKnowledgeRegistry;
+    use crate::session::backend::StorageBackend as _;
+    use crate::session::provider::SessionProvider;
+    use crate::session::sqlite_storage::SqliteStorage;
+    use crate::test_utils::{
+        MockLlmProvider, SharedLlmProvider, TestProviderFactory, mock_plugin_registry,
+    };
+    use querymt::LLMParams;
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+
+    struct Fx {
+        materializer: SessionMaterializer,
+        registry: Arc<RepositoryKnowledgeRegistry>,
+        repo: tempfile::TempDir,
+        cache: tempfile::TempDir,
+        _plugins: tempfile::TempDir,
+    }
+
+    /// An agent over a registry whose profile delivery is `profile`, with its
+    /// own delivery `over`ride, and a checkout that has a knowledge manifest.
+    async fn fixture(
+        profile: RepositoryKnowledgeDeliverySettings,
+        over: RepositoryKnowledgeDeliveryOverride,
+    ) -> Fx {
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let shared = SharedLlmProvider {
+            inner: Arc::new(Mutex::new(MockLlmProvider::new())),
+            tools: vec![].into_boxed_slice(),
+        };
+        let factory = Arc::new(TestProviderFactory::new(shared));
+        let (plugin_registry, plugins) = mock_plugin_registry(factory).expect("registry");
+        let provider = Arc::new(SessionProvider::new(
+            Arc::new(plugin_registry),
+            storage.clone(),
+            LLMParams::new().provider("mock").model("mock-model"),
+        ));
+        let repo = tempfile::tempdir().unwrap();
+        for (path, body) in [
+            (".git/HEAD", "ref: refs/heads/main\n"),
+            (
+                ".qmt/knowledge.toml",
+                "version = 1\n[documents]\ninclude = [\"docs/**/*.md\"]\n",
+            ),
+            (
+                "docs/arch.md",
+                "# Architecture\n\nThe scheduler dispatches tasks.\n",
+            ),
+        ] {
+            let target = repo.path().join(path);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::write(target, body).unwrap();
+        }
+        let cache = tempfile::tempdir().unwrap();
+        let registry = RepositoryKnowledgeRegistry::from_settings_in(
+            &RepositoryKnowledgeSettings {
+                delivery: profile,
+                ..RepositoryKnowledgeSettings::enabled()
+            },
+            cache.path().join("config"),
+        )
+        .expect("registry");
+        let config =
+            AgentConfigBuilder::from_provider(storage.clone(), provider, storage.event_journal())
+                .with_tool_policy(ToolPolicy::ProviderOnly)
+                .with_repository_knowledge(Some(registry.clone()))
+                .with_repository_delivery_override(over)
+                .build();
+        Fx {
+            materializer: SessionMaterializer::new(Arc::new(config)),
+            registry,
+            repo,
+            cache,
+            _plugins: plugins,
+        }
+    }
+
+    fn files_below(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| {
+                let path = entry.path();
+                if path.is_dir() { files_below(&path) } else { 1 }
+            })
+            .sum()
+    }
+
+    async fn create_session(fx: &Fx) {
+        use crate::acp::protocol::NewSessionRequest;
+        let prepared = fx
+            .materializer
+            .prepare_new_session(NewSessionRequest::new(fx.repo.path().to_path_buf()))
+            .await
+            .expect("session prepares");
+        // The warm-up starts when the session is finalized.
+        fx.materializer
+            .finalize_session_with_index(&prepared, true)
+            .await
+            .expect("session finalizes");
+    }
+
+    #[tokio::test]
+    async fn delegate_with_orientation_warms_its_checkout() {
+        // Profile stages are off; this agent's own override turns one on.
+        let fx = fixture(
+            Default::default(),
+            RepositoryKnowledgeDeliveryOverride {
+                orientation: Some(true),
+                ..Default::default()
+            },
+        )
+        .await;
+        create_session(&fx).await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while files_below(fx.cache.path()) == 0 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(
+            files_below(fx.cache.path()) > 0,
+            "the checkout's index appears"
+        );
+    }
+
+    #[tokio::test]
+    async fn delegate_that_opted_out_does_not_warm_its_checkout() {
+        // The profile has orientation on; this agent opts out of both stages.
+        let fx = fixture(
+            RepositoryKnowledgeDeliverySettings {
+                orientation: true,
+                ..Default::default()
+            },
+            RepositoryKnowledgeDeliveryOverride {
+                orientation: Some(false),
+                index_context: Some(false),
+                ..Default::default()
+            },
+        )
+        .await;
+        create_session(&fx).await;
+        assert!(!fx.registry.is_warming(Some(fx.repo.path())));
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert_eq!(files_below(fx.cache.path()), 0, "no index was built");
     }
 }

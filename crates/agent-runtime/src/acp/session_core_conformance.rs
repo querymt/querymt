@@ -63,6 +63,17 @@ pub(super) async fn agent_snapshots(events: &[AgentEvent]) -> (String, Value, Va
 pub(super) async fn agent_snapshots_with_journal(
     events: &[AgentEvent],
 ) -> (String, Value, Value, Vec<AgentEvent>) {
+    agent_snapshots_with_live_tail(events, None).await
+}
+
+/// [`agent_snapshots_with_journal`] for a session whose events from index
+/// `live_from` on happened while the agent runs: they are published through
+/// the agent's event sink instead of being journaled directly, so the agent
+/// observes their live-only state (a delegation's `queued` stage).
+pub(super) async fn agent_snapshots_with_live_tail(
+    events: &[AgentEvent],
+    live_from: Option<usize>,
+) -> (String, Value, Value, Vec<AgentEvent>) {
     let fixture = crate::session::run_reconcile::tests::fixture().await;
     let sid = fixture
         .storage
@@ -70,7 +81,15 @@ pub(super) async fn agent_snapshots_with_journal(
         .await
         .expect("a session")
         .public_id;
-    for event in events {
+    let stream = fixture.config.event_sink.session_stream(&sid);
+    // The fanout folds an event into the agent's live state before it sends
+    // it, so a subscriber that received the tail saw it observed.
+    let mut published = fixture.config.event_sink.fanout().subscribe();
+    for (index, event) in events.iter().enumerate() {
+        if live_from.is_some_and(|from| index >= from) {
+            stream.emit(event.kind.clone());
+            continue;
+        }
         // Streamed-only events are never journaled.
         if classify_durability(&event.kind) == Durability::Ephemeral {
             continue;
@@ -79,6 +98,20 @@ pub(super) async fn agent_snapshots_with_journal(
         // Attempts are charged to the session that journals them.
         querymt_agent_session_core::testing::charge_to_session(&mut kind, &sid);
         crate::session::run_reconcile::tests::seed(&fixture.storage, &sid, kind).await;
+    }
+    if let Some(from) = live_from {
+        let tail = events.len().saturating_sub(from);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let mut seen = 0;
+            while seen < tail {
+                let envelope = published.recv().await.expect("the fanout is open");
+                if envelope.session_id() == sid {
+                    seen += 1;
+                }
+            }
+        })
+        .await
+        .expect("the agent observes the live tail");
     }
     let agent = crate::agent::LocalAgentHandle::from_config(fixture.config.clone());
     let view_store = fixture.storage.view_store().expect("a view store");
@@ -720,4 +753,106 @@ async fn delegations_agree_live_and_after_a_load() {
     let child = &midway.header().subagents[0];
     assert_eq!(child.state.as_deref(), Some("running"));
     assert_eq!(child.stage.as_deref(), Some("verifying"));
+}
+
+/// agent-delegation / session-view-state: Pending stage agrees live and after
+/// a load.
+#[tokio::test]
+async fn pending_stage_agrees_live_and_after_a_load() {
+    let spec = TraceSpec {
+        queued_delegation: true,
+        ..TraceSpec::small(12)
+    };
+    let events = journal(spec);
+    // The delegation's request and stage are what happens while the agent runs.
+    let live_from = events
+        .iter()
+        .position(|event| matches!(event.kind, AgentEventKind::DelegationRequested { .. }))
+        .expect("the trace holds the queued delegation");
+    let (sid, windowed, unwindowed, _) =
+        agent_snapshots_with_live_tail(&events, Some(live_from)).await;
+
+    let from_snapshot = apply_all(&sid, &[SessionInput::SnapshotLoaded { response: windowed }]);
+    let from_unwindowed = apply_all(
+        &sid,
+        &[SessionInput::SnapshotLoaded {
+            response: unwindowed,
+        }],
+    );
+    let from_live = apply_all(SESSION, &live_stream(&events));
+
+    assert_eq!(queued_stage(&from_live), "queued", "the live view");
+    assert_eq!(queued_stage(&from_snapshot), "queued", "the windowed load");
+    assert_eq!(
+        queued_stage(&from_unwindowed),
+        "queued",
+        "the unwindowed load"
+    );
+
+    let expected = comparable(&from_snapshot);
+    assert_same_view("queued live", &comparable(&from_live), &expected);
+    assert_same_view("queued no window", &comparable(&from_unwindowed), &expected);
+}
+
+/// The delegation stage the view holds on the generator's queued delegate
+/// tool call (`Value::Null` when it holds none).
+fn queued_stage(core: &SessionCore) -> Value {
+    let view = comparable(core);
+    let call = view["turns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|turn| turn["entries"].as_array().into_iter().flatten())
+        .find(|entry| entry["kind"]["data"]["toolCallId"] == "delq")
+        .cloned()
+        .expect("the queued delegation's tool call");
+    call["kind"]["data"]["delegationStage"].clone()
+}
+
+/// session-view-state: Cancelled queued delegation agrees live and after a
+/// load.
+#[tokio::test]
+async fn cancelled_queued_delegation_agrees_live_and_after_a_load() {
+    let spec = TraceSpec {
+        queued_delegation: true,
+        cancel_queued_delegation: true,
+        ..TraceSpec::small(12)
+    };
+    let events = journal(spec);
+    let live_from = events
+        .iter()
+        .position(|event| matches!(event.kind, AgentEventKind::DelegationRequested { .. }))
+        .expect("the trace holds the queued delegation");
+    // The request, the stages and the cancellation happen while it runs.
+    let (sid, windowed, unwindowed, _) =
+        agent_snapshots_with_live_tail(&events, Some(live_from)).await;
+
+    let from_snapshot = apply_all(&sid, &[SessionInput::SnapshotLoaded { response: windowed }]);
+    let from_unwindowed = apply_all(
+        &sid,
+        &[SessionInput::SnapshotLoaded {
+            response: unwindowed,
+        }],
+    );
+    let from_live = apply_all(SESSION, &live_stream(&events));
+
+    assert_eq!(queued_stage(&from_live), Value::Null, "the live view");
+    assert_eq!(
+        queued_stage(&from_snapshot),
+        Value::Null,
+        "the windowed load"
+    );
+    assert_eq!(
+        queued_stage(&from_unwindowed),
+        Value::Null,
+        "the unwindowed load"
+    );
+
+    let expected = comparable(&from_snapshot);
+    assert_same_view("cancelled live", &comparable(&from_live), &expected);
+    assert_same_view(
+        "cancelled no window",
+        &comparable(&from_unwindowed),
+        &expected,
+    );
 }

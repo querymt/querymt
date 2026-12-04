@@ -93,6 +93,11 @@ and rendering may run subprocesses (git, `sw_vers`, the `sh -lc` command probe),
 off the async executor in `spawn_blocking_in_span`, under an
 `agent.session.template.resolve` span. That helper carries the caller's tracing subscriber
 into the blocking thread, so the span (and the `context_build` / `command_probe` spans under
-it) closes and is exported as part of the caller's trace.
+it) closes and is exported as part of the caller's trace. Before that blocking step, the
+user-declared `vars` (`SessionProvider::template_vars`, from `[agent.vars]`) that the
+configured prompt parts reference are resolved on the async side
+(`template::resolve_template_vars`: env, file and command sources) and handed to the template
+context; parts appended after the configured ones do not see them. See
+[config.md](../../agent-runtime/knowledge/config.md), "System prompts".
 
 Related: [execution.md](../../agent-runtime/knowledge/execution.md) for when pruning and compaction run.

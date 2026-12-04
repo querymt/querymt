@@ -319,13 +319,40 @@ Rollback: set the stage flags (or `enabled`) to `false`.
 
 `crates/agent/examples/confs/repository_knowledge_coder.toml` is an opt-in coder profile. It lists the four `repo_knowledge_*` tools in its allowlist (browse with `repo_knowledge_list`, search with `_query`, fetch with `_get`), enables both delivery stages with the default budgets, and points at the maintenance example for `check`/`refresh`. A configuration test loads it and verifies the allowlist, delivery flags and rollback.
 
+The shipped `coder-team` profile (`crates/agent/examples/confs/coder_team.toml`, also embedded in `qmtcode`) enables repository knowledge with no profile-level delivery, gives its explorer the four tools and turns orientation on for the explorer only (`[delegates.repository_knowledge.delivery] orientation = true`). The explorer runs in the root's checkout; its coder and reviewer, which run in fresh worktrees, get neither cards nor a warm-up. In a checkout without `.qmt/knowledge.toml` nothing is read or built.
+
 ```bash
 cargo run -p querymt-agent --features oauth --example from_config -- crates/agent/examples/confs/repository_knowledge_coder.toml
 ```
 
 `--features oauth` is what lets the example use a stored OAuth login (`qmt auth login anthropic`). Without it the example is built with no OAuth support and falls back to a stored key or `ANTHROPIC_API_KEY`, which bills the API account. To compare the feature on and off, `scripts/kb-measure.sh` runs a prompt list in both arms and reports requests, tool calls and tokens; it builds with OAuth and runs without `ANTHROPIC_API_KEY`.
 
-**Rollback.** Set `[agent.repository_knowledge] enabled = false` (or remove the table). Delivery flags never enable the feature on their own, so both stages stop with it, the repository is no longer read, and prompts return to their previous form. To also discard the disposable index, delete only `<config_dir>/cache/knowledge/<checkout-key>/`. Committed Markdown, `.qmt/` files, `.agents/`, legacy knowledge and session history are unaffected.
+**Rollback.** Set `[agent.repository_knowledge] enabled = false` (or remove the table). Delivery flags never enable the feature on their own, so both stages stop with it, the repository is no longer read, and prompts of new sessions return to their previous form (guidance and cards already stored in existing sessions stay in their history). To also discard the disposable index, delete only `<config_dir>/cache/knowledge/<checkout-key>/`. Committed Markdown, `.qmt/` files, `.agents/`, legacy knowledge and session history are unaffected. If a delegate lists a `repo_knowledge_*` tool, loading now fails while `enabled` is `false`: remove the tools from those delegates in the same change (for `coder-team`, the explorer's four tools and its `[delegates.repository_knowledge.delivery]` table, or simply keep the feature enabled).
+
+## Delegates
+
+Delegates (`[[delegates]]`, and members added with `querymt/agents/add`) can use repository knowledge. The index, the knowledge root, the indexing limits and the four tools belong to the whole runtime; each delegate decides which tools it is offered and which automatic cards it receives.
+
+```toml
+[agent.repository_knowledge]
+enabled = true
+
+[[delegates]]
+id = "explorer"
+provider = "anthropic"
+model = "claude-haiku-4-5"
+tools = ["read_tool", "repo_knowledge_query", "repo_knowledge_get"]
+
+[delegates.repository_knowledge.delivery]
+orientation = true      # cards for the explorer only
+```
+
+- **Tools.** `repo_knowledge_query`, `_get`, `_list` and `_stats` are valid in a delegate's `tools`, in a local member added with `querymt/agents/add`, and in the deprecated `[planner] tools` of a `[quorum]` configuration. A delegate with an empty `tools` list is offered all four while the feature is on. A delegate that lists none of them is offered none. The retrieval policy paragraph is attached to a delegate's new sessions exactly when both `repo_knowledge_query` and `repo_knowledge_get` are usable under that delegate's own `tools`, whatever the root can use.
+- **Delivery override.** `[delegates.repository_knowledge.delivery]` takes `orientation`, `index_context`, `max_cards`, `max_tokens` and `max_bytes`. A key that is set replaces the value of `[agent.repository_knowledge.delivery]` for that delegate (with the same caps); an absent key inherits it. Orientation, index enrichment, the per-turn budget, post-compaction re-delivery and the session-start warm-up all follow the agent's own effective settings. `enabled`, `root` and the limits cannot be overridden per delegate. An override never enables the feature and never adds a tool to `tools`.
+- **Isolated delegates.** A delegate with `isolation = "isolated"` works in a fresh worktree whose index starts cold. Turning a delivery stage on for it builds an index for every new worktree, so leave the stages off for such delegates (the shipped `coder-team` profile does).
+- **Not covered.** `.agents` protocol delegation targets are built without the runtime's repository knowledge, and a remote agent uses its own node's configuration.
+- **Feature off.** A delegate that lists a `repo_knowledge_*` tool while `enabled` is not `true` is rejected: loading the configuration, building the runtime and `querymt/agents/add` all fail with an error naming the delegate, the tool and `[agent.repository_knowledge] enabled`. The root agent's own `tools` list is not checked this way: the names are accepted and the tools are simply not offered.
+- **Excluded-tools warning.** The warning that the retrieval tools are excluded is logged only when no agent of the runtime, root or delegate, can use `repo_knowledge_query` and `repo_knowledge_get`.
 
 ## Trust and privacy
 

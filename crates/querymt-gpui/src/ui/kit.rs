@@ -36,6 +36,12 @@ pub fn rem_scale(cx: &App) -> f32 {
     f32::from(Theme::global(cx).font_size) / REM_BASE_PX
 }
 
+/// The theme's corner radius (`Theme::radius`), for outlined rows that sit
+/// on the transcript surface.
+pub fn radius(cx: &App) -> Pixels {
+    Theme::global(cx).radius
+}
+
 /// The monospace family, from the theme (`Theme::mono_font_family`). The one
 /// place a monospace face is chosen: `.font_family(kit::mono_family(cx))`.
 pub fn mono_family(cx: &App) -> SharedString {

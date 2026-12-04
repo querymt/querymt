@@ -95,12 +95,15 @@ to the configured part count first, so those parts neither select vars nor rende
   parse as a `SnapshotPolicy`; delegate IDs must be unique; each delegate's MCP servers and
   permissions pass the checks above; peer delegates are checked as below; and a delegate with
   `isolation = "isolated"` requires `[agent.workspace] enabled = true`.
-  `[agent.delegation] max_parallel = 0` is a deserialization error (`NonZeroUsize`).
+  `[agent.delegation] max_parallel = 0` is a deserialization error (`NonZeroUsize`). A delegate
+  whose `tools` select a `repo_knowledge_*` tool while `[agent.repository_knowledge] enabled`
+  is false is rejected (`validate_delegate_repository_tools`); the root's `tools` are not checked.
 - **Peer delegates** (`validate_peer_delegates`, both shapes): a delegate with `peer`
   requires `[mesh] enabled = true`.
 - **Quorum delegate isolation** (`validate_delegate_isolation`): any delegate with
-  `isolation = "isolated"` requires `[quorum.workspace] enabled = true`. Both isolation
-  checks make the mistake surface at load rather than at the first delegation.
+  `isolation = "isolated"` requires `[quorum.workspace] enabled = true`, and a delegate that
+  selects a `repo_knowledge_*` tool requires `[quorum.repository_knowledge] enabled = true`.
+  These checks make the mistake surface at load rather than at the first delegation.
 
 ## Path anchoring
 
@@ -119,7 +122,8 @@ set to the config directory. Quorum configs anchor `quorum.workspace` and
 tool segments. A bare name never matches an MCP tool. `ToolSet` is the normalized set
 (built-in names plus per-server `All` or `Only`), with `contains` for a concrete `ToolRef` and
 `covers` for a selector. `resolve_tools` turns an agent's selectors plus global and delegate
-MCP lists into `ResolvedTools` and fails on an unknown built-in or MCP server name.
+MCP lists into `ResolvedTools` and fails on an unknown built-in or MCP server name. For delegates
+the known built-in names include the four `repo_knowledge_*` tools (`available_local_tool_names`).
 
 ## Approval permissions
 
@@ -135,14 +139,18 @@ whose server is connected but exposes no such tool (typos).
 `remote_agents`, `dotagents` and `delegates` (`[[delegates]]`, the member agents the root can
 delegate to). `AgentSettings::delegation` (`[agent.delegation]`) is a `DelegationSettings`
 (`delegates.rs`): `wait_policy` (default `any`), `wait_timeout_secs` (600, the longest a running delegate may stay silent; 0 = off),
-`cancel_grace_secs` (5), `max_parallel` (5, non-zero), `verification` (false) and an optional
+`cancel_grace_secs` (5), `max_parallel` (5, non-zero; delegations one parent session may run
+at once, per session and not per runtime), `verification` (false) and an optional
 `summary`. `[agent] snapshot_policy` covers the root and its delegates. How these settings are
 used at runtime is in the delegation note.
 
 A `DelegateConfig` carries `id`, `provider`, `model`, `api_key`, `description`,
 `capabilities`, `tools`, `mode`, `system`, `parameters`, `mcp`, `middleware`, `execution`,
-`skills`, `permissions`, `peer` and `isolation`; the same entry shape is used by both config
-shapes.
+`skills`, `permissions`, `peer`, `isolation`, `vars` (merged with the agent's at load; see
+"System prompts") and `repository_knowledge` (`DelegateRepositoryKnowledge`, whose only key `delivery` is a
+`RepositoryKnowledgeDeliveryOverride`: optional `orientation`, `index_context`, `max_cards`,
+`max_tokens` and `max_bytes` that replace the profile's delivery settings for that delegate);
+the same entry shape is used by both config shapes.
 
 ## Quorum shape (deprecated)
 
@@ -150,7 +158,7 @@ shapes.
 `remote_agents` and `dotagents`. `QuorumSettings` keeps the old keys and defaults:
 `delegation = true`, `verification = false`, `delegation_wait_policy = any`,
 `delegation_wait_timeout_secs = 600`, `delegation_cancel_grace_secs = 5`,
-`max_parallel_delegations = 5`, plus `cwd`, `snapshot_policy` and `delegation_summary`;
+`max_parallel_delegations = 5` (per parent session, like `max_parallel`), plus `cwd`, `snapshot_policy` and `delegation_summary`;
 `workspace` and `repository_knowledge` are disabled unless enabled. When the agent is built
 (`crates/agent/src/api/agent.rs`) they are lowered into the same `DelegationSettings`, and
 `max_parallel_delegations = 0` is refused there. The planner carries `provider`, `model`,
