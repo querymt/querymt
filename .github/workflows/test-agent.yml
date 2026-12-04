@@ -280,14 +280,26 @@ jobs:
 
       # This repository's own knowledge corpus must stay consistent: a moved
       # note or an include pattern that matches nothing fails here.
+      #
+      # Built with the test run's exact package and feature selection (not
+      # `cargo run --package querymt-agent`): with a single package, cargo
+      # unifies third-party features differently (e.g. `either` loses `serde`),
+      # which recompiled itertools, rayon, wasmtime, libp2p, ... (about 4 min).
+      # The executable path comes from cargo's JSON output so it does not depend
+      # on where `llvm-cov show-env` puts the target directory.
       - name: Check repository knowledge corpus
         if: ${{ needs.detect.outputs.agent == 'true' }}
         run: |
           source "$RUNNER_TEMP/llvm-cov-env.sh"
-          cargo run --package querymt-agent \
+          exe="$(cargo build \
+            ${{ needs.detect.outputs.test_args }} \
             --example repository_knowledge \
-            --features "${AGENT_FEATURES}" \
-            -- --root . check
+            ${{ needs.detect.outputs.features }} \
+            --message-format=json-render-diagnostics \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "repository_knowledge" and (.target.kind | index("example"))) | .executable' \
+            | tail -n 1)"
+          test -x "$exe" || { echo "::error::example executable not found (got '$exe')"; exit 1; }
+          "$exe" --root . check
 
       - name: Create coverage reports
         run: |
