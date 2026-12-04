@@ -25,7 +25,10 @@ pub struct DelegationSettings {
     pub wait_timeout_secs: u64,
     /// Seconds in-flight delegates may keep running after the wait policy is met.
     pub cancel_grace_secs: u64,
-    /// Delegations that may run in parallel. Must be at least 1.
+    /// Delegations one parent session may run at once; further delegations of
+    /// that session wait for a free slot. Sessions do not share slots, and a
+    /// delegate that delegates counts as its own parent session. Must be at
+    /// least 1.
     pub max_parallel: std::num::NonZeroUsize,
     /// Run the verification pass after a delegation completes.
     pub verification: bool,

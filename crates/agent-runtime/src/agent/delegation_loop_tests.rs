@@ -1186,6 +1186,213 @@ mod watchdog {
         second.release.notify_one();
     }
 
+    /// Another parent session of the harness's runtime.
+    async fn second_session(h: &TestHarness) -> String {
+        h.config
+            .provider
+            .create_session(
+                None,
+                None,
+                &crate::session::store::SessionExecutionConfig::default(),
+            )
+            .await
+            .expect("second session")
+            .session()
+            .public_id
+            .clone()
+    }
+
+    async fn children_of(h: &TestHarness, session: &str) -> Vec<String> {
+        h.config
+            .provider
+            .history_store()
+            .list_child_sessions(session)
+            .await
+            .expect("child sessions")
+    }
+
+    /// Whether `event` is the stage change of `delegation_id` to `stage`.
+    fn is_stage(
+        event: &querymt_agent_core::events::EventEnvelope,
+        delegation_id: &str,
+        stage: crate::control::delegation_notifications::DelegationStage,
+    ) -> bool {
+        matches!(
+            event.kind(),
+            AgentEventKind::DelegationStageChanged { delegation_id: id, stage: Some(s), .. }
+                if id == delegation_id && *s == stage
+        )
+    }
+
+    /// Waits until `delegation_id` reports that it waits for a slot. Its task
+    /// is spawned then and asks for a permit next.
+    async fn wait_queued(
+        events: &mut tokio::sync::broadcast::Receiver<
+            Arc<querymt_agent_core::events::EventEnvelope>,
+        >,
+        delegation_id: &str,
+    ) {
+        use crate::control::delegation_notifications::DelegationStage;
+        tokio::time::timeout(UPPER_BOUND, async {
+            while !is_stage(
+                &events.recv().await.expect("event stream"),
+                delegation_id,
+                DelegationStage::Queued,
+            ) {}
+        })
+        .await
+        .expect("the delegation is queued");
+    }
+
+    /// Reads `events` up to the end of `running`, asserting `waiting` got no
+    /// slot before it: its `executing` stage only follows that end.
+    async fn assert_waits_for(
+        events: &mut tokio::sync::broadcast::Receiver<
+            Arc<querymt_agent_core::events::EventEnvelope>,
+        >,
+        waiting: &str,
+        running: &str,
+    ) {
+        use crate::control::delegation_notifications::DelegationStage;
+        tokio::time::timeout(UPPER_BOUND, async {
+            loop {
+                let event = events.recv().await.expect("event stream");
+                assert!(
+                    !is_stage(&event, waiting, DelegationStage::Executing),
+                    "{waiting} got a slot while {running} still ran"
+                );
+                if matches!(
+                    event.kind(),
+                    AgentEventKind::DelegationCompleted { delegation_id, .. }
+                        | AgentEventKind::DelegationFailed { delegation_id, .. }
+                        | AgentEventKind::DelegationCancelled { delegation_id, .. }
+                        if delegation_id == running
+                ) {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("the running delegation ends");
+    }
+
+    #[tokio::test]
+    async fn delegations_of_different_sessions_run_at_the_same_time() {
+        let a = Gate::new();
+        let b = Gate::new();
+        let h = TestHarness::new_with_watchdog(
+            vec![a.member("agent"), b.member("agent1")],
+            false,
+            settings(1),
+            None,
+        )
+        .await;
+        let session_a = h.env.session_id.clone();
+        let session_b = second_session(&h).await;
+
+        let (d1, mut e1) =
+            request(&h, &session_a, "agent", DelegationIsolation::Shared, None).await;
+        a.entered().await;
+        let (d2, mut e2) =
+            request(&h, &session_b, "agent1", DelegationIsolation::Shared, None).await;
+        // With one shared slot the second delegation could not get here.
+        b.entered().await;
+
+        assert_eq!(children_of(&h, &session_a).await.len(), 1);
+        assert_eq!(children_of(&h, &session_b).await.len(), 1);
+        assert_eq!(status(&h, &d1.public_id).await, DelegationStatus::Running);
+        assert_eq!(status(&h, &d2.public_id).await, DelegationStatus::Running);
+
+        a.release.notify_one();
+        b.release.notify_one();
+        wait_terminal(&mut e1, &d1.public_id).await.completed();
+        wait_terminal(&mut e2, &d2.public_id).await.completed();
+    }
+
+    #[tokio::test]
+    async fn a_sessions_second_delegation_waits_for_its_first() {
+        let first = Gate::new();
+        let second = Gate::new();
+        let h = TestHarness::new_with_watchdog(
+            vec![first.member("agent"), second.member("agent1")],
+            false,
+            settings(1),
+            None,
+        )
+        .await;
+        let parent = h.env.session_id.clone();
+
+        let (d1, mut e1) = request(&h, &parent, "agent", DelegationIsolation::Shared, None).await;
+        first.entered().await;
+        let (d2, mut e2) = request(&h, &parent, "agent1", DelegationIsolation::Shared, None).await;
+
+        wait_queued(&mut e2, &d2.public_id).await;
+        assert_eq!(
+            children_of(&h, &parent).await.len(),
+            1,
+            "the second delegation has no child while the first runs"
+        );
+
+        first.release.notify_one();
+        assert_waits_for(&mut e2, &d2.public_id, &d1.public_id).await;
+        wait_terminal(&mut e1, &d1.public_id).await.completed();
+        second.entered().await;
+        assert_eq!(
+            children_of(&h, &parent).await.len(),
+            2,
+            "the second child is created after the first delegation ended"
+        );
+        second.release.notify_one();
+        wait_terminal(&mut e2, &d2.public_id).await.completed();
+    }
+
+    #[tokio::test]
+    async fn a_waiting_session_is_not_held_up_by_another_sessions_delegations() {
+        let running = Gate::new();
+        let waiting = Gate::new();
+        let other = Gate::new();
+        let h = TestHarness::new_with_watchdog(
+            vec![
+                running.member("agent"),
+                waiting.member("agent1"),
+                other.member("agent2"),
+            ],
+            false,
+            settings(1),
+            None,
+        )
+        .await;
+        let session_a = h.env.session_id.clone();
+        let session_b = second_session(&h).await;
+
+        let (d1, mut e1) =
+            request(&h, &session_a, "agent", DelegationIsolation::Shared, None).await;
+        running.entered().await;
+        let (d2, mut e2) =
+            request(&h, &session_a, "agent1", DelegationIsolation::Shared, None).await;
+        wait_queued(&mut e2, &d2.public_id).await;
+        let (d3, mut e3) =
+            request(&h, &session_b, "agent2", DelegationIsolation::Shared, None).await;
+
+        // B's delegation starts while A's first runs and A's second waits.
+        other.entered().await;
+        assert_eq!(children_of(&h, &session_b).await.len(), 1);
+        assert_eq!(
+            children_of(&h, &session_a).await.len(),
+            1,
+            "A's second delegation still waits"
+        );
+
+        other.release.notify_one();
+        wait_terminal(&mut e3, &d3.public_id).await.completed();
+        running.release.notify_one();
+        // A's second delegation got no slot from B's ending, only from A's.
+        assert_waits_for(&mut e2, &d2.public_id, &d1.public_id).await;
+        waiting.release.notify_one();
+        wait_terminal(&mut e1, &d1.public_id).await.completed();
+        wait_terminal(&mut e2, &d2.public_id).await.completed();
+    }
+
     #[tokio::test]
     async fn one_stalled_delegation_in_a_batch() {
         let silent = Gate::new();

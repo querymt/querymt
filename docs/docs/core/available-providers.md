@@ -160,9 +160,9 @@ Every plugin image is published under tags that name a channel:
 | Tag | Meaning |
 |---|---|
 | `stable*` | The newest **release**. This is the recommendation for release hosts, and what the recipes below use. |
-| `latest*` | The newest build of the `main` branch. Use it with nightly hosts. |
+| `latest*` | The newest build of the `main` branch. Use it with nightly hosts. Wasm plugins are rebuilt on every change to `main`; native plugins (llama-cpp, mrs, izwi) nightly, so their `latest*` can be up to a day behind. |
 | `<version>*` (e.g. `0.6.0-metal`) | One release, for good. Written by the release build only and never overwritten. |
-| `<version>-dev.<sha7>*` | One commit of `main`. |
+| `<version>-dev.<sha7>*` | One commit of `main`. For native plugins, only the commits a nightly build ran on. |
 
 `*` stands for the feature suffix described below (`stable`, `stable-metal`, `0.6.0`, `0.6.0-metal`, ...). Builds of `main` never write a `<version>` or `stable` tag, so a release's artifacts cannot be replaced by a later commit. Tags without a version per platform (`darwin-arm64-metal`) are no longer published.
 
@@ -473,7 +473,7 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
 
 | Option | Type | Description |
 |---|---|---|
-| `model` | string | Path to GGUF model file, or `owner/repo:filename` HuggingFace reference |
+| `model` | string | Local GGUF path, a Hugging Face file `owner/repo:path/file.gguf`, or a Hugging Face quantization tag `owner/repo:Q4_K_M`. See [Model references](#model-references) |
 | `n_ctx` | integer | Context window size in tokens. Unset, the fit picks it: the model's trained size when that fits free memory, else the largest size that fits. When no fit runs (`fit = false`, or `n_gpu_layers`, a device placement option or `speculative` is set), generation uses llama.cpp's 512-token default and the load logs a warning. The window the provider reports to the agent is the configured or fitted size |
 | `n_gpu_layers` | integer | Layers to offload to GPU. `0` = CPU only, `99` = all layers |
 | `flash_attention` | string | `"auto"` \| `"enabled"` \| `"disabled"` |
@@ -495,6 +495,32 @@ Wraps [llama.cpp](https://github.com/ggerganov/llama.cpp). Supports GGUF models,
 | `lora` | table[] | LoRA adapter applied on top of `model`: `[{ path = "...", scale = 1.0 }]`. At most one adapter. See [LoRA adapters](#lora-adapters) |
 | `mmproj_path` | string | Path to multimodal projection file (vision models only) |
 | `grammar_backend` | string | `"llguidance"` (default) \| `"gbnf"`. Engine that enforces tool-call grammars; see [Tool-call grammars](#tool-call-grammars) |
+
+#### Model references
+
+`model` (and `speculative.model`) takes one of three forms:
+
+```toml
+# 1. A local GGUF file
+model = "/models/Qwen4-35B-A3B-Q8_0.gguf"
+
+# 2. An explicit Hugging Face file; the path may include folders
+model = "unsloth/Qwen4-35B-A3B-GGUF:Q8_0/Qwen4-35B-A3B-Q8_0.gguf"
+model = "hf:unsloth/Qwen4-35B-A3B-GGUF:Q8_0/Qwen4-35B-A3B-Q8_0.gguf"
+
+# 3. A Hugging Face quantization tag
+model = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q5_K_M"
+```
+
+- **Quantization tag.** The provider asks Hugging Face which GGUF file the tag names (`GET <endpoint>/v2/<owner>/<repo>/manifests/<tag>`, the lookup llama.cpp clients use for `-hf <repo>:<tag>`) and uses the answer as is. No file name is derived from the repository name, so repositories that keep each quantization in a folder work. Hugging Face's choice is final: a partial tag such as `Q4_K_XL` loads the file Hugging Face picks (for example `UD-Q4_K_XL/…`). The pick is logged at info level (`Resolved <repo>:<tag> to <path>`). A tag contains only letters, digits, `.`, `_` and `-`.
+- **Explicit file.** The named file is fetched without asking Hugging Face to resolve anything. Use it when you want an exact file, or when a tag is rejected.
+- **A repository without a selector** (`owner/repo`) is rejected.
+- **Split models.** A file named `<name>-00001-of-00002.gguf` is fetched with all of its parts, from one repository commit, and loaded from its first part. This also applies when an explicit reference names a later part.
+- **Without network.** A tag that resolved once keeps working while Hugging Face cannot be reached: the answer is remembered under `<cache dir>/querymt/hf-gguf-tags/`. The record only replaces the resolution request: every file of the model (all parts of a split model) must already be in the local Hugging Face cache, so a download that did not finish cannot be completed offline. A tag Hugging Face rejects is never answered from that record. A tag that was never resolved on the machine fails when offline.
+- **Errors.** A tag Hugging Face rejects fails with Hugging Face's message and the GGUF files of the repository (a split model once); use `<repo>:<path>.gguf` to pick one. A repository that does not exist or needs access fails with an error naming `HF_TOKEN`.
+- **Environment.** `HF_TOKEN` (or `HF_TOKEN_PATH`, or the token file under `HF_HOME`) is sent as a bearer token. `HF_ENDPOINT` selects another Hugging Face endpoint; a mirror that does not serve `/v2/<repo>/manifests/<tag>` fails tags, and explicit files keep working.
+- `lora[].path` and `mmproj_path` are not quantization tags and keep their own rules (see [LoRA adapters](#lora-adapters)).
+- Models already downloaded, including those in subfolders and split models, are offered in the model picker by their repository-relative path.
 
 #### Multi-GPU placement
 
@@ -525,7 +551,7 @@ model = "/models/base.gguf"
 lora = [{ path = "/models/style-lora.gguf", scale = 0.8 }]
 ```
 
-- `path` is a local GGUF path or a Hugging Face `<repo>:<selector>` reference, resolved like `model`. A repo without a selector is rejected.
+- `path` is a local GGUF path or a Hugging Face `<repo>:<selector>` reference. A selector ending in `.gguf` names the file; any other selector names `<repo name without -GGUF>-<selector>.gguf` at the repository root (`owner/style-GGUF:shakespeare` is `style-shakespeare.gguf`). Unlike `model`, an adapter selector is never resolved as a quantization tag. A repo without a selector is rejected.
 - `scale` is any finite number. It defaults to `1`, `0` keeps the adapter loaded but does not apply it (output matches the base model), and negative values are allowed. `nan` and `inf` are rejected. Unknown keys inside an entry are rejected.
 - Only **one** adapter is supported per provider. The option is a list so the limit can be lifted later without changing the config shape; two or more entries fail configuration.
 - Adapters must be GGUF. Convert PEFT/safetensors adapters with llama.cpp's `convert_lora_to_gguf.py`.

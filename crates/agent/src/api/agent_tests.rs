@@ -3900,16 +3900,42 @@ async fn request_delegation_for(
     target: &str,
     profile: Option<&str>,
 ) -> crate::session::domain::Delegation {
-    use crate::events::AgentEventKind;
-    use crate::session::domain::{Delegation, DelegationStatus};
+    use crate::session::domain::DelegationStatus;
 
     let parent = agent.create_session().await.expect("root session");
     let store = agent.storage_backend().session_store();
     if let Some(profile) = profile {
         store.set_profile_binding(&parent, profile).await.unwrap();
     }
+    let public_id = start_delegation(agent, &parent, target).await;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let current = store
+            .get_delegation(&public_id)
+            .await
+            .unwrap()
+            .expect("row");
+        if !matches!(
+            current.status,
+            DelegationStatus::Requested | DelegationStatus::Running
+        ) || std::time::Instant::now() > deadline
+        {
+            return current;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+/// Records a delegation of `parent` to `target` and requests it, as the
+/// `delegate` tool does, without waiting for it. Returns its public id.
+async fn start_delegation(agent: &Agent, parent: &str, target: &str) -> String {
+    use crate::events::AgentEventKind;
+    use crate::session::domain::{Delegation, DelegationStatus};
+
+    let store = agent.storage_backend().session_store();
     let parent_row = store
-        .get_session(&parent)
+        .get_session(parent)
         .await
         .unwrap()
         .expect("session row");
@@ -3940,7 +3966,7 @@ async fn request_delegation_for(
         .inner
         .config
         .emit_event_persisted(
-            &parent,
+            parent,
             AgentEventKind::DelegationRequested {
                 delegation,
                 tool_call_id: Some("call-1".into()),
@@ -3951,23 +3977,7 @@ async fn request_delegation_for(
         )
         .await
         .unwrap();
-
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        let current = store
-            .get_delegation(&public_id)
-            .await
-            .unwrap()
-            .expect("row");
-        if !matches!(
-            current.status,
-            DelegationStatus::Requested | DelegationStatus::Running
-        ) || std::time::Instant::now() > deadline
-        {
-            return current;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    public_id
 }
 
 /// `.agents` tree with one enabled `delegation-target` profile named `writer`.
@@ -4027,6 +4037,101 @@ async fn delegation_from_a_plain_agent_runs() -> Result<()> {
         DelegationStatus::Complete,
         "a plain agent's delegation was never executed"
     );
+    agent.shutdown().await;
+    Ok(())
+}
+
+/// agent-configuration / Deprecated quorum parallel limit applies per session:
+/// with `max_parallel_delegations = 1`, the delegations of two sessions of one
+/// `[quorum]` runtime both execute at once.
+#[tokio::test]
+async fn deprecated_quorum_parallel_limit_applies_per_session() -> Result<()> {
+    use crate::session::domain::DelegationStatus;
+    use crate::test_utils::delegation::{DelegateBehavior, agent_info, build_delegate_handle};
+    use tokio::sync::Notify;
+
+    let config: crate::config::QuorumConfig = toml::from_str(
+        r#"
+[quorum]
+delegation = true
+snapshot_policy = "none"
+max_parallel_delegations = 1
+
+[planner]
+provider = "mock"
+model = "mock-model"
+tools = ["delegate"]
+
+[[delegates]]
+id = "coder"
+provider = "mock"
+model = "mock-model"
+tools = []
+"#,
+    )?;
+    let (registry, _dir) = scripted_text_registry()?;
+    let storage =
+        Arc::new(crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into()).await?);
+    let store: Arc<dyn crate::session::store::SessionStore> = storage.clone();
+
+    let release = Arc::new(Notify::new());
+    let mut entered = Vec::new();
+    let mut builder = Agent::lower_quorum_config(config)?;
+    for id in ["gated-a", "gated-b"] {
+        let notify = Arc::new(Notify::new());
+        entered.push(notify.clone());
+        builder.preregistered.push(local_member(
+            agent_info(id),
+            build_delegate_handle(
+                DelegateBehavior::PauseBeforeLlmCall {
+                    entered: notify,
+                    release: release.clone(),
+                },
+                store.clone(),
+                None,
+            )
+            .await,
+        ));
+    }
+    let agent = builder
+        .infra(AgentInfra {
+            plugin_registry: registry,
+            storage: Some(storage),
+            session_mcp_attachment_source: None,
+            event_fanout: None,
+        })
+        .build()
+        .await?;
+    assert_eq!(
+        agent
+            .handle()
+            .delegation_orchestrator()
+            .expect("orchestrator")
+            .config()
+            .max_parallel_delegations
+            .get(),
+        1
+    );
+
+    let session_a = agent.create_session().await?;
+    let session_b = agent.create_session().await?;
+    let first = start_delegation(&agent, &session_a, "gated-a").await;
+    let second = start_delegation(&agent, &session_b, "gated-b").await;
+
+    // One slot for the whole runtime could not have started both.
+    for notify in &entered {
+        tokio::time::timeout(std::time::Duration::from_secs(10), notify.notified())
+            .await
+            .expect("both delegations execute at the same time");
+    }
+    for id in [&first, &second] {
+        assert_eq!(
+            store.get_delegation(id).await?.expect("row").status,
+            DelegationStatus::Running
+        );
+    }
+
+    release.notify_waiters();
     agent.shutdown().await;
     Ok(())
 }

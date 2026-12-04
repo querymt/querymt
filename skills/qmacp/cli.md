@@ -26,16 +26,19 @@ cargo install --locked --git https://github.com/querymt/querymt qmacp
 All global flags come before the subcommand:
 
 ```sh
-qmacp [--url URL] [--allow-insecure] [--pretty] [--permission allow-once|reject-once|cancel] [--quiet] <command>
+qmacp [--agent ADDR | --url ADDR | --spawn CMD] [--allow-insecure] [--pretty] [--permission allow-once|reject-once|cancel|ask] [--quiet] <command>
 ```
 
-- `--url` / `-u`: `ws://`/`wss://` URL, or `host[:port][/path]`.
-  Default: `ws://127.0.0.1:3030/acp/ws`.
+- `--agent` / `-a`, `--url` / `-u`: `ws://`/`wss://` URL (used as given), `host[:port][/path]`
+  shorthand, `stdio:PROGRAM ARGS` or `@NAME`; `--spawn` starts a stdio agent. See
+  [connecting](connecting.md). Default: `ws://127.0.0.1:3030/acp/ws`.
 - `--allow-insecure`: required for plaintext `ws://` to non-loopback hosts.
   It does not authenticate the endpoint. Use a trusted tunnel or an authenticated
   deployment with `wss://` for remote access; do not expose public agent control.
 - `--pretty`: pretty JSON. Do not use on NDJSON streams.
-- `--quiet`: hide connection logs on stderr.
+- `--quiet`: hide qmacp's own stderr lines (connection logs and diagnostics such
+  as an unhandled request or a skipped non-JSON line). A spawned agent's own
+  stderr is still shown; `--agent-stderr null` hides it.
 
 ## Output
 
@@ -113,8 +116,13 @@ waits; absent/unknown/unavailable health is not a usable busy or idle state.
 - Default: `allow-once` (tools run). Passing it is redundant.
 - `reject-once`: reject tool execution once.
 - `cancel`: fail closed; do not select an option.
-- If the wanted option is missing, `allow-once`/`reject-once` may select the first
-  advertised option, which can be `allowAlways`. Do not assume they fail closed.
+- `allow-once` and `reject-once` select an option of exactly that kind. If the
+  request offers none (for example only `allow_always`), qmacp answers
+  `cancelled` and emits a `permission` event with `cancelled: true`. It never
+  falls back to another option kind.
+- `ask`: prompt on the terminal for each request (see [Observe and respond](inbound.md));
+  exit 1 with nothing sent when there is no terminal. `--reply*` responders can
+  answer permission requests too.
 
 Elicitation is always cancelled and emitted as `"type":"elicitation"` with
 `cancelled: true`. Make unattended prompts self-contained.
@@ -135,7 +143,13 @@ fork "$SESSION_ID" --cursor "$CURSOR_ID" --cwd "$PWD"
 EOF
 ```
 
-This is not a shell: no escaping, no using an ID returned by an earlier line,
+Lines split on unquoted whitespace. Single quotes are literal; inside double
+quotes `\"` and `\\` are escapes; every other backslash is literal, so Windows
+paths need no escaping. A path with spaces is safest in single quotes
+(`'\\server\share dir'`); inside double quotes each leading backslash of a UNC
+path must be doubled (`"\\\\server\share dir"`). An unterminated quote is a
+usage error and no line runs.
+This is not a shell: no using an ID returned by an earlier line,
 and no stdin payloads inside a stdin batch (including queue/steer). Such reads
 are rejected before any batch command runs. Discover IDs before the batch.
 See [session management](sessions.md) for lifecycle and capability requirements.

@@ -8,10 +8,55 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+mod hf_gguf;
+
+pub use hf_gguf::{HfModelFiles, download_hf_model_sync, resolve_hf_model, split_parts};
+
+/// What follows `<repo>:` in a Hugging Face model reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HfSelector {
+    /// A file path in the repository, possibly in a subfolder.
+    File(String),
+    /// A quantization tag that Hugging Face resolves to a file.
+    Tag(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HfModelRef {
     pub repo: String,
-    pub file: String,
+    pub selector: HfSelector,
+}
+
+impl HfModelRef {
+    /// The file this reference names by repository-name convention: a `File` as is,
+    /// a `Tag` as `<repo name without -GGUF>-<tag>.gguf` at the repository root.
+    ///
+    /// Used for references that are not quantization tags (LoRA adapters, `mmproj_path`,
+    /// the `mistralrs` provider). The llama-cpp `model` does not use this: it asks
+    /// Hugging Face through [`resolve_hf_model`].
+    pub fn conventional_file_ref(&self) -> HfFileRef {
+        let file = match &self.selector {
+            HfSelector::File(file) => file.clone(),
+            HfSelector::Tag(tag) => infer_gguf_filename(&self.repo, tag),
+        };
+        HfFileRef::new(&self.repo, file)
+    }
+}
+
+/// Check that `tag` is usable as a quantization tag: letters, digits, `.`, `_` and `-`.
+pub fn validate_hf_tag(tag: &str) -> Result<(), ModelRefError> {
+    if !tag.is_empty()
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        Ok(())
+    } else {
+        Err(ModelRefError::Invalid(format!(
+            "invalid model selector '{tag}': the selector must be a .gguf file path or a quantization tag \
+             (letters, digits, '.', '_' and '-')"
+        )))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,12 +78,6 @@ impl HfFileRef {
     pub fn with_revision(mut self, revision: impl Into<String>) -> Self {
         self.revision = Some(revision.into());
         self
-    }
-}
-
-impl From<&HfModelRef> for HfFileRef {
-    fn from(model: &HfModelRef) -> Self {
-        Self::new(&model.repo, &model.file)
     }
 }
 
@@ -424,7 +463,7 @@ pub fn parse_model_ref(input: &str) -> Result<ModelRef, ModelRefError> {
         {
             return Ok(ModelRef::Hf(HfModelRef {
                 repo: repo.to_string(),
-                file: filename.to_string(),
+                selector: HfSelector::File(filename.to_string()),
             }));
         }
         return Err(ModelRefError::Invalid(
@@ -461,9 +500,14 @@ pub fn parse_model_ref(input: &str) -> Result<ModelRef, ModelRefError> {
                 "Hugging Face model repo must include owner/name".to_string(),
             ));
         }
+        let selector = if selector.ends_with(".gguf") {
+            HfSelector::File(selector.to_string())
+        } else {
+            HfSelector::Tag(selector.to_string())
+        };
         return Ok(ModelRef::Hf(HfModelRef {
             repo: repo.to_string(),
-            file: infer_gguf_filename(repo, selector),
+            selector,
         }));
     }
 
@@ -500,8 +544,15 @@ pub fn parse_canonical_id(id: &str) -> Result<ModelRef, ModelRefError> {
     parse_model_ref(id)
 }
 
+/// Family and quantization of a GGUF file, from its name. A folder and the `-00001-of-00002`
+/// suffix of a split model are ignored.
 pub fn parse_gguf_metadata(filename: &str) -> GgufMetadata {
-    let stem = filename.strip_suffix(".gguf").unwrap_or(filename);
+    let name = filename.rsplit('/').next().unwrap_or(filename);
+    let stem = name.strip_suffix(".gguf").unwrap_or(name);
+    let stem = match hf_gguf::split_part_info(name) {
+        Some((prefix, _, _)) => prefix,
+        None => stem,
+    };
     let mut quant = "unknown".to_string();
     let mut family = stem.to_string();
 
@@ -520,29 +571,28 @@ pub fn parse_gguf_metadata(filename: &str) -> GgufMetadata {
     GgufMetadata { family, quant }
 }
 
+/// GGUF models in the Hugging Face cache (`~/.cache/huggingface/hub`), including files in
+/// subfolders. `filename` is the repository-relative path. A split model is listed once, as its
+/// first part.
 pub fn list_cached_hf_gguf_models() -> Result<Vec<CachedGgufModel>, ModelRefError> {
     let home = dirs::home_dir()
         .ok_or_else(|| ModelRefError::Invalid("failed to resolve home directory".to_string()))?;
-    let root = home.join(".cache").join("huggingface").join("hub");
+    list_cached_gguf_models_in(&home.join(".cache").join("huggingface").join("hub"))
+}
 
+/// [`list_cached_hf_gguf_models`] for the cache directory `root`.
+pub fn list_cached_gguf_models_in(root: &Path) -> Result<Vec<CachedGgufModel>, ModelRefError> {
     if !root.exists() {
         return Ok(Vec::new());
     }
 
     let mut deduped: HashMap<(String, String), CachedGgufModel> = HashMap::new();
-    let model_dirs = std::fs::read_dir(&root)
+    let model_dirs = std::fs::read_dir(root)
         .map_err(|e| ModelRefError::Invalid(format!("failed to read HF cache root: {e}")))?;
 
-    for entry in model_dirs {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        let file_type = match entry.file_type() {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
-        if !file_type.is_dir() {
+    for entry in model_dirs.flatten() {
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        if !is_dir {
             continue;
         }
 
@@ -553,50 +603,24 @@ pub fn list_cached_hf_gguf_models() -> Result<Vec<CachedGgufModel>, ModelRefErro
         }
         let repo = dirname.trim_start_matches("models--").replace("--", "/");
         let snapshots_dir = entry.path().join("snapshots");
-        if !snapshots_dir.is_dir() {
+        let Ok(snapshots) = std::fs::read_dir(&snapshots_dir) else {
             continue;
-        }
-
-        let snapshots = match std::fs::read_dir(&snapshots_dir) {
-            Ok(s) => s,
-            Err(_) => continue,
         };
         for snapshot in snapshots.flatten() {
             let snapshot_path = snapshot.path();
             if !snapshot_path.is_dir() {
                 continue;
             }
-            let files = match std::fs::read_dir(&snapshot_path) {
-                Ok(f) => f,
-                Err(_) => continue,
-            };
-            for file in files.flatten() {
-                let path = file.path();
-                if !path.is_file() {
+            let mut relative_paths = Vec::new();
+            collect_gguf_files(&snapshot_path, "", 0, &mut relative_paths);
+            for relative in relative_paths {
+                if hf_gguf::is_later_part(&relative) {
                     continue;
                 }
-                if path.extension().and_then(|s| s.to_str()) != Some("gguf") {
+                let Some(model) = cached_model_at(&repo, &snapshot_path, &relative) else {
                     continue;
-                }
-                let filename = match path.file_name().and_then(|s| s.to_str()) {
-                    Some(f) => f.to_string(),
-                    None => continue,
                 };
-
-                let metadata = match file.metadata() {
-                    Ok(m) => m,
-                    Err(_) => continue,
-                };
-                let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                let model = CachedGgufModel {
-                    repo: repo.clone(),
-                    filename: filename.clone(),
-                    path,
-                    size_bytes: metadata.len(),
-                    modified,
-                };
-
-                let key = (repo.clone(), filename);
+                let key = (repo.clone(), relative);
                 match deduped.get(&key) {
                     Some(existing) if existing.modified >= model.modified => {}
                     _ => {
@@ -610,6 +634,61 @@ pub fn list_cached_hf_gguf_models() -> Result<Vec<CachedGgufModel>, ModelRefErro
     let mut models: Vec<CachedGgufModel> = deduped.into_values().collect();
     models.sort_by_key(|b| std::cmp::Reverse(b.modified));
     Ok(models)
+}
+
+/// Collect the `.gguf` files below `dir` as `/`-separated paths relative to the snapshot.
+fn collect_gguf_files(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) {
+    const MAX_DEPTH: usize = 8;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let relative = if prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let path = entry.path();
+        if path.is_dir() {
+            if depth < MAX_DEPTH {
+                collect_gguf_files(&path, &relative, depth + 1, out);
+            }
+        } else if path.is_file() && name.ends_with(".gguf") {
+            out.push(relative);
+        }
+    }
+}
+
+/// The cached model whose first (or only) file is `relative` in `snapshot`. For a split model the
+/// size is the sum of the parts present and the modification time the newest of them.
+fn cached_model_at(repo: &str, snapshot: &Path, relative: &str) -> Option<CachedGgufModel> {
+    let path = snapshot.join(relative);
+    let mut size_bytes = 0;
+    let mut modified = SystemTime::UNIX_EPOCH;
+    let mut found = false;
+    for part in hf_gguf::split_parts(relative) {
+        // `metadata` follows the symlinks the Hugging Face cache uses for snapshot files.
+        let Ok(metadata) = std::fs::metadata(snapshot.join(&part)) else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        found = true;
+        size_bytes += metadata.len();
+        modified = modified.max(metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH));
+    }
+    found.then(|| CachedGgufModel {
+        repo: repo.to_string(),
+        filename: relative.to_string(),
+        path,
+        size_bytes,
+        modified,
+    })
 }
 
 fn is_windows_abs_path(raw: &str) -> bool {
@@ -808,9 +887,45 @@ mod tests {
             parsed,
             ModelRef::Hf(HfModelRef {
                 repo: "bartowski/Qwen2.5-Coder-32B-Instruct-GGUF".to_string(),
-                file: "Qwen2.5-Coder-32B-Instruct-Q6_K.gguf".to_string(),
+                selector: HfSelector::Tag("Q6_K".to_string()),
             })
         );
+    }
+
+    #[test]
+    fn parse_hf_tag_has_conventional_file_ref() {
+        let Ok(ModelRef::Hf(model)) =
+            parse_model_ref("bartowski/Qwen2.5-Coder-32B-Instruct-GGUF:Q6_K")
+        else {
+            panic!("expected an hf ref");
+        };
+        assert_eq!(
+            model.conventional_file_ref(),
+            HfFileRef::new(
+                "bartowski/Qwen2.5-Coder-32B-Instruct-GGUF",
+                "Qwen2.5-Coder-32B-Instruct-Q6_K.gguf"
+            )
+        );
+    }
+
+    #[test]
+    fn parse_hf_file_in_subfolder() {
+        let parsed = parse_model_ref("unsloth/X-GGUF:Q8_0/X-Q8_0.gguf").unwrap();
+        assert_eq!(
+            parsed,
+            ModelRef::Hf(HfModelRef {
+                repo: "unsloth/X-GGUF".to_string(),
+                selector: HfSelector::File("Q8_0/X-Q8_0.gguf".to_string()),
+            })
+        );
+    }
+
+    #[test]
+    fn parse_tag_validation() {
+        assert!(validate_hf_tag("UD-Q5_K_M").is_ok());
+        assert!(validate_hf_tag("Q4.0").is_ok());
+        assert!(validate_hf_tag("some folder/Q4").is_err());
+        assert!(validate_hf_tag("").is_err());
     }
 
     #[test]
@@ -823,7 +938,7 @@ mod tests {
             parsed,
             ModelRef::Hf(HfModelRef {
                 repo: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF".to_string(),
-                file: "Qwen3-Coder-30B-A3B-Instruct-Q8_0.gguf".to_string(),
+                selector: HfSelector::File("Qwen3-Coder-30B-A3B-Instruct-Q8_0.gguf".to_string()),
             })
         );
     }
@@ -835,7 +950,7 @@ mod tests {
             parsed,
             ModelRef::Hf(HfModelRef {
                 repo: "foo/bar".to_string(),
-                file: "baz.gguf".to_string(),
+                selector: HfSelector::File("baz.gguf".to_string()),
             })
         );
     }
@@ -905,5 +1020,128 @@ mod tests {
         let result = discover_mmproj_in_hf_repo("bartowski/Qwen2.5-Coder-32B-Instruct-GGUF");
         assert!(result.is_ok());
         assert!(result.unwrap().is_none());
+    }
+
+    #[test]
+    fn documented_model_references_parse() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/docs/core/available-providers.md");
+        // Not available when the crate is built outside the repository.
+        let Ok(text) = std::fs::read_to_string(&docs) else {
+            return;
+        };
+        let section = text
+            .split("#### Model references")
+            .nth(1)
+            .expect("docs have a `Model references` section")
+            .split("\n#### ")
+            .next()
+            .unwrap();
+        let references: Vec<&str> = section
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("model = \""))
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        assert_eq!(references.len(), 4, "{references:?}");
+        for reference in &references {
+            parse_model_ref(reference).unwrap_or_else(|e| panic!("{reference}: {e}"));
+        }
+        assert!(matches!(
+            parse_model_ref(references[0]),
+            Ok(ModelRef::LocalPath(_))
+        ));
+        for explicit in &references[1..3] {
+            assert!(
+                matches!(
+                    parse_model_ref(explicit),
+                    Ok(ModelRef::Hf(HfModelRef {
+                        selector: HfSelector::File(f), ..
+                    })) if f == "Q8_0/Qwen4-35B-A3B-Q8_0.gguf"
+                ),
+                "{explicit}"
+            );
+        }
+        assert!(matches!(
+            parse_model_ref(references[3]),
+            Ok(ModelRef::Hf(HfModelRef {
+                selector: HfSelector::Tag(t), ..
+            })) if t == "UD-Q5_K_M"
+        ));
+    }
+
+    /// Lay out `<cache>/models--<owner>--<name>/snapshots/<sha>/<relative>` with `bytes` bytes.
+    fn cache_file(cache: &Path, repo_dir: &str, relative: &str, bytes: usize) {
+        let path = cache
+            .join(repo_dir)
+            .join("snapshots")
+            .join("c0ffee")
+            .join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![0u8; bytes]).unwrap();
+    }
+
+    #[test]
+    fn cached_model_in_a_subfolder_is_listed_by_its_path() {
+        let cache = tempfile::tempdir().unwrap();
+        cache_file(
+            cache.path(),
+            "models--unsloth--Qwen4-35B-A3B-GGUF",
+            "Q8_0/Qwen4-35B-A3B-Q8_0.gguf",
+            8,
+        );
+        cache_file(
+            cache.path(),
+            "models--unsloth--Qwen4-35B-A3B-GGUF",
+            "README.md",
+            1,
+        );
+        let models = list_cached_gguf_models_in(cache.path()).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].repo, "unsloth/Qwen4-35B-A3B-GGUF");
+        assert_eq!(models[0].filename, "Q8_0/Qwen4-35B-A3B-Q8_0.gguf");
+        assert!(models[0].path.ends_with("Q8_0/Qwen4-35B-A3B-Q8_0.gguf"));
+        assert_eq!(
+            canonical_id_from_hf(&models[0].repo, &models[0].filename),
+            "hf:unsloth/Qwen4-35B-A3B-GGUF:Q8_0/Qwen4-35B-A3B-Q8_0.gguf"
+        );
+    }
+
+    #[test]
+    fn cached_split_model_is_listed_once() {
+        let cache = tempfile::tempdir().unwrap();
+        let repo_dir = "models--unsloth--Qwen4-35B-A3B-GGUF";
+        let part1 = "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf";
+        let part2 = "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf";
+        cache_file(cache.path(), repo_dir, part1, 10);
+        cache_file(cache.path(), repo_dir, part2, 5);
+        let models = list_cached_gguf_models_in(cache.path()).unwrap();
+        assert_eq!(models.len(), 1, "{models:?}");
+        assert_eq!(models[0].filename, part1);
+        assert_eq!(
+            models[0].size_bytes, 15,
+            "sizes of the parts present are summed"
+        );
+    }
+
+    #[test]
+    fn cached_later_part_without_its_first_part_is_not_listed() {
+        let cache = tempfile::tempdir().unwrap();
+        cache_file(
+            cache.path(),
+            "models--o--r-GGUF",
+            "m-00002-of-00002.gguf",
+            5,
+        );
+        assert!(list_cached_gguf_models_in(cache.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn split_model_reports_its_quantization() {
+        let meta = parse_gguf_metadata("Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf");
+        assert_eq!(meta.quant, "Q5_K_M");
+        assert_eq!(meta.family, "Qwen4-35B-A3B-UD");
+        let meta = parse_gguf_metadata("UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf");
+        assert_eq!(meta.quant, "Q5_K_M");
+        assert_eq!(meta.family, "Qwen4-35B-A3B-UD");
     }
 }

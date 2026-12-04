@@ -255,6 +255,11 @@ pub struct ToolCall {
     pub synthesized: bool,
     /// Session a delegation spawned, once the agent reports it.
     pub child_session: Option<String>,
+    /// What a delegation of this call is doing while it has no child session:
+    /// `queued` (waits for a delegation slot) or `executing` (holds one, child
+    /// not created yet). `None` once a child is linked, and for agents that do
+    /// not report it.
+    pub delegation_stage: Option<String>,
 }
 
 /// Line counts of a diff: (added, removed).
@@ -545,6 +550,28 @@ pub enum ItemKind {
     },
     /// Context-compaction boundary (desktop `SessionCompactionDivider`).
     Compaction(Box<Compaction>),
+    /// A slash command the agent runs itself: the reply of a command, or a
+    /// prompt that names one and has no answer yet.
+    Command {
+        /// Command name without the slash.
+        name: String,
+        /// The trimmed text after the name; empty when there is none.
+        arguments: String,
+        /// The reply text (a JSON object or array indented) or the sending
+        /// error; empty while `Running`.
+        output: String,
+        state: CommandState,
+    },
+}
+
+/// Progress of a command row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandState {
+    /// Sent; the agent has not answered yet.
+    Running,
+    Done,
+    /// The agent refused or failed it (an error code), or sending failed.
+    Failed,
 }
 
 /// The slash command behind a user message: what the model received instead

@@ -63,6 +63,31 @@ runs:
           echo "RUSTC_WRAPPER=sccache"
         } >> "$GITHUB_ENV"
 
+    # A pull request that changes Cargo.lock compiles many new crate versions and
+    # writes all of them to the cache (one wrote 2.9 GB in a day). Those entries
+    # are scoped to the PR's merge ref, so main can never reuse them, and they
+    # evict main's caches from the 10 GB quota. Such PRs read the cache but do
+    # not write to it. Other PRs keep writing (mostly their own workspace
+    # crates), so their next push reuses what the previous one compiled. Closed
+    # PRs' caches are deleted by cache-cleanup.yml.
+    - name: Read-only sccache for pull requests that change Cargo.lock
+      if: ${{ steps.sccache.outcome == 'success' && github.event_name == 'pull_request' }}
+      shell: bash
+      run: |
+        # HEAD is the merge of the PR into its base, and its first parent is the
+        # base. A shallow checkout still records the parent in the commit object.
+        base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
+        if [[ -z $base ]] || ! git fetch --no-tags --depth=1 --quiet origin "$base"; then
+          echo "Could not fetch the base commit; sccache stays read-write."
+          exit 0
+        fi
+        if git diff --quiet "$base" HEAD -- Cargo.lock; then
+          echo "Cargo.lock unchanged; sccache stays read-write."
+        else
+          echo "Cargo.lock changed; sccache reads the cache but does not write to it."
+          echo "SCCACHE_GHA_RW_MODE=READ_ONLY" >> "$GITHUB_ENV"
+        fi
+
     # sccache refuses incremental builds, and CI never benefits from them.
     - name: Disable incremental compilation
       shell: bash

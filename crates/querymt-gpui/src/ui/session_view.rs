@@ -34,8 +34,8 @@ use super::start::{mode_tone, toolbar_button};
 use crate::session::commands::{CommandTraits, recognise};
 use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
 use crate::session::{
-    COMPACTING_LABEL, Compaction, CompactionStatus, Diff, Item, ItemKind, SelectOption,
-    SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
+    COMPACTING_LABEL, CommandState, Compaction, CompactionStatus, Diff, Item, ItemKind,
+    SelectOption, SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
 };
 use crate::store::worktree::WorktreeAction;
 use crate::theme::Palette;
@@ -309,6 +309,7 @@ impl ScrollProbe {
             (_, ItemKind::Agent { .. }) => ("reply", 0),
             (_, ItemKind::Notice { .. }) => ("notice", 0),
             (_, ItemKind::Compaction(_)) => ("compaction", 0),
+            (_, ItemKind::Command { .. }) => ("command", 0),
         };
         crate::telemetry::record_row(ms, kind, entries);
         self.frame_started.get_or_insert(started);
@@ -493,6 +494,8 @@ struct RenderCtx {
     /// with the rem), so a change re-measures every row. Size monospace text
     /// with [`Self::mono_px`].
     mono_scale: f32,
+    /// The theme's corner radius ([`kit::radius`]), resolved once per frame.
+    radius: Pixels,
 }
 
 impl RenderCtx {
@@ -538,6 +541,8 @@ impl RenderCtx {
                     .contains(&expansion_key(&item.key))
                     .hash(&mut h);
             }
+            // The output's "more" toggle is keyed off the row's own key.
+            ItemKind::Command { .. } => self.expanded.contains(&more_key(&item.key)).hash(&mut h),
             _ => self.expanded.contains(&item.key).hash(&mut h),
         }
         self.hash_turn(ix, item, &mut h);
@@ -1514,6 +1519,13 @@ fn detail_section(
         )
 }
 
+/// Background tints of an added and a removed diff line. They tint the card's
+/// fill rather than repeat it, so they stay over a translucent palette.
+fn diff_tints(p: &Palette) -> (Hsla, Hsla) {
+    let alpha = if p.dark { 0.14 } else { 0.12 };
+    (p.success.opacity(alpha), p.danger.opacity(alpha))
+}
+
 /// Unified diff card: file header with +/- counts, then gutter line numbers
 /// (old | new), a sign column and the line, tinted per change. Snippet diffs
 /// (edit arguments) show every line; whole-file diffs collapse unchanged runs.
@@ -1532,10 +1544,7 @@ pub(super) fn diff_rows(
     let (mut adds, mut dels) = (0usize, 0usize);
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut shown = 0usize;
-    let (add_bg, del_bg) = (
-        p.success.opacity(if p.dark { 0.14 } else { 0.12 }),
-        p.danger.opacity(if p.dark { 0.14 } else { 0.12 }),
-    );
+    let (add_bg, del_bg) = diff_tints(p);
     let (add_gutter, del_gutter) = (p.success.opacity(0.28), p.danger.opacity(0.28));
     let gutter_fg = p.dim.opacity(0.8);
     // Offsets turn snippet-relative indices into file line numbers.
@@ -1772,7 +1781,6 @@ fn flat_frame(p: &Palette, mono: &SharedString, scale: f32) -> Div {
         .w_full()
         .px_3()
         .py_2()
-        .bg(p.bg)
         .font_family(mono.clone())
         .text_size(kit::mono_px_at(scale, 12.))
         .line_height(kit::mono_px_at(scale, TOOL_LINE_H))
@@ -1802,7 +1810,6 @@ fn card_heading(
                 .gap_2()
                 .px_3()
                 .pt_2()
-                .bg(p.bg)
                 .font_family(mono.clone())
                 .text_size(kit::mono_px_at(scale, 12.))
                 .child(div().flex_none().text_color(p.dim).child(prefix))
@@ -1818,7 +1825,6 @@ fn card_heading(
         .child(
             div()
                 .w_full()
-                .bg(p.bg)
                 .px(px(17.6))
                 .pt(px(6.4))
                 .child(div().w_full().h(px(1.)).bg(p.dim.opacity(0.35))),
@@ -1875,7 +1881,6 @@ fn scroll_area(
         key,
         area,
         bar: Some(bar),
-        bg: rc.p.bg,
     }
 }
 
@@ -1887,7 +1892,6 @@ struct FadingScroll {
     key: String,
     area: AnyElement,
     bar: Option<Scrollbar>,
-    bg: Hsla,
 }
 
 impl RenderOnce for FadingScroll {
@@ -1903,7 +1907,6 @@ impl RenderOnce for FadingScroll {
             .id(SharedString::from(format!("{}-wrap", self.key)))
             .relative()
             .w_full()
-            .bg(self.bg)
             .on_hover(move |hovered, _, cx| {
                 let reduce = cx.reduce_motion();
                 let _ = weak.update(cx, |f, cx| {
@@ -1922,13 +1925,7 @@ impl RenderOnce for FadingScroll {
 }
 
 fn flat_note(text: &'static str, p: &Palette) -> Div {
-    div()
-        .px_3()
-        .py_2()
-        .bg(p.bg)
-        .text_xs()
-        .text_color(p.dim)
-        .child(text)
+    div().px_3().py_2().text_xs().text_color(p.dim).child(text)
 }
 
 /// Skill metadata stays visible when the tool card is open; the long markdown
@@ -2097,12 +2094,64 @@ fn render_delegate_content(call: &ToolCall, brief: &DelegateBrief, rc: &RenderCt
         })
 }
 
-/// Desktop `session-tool-session-pill`: arrow + delegate name; opens the
-/// delegated child session when the agent has reported it.
+/// What a delegate pill tells about its delegation: a link once the child
+/// session exists, otherwise the stage the agent reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PillState {
+    /// The child session is known: the pill opens it.
+    Linked,
+    /// The delegation waits for one of its session's delegation slots.
+    Queued,
+    /// The delegation holds a slot and its child session is not created yet.
+    Starting,
+    /// Nothing to open and no stage (an agent that does not report one, or a
+    /// delegation that ended without a child).
+    Inert,
+}
+
+impl PillState {
+    fn of(call: &ToolCall) -> Self {
+        if call.child_session.is_some() {
+            return Self::Linked;
+        }
+        match call.delegation_stage.as_deref() {
+            Some("queued") => Self::Queued,
+            Some("executing") => Self::Starting,
+            _ => Self::Inert,
+        }
+    }
+
+    /// The icon and text of a pill for `target`.
+    fn mark(self, target: &str) -> (IconName, String) {
+        match self {
+            Self::Queued => (IconName::Clock, format!("{target} · queued")),
+            Self::Starting => (IconName::Hourglass, format!("{target} · starting")),
+            Self::Linked | Self::Inert => (IconName::ArrowUpRight, target.to_owned()),
+        }
+    }
+
+    /// The tooltip of a pill: only a queued one explains itself.
+    fn tip(self) -> Option<&'static str> {
+        (self == Self::Queued).then_some(QUEUED_PILL_TIP)
+    }
+}
+
+/// Tooltip of a queued pill.
+const QUEUED_PILL_TIP: &str = "Waiting for a free delegation slot. This session runs at most \
+     [agent.delegation] max_parallel delegations at a time.";
+
+/// Desktop `session-tool-session-pill`: icon + delegate name. Once the agent
+/// reports the child session the pill opens it; before that it says whether
+/// the delegation is queued or starting, and a click on it does nothing (it
+/// does not toggle the card either).
 fn delegate_pill(call: &ToolCall, target: String, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
+    let state = PillState::of(call);
+    let (icon, label) = state.mark(&target);
+    let selector = format!("delegate-pill-{}", call.id);
     let pill = h_flex()
-        .id(SharedString::from(format!("delegate-pill-{}", call.id)))
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
         .flex_none()
         .gap_1()
         .px_2()
@@ -2112,10 +2161,19 @@ fn delegate_pill(call: &ToolCall, target: String, rc: &RenderCtx) -> AnyElement 
         .font_family(rc.mono.clone())
         .text_size(rc.mono_px(12.))
         .text_color(p.muted)
-        .child(kit::icon(IconName::ArrowUpRight, 12., p.muted))
-        .child(target.clone());
+        .child(kit::icon(icon, 12., p.muted))
+        .child(label);
     let Some(child) = call.child_session.clone() else {
-        return pill.into_any_element();
+        // No link: no hover state or pointer. Swallow the press and the click
+        // so the header's toggle does not run from the pill; the rest of the
+        // row still toggles.
+        return pill
+            .when_some(state.tip(), |el, tip| {
+                el.tooltip(move |window, cx| kit::wrap_tip(tip).build(window, cx))
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .into_any_element();
     };
     let (hover_bg, hover_fg) = (p.card_hover, p.text);
     let tip = format!("Open {target}");
@@ -2421,6 +2479,38 @@ fn detail_well(p: &Palette) -> Div {
         .border_color(p.border.opacity(0.8))
 }
 
+/// Fill and border of the pills of the activity dock (the activity bar, the
+/// waiting-messages bubble, the scroll-to-latest button). Over a material they
+/// are faint pills like the composer under them: `chip` with a `border`
+/// hairline, and no glow (there is no page colour to glow with). Otherwise
+/// they are `bg` with the halo shadows, which the caller adds, so the border
+/// is `None`.
+fn dock_fill(p: &Palette, glass: bool) -> (Hsla, Option<Hsla>) {
+    if glass {
+        (p.chip, Some(p.border))
+    } else {
+        (p.bg, None)
+    }
+}
+
+/// Frame of an attached tool card, and the card's **only fill**.
+///
+/// Over a translucent palette (the quick panel over a material) every layer
+/// that paints `p.bg` darkens the material again, so the blocks inside the
+/// card (`FadingScroll`, `flat_frame`, `flat_note`, `card_heading`, the flat
+/// code card) paint nothing and let this fill show through. Do not add a
+/// background to them.
+fn tool_card_frame(p: &Palette) -> Div {
+    v_flex()
+        .mt_1()
+        .mb_2()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(p.border.opacity(0.8))
+        .overflow_hidden()
+        .bg(p.bg)
+}
+
 fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
     let hover = p.card_hover.opacity(0.55);
@@ -2615,15 +2705,8 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
         format!("tool-detail-{}", call.id),
     );
     if attached {
-        return v_flex()
+        return tool_card_frame(p)
             .debug_selector(move || card_selector)
-            .mt_1()
-            .mb_2()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(p.border.opacity(0.8))
-            .overflow_hidden()
-            .bg(p.bg)
             .child(row)
             .children(strip)
             .child(attached_content(call, rc))
@@ -3594,6 +3677,12 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
             .child(text.clone())
             .into_any_element(),
         ItemKind::Compaction(c) => render_compaction(item, c, rc),
+        ItemKind::Command {
+            name,
+            arguments,
+            output,
+            state,
+        } => render_command(item, name, arguments, output, *state, rc),
     };
     row_frame(ix, body, (true, true), rc)
 }
@@ -3782,6 +3871,147 @@ fn turn_actions_of(ix: usize, rc: &RenderCtx) -> Option<(usize, usize, usize)> {
         .get(&ix)
         .copied()
         .filter(|&(adds, dels, _)| !rc.live_turn(ix) || adds > 0 || dels > 0)
+}
+
+/// A slash command the agent runs itself: a record of an action, not a
+/// message. A command icon, `/name` and its arguments in the code face, the
+/// state at the end; no fill, a 1 px outline. The reply text follows in the
+/// tool-output block.
+fn render_command(
+    item: &Item,
+    name: &str,
+    arguments: &str,
+    output: &str,
+    state: CommandState,
+    rc: &RenderCtx,
+) -> AnyElement {
+    let p = &rc.p;
+    let key = item.key.clone();
+    let typed = if arguments.is_empty() {
+        format!("/{name}")
+    } else {
+        format!("/{name} {arguments}")
+    };
+    let group = SharedString::from(format!("cmdg-{key}"));
+    let copied = rc.copied.as_deref() == Some(item.key.as_str());
+    let tip = typed.clone();
+    let header = h_flex()
+        .id(SharedString::from(format!("cmd-{key}")))
+        .debug_selector(|| "command-row".into())
+        .w_full()
+        .gap_2()
+        .px_1p5()
+        .min_h(px(26.))
+        .items_center()
+        .rounded(rc.radius)
+        .border_1()
+        .border_color(p.border)
+        .text_xs()
+        .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+        .child(
+            div()
+                .debug_selector(|| "command-icon".into())
+                .flex_none()
+                .child(kit::icon(IconName::SquareSlash, 14., p.muted)),
+        )
+        .child(
+            h_flex()
+                .min_w_0()
+                .flex_1()
+                .gap_x_1p5()
+                .overflow_hidden()
+                .font_family(rc.mono.clone())
+                .text_size(kit::mono_px_at(rc.mono_scale, 12.))
+                .child(
+                    div()
+                        .debug_selector(|| "command-name".into())
+                        .flex_none()
+                        .text_color(p.text)
+                        .child(format!("/{name}")),
+                )
+                .when(!arguments.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "command-arguments".into())
+                            .min_w_0()
+                            .truncate()
+                            .text_color(p.muted)
+                            .child(arguments.replace('\n', " ")),
+                    )
+                }),
+        )
+        .child(match state {
+            CommandState::Running => div()
+                .debug_selector(|| "command-running".into())
+                .flex_none()
+                .child(kit::spinner(
+                    SharedString::from(format!("cmdspin-{key}")),
+                    13.,
+                    p.accent,
+                ))
+                .into_any_element(),
+            CommandState::Done => div().into_any_element(),
+            CommandState::Failed => div()
+                .debug_selector(|| "command-failed".into())
+                .flex_none()
+                .child(kit::icon(IconName::CircleAlert, 13., p.danger))
+                .into_any_element(),
+        });
+    let has_output = !output.trim().is_empty();
+    let cap = rc.density.output_lines();
+    let shown = output.to_owned();
+    let (text, more) = clipped_with_more(&item.key, output, cap, rc);
+    let (weak, copy_key) = (rc.weak.clone(), item.key.clone());
+    v_flex()
+        .group(group.clone())
+        .w_full()
+        .gap_1()
+        .child(header)
+        .when(has_output, |el| {
+            el.child(
+                v_flex()
+                    .w_full()
+                    .child(
+                        code_block(text, p, &rc.mono, rc.mono_scale)
+                            .debug_selector(|| "command-output".into())
+                            .text_color(if state == CommandState::Failed {
+                                p.danger
+                            } else {
+                                p.muted
+                            }),
+                    )
+                    .children(
+                        more.map(|more| div().debug_selector(|| "command-more".into()).child(more)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .h(px(26.))
+                    .pr_1()
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .when(copied, |el| el.visible())
+                    .child(
+                        kit::icon_button(
+                            SharedString::from(format!("cmdcopy-{key}")),
+                            if copied {
+                                IconName::Check
+                            } else {
+                                IconName::Copy
+                            },
+                            if copied { "Copied" } else { "Copy output" },
+                        )
+                        .xsmall()
+                        .debug_selector(|| "command-copy".into())
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(shown.clone()));
+                            let key = copy_key.clone();
+                            let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
+                        }),
+                    ),
+            )
+        })
+        .into_any_element()
 }
 
 /// Context-compaction divider (desktop `SessionCompactionDivider`): a rule
@@ -3978,6 +4208,11 @@ fn activity(view: &SessionView) -> (String, Option<String>) {
         },
         Some(ItemKind::Agent { .. }) => ("Responding…".into(), None),
         Some(ItemKind::User { local: true, .. }) => ("Sending prompt…".into(), None),
+        Some(ItemKind::Command {
+            name,
+            state: CommandState::Running,
+            ..
+        }) => (format!("Running /{name}…"), None),
         _ => ("Working…".into(), None),
     }
 }
@@ -4571,7 +4806,7 @@ impl SessionPane {
                 .px_3()
                 .py_2p5()
                 .rounded(px(12.))
-                .bg(p.surface)
+                .bg(kit::overlay_fill(p))
                 .border_1()
                 .border_color(p.border)
                 .children(rows)
@@ -6077,6 +6312,7 @@ impl SessionPane {
             sans: kit::sans_family(cx),
             mono: kit::mono_family(cx),
             mono_scale: kit::mono_scale(cx),
+            radius: kit::radius(cx),
         });
         self.transcript.sync(&key, &view.items, &rc);
         if !self.transcript.scroll_hooked {
@@ -6342,7 +6578,8 @@ impl SessionPane {
 
         // ---- activity dock (desktop `session-activity-bar-dock`): the
         // waiting-messages bubble, then the activity bar. Both use the halo
-        // look: a page-coloured fill with a feathered page-coloured glow.
+        // look: a page-coloured fill with a feathered page-coloured glow, or,
+        // over a material, the composer's faint pill (`dock_fill`).
         let waiting = !requests.is_empty();
         let glass = self.glass;
         let halo_pill = |el: Stateful<Div>| {
@@ -6351,11 +6588,12 @@ impl SessionPane {
                 .h(kit::rpx(DOCK_ROW_H))
                 .rounded(px(8.))
                 .text_color(p.muted);
-            if glass {
-                // No page colour to glow with: a plain raised pill.
-                return el.bg(p.surface);
+            let (fill, border) = dock_fill(&p, glass);
+            if let Some(border) = border {
+                // No page colour to glow with: a faint pill like the composer.
+                return el.bg(fill).border_1().border_color(border);
             }
-            el.bg(p.bg).shadow(vec![
+            el.bg(fill).shadow(vec![
                 BoxShadow {
                     color: p.bg,
                     offset: point(px(0.), px(0.)),
@@ -6464,7 +6702,10 @@ impl SessionPane {
                 .gap(px(6.4))
                 .px(px(9.6))
                 .cursor_pointer()
-                .when(waiting_open, |el| el.text_color(text).bg(p.bg.blend(hover)))
+                .when(waiting_open, |el| {
+                    el.text_color(text)
+                        .bg(if glass { hover } else { p.bg.blend(hover) })
+                })
                 .hover(move |s| s.text_color(text).bg(hover))
                 .tooltip(move |window, cx| kit::wrap_tip(hint.clone()).build(window, cx))
                 .child(kit::icon(
@@ -6569,8 +6810,8 @@ impl SessionPane {
                 .rounded(px(12.))
                 .border_1()
                 .border_color(p.border)
-                .bg(p.surface)
-                .shadow_lg()
+                .bg(kit::overlay_fill(&p))
+                .when(p.overlay_shadow(), |el| el.shadow_lg())
                 .child(
                     v_flex()
                         .id("waiting-list")
@@ -6677,7 +6918,7 @@ impl SessionPane {
                 .px_4()
                 .py_3()
                 .rounded(px(14.))
-                .bg(p.surface)
+                .bg(kit::overlay_fill(&p))
                 .border_1()
                 .border_color(p.border)
                 .text_sm()
@@ -7545,6 +7786,120 @@ mod compact_tests {
         );
     }
 
+    /// The fill a `Div` was given, if any.
+    fn fill_of(mut el: gpui_kit::Div) -> Option<gpui_kit::Fill> {
+        use gpui_kit::Styled as _;
+        el.style().background.clone()
+    }
+
+    fn glass_palette() -> crate::theme::Palette {
+        crate::quick::hud::hud_palette(&crate::theme::Palette::dark(), true)
+    }
+
+    // quick-panel / Expanded shell output over glass
+    #[gpui_kit::test]
+    fn expanded_shell_output_over_glass(cx: &mut gpui_kit::TestAppContext) {
+        let p = glass_palette();
+        let mono: gpui_kit::SharedString = "IBM Plex Mono".into();
+        // Only the card's frame fills; the blocks inside it do not.
+        assert!(fill_of(super::flat_frame(&p, &mono, 1.)).is_none());
+        assert!(fill_of(super::flat_note("note", &p)).is_none());
+        assert!(fill_of(super::flat_block("a".into(), &p, &mono, 1.)).is_none());
+        assert!(fill_of(super::tool_card_frame(&p)).is_some());
+
+        let (handle, pane) = pane(cx, 1, Density::Compact);
+        cx.update_window(handle, |_, _, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.set_palette(Some(glass_palette()), cx);
+                pane.set_glass(true, cx);
+            });
+        })
+        .unwrap();
+        expand(cx, handle, &pane, "t0");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-card-t0").is_some());
+    }
+
+    // quick-panel / Expanded file read and fetch over glass
+    #[gpui_kit::test]
+    fn expanded_file_read_and_fetch_over_glass() {
+        let p = glass_palette();
+        // `read_output(.., flat = true, ..)` draws its code cards with this fill.
+        assert!(super::super::code::card_fill(&p, true).is_none());
+        assert_eq!(super::super::code::card_fill(&p, false), Some(p.bg));
+    }
+
+    // quick-panel / Expanded edit over glass
+    #[gpui_kit::test]
+    fn expanded_edit_over_glass() {
+        let p = glass_palette();
+        let (add, del) = super::diff_tints(&p);
+        assert_eq!(add, p.success.opacity(0.14));
+        assert_eq!(del, p.danger.opacity(0.14));
+        let diff = crate::session::Diff {
+            path: "a.txt".into(),
+            old: Some("a\nb\n".into()),
+            new: "a\nc\n".into(),
+            old_start: None,
+            new_start: None,
+            snippet: true,
+        };
+        let (rows, adds, dels, _) = super::diff_rows(&diff, 50, &p, 1.);
+        assert_eq!((adds, dels), (1, 1));
+        assert!(!rows.is_empty());
+    }
+
+    // quick-panel / Expanded tool details without a material
+    #[gpui_kit::test]
+    fn expanded_tool_details_without_a_material() {
+        for p in [
+            crate::theme::Palette::dark(),
+            crate::theme::Palette::light(),
+        ] {
+            assert_eq!(
+                fill_of(super::tool_card_frame(&p)),
+                Some(gpui_kit::Fill::from(p.bg))
+            );
+        }
+    }
+
+    // quick-panel / Running tool over glass
+    #[gpui_kit::test]
+    fn running_tool_over_glass() {
+        let p = glass_palette();
+        let (fill, border) = super::dock_fill(&p, true);
+        assert!(fill.a < 0.2, "translucent, got {}", fill.a);
+        assert_eq!(fill, p.chip, "the composer's fill");
+        assert_eq!(border, Some(p.border));
+    }
+
+    // quick-panel / Waiting messages and scroll button over glass
+    #[gpui_kit::test]
+    fn waiting_messages_and_scroll_button_over_glass() {
+        // The three pills share one helper.
+        for user in [
+            crate::theme::Palette::dark(),
+            crate::theme::Palette::light(),
+        ] {
+            let p = crate::quick::hud::hud_palette(&user, true);
+            let (fill, _) = super::dock_fill(&p, true);
+            assert!(fill.a < 0.2);
+            assert_eq!(fill, p.chip);
+        }
+    }
+
+    // quick-panel / Activity row without a material
+    #[gpui_kit::test]
+    fn activity_row_without_a_material() {
+        for p in [
+            crate::theme::Palette::dark(),
+            crate::theme::Palette::light(),
+            crate::quick::hud::hud_palette(&crate::theme::Palette::dark(), false),
+        ] {
+            assert_eq!(super::dock_fill(&p, false), (p.bg, None));
+        }
+    }
+
     #[gpui_kit::test]
     fn compact_running_group_folds_to_its_last_block(cx: &mut gpui_kit::TestAppContext) {
         // Comfortable shows up to three calls of a running turn whole.
@@ -7731,6 +8086,7 @@ mod compact_tests {
             sans: super::kit::sans_family(cx),
             mono: super::kit::mono_family(cx),
             mono_scale: super::kit::mono_scale(cx),
+            radius: super::kit::radius(cx),
         });
         (item, rc)
     }
@@ -8355,6 +8711,115 @@ mod command_tests {
         assert!(vcx.debug_bounds("compaction-instructions").is_none());
     }
 
+    const WORKTREE_ACTION: &str = r#"{ "sessionUpdate": "available_commands_update",
+        "availableCommands": [{ "name": "worktree", "description": "",
+            "_meta": { "querymt": { "source": "builtin", "effect": "action" } } }] }"#;
+
+    fn worktree_reply(text: &str, code: Option<&str>) -> serde_json::Value {
+        let mut querymt = json!({ "slashCommand": {
+            "name": "worktree", "arguments": "list", "source": "builtin", "effect": "action" } });
+        if let Some(code) = code {
+            querymt["slashCommandError"] = json!(code);
+        }
+        json!({ "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": text },
+            "_meta": { "querymt": querymt } })
+    }
+
+    fn replying(text: &str, code: Option<&str>) -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        view.apply(&worktree_reply(text, code));
+        view
+    }
+
+    fn sending() -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        view.apply(&serde_json::from_str(WORKTREE_ACTION).unwrap());
+        view.prompt_optimistic("c1", &[json!({ "type": "text", "text": "/worktree list" })]);
+        view
+    }
+
+    #[gpui_kit::test]
+    fn command_row_is_not_a_prompt_bubble(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, replying("[]", None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-row").is_some());
+        assert!(vcx.debug_bounds("command-icon").is_some());
+        assert!(vcx.debug_bounds("command-name").is_some());
+        assert!(vcx.debug_bounds("command-arguments").is_some());
+        // None of the prompt bubble's parts, and no state mark when done.
+        assert!(vcx.debug_bounds("user-command-name").is_none());
+        assert!(vcx.debug_bounds("user-copy").is_none());
+        assert!(vcx.debug_bounds("command-running").is_none());
+        assert!(vcx.debug_bounds("command-failed").is_none());
+        // The reply is output under the row, not an assistant reply.
+        assert!(vcx.debug_bounds("command-output").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn failed_command_shows_the_alert_and_its_message(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, replying("The owner is busy.", Some("owner_active")));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-failed").is_some());
+        assert!(vcx.debug_bounds("command-running").is_none());
+        assert!(vcx.debug_bounds("command-output").is_some());
+        drop(vcx);
+        let output = cx.update(|cx| match &pane.read(cx).view(cx).unwrap().items[0].kind {
+            crate::session::ItemKind::Command { output, .. } => output.clone(),
+            _ => panic!("a command row"),
+        });
+        assert_eq!(output, "The owner is busy.");
+    }
+
+    #[gpui_kit::test]
+    fn running_command_shows_the_spinner_and_no_output(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, sending());
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-running").is_some());
+        assert!(vcx.debug_bounds("command-failed").is_none());
+        assert!(vcx.debug_bounds("command-output").is_none(), "no block");
+        assert!(vcx.debug_bounds("user-copy").is_none(), "no prompt bubble");
+    }
+
+    #[gpui_kit::test]
+    fn long_output_is_clipped_with_more(cx: &mut gpui_kit::TestAppContext) {
+        let long = (1..=120)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (handle, _pane) = open(cx, replying(&long, None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-more").is_some());
+        drop(vcx);
+        let (handle, _pane) = open(cx, replying("one\ntwo", None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-more").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn copy_copies_the_shown_output(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, replying(r#"{"a":1}"#, None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let name = vcx.debug_bounds("command-name").expect("the row");
+        vcx.simulate_mouse_move(name.center(), None, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        let copy = vcx
+            .debug_bounds("command-copy")
+            .expect("the copy button shows on hover");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("{\n  \"a\": 1\n}"));
+    }
+
+    #[test]
+    fn a_running_command_row_reads_running_the_command() {
+        assert_eq!(super::activity(&sending()).0, "Running /worktree…");
+        assert_ne!(
+            super::activity(&replying("[]", None)).0,
+            "Running /worktree…"
+        );
+    }
+
     #[test]
     fn an_active_compaction_still_reads_compacting_context() {
         let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
@@ -8377,6 +8842,201 @@ mod command_tests {
             &[json!({ "type": "text", "text": "/compact keep X" })],
         );
         assert_eq!(super::activity(&view).0, "Sending prompt…");
+    }
+}
+
+#[cfg(test)]
+mod delegate_pill_tests {
+    use gpui_kit::AppContext as _;
+    use gpui_kit::assets::IconName;
+    use gpui_kit::test::TestWindowExt as _;
+    use serde_json::json;
+
+    use super::super::session_pane::{SessionPane, open_pane_for_test};
+    use super::{PillState, QUEUED_PILL_TIP};
+    use crate::session::SessionView;
+
+    /// A session with one delegate call `t1` to `coder` whose delegation shows
+    /// `stage` (`None`: the agent reports no stage), with no child session.
+    fn delegating(stage: Option<&str>) -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "delegate");
+        view.apply(
+            &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u1",
+            "content": { "type": "text", "text": "split the work" } }),
+        );
+        view.apply(&json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+            "title": "delegate", "status": "completed",
+            "rawInput": { "target_agent_id": "coder", "objective": "fix the build" } }));
+        if let Some(stage) = stage {
+            view.apply(
+                &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                "_meta": { "querymt": { "delegation": {
+                    "delegationId": "d1", "stage": stage } } } }),
+            );
+        }
+        // A running turn shows its tool rows.
+        view.phase = "running".into();
+        view
+    }
+
+    fn call_of(view: &SessionView) -> std::sync::Arc<crate::session::ToolCall> {
+        view.items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                crate::session::ItemKind::Work(entries) => Some(entries),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|entry| match entry {
+                crate::session::WorkEntry::Tool(call) => Some(call.clone()),
+                _ => None,
+            })
+            .expect("the delegate call")
+    }
+
+    fn open(
+        cx: &mut gpui_kit::TestAppContext,
+        view: SessionView,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<SessionPane>) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let (handle, pane) =
+            open_pane_for_test(cx, crate::store::automations::schedule_ui_fixture(), view);
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        (handle, pane)
+    }
+
+    fn shown(
+        pane: &gpui_kit::Entity<SessionPane>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Option<String> {
+        cx.update(|cx| {
+            pane.read(cx)
+                .current_ref(cx)
+                .map(|r| format!("{:?}", r.key))
+        })
+    }
+
+    // desktop-delegation-status / Queued delegation shows a queued pill
+    #[test]
+    fn queued_delegation_shows_a_queued_pill_text_and_tooltip() {
+        let call = call_of(&delegating(Some("queued")));
+        let state = PillState::of(&call);
+        assert_eq!(state, PillState::Queued);
+        let (icon, text) = state.mark("coder");
+        assert!(matches!(icon, IconName::Clock));
+        assert_eq!(text, "coder · queued");
+        let tip = state.tip().expect("a queued pill explains itself");
+        assert_eq!(tip, QUEUED_PILL_TIP);
+        assert!(tip.contains("[agent.delegation] max_parallel"), "{tip}");
+    }
+
+    #[gpui_kit::test]
+    fn queued_delegation_shows_a_queued_pill(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, delegating(Some("queued")));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("delegate-pill-t1").is_some(),
+            "the pill shows"
+        );
+    }
+
+    // desktop-delegation-status / Executing delegation without a child shows starting
+    #[test]
+    fn executing_delegation_without_a_child_shows_starting() {
+        let call = call_of(&delegating(Some("executing")));
+        let state = PillState::of(&call);
+        assert_eq!(state, PillState::Starting);
+        let (icon, text) = state.mark("coder");
+        assert!(matches!(icon, IconName::Hourglass));
+        assert_eq!(text, "coder · starting");
+        assert_eq!(state.tip(), None, "no link and nothing to explain");
+    }
+
+    #[test]
+    fn pills_without_a_stage_or_with_a_child_keep_their_look() {
+        let inert = call_of(&delegating(None));
+        assert_eq!(PillState::of(&inert), PillState::Inert);
+        let (icon, text) = PillState::Inert.mark("coder");
+        assert!(matches!(icon, IconName::ArrowUpRight));
+        assert_eq!(text, "coder");
+
+        let mut linked = delegating(Some("queued"));
+        linked.apply(
+            &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+            "content": [{ "type": "session", "sessionId": "c1" }] }),
+        );
+        let call = call_of(&linked);
+        assert_eq!(PillState::of(&call), PillState::Linked);
+        assert_eq!(PillState::Linked.mark("coder").1, "coder");
+        assert_eq!(PillState::Linked.tip(), None);
+    }
+
+    // desktop-delegation-status / Queued pill of a cancelled delegation
+    #[test]
+    fn queued_pill_of_a_cancelled_delegation() {
+        let mut view = delegating(Some("queued"));
+        assert_eq!(PillState::of(&call_of(&view)), PillState::Queued);
+
+        view.apply(
+            &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+            "_meta": { "querymt": { "delegation": {
+                "delegationId": "d1", "stage": null } } } }),
+        );
+
+        let call = call_of(&view);
+        assert_eq!(call.delegation_stage, None);
+        let state = PillState::of(&call);
+        assert_eq!(state, PillState::Inert);
+        let (icon, text) = state.mark("coder");
+        assert!(matches!(icon, IconName::ArrowUpRight));
+        assert_eq!(text, "coder", "no `queued` any more");
+        assert_eq!(state.tip(), None, "no tooltip");
+    }
+
+    // desktop-delegation-status / Clicking a queued pill does not toggle the card
+    #[gpui_kit::test]
+    fn clicking_a_queued_pill_does_not_toggle_the_card(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, delegating(Some("queued")));
+        let before = shown(&pane, cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let pill = vcx
+            .debug_bounds("delegate-pill-t1")
+            .expect("the pill shows");
+        vcx.simulate_click(pill.center(), gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        drop(vcx);
+
+        assert!(
+            cx.update(|cx| !pane.read(cx).expanded.contains("t1")),
+            "the card stays collapsed"
+        );
+        assert_eq!(shown(&pane, cx), before, "the shown session is unchanged");
+    }
+
+    // desktop-delegation-status / Clicking the header row still toggles the card
+    #[gpui_kit::test]
+    fn clicking_the_header_row_still_toggles_the_card(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, delegating(Some("queued")));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let row = vcx.debug_bounds("tool-row-t1").expect("the row shows");
+        let pill = vcx
+            .debug_bounds("delegate-pill-t1")
+            .expect("the pill shows");
+        // On the row, away from the pill: on its icon at the left edge.
+        let spot = gpui_kit::point(row.origin.x + gpui_kit::px(10.), row.center().y);
+        assert!(!pill.contains(&spot), "the spot is outside the pill");
+        vcx.simulate_click(spot, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        drop(vcx);
+
+        assert!(
+            cx.update(|cx| pane.read(cx).expanded.contains("t1")),
+            "the card expands"
+        );
     }
 }
 

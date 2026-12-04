@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- **BREAKING (ACP behavior): `/compact` on an empty conversation, or blocked by
+  a `pre_compaction` hook, answers with an agent message update, not a
+  `notice`.** The update carries `_meta.querymt.slashCommand` (and
+  `slashCommandError` `blocked_by_hook` when a hook blocked it), arrives before
+  the prompt response and reaches every client, not only those that advertise
+  notices. It is transient and not replayed. Clients that read these two
+  outcomes from `notice` (querymt-desktop) must read the message update
+  instead.
+
 ### Added
 
 - **Delegates can use repository knowledge.** `repo_knowledge_query`,
@@ -23,6 +34,61 @@
   follow the agent's own settings. `querymt/agents/add` accepts the same table for a
   local member. Rust: `DelegateConfigBuilder::repository_delivery` and the public
   `RepositoryKnowledgeDeliveryOverride`.
+
+- **A delegate tool call reports a delegation that has no child session yet
+  (additive).** For clients that advertise `subagents`, a `tool_call_update`
+  with `_meta.querymt.delegation` (`{ delegationId, stage }`, stage `queued`
+  while the delegation waits for a slot, `executing` once it holds one) is sent
+  on accept and on each stage change until the child is announced. A
+  delegation that ends without a child (fails, or is cancelled while it waits)
+  gets one last such update with `stage: null`; the tool call's status is not
+  changed. Load snapshots carry the same state in the new
+  `delegateToolCallUpdates` list (older snapshots decode as empty). ACP history
+  replay (`session/load` without a snapshot) does not carry the stage. The
+  `session` reference of a delegate
+  tool call is also no longer lost when the child was announced before its
+  tool call id was known.
+
+- **qmacp connects to agents other than QueryMT.** `--agent`/`-a` accepts a URL,
+  the shorthand, `stdio:PROGRAM ARGS` (a spawned agent) or `@NAME` from the new
+  config file; `--spawn`, `--connect-timeout`, `-H`, `--cacert` and
+  `--agent-stderr` are new. Against an agent without the QueryMT extensions,
+  `prompt` ends with `observationState: "prompt_returned"` and existing sessions
+  are opened only with the advertised `session/resume` or `session/load`.
+  `qmacp serve --script FILE` is a scripted mock agent for client tests.
+
+- **qmacp is a universal ACP tool.** Everything below is additive; the BREAKING
+  changes are listed under Changed.
+  - Addresses and config: a config file (`<config dir>/config.toml`, or
+    `QMACP_CONFIG_DIR`, `--config`, `--no-config`) holds `default_agent`,
+    `[defaults]` and named `[agent.NAME]` entries selected with `@NAME`;
+    `QMACP_AGENT` names the default agent.
+  - Stdio agents: `stdio:PROGRAM ARGS` and `--spawn` start the agent in its own
+    process group, stop it with its descendants (also on SIGINT, SIGTERM and
+    SIGHUP), and report an early exit as `agent_exited` with its status, signal
+    and stderr tail.
+  - Raw RPC: `call` and `notify` send any method verbatim; `caps --raw` prints the
+    `initialize` result; `--meta`, `--request-timeout`, `--protocol-version`,
+    `--client-capabilities`, `--advertise`, `--client-name`, `--client-version`
+    and `--authenticate` shape the handshake and every request.
+  - `listen` prints the agent's inbound requests and notifications verbatim, with
+    `--method`, `--match`, `--count`, `--timeout` and `--attach`; `--trace` records
+    every frame as NDJSON; `--extension-events` adds `_`-prefixed notifications
+    to the event stream.
+  - Responders: `--reply`, `--reply-error` and `--reply-exec` answer inbound
+    requests (`--reply-timeout`); an unanswered request now gets `-32601`.
+  - `--permission ask` (or `permission = "ask"` in the config) asks on the
+    controlling terminal for each permission request.
+  - Extension manifests (`ext`, `--ext`, `--no-ext`, `--use-ext`, the embedded
+    `querymt` manifest): TOML manifests add typed commands, `[advertise]`,
+    `[[reply]]` and `[discovery]` for any ACP extension; `ext list` and
+    `ext describe` show what an agent and the manifests offer.
+  - `pipe` connects stdin and stdout to the agent (`--rpc`, `--init`, `--linger`,
+    `--auto-reply`); `proxy` forwards frames between stdio or WebSocket clients
+    and the agent, with one agent connection per WebSocket client and
+    `--listen-public` for a non-loopback listener; `serve` is the scripted mock
+    agent, also over a WebSocket listener. `pipe`, `proxy`, `serve` and `listen`
+    write only protocol frames to stdout and report errors on stderr.
 
 - **`delegation_cancelled` carries the reason of a runtime cancellation.** The
   event has an optional `reason`, omitted when the user cancelled and on older
@@ -432,6 +498,39 @@
   `repo_knowledge_query` and `repo_knowledge_get`, not for every session of an
   agent that does not list them.
 
+- **BREAKING: qmacp and qmcp use a full `ws://` or `wss://` URL as given.** A URL
+  without a port no longer gets port 3030 and a bare or `/` path no longer becomes
+  `/acp/ws`; a missing port is the scheme default. Only the `HOST[:PORT][/PATH]`
+  shorthand is completed. This applies to `qmacp --url`, `qmcp --url` and
+  `QMCP_ACP_URL`: spell out port and path, or use the shorthand.
+
+- **BREAKING (qmacp CLI and library): errors carry a `kind`, a closed stdout stops
+  the command, `caps` reports a failing QueryMT request, and `exec` has quoting
+  escapes.**
+  - Every error JSON object has `kind` (`usage`, `connection`, `agent_exited`,
+    `rpc`, `unsupported`, `decode`, `timeout`, `output_closed`). A JSON-RPC error
+    from the agent also carries `rpcError` with its `code`, `message` and `data`.
+    The exit code follows the failure kind, not the message text: an RPC error
+    that mentions a timeout now exits 3, an undecodable response exits 3, and a
+    request deadline exits 4.
+  - When stdout is closed (broken pipe), `follow`, `watch`, `prompt` and `exec`
+    stop, write `kind: "output_closed"` to stderr and exit 4. Remote work is not
+    cancelled. Before, they ran on and exited 0.
+  - `caps` reports `querymt: null` and no `querymtError` when the agent answers
+    `-32601`; any other RPC error is reported as `querymtError`, and a lost
+    connection during that request fails with exit 2. Before, every error became
+    `querymt: null`.
+  - `exec` lines split with `argv::split`: inside double quotes `\"` and `\\` are
+    escapes, backslashes elsewhere are literal, and an unterminated quote rejects
+    the whole batch (exit 1). Before, a backslash had no meaning and an
+    unterminated quote was accepted.
+  - Library: `qmacp::error::CliError` is `#[non_exhaustive]` and gains
+    `RpcResponse`, `Unsupported`, `AgentExited`, `Decode` and `OutputClosed`;
+    `output::write_error` takes the target stream. Library users that match
+    `CliError` exhaustively must add a wildcard arm.
+  - A permission request whose params do not parse is answered with `-32602`
+    instead of being left unanswered.
+
 - **BREAKING (ACP behavior): a detached `session/load` of a remote session
   carries the last-known configuration options.** When the owner does not answer
   and the local copy is served, `configOptions` holds the mode, reasoning effort
@@ -495,6 +594,17 @@
 
 ### Behavior changes
 
+- **BREAKING: `[agent.delegation] max_parallel` limits delegations per parent
+  session, not per runtime.** Before, every session of a profile shared one set
+  of slots, so with the `coder-team` profile (`max_parallel = 2`) four busy
+  sessions made each other's delegations wait for minutes. Now one session
+  runs at most `max_parallel` delegations at once, further ones of that session
+  queue, and sessions never wait for each other. A delegate that delegates
+  counts as its own parent session. The deprecated `[quorum]
+  max_parallel_delegations` behaves the same. Key names, type, default (5) and
+  validation are unchanged and no config edit is needed. More delegations can
+  run at once across sessions, so provider load and rate limits can rise; lower
+  `max_parallel` for a stricter limit.
 - **MCP servers a client attaches are no longer hidden by the agent's `tools`
   allow-list.** A client-supplied server whose name no agent-provided server
   uses has its tools and skills offered although `tools` does not list them
@@ -1288,6 +1398,40 @@
 
 
 ### Breaking
+
+- **BREAKING: the llama-cpp provider resolves a quantization tag in `model` and
+  `speculative.model` through Hugging Face.** `<owner>/<repo>:<tag>` no longer
+  becomes the file name `<repo without -GGUF>-<tag>.gguf`; the provider asks
+  Hugging Face which GGUF file the tag names and uses the answer, so
+  repositories that keep each quantization in a folder
+  (`UD-Q5_K_M/<name>-UD-Q5_K_M-00001-of-00002.gguf`) load. Hugging Face's choice
+  is final, including for a partial tag (`Q4_K_XL` can load the `UD-Q4_K_XL`
+  file); the pick is logged at info level. A model split into parts is fetched
+  whole, at one repository commit, and loaded from its first part, for a tag and
+  for an explicit file naming any part. A tag that resolved once keeps working
+  without network. A tag Hugging Face rejects fails with its message and the
+  repository's GGUF files; an inaccessible repository names `HF_TOKEN`.
+  **Migration:** a selector that is not a quantization tag and only worked
+  because the guessed file name existed now fails; write the file as
+  `<owner>/<repo>:<path>.gguf`. `lora[].path`, `mmproj_path` and the `mistralrs`
+  provider keep resolving `<repo>:<selector>` by file name. The cached-model
+  list for `llama_cpp` and `mistralrs` now includes GGUF files in subfolders of
+  the Hugging Face cache and shows a split model once, by its repository-relative
+  path. Tags need `huggingface.co/v2/<repo>/manifests/<tag>` (or the same path on
+  `HF_ENDPOINT`), which Hugging Face does not document as a contract; explicit
+  files do not use it. The llama-cpp provider uses `llama-cpp-2` at its newest
+  `feat/bump_llamacpp` commit.
+
+- **BREAKING (Rust): `querymt-provider-common` model references carry a
+  selector.** `HfModelRef` has `selector: HfSelector` (`File` or `Tag`) instead of
+  `file`, and `impl From<&HfModelRef> for HfFileRef` is gone: use
+  `HfModelRef::conventional_file_ref()` for the file-name convention, or
+  `resolve_hf_model` and `download_hf_model_sync` to resolve a tag and fetch all
+  parts. `CachedGgufModel::filename` is the repository-relative path, and
+  `parse_gguf_metadata` ignores a folder and a split-part suffix. New:
+  `validate_hf_tag`, `split_parts`, `HfModelFiles`, `list_cached_gguf_models_in`.
+  The crate now depends on `reqwest` 0.13 (already in the build through
+  `hf-hub`), `serde` and `serde_json`.
 
 - **BREAKING: `[agent.delegation] wait_timeout_secs` is a per-delegation silence
   limit under both wait policies, and its default is 600 (was 120).** The

@@ -24,7 +24,8 @@ fields are described in the agent-config note; user documentation is
 - `DelegationOrchestrator`: built by `DelegationOrchestrator::new(&root, roster, &settings, cwd)`
   for one root (held as a `Weak<LocalAgentHandle>`; event sink, store, tool registry and hooks
   are the root's). Listens for delegation events on the `EventFanout` (`start_listening`), owns
-  the map of active delegations and a semaphore sized by `max_parallel_delegations`. Optional
+  the map of active delegations and `DelegationSlots`: one semaphore per parent session, each
+  sized by `max_parallel_delegations`, created on demand and dropped when idle. Optional
   parts are added with builder methods (`with_summarizer`, `with_budget_cap`,
   `with_budget_pricing`, ...).
 - `DelegationOrchestratorConfig`: `cwd`, `run_verification`, `wait_policy`,
@@ -64,7 +65,10 @@ On `DelegationRequested` (`handle_envelope`):
 3. The target must be registered with a handle, otherwise the delegation fails.
 4. A task is spawned but waits on a start signal until it is registered in
    `active_delegations`; if shutdown began meanwhile it is aborted and failed. Then it takes a
-   semaphore permit, so delegations beyond `max_parallel_delegations` queue.
+   permit from its parent session's semaphore, so delegations of one session beyond
+   `max_parallel_delegations` queue per session; sessions never wait for each other, and a
+   delegate that delegates is its own parent session. A drop guard in the task removes the
+   session's idle semaphore from the map on every exit path.
 
 ## Execution (`execute_delegation`)
 
@@ -86,6 +90,9 @@ In order:
 6. **Child session** is created through the roster member (`MemberAgent::create_isolated_delegation_session`
    or `create_delegation_session`; a remote member opens it through the owning root). If that fails, an allocated workspace is marked failed and
    retained, not left Ready. The child inherits the parent's UI bridge route when local.
+   When the child takes over an existing owner's checkout (a handoff), the ownership transfer
+   is announced on the previous owner's stream afterwards (best effort) with no slash-command
+   record: a delegation is not a command the session typed, unlike `/worktree handoff`.
 7. With a `profile_id`, the child's runtime binding is persisted; a failure tears down the
    child session and fails the delegation.
 8. **Routing and model.** A routing-table policy with a resolved peer sets the child's provider

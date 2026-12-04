@@ -59,12 +59,57 @@ struct SessionFilterOptions {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Protocol version, agent info, ACP session features, and QueryMT capabilities.
-    Caps,
+    Caps {
+        /// Print the `initialize` result verbatim (no other request is sent).
+        #[arg(long)]
+        raw: bool,
+    },
     /// List QueryMT profiles advertised by the server.
     Profiles,
     /// Discover mesh nodes and manage per-peer sharing.
     #[command(subcommand)]
     Mesh(crate::mesh::MeshCommand),
+    /// Act as a scripted mock ACP agent (a fixture for testing ACP clients).
+    Serve {
+        /// TOML script: `version = 1`, optional `initialize`, and `[[rule]]` tables.
+        #[arg(long, value_name = "FILE")]
+        script: std::path::PathBuf,
+        /// `-` (own stdin and stdout) or ws://HOST:PORT[/PATH].
+        #[arg(long, value_name = "ADDR", default_value = "-")]
+        listen: String,
+        /// Allow a non-loopback `--listen` address.
+        #[arg(long)]
+        listen_public: bool,
+    },
+    /// Connect stdin and stdout to the agent: each stdin line that is one JSON object is sent as
+    /// is, and each inbound frame is printed as one line. qmacp sends no `initialize` itself.
+    Pipe {
+        /// Stdin lines are `METHOD [PARAMS]` (PARAMS is inline JSON, default `{}`); qmacp assigns
+        /// the ids, counting up from 1. A line that starts with `{` is sent as is.
+        #[arg(long)]
+        rpc: bool,
+        /// Send `initialize` (and `--authenticate`) before reading stdin and print the responses.
+        #[arg(long)]
+        init: bool,
+        /// After stdin ends, wait up to this many seconds for unanswered requests (0: do not
+        /// wait). Exit 4 if some are still unanswered.
+        #[arg(long, value_name = "SECS", default_value_t = 30)]
+        linger: u64,
+        /// Answer inbound requests with the permission policy and the responders; without it
+        /// they are only printed.
+        #[arg(long)]
+        auto_reply: bool,
+    },
+    /// Forward frames verbatim between a client side and the agent; sends and answers nothing.
+    Proxy {
+        /// `-` (own stdin and stdout) or ws://HOST:PORT[/PATH]; each WebSocket client gets its
+        /// own agent connection.
+        #[arg(long, value_name = "ADDR", default_value = "-")]
+        listen: String,
+        /// Allow a non-loopback `--listen` address (the agent is exposed without authentication).
+        #[arg(long)]
+        listen_public: bool,
+    },
     /// List models advertised by the server.
     Models {
         #[arg(long)]
@@ -249,6 +294,58 @@ pub enum Command {
     Exec {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         commands: Vec<String>,
+        /// The lines were read from stdin by `preflight`.
+        #[arg(skip)]
+        from_stdin: bool,
+    },
+    /// Run a command from an extension manifest, or inspect manifests (`ext list`, `ext
+    /// describe NAMESPACE NAME…`). The arguments are parsed against the loaded manifests; use
+    /// `ext --help` and `ext NAMESPACE --help`.
+    #[command(disable_help_flag = true)]
+    Ext {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+        #[arg(skip)]
+        parsed: Option<crate::ext::Parsed>,
+    },
+    /// Print the agent's inbound requests and notifications as NDJSON, verbatim.
+    Listen {
+        /// Only methods equal to this, or starting with it when it ends in `*`. Repeatable.
+        #[arg(long = "method", value_name = "METHOD")]
+        method: Vec<String>,
+        /// Only frames whose value at a JSON pointer equals this: `POINTER=JSON`. Repeatable.
+        #[arg(long = "match", value_name = "POINTER=JSON")]
+        match_: Vec<String>,
+        /// Exit 0 after this many matching messages.
+        #[arg(long)]
+        count: Option<u64>,
+        /// Stop after this many seconds: exit 4 if `--count` was not reached, else 0.
+        #[arg(long, value_name = "SECS")]
+        timeout: Option<u64>,
+        /// Open this session first (using only the open methods the agent advertises).
+        #[arg(long, value_name = "SESSION_ID")]
+        attach: Option<String>,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
+    /// Send any JSON-RPC request. METHOD is sent exactly as given; the result is printed verbatim.
+    ///
+    /// PARAMS is inline JSON, `@PATH` (a JSON file) or `-` (stdin); or use `--param KEY=VALUE`
+    /// / `--param KEY:=JSON` (`a[b][c]` nests). The default is `{}`.
+    Call {
+        method: String,
+        params: Option<String>,
+        /// `KEY=VALUE` (string) or `KEY:=JSON` (typed); repeatable. Instead of PARAMS.
+        #[arg(long = "param", value_name = "KEY=VALUE")]
+        param: Vec<String>,
+    },
+    /// Send any JSON-RPC notification (no id). Reports that the frame was flushed, not handled.
+    Notify {
+        method: String,
+        params: Option<String>,
+        /// `KEY=VALUE` (string) or `KEY:=JSON` (typed); repeatable. Instead of PARAMS.
+        #[arg(long = "param", value_name = "KEY=VALUE")]
+        param: Vec<String>,
     },
     /// Send a cancellation request for the current turn; does not confirm termination.
     Cancel { session_id: String },
@@ -276,7 +373,11 @@ impl Command {
                 args.get(start..).unwrap_or_default()
             }
             Self::Queue { text, .. } | Self::Steer { text, .. } => text.as_slice(),
-            Self::Exec { commands } => {
+            Self::Call { params, param, .. } | Self::Notify { params, param, .. } => {
+                return crate::raw::params_read_stdin(params.as_deref(), param);
+            }
+            Self::Ext { args, .. } => return crate::ext::reads_stdin(args),
+            Self::Exec { commands, .. } => {
                 return commands.is_empty()
                     || commands.iter().any(|line| {
                         parse_exec_line(line).is_ok_and(|command| command.reads_stdin())
@@ -288,8 +389,68 @@ impl Command {
     }
 }
 
+/// The namespaces of the `ext` commands in `command`, and of the `ext` lines of an `exec` batch.
+/// Known before connecting, they decide which manifests' `[advertise]` and `[[reply]]` apply.
+pub fn ext_namespaces(command: &Command) -> Result<Vec<String>, CliError> {
+    let mut found = Vec::new();
+    match command {
+        Command::Ext { args, parsed } => {
+            let parsed = match parsed {
+                Some(parsed) => parsed.clone(),
+                None => crate::ext::parse(args, &|| Ok("null".into()))?,
+            };
+            found.extend(crate::ext::namespace_of(&parsed).map(str::to_owned));
+        }
+        Command::Exec { commands, .. } => {
+            for line in commands {
+                found.extend(ext_namespaces(&parse_exec_line(line)?)?);
+            }
+        }
+        _ => {}
+    }
+    Ok(found)
+}
+
 pub struct CommandOutcome {
     pub exit: ExitCode,
+}
+
+/// Checks that need no connection, run before one is made. A `call` or `notify` has its params
+/// parsed now (reading a file or stdin) and replaced by their JSON text, so bad input sends
+/// nothing.
+pub fn preflight(command: &mut Command) -> Result<(), CliError> {
+    if let Command::Ext { args, parsed } = command {
+        *parsed = Some(crate::ext::parse(args, &crate::raw::read_stdin)?);
+    }
+    if let Command::Exec {
+        commands,
+        from_stdin,
+    } = command
+        && commands.is_empty()
+    {
+        // Read now, so the namespaces of `ext` lines are known before connecting.
+        let mut buf = String::new();
+        io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(CliError::rpc)?;
+        *commands = buf
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_string)
+            .collect();
+        *from_stdin = true;
+    }
+    if let Command::Call { params, param, .. } | Command::Notify { params, param, .. } = command {
+        let value = crate::raw::parse_params(params.as_deref(), param, crate::raw::read_stdin)?;
+        *params = Some(value.to_string());
+        param.clear();
+    }
+    Ok(())
+}
+
+fn raw_params(params: Option<String>, param: Vec<String>) -> Result<Value, CliError> {
+    crate::raw::parse_params(params.as_deref(), &param, crate::raw::read_stdin)
 }
 
 pub async fn run(
@@ -298,9 +459,60 @@ pub async fn run(
     pretty: bool,
 ) -> Result<CommandOutcome, CliError> {
     match command {
-        Command::Caps => write_ok(pretty, caps(client).await?),
+        Command::Caps { raw: true } => {
+            let result = client
+                .initialize_raw()
+                .await
+                .map_err(CliError::from_request)?;
+            output::write_json(&result, pretty).map_err(CliError::from_output)?;
+            Ok(CommandOutcome { exit: ExitCode::Ok })
+        }
+        Command::Caps { raw: false } => write_ok(pretty, caps(client).await?),
         Command::Profiles => write_ok(pretty, profiles(client).await?),
         Command::Mesh(command) => write_ok(pretty, crate::mesh::run(client, command).await?),
+        Command::Serve { .. } => Err(CliError::Usage("serve does not connect to an agent".into())),
+        Command::Pipe { .. } | Command::Proxy { .. } => Err(CliError::Usage(
+            "pipe and proxy run on a raw transport, not on a client".into(),
+        )),
+        Command::Listen {
+            method,
+            match_,
+            count,
+            timeout,
+            attach,
+            cwd,
+        } => {
+            let filter = ListenFilter::parse(&method, &match_)?;
+            listen(client, filter, count, timeout, attach, cwd).await?;
+            Ok(CommandOutcome { exit: ExitCode::Ok })
+        }
+        Command::Call {
+            method,
+            params,
+            param,
+        } => {
+            let params = raw_params(params, param)?;
+            let result = client
+                .call_raw(&method, params)
+                .await
+                .map_err(CliError::from_request)?;
+            output::write_json(&result, pretty).map_err(CliError::from_output)?;
+            Ok(CommandOutcome { exit: ExitCode::Ok })
+        }
+        Command::Notify {
+            method,
+            params,
+            param,
+        } => {
+            let params = raw_params(params, param)?;
+            client
+                .notify_raw(&method, params)
+                .await
+                .map_err(CliError::from_request)?;
+            let receipt = json!({"ok": true, "method": method, "notificationState": "sent"});
+            output::write_json(&receipt, pretty).map_err(CliError::from_output)?;
+            Ok(CommandOutcome { exit: ExitCode::Ok })
+        }
         Command::Models {
             refresh,
             query,
@@ -475,7 +687,18 @@ pub async fn run(
             session_id,
             input_id,
         } => write_ok(pretty, discard_queued(client, session_id, input_id).await?),
-        Command::Exec { commands } => exec(client, commands, pretty).await,
+        Command::Exec {
+            commands,
+            from_stdin,
+        } => exec(client, commands, from_stdin, pretty).await,
+        Command::Ext { args, parsed } => {
+            let parsed = match parsed {
+                Some(parsed) => parsed,
+                None => crate::ext::parse(&args, &crate::raw::read_stdin)?,
+            };
+            let exit = crate::ext::run(client, parsed, pretty).await?;
+            Ok(CommandOutcome { exit })
+        }
         Command::Cancel { session_id } => write_ok(pretty, cancel(client, session_id).await?),
         Command::Close { session_id } => write_ok(pretty, close(client, session_id).await?),
         Command::Fork {
@@ -508,7 +731,7 @@ async fn fork(
 }
 
 fn write_ok(pretty: bool, value: Value) -> Result<CommandOutcome, CliError> {
-    output::write_json(&output::ok(value), pretty).map_err(CliError::rpc)?;
+    output::write_json(&output::ok(value), pretty).map_err(CliError::from_output)?;
     Ok(CommandOutcome { exit: ExitCode::Ok })
 }
 
@@ -523,19 +746,32 @@ fn write_submission_ok(
         "stage": "submit",
         "receipt": value,
     });
-    write(&output::ok(value)).map_err(|error| CliError::rpc(error).with_recovery(recovery))?;
+    write(&output::ok(value))
+        .map_err(|error| CliError::from_output(error).with_recovery(recovery))?;
     Ok(CommandOutcome { exit: ExitCode::Ok })
 }
 
 async fn caps(client: &AcpClient) -> Result<Value, CliError> {
     let initialized = client.initialize().await.map_err(CliError::from_request)?;
+    let mut querymt_error = None;
     let querymt = match client.extension("querymt/capabilities", json!({})).await {
         Ok(value) => extension_payload(&value),
-        Err(_) => Value::Null,
+        Err(error) => match qmacp::rpc::peer_error(&error) {
+            // The agent does not implement the extension: not an error.
+            Some(rpc_error) if rpc_error.get("code").and_then(Value::as_i64) == Some(-32601) => {
+                Value::Null
+            }
+            Some(rpc_error) => {
+                querymt_error = Some(rpc_error);
+                Value::Null
+            }
+            // A lost connection or a deadline is a failure of the command.
+            None => return Err(CliError::from_request(error)),
+        },
     };
     let agent = initialized.agent_info.as_ref();
     let session = &initialized.agent_capabilities.session_capabilities;
-    Ok(json!({
+    let mut result = json!({
         "protocolVersion": initialized.protocol_version,
         "agent": {
             "name": agent.map(|info| info.name.clone()),
@@ -551,7 +787,139 @@ async fn caps(client: &AcpClient) -> Result<Value, CliError> {
             "delete": session.delete.is_some(),
         },
         "querymt": querymt,
-    }))
+    });
+    if let Some(error) = querymt_error {
+        result["querymtError"] = error;
+    }
+    Ok(result)
+}
+
+/// The `--method` and `--match` filters of `listen`.
+struct ListenFilter {
+    methods: Vec<qmacp::rules::Pattern>,
+    matches: Map<String, Value>,
+}
+
+impl ListenFilter {
+    fn parse(methods: &[String], matches: &[String]) -> Result<Self, CliError> {
+        let methods = methods
+            .iter()
+            .map(|method| {
+                qmacp::rules::Pattern::parse(method)
+                    .map_err(|error| CliError::Usage(format!("--method `{method}`: {error}")))
+            })
+            .collect::<Result<_, _>>()?;
+        let mut table = Map::new();
+        for entry in matches {
+            let (pointer, value) = entry
+                .split_once('=')
+                .filter(|(pointer, _)| pointer.is_empty() || pointer.starts_with('/'))
+                .ok_or_else(|| {
+                    CliError::Usage(format!("--match `{entry}` needs POINTER=JSON (RFC 6901)"))
+                })?;
+            let value = serde_json::from_str(value).map_err(|error| {
+                CliError::Usage(format!("--match `{pointer}` value is not JSON: {error}"))
+            })?;
+            if table.insert(pointer.to_owned(), value).is_some() {
+                return Err(CliError::Usage(format!("--match `{pointer}` given twice")));
+            }
+        }
+        Ok(Self {
+            methods,
+            matches: table,
+        })
+    }
+
+    fn fits(&self, frame: &Value) -> bool {
+        let method = frame
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        (self.methods.is_empty() || self.methods.iter().any(|pattern| pattern.matches(method)))
+            && qmacp::rules::match_fits(&self.matches, frame)
+    }
+}
+
+/// Print matching inbound frames until the count, the timeout or the end of the connection.
+async fn listen(
+    client: &AcpClient,
+    filter: ListenFilter,
+    count: Option<u64>,
+    timeout: Option<u64>,
+    attach: Option<String>,
+    cwd: Option<PathBuf>,
+) -> Result<(), CliError> {
+    // Subscribed before `initialize`, so early frames are not lost.
+    let mut frames = client.subscribe();
+    // `--timeout` bounds the whole command, setup included.
+    let deadline = timeout.map(|secs| tokio::time::Instant::now() + Duration::from_secs(secs));
+    let setup = async {
+        client.initialize().await.map_err(CliError::from_request)?;
+        if let Some(session_id) = attach {
+            let cwd = session::existing_session_cwd(cwd).map_err(CliError::rpc)?;
+            open_session(client, session_id, cwd).await?;
+        }
+        Ok::<_, CliError>(())
+    };
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, setup)
+            .await
+            .map_err(|_| {
+                CliError::Timeout(format!(
+                    "timed out after {}s before listening started (initialize or --attach)",
+                    timeout.unwrap_or_default(),
+                ))
+            })??,
+        None => setup.await?,
+    }
+    let mut printed = 0u64;
+    if count == Some(0) {
+        return Ok(());
+    }
+    loop {
+        let frame = tokio::select! {
+            frame = frames.recv() => frame,
+            () = async {
+                match deadline {
+                    Some(deadline) => tokio::time::sleep_until(deadline).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                return match count {
+                    Some(count) => Err(CliError::Timeout(format!(
+                        "timed out after {}s with {printed} of {count} messages",
+                        timeout.unwrap_or_default(),
+                    ))),
+                    None => Ok(()),
+                };
+            }
+            () = client.wait_output_closed() => return Err(CliError::OutputClosed),
+        };
+        let Some(frame) = frame else {
+            // The connection ended after everything it sent was printed.
+            let Some((error, clean)) = client.connection_end() else {
+                return Ok(());
+            };
+            return match (clean, count) {
+                (true, None) => Ok(()),
+                (true, Some(count)) => Err(CliError::Connection(format!(
+                    "the agent closed the connection after {printed} of {count} messages"
+                ))),
+                (false, _) => Err(CliError::from_request(anyhow::Error::new(error))),
+            };
+        };
+        if !filter.fits(&frame) {
+            continue;
+        }
+        output::write_event(&*frame).map_err(CliError::from_output)?;
+        printed += 1;
+        if Some(printed) == count {
+            // The agent still gets its answer to a request that was just printed. The count is
+            // reached either way: a flush fails only when the connection is already gone.
+            let _ = client.flush().await;
+            return Ok(());
+        }
+    }
 }
 
 async fn profiles(client: &AcpClient) -> Result<Value, CliError> {
@@ -616,7 +984,7 @@ async fn new_session(
             "type": "session", "sessionId": session_id, "cwd": cwd,
             "creationState": "created",
         }))
-        .map_err(|error| CliError::rpc(error).with_recovery(recovery.clone()))?;
+        .map_err(|error| CliError::from_output(error).with_recovery(recovery.clone()))?;
     }
     apply_config(client, &session_id, mode, model, effort)
         .await
@@ -1089,7 +1457,7 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
             "type": "session", "sessionId": session_id, "cwd": cwd,
             "creationState": "created",
         }))
-        .map_err(|error| CliError::rpc(error).with_recovery(recovery.clone()))?;
+        .map_err(|error| CliError::from_output(error).with_recovery(recovery.clone()))?;
     }
     let (chosen, run_id) = if new {
         (Delivery::Prompt, None)
@@ -1112,7 +1480,7 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
         "type": "session", "sessionId": session_id, "cwd": cwd,
         "delivery": delivery_name(chosen),
     }))
-    .map_err(|error| CliError::rpc(error).with_recovery(recovery.clone()))?;
+    .map_err(|error| CliError::from_output(error).with_recovery(recovery.clone()))?;
     client.capture_assistant_text(Some(&session_id)).await;
     let timeout = timeout.map(Duration::from_secs);
     recovery["stage"] = json!("submit");
@@ -1144,7 +1512,7 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
                 "delivery": delivery_name(chosen), "deliveryState": "accepted",
                 "clientInputId": submitted["clientInputId"], "receipt": submitted,
             }))
-            .map_err(|error| CliError::rpc(error).with_recovery(recovery.clone()))?;
+            .map_err(|error| CliError::from_output(error).with_recovery(recovery.clone()))?;
             let reason = session::submission_stop_reason(&submitted).to_owned();
             receipt = Some(submitted);
             reason
@@ -1181,7 +1549,7 @@ async fn prompt(client: &AcpClient, args: PromptArgs) -> Result<CommandOutcome, 
         done["receipt"] = receipt;
     }
     output::write_json(&done, pretty)
-        .map_err(|error| CliError::rpc(error).with_recovery(recovery))?;
+        .map_err(|error| CliError::from_output(error).with_recovery(recovery))?;
     Ok(CommandOutcome {
         exit: output::exit_for_stop_reason(&stop_reason),
     })
@@ -1214,9 +1582,9 @@ async fn follow(
         "interval": interval,
     });
     if pretty {
-        output::write_json(&done, true).map_err(CliError::rpc)?;
+        output::write_json(&done, true).map_err(CliError::from_output)?;
     } else {
-        output::write_event(&done).map_err(CliError::rpc)?;
+        output::write_event(&done).map_err(CliError::from_output)?;
     }
     Ok(CommandOutcome { exit: ExitCode::Ok })
 }
@@ -1242,7 +1610,7 @@ async fn watch(
                 "phase": session::observed_phase(&last_runtime).unwrap_or("unknown"),
                 "runtime": last_runtime,
             }))
-            .map_err(CliError::rpc)?;
+            .map_err(CliError::from_output)?;
             let phase = require_observed_phase(&value)?;
             if !wait_idle || phase == "idle" {
                 return write_ok(pretty, value);
@@ -1273,10 +1641,11 @@ async fn submit_input(
 async fn exec(
     client: &AcpClient,
     commands: Vec<String>,
+    from_stdin: bool,
     pretty: bool,
 ) -> Result<CommandOutcome, CliError> {
-    let from_stdin = commands.is_empty();
-    let lines = if from_stdin {
+    let from_stdin = from_stdin || commands.is_empty();
+    let lines = if commands.is_empty() {
         let mut buf = String::new();
         io::stdin()
             .read_to_string(&mut buf)
@@ -1308,7 +1677,13 @@ async fn exec(
     }
     let mut last = CommandOutcome { exit: ExitCode::Ok };
     for command in commands {
+        if client.output_closed() {
+            return Err(CliError::OutputClosed);
+        }
         last = Box::pin(run(client, command, pretty)).await?;
+        if client.output_closed() {
+            return Err(CliError::OutputClosed);
+        }
         if last.exit != ExitCode::Ok {
             return Ok(last);
         }
@@ -1336,7 +1711,33 @@ fn validate_batch_command(command: &Command) -> Result<(), CliError> {
                 "mesh watch must be run outside exec".into(),
             ));
         }
-        Command::Exec { commands } => {
+        Command::Serve { .. } => {
+            return Err(CliError::Usage("serve must be run outside exec".into()));
+        }
+        Command::Listen { .. } => {
+            return Err(CliError::Usage("listen must be run outside exec".into()));
+        }
+        Command::Pipe { .. } => {
+            return Err(CliError::Usage("pipe must be run outside exec".into()));
+        }
+        Command::Proxy { .. } => {
+            return Err(CliError::Usage("proxy must be run outside exec".into()));
+        }
+        Command::Call { params, param, .. } | Command::Notify { params, param, .. } => {
+            // Validate everything that does not need stdin; `-` is read when the line runs.
+            if !crate::raw::params_read_stdin(params.as_deref(), param) {
+                crate::raw::parse_params(params.as_deref(), param, || Ok("{}".into()))?;
+            }
+            return Ok(());
+        }
+        Command::Ext { args, .. } => {
+            // Everything that needs no stdin; a json argument `-` is read when the line runs.
+            if !crate::ext::reads_stdin(args) {
+                crate::ext::parse(args, &|| Ok("null".into()))?;
+            }
+            return Ok(());
+        }
+        Command::Exec { commands, .. } => {
             if commands.is_empty() {
                 return Err(CliError::Usage(
                     "nested exec requires explicit commands for batch preflight".into(),
@@ -1360,35 +1761,13 @@ struct ExecLine {
 }
 
 fn parse_exec_line(line: &str) -> Result<Command, CliError> {
-    let args = split_exec_args(line);
+    let args = qmacp::argv::split(line)
+        .map_err(|error| CliError::Usage(format!("invalid exec line `{line}`: {error}")))?;
     let mut argv = vec!["qmacp".to_string()];
     argv.extend(args);
     ExecLine::try_parse_from(&argv)
         .map(|cli| cli.command)
         .map_err(|err| CliError::Usage(err.to_string()))
-}
-
-fn split_exec_args(line: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut current = String::new();
-    let mut quote = None::<char>;
-    for ch in line.chars() {
-        match (quote, ch) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), c) => current.push(c),
-            (None, '"' | '\'') => quote = Some(ch),
-            (None, c) if c.is_whitespace() => {
-                if !current.is_empty() {
-                    args.push(std::mem::take(&mut current));
-                }
-            }
-            (None, c) => current.push(c),
-        }
-    }
-    if !current.is_empty() {
-        args.push(current);
-    }
-    args
 }
 
 fn parse_prompt_args(
@@ -1645,11 +2024,13 @@ mod tests {
     }
 
     #[test]
-    fn split_exec_args_keeps_quoted_text() {
-        assert_eq!(
-            split_exec_args(r#"prompt --new "fix the build""#),
-            vec!["prompt", "--new", "fix the build"]
-        );
+    fn exec_keeps_unquoted_windows_paths() {
+        let Command::Status { cwd, .. } =
+            parse_exec_line(r"status SESSION --cwd C:\work\repo").unwrap()
+        else {
+            panic!("not a status command");
+        };
+        assert_eq!(cwd, Some(PathBuf::from(r"C:\work\repo")));
     }
 
     #[test]
@@ -1674,5 +2055,46 @@ mod tests {
             delivery_from_runtime("closing", false),
             Delivery::Queue
         ));
+    }
+
+    /// Every `exec` line shown in the docs: heredoc bodies of `... exec <<EOF` and the quoted
+    /// arguments of `qmacp exec 'LINE' 'LINE'`.
+    fn documented_exec_lines(doc: &str) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut in_heredoc = false;
+        for line in doc.lines() {
+            let trimmed = line.trim();
+            if in_heredoc {
+                if trimmed == "EOF" {
+                    in_heredoc = false;
+                } else if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                    lines.push(trimmed.to_owned());
+                }
+            } else if trimmed.contains(" exec <<") {
+                in_heredoc = true;
+            } else if let Some(rest) = trimmed.strip_prefix("qmacp exec ") {
+                lines.extend(qmacp::argv::split(rest).expect("documented quoting"));
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn cli_docs_exec_examples_parse() {
+        let mut count = 0;
+        for (name, doc) in [
+            ("README.md", include_str!("../README.md")),
+            (
+                "skills/qmacp/cli.md",
+                include_str!("../../../skills/qmacp/cli.md"),
+            ),
+        ] {
+            for line in documented_exec_lines(doc) {
+                parse_exec_line(&line)
+                    .unwrap_or_else(|error| panic!("{name}: exec line `{line}`: {error}"));
+                count += 1;
+            }
+        }
+        assert!(count >= 8, "found only {count} documented exec lines");
     }
 }

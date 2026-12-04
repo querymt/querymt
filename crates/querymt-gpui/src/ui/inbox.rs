@@ -44,6 +44,17 @@ struct Tones {
     danger_border: Hsla,
 }
 
+/// Fill and border of a permission request's command summary. Over a material
+/// (`!overlay_shadow`) it is one faint `chip` fill with no border, so it does
+/// not darken the card again; otherwise `bg` with its `border`.
+fn summary_fill(p: &Palette) -> (Hsla, Option<Hsla>) {
+    if p.overlay_shadow() {
+        (p.bg, Some(p.border))
+    } else {
+        (p.chip, None)
+    }
+}
+
 fn tones(p: &Palette) -> Tones {
     // White overlays are the built-in dark theme's; others tint with their text.
     let ink = if p.dark && p.builtin() {
@@ -861,15 +872,15 @@ impl RequestCards {
             if let RequestKind::Permission { summary, .. } = &req.kind
                 && !summary.is_empty()
             {
+                let (fill, border) = summary_fill(&p);
                 body.push(
                     div()
                         .mt_3()
                         .px_3()
                         .py_2()
                         .rounded(px(8.))
-                        .bg(p.bg)
-                        .border_1()
-                        .border_color(p.border)
+                        .bg(fill)
+                        .when_some(border, |el, c| el.border_1().border_color(c))
                         // A code block (the command asked about): the code size.
                         .font_family(kit::mono_family(cx))
                         .text_size(kit::mono_px(cx, 12.))
@@ -1061,5 +1072,29 @@ impl QmtApp {
         };
 
         kit::page([header.into_any_element(), body])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::summary_fill;
+    use crate::quick::hud::hud_palette;
+    use crate::theme::Palette;
+
+    // quick-panel / Permission request over glass
+    #[test]
+    fn permission_request_over_glass() {
+        let p = hud_palette(&Palette::dark(), true);
+        let (fill, border) = summary_fill(&p);
+        assert_eq!(fill, p.chip);
+        assert!(fill.a < 1.);
+        assert_eq!(border, None);
+        for p in [
+            Palette::dark(),
+            Palette::light(),
+            hud_palette(&Palette::dark(), false),
+        ] {
+            assert_eq!(summary_fill(&p), (p.bg, Some(p.border)));
+        }
     }
 }

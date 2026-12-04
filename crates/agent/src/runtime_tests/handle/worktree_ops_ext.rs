@@ -2850,6 +2850,7 @@ async fn handoff_announcement_is_durable_and_replayed_without_an_actor() {
             &f.handle,
             &WorkspaceTarget::Session(previous.clone()),
             Default::default(),
+            None,
         )
         .await
         .unwrap();
@@ -3018,6 +3019,7 @@ async fn handoff_succeeds_when_the_announcement_cannot_be_recorded() {
             &f.handle,
             &WorkspaceTarget::Session(previous.clone()),
             Default::default(),
+            None,
         )
         .await
         .expect("handoff succeeds despite the emit failure");
@@ -4613,5 +4615,434 @@ async fn self_archiving_merge_reply() {
     let text = archived_update["content"]["text"].as_str().unwrap();
     assert!(text.contains(&head), "names the merge commit: {text}");
     assert!(text.contains("read-only"), "{text}");
+    handle.shutdown().await;
+}
+
+// ── Records on native command replies (slash-commands) ──────────────────────
+
+/// Send a native prompt, optionally with a client prompt id, and return its
+/// response with every event published meanwhile as `(session, kind)`.
+async fn command_events(
+    handle: &LocalAgentHandle,
+    session_id: &str,
+    text: &str,
+    client_prompt_id: Option<&str>,
+) -> (
+    crate::acp::protocol::PromptResponse,
+    Vec<(String, AgentEventKind)>,
+) {
+    let mut events = handle.config.subscribe_events();
+    let mut request = crate::acp::protocol::PromptRequest::new(
+        session_id.to_owned(),
+        vec![crate::acp::protocol::ContentBlock::Text(
+            crate::acp::protocol::TextContent::new(text),
+        )],
+    );
+    if let Some(id) = client_prompt_id {
+        request = request.meta(serde_json::Map::from_iter([(
+            "querymt".to_string(),
+            serde_json::json!({ "client_prompt_id": id }),
+        )]));
+    }
+    let response = SendAgent::prompt(handle, request).await.unwrap();
+    let mut seen = Vec::new();
+    while let Ok(envelope) = events.try_recv() {
+        seen.push((envelope.session_id().to_owned(), envelope.kind().clone()));
+    }
+    (response, seen)
+}
+
+fn builtin_worktree_record(
+    arguments: &str,
+    client_prompt_id: Option<&str>,
+) -> crate::events::SlashCommandRecord {
+    crate::events::SlashCommandRecord {
+        name: "worktree".into(),
+        arguments: arguments.into(),
+        source: crate::events::SlashCommandSource::Builtin,
+        effect: crate::events::SlashCommandEffect::Action,
+        client_prompt_id: client_prompt_id.map(str::to_owned),
+    }
+}
+
+/// The `_meta.querymt` of the agent message update an event is delivered as.
+fn delivered_meta(kind: &AgentEventKind) -> serde_json::Value {
+    let updates = querymt_agent_core::replay::replayable_updates(kind);
+    assert_eq!(updates.len(), 1, "one agent message update: {kind:?}");
+    let value = serde_json::to_value(&updates[0]).unwrap();
+    assert_eq!(value["sessionUpdate"], "agent_message_chunk", "{value}");
+    value["_meta"]["querymt"].clone()
+}
+
+/// The events of `session_id` that deliver an agent message.
+fn reply_events<'a>(
+    events: &'a [(String, AgentEventKind)],
+    session_id: &str,
+) -> Vec<&'a AgentEventKind> {
+    events
+        .iter()
+        .filter(|(session, kind)| {
+            session == session_id
+                && matches!(
+                    kind,
+                    AgentEventKind::WorktreeCommandOutput { .. }
+                        | AgentEventKind::WorktreeCommandCompleted { .. }
+                        | AgentEventKind::WorktreeOwnershipTransferred { .. }
+                        | AgentEventKind::WorktreeArchived { .. }
+                )
+        })
+        .map(|(_, kind)| kind)
+        .collect()
+}
+
+/// Every event of `session_id` that is delivered as an agent message update,
+/// whatever its kind: "no other agent message update is sent".
+fn agent_message_events<'a>(
+    events: &'a [(String, AgentEventKind)],
+    session_id: &str,
+) -> Vec<&'a AgentEventKind> {
+    events
+        .iter()
+        .filter(|(session, kind)| {
+            session == session_id
+                && querymt_agent_core::replay::replayable_updates(kind)
+                    .iter()
+                    .any(|update| {
+                        serde_json::to_value(update).unwrap()["sessionUpdate"]
+                            == "agent_message_chunk"
+                    })
+        })
+        .map(|(_, kind)| kind)
+        .collect()
+}
+
+#[tokio::test]
+async fn worktree_list_reply_carries_the_record() {
+    let f = worktree_fixture(true).await;
+    let session = isolated_session(&f, f.repo.path()).await;
+
+    let (_, events) = command_events(&f.handle, &session, "/worktree list", None).await;
+
+    let replies = reply_events(&events, &session);
+    assert_eq!(replies.len(), 1, "{events:?}");
+    let AgentEventKind::WorktreeCommandOutput {
+        slash_command,
+        code,
+        ..
+    } = replies[0]
+    else {
+        panic!("expected the transient output: {:?}", replies[0]);
+    };
+    assert_eq!(*slash_command, Some(builtin_worktree_record("list", None)));
+    assert_eq!(*code, None);
+    let meta = delivered_meta(replies[0]);
+    assert_eq!(meta["slashCommand"]["name"], "worktree");
+    assert_eq!(meta["slashCommand"]["arguments"], "list");
+    assert_eq!(meta["slashCommand"]["effect"], "action");
+    assert!(meta.get("slashCommandError").is_none(), "{meta}");
+    f.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn worktree_reply_carries_the_client_prompt_id() {
+    let f = worktree_fixture(true).await;
+    let session = isolated_session(&f, f.repo.path()).await;
+
+    let (_, events) = command_events(&f.handle, &session, "/worktree list", Some("c1")).await;
+
+    let replies = reply_events(&events, &session);
+    assert_eq!(replies.len(), 1, "{events:?}");
+    let meta = delivered_meta(replies[0]);
+    assert_eq!(meta["slashCommand"]["clientPromptId"], "c1");
+    f.handle.shutdown().await;
+}
+
+/// `/worktree archive` while the owner's own turn is running is refused
+/// with `owner_active`; the reply says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_worktree_command_carries_its_error_code() {
+    let f = worktree_fixture(true).await;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let started = started.clone();
+        let release = release.clone();
+        f.llm.lock().await.expect_chat().returning(move |_| {
+            started.notify_one();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !release.load(std::sync::atomic::Ordering::SeqCst)
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(crate::test_utils::MockChatResponse::text_only("done").into())
+        });
+    }
+    let owner = isolated_session(&f, f.repo.path()).await;
+    let handle = Arc::new(f.handle);
+    let running = {
+        let handle = handle.clone();
+        let owner = owner.clone();
+        tokio::spawn(async move {
+            SendAgent::prompt(
+                handle.as_ref(),
+                crate::acp::protocol::PromptRequest::new(
+                    owner,
+                    vec![crate::acp::protocol::ContentBlock::Text(
+                        crate::acp::protocol::TextContent::new("work"),
+                    )],
+                ),
+            )
+            .await
+        })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the turn starts");
+
+    let (_, events) =
+        command_events(handle.as_ref(), &owner, "/worktree archive", Some("c2")).await;
+
+    let replies = reply_events(&events, &owner);
+    assert_eq!(replies.len(), 1, "{events:?}");
+    let AgentEventKind::WorktreeCommandCompleted {
+        slash_command,
+        code,
+        ..
+    } = replies[0]
+    else {
+        panic!("expected the durable reply: {:?}", replies[0]);
+    };
+    assert_eq!(
+        *slash_command,
+        Some(builtin_worktree_record("archive", Some("c2")))
+    );
+    assert_eq!(code.as_deref(), Some("owner_active"));
+    let meta = delivered_meta(replies[0]);
+    assert_eq!(meta["slashCommand"]["arguments"], "archive");
+    assert_eq!(meta["slashCommandError"], "owner_active");
+
+    release.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = running.await;
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn handoff_announcement_carries_the_record() {
+    let f = worktree_fixture(true).await;
+    let previous = isolated_session(&f, f.repo.path()).await;
+
+    let (response, events) =
+        command_events(&f.handle, &previous, "/worktree handoff review", Some("c3")).await;
+
+    let replies = agent_message_events(&events, &previous);
+    assert_eq!(replies.len(), 1, "no other reply: {events:?}");
+    let AgentEventKind::WorktreeOwnershipTransferred { slash_command, .. } = replies[0] else {
+        panic!("expected the announcement: {:?}", replies[0]);
+    };
+    assert_eq!(
+        *slash_command,
+        Some(builtin_worktree_record("handoff review", Some("c3")))
+    );
+    let meta = delivered_meta(replies[0]);
+    assert_eq!(meta["slashCommand"]["arguments"], "handoff review");
+    assert!(meta.get("slashCommandError").is_none(), "{meta}");
+    // The announcement is the reply the response waits for.
+    let journal = journal_of(&f, &previous).await;
+    assert!(
+        !journal
+            .iter()
+            .any(|e| matches!(e.kind, AgentEventKind::WorktreeCommandCompleted { .. })),
+        "{journal:?}"
+    );
+    let announced = journal
+        .iter()
+        .find(|e| matches!(e.kind, AgentEventKind::WorktreeOwnershipTransferred { .. }))
+        .expect("the announcement is journaled");
+    assert_eq!(event_tip(&response), announced.session_seq);
+    f.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn self_archiving_merge_announcement_carries_the_record() {
+    let w = merge_world().await;
+
+    let (_, events) =
+        command_events(&w.f.handle, &w.child, "/worktree merge --archive", None).await;
+
+    let replies = agent_message_events(&events, &w.child);
+    assert_eq!(replies.len(), 1, "no other reply: {events:?}");
+    let AgentEventKind::WorktreeArchived {
+        slash_command,
+        merged,
+        ..
+    } = replies[0]
+    else {
+        panic!("expected the archived announcement: {:?}", replies[0]);
+    };
+    assert!(merged.is_some());
+    assert_eq!(
+        *slash_command,
+        Some(builtin_worktree_record("merge --archive", None))
+    );
+    let meta = delivered_meta(replies[0]);
+    assert_eq!(meta["slashCommand"]["arguments"], "merge --archive");
+    w.f.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn archive_issued_from_another_session() {
+    let w = merge_world().await;
+    let command = format!("/worktree archive {}", w.record.id);
+
+    let (_, events) = command_events(&w.f.handle, &w.source, &command, Some("c4")).await;
+
+    // The issuer is answered with a reply that carries the record.
+    let issuer = reply_events(&events, &w.source);
+    assert_eq!(issuer.len(), 1, "{events:?}");
+    let AgentEventKind::WorktreeCommandCompleted { slash_command, .. } = issuer[0] else {
+        panic!("expected the issuer's reply: {:?}", issuer[0]);
+    };
+    assert_eq!(
+        *slash_command,
+        Some(builtin_worktree_record(
+            &format!("archive {}", w.record.id),
+            Some("c4")
+        ))
+    );
+    // The owner's announcement states the archive without it.
+    let owner = reply_events(&events, &w.child);
+    assert_eq!(owner.len(), 1, "{events:?}");
+    let AgentEventKind::WorktreeArchived { slash_command, .. } = owner[0] else {
+        panic!("expected the archived announcement: {:?}", owner[0]);
+    };
+    assert_eq!(*slash_command, None);
+    let meta = delivered_meta(owner[0]);
+    assert!(meta.get("slashCommand").is_none(), "{meta}");
+    w.f.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn refused_removal_after_an_archive_carries_its_error_code() {
+    let f = worktree_fixture(true).await;
+    let owner = isolated_session(&f, f.repo.path()).await;
+    let record = owned_workspace(&f, &owner).await;
+    std::fs::write(record.checkout_path.join("scratch.txt"), "work\n").unwrap();
+
+    let (_, events) = command_events(&f.handle, &owner, "/worktree remove --archive", None).await;
+
+    let replies = reply_events(&events, &owner);
+    assert_eq!(replies.len(), 1, "{events:?}");
+    assert!(matches!(
+        replies[0],
+        AgentEventKind::WorktreeArchived {
+            slash_command: Some(_),
+            ..
+        }
+    ));
+    let meta = delivered_meta(replies[0]);
+    assert_eq!(meta["slashCommand"]["arguments"], "remove --archive");
+    assert_eq!(meta["slashCommandError"], "unpreserved_content");
+    f.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn refused_removal_after_a_merge_carries_no_error_code() {
+    let w = merge_world().await;
+    // An older result is merged while later edits stay unpublished: the
+    // merge and the archive succeed and the removal is refused.
+    let published = native_command(&w.f.handle, &w.child, "/worktree publish")
+        .await
+        .unwrap();
+    let older = published["result"]["result_commit"]
+        .as_str()
+        .or_else(|| published["result"]["result_ref"].as_str())
+        .expect("published result")
+        .to_owned();
+    std::fs::write(
+        w.record.checkout_path.join("later.txt"),
+        "never published\n",
+    )
+    .unwrap();
+
+    let (_, events) = command_events(
+        &w.f.handle,
+        &w.child,
+        &format!("/worktree merge --commit {older} --remove"),
+        None,
+    )
+    .await;
+
+    let replies = reply_events(&events, &w.child);
+    assert_eq!(replies.len(), 1, "{events:?}");
+    let AgentEventKind::WorktreeArchived {
+        slash_command,
+        removal,
+        merged,
+        ..
+    } = replies[0]
+    else {
+        panic!("expected the archived announcement: {:?}", replies[0]);
+    };
+    assert!(slash_command.is_some());
+    assert!(merged.is_some(), "{replies:?}");
+    assert!(
+        matches!(removal, Some(crate::events::ArchiveRemoval::Refused { .. })),
+        "{removal:?}"
+    );
+    let meta = delivered_meta(replies[0]);
+    assert!(meta["slashCommand"].is_object(), "{meta}");
+    assert!(meta.get("slashCommandError").is_none(), "{meta}");
+    w.f.handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn replayed_worktree_publish_reply_keeps_its_record() {
+    let f = worktree_fixture(true).await;
+    let owner = isolated_session(&f, f.repo.path()).await;
+    let record = owned_workspace(&f, &owner).await;
+    std::fs::write(record.checkout_path.join("scratch.txt"), "work\n").unwrap();
+    command_events(&f.handle, &owner, "/worktree publish", Some("c5")).await;
+    native_command(&f.handle, &owner, "/worktree archive")
+        .await
+        .unwrap();
+
+    let handle = Arc::new(f.handle);
+    let updates = replayed_updates(&handle, &owner, &record.session_cwd()).await;
+
+    let reply = command_update(&updates, "publish").expect("publish reply replayed");
+    let slash = &reply["_meta"]["querymt"]["slashCommand"];
+    assert_eq!(slash["arguments"], "publish", "{reply}");
+    assert_eq!(slash["clientPromptId"], "c5", "{reply}");
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn transient_reply_is_not_replayed() {
+    let f = worktree_fixture(true).await;
+    let owner = isolated_session(&f, f.repo.path()).await;
+    let record = owned_workspace(&f, &owner).await;
+    command_events(&f.handle, &owner, "/worktree list", None).await;
+    native_command(&f.handle, &owner, "/worktree archive")
+        .await
+        .unwrap();
+
+    let handle = Arc::new(f.handle);
+    let updates = replayed_updates(&handle, &owner, &record.session_cwd()).await;
+
+    // Records survive replay (the self-archive's announcement keeps its
+    // own), so the absence of the list reply below is not vacuous.
+    assert!(
+        updates
+            .iter()
+            .any(|u| u["_meta"]["querymt"]["slashCommand"]["arguments"] == "archive"),
+        "the archive reply is replayed with its record: {updates:?}"
+    );
+    assert!(
+        !updates
+            .iter()
+            .any(|u| u["_meta"]["querymt"]["slashCommand"]["arguments"] == "list"),
+        "no update for the list command is replayed: {updates:?}"
+    );
     handle.shutdown().await;
 }

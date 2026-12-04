@@ -3,7 +3,9 @@
 use crate::decode::{Decoded, Event, decode_event};
 use crate::view::InputError;
 use querymt_agent_protocol_types::accounting::AccountingSnapshot;
-use querymt_agent_protocol_types::protocol::{CursorUpdate, SubagentUpdate};
+use querymt_agent_protocol_types::protocol::{
+    CursorUpdate, SessionUpdate as AcpSessionUpdate, SubagentUpdate,
+};
 use querymt_agent_protocol_types::runtime_status::SessionRuntimeStatus;
 use querymt_agent_protocol_types::session::history::{
     HistoryInfo, SessionHistorySummary, TruncatedEntry,
@@ -28,6 +30,10 @@ pub(crate) struct ParsedSnapshot {
     /// (an agent that does not report subagents) has none; the old
     /// `delegationUpdates` key is not read.
     pub subagent_updates: Vec<SubagentUpdate>,
+    /// The pending-stage `tool_call_update` of each delegation that has a
+    /// delegate tool call but no child session yet. A snapshot without the key
+    /// has none.
+    pub delegate_tool_call_updates: Vec<AcpSessionUpdate>,
     /// The cursors of the returned window (`session.cursors` clients).
     pub cursor_updates: Vec<CursorUpdate>,
     pub user_prompts: Vec<UserPromptRecord>,
@@ -123,6 +129,12 @@ pub(crate) fn parse_snapshot(snapshot: &Value, input_index: u32) -> Result<Parse
     let (events, unknown, mut event_errors) = decode_events(raw_events, input_index);
     let subagent_updates =
         decode_update_list(snapshot, "subagentUpdates", input_index, &mut event_errors);
+    let delegate_tool_call_updates = decode_update_list(
+        snapshot,
+        "delegateToolCallUpdates",
+        input_index,
+        &mut event_errors,
+    );
     let cursor_updates =
         decode_update_list(snapshot, "cursorUpdates", input_index, &mut event_errors);
     Ok(ParsedSnapshot {
@@ -132,6 +144,7 @@ pub(crate) fn parse_snapshot(snapshot: &Value, input_index: u32) -> Result<Parse
         runtime_status: required(snapshot, "runtimeStatus")?,
         accounting: required(snapshot, "accounting")?,
         subagent_updates,
+        delegate_tool_call_updates,
         cursor_updates,
         user_prompts: optional(snapshot, "userPrompts")?.unwrap_or_default(),
         history: optional(snapshot, "history")?,
@@ -189,11 +202,13 @@ impl SessionCore {
         let client_local = self.client_local_prompts();
         self.store = Store::continuing(self.store.revision(), self.store.anon_counter());
         self.seqs.clear();
+        self.pending_links.clear();
         self.replay_events(&parsed.events, &parsed.user_prompts);
         self.restore_client_local_prompts(client_local);
         self.store.finish_rebuild(&old_turns);
         self.hydrate_header(&parsed);
         self.hydrate_summary(&parsed);
+        self.hydrate_delegate_stages(&parsed);
     }
 
     /// Feed journal events through the live handlers. Structured user
@@ -382,13 +397,31 @@ impl SessionCore {
                 _ => None,
             };
             for link in &summary.child_sessions {
-                if let Some(tool_id) = &link.tool_call_id {
+                let Some(tool_id) = &link.tool_call_id else {
+                    continue;
+                };
+                if self.store.idx.tool.contains_key(tool_id.as_str()) {
                     self.link_child_session(tool_id, &link.child_session_id);
+                } else {
+                    // Outside the window: an older page may bring it.
+                    self.pending_links.entry(tool_id.clone()).or_default().child =
+                        Some(link.child_session_id.clone());
                 }
             }
         }
         for entry in &parsed.truncated {
             self.mark_truncated(entry);
+        }
+    }
+
+    /// The pending stages of delegations without a child, from the snapshot's
+    /// `delegateToolCallUpdates`, applied like live updates: to tool calls in
+    /// the view, and kept for those outside the window.
+    fn hydrate_delegate_stages(&mut self, parsed: &ParsedSnapshot) {
+        for update in &parsed.delegate_tool_call_updates {
+            if matches!(update, AcpSessionUpdate::ToolCallUpdate(_)) {
+                self.apply_update(update.clone());
+            }
         }
     }
 

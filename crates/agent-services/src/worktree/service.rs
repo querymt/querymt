@@ -1970,6 +1970,7 @@ mod tests {
             owner: &str,
             _workspace_id: &str,
             _by_session_id: Option<&str>,
+            _slash_command: Option<&querymt_agent_core::events::SlashCommandRecord>,
             _removal: Option<querymt_agent_core::events::ArchiveRemoval>,
             merged: Option<querymt_agent_core::events::ArchiveMerge>,
         ) -> Option<i64> {

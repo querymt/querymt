@@ -4210,8 +4210,18 @@ mod tests {
                     .await
                     .unwrap();
             }
+            // Only a reused attachment pulls the owner's new events on a
+            // sync: for the fresh `first` attachment the sync just waits on a
+            // backfill that is already done, and the events would arrive
+            // through the live relay, racing the detach that follows.
+            let connected = self
+                .viewer
+                .ensure_remote_session_connected(&self.session_id, None, RemoteConnectReason::Open)
+                .await
+                .unwrap();
+            assert_eq!(connected.outcome, RemoteConnectOutcome::Reused);
             self.viewer
-                .sync_remote_for_load(&self.session_id, &self.first, false)
+                .sync_remote_for_load(&self.session_id, &connected, false)
                 .await
                 .unwrap();
         }

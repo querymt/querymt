@@ -1793,7 +1793,7 @@ async fn refresh_session_observations(
             &state.event_source,
         )
         .await;
-        translator
+        let stage_updates = translator
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .restore_delegation_observations(&updates);
@@ -1821,11 +1821,12 @@ async fn refresh_session_observations(
             }
         }
         // A lagged stream also drops the ephemeral rewind hint; the stored
-        // plans say what the connection missed.
-        for (session_id, update) in
+        // plans say what the connection missed. The pre-child stages changed
+        // meanwhile go first.
+        let plans =
             crate::acp::shared::reconcile_session_plans(&state.agent, &session_ids, translator)
-                .await
-        {
+                .await;
+        for (session_id, update) in stage_updates.into_iter().chain(plans) {
             let json = serde_json::json!({
                 "jsonrpc": "2.0",
                 "method": "session/update",

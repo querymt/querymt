@@ -647,3 +647,68 @@ fn loaded_prompt_command_exposes_its_record() {
         })
     );
 }
+
+#[test]
+fn snapshot_restores_a_queued_stage() {
+    let events = vec![
+        prompt(1, "u1", "go"),
+        tool_start(2, "t2"),
+        tool_end(3, "t2", "ok"),
+    ];
+    let mut core = SessionCore::new("s1");
+    let report = core.apply(&[loaded(load_response(
+        events,
+        serde_json::json!({ "delegateToolCallUpdates": [stage_update("t2", "queued")] }),
+    ))]);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let call = tool_call(&core, "t2").expect("t2");
+    assert_eq!(call.delegation_stage.as_deref(), Some("queued"));
+    assert_eq!(call.child_session_id, None);
+}
+
+#[test]
+fn snapshot_without_delegate_tool_call_updates_loads() {
+    let events = vec![prompt(1, "u1", "go"), tool_start(2, "t2")];
+    let mut core = SessionCore::new("s1");
+    let report = core.apply(&[loaded(load_response(events, serde_json::json!({})))]);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(tool_call(&core, "t2").expect("t2").delegation_stage, None);
+}
+
+#[test]
+fn a_delegate_tool_call_update_that_does_not_decode_is_reported_and_skipped() {
+    let events = vec![
+        prompt(1, "u1", "go"),
+        tool_start(2, "t2"),
+        tool_start(3, "t3"),
+    ];
+    let mut core = SessionCore::new("s1");
+    let report = core.apply(&[loaded(load_response(
+        events,
+        serde_json::json!({ "delegateToolCallUpdates": [
+            { "sessionUpdate": "tool_call_update" },
+            stage_update("t3", "executing"),
+        ] }),
+    ))]);
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert_eq!(
+        tool_call(&core, "t3")
+            .expect("t3")
+            .delegation_stage
+            .as_deref(),
+        Some("executing")
+    );
+    assert_eq!(tool_call(&core, "t2").expect("t2").delegation_stage, None);
+}
+
+#[test]
+fn a_load_replaces_the_stage_held() {
+    let events = vec![prompt(1, "u1", "go"), tool_start(2, "t2")];
+    let mut core = SessionCore::new("s1");
+    core.apply(&[loaded(load_response(
+        events.clone(),
+        serde_json::json!({ "delegateToolCallUpdates": [stage_update("t2", "queued")] }),
+    ))]);
+    core.apply(&[loaded(load_response(events, serde_json::json!({})))]);
+    assert_eq!(tool_call(&core, "t2").expect("t2").delegation_stage, None);
+}
