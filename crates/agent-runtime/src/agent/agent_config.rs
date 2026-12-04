@@ -75,6 +75,27 @@ pub struct SessionBridgeRoute {
 }
 
 impl AgentConfig {
+    #[allow(dead_code, reason = "Title dispatch is added in task 2.2")]
+    pub(crate) async fn build_session_title_provider(
+        &self,
+        session_id: &str,
+    ) -> crate::session::error::SessionResult<Option<crate::session::provider::ProviderSnapshot>>
+    {
+        let Some(config) = &self.session_title else {
+            return Ok(None);
+        };
+        let request =
+            crate::session::provider::ProviderRequest::new(&config.provider, &config.model)
+                .with_session_id(session_id);
+        // Never route to or fall back on a mesh peer; without `remote` every
+        // resolution is already local.
+        #[cfg(feature = "remote")]
+        let snapshot = self.provider.build_local_provider_snapshot(request).await;
+        #[cfg(not(feature = "remote"))]
+        let snapshot = self.provider.build_provider_snapshot(request).await;
+        snapshot.map(Some)
+    }
+
     #[cfg(feature = "remote")]
     pub(crate) fn fallback_context_tokens(&self) -> Option<usize> {
         self.middleware_drivers
@@ -109,6 +130,8 @@ impl AgentConfig {
 pub struct AgentConfig {
     // ── Infrastructure (Arc, thread-safe) ────────────────────────
     pub provider: Arc<SessionProvider>,
+    /// Immutable title service settings for this owner/profile.
+    pub session_title: Option<crate::config::SessionTitleConfig>,
     pub storage: Arc<dyn StorageBackend>,
     pub event_sink: Arc<EventSink>,
     /// The members this agent can delegate to. `Some` for a runtime's root,

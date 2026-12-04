@@ -241,4 +241,48 @@ pub struct AgentSettings {
     /// policy, timeouts, parallelism, verification and the planning summary.
     #[serde(default)]
     pub delegation: DelegationSettings,
+
+    /// Independent, opt-in model for naming sessions.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    #[schemars(with = "SessionTitleConfig")]
+    pub session_title: Option<SessionTitleConfig>,
+}
+
+/// The owning agent's title model. Credentials come from the provider registry.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionTitleConfig {
+    #[serde(deserialize_with = "deserialize_title_model_id")]
+    #[schemars(regex(pattern = r"\S"))]
+    pub provider: String,
+    #[serde(deserialize_with = "deserialize_title_model_id")]
+    #[schemars(regex(pattern = r"\S"))]
+    pub model: String,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    #[schemars(with = "querymt::chat::ReasoningEffort")]
+    pub reasoning_effort: Option<querymt::chat::ReasoningEffort>,
+    #[serde(default = "default_automatic_session_title")]
+    pub automatic: bool,
+}
+
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_title_model_id<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    if value.trim().is_empty() {
+        return Err(serde::de::Error::custom("expected a non-blank string"));
+    }
+    Ok(value)
+}
+
+fn default_automatic_session_title() -> bool {
+    true
 }

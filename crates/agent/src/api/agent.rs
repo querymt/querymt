@@ -123,6 +123,7 @@ type MiddlewareFactory = Box<dyn FnOnce(&AgentHandle) -> Arc<dyn Middleware> + S
 
 pub struct AgentBuilder {
     pub(super) llm_config: Option<LLMParams>,
+    session_title: Option<crate::config::SessionTitleConfig>,
     pub(super) tools: Vec<ToolSpec>,
     strict_tools: bool,
     tool_error: Option<crate::config::ToolSpecError>,
@@ -213,6 +214,7 @@ impl AgentBuilder {
     pub fn new() -> Self {
         Self {
             llm_config: None,
+            session_title: None,
             tools: Vec::new(),
             strict_tools: false,
             tool_error: None,
@@ -974,6 +976,7 @@ impl AgentBuilder {
 
         let mut builder =
             AgentConfigBuilder::new(plugin_registry.clone(), backend.clone(), llm_config)
+                .with_session_title(self.session_title)
                 .with_agent_id(self.root_id.as_deref().unwrap_or("agent"))
                 .with_template_vars(self.template_vars.clone())
                 .with_snapshot_policy(snapshot_policy);
@@ -2102,6 +2105,7 @@ impl Agent {
         if let Some(cwd) = config.agent.cwd {
             builder.cwd = Some(cwd);
         }
+        builder.session_title = config.agent.session_title;
         builder.strict_tools = config.agent.strict_tools;
         builder.mode = config.agent.mode;
         builder.permissions = config.agent.permissions.to_permissions();
