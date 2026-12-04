@@ -79,13 +79,33 @@ GPUI panics on re-entrant entity updates, so:
   `Arc<ToolCall>` pointers (the row cache in `src/ui/session_view.rs` compares them).
   `Item.key` is the core entry id; consecutive reasoning and tool entries group into one
   `ItemKind::Work` keyed by its first entry.
-- Slash-command records (`UserMessage.slash_command`, `CompactionEntry.slash_command`) are
-  the only thing the projection reads to tell a command from a prompt; it never inspects
-  message text. A user row with a record has `text` = `/name arguments` (what was typed) and
+- Slash-command records (`UserMessage.slash_command`, `CompactionEntry.slash_command`,
+  `CommandReply.slash_command`) are what the projection reads to tell a command from a
+  prompt; it never inspects the text of a confirmed message. (The one exception is a prompt
+  this client sent that is not confirmed yet; see "Command rows" below.) A user row with a record has `text` = `/name arguments` (what was typed) and
   `command: Some(UserCommand { name, expansion })`, where `expansion` is the prompt the model
   received (the UI shows it behind "Show prompt"). A compaction with a record has
   `Compaction.requested = Some(arguments)` (empty for no instructions); automatic compactions
   have `None`. Without records, rows look as before.
+- **Command rows.** A command the agent runs itself (an `action` effect) has no prompt
+  bubble and no assistant reply; it is one `ItemKind::Command { name, arguments, output,
+  state: CommandState }` row (`name` without the slash, `arguments` the trimmed text after
+  it). `CommandState` is `Running` (sent, not answered), `Done` or `Failed`. Two sources
+  make one:
+  - an `EntryKind::CommandReply` entry (the agent's reply, keyed by the entry id): `output`
+    is the reply text, indented when it parses as a JSON object or array and as it is
+    otherwise (a bare number or string included), and the state is `Failed` when the reply
+    carries an error code, else `Done`;
+  - a prompt this client sent that is still pending or failed (`pending_command_row`): when
+    its text names a command in the session's advertised catalog
+    (`header().available_commands`, matched by `commands::recognise`) whose
+    `CommandTraits::is_action()` holds, the row is `Running` with no output, or `Failed`
+    with the sending error. A command without a descriptor, or a prompt-effect command,
+    stays a user bubble, and a `Sent` (confirmed) message is never recognised from its text.
+    The catalog is the one known when the row is built.
+  `project_turn` takes the catalog as a parameter for this. An agent reply the agent does
+  not store is gone after a reload. A `/compact` is shown by its compaction divider, not by
+  a command row, once the agent answers.
 - The overlay holds client-only state the core leaves out: notices anchored to turn ids,
   load/history errors, modes, access, tool content fetches and steer/queue inputs the agent
   has not confirmed yet.
@@ -218,10 +238,10 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
 
 | File | Purpose |
 |------|---------|
-| `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind`, `ToolCall`), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
+| `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind` including `Command` and its `CommandState`, `ToolCall`), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
 | `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`); reconnecting a detached remote session (`ReconnectOrigin`, `may_retry`, `note_owner_reached`). |
 | `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, loads (`remote_link`; an empty options list keeps the controls), turn tables, option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
-| `../src/session/projection.rs` | Incremental projection of `SessionCore` turns into `Item` rows. |
+| `../src/session/projection.rs` | Incremental projection of `SessionCore` turns into `Item` rows, including command rows (`CommandReply` entries and `pending_command_row`). |
 | `../src/session/overlay.rs` | Client-only session state the reducer leaves out. |
 
 Related: [agent-connection.md](agent-connection.md) for how inputs are routed to a session,

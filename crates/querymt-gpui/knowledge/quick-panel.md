@@ -135,7 +135,10 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   the primary agent's applicable mesh usage regardless of the Start page destination.
 - **Edge light** (D14): `activity.rs` turns what the shown session does into an
   `Activity` whose `phase` is a `Phase` (Running, Waiting, Error, Done, Idle; Done/Error
-  are transitions only).
+  are transitions only). It reads the current turn backwards from the end of the transcript
+  up to the last user row or command row (`ItemKind::Command`), so an error or streamed
+  output before a command row is not current. The command row starts the latest turn, so
+  a command row in `CommandState::Failed` is itself a current error.
   `edge.rs` turns it into an `EdgeState`; `frame_at` is the definition of the motion and all
   constants live in `MOTION`. Renderers: `chrome/rim.rs` (Core Animation on macOS, driven
   by `edge_plan.rs`, no main-thread work between state changes) or the GPUI-drawn ring as
