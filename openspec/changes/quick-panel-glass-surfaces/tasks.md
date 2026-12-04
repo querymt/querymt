@@ -144,7 +144,7 @@ a manual check on macOS covers the rendered result.
   `cargo cl-gpui` and the wasm32 build. Verify: all pass; record the nextest counts here.
   Result: `cargo t-gpui` 1303 passed, 9 skipped (review); fmt, `cargo cl-gpui` and the wasm32 build (`-p querymt-gpui`) pass.
   `querymt-gpui` has no downstream packages in the workspace.
-- [ ] 7.2 Manual check on macOS, dark app theme, Liquid Glass (or the visual-effect material),
+- [x] 7.2 Manual check on macOS, dark app theme, Liquid Glass (or the visual-effect material),
   over a white window and over a dark window. Check:
   - an expanded shell call, a read, a fetch and an edit are each one translucent layer;
   - the activity bar and the waiting bubble look like the composer and their text is readable;
