@@ -12,9 +12,9 @@ This change finishes that work, from the agent to the app. It was split out of `
 
 ## What Changes
 
-- **Agent: records on native command replies.** `/worktree` replies carry the record, and the stable error code when refused or failed. A handoff or archive announcement carries the record when it is the reply to the session's own command.
+- **Agent: records on native command replies.** `/worktree` replies carry the record, and the stable error code when refused or failed. A handoff or archive announcement carries the record when it is the reply to the session's own command (`handoff`, `archive`, `merge --archive`, `merge --remove`, `remove --archive`). After a refused `remove --archive` it also carries the refusal's code.
 - **Agent: a reply for `/compact` outcomes without a compaction.** On an empty conversation or when blocked by a hook, `/compact` answers with a transient `SlashCommandReply` instead of a notice.
-- **BREAKING (ACP behaviour):** those two `/compact` outcomes arrive as an agent message update, not as a `notice`.
+- **BREAKING (ACP behaviour):** those two `/compact` outcomes arrive as an agent message update, not as a `notice`. Every client receives it, not only the clients that advertise notices.
 - **Session view: command replies are their own entries.** An agent message that carries a record becomes `EntryKind::CommandReply`, never merged with assistant text. An entry with a record replaces the optimistic prompt it answers.
 - **App: command rows.** A command reply is drawn as a command row with its output, a pending prompt that names an action command is a command row in progress, and a manual compaction replaces its `/compact` prompt bubble.
 - **Typeshare:** `EntryKind` gains `CommandReply`. The event fields and `SlashCommandReply` already exist (`add-slash-command-records`); this change emits them.
@@ -22,7 +22,6 @@ This change finishes that work, from the agent to the app. It was split out of `
 ## Non-goals
 
 - Making transient replies durable (`/worktree list`, `status`, `result`, `create`). They stay live-only.
-- Structured subcommands in the catalog and palette. Planned separately in `add-palette-subcommands`.
 - Searching command rows with session find.
 
 ## Capabilities
@@ -38,12 +37,15 @@ None.
 
 ## Impact
 
-- **Depends on:** `add-slash-command-records` (record types, replay projection, descriptor); `slash-command-actions` tasks 1.1 and 1.2 (`crates/querymt-gpui/src/session/commands.rs`, `CommandTraits::is_action`); `slash-command-transcript` (the user and compaction rows this change extends). Archive after all three, and after `add-agent-session-core`.
+- **Depends on:** nothing open. `add-slash-command-records` (record types, replay projection, descriptor), `slash-command-actions` (`crates/querymt-gpui/src/session/commands.rs`, `CommandTraits::is_action`), `slash-command-transcript` (the user and compaction rows this change extends) and `add-agent-session-core` are archived.
 - **Packages:**
-  - `querymt-agent-runtime`: `execute_prompt_inner` (`/compact` outcomes), `handle/ext_worktree_ops.rs` (records, codes, announcements), `client_prompt_id_from_meta` moves.
+  - `querymt-agent-protocol-types`: `replay.rs` (the error code of an archived announcement that states a refused removal).
+  - `querymt-agent-services`: `worktree/ops.rs` (the record through `handoff_announced`, `archive_announced`, `merge_announced` and `remove_announced`, and through `HandoffHost::announce_handoff` and `OwnerHost::announce_archived`).
+  - `querymt-agent-runtime`: `execute_prompt_inner_unboxed` (`/compact` outcomes), `slash_commands/builtin.rs` (one record constructor), `handle/ext_worktree_ops.rs` (records, codes, announcements), `delegation/core.rs` (passes no record), `client_prompt_id_from_meta` moves.
   - `querymt-agent-session-core`: `EntryKind::CommandReply`, `command_reply_chunk`, pending prompt replacement, `Store::push`.
   - `querymt-agent`: worktree runtime tests.
   - `querymt-gpui`: `ItemKind::Command`, projection, the command row, activity.
+- **Public Rust API:** the signatures of the four `WorktreeOps::*_announced` functions and of the two host trait methods in `querymt-agent-services` change. Their only implementers and callers are in this workspace.
 - **ACP wire (additive):** `_meta.querymt.slashCommand` and `_meta.querymt.slashCommandError` on `agent_message_chunk`.
 - **ACP behaviour (breaking):** the `/compact` reply, as above.
 - **Docs:** `CHANGELOG.md` Unreleased (the `/compact` reply).
