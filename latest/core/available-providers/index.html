@@ -2397,7 +2397,7 @@
 </tr>
 <tr>
 <td><code>latest*</code></td>
-<td>The newest build of the <code>main</code> branch. Use it with nightly hosts.</td>
+<td>The newest build of the <code>main</code> branch. Use it with nightly hosts. Wasm plugins are rebuilt on every change to <code>main</code>; native plugins (llama-cpp, mrs, izwi) nightly, so their <code>latest*</code> can be up to a day behind.</td>
 </tr>
 <tr>
 <td><code>&lt;version&gt;*</code> (e.g. <code>0.6.0-metal</code>)</td>
@@ -2405,7 +2405,7 @@
 </tr>
 <tr>
 <td><code>&lt;version&gt;-dev.&lt;sha7&gt;*</code></td>
-<td>One commit of <code>main</code>.</td>
+<td>One commit of <code>main</code>. For native plugins, only the commits a nightly build ran on.</td>
 </tr>
 </tbody>
 </table>
