@@ -53,6 +53,7 @@ impl SessionCore {
         self.header.active_tool_call_id = active_tool;
 
         self.store.prepend(page);
+        self.apply_pending_links();
         // The page's cursors are added to the ones held.
         let mut cursor_errors = Vec::new();
         let cursors: Vec<querymt_agent_protocol_types::protocol::CursorUpdate> =

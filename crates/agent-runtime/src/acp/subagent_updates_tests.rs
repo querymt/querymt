@@ -450,6 +450,222 @@ fn clients_advertise_different_preview_capabilities_for_subagents() {
     assert_eq!(kinds(&mut without, &message), ["agent_message_chunk"]);
 }
 
+/// `_meta.querymt.delegation` of a tool call update, when it has one.
+fn delegation_meta(update: &Value) -> Option<&Value> {
+    update.get("_meta")?.get("querymt")?.get("delegation")
+}
+
+fn requested_without_a_tool_call() -> EventEnvelope {
+    durable(
+        PARENT,
+        1,
+        AgentEventKind::DelegationRequested {
+            delegation: delegation(),
+            tool_call_id: None,
+            batch_id: None,
+            cycle_id: None,
+            handoff_from: None,
+        },
+    )
+}
+
+#[test]
+fn queued_delegation_is_reported_on_its_tool_call() {
+    let mut translator = translator(subagents());
+    assert!(updates(&mut translator, &requested()).is_empty());
+
+    let queued = updates(&mut translator, &stage(3, Some(DelegationStage::Queued)));
+
+    assert_eq!(queued.len(), 1, "{queued:?}");
+    let (session, update) = &queued[0];
+    assert_eq!(session, PARENT);
+    assert_eq!(kind(update), "tool_call_update");
+    assert_eq!(update["toolCallId"], "call-1");
+    assert_eq!(
+        delegation_meta(update),
+        Some(&json!({ "delegationId": "delegation-1", "stage": "queued" }))
+    );
+    // Only the stage: status and content of the tool call are untouched.
+    for field in ["status", "content", "title", "kind", "rawOutput"] {
+        assert!(update.get(field).is_none(), "{field} in {update}");
+    }
+}
+
+#[test]
+fn slot_acquired_is_reported_before_the_child_exists() {
+    let mut translator = translator(subagents());
+    updates(&mut translator, &requested());
+    updates(&mut translator, &stage(3, Some(DelegationStage::Queued)));
+
+    let executing = updates(&mut translator, &stage(4, Some(DelegationStage::Executing)));
+    assert_eq!(executing.len(), 1, "{executing:?}");
+    assert_eq!(executing[0].1["toolCallId"], "call-1");
+    assert_eq!(
+        delegation_meta(&executing[0].1),
+        Some(&json!({ "delegationId": "delegation-1", "stage": "executing" }))
+    );
+
+    // The child's own announcement comes after, and stops the stage updates.
+    let fork = updates(&mut translator, &forked(None, None));
+    assert_eq!(kind(&fork[0].1), "subagent_update");
+    assert!(
+        fork.iter()
+            .all(|(_, update)| delegation_meta(update).is_none()),
+        "no stage once the child is announced: {fork:?}"
+    );
+}
+
+#[test]
+fn client_without_the_subagents_capability_gets_no_delegation_stage() {
+    let mut translator = translator(AcpSessionUpdateCapabilities::default());
+    let mut all = updates(&mut translator, &requested());
+    all.extend(updates(
+        &mut translator,
+        &stage(3, Some(DelegationStage::Queued)),
+    ));
+    all.extend(updates(
+        &mut translator,
+        &stage(4, Some(DelegationStage::Executing)),
+    ));
+    all.extend(updates(&mut translator, &forked(None, None)));
+
+    assert!(
+        all.iter()
+            .all(|(_, update)| delegation_meta(update).is_none()),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn repeated_stage_is_sent_once() {
+    let mut translator = translator(subagents());
+    updates(&mut translator, &requested());
+
+    assert_eq!(
+        updates(&mut translator, &stage(3, Some(DelegationStage::Queued))).len(),
+        1
+    );
+    assert!(updates(&mut translator, &stage(4, Some(DelegationStage::Queued))).is_empty());
+    assert_eq!(
+        updates(&mut translator, &stage(5, Some(DelegationStage::Executing))).len(),
+        1,
+        "a changed stage is sent"
+    );
+}
+
+/// The delegation stages, in order, that `updates` carry (`Value::Null` for
+/// an ended delegation).
+fn stages_of(updates: &[(String, Value)]) -> Vec<Value> {
+    updates
+        .iter()
+        .filter_map(|(_, update)| delegation_meta(update))
+        .map(|meta| meta["stage"].clone())
+        .collect()
+}
+
+// agent-delegation / Delegation cancelled while queued clears its stage
+#[test]
+fn delegation_cancelled_while_queued_clears_its_stage() {
+    let mut translator = translator(subagents());
+    updates(&mut translator, &requested());
+    updates(&mut translator, &stage(3, Some(DelegationStage::Queued)));
+
+    let cancel_requested = updates(
+        &mut translator,
+        &stage(4, Some(DelegationStage::CancelRequested)),
+    );
+    assert_eq!(cancel_requested.len(), 1, "{cancel_requested:?}");
+    let (session, update) = &cancel_requested[0];
+    assert_eq!(session, PARENT);
+    assert_eq!(kind(update), "tool_call_update");
+    assert_eq!(update["toolCallId"], "call-1");
+    assert_eq!(
+        delegation_meta(update),
+        Some(&json!({ "delegationId": "delegation-1", "stage": null }))
+    );
+    for field in ["status", "content", "title", "kind", "rawOutput"] {
+        assert!(update.get(field).is_none(), "{field} in {update}");
+    }
+
+    // The cancellation itself and the workflow's end carry no stage.
+    let mut later = updates(&mut translator, &cancelled());
+    later.extend(updates(&mut translator, &stage(6, None)));
+    assert!(stages_of(&later).is_empty(), "{later:?}");
+}
+
+// agent-delegation / Delegation that fails before its child clears its stage
+#[test]
+fn delegation_that_fails_before_its_child_clears_its_stage() {
+    let mut translator = translator(subagents());
+    updates(&mut translator, &requested());
+    updates(&mut translator, &stage(3, Some(DelegationStage::Queued)));
+    updates(&mut translator, &stage(4, Some(DelegationStage::Executing)));
+
+    let failure = updates(&mut translator, &failed());
+    assert_eq!(stages_of(&failure), [Value::Null], "{failure:?}");
+    assert_eq!(failure[0].1["toolCallId"], "call-1");
+    assert!(
+        failure
+            .iter()
+            .all(|(_, update)| update.get("status").is_none()),
+        "the tool call's status is untouched: {failure:?}"
+    );
+
+    let end = updates(&mut translator, &stage(6, None));
+    assert!(stages_of(&end).is_empty(), "{end:?}");
+}
+
+#[test]
+fn delegation_that_ends_without_a_reported_stage_sends_nothing() {
+    let mut translator = translator(subagents());
+    updates(&mut translator, &requested());
+    let failure = updates(&mut translator, &failed());
+    assert!(stages_of(&failure).is_empty(), "{failure:?}");
+}
+
+#[test]
+fn delegation_without_a_tool_call_reports_no_stage() {
+    let mut translator = translator(subagents());
+    updates(&mut translator, &requested_without_a_tool_call());
+    assert!(updates(&mut translator, &stage(3, Some(DelegationStage::Queued))).is_empty());
+}
+
+#[test]
+fn child_announced_before_the_tool_call_id_is_known() {
+    let mut translator = translator(subagents());
+    // The delegation is requested without a tool call id and forks its child.
+    updates(&mut translator, &requested_without_a_tool_call());
+    let fork = updates(&mut translator, &forked(None, None));
+    assert_eq!(
+        fork.iter()
+            .map(|(_, update)| kind(update))
+            .collect::<Vec<_>>(),
+        ["subagent_update"],
+        "announced, but there is no tool call to reference yet"
+    );
+
+    // A later event of the same delegation carries the tool call id.
+    let later = updates(&mut translator, &requested());
+    let references: Vec<_> = later
+        .iter()
+        .filter(|(_, update)| {
+            kind(update) == "tool_call_update" && update["content"][0]["type"] == "session"
+        })
+        .collect();
+    assert_eq!(references.len(), 1, "{later:?}");
+    assert_eq!(references[0].1["toolCallId"], "call-1");
+    assert_eq!(references[0].1["content"][0]["sessionId"], CHILD);
+
+    // Once per connection.
+    let again = updates(&mut translator, &stage(6, Some(DelegationStage::Verifying)));
+    assert!(
+        again
+            .iter()
+            .all(|(_, update)| update["content"][0]["type"] != "session"),
+        "{again:?}"
+    );
+}
+
 #[test]
 fn delegation_before_its_fork_has_no_subagent_update() {
     let mut translator = translator(subagents());
@@ -708,4 +924,149 @@ async fn snapshot_shows_a_running_delegation() {
     let wire = serde_json::to_value(&snapshot).unwrap();
     assert_eq!(wire["subagentUpdates"][0]["sessionId"], CHILD);
     assert_eq!(wire["delegationUpdates"][0]["stage"], "verifying");
+}
+
+#[tokio::test]
+async fn snapshot_shows_a_queued_delegation() {
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let session_id = fixture.create_session().await;
+    let stream = fixture.config.event_sink.session_stream(&session_id);
+    stream.emit(AgentEventKind::DelegationRequested {
+        delegation: delegation(),
+        tool_call_id: Some("t2".into()),
+        batch_id: None,
+        cycle_id: None,
+        handoff_from: None,
+    });
+    stream.emit(AgentEventKind::DelegationStageChanged {
+        delegation_id: "delegation-1".into(),
+        stage: Some(DelegationStage::Queued),
+        source_epoch: "workflow-1".into(),
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while stream.published_tip() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("events are published");
+
+    let snapshot = crate::session::load_session_snapshot(
+        fixture.handle.as_ref(),
+        crate::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        &session_id,
+    )
+    .await
+    .unwrap();
+
+    assert!(snapshot.subagent_updates.is_empty(), "no child yet");
+    assert_eq!(snapshot.delegate_tool_call_updates.len(), 1);
+    let wire = serde_json::to_value(&snapshot).unwrap();
+    let update = &wire["delegateToolCallUpdates"][0];
+    assert_eq!(update["sessionUpdate"], "tool_call_update");
+    assert_eq!(update["toolCallId"], "t2");
+    assert_eq!(
+        delegation_meta(update),
+        Some(&json!({ "delegationId": "delegation-1", "stage": "queued" }))
+    );
+}
+
+// agent-delegation / Snapshot omits a delegation that ended without a child
+#[tokio::test]
+async fn snapshot_omits_a_delegation_that_ended_without_a_child() {
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let session_id = fixture.create_session().await;
+    let stream = fixture.config.event_sink.session_stream(&session_id);
+    stream.emit(AgentEventKind::DelegationRequested {
+        delegation: delegation(),
+        tool_call_id: Some("t2".into()),
+        batch_id: None,
+        cycle_id: None,
+        handoff_from: None,
+    });
+    for stage in [DelegationStage::Queued, DelegationStage::CancelRequested] {
+        stream.emit(AgentEventKind::DelegationStageChanged {
+            delegation_id: "delegation-1".into(),
+            stage: Some(stage),
+            source_epoch: "workflow-1".into(),
+        });
+    }
+    stream.emit(AgentEventKind::DelegationCancelled {
+        delegation_id: "delegation-1".into(),
+        reason: None,
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while stream.published_tip() < 4 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("events are published");
+
+    let snapshot = crate::session::load_session_snapshot(
+        fixture.handle.as_ref(),
+        crate::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        &session_id,
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        snapshot.delegate_tool_call_updates.is_empty(),
+        "{:?}",
+        snapshot.delegate_tool_call_updates
+    );
+    assert!(snapshot.subagent_updates.is_empty(), "no child");
+}
+
+#[tokio::test]
+async fn snapshot_omits_delegations_that_have_a_child() {
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let session_id = fixture.create_session().await;
+    let stream = fixture.config.event_sink.session_stream(&session_id);
+    stream.emit(AgentEventKind::DelegationRequested {
+        delegation: delegation(),
+        tool_call_id: Some("call-1".into()),
+        batch_id: None,
+        cycle_id: None,
+        handoff_from: None,
+    });
+    stream.emit(AgentEventKind::DelegationStageChanged {
+        delegation_id: "delegation-1".into(),
+        stage: Some(DelegationStage::Executing),
+        source_epoch: "workflow-1".into(),
+    });
+    stream.emit(AgentEventKind::SessionForked {
+        parent_session_id: session_id.clone(),
+        child_session_id: CHILD.into(),
+        target_agent_id: "coder".into(),
+        origin: ForkOrigin::Delegation,
+        fork_point_type: ForkPointType::ProgressEntry,
+        fork_point_ref: "delegation-1".into(),
+        instructions: None,
+        selected_model_id: None,
+        selected_provider_node_id: None,
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while stream.published_tip() < 3 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("events are published");
+
+    let snapshot = crate::session::load_session_snapshot(
+        fixture.handle.as_ref(),
+        crate::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        &session_id,
+    )
+    .await
+    .unwrap();
+
+    assert!(snapshot.delegate_tool_call_updates.is_empty());
+    assert_eq!(snapshot.subagent_updates.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&snapshot).unwrap()["subagentUpdates"][0]["sessionId"],
+        CHILD
+    );
 }

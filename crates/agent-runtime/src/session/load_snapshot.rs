@@ -23,6 +23,17 @@ fn subagent_updates(
         .collect()
 }
 
+/// The pre-child stage `tool_call_update` of each delegation that has a
+/// delegate tool call, no child session yet and has not ended.
+fn delegate_tool_call_updates(
+    delegation_updates: &[crate::control::delegation_notifications::DelegationUpdateNotification],
+) -> Vec<crate::acp::protocol::SessionUpdate> {
+    delegation_updates
+        .iter()
+        .filter_map(crate::acp::shared::delegate_tool_call_update)
+        .collect()
+}
+
 /// The `cursor_update`s of the snapshot's events, announced once each.
 ///
 /// Always computed with compaction cursors: the transport narrows them to the
@@ -201,6 +212,7 @@ pub(crate) async fn load_session_snapshot_with_bookmark(
         cursor,
         accounting,
         subagent_updates: subagent_updates(&delegation_updates),
+        delegate_tool_call_updates: delegate_tool_call_updates(&delegation_updates),
         delegation_updates,
         cursor_updates: cursor_updates(&audit.events),
         audit,
@@ -304,6 +316,7 @@ async fn windowed_snapshot(
         cursor: pass.cursor,
         accounting: pass.accounting,
         subagent_updates: subagent_updates(&delegation_updates),
+        delegate_tool_call_updates: delegate_tool_call_updates(&delegation_updates),
         delegation_updates,
         cursor_updates: cursor_updates(&audit.events),
         audit,

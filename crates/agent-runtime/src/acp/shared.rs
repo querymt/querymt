@@ -2294,10 +2294,29 @@ pub struct AcpLiveEventTranslator {
     /// Delegated child sessions announced to this connection with a
     /// `subagent_update`, so each child is announced once, before its traffic.
     announced_children: HashSet<String>,
+    /// `(parent session id, tool call id)` pairs whose delegate tool call was
+    /// sent the `session` reference to its child, so it is sent once, whether
+    /// the child or the tool call id is learned first.
+    referenced_tool_calls: HashSet<(String, String)>,
+    /// The pre-child delegation stage last sent per delegation id, so a stage
+    /// is sent once and a delegation that ends without a child is told so.
+    delegate_stages: HashMap<String, SentDelegationStage>,
     /// `(session id, cursor id)` pairs already sent to this connection, so a
     /// cursor is announced once even when live and recovered paths both see
     /// its entity.
     announced_cursors: HashSet<(String, String)>,
+}
+
+/// What a connection was last told about a delegation that has no child
+/// session yet.
+#[derive(Debug)]
+struct SentDelegationStage {
+    /// The parent session the delegate tool call belongs to.
+    session_id: String,
+    tool_call_id: String,
+    /// `None` once the delegation was reported as ended without a child;
+    /// nothing more is sent for it then.
+    stage: Option<querymt_agent_core::delegation_update::DelegationStage>,
 }
 
 /// One internal event as translated for a connection: the delegation
@@ -2398,6 +2417,80 @@ fn session_reference_update(tool_call_id: &str, child_session_id: &str) -> Sessi
     ))
 }
 
+/// The stage of a delegation that has no child session yet and has not ended,
+/// when its delegate tool call is known and the stage is one a client is told
+/// about: `queued` (waiting for a delegation slot) or `executing` (holds one,
+/// child not created yet).
+fn pending_delegation_stage(
+    snapshot: &querymt_agent_services::control::delegation_notifications::SubagentSnapshot,
+) -> Option<querymt_agent_core::delegation_update::DelegationStage> {
+    use querymt_agent_core::delegation_update::DelegationStage;
+    if snapshot.child_session_id.is_some()
+        || snapshot.finished_at.is_some()
+        || snapshot.state.is_terminal()
+        || snapshot.tool_call_id.is_none()
+    {
+        return None;
+    }
+    match snapshot.stage? {
+        stage @ (DelegationStage::Queued | DelegationStage::Executing) => Some(stage),
+        // Stages after the fork travel in `subagent_update`; a cancel
+        // requested before the child exists ends the pending state.
+        DelegationStage::Verifying
+        | DelegationStage::Finalizing
+        | DelegationStage::CancelRequested => None,
+    }
+}
+
+/// The `tool_call_update` carrying only `_meta.querymt.delegation {
+/// delegationId, stage }` for a delegation without a child session, so the
+/// tool call's status and content stay as they are. `stage` `None` (sent as
+/// `null`) says the delegation ended without a child.
+fn delegation_stage_update(
+    tool_call_id: &str,
+    delegation_id: &str,
+    stage: Option<querymt_agent_core::delegation_update::DelegationStage>,
+) -> SessionUpdate {
+    use querymt_agent_core::replay::{
+        DELEGATION_ID_META_KEY, DELEGATION_META_KEY, DELEGATION_STAGE_META_KEY,
+    };
+    let stage = stage.map_or(serde_json::Value::Null, |stage| {
+        serde_json::to_value(stage).expect("a delegation stage serializes to a string")
+    });
+    let mut meta = crate::acp::protocol::Meta::new();
+    meta.insert(
+        QUERYMT_META_NAMESPACE.to_owned(),
+        serde_json::json!({
+            DELEGATION_META_KEY: {
+                DELEGATION_ID_META_KEY: delegation_id,
+                DELEGATION_STAGE_META_KEY: stage,
+            }
+        }),
+    );
+    SessionUpdate::ToolCallUpdate(
+        ToolCallUpdate::new(
+            ToolCallId::from(tool_call_id.to_owned()),
+            ToolCallUpdateFields::new(),
+        )
+        .meta(meta),
+    )
+}
+
+/// The `tool_call_update` that tells a client what a delegation without a
+/// child session yet is doing ([`delegation_stage_update`]). `None` unless
+/// [`pending_delegation_stage`] has a stage.
+pub(crate) fn delegate_tool_call_update(
+    snapshot: &querymt_agent_services::control::delegation_notifications::SubagentSnapshot,
+) -> Option<SessionUpdate> {
+    let stage = pending_delegation_stage(snapshot)?;
+    let tool_call_id = snapshot.tool_call_id.as_deref()?;
+    Some(delegation_stage_update(
+        tool_call_id,
+        &snapshot.delegation_id,
+        Some(stage),
+    ))
+}
+
 /// The final status of a delegate tool call whose delegation did not
 /// succeed. The tool call itself ends `completed` as soon as the delegation is
 /// accepted, so a failed or cancelled delegation is reported by a later update
@@ -2455,6 +2548,8 @@ impl AcpLiveEventTranslator {
             announced_plans: HashMap::new(),
             runs: HashMap::new(),
             announced_children: HashSet::new(),
+            referenced_tool_calls: HashSet::new(),
+            delegate_stages: HashMap::new(),
             announced_cursors: HashSet::new(),
         }
     }
@@ -2864,6 +2959,10 @@ impl AcpLiveEventTranslator {
         self.announced_plans.remove(session_id);
         self.runs.remove(session_id);
         self.announced_children.remove(session_id);
+        self.referenced_tool_calls
+            .retain(|(session, _)| session != session_id);
+        self.delegate_stages
+            .retain(|_, sent| sent.session_id != session_id);
         self.announced_cursors
             .retain(|(session, _)| session != session_id);
         self.streamed_assistant_messages
@@ -2872,9 +2971,54 @@ impl AcpLiveEventTranslator {
             .retain(|(session, _)| session != session_id);
     }
 
-    /// The `subagent_update` for `snapshot` and, the first time its child is
-    /// announced, the delegate tool call's session reference. Empty for
-    /// clients without `subagents` and for delegations without a child yet.
+    /// The pre-child stage update of a delegation without a child session,
+    /// when its stage differs from the one last sent. A delegation that was
+    /// sent a stage and has none to report any more ended without a child
+    /// (failed, cancelled or cancel requested): it gets one last update with a
+    /// `null` stage, and nothing after that.
+    fn pending_stage_update(
+        &mut self,
+        snapshot: &DelegationUpdateNotification,
+    ) -> Option<(String, SessionUpdate)> {
+        let delegation_id = &snapshot.delegation_id;
+        let stage = pending_delegation_stage(snapshot);
+        let last = self
+            .delegate_stages
+            .get(delegation_id)
+            .map(|sent| sent.stage);
+        match (stage, last) {
+            // Nothing was sent, or the end was already reported.
+            (None, None) | (_, Some(None)) => None,
+            (Some(stage), Some(Some(last))) if stage == last => None,
+            (Some(stage), _) => {
+                let tool_call_id = snapshot.tool_call_id.clone()?;
+                let update = delegation_stage_update(&tool_call_id, delegation_id, Some(stage));
+                self.delegate_stages.insert(
+                    delegation_id.clone(),
+                    SentDelegationStage {
+                        session_id: snapshot.session_id.clone(),
+                        tool_call_id,
+                        stage: Some(stage),
+                    },
+                );
+                Some((snapshot.session_id.clone(), update))
+            }
+            (None, Some(Some(_))) => {
+                let sent = self.delegate_stages.get_mut(delegation_id)?;
+                sent.stage = None;
+                Some((
+                    sent.session_id.clone(),
+                    delegation_stage_update(&sent.tool_call_id, delegation_id, None),
+                ))
+            }
+        }
+    }
+
+    /// The `subagent_update` for `snapshot` and, once, the delegate tool
+    /// call's session reference (sent as soon as both the child and the tool
+    /// call id are known). For a delegation without a child yet, its pending
+    /// stage on the delegate tool call, when it changed. Empty for clients
+    /// without `subagents`.
     fn subagent_updates(
         &mut self,
         snapshot: &DelegationUpdateNotification,
@@ -2882,16 +3026,20 @@ impl AcpLiveEventTranslator {
         if !self.capabilities.subagents {
             return Vec::new();
         }
+        let Some(child) = snapshot.child_session_id.as_deref() else {
+            return self.pending_stage_update(snapshot).into_iter().collect();
+        };
         let Some(update) = subagent_update_from_snapshot(snapshot) else {
             return Vec::new();
         };
-        let Some(child) = snapshot.child_session_id.as_deref() else {
-            return Vec::new();
-        };
+        self.delegate_stages.remove(&snapshot.delegation_id);
         let parent = snapshot.session_id.clone();
         let mut updates = vec![(parent.clone(), SessionUpdate::SubagentUpdate(update))];
-        if self.announced_children.insert(child.to_owned())
-            && let Some(tool_call_id) = snapshot.tool_call_id.as_deref()
+        self.announced_children.insert(child.to_owned());
+        if let Some(tool_call_id) = snapshot.tool_call_id.as_deref()
+            && self
+                .referenced_tool_calls
+                .insert((parent.clone(), tool_call_id.to_owned()))
         {
             updates.push((
                 parent.clone(),

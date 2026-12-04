@@ -20,6 +20,13 @@ WHEN the view holds delegation stage `executing` for a delegate tool call that h
 - **WHEN** a delegate tool call to `coder` has delegation stage `executing` and no child session
 - **THEN** its pill shows `coder` and `starting` and has no link hover state
 
+### Requirement: Delegate pill of a delegation that ended without a child
+WHEN a delegate tool call's delegation ends before it creates a child session, its pill SHALL stop reading as queued or starting without the user reopening the session: it SHALL show only the target agent, SHALL NOT look like a link and SHALL have no tooltip.
+
+#### Scenario: Queued pill of a cancelled delegation
+- **WHEN** a delegate tool call to `coder` shows a queued pill while the session is open, and the agent then reports its delegation stage `null`
+- **THEN** its pill shows `coder` only, without `queued` and without a tooltip, and has no link hover state
+
 ### Requirement: Delegate pill opens the child once linked
 WHEN a delegate tool call is linked to a child session, its pill SHALL read as a link to that child, and clicking it SHALL open the child session with Back returning to the parent. A queued or starting pill SHALL turn into this link without the user reopening the session.
 

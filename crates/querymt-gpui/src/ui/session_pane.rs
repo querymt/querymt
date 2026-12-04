@@ -1128,4 +1128,237 @@ mod tests {
             "cards {cards:?} start inside the window"
         );
     }
+
+    // ── Delegate pill and the child session (delegation-slots-per-session 4.3) ──
+
+    /// A session `p` with one delegate call `t1` to `coder` that waits for a
+    /// delegation slot, in a running turn so its tool row shows.
+    fn queued_delegation_view() -> SessionView {
+        let mut view = SessionView::new("test-agent", "p", "/w", "Parent");
+        view.apply(
+            &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u1",
+            "content": { "type": "text", "text": "split the work" } }),
+        );
+        view.apply(&json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+            "title": "delegate", "status": "completed",
+            "rawInput": { "target_agent_id": "coder", "objective": "fix the build" } }));
+        view.apply(
+            &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+            "_meta": { "querymt": { "delegation": {
+                "delegationId": "d1", "stage": "queued" } } } }),
+        );
+        view.phase = "running".into();
+        view
+    }
+
+    /// The delegate pill's call, from the shown session's view.
+    fn pill_call(
+        cx: &mut TestAppContext,
+        pane: &Entity<SessionPane>,
+    ) -> Option<std::sync::Arc<crate::session::ToolCall>> {
+        pane.read_with(cx, |pane, cx| {
+            pane.view(cx)?
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    crate::session::ItemKind::Work(entries) => Some(entries),
+                    _ => None,
+                })
+                .flatten()
+                .find_map(|entry| match entry {
+                    crate::session::WorkEntry::Tool(call) => Some(call.clone()),
+                    _ => None,
+                })
+        })
+    }
+
+    /// Flush the sessions' timers, keep the tool call's work group open (a
+    /// settled turn folds it) and draw a frame.
+    fn settle(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<SessionPane>) {
+        use gpui_kit::test::TestWindowExt as _;
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            pane.update(cx, |pane, cx| {
+                let keys: Vec<String> = pane
+                    .view(cx)
+                    .map(|view| {
+                        view.items
+                            .iter()
+                            .filter(|item| matches!(item.kind, crate::session::ItemKind::Work(_)))
+                            .map(|item| item.key.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                pane.expanded.extend(keys);
+                cx.notify();
+            })
+        });
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    }
+
+    fn click_the_pill(cx: &mut TestAppContext, window: AnyWindowHandle) {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window, cx);
+        let pill = vcx
+            .debug_bounds("delegate-pill-t1")
+            .expect("the pill shows");
+        vcx.simulate_click(pill.center(), gpui_kit::Modifiers::none());
+    }
+
+    // desktop-delegation-status / Queued pill becomes a link when the child is created
+    #[gpui_kit::test]
+    fn queued_pill_becomes_a_link_when_the_child_is_created(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        let (_, requests) = store.rpc_for_test("test-agent");
+        std::mem::forget(requests);
+        let (window, pane) = open_pane_for_test(cx, store, queued_delegation_view());
+        let store = pane.read_with(cx, |pane, _| pane.store.clone());
+        settle(cx, window, &pane);
+
+        let call = pill_call(cx, &pane).expect("the delegate call");
+        assert_eq!(call.delegation_stage.as_deref(), Some("queued"));
+        assert_eq!(call.child_session, None);
+        // Clicking the queued pill does nothing.
+        click_the_pill(cx, window);
+        settle(cx, window, &pane);
+        assert_eq!(shown(cx, &pane).as_deref(), Some("p"));
+
+        // The agent creates the child while the session is open: the child's
+        // announcement, then the session reference on the delegate call.
+        for update in [
+            json!({ "sessionUpdate": "subagent_update", "sessionId": "c1", "title": "coder",
+                "state": { "state": "running" },
+                "_meta": { "querymt": { "delegationId": "d1" } } }),
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                "content": [{ "type": "session", "sessionId": "c1" }] }),
+        ] {
+            cx.update(|cx| {
+                store.update(cx, |s, cx| {
+                    s.notify_for_test(
+                        "test-agent",
+                        "session/update",
+                        json!({ "sessionId": "p", "update": update }),
+                        cx,
+                    )
+                })
+            });
+        }
+        settle(cx, window, &pane);
+
+        let call = pill_call(cx, &pane).expect("the delegate call");
+        assert_eq!(call.child_session.as_deref(), Some("c1"));
+        assert_eq!(call.delegation_stage, None, "the stage ends with the link");
+
+        click_the_pill(cx, window);
+        settle(cx, window, &pane);
+        assert_eq!(shown(cx, &pane).as_deref(), Some("c1"));
+        assert_eq!(
+            back(cx, &pane),
+            vec!["p".to_string()],
+            "Back returns to the parent"
+        );
+    }
+
+    // desktop-delegation-status / Pill of a session opened after the child was created
+    #[gpui_kit::test]
+    fn pill_of_a_session_opened_after_the_child_was_created(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test("test-agent");
+        let (window, pane) = open_pane_for_test(
+            cx,
+            store,
+            SessionView::new("test-agent", "other", "/w", "Other"),
+        );
+        // Open `q`, a session that was not open while its delegation waited
+        // and created child `c1`.
+        cx.update(|cx| {
+            pane.update(cx, |pane, cx| {
+                pane.open(
+                    SessionRef {
+                        key: SessionKey::new("test-agent", "q"),
+                        cwd: "/w".into(),
+                        title: "Parent".into(),
+                    },
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        let load = std::iter::from_fn(|| requests.try_recv().ok())
+            .map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap())
+            .find(|r| r["method"] == "session/load" && r["params"]["sessionId"] == "q")
+            .expect("the load of q");
+
+        let event = |seq: i64, kind: &str, data: serde_json::Value| {
+            json!({ "seq": seq, "session_seq": seq, "timestamp": 1000 + seq,
+                "session_id": "q", "origin": "local",
+                "kind": { "type": kind, "data": data } })
+        };
+        let totals = json!({ "knownSubtotalUsd": 0.0, "completeTotalUsd": 0.0,
+            "complete": true, "billing": "empty", "reasons": [], "pricedAttempts": 0,
+            "excludedAttempts": 0, "unresolvedAttempts": 0, "incompleteAttempts": 0,
+            "unaccountedGenerations": 0 });
+        let snapshot = json!({
+            "runtimeStatus": { "phase": "model", "active_run_id": null, "steerable": false,
+                "pending_steering_count": 0, "queued_input_count": 0, "run_started_at_ms": null,
+                "observation": { "availability": "live" } },
+            "audit": { "session_id": "q", "tasks": [], "intent_snapshots": [], "decisions": [],
+                "progress_entries": [], "artifacts": [], "delegations": [],
+                "generated_at": "2026-01-01T00:00:00Z",
+                "events": [
+                    event(1, "prompt_received",
+                        json!({ "content": "split the work", "message_id": "u1" })),
+                    event(2, "tool_call_start", json!({ "tool_call_id": "t1",
+                        "tool_name": "delegate",
+                        "arguments": "{\"target_agent_id\":\"coder\",\"objective\":\"fix\"}" })),
+                    event(3, "tool_call_end", json!({ "tool_call_id": "t1",
+                        "tool_name": "delegate", "is_error": false, "result": "{}" })),
+                ] },
+            "cursor": { "local_seq": 0, "remote_seq_by_source": {} },
+            "accounting": { "version": 1, "session": totals.clone(), "cycle": null },
+            "delegationUpdates": [],
+            "subagentUpdates": [],
+            "summary": {
+                "usage": { "latestRequest": null, "sessionTotals": null, "partial": false,
+                    "requestCount": 0, "contextTokens": null, "contextPosition": null,
+                    // `ScopeTotals` of the summary (snake case).
+                    "accounting": {
+                        "known_subtotal_usd": 0.0, "budget_known_subtotal_usd": 0.0,
+                        "components": { "input_usd": 0.0, "output_usd": 0.0,
+                            "cache_read_usd": 0.0, "cache_write_usd": 0.0,
+                            "cache_write_1h_usd": 0.0 },
+                        "priced_attempts": 0, "excluded_attempts": 0,
+                        "unresolved_attempts": 0, "incomplete_attempts": 0,
+                        "budget_incomplete_attempts": 0, "settled_reasons": [] } },
+                "provider": null, "pendingInputs": [],
+                "childSessions": [{ "childSessionId": "c1", "delegationId": "d1",
+                    "toolCallId": "t1" }] },
+        });
+        rpc.handle(
+            &json!({ "id": load["id"],
+                "result": { "_meta": { "querymt/sessionLoadSnapshot.v1": snapshot } } })
+            .to_string(),
+        );
+        cx.run_until_parked();
+        settle(cx, window, &pane);
+
+        assert_eq!(shown(cx, &pane).as_deref(), Some("q"));
+        let call = pill_call(cx, &pane).expect("the delegate call");
+        assert_eq!(call.child_session.as_deref(), Some("c1"), "linked on open");
+
+        click_the_pill(cx, window);
+        settle(cx, window, &pane);
+        assert_eq!(shown(cx, &pane).as_deref(), Some("c1"));
+        assert_eq!(back(cx, &pane), vec!["q".to_string()]);
+    }
 }

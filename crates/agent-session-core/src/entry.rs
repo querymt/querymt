@@ -85,6 +85,41 @@ pub struct ToolCallEntry {
     pub arguments_full_bytes: Option<u64>,
     /// Child session spawned by this tool call (delegation).
     pub child_session_id: Option<String>,
+    /// What a delegation of this tool call is doing while it has no child
+    /// session yet: `queued` (waiting for a delegation slot) or `executing`
+    /// (holds a slot, child not created). Cleared once a child is linked and
+    /// when the call fails or its delegation ended without a child.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegation_stage: Option<String>,
+}
+
+/// What a tool call update says about its delegation's pre-child stage in
+/// `_meta.querymt.delegation.stage`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DelegationStageUpdate {
+    /// The delegation has no child yet and is at this stage.
+    Set(String),
+    /// The delegation ended without a child (`stage: null`).
+    Clear,
+}
+
+impl ToolCallEntry {
+    /// Apply a delegation stage update. A stage means "no child yet", so one
+    /// that arrives after the child link is stale and ignored. Returns
+    /// whether the entry changed.
+    pub(crate) fn apply_delegation_stage(&mut self, update: &DelegationStageUpdate) -> bool {
+        match update {
+            DelegationStageUpdate::Set(stage)
+                if self.child_session_id.is_none()
+                    && self.delegation_stage.as_deref() != Some(stage) =>
+            {
+                self.delegation_stage = Some(stage.clone());
+                true
+            }
+            DelegationStageUpdate::Set(_) => false,
+            DelegationStageUpdate::Clear => self.delegation_stage.take().is_some(),
+        }
+    }
 }
 
 /// Lifecycle state of a compaction.

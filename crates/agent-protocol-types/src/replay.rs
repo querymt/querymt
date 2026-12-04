@@ -77,6 +77,19 @@ pub const QUERYMT_META_NAMESPACE: &str = "querymt";
 /// `_meta.querymt` key holding the id of the run an update belongs to.
 pub const RUN_ID_META_KEY: &str = "runId";
 
+/// `_meta.querymt` key of a delegate tool call update holding the state of a
+/// delegation that has no child session yet:
+/// `{ "delegationId": …, "stage": "queued" | "executing" | null }`. A `null`
+/// stage means the delegation ended without a child.
+pub const DELEGATION_META_KEY: &str = "delegation";
+
+/// Key of the delegation id inside [`DELEGATION_META_KEY`].
+pub const DELEGATION_ID_META_KEY: &str = "delegationId";
+
+/// Key of the stage inside [`DELEGATION_META_KEY`] (the serde form of the
+/// delegation stage, or `null`).
+pub const DELEGATION_STAGE_META_KEY: &str = "stage";
+
 /// `_meta.querymt` key carrying the token breakdown of a usage update.
 pub const USAGE_META_KEY: &str = "usage";
 

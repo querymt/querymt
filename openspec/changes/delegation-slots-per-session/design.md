@@ -22,14 +22,17 @@ See proposal.md (Why) for the incident. The relevant code as it stands:
 **Non-Goals:**
 - No global cap, no queue position on the wire (proposal Non-goals).
 - No change to the delegate tool's result text or tool call status.
+- No pending stage in ACP history replay (proposal Non-goals): replay reads the journal, where `queued` is never recorded.
 
 ## Decisions
 
 ### D1. One semaphore per parent session, created on demand
 
-Replace `max_parallel: Arc<Semaphore>` with a `DelegationSlots` value: `parking_lot::Mutex<HashMap<String, Arc<Semaphore>>>` plus the configured size. `DelegationSlots::for_session(parent_session_id) -> Arc<Semaphore>` returns the existing semaphore or inserts a new one with `max_parallel` permits. The spawned task acquires an owned permit from it exactly where it acquires one today, so `delegation.queue_wait`, the watchdog (`Each delegation has its own watchdog clock` starts at prompt hand-off) and the queue-closed failure path are unchanged.
+Replace `max_parallel: Arc<Semaphore>` with a `DelegationSlots` value: `parking_lot::Mutex<HashMap<String, Arc<Semaphore>>>` plus the configured size, kept as the validated `NonZeroUsize` (`DelegationSlots::new(NonZeroUsize)`), so a zero-permit semaphore that would hang every delegation cannot be built. `DelegationOrchestratorConfig::max_parallel_delegations` is the one source of the size: the orchestrator builds its slots from it instead of reading `settings.max_parallel` a second time. `DelegationSlots::for_session(parent_session_id) -> Arc<Semaphore>` returns the existing semaphore or inserts a new one with `max_parallel` permits. The spawned task acquires an owned permit from it exactly where it acquires one today, so `delegation.queue_wait`, the watchdog (`Each delegation has its own watchdog clock` starts at prompt hand-off) and the queue-closed failure path are unchanged.
 
 Cleanup: after the delegation task ends and its permit is dropped, `DelegationSlots::release_if_idle(session)` removes the entry when `Arc::strong_count == 1` (only the map holds it) and `available_permits() == max`. Both checks run under the map lock, so a concurrent `for_session` either sees the entry before removal (and holds a clone, which keeps it) or creates a fresh one. Fairness across waiters of one session is Tokio's FIFO semaphore order, as today.
+
+No code closes a slot semaphore (and none closed the old global one), so `acquire_owned` cannot fail. The task states that invariant with `expect` instead of keeping a "queue closed" failure branch that never runs; shutdown keeps cancelling queued tasks through `active_delegations` as today.
 
 Alternatives considered:
 - *Per-session counter plus a notify queue:* reimplements a semaphore.
@@ -47,6 +50,10 @@ In `AcpLiveEventTranslator::subagent_updates`, when the snapshot has no `child_s
 
 with no other fields, so the tool call's status and content are untouched. Only `queued` and `executing` are sent (stages after the fork travel in `subagent_update` as today). The translator remembers the last stage sent per delegation and does not repeat it. A shared helper `delegate_tool_call_update(snapshot) -> Option<SessionUpdate>` builds it for both the live path and the load snapshot (D3).
 
+**Ending without a child.** A delegation can end before it forks: it fails, or is cancelled while it waits for a slot (stage `cancel_requested`, then `Cancelled`), or the orchestrator shuts down. `delegation_outcome_update` (the `failed` tool call status of adopt-acp-subagents-cursors-usage) needs a child and stays as it is. Instead, when the translator has sent a stage for the delegation and the snapshot now has no child and either a terminal state or a stage that is neither `queued` nor `executing`, it sends one last update with `"stage": null` and the same `delegationId`, then forgets the delegation. A `cancel_requested` stage before the child is treated as "ending": the client stops showing it as waiting at once. The load snapshot omits ended delegations (D3), so live and load both end with no stage.
+
+**Wire form.** The stage strings are the serde form of `DelegationStage` (`serde_json::to_value`, snake_case), as `subagent_update`'s `_meta.querymt.stage` is, not hand-written literals. The keys (`delegation`, `delegationId`, `stage`) are constants in `querymt-agent-protocol-types` next to `QUERYMT_META_NAMESPACE`, read by both the runtime and the session core. The stage sits under its own `delegation` object rather than flat in `_meta.querymt` like `subagent_update`'s `stage`, because a tool call's `_meta.querymt` also carries `runId` and other tool-call keys, and the object says whose stage it is. The pending-stage mapping matches `DelegationStage` exhaustively, so a new stage has to be placed deliberately.
+
 Alternatives considered:
 - *A `subagent_update` before the child exists:* `subagent_update` is keyed by child session id; there is none yet, and inventing a placeholder id would break the "announce before the child speaks" contract.
 - *Keep using `querymt/session/delegationUpdate` on the client:* scheduled for removal by `adopt-acp-subagents-cursors-usage`.
@@ -58,14 +65,17 @@ Alternatives considered:
 
 ### D4. Announcement fix: mark a child announced only with its reference sent
 
-`announced_children` keeps its role of "the child was introduced to this connection" (it also gates `snapshot_for_child` pre-announcements). Add `referenced_tool_calls: HashSet<String>`: the `session` reference is sent when the snapshot has both a child and a `tool_call_id` and `referenced_tool_calls.insert(tool_call_id)` is true, independent of whether the child was announced earlier. `forget_session` clears both for the session's delegations as it clears `announced_children` today.
+`announced_children` keeps its role of "the child was introduced to this connection" (it also gates `snapshot_for_child` pre-announcements). Add `referenced_tool_calls: HashSet<(parent session id, tool call id)>`: the `session` reference is sent when the snapshot has both a child and a `tool_call_id` and `referenced_tool_calls.insert(tool_call_id)` is true, independent of whether the child was announced earlier. `forget_session` clears both for the session's delegations as it clears `announced_children` today.
+
+This supersedes adopt-acp-subagents-cursors-usage design D6 ("When there is no `tool_call_id` (older events), no reference is sent"): the reference is still never sent before the announcing `subagent_update`, but it now follows as soon as a later event supplies the tool call id. This change archives before adopt-acp-subagents-cursors-usage (whose 4.6 and 4.7 wait for the desktop release), so its requirement stays ADDED, and adopt's D6 is amended to match.
 
 ### D5. Session core: stage field and deferred links
 
 - `ToolCallEntry` gains `delegation_stage: Option<String>` (typeshare, serde `delegationStage`, `default`, `skip_serializing_if = "Option::is_none"`). `SCHEMA_VERSION` stays 2: the field is optional and old readers ignore it.
-- `updates.rs` `tool_call_update` reads `_meta.querymt.delegation.stage` (a small reader next to `updates.rs` `querymt_meta`, which only reads string keys of a `ContentChunk`) and sets the stage; `failed` status and `link_child_session` clear it. `tool_call` (full replace) keeps the stage like it keeps `child_session_id`.
+- `updates.rs` `tool_call_update` reads `_meta.querymt.delegation.stage` (a small reader next to `updates.rs` `querymt_meta`, which only reads string keys of a `ContentChunk`) and sets the stage; a `null` stage, `failed` status and `link_child_session` clear it. A stage that arrives after the child link is stale and ignored. `tool_call` (full replace) keeps the stage like it keeps `child_session_id`. One helper on the entry sets or clears the stage, used by the live update and by deferred links, so the "no stage once linked" rule lives in one place.
 - `snapshot.rs`: after the replay, apply `delegateToolCallUpdates` through the same `apply_update` path as live updates (like `subagentUpdates`).
-- Deferred links: `SessionCore` keeps `pending_links: BTreeMap<tool_call_id, PendingLink { child: Option<String>, stage: Option<String> }>` for summary `child_sessions` and `delegateToolCallUpdates` whose tool call is not in the store. `history_page` applies them after `store.prepend(page)`; applied entries are removed. A load rebuilds the map from its own snapshot.
+- Deferred links: `SessionCore` keeps `pending_links: BTreeMap<tool_call_id, PendingLink { child: Option<String>, stage: Option<String> }>` for summary `child_sessions` and `delegateToolCallUpdates` whose tool call is not in the store. `history_page` applies them after `store.prepend(page)`; applied entries are removed (`BTreeMap::extract_if`). A load rebuilds the map from its own snapshot.
+- Live updates for tool calls outside the view: `tool_call_update` today creates an empty tool call for an unknown id, and `Store::prepend` keeps existing index slots, so a live stage or child reference for a delegate tool call outside the loaded window would add an empty row and hide the real call once its page arrives. A `tool_call_update` whose only content is the delegation `_meta` and/or `session` content, for an unknown id, instead updates `pending_links` (a live value replaces what the snapshot kept; a `null` stage removes the pending stage) and adds no entry. Pending links are applied whenever the tool call enters the view: after `store.prepend` in `history_page` and when a `tool_call` or a `tool_call_update` with other fields creates the entry. Updates with any other field keep today's behaviour.
 
 ### D6. Desktop pill states
 
@@ -78,8 +88,9 @@ stateDiagram-v2
     Queued --> Starting: stage executing
     Queued --> Linked: child linked
     Starting --> Linked: child linked
-    [*] --> Inert: no stage, no child (old agent, failed in queue)
-    Queued --> Inert: tool call failed
+    [*] --> Inert: no stage, no child (old agent, ended in queue)
+    Queued --> Inert: stage null (ended without child) or tool call failed
+    Starting --> Inert: stage null (ended without child) or tool call failed
     Linked --> [*]
 ```
 
@@ -98,7 +109,9 @@ Because the link now also arrives through the load snapshot and deferred links (
 - [Nested delegates each get their own slots, so fan-out grows with depth] → Unchanged in kind: delegates that may delegate were already bounded only by depth plus the shared pool. Documented in `delegation.md`.
 - [Semaphore map entries leak if a task panics before `release_if_idle`] → Call `release_if_idle` from a drop guard held by the task, not at the end of the happy path.
 - [Clients that do not understand `_meta.querymt.delegation` receive extra empty `tool_call_update`s] → They carry no fields, so ACP clients treat them as no-ops. They are only sent to clients that advertised `subagents`.
-- [`adopt-acp-subagents-cursors-usage` 4.6 edits the same translator and snapshot] → This change uses neither removed surface. Whichever lands second rebases `subagent_updates` and `SessionLoadSnapshot`; the tasks note the overlap.
+- [`adopt-acp-subagents-cursors-usage` 4.6 edits the same translator and snapshot] → This change uses neither removed surface. Whichever lands second rebases `subagent_updates` and `SessionLoadSnapshot`; the tasks note the overlap. This change archives first; adopt's design D6 is amended for D4.
+- [Two `_meta` shapes for delegation stage: flat `_meta.querymt.stage` on `subagent_update`, nested `_meta.querymt.delegation.stage` on delegate tool calls] → Same stage vocabulary (serde form of `DelegationStage`) and shared key constants; the nesting is explained in D2.
+- [A client keeps showing `queued` for a delegation that ended before its child] → D2's final `stage: null` update; covered live and in the live/load agreement test.
 
 ## Migration Plan
 

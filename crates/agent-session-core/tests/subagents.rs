@@ -176,3 +176,98 @@ fn a_subagent_update_that_does_not_decode_is_reported_and_skipped() {
     assert!(report.errors[0].message.contains("subagentUpdates[0]"));
     assert_eq!(core.header().subagents.len(), 1);
 }
+
+fn stage_of(core: &SessionCore, tool_call_id: &str) -> Option<String> {
+    core.turn_ids()
+        .into_iter()
+        .filter_map(|id| core.turn(&id))
+        .flat_map(|turn| turn.entries)
+        .find_map(|entry| match entry.kind {
+            EntryKind::ToolCall(call) if call.tool_call_id == tool_call_id => call.delegation_stage,
+            _ => None,
+        })
+}
+
+fn delegate_call(id: &str) -> SessionInput {
+    live(json!({
+        "sessionUpdate": "tool_call", "toolCallId": id, "title": "delegate",
+        "status": "completed"
+    }))
+}
+
+fn stage_update(id: &str, stage: &str) -> SessionInput {
+    live(json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": id,
+        "_meta": { "querymt": { "delegation": { "delegationId": "d1", "stage": stage } } }
+    }))
+}
+
+#[test]
+fn tool_call_holds_a_queued_stage() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[delegate_call("t1"), stage_update("t1", "queued")]);
+    assert_eq!(stage_of(&core, "t1").as_deref(), Some("queued"));
+
+    // A later stage replaces it, and an update without one keeps it.
+    core.apply(&[stage_update("t1", "executing")]);
+    assert_eq!(stage_of(&core, "t1").as_deref(), Some("executing"));
+    core.apply(&[live(json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "Run delegate"
+    }))]);
+    assert_eq!(stage_of(&core, "t1").as_deref(), Some("executing"));
+
+    // A restated `tool_call` keeps it, like the child link.
+    core.apply(&[delegate_call("t1")]);
+    assert_eq!(stage_of(&core, "t1").as_deref(), Some("executing"));
+}
+
+#[test]
+fn linking_a_child_clears_the_stage() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[delegate_call("t1"), stage_update("t1", "queued")]);
+    core.apply(&[live(json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+        "content": [{ "type": "session", "sessionId": "child-1" }]
+    }))]);
+    assert_eq!(child_of(&core, "t1").as_deref(), Some("child-1"));
+    assert_eq!(stage_of(&core, "t1"), None);
+
+    // A stale stage that arrives after the link is ignored.
+    core.apply(&[stage_update("t1", "queued")]);
+    assert_eq!(stage_of(&core, "t1"), None);
+}
+
+// session-view-state / Delegation ended without a child clears the stage
+#[test]
+fn delegation_ended_without_a_child_clears_the_stage() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[delegate_call("t1"), stage_update("t1", "queued")]);
+    assert_eq!(stage_of(&core, "t1").as_deref(), Some("queued"));
+
+    core.apply(&[live(json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+        "_meta": { "querymt": { "delegation": { "delegationId": "d1", "stage": null } } }
+    }))]);
+
+    assert_eq!(stage_of(&core, "t1"), None);
+    let status = core
+        .turn_ids()
+        .into_iter()
+        .filter_map(|id| core.turn(&id))
+        .flat_map(|turn| turn.entries)
+        .find_map(|entry| match entry.kind {
+            EntryKind::ToolCall(call) if call.tool_call_id == "t1" => Some(call.status),
+            _ => None,
+        });
+    assert_eq!(status.as_deref(), Some("completed"), "the status is kept");
+}
+
+#[test]
+fn failed_delegate_call_clears_the_stage() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[delegate_call("t1"), stage_update("t1", "queued")]);
+    core.apply(&[live(json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed"
+    }))]);
+    assert_eq!(stage_of(&core, "t1"), None);
+}

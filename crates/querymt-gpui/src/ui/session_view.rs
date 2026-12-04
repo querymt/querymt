@@ -2097,12 +2097,64 @@ fn render_delegate_content(call: &ToolCall, brief: &DelegateBrief, rc: &RenderCt
         })
 }
 
-/// Desktop `session-tool-session-pill`: arrow + delegate name; opens the
-/// delegated child session when the agent has reported it.
+/// What a delegate pill tells about its delegation: a link once the child
+/// session exists, otherwise the stage the agent reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PillState {
+    /// The child session is known: the pill opens it.
+    Linked,
+    /// The delegation waits for one of its session's delegation slots.
+    Queued,
+    /// The delegation holds a slot and its child session is not created yet.
+    Starting,
+    /// Nothing to open and no stage (an agent that does not report one, or a
+    /// delegation that ended without a child).
+    Inert,
+}
+
+impl PillState {
+    fn of(call: &ToolCall) -> Self {
+        if call.child_session.is_some() {
+            return Self::Linked;
+        }
+        match call.delegation_stage.as_deref() {
+            Some("queued") => Self::Queued,
+            Some("executing") => Self::Starting,
+            _ => Self::Inert,
+        }
+    }
+
+    /// The icon and text of a pill for `target`.
+    fn mark(self, target: &str) -> (IconName, String) {
+        match self {
+            Self::Queued => (IconName::Clock, format!("{target} · queued")),
+            Self::Starting => (IconName::Hourglass, format!("{target} · starting")),
+            Self::Linked | Self::Inert => (IconName::ArrowUpRight, target.to_owned()),
+        }
+    }
+
+    /// The tooltip of a pill: only a queued one explains itself.
+    fn tip(self) -> Option<&'static str> {
+        (self == Self::Queued).then_some(QUEUED_PILL_TIP)
+    }
+}
+
+/// Tooltip of a queued pill.
+const QUEUED_PILL_TIP: &str = "Waiting for a free delegation slot. This session runs at most \
+     [agent.delegation] max_parallel delegations at a time.";
+
+/// Desktop `session-tool-session-pill`: icon + delegate name. Once the agent
+/// reports the child session the pill opens it; before that it says whether
+/// the delegation is queued or starting, and a click on it does nothing (it
+/// does not toggle the card either).
 fn delegate_pill(call: &ToolCall, target: String, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
+    let state = PillState::of(call);
+    let (icon, label) = state.mark(&target);
+    let selector = format!("delegate-pill-{}", call.id);
     let pill = h_flex()
-        .id(SharedString::from(format!("delegate-pill-{}", call.id)))
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
         .flex_none()
         .gap_1()
         .px_2()
@@ -2112,10 +2164,19 @@ fn delegate_pill(call: &ToolCall, target: String, rc: &RenderCtx) -> AnyElement 
         .font_family(rc.mono.clone())
         .text_size(rc.mono_px(12.))
         .text_color(p.muted)
-        .child(kit::icon(IconName::ArrowUpRight, 12., p.muted))
-        .child(target.clone());
+        .child(kit::icon(icon, 12., p.muted))
+        .child(label);
     let Some(child) = call.child_session.clone() else {
-        return pill.into_any_element();
+        // No link: no hover state or pointer. Swallow the press and the click
+        // so the header's toggle does not run from the pill; the rest of the
+        // row still toggles.
+        return pill
+            .when_some(state.tip(), |el, tip| {
+                el.tooltip(move |window, cx| kit::wrap_tip(tip).build(window, cx))
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .into_any_element();
     };
     let (hover_bg, hover_fg) = (p.card_hover, p.text);
     let tip = format!("Open {target}");
@@ -8309,5 +8370,200 @@ mod command_tests {
             &[json!({ "type": "text", "text": "/compact keep X" })],
         );
         assert_eq!(super::activity(&view).0, "Sending prompt…");
+    }
+}
+
+#[cfg(test)]
+mod delegate_pill_tests {
+    use gpui_kit::AppContext as _;
+    use gpui_kit::assets::IconName;
+    use gpui_kit::test::TestWindowExt as _;
+    use serde_json::json;
+
+    use super::super::session_pane::{SessionPane, open_pane_for_test};
+    use super::{PillState, QUEUED_PILL_TIP};
+    use crate::session::SessionView;
+
+    /// A session with one delegate call `t1` to `coder` whose delegation shows
+    /// `stage` (`None`: the agent reports no stage), with no child session.
+    fn delegating(stage: Option<&str>) -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "delegate");
+        view.apply(
+            &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u1",
+            "content": { "type": "text", "text": "split the work" } }),
+        );
+        view.apply(&json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+            "title": "delegate", "status": "completed",
+            "rawInput": { "target_agent_id": "coder", "objective": "fix the build" } }));
+        if let Some(stage) = stage {
+            view.apply(
+                &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                "_meta": { "querymt": { "delegation": {
+                    "delegationId": "d1", "stage": stage } } } }),
+            );
+        }
+        // A running turn shows its tool rows.
+        view.phase = "running".into();
+        view
+    }
+
+    fn call_of(view: &SessionView) -> std::sync::Arc<crate::session::ToolCall> {
+        view.items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                crate::session::ItemKind::Work(entries) => Some(entries),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|entry| match entry {
+                crate::session::WorkEntry::Tool(call) => Some(call.clone()),
+                _ => None,
+            })
+            .expect("the delegate call")
+    }
+
+    fn open(
+        cx: &mut gpui_kit::TestAppContext,
+        view: SessionView,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<SessionPane>) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let (handle, pane) =
+            open_pane_for_test(cx, crate::store::automations::schedule_ui_fixture(), view);
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        (handle, pane)
+    }
+
+    fn shown(
+        pane: &gpui_kit::Entity<SessionPane>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Option<String> {
+        cx.update(|cx| {
+            pane.read(cx)
+                .current_ref(cx)
+                .map(|r| format!("{:?}", r.key))
+        })
+    }
+
+    // desktop-delegation-status / Queued delegation shows a queued pill
+    #[test]
+    fn queued_delegation_shows_a_queued_pill_text_and_tooltip() {
+        let call = call_of(&delegating(Some("queued")));
+        let state = PillState::of(&call);
+        assert_eq!(state, PillState::Queued);
+        let (icon, text) = state.mark("coder");
+        assert!(matches!(icon, IconName::Clock));
+        assert_eq!(text, "coder · queued");
+        let tip = state.tip().expect("a queued pill explains itself");
+        assert_eq!(tip, QUEUED_PILL_TIP);
+        assert!(tip.contains("[agent.delegation] max_parallel"), "{tip}");
+    }
+
+    #[gpui_kit::test]
+    fn queued_delegation_shows_a_queued_pill(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, delegating(Some("queued")));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("delegate-pill-t1").is_some(),
+            "the pill shows"
+        );
+    }
+
+    // desktop-delegation-status / Executing delegation without a child shows starting
+    #[test]
+    fn executing_delegation_without_a_child_shows_starting() {
+        let call = call_of(&delegating(Some("executing")));
+        let state = PillState::of(&call);
+        assert_eq!(state, PillState::Starting);
+        let (icon, text) = state.mark("coder");
+        assert!(matches!(icon, IconName::Hourglass));
+        assert_eq!(text, "coder · starting");
+        assert_eq!(state.tip(), None, "no link and nothing to explain");
+    }
+
+    #[test]
+    fn pills_without_a_stage_or_with_a_child_keep_their_look() {
+        let inert = call_of(&delegating(None));
+        assert_eq!(PillState::of(&inert), PillState::Inert);
+        let (icon, text) = PillState::Inert.mark("coder");
+        assert!(matches!(icon, IconName::ArrowUpRight));
+        assert_eq!(text, "coder");
+
+        let mut linked = delegating(Some("queued"));
+        linked.apply(
+            &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+            "content": [{ "type": "session", "sessionId": "c1" }] }),
+        );
+        let call = call_of(&linked);
+        assert_eq!(PillState::of(&call), PillState::Linked);
+        assert_eq!(PillState::Linked.mark("coder").1, "coder");
+        assert_eq!(PillState::Linked.tip(), None);
+    }
+
+    // desktop-delegation-status / Queued pill of a cancelled delegation
+    #[test]
+    fn queued_pill_of_a_cancelled_delegation() {
+        let mut view = delegating(Some("queued"));
+        assert_eq!(PillState::of(&call_of(&view)), PillState::Queued);
+
+        view.apply(
+            &json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+            "_meta": { "querymt": { "delegation": {
+                "delegationId": "d1", "stage": null } } } }),
+        );
+
+        let call = call_of(&view);
+        assert_eq!(call.delegation_stage, None);
+        let state = PillState::of(&call);
+        assert_eq!(state, PillState::Inert);
+        let (icon, text) = state.mark("coder");
+        assert!(matches!(icon, IconName::ArrowUpRight));
+        assert_eq!(text, "coder", "no `queued` any more");
+        assert_eq!(state.tip(), None, "no tooltip");
+    }
+
+    // desktop-delegation-status / Clicking a queued pill does not toggle the card
+    #[gpui_kit::test]
+    fn clicking_a_queued_pill_does_not_toggle_the_card(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, delegating(Some("queued")));
+        let before = shown(&pane, cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let pill = vcx
+            .debug_bounds("delegate-pill-t1")
+            .expect("the pill shows");
+        vcx.simulate_click(pill.center(), gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        drop(vcx);
+
+        assert!(
+            cx.update(|cx| !pane.read(cx).expanded.contains("t1")),
+            "the card stays collapsed"
+        );
+        assert_eq!(shown(&pane, cx), before, "the shown session is unchanged");
+    }
+
+    // desktop-delegation-status / Clicking the header row still toggles the card
+    #[gpui_kit::test]
+    fn clicking_the_header_row_still_toggles_the_card(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, delegating(Some("queued")));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let row = vcx.debug_bounds("tool-row-t1").expect("the row shows");
+        let pill = vcx
+            .debug_bounds("delegate-pill-t1")
+            .expect("the pill shows");
+        // On the row, away from the pill: on its icon at the left edge.
+        let spot = gpui_kit::point(row.origin.x + gpui_kit::px(10.), row.center().y);
+        assert!(!pill.contains(&spot), "the spot is outside the pill");
+        vcx.simulate_click(spot, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        drop(vcx);
+
+        assert!(
+            cx.update(|cx| pane.read(cx).expanded.contains("t1")),
+            "the card expands"
+        );
     }
 }

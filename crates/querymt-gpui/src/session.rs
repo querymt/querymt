@@ -248,6 +248,11 @@ pub struct ToolCall {
     pub synthesized: bool,
     /// Session a delegation spawned, once the agent reports it.
     pub child_session: Option<String>,
+    /// What a delegation of this call is doing while it has no child session:
+    /// `queued` (waits for a delegation slot) or `executing` (holds one, child
+    /// not created yet). `None` once a child is linked, and for agents that do
+    /// not report it.
+    pub delegation_stage: Option<String>,
 }
 
 /// Line counts of a diff: (added, removed).

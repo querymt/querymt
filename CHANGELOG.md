@@ -4,6 +4,19 @@
 
 ### Added
 
+- **A delegate tool call reports a delegation that has no child session yet
+  (additive).** For clients that advertise `subagents`, a `tool_call_update`
+  with `_meta.querymt.delegation` (`{ delegationId, stage }`, stage `queued`
+  while the delegation waits for a slot, `executing` once it holds one) is sent
+  on accept and on each stage change until the child is announced. A
+  delegation that ends without a child (fails, or is cancelled while it waits)
+  gets one last such update with `stage: null`; the tool call's status is not
+  changed. Load snapshots carry the same state in the new
+  `delegateToolCallUpdates` list (older snapshots decode as empty). ACP history
+  replay (`session/load` without a snapshot) does not carry the stage. The
+  `session` reference of a delegate
+  tool call is also no longer lost when the child was announced before its
+  tool call id was known.
 - **`delegation_cancelled` carries the reason of a runtime cancellation.** The
   event has an optional `reason`, omitted when the user cancelled and on older
   events, so older readers still parse it. A watchdog cancellation reads, for
@@ -439,6 +452,17 @@
 
 ### Behavior changes
 
+- **BREAKING: `[agent.delegation] max_parallel` limits delegations per parent
+  session, not per runtime.** Before, every session of a profile shared one set
+  of slots, so with the `coder-team` profile (`max_parallel = 2`) four busy
+  sessions made each other's delegations wait for minutes. Now one session
+  runs at most `max_parallel` delegations at once, further ones of that session
+  queue, and sessions never wait for each other. A delegate that delegates
+  counts as its own parent session. The deprecated `[quorum]
+  max_parallel_delegations` behaves the same. Key names, type, default (5) and
+  validation are unchanged and no config edit is needed. More delegations can
+  run at once across sessions, so provider load and rate limits can rise; lower
+  `max_parallel` for a stricter limit.
 - **MCP servers a client attaches are no longer hidden by the agent's `tools`
   allow-list.** A client-supplied server whose name no agent-provided server
   uses has its tools and skills offered although `tools` does not list them

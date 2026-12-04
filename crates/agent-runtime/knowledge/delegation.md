@@ -24,7 +24,8 @@ fields are described in the agent-config note; user documentation is
 - `DelegationOrchestrator`: built by `DelegationOrchestrator::new(&root, roster, &settings, cwd)`
   for one root (held as a `Weak<LocalAgentHandle>`; event sink, store, tool registry and hooks
   are the root's). Listens for delegation events on the `EventFanout` (`start_listening`), owns
-  the map of active delegations and a semaphore sized by `max_parallel_delegations`. Optional
+  the map of active delegations and `DelegationSlots`: one semaphore per parent session, each
+  sized by `max_parallel_delegations`, created on demand and dropped when idle. Optional
   parts are added with builder methods (`with_summarizer`, `with_budget_cap`,
   `with_budget_pricing`, ...).
 - `DelegationOrchestratorConfig`: `cwd`, `run_verification`, `wait_policy`,
@@ -57,7 +58,10 @@ On `DelegationRequested` (`handle_envelope`):
 3. The target must be registered with a handle, otherwise the delegation fails.
 4. A task is spawned but waits on a start signal until it is registered in
    `active_delegations`; if shutdown began meanwhile it is aborted and failed. Then it takes a
-   semaphore permit, so delegations beyond `max_parallel_delegations` queue.
+   permit from its parent session's semaphore, so delegations of one session beyond
+   `max_parallel_delegations` queue per session; sessions never wait for each other, and a
+   delegate that delegates is its own parent session. A drop guard in the task removes the
+   session's idle semaphore from the map on every exit path.
 
 ## Execution (`execute_delegation`)
 

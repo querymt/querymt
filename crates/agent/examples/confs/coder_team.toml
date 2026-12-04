@@ -87,6 +87,7 @@ wait_policy = "all"
 wait_timeout_secs = 600
 cancel_grace_secs = 5
 # Parallel coders repeat the whole discovery and their merges can conflict.
+# The limit is per orchestrator session: other sessions have their own slots.
 max_parallel = 2
 verification = true
 
