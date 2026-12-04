@@ -37,7 +37,11 @@ jobs:
         uses: ./.github/actions/rust-setup
         with:
           components: clippy
-          cache-key: querymt-clippy
+          # sccache-first: only the cargo registry is cached here, under one key
+          # shared by every job with this setting, instead of a 1-2.5 GB target/
+          # tarball per job. Compiled crates come from sccache.
+          cache-key: small-crates
+          cache-targets: "false"
 
       - name: Run Clippy
         run: cargo clippy --package querymt --all-targets --all-features -- -D warnings

@@ -19,11 +19,22 @@ permissions:
   packages: write
   id-token: write
 
+concurrency:
+  # One publish at a time per workflow and ref. A newer push to main replaces any
+  # run still waiting, but never cancels one that is already building (these
+  # jobs take up to two hours). Tag builds have their own ref, so they are not
+  # affected.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
+      # Keep the publish builds from filling the concurrent-job pool (20 on the
+      # Free plan) and queueing every pull request behind them.
+      max-parallel: 4
       matrix:
         include:
           # ── Linux ───────────────────────────────────────────────────────

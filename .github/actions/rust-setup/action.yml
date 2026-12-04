@@ -18,6 +18,22 @@ inputs:
     description: Cache compiler output with sccache ("true" or "false")
     required: false
     default: "true"
+  cache-targets:
+    description: >
+      Store the third-party `target/` directory in the rust-cache entry ("true"
+      or "false"). With "false" the entry only holds the cargo registry and git
+      downloads (small), and compiled crates come from sccache alone. Use it for
+      jobs whose compile output sccache serves well: one shared key then stores
+      the registry once instead of a 1-2.5 GB `target/` tarball per job.
+    required: false
+    default: "true"
+  save-cache:
+    description: >
+      Allow this job to save the rust-cache entry on the default branch ("true"
+      or "false"). Use "false" for matrix jobs that share a key and would all
+      try to save the same entry: let only one of them write it.
+    required: false
+    default: "true"
 
 runs:
   using: composite
@@ -58,4 +74,5 @@ runs:
       uses: swatinem/rust-cache@v2
       with:
         shared-key: ${{ inputs.cache-key }}
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        cache-targets: ${{ inputs.cache-targets }}
+        save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}

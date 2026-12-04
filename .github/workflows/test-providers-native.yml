@@ -115,6 +115,9 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: native-izwi
+          # Only the default branch writes the cache: PR copies (these are big C++
+          # builds) crowd out the shared caches in the repository's 10 GB quota.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
@@ -177,6 +180,9 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: native-llama-cpp
+          # Only the default branch writes the cache: PR copies (these are big C++
+          # builds) crowd out the shared caches in the repository's 10 GB quota.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
@@ -233,6 +239,9 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: native-mrs
+          # Only the default branch writes the cache: PR copies (these are big C++
+          # builds) crowd out the shared caches in the repository's 10 GB quota.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
