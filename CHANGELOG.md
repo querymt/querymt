@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- **BREAKING (ACP behavior): `/compact` on an empty conversation, or blocked by
+  a `pre_compaction` hook, answers with an agent message update, not a
+  `notice`.** The update carries `_meta.querymt.slashCommand` (and
+  `slashCommandError` `blocked_by_hook` when a hook blocked it), arrives before
+  the prompt response and reaches every client, not only those that advertise
+  notices. It is transient and not replayed. Clients that read these two
+  outcomes from `notice` (querymt-desktop) must read the message update
+  instead.
+
 ### Added
 
 - **`delegation_cancelled` carries the reason of a runtime cancellation.** The

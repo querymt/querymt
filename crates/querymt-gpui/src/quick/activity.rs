@@ -160,7 +160,7 @@ pub(crate) fn observe(view: &SessionView, key: &SessionKey, request_pending: boo
     let mut stream_seen = false;
     for item in view.items.iter().rev() {
         match &item.kind {
-            ItemKind::User { .. } => break,
+            ItemKind::User { .. } | ItemKind::Command { .. } => break,
             ItemKind::Notice { error: true, .. } => observation.errors += 1,
             ItemKind::Agent { text } if !stream_seen => {
                 stream_seen = true;
@@ -549,6 +549,33 @@ mod tests {
             .stream
             .expect("reasoning streams");
         assert_eq!((more.part, more.len), (thought.part, 6));
+    }
+
+    #[test]
+    fn error_before_a_command_row_is_not_current() {
+        let key = SessionKey::new("agent", "s");
+        let mut view = SessionView::new("agent", "s", "/w", "S");
+        chunk(&mut view, "user_message_chunk", "hello");
+        chunk(&mut view, "agent_message_chunk", "partial");
+        view.push_notice("The provider failed.", true);
+        assert_eq!(observe(&view, &key, false).errors, 1, "current before");
+
+        view.apply(&serde_json::json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": "[]" },
+            "_meta": { "querymt": { "slashCommand": {
+                "name": "worktree", "arguments": "list",
+                "source": "builtin", "effect": "action" } } }
+        }));
+        assert!(
+            view.items
+                .iter()
+                .any(|i| matches!(i.kind, ItemKind::Command { .. })),
+            "the command row was added"
+        );
+        let seen = observe(&view, &key, false);
+        assert_eq!(seen.errors, 0, "no current error");
+        assert_eq!(seen.stream, None, "output before it is not streaming");
     }
 
     #[test]

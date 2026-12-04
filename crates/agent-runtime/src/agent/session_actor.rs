@@ -48,14 +48,7 @@ use tracing::{Instrument, info_span, instrument};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use uuid::Uuid;
 
-fn client_prompt_id_from_meta(meta: Option<&crate::acp::protocol::Meta>) -> Option<String> {
-    meta.and_then(|meta| meta.get("querymt"))
-        .and_then(serde_json::Value::as_object)
-        .and_then(|querymt| querymt.get("client_prompt_id"))
-        .and_then(serde_json::Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(ToOwned::to_owned)
-}
+use crate::slash_commands::builtin::client_prompt_id_from_meta;
 
 fn parse_transport_model_id(model_id: &str, fallback_provider: &str) -> (String, String) {
     if let Some(slash_pos) = model_id.find('/') {
@@ -4522,13 +4515,7 @@ async fn execute_prompt_inner_unboxed(
                     &mut turn,
                     crate::agent::execution::TRIGGER_MANUAL,
                     instructions,
-                    Some(querymt_agent_core::events::SlashCommandRecord {
-                        name: command.builtin.command_name().to_string(),
-                        arguments: command.args.clone(),
-                        source: querymt_agent_core::events::SlashCommandSource::Builtin,
-                        effect: querymt_agent_core::events::SlashCommandEffect::Action,
-                        client_prompt_id: client_prompt_id.clone(),
-                    }),
+                    Some(command.record(client_prompt_id.clone())),
                     unresolved,
                 )
                 .await
@@ -4540,12 +4527,14 @@ async fn execute_prompt_inner_unboxed(
                     .with_usage(turn_usage(&usage_cycle)),
             ),
             Ok(crate::agent::execution::CompactionOutcome::Blocked { message }) => {
+                // The outcome has no compaction to carry the record, so a
+                // reply does, on the ordered stream before the response.
                 config.emit_event(
                     &session_id,
-                    AgentEventKind::HookNotice {
-                        event_name: "PreCompaction".to_string(),
-                        message,
-                        is_error: false,
+                    AgentEventKind::SlashCommandReply {
+                        slash_command: command.record(client_prompt_id.clone()),
+                        text: message,
+                        code: Some("blocked_by_hook".to_string()),
                     },
                 );
                 Ok(
@@ -4566,10 +4555,10 @@ async fn execute_prompt_inner_unboxed(
             Ok(crate::agent::execution::CompactionOutcome::NothingToCompact) => {
                 config.emit_event(
                     &session_id,
-                    AgentEventKind::HookNotice {
-                        event_name: "Compact".to_string(),
-                        message: "Nothing to compact: the conversation is empty".to_string(),
-                        is_error: false,
+                    AgentEventKind::SlashCommandReply {
+                        slash_command: command.record(client_prompt_id.clone()),
+                        text: "Nothing to compact: the conversation is empty".to_string(),
+                        code: None,
                     },
                 );
                 Ok(
@@ -10171,5 +10160,153 @@ mod tests {
         assert_eq!(record.name, "needs-input");
         assert_eq!(record.arguments, "");
         assert!(blocks[0].1.contains("Handle "), "{}", blocks[0].1);
+    }
+
+    fn compact_record(
+        arguments: &str,
+        client_prompt_id: &str,
+    ) -> querymt_agent_core::events::SlashCommandRecord {
+        querymt_agent_core::events::SlashCommandRecord {
+            name: "compact".into(),
+            arguments: arguments.into(),
+            source: querymt_agent_core::events::SlashCommandSource::Builtin,
+            effect: querymt_agent_core::events::SlashCommandEffect::Action,
+            client_prompt_id: Some(client_prompt_id.into()),
+        }
+    }
+
+    /// The `SlashCommandReply` events of `events`, as (record, text, code).
+    fn slash_replies(
+        events: &[AgentEventKind],
+    ) -> Vec<(
+        querymt_agent_core::events::SlashCommandRecord,
+        String,
+        Option<String>,
+    )> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEventKind::SlashCommandReply {
+                    slash_command,
+                    text,
+                    code,
+                } => Some((slash_command.clone(), text.clone(), code.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn assert_no_compaction_or_notice(events: &[AgentEventKind]) {
+        assert!(
+            !events.iter().any(|event| matches!(
+                event,
+                AgentEventKind::CompactionStart { .. }
+                    | AgentEventKind::CompactionEnd { .. }
+                    | AgentEventKind::HookNotice { .. }
+            )),
+            "no compaction and no notice: {events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn compact_on_an_empty_conversation_replies() {
+        let (fixture, session) = slash_fixture().await;
+        let events =
+            prompt_events(&fixture, &session, vec![text_block("/compact")], Some("c1")).await;
+
+        let replies = slash_replies(&events);
+        assert_eq!(replies.len(), 1, "{events:?}");
+        let (record, text, code) = &replies[0];
+        assert_eq!(*record, compact_record("", "c1"));
+        assert!(text.contains("Nothing to compact"), "{text}");
+        assert_eq!(*code, None);
+        assert_no_compaction_or_notice(&events);
+        // Inside the run, before it completes.
+        let reply_at = events
+            .iter()
+            .position(|e| matches!(e, AgentEventKind::SlashCommandReply { .. }))
+            .unwrap();
+        let started_at = events
+            .iter()
+            .position(|e| matches!(e, AgentEventKind::RunStarted { .. }))
+            .expect("the command runs inside a run");
+        assert!(started_at < reply_at, "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn compact_blocked_by_a_hook_replies() {
+        let command =
+            "cat > /dev/null; printf '%s' '{\"decision\":\"block\",\"reason\":\"too risky\"}'";
+        let config = serde_json::json!({
+            "enabled": true,
+            "pre_compaction": [{"hooks": [{
+                "type": "command", "command": command, "timeout_sec": 5
+            }]}],
+        });
+        let hooks = crate::hooks::Hooks::new(serde_json::from_value(config).unwrap()).unwrap();
+        let fixture =
+            crate::test_utils::UndoTestFixture::with_provider_and_hooks(text_provider(), hooks)
+                .await
+                .unwrap();
+        let session = fixture.create_session().await.unwrap();
+        crate::agent::undo_integration_tests::bind_mock_llm(&fixture, &session)
+            .await
+            .unwrap();
+        // History must exist or `/compact` has nothing to compact.
+        fixture
+            .prompt_to_completion(&session, "hello")
+            .await
+            .unwrap();
+
+        let events = prompt_events(
+            &fixture,
+            &session,
+            vec![text_block("/compact keep X")],
+            Some("c2"),
+        )
+        .await;
+
+        let replies = slash_replies(&events);
+        assert_eq!(replies.len(), 1, "{events:?}");
+        let (record, text, code) = &replies[0];
+        assert_eq!(*record, compact_record("keep X", "c2"));
+        assert!(text.contains("too risky"), "{text}");
+        assert_eq!(code.as_deref(), Some("blocked_by_hook"));
+        assert_no_compaction_or_notice(&events);
+    }
+
+    #[tokio::test]
+    async fn failed_command_prompt_carries_no_record() {
+        use crate::send_agent::SendAgent;
+        let (fixture, session) = slash_fixture().await;
+        let mut events = fixture.handle.config.subscribe_events();
+        let image = crate::acp::protocol::ContentBlock::Image(
+            crate::acp::protocol::ImageContent::new("AQID", "image/png"),
+        );
+        let request = crate::acp::protocol::PromptRequest::new(
+            session.clone(),
+            vec![text_block("/compact"), image],
+        )
+        .meta(client_prompt_meta("c3"));
+        let result = SendAgent::prompt(&fixture.handle, request).await;
+        assert!(result.is_err(), "the prompt fails: {result:?}");
+
+        fixture
+            .handle
+            .config
+            .event_sink
+            .session_stream(&session)
+            .flush()
+            .await;
+        while let Ok(envelope) = events.try_recv() {
+            if envelope.session_id() != session {
+                continue;
+            }
+            let json = serde_json::to_string(envelope.kind()).unwrap();
+            assert!(
+                !json.contains("slash_command"),
+                "no event carries a record: {json}"
+            );
+        }
     }
 }

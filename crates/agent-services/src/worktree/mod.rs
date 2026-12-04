@@ -81,12 +81,12 @@ pub use lifecycle::{RemovalReport, WorkspaceManager, WorkspaceStatus};
 pub use lock::{admin_lock_path, with_admin_lock};
 pub use ops::{
     Announcement, ArchiveOutcome, FollowUp, FollowUpOutcome, HandoffHost, HandoffOptions,
-    HandoffSummary, IsolatedSessionSpawner, MergeOptions, MergeOutcome, OwnerHost, PendingHandoff,
-    RemoveOutcome, RetireOutcome, WorkspaceTarget, WorktreeCreateRequest, WorktreeCreateResponse,
-    WorktreeFollowUpError, WorktreeHandoffResponse, WorktreeListResponse, WorktreeMergeResponse,
-    WorktreeOpError, WorktreeOps, WorktreePublishResponse, WorktreeRecoverResponse,
-    WorktreeRemoveResponse, WorktreeResultEntry, WorktreeResultResponse, WorktreeStatusResponse,
-    WorktreeSummary,
+    HandoffSummary, IsolatedSessionSpawner, Issuer, MergeOptions, MergeOutcome, OwnerHost,
+    PendingHandoff, RemoveOutcome, RetireOutcome, WorkspaceTarget, WorktreeCreateRequest,
+    WorktreeCreateResponse, WorktreeFollowUpError, WorktreeHandoffResponse, WorktreeListResponse,
+    WorktreeMergeResponse, WorktreeOpError, WorktreeOps, WorktreePublishResponse,
+    WorktreeRecoverResponse, WorktreeRemoveResponse, WorktreeResultEntry, WorktreeResultResponse,
+    WorktreeStatusResponse, WorktreeSummary,
 };
 pub use protect::IndexLock;
 pub use querymt_agent_core::worktree::repository::WorkspaceRepository;

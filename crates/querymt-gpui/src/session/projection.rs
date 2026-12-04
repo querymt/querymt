@@ -20,11 +20,12 @@ use querymt_agent_session_core::view::{ChangeReport, RunState, SessionHeader, Sl
 use querymt_agent_session_core::{SessionCore, TurnRef};
 use serde_json::Value;
 
+use super::commands::{CommandTraits, recognise};
 use super::overlay::{Notice, Overlay};
 use super::{
-    Compaction, CompactionStatus, ContentFetch, Diff, Item, ItemKind, PendingInput, PlanEntry,
-    Thought, ToolCall, UndoFrame, UserCommand, WorkEntry, content_text, diff_stats, prompt_parts,
-    synthesized_diffs,
+    CommandState, Compaction, CompactionStatus, ContentFetch, Diff, Item, ItemKind, PendingInput,
+    PlanEntry, Thought, ToolCall, UndoFrame, UserCommand, WorkEntry, content_text, diff_stats,
+    prompt_parts, synthesized_diffs,
 };
 use crate::usage::{Accounting, Breakdown, TokenUsage};
 
@@ -259,7 +260,13 @@ impl Projection {
             .into_iter()
             .cloned()
             .collect();
-            let rows = project_turn(&mut self.cache, &self.overlay.fetches, &notices, turn);
+            let rows = project_turn(
+                &mut self.cache,
+                &self.overlay.fetches,
+                &notices,
+                &self.core.header().available_commands,
+                turn,
+            );
             let start: usize = self.lead + self.slices[..at].iter().map(|s| s.len).sum::<usize>();
             let old = self.slices[at].len;
             let revision = turn.revision();
@@ -319,7 +326,13 @@ impl Projection {
                             .into_iter()
                             .cloned()
                             .collect();
-                    project_turn(&mut self.cache, &self.overlay.fetches, &notices, turn)
+                    project_turn(
+                        &mut self.cache,
+                        &self.overlay.fetches,
+                        &notices,
+                        &self.core.header().available_commands,
+                        turn,
+                    )
                 }
             };
             self.slices.push(TurnSlice {
@@ -572,6 +585,7 @@ fn project_turn(
     cache: &mut Cache,
     fetches: &HashMap<String, ContentFetch>,
     notices: &[Notice],
+    commands: &[SlashCommandView],
     turn: TurnRef<'_>,
 ) -> Vec<Item> {
     let mut rows = Vec::new();
@@ -580,6 +594,10 @@ fn project_turn(
         match &entry.kind {
             EntryKind::UserMessage(message) => {
                 work.flush(&mut rows);
+                if let Some(row) = pending_command_row(entry, message, commands) {
+                    rows.push(row);
+                    continue;
+                }
                 let blocks: Vec<Value> = message
                     .blocks
                     .iter()
@@ -664,6 +682,23 @@ fn project_turn(
                         compaction,
                         cache.interrupted.get(&entry.id) == Some(&entry.revision),
                     ))),
+                });
+            }
+            EntryKind::CommandReply(reply) => {
+                work.flush(&mut rows);
+                rows.push(Item {
+                    key: entry.id.clone(),
+                    rev: entry.revision,
+                    kind: ItemKind::Command {
+                        name: reply.slash_command.name.clone(),
+                        arguments: reply.slash_command.arguments.clone(),
+                        output: indent_json(&reply.text),
+                        state: if reply.code.is_some() {
+                            CommandState::Failed
+                        } else {
+                            CommandState::Done
+                        },
+                    },
                 });
             }
             // The core may add entry kinds; an unknown one has no row.
@@ -824,6 +859,64 @@ fn build_tool_call(entry: &ToolCallEntry) -> ToolCall {
         }
     }
     call
+}
+
+/// Output that parses as a JSON object or array, indented; any other text,
+/// a bare JSON number or string included, as it is.
+fn indent_json(text: &str) -> String {
+    match serde_json::from_str::<Value>(text) {
+        Ok(value @ (Value::Object(_) | Value::Array(_))) => {
+            serde_json::to_string_pretty(&value).unwrap_or_else(|_| text.to_owned())
+        }
+        _ => text.to_owned(),
+    }
+}
+
+/// A prompt this client sent that the agent has not answered (pending) or
+/// that failed, when it names an advertised command that is an action: a
+/// command row in progress, or failed with the error. A command without a
+/// descriptor stays a prompt bubble. The catalog is the one known when the
+/// row is built; a confirmed message is never recognised from its text.
+fn pending_command_row(
+    entry: &Entry,
+    message: &querymt_agent_session_core::entry::UserMessage,
+    commands: &[SlashCommandView],
+) -> Option<Item> {
+    if message.status == PromptStatus::Sent {
+        return None;
+    }
+    let blocks: Vec<Value> = message
+        .blocks
+        .iter()
+        .filter_map(|b| serde_json::to_value(b).ok())
+        .collect();
+    let (text, _) = prompt_parts(&blocks);
+    let command = recognise(&text, commands)?;
+    if !CommandTraits::of(command).is_action() {
+        return None;
+    }
+    let rest = text.trim_start().strip_prefix('/')?;
+    let word = rest.split(char::is_whitespace).next().unwrap_or("");
+    let (state, output) = match message.status {
+        PromptStatus::Failed => (
+            CommandState::Failed,
+            message
+                .error
+                .clone()
+                .unwrap_or_else(|| "Failed to send the prompt.".into()),
+        ),
+        _ => (CommandState::Running, String::new()),
+    };
+    Some(Item {
+        key: entry.id.clone(),
+        rev: entry.revision,
+        kind: ItemKind::Command {
+            name: command.name.trim_start_matches('/').to_owned(),
+            arguments: rest[word.len()..].trim().to_owned(),
+            output,
+            state,
+        },
+    })
 }
 
 /// `/name arguments`, as the user typed it.
@@ -1450,6 +1543,287 @@ mod tests {
             ),
         ]);
         assert_eq!(compaction_of(&p).requested, None);
+    }
+
+    /// An `available_commands_update` with `(name, effect)`; an absent effect
+    /// is a command without a descriptor.
+    fn catalog(commands: &[(&str, Option<&str>)]) -> SessionInput {
+        let list: Vec<Value> = commands
+            .iter()
+            .map(|(name, effect)| {
+                let mut command = json!({ "name": name, "description": "" });
+                if let Some(effect) = effect {
+                    command["_meta"] = json!({ "querymt": {
+                        "source": "builtin", "effect": effect } });
+                }
+                command
+            })
+            .collect();
+        live(json!({ "sessionUpdate": "available_commands_update",
+                     "availableCommands": list }))
+    }
+
+    fn sending_text(id: &str, text: &str) -> SessionInput {
+        serde_json::from_value(json!({ "type": "prompt_optimistic", "data": {
+            "client_prompt_id": id, "blocks": [{ "type": "text", "text": text }],
+            "at_ms": 5 } }))
+        .expect("prompt_optimistic input")
+    }
+
+    fn command_reply(
+        name: &str,
+        arguments: &str,
+        prompt: Option<&str>,
+        text: &str,
+        code: Option<&str>,
+    ) -> SessionInput {
+        let mut command = record(name, arguments, "builtin", "action");
+        if let Some(prompt) = prompt {
+            command["clientPromptId"] = json!(prompt);
+        }
+        let mut querymt = json!({ "slashCommand": command });
+        if let Some(code) = code {
+            querymt["slashCommandError"] = json!(code);
+        }
+        live(json!({ "sessionUpdate": "agent_message_chunk",
+                     "content": { "type": "text", "text": text },
+                     "_meta": { "querymt": querymt } }))
+    }
+
+    type CommandRow = (String, String, String, CommandState);
+
+    fn command_rows(p: &Projection) -> Vec<CommandRow> {
+        p.items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                ItemKind::Command {
+                    name,
+                    arguments,
+                    output,
+                    state,
+                } => Some((name.clone(), arguments.clone(), output.clone(), *state)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn has_agent_row(p: &Projection) -> bool {
+        p.items
+            .iter()
+            .any(|i| matches!(i.kind, ItemKind::Agent { .. }))
+    }
+
+    #[test]
+    fn worktree_list_and_its_output() {
+        let mut p = Projection::new("s1");
+        p.feed(&[
+            catalog(&[("worktree", Some("action"))]),
+            sending_text("c1", "/worktree list"),
+            command_reply(
+                "worktree",
+                "list",
+                Some("c1"),
+                r#"{"worktrees":[{"id":"w1"}]}"#,
+                None,
+            ),
+        ]);
+        assert_eq!(
+            command_rows(&p),
+            vec![(
+                "worktree".to_owned(),
+                "list".to_owned(),
+                "{\n  \"worktrees\": [\n    {\n      \"id\": \"w1\"\n    }\n  ]\n}".to_owned(),
+                CommandState::Done
+            )]
+        );
+        assert!(user_rows(&p).is_empty(), "no prompt bubble");
+        assert!(!has_agent_row(&p), "no assistant reply");
+    }
+
+    #[test]
+    fn refused_command() {
+        let mut p = Projection::new("s1");
+        p.feed(&[
+            catalog(&[("worktree", Some("action"))]),
+            sending_text("c1", "/worktree archive"),
+            command_reply(
+                "worktree",
+                "archive",
+                Some("c1"),
+                "The owner is busy.",
+                Some("owner_active"),
+            ),
+        ]);
+        assert_eq!(
+            command_rows(&p),
+            vec![(
+                "worktree".to_owned(),
+                "archive".to_owned(),
+                "The owner is busy.".to_owned(),
+                CommandState::Failed
+            )]
+        );
+        assert!(user_rows(&p).is_empty());
+    }
+
+    #[test]
+    fn reply_stored_by_the_agent_survives_a_reload() {
+        let mut live_view = Projection::new("s1");
+        live_view.feed(&[
+            catalog(&[("worktree", Some("action"))]),
+            sending_text("c1", "/worktree publish"),
+            command_reply("worktree", "publish", Some("c1"), "published", None),
+        ]);
+        let mut reloaded = Projection::new("s1");
+        reloaded.feed(&[snapshot(
+            vec![history_event(
+                1,
+                "worktree_command_completed",
+                json!({ "id": "c1", "command": "publish", "text": "published",
+                        "slash_command": record("worktree", "publish", "builtin", "action") }),
+            )],
+            json!({}),
+        )]);
+        assert_eq!(command_rows(&reloaded).len(), 1);
+        assert_eq!(command_rows(&reloaded), command_rows(&live_view));
+        assert!(!has_agent_row(&reloaded));
+    }
+
+    #[test]
+    fn reply_the_agent_does_not_store_is_gone_after_a_reload() {
+        let mut p = Projection::new("s1");
+        p.feed(&[
+            catalog(&[("worktree", Some("action"))]),
+            sending_text("c1", "/worktree list"),
+            command_reply("worktree", "list", Some("c1"), "[]", None),
+        ]);
+        assert_eq!(command_rows(&p).len(), 1);
+        p.feed(&[snapshot(
+            vec![history_event(
+                1,
+                "prompt_received",
+                json!({ "content": "hello", "message_id": "u1" }),
+            )],
+            json!({}),
+        )]);
+        assert!(command_rows(&p).is_empty());
+        assert!(!has_agent_row(&p));
+    }
+
+    #[test]
+    fn compact_on_an_empty_conversation() {
+        let mut p = Projection::new("s1");
+        p.feed(&[
+            catalog(&[("compact", Some("action"))]),
+            sending_text("c1", "/compact"),
+            command_reply("compact", "", Some("c1"), "Nothing to compact.", None),
+        ]);
+        assert_eq!(
+            command_rows(&p),
+            vec![(
+                "compact".to_owned(),
+                String::new(),
+                "Nothing to compact.".to_owned(),
+                CommandState::Done
+            )]
+        );
+        assert!(user_rows(&p).is_empty());
+    }
+
+    #[test]
+    fn plain_output_is_shown_as_it_is() {
+        for text in ["42", "\"quoted\"", "No worktrees.", "{not json", "null"] {
+            let mut p = Projection::new("s1");
+            p.feed(&[command_reply("worktree", "list", None, text, None)]);
+            assert_eq!(command_rows(&p)[0].2, text);
+        }
+    }
+
+    #[test]
+    fn pending_action_command() {
+        let mut p = Projection::new("s1");
+        p.feed(&[
+            catalog(&[("worktree", Some("action"))]),
+            sending_text("c1", "/worktree list"),
+        ]);
+        assert_eq!(
+            command_rows(&p),
+            vec![(
+                "worktree".to_owned(),
+                "list".to_owned(),
+                String::new(),
+                CommandState::Running
+            )]
+        );
+        assert!(user_rows(&p).is_empty());
+    }
+
+    #[test]
+    fn pending_prompt_command() {
+        let mut p = Projection::new("s1");
+        p.feed(&[
+            catalog(&[("explain", Some("prompt"))]),
+            sending_text("c1", "/explain closures"),
+        ]);
+        assert!(command_rows(&p).is_empty());
+        assert_eq!(user_rows(&p), vec![("/explain closures".to_owned(), None)]);
+    }
+
+    #[test]
+    fn failed_action_command() {
+        let mut p = Projection::new("s1");
+        p.feed(&[
+            catalog(&[("worktree", Some("action"))]),
+            sending_text("c1", "/worktree list"),
+            SessionInput::PromptFailed {
+                client_prompt_id: "c1".into(),
+                message: "connection lost".into(),
+            },
+        ]);
+        assert_eq!(
+            command_rows(&p),
+            vec![(
+                "worktree".to_owned(),
+                "list".to_owned(),
+                "connection lost".to_owned(),
+                CommandState::Failed
+            )]
+        );
+        assert!(user_rows(&p).is_empty());
+    }
+
+    #[test]
+    fn pending_command_without_a_descriptor() {
+        let mut p = Projection::new("s1");
+        p.feed(&[
+            catalog(&[("worktree", None)]),
+            sending_text("c1", "/worktree list"),
+        ]);
+        assert!(command_rows(&p).is_empty());
+        assert_eq!(user_rows(&p), vec![("/worktree list".to_owned(), None)]);
+    }
+
+    #[test]
+    fn compact_shows_no_prompt_bubble() {
+        let mut p = Projection::new("s1");
+        p.feed(&[
+            catalog(&[("compact", Some("action"))]),
+            sending_text("c1", "/compact keep the API decisions"),
+        ]);
+        assert_eq!(command_rows(&p).len(), 1, "pending: a command row");
+        p.feed(&[live(
+            json!({ "sessionUpdate": "compaction_update", "compactionId": "k1",
+                     "status": "in_progress",
+                     "_meta": { "querymt": { "slashCommand": {
+                         "name": "compact", "arguments": "keep the API decisions",
+                         "source": "builtin", "effect": "action", "clientPromptId": "c1" } } } }),
+        )]);
+        assert_eq!(
+            compaction_of(&p).requested.as_deref(),
+            Some("keep the API decisions")
+        );
+        assert!(user_rows(&p).is_empty());
+        assert!(command_rows(&p).is_empty());
     }
 
     #[test]

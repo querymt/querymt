@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use querymt_agent_session_core::input::SessionInput;
 
 use super::projection::Projection;
-use super::{CompactionStatus, Item, ItemKind, WorkEntry};
+use super::{CommandState, CompactionStatus, Item, ItemKind, WorkEntry};
 
 /// What a row shows, independent of keys and revisions.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +25,7 @@ enum Row {
         local: bool,
     },
     /// A user message the agent recorded as a slash command. (`Command` is
-    /// kept for the command rows `add-slash-command-replies` adds.)
+    /// a command row: a reply, or an action command being sent.)
     UserCommand {
         text: String,
         local: bool,
@@ -46,6 +46,12 @@ enum Row {
         after: Option<u64>,
     },
     Notice(String),
+    Command {
+        name: String,
+        arguments: String,
+        output: String,
+        state: &'static str,
+    },
 }
 
 fn rows(items: &[Item]) -> Vec<Row> {
@@ -87,6 +93,21 @@ fn rows(items: &[Item]) -> Vec<Row> {
                 }
             }
             ItemKind::Notice { text, .. } => out.push(Row::Notice(text.clone())),
+            ItemKind::Command {
+                name,
+                arguments,
+                output,
+                state,
+            } => out.push(Row::Command {
+                name: name.clone(),
+                arguments: arguments.clone(),
+                output: output.clone(),
+                state: match state {
+                    CommandState::Running => "running",
+                    CommandState::Done => "done",
+                    CommandState::Failed => "failed",
+                },
+            }),
             ItemKind::Compaction(c) => out.push(Row::Compaction {
                 status: match c.status {
                     CompactionStatus::InProgress => "in_progress",
@@ -420,6 +441,39 @@ mod gpui_fixtures {
                 ]],
             ),
             (
+                "commands: a worktree reply replaces its prompt",
+                vec![vec![
+                    live(json!({ "sessionUpdate": "available_commands_update",
+                        "availableCommands": [
+                            { "name": "worktree", "description": "",
+                              "_meta": { "querymt": { "source": "builtin", "effect": "action" } } }
+                        ] })),
+                    optimistic("p1", "/worktree list"),
+                    live(json!({ "sessionUpdate": "agent_message_chunk",
+                        "content": { "type": "text", "text": "{\"worktrees\":[]}" },
+                        "_meta": { "querymt": { "slashCommand": {
+                            "name": "worktree", "arguments": "list", "source": "builtin",
+                            "effect": "action", "clientPromptId": "p1" } } } })),
+                    live(json!({ "sessionUpdate": "agent_message_chunk",
+                        "content": { "type": "text", "text": "Owner is busy." },
+                        "_meta": { "querymt": { "slashCommandError": "owner_active",
+                            "slashCommand": {
+                            "name": "worktree", "arguments": "archive", "source": "builtin",
+                            "effect": "action" } } } })),
+                ]],
+            ),
+            (
+                "commands: a pending action command is a running row",
+                vec![vec![
+                    live(json!({ "sessionUpdate": "available_commands_update",
+                        "availableCommands": [
+                            { "name": "compact", "description": "",
+                              "_meta": { "querymt": { "source": "builtin", "effect": "action" } } }
+                        ] })),
+                    optimistic("p1", "/compact keep the plan"),
+                ]],
+            ),
+            (
                 "history: older page is prepended in order",
                 vec![
                     vec![snapshot(
@@ -609,7 +663,7 @@ mod tests {
     #[test]
     fn golden_fixtures() {
         let ported = gpui_fixtures::all();
-        assert_eq!(ported.len(), 16, "every ported gpui scenario runs");
+        assert_eq!(ported.len(), 18, "every ported gpui scenario runs");
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/session");
         let update = std::env::var_os("UPDATE_GOLDEN").is_some();
         let mut failures = Vec::new();

@@ -24,6 +24,8 @@ type Announced = (String, Option<ArchiveMerge>, Option<ArchiveRemoval>);
 struct TestHost {
     busy: std::sync::Mutex<HashSet<String>>,
     announced: std::sync::Mutex<Vec<Announced>>,
+    /// The record each `announce_archived` call carried, in call order.
+    records: std::sync::Mutex<Vec<Option<SlashCommandRecord>>>,
     source_cwd: std::sync::Mutex<Option<PathBuf>>,
 }
 
@@ -70,9 +72,11 @@ impl OwnerHost for TestHost {
         owner: &str,
         _workspace_id: &str,
         _by_session_id: Option<&str>,
+        slash_command: Option<&SlashCommandRecord>,
         removal: Option<ArchiveRemoval>,
         merged: Option<ArchiveMerge>,
     ) -> Option<i64> {
+        self.records.lock().unwrap().push(slash_command.cloned());
         let mut announced = self.announced.lock().unwrap();
         announced.push((owner.to_owned(), merged, removal));
         Some(announced.len() as i64)
@@ -730,6 +734,89 @@ async fn follow_up_skipped_after_a_refused_merge() {
         assert!(w.wt().exists());
         assert!(w.host.announced.lock().unwrap().is_empty());
     }
+}
+
+// ── The record on an announcement ───────────────────────────────────────────
+
+fn command_record(arguments: &str) -> SlashCommandRecord {
+    SlashCommandRecord {
+        name: "worktree".to_owned(),
+        arguments: arguments.to_owned(),
+        source: querymt_agent_core::events::SlashCommandSource::Builtin,
+        effect: querymt_agent_core::events::SlashCommandEffect::Action,
+        client_prompt_id: Some("c1".to_owned()),
+    }
+}
+
+/// The owner issued the command: its announcement is the reply and carries
+/// the record, for the archive that follows a merge and for `remove`.
+#[tokio::test]
+async fn announcement_on_the_issuers_own_stream_carries_the_record() {
+    let w = world(false).await;
+    w.write_wt("b.txt", "worktree");
+    let record = command_record("merge --archive");
+
+    let done = w
+        .ops
+        .merge_announced(
+            &w.host,
+            &w.target(),
+            MergeOptions {
+                commit: None,
+                follow_up: Some(FollowUp::Archive),
+            },
+            Some(Issuer {
+                session_id: "sess-wt",
+                slash_command: Some(&record),
+            }),
+        )
+        .await
+        .unwrap();
+
+    assert!(done.announcement.is_some());
+    assert_eq!(*w.host.records.lock().unwrap(), vec![Some(record)]);
+
+    // `remove --archive` on its own stream, too.
+    let w = world(false).await;
+    let record = command_record("remove --archive");
+    let done = w
+        .ops
+        .remove_announced(
+            &w.host,
+            &w.target(),
+            true,
+            Some(Issuer {
+                session_id: "sess-wt",
+                slash_command: Some(&record),
+            }),
+        )
+        .await;
+    done.result.unwrap();
+    assert_eq!(*w.host.records.lock().unwrap(), vec![Some(record)]);
+}
+
+/// Another session issued the command: the owner's announcement states the
+/// archive without the record.
+#[tokio::test]
+async fn announcement_on_another_owners_stream_carries_no_record() {
+    let w = world(false).await;
+    let record = command_record("archive");
+
+    let done = w
+        .ops
+        .archive_announced(
+            &w.host,
+            &w.target(),
+            Some(Issuer {
+                session_id: "sess-src",
+                slash_command: Some(&record),
+            }),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(done.announcement.expect("announced").session_id, "sess-wt");
+    assert_eq!(*w.host.records.lock().unwrap(), vec![None]);
 }
 
 // ── Pending handoff (delegation handoff core) ───────────────────────────────
