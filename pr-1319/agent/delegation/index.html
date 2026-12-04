@@ -3257,7 +3257,19 @@ the tool runs.</p>
 <span class="normal"><a href="#__codelineno-26-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1"></a><span class="k">[agent.delegation]</span>
 <a id="__codelineno-26-2" name="__codelineno-26-2"></a><span class="n">max_parallel</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span>
 </code></pre></div></td></tr></table></div>
-<p>Maximum concurrent delegations.</p>
+<p><code>max_parallel</code> is the number of delegations <strong>one parent session</strong> may run at
+once. The limit is per session, not per runtime or profile:</p>
+<ul>
+<li>Further delegations of that session wait, in request order, until one of its
+  running delegations ends. Delegations of other sessions never wait for them.</li>
+<li>A delegate that delegates is its own parent session and has its own slots, so
+  nested delegates do not compete with their parent's slots.</li>
+<li>A delegation that waits has no child session yet. Clients show it as
+  <code>queued</code> on its delegate tool call until a slot is free, then <code>starting</code>, then
+  a link to the child session.</li>
+<li>The wait does not count towards the silence limit (see the watchdog above).</li>
+</ul>
+<p>For a stricter limit, lower <code>max_parallel</code>. There is no cap across sessions.</p>
 <h3 id="grace-period">Grace Period</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-27-1">1</a></span>
 <span class="normal"><a href="#__codelineno-27-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1"></a><span class="k">[agent.delegation]</span>
@@ -3381,6 +3393,7 @@ the tool runs.</p>
         Parent-&gt;&gt;C: tool_call_update(status=failed)
     end</code></pre>
 <ul>
+<li><strong>Before the child exists.</strong> A delegation that waits for a <a href="#parallel-delegations">parallel slot</a> has no child, so no <code>subagent_update</code>. Its delegate tool call carries the stage in <code>_meta.querymt.delegation</code> (<code>{ "delegationId", "stage" }</code>) of a <code>tool_call_update</code> that has no other field: <code>queued</code> while it waits for a slot, <code>executing</code> once it holds one. The update is sent when the delegation is accepted and on each stage change, and stops once the child is announced. A delegation that ends without a child (it fails, or is cancelled while it waits) gets one last update with <code>"stage": null</code>, so clients stop showing it as waiting; the tool call's status is not changed. Load snapshots carry the same updates in <code>delegateToolCallUpdates</code>. Replayed history (<code>session/load</code> without a load snapshot) does not carry the stage.</li>
 <li><strong>Announce first.</strong> The announcement precedes any event of the child. For a child hosted on another mesh node, whose events can arrive before the fork event, the connection announces the child on the first event it sees.</li>
 <li><strong>Tool call status.</strong> The delegate call completes when the delegation is accepted, not when the child finishes. A delegation that fails or is cancelled sends a final <code>failed</code> update for that call. The child's outcome is otherwise reported through the child's state and the result injected into the parent.</li>
 <li><strong>Cancelling.</strong> While the delegation runs, the child advertises <code>cancel</code>. <code>session/cancel</code> for the child session cancels the delegation (the delegation is cancelled, the call is reported <code>failed</code> and the child becomes <code>idle</code>). The cancel is routed from the node that observed the delegation; a node that did not observe it treats the request as a plain session cancel.</li>

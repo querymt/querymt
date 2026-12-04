@@ -3215,7 +3215,7 @@ codes, and the Rust/Python APIs.</p>
 <td><code>max_parallel</code></td>
 <td>integer</td>
 <td><code>5</code></td>
-<td>At least 1; <code>0</code> fails loading.</td>
+<td>At least 1; <code>0</code> fails loading. The delegations one parent session may run at once, per session and not per runtime or profile: sessions never wait for each other's delegations, and a delegate that delegates counts as its own parent session.</td>
 </tr>
 <tr>
 <td><code>verification</code></td>
@@ -3724,8 +3724,8 @@ sessions database, so a separate <code>--db</code> gets separate leases.</p>
 <td><code>[agent] cwd</code>, <code>[agent.workspace]</code>, <code>[agent.repository_knowledge]</code></td>
 </tr>
 <tr>
-<td><code>delegation_wait_policy</code>, <code>delegation_wait_timeout_secs</code> (default <code>600</code>), <code>delegation_cancel_grace_secs</code>, <code>max_parallel_delegations</code>, <code>verification</code></td>
-<td><code>[agent.delegation]</code> <code>wait_policy</code>, <code>wait_timeout_secs</code>, <code>cancel_grace_secs</code>, <code>max_parallel</code>, <code>verification</code></td>
+<td><code>delegation_wait_policy</code>, <code>delegation_wait_timeout_secs</code> (default <code>600</code>), <code>delegation_cancel_grace_secs</code>, <code>max_parallel_delegations</code> (per parent session), <code>verification</code></td>
+<td><code>[agent.delegation]</code> <code>wait_policy</code>, <code>wait_timeout_secs</code>, <code>cancel_grace_secs</code>, <code>max_parallel</code> (per parent session), <code>verification</code></td>
 </tr>
 <tr>
 <td><code>[quorum.delegation_summary]</code></td>
