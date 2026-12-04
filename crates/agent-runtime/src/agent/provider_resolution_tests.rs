@@ -429,6 +429,30 @@ struct BlockingFactory {
     release: Mutex<std::sync::mpsc::Receiver<()>>,
     /// Set when `from_config` has returned.
     opened: Arc<std::sync::atomic::AtomicBool>,
+    /// `from_config` calls so far. Only the first one blocks.
+    opens: AtomicUsize,
+    /// `from_config` calls running now, and the most that ever ran at once.
+    running: AtomicUsize,
+    most_running: AtomicUsize,
+}
+
+impl BlockingFactory {
+    fn new(
+        provider: CountingProvider,
+        entered: tokio::sync::oneshot::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        opened: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self {
+            provider,
+            entered: Mutex::new(Some(entered)),
+            release: Mutex::new(release),
+            opened,
+            opens: AtomicUsize::new(0),
+            running: AtomicUsize::new(0),
+            most_running: AtomicUsize::new(0),
+        }
+    }
 }
 
 impl LLMProviderFactory for BlockingFactory {
@@ -441,15 +465,20 @@ impl LLMProviderFactory for BlockingFactory {
     }
 
     fn from_config(&self, _cfg: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
-        if let Some(entered) = self.entered.lock().unwrap().take() {
-            let _ = entered.send(());
+        let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_running.fetch_max(now, Ordering::SeqCst);
+        if self.opens.fetch_add(1, Ordering::SeqCst) == 0 {
+            if let Some(entered) = self.entered.lock().unwrap().take() {
+                let _ = entered.send(());
+            }
+            let _ = self
+                .release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5));
+            self.opened.store(true, Ordering::SeqCst);
         }
-        let _ = self
-            .release
-            .lock()
-            .unwrap()
-            .recv_timeout(Duration::from_secs(5));
-        self.opened.store(true, Ordering::SeqCst);
+        self.running.fetch_sub(1, Ordering::SeqCst);
         Ok(Box::new(self.provider.clone()))
     }
 
@@ -468,15 +497,15 @@ async fn run_cancelled_while_its_provider_is_opened() {
     let opened = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
-    let factory = Arc::new(BlockingFactory {
-        provider: CountingProvider {
+    let factory = Arc::new(BlockingFactory::new(
+        CountingProvider {
             chats: chats.clone(),
             capabilities: ChatCapabilities::NONE,
         },
-        entered: Mutex::new(Some(entered_tx)),
-        release: Mutex::new(release_rx),
-        opened: opened.clone(),
-    });
+        entered_tx,
+        release_rx,
+        opened.clone(),
+    ));
     let fixture = UndoTestFixture::with_factory(factory, None, vec![])
         .await
         .expect("fixture");
@@ -490,11 +519,12 @@ async fn run_cancelled_while_its_provider_is_opened() {
             .expect("cancel");
     };
     let (response, ()) = tokio::join!(prompt(&fixture, &session, "hello"), cancel);
-    let still_opening = !opened.load(Ordering::SeqCst);
     let run_ended = events_until_run_completed(&mut events, &session)
         .await
         .into_iter()
         .any(|kind| matches!(kind, AgentEventKind::RunCompleted { .. }));
+    // Read after the run's end was recorded: the open must still be blocked.
+    let still_opening = !opened.load(Ordering::SeqCst);
     // Let the open finish, so its thread does not outlive the test.
     let _ = release_tx.send(());
 
@@ -507,6 +537,65 @@ async fn run_cancelled_while_its_provider_is_opened() {
     assert!(still_opening, "the run ended before the open returned");
     assert!(run_ended, "the cancelled run records its end");
     assert_eq!(chats.load(Ordering::SeqCst), 0, "no model request is sent");
+}
+
+/// A run is cancelled while its provider is being opened, and the next run
+/// starts at once. The next open waits until the cancelled one has returned,
+/// so a native plugin never loads its model twice at the same time.
+#[tokio::test]
+async fn next_open_waits_for_a_cancelled_open() {
+    let chats = Arc::new(AtomicUsize::new(0));
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let factory = Arc::new(BlockingFactory::new(
+        CountingProvider {
+            chats: chats.clone(),
+            capabilities: ChatCapabilities::NONE,
+        },
+        entered_tx,
+        release_rx,
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    ));
+    let fixture = UndoTestFixture::with_factory(factory.clone(), None, vec![])
+        .await
+        .expect("fixture");
+    let session = session_on(&fixture).await;
+
+    let cancel = async {
+        entered_rx.await.expect("the provider open starts");
+        SendAgent::cancel(&fixture.handle, CancelNotification::new(session.clone()))
+            .await
+            .expect("cancel");
+    };
+    let (first, ()) = tokio::join!(prompt(&fixture, &session, "hello"), cancel);
+    assert_eq!(
+        first.expect("a cancelled run is not an error").stop_reason,
+        StopReason::Cancelled
+    );
+
+    let second = prompt(&fixture, &session, "again");
+    tokio::pin!(second);
+    let waited = tokio::time::timeout(Duration::from_millis(300), &mut second).await;
+    assert!(waited.is_err(), "the next run waits for the cancelled open");
+    assert_eq!(
+        factory.opens.load(Ordering::SeqCst),
+        1,
+        "the next open has not started"
+    );
+
+    let _ = release_tx.send(());
+    let second = tokio::time::timeout(Duration::from_secs(10), second)
+        .await
+        .expect("the next run ends")
+        .expect("the next run succeeds");
+    assert_eq!(second.stop_reason, StopReason::EndTurn);
+    assert_eq!(factory.opens.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        factory.most_running.load(Ordering::SeqCst),
+        1,
+        "the opens never overlapped"
+    );
+    assert_eq!(chats.load(Ordering::SeqCst), 1);
 }
 
 /// Scenario "Provider is built once for a run with several requests": the end

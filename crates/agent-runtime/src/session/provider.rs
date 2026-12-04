@@ -875,19 +875,42 @@ struct HintedConfig {
 /// hold a worker thread, and the run building the provider could not see its
 /// cancellation until the open returned. Dropping the returned future leaves the
 /// open running on its own thread; the provider it builds is then dropped.
+///
+/// Opens of one factory run one at a time: the open holds its factory's gate
+/// until `from_config` returns, also after the future was dropped. A run
+/// started after a cancelled one waits (cancellably) for the cancelled open to
+/// finish instead of loading the same model a second time next to it.
 async fn open_provider(
     factory: &Arc<dyn LLMProviderFactory>,
     config: String,
 ) -> Result<Box<dyn LLMProvider>, LLMError> {
+    let gate = open_gate(factory).lock_owned().await;
     let factory = Arc::clone(factory);
     let span = tracing::Span::current();
-    match spawn_blocking_in_span(span, move || factory.from_config(&config)).await {
+    let open = move || {
+        let _gate = gate;
+        factory.from_config(&config)
+    };
+    match spawn_blocking_in_span(span, open).await {
         Ok(opened) => opened,
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
         Err(error) => Err(LLMError::PluginError(format!(
             "provider open task failed: {error}"
         ))),
     }
+}
+
+/// The gate [`open_provider`] holds while it opens a provider of `factory`.
+/// One per factory instance, shared by every session provider.
+fn open_gate(factory: &Arc<dyn LLMProviderFactory>) -> Arc<tokio::sync::Mutex<()>> {
+    static GATES: std::sync::OnceLock<Mutex<HashMap<usize, Arc<tokio::sync::Mutex<()>>>>> =
+        std::sync::OnceLock::new();
+    let key = Arc::as_ptr(factory).cast::<()>() as usize;
+    let mut gates = GATES
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    Arc::clone(gates.entry(key).or_default())
 }
 
 impl SessionProvider {

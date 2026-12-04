@@ -522,12 +522,12 @@ pub(crate) fn paged_attn_config(
         .map_err(|e| LLMError::InvalidRequest(format!("invalid paged_attn config: {e}")))
 }
 
-struct GgufSpec {
-    model_id: String,
-    files: Vec<String>,
+pub(crate) struct GgufSpec {
+    pub(crate) model_id: String,
+    pub(crate) files: Vec<String>,
 }
 
-fn gguf_spec_from_config(cfg: &MistralRSConfig) -> Result<Option<GgufSpec>, LLMError> {
+pub(crate) fn gguf_spec_from_config(cfg: &MistralRSConfig) -> Result<Option<GgufSpec>, LLMError> {
     let model_ref =
         parse_model_ref(&cfg.model).map_err(|e| LLMError::InvalidRequest(e.to_string()))?;
     match model_ref {
@@ -535,7 +535,8 @@ fn gguf_spec_from_config(cfg: &MistralRSConfig) -> Result<Option<GgufSpec>, LLME
             let file = model.conventional_file_ref();
             Ok(Some(GgufSpec {
                 model_id: file.repo,
-                files: vec![file.file],
+                // mistral.rs loads only the files it is given: a split model needs every part.
+                files: querymt_provider_common::split_parts(&file.file),
             }))
         }
         ModelRef::LocalPath(path)
