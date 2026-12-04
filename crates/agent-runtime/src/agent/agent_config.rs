@@ -75,7 +75,6 @@ pub struct SessionBridgeRoute {
 }
 
 impl AgentConfig {
-    #[allow(dead_code, reason = "Title dispatch is added in task 2.2")]
     pub(crate) async fn build_session_title_provider(
         &self,
         session_id: &str,
@@ -84,8 +83,14 @@ impl AgentConfig {
         let Some(config) = &self.session_title else {
             return Ok(None);
         };
+        // Bound the output at build time too: most providers do not advertise a
+        // per-request cap. Only this snapshot gets these params, not the chat provider.
+        let params = serde_json::json!({
+            "max_tokens": crate::agent::session_title::CONFIG_MAX_TOKENS,
+        });
         let request =
             crate::session::provider::ProviderRequest::new(&config.provider, &config.model)
+                .with_params(Some(&params))
                 .with_session_id(session_id);
         // Never route to or fall back on a mesh peer; without `remote` every
         // resolution is already local.

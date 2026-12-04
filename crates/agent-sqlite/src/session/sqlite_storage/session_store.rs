@@ -67,6 +67,38 @@ JOIN message_parts p ON p.id = (
 WHERE ?2 IS NULL OR m.public_id IN (SELECT value FROM json_each(?2))
 ORDER BY o.ord";
 
+fn read_title_message_text(
+    stmt: &mut rusqlite::Statement<'_>,
+    id: i64,
+    kind: &str,
+    limit: usize,
+) -> rusqlite::Result<String> {
+    let mut rows = stmt.query(params![id, kind, limit as i64])?;
+    let mut result = String::new();
+    let mut remaining = limit;
+    while let Some(row) = rows.next()? {
+        let fragment = row.get_ref(0)?.as_str()?.trim();
+        if fragment.is_empty() || remaining == 0 {
+            continue;
+        }
+        if !result.is_empty() {
+            if remaining == 1 {
+                break;
+            }
+            result.push('\n');
+            remaining -= 1;
+        }
+        for c in fragment.chars().take(remaining) {
+            result.push(c);
+            remaining -= 1;
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+    Ok(result)
+}
+
 fn read_delegate_assignments(
     conn: &rusqlite::Connection,
     session_id: &str,
@@ -531,6 +563,136 @@ impl SessionStore for SqliteStorage {
 
     fn supports_session_titles(&self) -> bool {
         true
+    }
+
+    async fn recent_session_title_text(
+        &self,
+        session_id: &str,
+    ) -> SessionResult<Vec<(ChatRole, String)>> {
+        let session = self.resolve_session_internal_id(session_id).await?;
+        self.run_blocking(move |conn| {
+            // The newest successful undo hides its target prompt and everything after it,
+            // even before the next prompt physically rewinds the stored history.
+            let tx = conn.transaction()?;
+            let frontier = tx
+                .query_row(
+                    "SELECT m.id FROM revert_states r LEFT JOIN messages m
+                       ON m.public_id = r.message_id AND m.session_id = r.session_id
+                     WHERE r.session_id = ? AND NOT r.restore_failed ORDER BY r.id DESC LIMIT 1",
+                    [session],
+                    |row| row.get::<_, Option<i64>>(0),
+                )
+                .optional()?;
+            if frontier == Some(None) {
+                // A rewind may already have removed the frontier but not its frame.
+                return Ok(Vec::new());
+            }
+            // Plain user text is a prompt only in sessions that predate prompt parts. Newer
+            // sessions use it for injected run input such as delegation wait results. The
+            // oldest user text or prompt message decides, so this reads from the session start.
+            let legacy: bool = tx.query_row(
+                "SELECT NOT EXISTS (SELECT 1 FROM message_parts WHERE part_type = 'prompt'
+                   AND message_id = (SELECT m.id FROM messages m
+                     WHERE m.session_id = ?1 AND m.role = 'User'
+                       AND EXISTS (SELECT 1 FROM message_parts p WHERE p.message_id = m.id
+                                   AND p.part_type IN ('prompt','text'))
+                     ORDER BY m.created_at, m.id LIMIT 1))",
+                [session],
+                |row| row.get(0),
+            )?;
+            let mut messages = tx.prepare(
+                "SELECT id, role FROM messages
+                 WHERE session_id = ?1 AND (?2 IS NULL OR id < ?2)
+                 ORDER BY created_at DESC, id DESC LIMIT 128",
+            )?;
+            let mut kind = tx.prepare(
+                "SELECT CASE
+                   WHEN EXISTS (SELECT 1 FROM message_parts WHERE message_id = ?1
+                                AND part_type = 'compaction_request') THEN 'boundary'
+                   WHEN ?2 = 'User' AND EXISTS (SELECT 1 FROM message_parts WHERE message_id = ?1
+                                AND (part_type = 'prompt' OR (?3 AND part_type = 'text')))
+                        THEN 'prompt'
+                   WHEN ?2 = 'Assistant' AND EXISTS (SELECT 1 FROM message_parts WHERE message_id = ?1
+                                AND part_type IN ('text','output'))
+                        AND NOT EXISTS (SELECT 1 FROM message_parts WHERE message_id = ?1
+                                AND part_type = 'tool_use') THEN 'assistant'
+                   ELSE '' END",
+            )?;
+            // Decode only the eligible text fields in SQLite. Do not copy entire prompts,
+            // native outputs or base64 attachments across the storage boundary.
+            let mut text = tx.prepare(
+                "WITH parts AS MATERIALIZED (
+                   SELECT part_type, content_json, sort_order FROM message_parts
+                   WHERE message_id = ?1 AND part_type IN ('text','prompt','output')
+                   ORDER BY sort_order LIMIT 32
+                 ), fragments AS (
+                   SELECT sort_order, 0 AS item, 0 AS part,
+                          json_extract(content_json, '$.data.content') AS text
+                   FROM parts WHERE part_type = 'text'
+                   UNION ALL
+                   SELECT p.sort_order, 0, b.key, json_extract(b.value, '$.text')
+                   FROM parts p, json_each(p.content_json, '$.data.blocks') b
+                   WHERE ?2 = 'prompt' AND p.part_type = 'prompt' AND b.key < 32
+                         AND json_extract(b.value, '$.type') = 'text'
+                   UNION ALL
+                   SELECT p.sort_order, i.key, b.key, json_extract(b.value, '$.text')
+                   FROM parts p, json_each(p.content_json, '$.data.output.items') i,
+                        json_each(i.value, '$.parts') b
+                   WHERE ?2 = 'assistant' AND p.part_type = 'output' AND i.key < 32 AND b.key < 32
+                         AND json_extract(i.value, '$.type') = 'message'
+                         AND json_extract(i.value, '$.role') = 'Assistant'
+                         AND COALESCE(json_extract(i.value, '$.phase'), 'final_answer') = 'final_answer'
+                         AND json_extract(b.value, '$.type') = 'text'
+                         AND COALESCE(json_extract(p.content_json, '$.data.output.finish_reason'), 'Stop') = 'Stop'
+                         AND COALESCE(json_extract(p.content_json, '$.data.output.status'), 'completed') = 'completed'
+                         AND NOT EXISTS (SELECT 1 FROM json_each(p.content_json, '$.data.output.items') x
+                                         WHERE json_extract(x.value, '$.type') = 'function_call')
+                 )
+                 SELECT substr(text, 1, ?3) FROM fragments WHERE text IS NOT NULL
+                 ORDER BY sort_order, item, part LIMIT 32",
+            )?;
+            let mut output = Vec::new();
+            let mut assistant = None;
+            let mut remaining = 4096;
+            let mut turns = 0;
+            let mut rows = messages.query(params![session, frontier.flatten()])?;
+            while let Some(row) = rows.next()? {
+                let id = row.get::<_, i64>(0)?;
+                let role = row.get::<_, String>(1)?;
+                let kind = kind.query_row(params![id, role, legacy], |r| r.get::<_, String>(0))?;
+                match kind.as_str() {
+                    "boundary" => break,
+                    "assistant" if assistant.is_none() => {
+                        let candidate = read_title_message_text(&mut text, id, &kind, remaining)?;
+                        if !candidate.is_empty() {
+                            assistant = Some(candidate);
+                        }
+                    }
+                    "prompt" => {
+                        let user = read_title_message_text(&mut text, id, &kind, remaining)?;
+                        remaining -= user.chars().count();
+                        if let Some(reply) = assistant.take() {
+                            let reply: String = reply.chars().take(remaining).collect();
+                            remaining -= reply.chars().count();
+                            if !reply.is_empty() {
+                                output.push((ChatRole::Assistant, reply));
+                            }
+                        }
+                        if !user.is_empty() {
+                            output.push((ChatRole::User, user));
+                        }
+                        turns += 1;
+                        if turns == 3 || remaining == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            output.reverse();
+            Ok(output)
+        })
+        .await
     }
 
     async fn get_session_title_state(

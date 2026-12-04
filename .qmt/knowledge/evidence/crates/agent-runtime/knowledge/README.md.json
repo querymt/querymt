@@ -21,13 +21,13 @@
     },
     "row:crates/agent-runtime/knowledge/execution.md": {
       "dependencies": {
-        "crates/agent-runtime/knowledge/execution.md": "sha256-v1:027b21379850c3c6a617674212f878bf0c039daf31912ca598f53515e8528525"
+        "crates/agent-runtime/knowledge/execution.md": "sha256-v1:be7293f0895bf690e49eb95b1c7642971aebb27b7da6972ffbe7edee25fa1fc5"
       },
       "text": "sha256-v1:aa8d9e1b1fd1351cc3428b9554141e9dc14c7b7f084e38bbdf8e7bff5a0c0935"
     },
     "row:crates/agent-services/knowledge/sessions.md": {
       "dependencies": {
-        "crates/agent-services/knowledge/sessions.md": "sha256-v1:1ce6e0f26d76dfeb583800b48bcecadc20921e96dd76ca61903930c1768a4ad5"
+        "crates/agent-services/knowledge/sessions.md": "sha256-v1:4b5970ae65c741bdaea7602b23782e7dda23b5d48c3a5764315b4ec356e9f1b7"
       },
       "text": "sha256-v1:95591ade7583ec76ac9ce90735943faab7728adee1ab9f8c0029fb4b0d1c4f1c"
     },

@@ -136,8 +136,9 @@ title after their first eligible turn. Set `automatic = false` to allow explicit
 regeneration only. Removing the table disables future title model calls without
 removing saved titles or disabling manual edits.
 
-The selected provider receives a bounded excerpt of visible conversation text.
-This may send sensitive text to a cloud endpoint even when the chat model runs
+The selected provider receives a bounded excerpt of visible conversation text,
+and the title request's output is capped internally (there is no `max_tokens`
+key for it). This may send sensitive text to a cloud endpoint even when the chat model runs
 locally. Choose a provider whose data handling is appropriate for the session.
 
 ### Execution Policy
