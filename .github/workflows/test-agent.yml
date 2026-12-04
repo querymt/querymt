@@ -170,6 +170,10 @@ jobs:
         uses: ./.github/actions/rust-setup
         with:
           cache-key: agent-standalone
+          # Both groups share this entry and whichever finishes first would save
+          # it. `upper` (runtime + agent) builds most of the shared dependencies,
+          # and on main pushes every group runs, so let only `upper` write it.
+          save-cache: ${{ matrix.name == 'upper' }}
 
       - name: Install cargo-hakari
         uses: taiki-e/install-action@v2
