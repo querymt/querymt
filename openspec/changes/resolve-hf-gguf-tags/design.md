@@ -109,7 +109,7 @@ Alternative: `snapshot_download` with `allow_patterns`. Rejected: its patterns a
 
 `<dirs::cache_dir()>/querymt/hf-gguf-tags/<owner>--<repo>/<tag>.json` holding `{ "files": [...], "revision": "<sha>" | null }`, written to a temporary file and renamed after a successful resolution. `<cache>/querymt` is the directory `crates/querymt/src/plugin/host/mod.rs` `PluginRegistry::from_config` already uses. A write failure is logged and does not fail the load.
 
-The record is read only when the manifest request fails without an HTTP status (connect, DNS, timeout; 10 s connect and 30 s total). With the recorded `revision`, `hf-hub` returns the cached files without any request. A 4xx or 5xx answer never falls back, so a tag that Hugging Face stopped serving is reported instead of silently loading an old file. There is no database and no migration: a missing or unreadable record means "never resolved".
+The record is read only when the manifest request fails without an HTTP status (connect, DNS, timeout; 10 s connect and 30 s total), or when a 200 answer's body cannot be read (cut off or timed out), which carries no answer either. With the recorded `revision`, `hf-hub` returns the cached files without any request. A 4xx or 5xx answer never falls back, so a tag that Hugging Face stopped serving is reported instead of silently loading an old file. There is no database and no migration: a missing or unreadable record means "never resolved".
 
 Alternative: find the model in the cached snapshot by matching the tag when offline. Rejected: it reintroduces client-side matching.
 

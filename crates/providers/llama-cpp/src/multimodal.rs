@@ -214,8 +214,8 @@ impl MultimodalContext {
                 Ok(path)
             }
             ModelRef::Hf(hf_ref) => {
-                let file = HfFileRef::from(&hf_ref);
-                download_hf_file_sync(&file, terminal_progress(&hf_ref.file))
+                let file = hf_ref.conventional_file_ref();
+                download_hf_file_sync(&file, terminal_progress(&file.file))
                     .map_err(Self::map_model_ref_error)
             }
             ModelRef::HfRepo(repo) => Err(LLMError::InvalidRequest(format!(

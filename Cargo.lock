@@ -10203,7 +10203,7 @@ checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 [[package]]
 name = "llama-cpp-2"
 version = "0.1.162"
-source = "git+https://github.com/querymt/llama-cpp-rs?branch=feat%2Fbump_llamacpp#62538bf923c7c92b509fab04a9516cf1bb7a158e"
+source = "git+https://github.com/querymt/llama-cpp-rs?branch=feat%2Fbump_llamacpp#da7edcb84cd55088dec965950e7524f4b70f4ebf"
 dependencies = [
  "enumflags2",
  "llama-cpp-sys-2",
@@ -10217,7 +10217,7 @@ dependencies = [
 [[package]]
 name = "llama-cpp-sys-2"
 version = "0.1.162"
-source = "git+https://github.com/querymt/llama-cpp-rs?branch=feat%2Fbump_llamacpp#62538bf923c7c92b509fab04a9516cf1bb7a158e"
+source = "git+https://github.com/querymt/llama-cpp-rs?branch=feat%2Fbump_llamacpp#da7edcb84cd55088dec965950e7524f4b70f4ebf"
 dependencies = [
  "cc",
  "cmake",
@@ -15362,6 +15362,10 @@ dependencies = [
  "hf-hub 1.0.0",
  "indicatif 0.18.6",
  "log",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

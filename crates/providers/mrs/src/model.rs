@@ -531,10 +531,13 @@ fn gguf_spec_from_config(cfg: &MistralRSConfig) -> Result<Option<GgufSpec>, LLME
     let model_ref =
         parse_model_ref(&cfg.model).map_err(|e| LLMError::InvalidRequest(e.to_string()))?;
     match model_ref {
-        ModelRef::Hf(model) => Ok(Some(GgufSpec {
-            model_id: model.repo,
-            files: vec![model.file],
-        })),
+        ModelRef::Hf(model) => {
+            let file = model.conventional_file_ref();
+            Ok(Some(GgufSpec {
+                model_id: file.repo,
+                files: vec![file.file],
+            }))
+        }
         ModelRef::LocalPath(path)
             if cfg.model.ends_with(".gguf")
                 || path.extension().and_then(|ext| ext.to_str()) == Some("gguf") =>
