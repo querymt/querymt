@@ -1843,6 +1843,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#stalled-delegates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Stalled delegates
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#parallel-delegations" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3172,16 +3183,41 @@ notification as an invalidation hint and call <code>querymt/agents/list</code> f
 <span class="normal"><a href="#__codelineno-24-2">2</a></span>
 <span class="normal"><a href="#__codelineno-24-3">3</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1"></a><span class="k">[agent.delegation]</span>
 <a id="__codelineno-24-2" name="__codelineno-24-2"></a><span class="n">wait_policy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"any"</span><span class="w">  </span><span class="c1"># "all" | "any"</span>
-<a id="__codelineno-24-3" name="__codelineno-24-3"></a><span class="n">wait_timeout_secs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">120</span>
+<a id="__codelineno-24-3" name="__codelineno-24-3"></a><span class="n">wait_timeout_secs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">600</span><span class="w">  </span><span class="c1"># longest a running delegate may stay silent; 0 = no limit</span>
 </code></pre></div></td></tr></table></div>
 <ul>
 <li><strong>any</strong>: Continue when first delegate completes</li>
 <li><strong>all</strong>: Wait for all delegates to complete</li>
 </ul>
+<p>The wait itself has no timer. It ends when delegations finish, when the user
+steers, or when the run is cancelled.</p>
 <p>A steer (new user input) during the wait suspends it: the model answers the
 steer while the delegations keep running. Their results are delivered before a
 later model request, and a run never ends while a suspended delegation is still
 running: it waits for it, then hands the result to the model.</p>
+<h3 id="stalled-delegates">Stalled delegates</h3>
+<p>While a delegate runs, the runtime watches its session. Every event it emits
+(streamed output, tool calls, tool progress) restarts a clock of
+<code>wait_timeout_secs</code>. When the delegate stays silent for that long, the
+delegation is cancelled (status <code>cancelled</code>, an isolated worktree is kept) and
+the <code>delegation_cancelled</code> event carries a <code>reason</code>, for example
+<code>no delegate activity for 600s (wait_timeout_secs = 600); last event snapshot_start 600s ago</code>.
+The parent's wait message includes it. The last event named is whatever the
+delegate emitted last: for a tool call that hangs it is usually
+<code>snapshot_start</code> or <code>progress_recorded</code>, which follow <code>tool_call_start</code> before
+the tool runs.</p>
+<ul>
+<li>Each delegation has its own clock. It starts when the prompt is handed to the
+  delegate, so time spent queued for a parallel slot does not count.</li>
+<li>Time spent waiting for the user to answer a permission request or question
+  does not count. The clock restarts with the delegate's next event.</li>
+<li>The limit applies under both wait policies and whether or not the parent is
+  waiting at that moment. Nothing is sent to any model.</li>
+<li>A tool call that is silent for longer than the limit is cancelled too. Raise
+  <code>wait_timeout_secs</code> if your delegates run long silent commands. <code>0</code> turns the
+  watchdog off.</li>
+<li>A delegate that keeps emitting events is never cancelled by the watchdog.</li>
+</ul>
 <h3 id="parallel-delegations">Parallel Delegations</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-25-1">1</a></span>
 <span class="normal"><a href="#__codelineno-25-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1"></a><span class="k">[agent.delegation]</span>
