@@ -537,6 +537,47 @@ tools are installed in the shell the agent will use:
 - Variables are checked when the config loads: an unknown name (including one
   passed to a filter, such as `default(fallback)`) is an error.
 
+##### Your own variables: `{{ vars.<name> }}`
+
+Declare values in `[agent.vars]` and read them as `{{ vars.<name> }}`. A value is
+a literal, an environment variable, a file or a command's output; see
+[Template variables](configuration.md#template-variables-agentvars) for every
+rule (size cap, timeouts, trust model).
+
+```toml
+[agent]
+system = [
+  "Team: {{ vars.team }}. Jira project: {{ vars.jira }}.",
+  "House rules:\n{{ vars.conventions | default('(none)') }}",
+  "Current branch: {{ vars.branch | default('unknown') }}",
+]
+
+[agent.vars]
+team = "platform"                                              # literal
+jira = { env = "JIRA_PROJECT", default = "PLAT" }              # environment variable
+conventions = { file = "prompts/conventions.md" }              # file, next to this config
+branch = { command = "git branch --show-current", timeout_sec = 2 }  # command, run in the session's directory
+```
+
+- Values are read when a session is created, only for the names the prompts
+  use, and stay fixed for the session.
+- A source that fails (unset variable without `default`, missing file, command
+  that fails or times out) leaves the variable undefined and logs a warning. An
+  undefined variable prints as empty text; give it a fallback with
+  `{{ vars.x | default("...") }}`.
+- Write `vars.<name>`. A subscript such as `vars["team"]` is rejected when the
+  config loads, and so is a name you did not declare (`vars.teem`). `{% for k, v
+  in vars | items %}` is accepted and uses every declared var. One gap remains:
+  an alias (`{% set v = vars %}{{ v["teem"] }}`) is accepted and not checked for
+  typos.
+- Values are plain text: `{{ ... }}` inside a value is not evaluated.
+- `[[delegates]]` entries inherit the agent's vars and may add their own (their
+  own win on a clash). Only `[[delegates]]` entries of the loaded config inherit:
+  `.agents` profiles and agents added at runtime through `querymt/agents/add`
+  see no vars, so `{{ vars.x }}` renders empty there. The same holds for the
+  `.agents/system-prompt.md` and `agents.md` bodies appended to an agent's
+  prompt: they are repository content and neither read nor trigger a var.
+
 ## Profile Features
 
 ### Session Binding

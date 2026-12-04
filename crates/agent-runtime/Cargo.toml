@@ -82,7 +82,7 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 futures-util = "0.3"
 sync_wrapper = "1.0"
 toml.workspace = true
-minijinja = { version = "3", default-features = false, features = ["builtins", "serde"] }
+minijinja = { version = "3", default-features = false, features = ["builtins", "serde", "unstable_machinery"] }
 iana-time-zone = "0.1"
 regex.workspace = true
 tokio-util = { version = "0.7", features = ["compat", "rt"] }

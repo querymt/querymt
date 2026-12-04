@@ -1,6 +1,7 @@
 use super::*;
 use crate::acp::protocol::{McpServer, McpServerHttp};
 
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[tokio::test]
@@ -19,7 +20,7 @@ async fn system_cache_hints_survive_file_resolution_and_inline_config() {
         "legacy"
     ]"#,
     );
-    let resolved = resolve_system_parts(&agent.system, dir.path(), "test")
+    let resolved = resolve_system_parts(&agent.system, dir.path(), "test", &[])
         .await
         .unwrap();
     assert_eq!(resolved[0].text(), "Stable {{ model }} instructions");
@@ -65,7 +66,7 @@ async fn plain_file_and_inline_sections_receive_runtime_cache_defaults() {
     let agent = parse_agent(
         r#"system = [{ file = "base.md" }, "Dynamic instructions after the stable prefix."]"#,
     );
-    let resolved = resolve_system_parts(&agent.system, dir.path(), "test")
+    let resolved = resolve_system_parts(&agent.system, dir.path(), "test", &[])
         .await
         .unwrap();
     let mut config = serde_json::json!({"system": resolved, "api_mode": "responses"});
@@ -354,7 +355,7 @@ async fn test_resolve_system_parts_inline_only() {
         SystemPart::Inline("hello".into()),
         SystemPart::Inline("world".into()),
     ];
-    let resolved = resolve_system_parts(&parts, Path::new("."), "test")
+    let resolved = resolve_system_parts(&parts, Path::new("."), "test", &[])
         .await
         .unwrap();
     assert_eq!(resolved, vec!["hello", "world"]);
@@ -365,7 +366,7 @@ async fn test_resolve_system_parts_file_not_found() {
     let parts = vec![SystemPart::File {
         file: PathBuf::from("nonexistent_prompt.md"),
     }];
-    let result = resolve_system_parts(&parts, Path::new("."), "test").await;
+    let result = resolve_system_parts(&parts, Path::new("."), "test", &[]).await;
     assert!(result.is_err());
     assert!(
         result
@@ -383,7 +384,9 @@ async fn test_resolve_system_parts_file_env_vars() {
 
     let (dir, file) = make_temp_prompt("Hello ${TEST_PROMPT_VAR}!");
     let parts = vec![SystemPart::File { file }];
-    let resolved = resolve_system_parts(&parts, &dir, "test").await.unwrap();
+    let resolved = resolve_system_parts(&parts, &dir, "test", &[])
+        .await
+        .unwrap();
     assert_eq!(resolved, vec!["Hello resolved!"]);
 }
 
@@ -391,7 +394,9 @@ async fn test_resolve_system_parts_file_env_vars() {
 async fn test_resolve_system_parts_file_env_default() {
     let (dir, file) = make_temp_prompt("Model ${MISSING_PROMPT_VAR:-gpt-4}");
     let parts = vec![SystemPart::File { file }];
-    let resolved = resolve_system_parts(&parts, &dir, "test").await.unwrap();
+    let resolved = resolve_system_parts(&parts, &dir, "test", &[])
+        .await
+        .unwrap();
     assert_eq!(resolved, vec!["Model gpt-4"]);
 }
 
@@ -399,7 +404,7 @@ async fn test_resolve_system_parts_file_env_default() {
 async fn test_resolve_system_parts_file_env_missing() {
     let (dir, file) = make_temp_prompt("${MISSING_PROMPT_REQUIRED}");
     let parts = vec![SystemPart::File { file }];
-    let result = resolve_system_parts(&parts, &dir, "test").await;
+    let result = resolve_system_parts(&parts, &dir, "test", &[]).await;
     assert!(result.is_err());
 }
 
@@ -1022,7 +1027,7 @@ capabilities = ["writing"]
 async fn test_resolve_system_parts_validates_templates_unknown_var() {
     let (dir, file) = make_temp_prompt("Hello {{ unknown_var }}");
     let parts = vec![SystemPart::File { file }];
-    let result = resolve_system_parts(&parts, &dir, "test").await;
+    let result = resolve_system_parts(&parts, &dir, "test", &[]).await;
     assert!(result.is_err(), "unknown template var should error");
     let msg = result.unwrap_err().to_string();
     assert!(
@@ -1037,7 +1042,7 @@ async fn test_resolve_system_parts_validates_templates_unknown_var() {
 async fn test_resolve_system_parts_valid_template_preserved() {
     let (dir, file) = make_temp_prompt("You are {{ model }}");
     let parts = vec![SystemPart::File { file }];
-    let resolved = resolve_system_parts(&parts, &dir, "test")
+    let resolved = resolve_system_parts(&parts, &dir, "test", &[])
         .await
         .expect("valid template should load");
     // The string must still contain the template literal — NOT resolved.
@@ -2932,4 +2937,348 @@ async fn documented_agent_delegation_example_loads() {
         (600, 5, 5)
     );
     assert!(settings.summary.is_some());
+}
+
+// ── [agent.vars] ─────────────────────────────────────────────────────────
+
+const VARS_AGENT: &str = "[agent]\nprovider = \"test\"\nmodel = \"m\"\n";
+
+async fn load_inline(toml: &str) -> anyhow::Result<Config> {
+    load_config(ConfigSource::Toml(toml.to_string())).await
+}
+
+async fn load_in_dir(dir: &Path, toml: &str) -> anyhow::Result<Config> {
+    let path = dir.join("coder.toml");
+    std::fs::write(&path, toml).unwrap();
+    load_config(&path).await
+}
+
+fn single(config: Config) -> Box<SingleAgentConfig> {
+    match config {
+        Config::Single(single) => single,
+        Config::Multi(_) => panic!("expected a single agent"),
+    }
+}
+
+fn err_text(result: anyhow::Result<Config>) -> String {
+    format!("{:#}", result.expect_err("expected a load error"))
+}
+
+#[tokio::test]
+async fn config_without_vars_loads_unchanged() {
+    let config = single(
+        load_inline(&format!("{VARS_AGENT}system = \"Hi {{{{ model }}}}\"\n"))
+            .await
+            .unwrap(),
+    );
+    assert!(config.agent.vars.is_empty());
+    assert!(matches!(&config.agent.system[0], SystemPart::Inline(s) if s == "Hi {{ model }}"));
+}
+
+#[tokio::test]
+async fn each_source_shape_loads() {
+    let docs = include_str!("../../../../docs/docs/agent/configuration.md");
+    let toml = doc_toml_after(docs, "### Template variables (`[agent.vars]`)");
+    let dir = tempfile::tempdir().unwrap();
+    let config = single(load_in_dir(dir.path(), &toml).await.expect("loads"));
+    let vars = &config.agent.vars;
+    assert_eq!(vars["team"], VarSource::Literal("platform".into()));
+    assert_eq!(
+        vars["jira"],
+        VarSource::Env {
+            env: "JIRA_PROJECT".into(),
+            default: Some("PLAT".into())
+        }
+    );
+    assert!(matches!(&vars["conventions"], VarSource::File { file } if file.is_absolute()));
+    assert_eq!(
+        vars["branch"],
+        VarSource::Command {
+            command: "git branch --show-current".into(),
+            timeout_sec: Some(2)
+        }
+    );
+}
+
+#[tokio::test]
+async fn invalid_var_name_is_rejected() {
+    let err =
+        err_text(load_inline(&format!("{VARS_AGENT}[agent.vars]\n\"my-team\" = \"x\"\n")).await);
+    assert!(err.contains("my-team"), "{err}");
+}
+
+#[tokio::test]
+async fn over_long_var_name_is_rejected() {
+    let name = "a".repeat(65);
+    let err = err_text(load_inline(&format!("{VARS_AGENT}[agent.vars]\n{name} = \"x\"\n")).await);
+    assert!(err.contains(&name), "{err}");
+}
+
+#[tokio::test]
+async fn var_with_two_sources_is_rejected() {
+    let err = err_text(
+        load_inline(&format!(
+            "{VARS_AGENT}[agent.vars]\nx = {{ env = \"X\", command = \"echo x\" }}\n"
+        ))
+        .await,
+    );
+    assert!(
+        err.contains("'x'") && err.contains("several sources"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn var_with_no_source_is_rejected() {
+    let err = err_text(load_inline(&format!("{VARS_AGENT}[agent.vars]\nx = {{}}\n")).await);
+    assert!(err.contains("'x'") && err.contains("no source"), "{err}");
+}
+
+#[tokio::test]
+async fn var_with_an_unknown_key_is_rejected() {
+    let err = err_text(
+        load_inline(&format!(
+            "{VARS_AGENT}[agent.vars]\nx = {{ env = \"X\", fallback = \"y\" }}\n"
+        ))
+        .await,
+    );
+    assert!(err.contains("'x'") && err.contains("fallback"), "{err}");
+}
+
+#[tokio::test]
+async fn out_of_range_command_timeout_is_rejected() {
+    for timeout in ["0", "61", "-1"] {
+        let err = err_text(
+            load_inline(&format!(
+                "{VARS_AGENT}[agent.vars]\nx = {{ command = \"echo x\", timeout_sec = {timeout} }}\n"
+            ))
+            .await,
+        );
+        assert!(err.contains("'x'") && err.contains("timeout_sec"), "{err}");
+    }
+    load_inline(&format!(
+        "{VARS_AGENT}[agent.vars]\nx = {{ command = \"echo x\", timeout_sec = 60 }}\n"
+    ))
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn var_keys_that_do_not_fit_the_source_are_rejected() {
+    for (entry, key) in [
+        ("{ file = \"a\", default = \"d\" }", "default"),
+        ("{ env = \"A\", timeout_sec = 3 }", "timeout_sec"),
+        ("{ env = 3 }", "env"),
+        ("5", "'x'"),
+    ] {
+        let err = err_text(load_inline(&format!("{VARS_AGENT}[agent.vars]\nx = {entry}\n")).await);
+        assert!(err.contains("'x'") && err.contains(key), "{entry}: {err}");
+    }
+}
+
+#[test]
+fn vars_schema_lists_each_source_shape() {
+    let schema = serde_json::to_value(schemars::schema_for!(SingleAgentConfig)).unwrap();
+    let vars = schema
+        .pointer("/$defs/AgentSettings/properties/vars")
+        .expect("vars in schema");
+    let shapes = vars["additionalProperties"]["oneOf"].as_array().unwrap();
+    let keys: Vec<_> = shapes
+        .iter()
+        .map(|s| {
+            s["properties"]
+                .as_object()
+                .map(|p| p.keys().cloned().collect::<Vec<_>>().join("+"))
+                .unwrap_or_else(|| s["type"].as_str().unwrap().to_string())
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        ["string", "env+default", "file", "command+timeout_sec"]
+    );
+    let delegate = schema
+        .pointer("/$defs/DelegateConfig/properties/vars")
+        .expect("delegate vars in schema");
+    assert_eq!(delegate["type"], "object");
+}
+
+#[tokio::test]
+async fn file_var_in_an_inline_config_is_rejected() {
+    let err = err_text(
+        load_inline(&format!(
+            "{VARS_AGENT}[agent.vars]\nx = {{ file = \"notes.md\" }}\n"
+        ))
+        .await,
+    );
+    assert!(err.contains("'x'") && err.contains("inline"), "{err}");
+    let err = err_text(
+        load_inline(&format!(
+            "{VARS_AGENT}[[delegates]]\nid = \"coder\"\nprovider = \"p\"\nmodel = \"m\"\n\
+             [delegates.vars]\ny = {{ file = \"notes.md\" }}\n"
+        ))
+        .await,
+    );
+    assert!(err.contains("'y'") && err.contains("coder"), "{err}");
+}
+
+#[tokio::test]
+async fn home_relative_file_path_is_expanded() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = single(
+        load_in_dir(
+            dir.path(),
+            &format!("{VARS_AGENT}[agent.vars]\nnotes = {{ file = \"~/notes.md\" }}\n"),
+        )
+        .await
+        .unwrap(),
+    );
+    let expected = querymt_agent_core::path::expand_tilde("~/notes.md")
+        .unwrap()
+        .into_owned();
+    assert_eq!(
+        config.agent.vars["notes"],
+        VarSource::File {
+            file: expected.clone()
+        }
+    );
+    assert!(!expected.starts_with(dir.path()));
+}
+
+#[tokio::test]
+async fn var_file_path_is_anchored() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = single(
+        load_in_dir(
+            dir.path(),
+            &format!(
+                "{VARS_AGENT}[agent.vars]\nc = {{ file = \"prompts/conventions.md\" }}\n\
+                 abs = {{ file = \"/etc/hosts\" }}\n\
+                 [[delegates]]\nid = \"coder\"\nprovider = \"p\"\nmodel = \"m\"\n"
+            ),
+        )
+        .await
+        .unwrap(),
+    );
+    let base = std::path::absolute(dir.path()).unwrap();
+    assert_eq!(
+        config.agent.vars["c"],
+        VarSource::File {
+            file: base.join("prompts/conventions.md")
+        }
+    );
+    assert_eq!(
+        config.agent.vars["abs"],
+        VarSource::File {
+            file: PathBuf::from("/etc/hosts")
+        }
+    );
+    // The delegate inherits the anchored path.
+    assert_eq!(config.delegates[0].vars["c"], config.agent.vars["c"]);
+    assert_eq!(config.agent.hooks.base_dir.as_deref(), Some(base.as_path()));
+}
+
+#[tokio::test]
+async fn quorum_delegate_with_vars_is_rejected() {
+    let err = err_text(
+        load_inline(
+            "[quorum]\n[planner]\nprovider = \"p\"\nmodel = \"m\"\n\
+             [[delegates]]\nid = \"coder\"\nprovider = \"p\"\nmodel = \"m\"\n\
+             vars = { team = \"x\" }\n",
+        )
+        .await,
+    );
+    assert!(err.contains("coder") && err.contains("[agent]"), "{err}");
+}
+
+#[test]
+fn delegate_vars_merge_order() {
+    let lit = |s: &str| VarSource::Literal(s.into());
+    let agent = BTreeMap::from([
+        ("team".to_string(), lit("platform")),
+        ("a".into(), lit("1")),
+    ]);
+    let delegate = BTreeMap::from([("team".to_string(), lit("tools")), ("d".into(), lit("2"))]);
+    let merged = merge_vars(&agent, &delegate);
+    assert_eq!(merged["team"], lit("tools"));
+    assert_eq!(merged["a"], lit("1"));
+    assert_eq!(merged["d"], lit("2"));
+    assert_eq!(merged.len(), 3);
+    assert_eq!(agent["team"], lit("platform"));
+}
+
+#[tokio::test]
+async fn declared_var_passes_validation() {
+    load_inline(&format!(
+        "{VARS_AGENT}system = \"Team: {{{{ vars.team }}}}\"\n[agent.vars]\nteam = \"platform\"\n"
+    ))
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn undeclared_var_fails_validation() {
+    let err = err_text(
+        load_inline(&format!(
+            "{VARS_AGENT}system = \"{{{{ vars.teem }}}}\"\n[agent.vars]\nteam = \"x\"\n"
+        ))
+        .await,
+    );
+    assert!(err.contains("vars.teem"), "{err}");
+}
+
+#[tokio::test]
+async fn subscript_access_to_vars_is_rejected() {
+    let err = err_text(
+        load_inline(&format!(
+            "{VARS_AGENT}system = \"{{{{ vars[\\\"team\\\"] }}}}\"\n[agent.vars]\nteam = \"x\"\n"
+        ))
+        .await,
+    );
+    assert!(
+        err.contains("vars[") && err.contains("vars.<name>"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn prompt_file_referencing_a_var_is_validated() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("prompts")).unwrap();
+    std::fs::write(dir.path().join("prompts/system.md"), "On {{ vars.branch }}").unwrap();
+    let toml = format!("{VARS_AGENT}system = [{{ file = \"prompts/system.md\" }}]\n");
+    let err = err_text(load_in_dir(dir.path(), &toml).await);
+    assert!(
+        err.contains("vars.branch") && err.contains("system.md"),
+        "{err}"
+    );
+    load_in_dir(
+        dir.path(),
+        &format!("{toml}[agent.vars]\nbranch = {{ command = \"true\" }}\n"),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn delegate_only_var_is_not_visible_to_the_root_agent() {
+    let delegate = "[[delegates]]\nid = \"coder\"\nprovider = \"p\"\nmodel = \"m\"\n\
+                    system = \"{{ vars.ticket }} {{ vars.team }}\"\n\
+                    [delegates.vars]\nticket = \"T-1\"\n";
+    // The delegate sees its own and the agent's vars.
+    let config = single(
+        load_inline(&format!(
+            "[agent]\nprovider = \"test\"\nmodel = \"m\"\nvars = {{ team = \"platform\" }}\n{delegate}"
+        ))
+        .await
+        .unwrap(),
+    );
+    assert_eq!(config.delegates[0].vars.len(), 2);
+    // The root agent does not see the delegate's var.
+    let err = err_text(
+        load_inline(&format!(
+            "[agent]\nprovider = \"test\"\nmodel = \"m\"\nsystem = \"{{{{ vars.ticket }}}}\"\n{delegate}"
+        ))
+        .await,
+    );
+    assert!(err.contains("vars.ticket"), "{err}");
 }

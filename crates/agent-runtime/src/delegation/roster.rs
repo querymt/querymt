@@ -38,6 +38,10 @@ pub enum RosterError {
         "agent '{id}': system prompt parts that name a file are not accepted here; send the text instead"
     )]
     FilePromptPart { id: AgentId },
+    #[error(
+        "agent '{id}': `vars` are not accepted here; only the loaded configuration declares template variables"
+    )]
+    VarsNotAccepted { id: AgentId },
     #[error("agent '{id}' is configured `isolated` but the workspace service is not enabled")]
     IsolationWithoutWorkspace { id: AgentId },
     /// The source is part of the chain, not of this message.

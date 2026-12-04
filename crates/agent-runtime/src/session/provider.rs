@@ -88,6 +88,9 @@ pub struct SessionProvider {
     /// Set at build time via `with_agent_id` so that session creation can
     /// resolve per-agent template variables.
     pub(crate) agent_id: Option<String>,
+    /// User-declared template variables (`[agent.vars]`) of this agent. Empty
+    /// unless set at build time via `AgentConfigBuilder::with_template_vars`.
+    pub(crate) template_vars: Arc<crate::template::TemplateVars>,
     /// Optional mesh handle — present when this node participates in a kameo mesh.
     /// Passed through to `build_provider` to enable `MeshChatProvider`
     /// routing and mesh-fallback discovery.
@@ -147,6 +150,7 @@ impl SessionProvider {
             declarations: Arc::default(),
             cache_ttl_secs: Arc::default(),
             agent_id: None,
+            template_vars: Arc::default(),
             #[cfg(feature = "remote")]
             mesh: tokio::sync::watch::Sender::new(None),
             #[cfg(feature = "remote")]
@@ -339,6 +343,21 @@ impl SessionProvider {
                     builder = builder.has_mesh(true);
                 }
             }
+            // Resolve the user-declared vars the prompts reference. Reading
+            // files and running commands is async work, so it finishes here,
+            // before the blocking closure starts.
+            let vars = crate::template::resolve_template_vars(
+                &self.template_vars,
+                &self.initial_config.system,
+                cwd,
+                self.agent_id.as_deref().unwrap_or("agent"),
+            )
+            .await;
+            // Parts appended after the configured ones (repository `.agents`
+            // bodies) neither select vars nor see them.
+            builder = builder
+                .vars(vars)
+                .vars_parts(self.template_vars.config_parts());
             // Building the context and rendering may run subprocesses (git,
             // `sw_vers`, the `sh -lc` command probe), so keep it off the
             // async executor. The `context_build` and `command_probe` spans
@@ -988,6 +1007,7 @@ impl Clone for SessionProvider {
             declarations: Arc::clone(&self.declarations),
             cache_ttl_secs: Arc::clone(&self.cache_ttl_secs),
             agent_id: self.agent_id.clone(),
+            template_vars: Arc::clone(&self.template_vars),
             // Share the same Arcs/atomics so all clones see runtime updates.
             #[cfg(feature = "remote")]
             mesh: self.mesh.clone(),

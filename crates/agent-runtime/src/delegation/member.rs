@@ -16,6 +16,7 @@ use crate::config::{
 };
 use crate::delegation::AgentInfo;
 use crate::session::backend::StorageBackend;
+use crate::template::TemplateVars;
 use crate::tools::CapabilityRequirement;
 use crate::worktree::DelegationIsolation;
 use querymt::LLMParams;
@@ -51,6 +52,10 @@ impl MemberSpec {
     /// - A system prompt part that names a file: the runtime would read it
     ///   on the client's behalf, and `resolved()` would otherwise drop it
     ///   without a word.
+    /// - `vars`, literal values included: only the loaded configuration
+    ///   declares template variables, so a client can neither make the
+    ///   runtime read a file, an environment variable or a command's output
+    ///   on its behalf nor declare a var of its own.
     ///
     /// `${VAR}` in `api_key` is not expanded for such input, so a client
     /// cannot send an environment secret to an endpoint it chose.
@@ -59,6 +64,11 @@ impl MemberSpec {
             && delegate.system.iter().any(|part| part.resolved().is_none())
         {
             return Err(RosterError::FilePromptPart { id: id.clone() });
+        }
+        if let Self::Local(delegate) = self
+            && !delegate.vars.is_empty()
+        {
+            return Err(RosterError::VarsNotAccepted { id: id.clone() });
         }
         Ok(())
     }
@@ -159,6 +169,11 @@ pub struct MemberBuildSpec {
     /// Tool policy, when it is not inferred from `tools` and `mcp_servers`.
     pub tool_policy: Option<ToolPolicy>,
     pub scope: RuntimeScope,
+    /// User-declared template variables the member's system prompts read as
+    /// `{{ vars.<name> }}. For a configured delegate these are the agent's
+    /// vars overlaid with its own (merged when the config is loaded); a
+    /// member added at runtime or from a `.agents` profile has none.
+    pub template_vars: TemplateVars,
 }
 
 impl MemberBuildSpec {
@@ -180,6 +195,7 @@ impl MemberBuildSpec {
             isolation: DelegationIsolation::default(),
             tool_policy: None,
             scope: RuntimeScope::Inherit,
+            template_vars: TemplateVars::default(),
         }
     }
 
@@ -293,6 +309,8 @@ impl MemberBuildSpec {
         spec.skills = Some(delegate.skills);
         spec.permissions = delegate.permissions.to_permissions();
         spec.isolation = delegate.isolation;
+        spec.template_vars = TemplateVars::new(delegate.vars, None)
+            .map_err(|error| anyhow::anyhow!("delegate '{}': {error}", spec.id))?;
         Ok(spec)
     }
 
@@ -429,6 +447,7 @@ pub(crate) fn build_local_member(
         spec.llm_params()?,
     )
     .with_agent_id(spec.id.to_string())
+    .with_template_vars(spec.template_vars.clone())
     .with_event_fanout(ctx.event_fanout.clone());
 
     if let Some(catalog) = crate::skills::SkillCatalog::for_agent(

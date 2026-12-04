@@ -17,20 +17,28 @@ pub struct CommandOutput {
     pub stderr: String,
 }
 
+/// The program and leading argument that run a command line through the shell
+/// of the platform: `cmd /C` on Windows, `sh -c` elsewhere. The command line
+/// itself is passed as the next argument.
+pub(crate) const fn shell_program_and_flag(windows: bool) -> (&'static str, &'static str) {
+    if windows { ("cmd", "/C") } else { ("sh", "-c") }
+}
+
+/// A [`tokio::process::Command`] that runs `command_line` through the platform
+/// shell. The caller sets the directory, environment and standard streams.
+pub(crate) fn shell_command(command_line: &str) -> tokio::process::Command {
+    let (program, flag) = shell_program_and_flag(cfg!(windows));
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.arg(flag).arg(command_line);
+    cmd
+}
+
 pub async fn run_command_hook(
     spec: &CommandHookSpec,
     cwd: &Path,
     stdin_json: &str,
 ) -> Result<CommandOutput, HookError> {
-    let mut command = if cfg!(windows) {
-        let mut cmd = tokio::process::Command::new("cmd");
-        cmd.arg("/C").arg(&spec.command);
-        cmd
-    } else {
-        let mut cmd = tokio::process::Command::new("sh");
-        cmd.arg("-c").arg(&spec.command);
-        cmd
-    };
+    let mut command = shell_command(&spec.command);
 
     command
         .current_dir(cwd)
@@ -112,5 +120,24 @@ mod tests {
         assert_eq!(output.exit_code, Some(0));
         assert_eq!(output.stdout, input);
         assert!(output.stderr.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod shell_tests {
+    use super::*;
+
+    #[test]
+    fn command_runs_on_windows_through_the_platform_shell() {
+        assert_eq!(shell_program_and_flag(true), ("cmd", "/C"));
+        assert_eq!(shell_program_and_flag(false), ("sh", "-c"));
+        let command = shell_command("echo hi");
+        let command = command.as_std();
+        assert_eq!(
+            command.get_program(),
+            shell_program_and_flag(cfg!(windows)).0
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, [shell_program_and_flag(cfg!(windows)).1, "echo hi"]);
     }
 }

@@ -48,7 +48,8 @@ converts) or `Toml` (an inline string). Steps:
 
 File sources resolve prompt files relative to the config file's directory. Inline TOML has no
 such directory, so it **rejects** `{ file = ... }` system parts
-(`ensure_inline_system_parts`) and only validates template syntax of inline text.
+(`ensure_inline_system_parts`) and only validates template syntax of inline text. It also
+rejects `file` vars.
 
 ## System prompts
 
@@ -58,8 +59,27 @@ sources, `resolve_system_parts` reads each file, interpolates env vars in its co
 validates the template (`crate::template::validate_template`) and keeps the cache hint.
 After resolution the parts are all inline.
 
+`[agent.vars]` and `[[delegates]] vars` (`VarSource`, `deserialize_vars` and `validate_vars` in
+`config/vars.rs`) declare extra template variables read as `{{ vars.<name> }}`: a literal,
+`{ env, default? }`, `{ file }` or `{ command, timeout_sec? }`. Each delegate's vars are the
+agent's overlaid with its own, merged at load. Values are not read at load: at session creation
+`SessionProvider::configure_new_session` awaits `template::resolve_template_vars`, which resolves
+only the names the agent's prompts reference (a failure leaves the name undefined and logs a
+warning), before the blocking render. Only config-declared vars exist: `.agents` members and
+agents added through `querymt/agents/add` get none (`MemberSpec::check_external` refuses `vars`
+with `RosterError::VarsNotAccepted`). The `.agents` `system-prompt.md` / `agents.md` bodies that
+`dotagents::compose_prompt` appends are repository content: `TemplateVars::limit_to_parts` is set
+to the configured part count first, so those parts neither select vars nor render them.
+
 ## Validation done at load time
 
+- **Template variables**: `validate_template(content, declared)` accepts `vars.<name>` for the
+  declared names (the agent's for the agent, the merged set for a delegate) and a bare `vars`,
+  and rejects any other `vars.*` path and any `vars[...]` subscript (found in the token stream,
+  `minijinja::machinery::tokenize`). Var names (`[A-Za-z_][A-Za-z0-9_]*`, at most 64 characters),
+  the one-source rule and `timeout_sec` (1 to 60) are checked by `deserialize_vars`; a `file`
+  var is anchored at the config folder (`anchor_vars`, `~` expanded) and is a load error for
+  inline TOML (`reject_file_vars`); a `[quorum]` delegate with `vars` is rejected.
 - **MCP servers** (`validate_mcp_servers`): names must be unique within a list, and each server
   passes `agent::mcp::validate_mcp_server`. The top-level list and each delegate's own list
   are checked separately.

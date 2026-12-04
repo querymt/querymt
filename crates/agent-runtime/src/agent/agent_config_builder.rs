@@ -290,6 +290,22 @@ impl AgentConfigBuilder {
         self
     }
 
+    /// Set the user-declared template variables (`[agent.vars]`) that system
+    /// prompts of this agent read as `{{ vars.<name> }}`. Must be called
+    /// before `build()` and before the `Arc<SessionProvider>` is shared
+    /// (i.e. while refcount is 1).
+    pub fn with_template_vars(mut self, vars: crate::template::TemplateVars) -> Self {
+        if let Some(provider) = Arc::get_mut(&mut self.provider) {
+            provider.template_vars = Arc::new(vars);
+        } else if !vars.is_empty() {
+            tracing::warn!(
+                "template vars ignored: the session provider is already shared; \
+                 call with_template_vars right after AgentConfigBuilder::new"
+            );
+        }
+        self
+    }
+
     // ── Delegation ────────────────────────────────────────────────────────
 
     /// Gives this agent a roster to delegate to. Only the root builder

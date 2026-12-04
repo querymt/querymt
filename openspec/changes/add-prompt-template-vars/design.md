@@ -76,6 +76,7 @@ When the config is built, each delegate's effective vars become the agent's vars
 Nothing else inherits. A delegate that is not in the loaded config keeps only what its own description carries:
 - **`querymt/agents/add` and `add_roster_member`:** `MemberSpec::check_external` refuses a local agent with non-empty `vars`, literal values included, with a new `RosterError::VarsNotAccepted { id }` next to `FilePromptPart`. `RosterError` is `#[non_exhaustive]`. `roster_error` in `agent/handle/ext_roster.rs` already maps every variant but `Build` to an invalid-params error. The `RosterError` code table in `crates/py/querymt-agent-py/src/lib.rs` gains `vars_not_accepted`.
 - **`.agents` protocol members:** `from_protocol_plan` sets no vars.
+- **`.agents` singleton bodies:** `compose_prompt` appends `system-prompt.md` and `agents.md` to the root's and each delegate's system parts. Before it does, `crates/agent/src/api/agent.rs` calls `TemplateVars::limit_to_parts` with the count of configured parts; `resolve_template_vars` scans only those parts and `SessionTemplateContext::resolve_params` renders the appended parts with an empty `vars` map.
 - **Rust builders and `add_roster_spec`:** in-process callers may set vars on their own delegate; it does not get the agent's.
 
 This is a security rule, not only a simplification: a client-supplied or repository-supplied prompt containing `{{ vars.token }}` must not read a var the user's config declared.
@@ -111,7 +112,7 @@ sequenceDiagram
     participant RV as resolve_template_vars (async)
     participant Src as sources (env / file / command)
     participant BT as blocking thread
-    SP->>RV: (&TemplateVars, &initial_config.system, cwd).await
+    SP->>RV: (&TemplateVars, &initial_config.system, cwd, agent_id).await
     RV->>RV: parse each system string, collect vars.* refs<br/>(bare `vars` → all names, unparsable string → skipped)
     par each referenced name
         RV->>Src: read env / read file / run command

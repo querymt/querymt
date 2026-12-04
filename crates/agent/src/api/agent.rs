@@ -137,6 +137,8 @@ pub struct AgentBuilder {
     skills_config: Option<SkillsConfig>,
     slash_commands_config: Option<SlashCommandsConfig>,
     hooks_config: Option<HooksConfig>,
+    /// User-declared template variables (`[agent.vars]`) of the root agent.
+    template_vars: crate::template::TemplateVars,
     /// Protocol load options; disabled when omitted.
     dotagents_options: Option<crate::dotagents::DotagentsLoadOptions>,
     /// Optional pre-resolved protocol manifest.
@@ -225,6 +227,7 @@ impl AgentBuilder {
             skills_config: None,
             slash_commands_config: None,
             hooks_config: None,
+            template_vars: crate::template::TemplateVars::default(),
             dotagents_options: None,
             dotagents_manifest: None,
             dotagents_task_approver: None,
@@ -349,6 +352,7 @@ impl AgentBuilder {
         &mut self,
         delegates: Vec<crate::config::DelegateConfig>,
         top_level_mcp: &[McpServerConfig],
+        profile_dir: Option<&std::path::Path>,
     ) -> Result<()> {
         use crate::delegation::member::{MemberBuildSpec, available_local_tool_names};
 
@@ -358,11 +362,17 @@ impl AgentBuilder {
                 clippy::redundant_clone,
                 reason = "`delegate.peer` is read below when the `remote` feature is on"
             )]
-            let spec = MemberBuildSpec::from_delegate_config(
+            let mut spec = MemberBuildSpec::from_delegate_config(
                 delegate.clone(),
                 top_level_mcp,
                 &local_tools,
             )?;
+            // The delegate's vars were merged with the agent's when the config
+            // was loaded; its commands see the same config folder.
+            spec.template_vars = spec
+                .template_vars
+                .clone()
+                .with_profile_dir(profile_dir.map(std::path::Path::to_path_buf));
             #[cfg(feature = "remote")]
             if let Some(peer) = delegate.peer {
                 self.peer_delegates.push(crate::delegation::PeerRoute {
@@ -849,10 +859,15 @@ impl AgentBuilder {
         .map_err(|error| anyhow!(error.to_string()))?;
         if let Some(manifest) = &dotagents_manifest {
             // Protocol prompts are additive to explicit system parts, in the
-            // order: explicit, `system-prompt.md`, `agents.md`.
+            // order: explicit, `system-prompt.md`, `agents.md`. They are
+            // repository content, so only the explicit parts read vars.
+            self.template_vars =
+                std::mem::take(&mut self.template_vars).limit_to_parts(llm_config.system.len());
             crate::dotagents::compose_prompt(&mut llm_config, manifest);
             for member in &mut self.delegates {
                 if let Some(params) = member.llm_config.as_mut() {
+                    member.template_vars = std::mem::take(&mut member.template_vars)
+                        .limit_to_parts(params.system.len());
                     crate::dotagents::compose_prompt(params, manifest);
                 }
             }
@@ -960,6 +975,7 @@ impl AgentBuilder {
         let mut builder =
             AgentConfigBuilder::new(plugin_registry.clone(), backend.clone(), llm_config)
                 .with_agent_id(self.root_id.as_deref().unwrap_or("agent"))
+                .with_template_vars(self.template_vars.clone())
                 .with_snapshot_policy(snapshot_policy);
         if self.git_snapshots && snapshot_policy != SnapshotPolicy::None {
             builder =
@@ -2089,7 +2105,11 @@ impl Agent {
         if let Some(policy) = config.agent.snapshot_policy {
             builder.snapshot_policy = policy.parse().map_err(|error: String| anyhow!(error))?;
         }
-        builder.lower_delegates(config.delegates, &config.mcp)?;
+        let profile_dir = config.agent.hooks.base_dir.clone();
+        builder.template_vars =
+            crate::template::TemplateVars::new(config.agent.vars, profile_dir.clone())
+                .map_err(|error| anyhow!("agent vars: {error}"))?;
+        builder.lower_delegates(config.delegates, &config.mcp, profile_dir.as_deref())?;
 
         // Apply middleware from config
         if !config.middleware.is_empty() {
@@ -2224,7 +2244,7 @@ impl Agent {
         builder.execution = Some(config.planner.execution);
         builder.skills_config = Some(config.planner.skills);
 
-        builder.lower_delegates(config.delegates, &config.mcp)?;
+        builder.lower_delegates(config.delegates, &config.mcp, None)?;
 
         if config.quorum.workspace.enabled {
             builder.workspace = Some(config.quorum.workspace);

@@ -62,6 +62,26 @@ pub(crate) async fn root_over(
     preregistered: Vec<super::roster::Member>,
     helper: bool,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+    root_over_with_vars(
+        mock,
+        tools,
+        protocol_plans,
+        preregistered,
+        helper,
+        crate::template::TemplateVars::default(),
+    )
+    .await
+}
+
+/// [`root_over`] for a root that declares template `vars` (`[agent.vars]`).
+pub(crate) async fn root_over_with_vars(
+    mock: MockLlmProvider,
+    tools: &[&str],
+    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    preregistered: Vec<super::roster::Member>,
+    helper: bool,
+    template_vars: crate::template::TemplateVars,
+) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
         mock,
         vec![],
@@ -71,7 +91,8 @@ pub(crate) async fn root_over(
     let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
 
     let llm = LLMParams::new().provider("mock").model("mock-model");
-    let mut builder = AgentConfigBuilder::new(registry.clone(), storage.clone(), llm.clone());
+    let mut builder = AgentConfigBuilder::new(registry.clone(), storage.clone(), llm.clone())
+        .with_template_vars(template_vars);
     if !tools.is_empty() {
         let specs: Vec<ToolSpec> = tools.iter().map(|t| t.parse().unwrap()).collect();
         builder = builder.with_allowed_tools(specs);
@@ -116,6 +137,14 @@ pub(crate) async fn root_over(
 }
 
 fn protocol_plans(id: &str) -> crate::dotagents::DotagentsSubAgentPlans {
+    protocol_plans_with_body(id, &format!("{id} body"))
+}
+
+/// Plans for a `.agents/agents/<id>/agent.md` whose body is `body`.
+pub(crate) fn protocol_plans_with_body(
+    id: &str,
+    body: &str,
+) -> crate::dotagents::DotagentsSubAgentPlans {
     use crate::dotagents::{
         DotagentsAgent, DotagentsAgentConfig, DotagentsAgentConnection, DotagentsAgentRole,
         DotagentsLayer, DotagentsManifest, DotagentsSource,
@@ -132,7 +161,7 @@ fn protocol_plans(id: &str) -> crate::dotagents::DotagentsSubAgentPlans {
             connection: DotagentsAgentConnection::default(),
             capabilities: vec![],
             config: DotagentsAgentConfig::default(),
-            body: format!("{id} body"),
+            body: body.to_string(),
             extensions: Default::default(),
             source: DotagentsSource::entry(
                 DotagentsLayer::Workspace,
