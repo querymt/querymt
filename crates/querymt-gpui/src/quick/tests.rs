@@ -1626,17 +1626,222 @@ fn the_main_modifier_and_a_digit_shows_that_row_of_the_session_list(cx: &mut Tes
         ],
     );
     let (window, panel) = rig.open_panel(cx);
-    // Closed, the shortcut is nothing here.
+    // Closed, the shortcut shows that row of the list as it opens.
     let second = secondary(cx, "2");
     press(cx, window, &second);
-    assert_eq!(pane_key(cx, &panel), None);
+    assert_eq!(pane_key(cx, &panel).as_deref(), Some("b"));
 
+    // Open, it shows that row of the list.
+    show_view(cx, &rig, &panel, long_view("other", 1, "idle"));
     cx.update_window(window, |_, window, cx| {
         panel.update(cx, |p, cx| p.toggle_picker_for_test(window, cx))
     })
     .unwrap();
     press(cx, window, &second);
     assert_eq!(pane_key(cx, &panel).as_deref(), Some("b"));
+}
+
+/// Two sessions, `a` running (so listed first) and `b`.
+fn two_sessions(rig: &Rig, cx: &mut TestAppContext) {
+    rig.summaries(
+        cx,
+        vec![
+            summary("a", "Session A", "running", "2"),
+            summary("b", "Session B", "idle", "1"),
+        ],
+    );
+}
+
+// quick-panel / Cmd/Ctrl+K is free
+#[gpui_kit::test]
+fn cmd_k_is_free_in_the_panel(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    two_sessions(&rig, cx);
+    let (window, panel) = rig.open_panel(cx);
+    show_view(cx, &rig, &panel, long_view("chat", 1, "idle"));
+    settle(cx, window);
+    let (k, p) = (secondary(cx, "k"), secondary(cx, "p"));
+    press(cx, window, &k);
+    assert_eq!(sheets(cx, &panel), (false, false, false), "list closed");
+    press(cx, window, &p);
+    assert_eq!(sheets(cx, &panel), (true, false, false));
+    press(cx, window, &k);
+    assert_eq!(sheets(cx, &panel), (true, false, false), "list open");
+}
+
+// quick-panel / Switch by number from a conversation
+#[gpui_kit::test]
+fn switch_by_number_from_a_conversation(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    two_sessions(&rig, cx);
+    let (window, panel) = rig.open_panel(cx);
+    show_view(cx, &rig, &panel, long_view("a", 1, "running"));
+    settle(cx, window);
+    let main_page = rig.app.read_with(cx, |app, _| app.page_for_test());
+    let second = secondary(cx, "2");
+    press(cx, window, &second);
+    settle(cx, window);
+    assert_eq!(pane_key(cx, &panel).as_deref(), Some("b"));
+    assert_eq!(sheets(cx, &panel), (false, false, false));
+    assert!(composer_focused(cx, window, &panel));
+    assert_eq!(
+        rig.app.read_with(cx, |app, _| app.page_for_test()),
+        main_page,
+        "the main window is unchanged"
+    );
+}
+
+// quick-panel / Switch by number from a new quick chat
+#[gpui_kit::test]
+fn switch_by_number_from_a_new_quick_chat(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    two_sessions(&rig, cx);
+    let (window, panel) = rig.open_panel(cx);
+    assert_eq!(pane_key(cx, &panel), None);
+    let first = secondary(cx, "1");
+    press(cx, window, &first);
+    settle(cx, window);
+    assert_eq!(pane_key(cx, &panel).as_deref(), Some("a"));
+}
+
+// quick-panel / Switch by number over a picker
+#[gpui_kit::test]
+fn switch_by_number_over_a_picker(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    two_sessions(&rig, cx);
+    let first = secondary(cx, "1");
+
+    // The model picker.
+    let (window, panel) = rig.open_panel(cx);
+    open_models(cx, window, &panel);
+    settle(cx, window);
+    let (model, picks) = (
+        picked_model(cx, &panel),
+        panel.read_with(cx, |p, _| p.picks_for_test()),
+    );
+    press(cx, window, &first);
+    settle(cx, window);
+    assert_eq!(sheets(cx, &panel), (false, false, false));
+    assert_eq!(pane_key(cx, &panel).as_deref(), Some("a"));
+    assert_eq!(picked_model(cx, &panel), model, "no model was picked");
+    assert_eq!(panel.read_with(cx, |p, _| p.picks_for_test()), picks);
+
+    // The folder chooser, from a new quick chat.
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |p, cx| p.new_chat(window, cx))
+    })
+    .unwrap();
+    settle(cx, window);
+    assert_eq!(pane_key(cx, &panel), None);
+    cx.update_window(window, |_, window, cx| {
+        panel.update(cx, |p, cx| p.open_folder_chooser(window, cx))
+    })
+    .unwrap();
+    settle(cx, window);
+    assert!(panel.read_with(cx, |p, _| p.folder_open_for_test()));
+    let picks = panel.read_with(cx, |p, _| p.picks_for_test());
+    press(cx, window, &first);
+    settle(cx, window);
+    assert_eq!(sheets(cx, &panel), (false, false, false));
+    assert_eq!(pane_key(cx, &panel).as_deref(), Some("a"));
+    assert_eq!(panel.read_with(cx, |p, _| p.picks_for_test()), picks);
+}
+
+// quick-panel / The list opens unfiltered
+#[gpui_kit::test]
+fn the_list_opens_unfiltered(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    rig.summaries(
+        cx,
+        vec![
+            summary("a", "Alpha", "idle", "3"),
+            summary("b", "Beta", "idle", "2"),
+            summary("c", "Gamma", "idle", "1"),
+        ],
+    );
+    let (window, panel) = rig.open_panel(cx);
+    let p = secondary(cx, "p");
+    press(cx, window, &p);
+    settle(cx, window);
+    VisualTestContext::from_window(window, cx).simulate_input("gam");
+    settle(cx, window);
+    assert_eq!(row_ids(cx, &panel), ["c"]);
+    press(cx, window, "escape");
+    settle(cx, window);
+    assert!(!panel.read_with(cx, |p, _| p.picker_open_for_test()));
+    // With the list closed the numbers count the unfiltered list.
+    press(cx, window, &p);
+    settle(cx, window);
+    let query = panel.read_with(cx, |p, cx| {
+        p.picker_query_for_test().read(cx).value().to_string()
+    });
+    assert_eq!(query, "", "the search is empty");
+    assert_eq!(row_ids(cx, &panel), ["a", "b", "c"]);
+}
+
+// quick-panel / The list opens unfiltered: also when another sheet replaced it.
+#[gpui_kit::test]
+fn the_list_opens_unfiltered_after_the_model_picker_replaced_it(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    with_models(&rig, cx);
+    rig.summaries(
+        cx,
+        vec![
+            summary("a", "Alpha", "idle", "3"),
+            summary("b", "Beta", "idle", "2"),
+            summary("c", "Gamma", "idle", "1"),
+        ],
+    );
+    let (window, panel) = rig.open_panel(cx);
+    let (p, m) = (secondary(cx, "p"), secondary(cx, "m"));
+    press(cx, window, &p);
+    settle(cx, window);
+    VisualTestContext::from_window(window, cx).simulate_input("gam");
+    settle(cx, window);
+    assert_eq!(row_ids(cx, &panel), ["c"]);
+    // The model picker replaces the list, then closes.
+    press(cx, window, &m);
+    settle(cx, window);
+    assert_eq!(sheets(cx, &panel), (false, true, false));
+    press(cx, window, "escape");
+    settle(cx, window);
+    assert_eq!(sheets(cx, &panel), (false, false, false));
+    press(cx, window, &p);
+    settle(cx, window);
+    let query = panel.read_with(cx, |p, cx| {
+        p.picker_query_for_test().read(cx).value().to_string()
+    });
+    assert_eq!(query, "", "the search is empty");
+    assert_eq!(row_ids(cx, &panel), ["a", "b", "c"]);
+}
+
+// quick-panel / No session at that number
+#[gpui_kit::test]
+fn no_session_at_that_number(cx: &mut TestAppContext) {
+    bind_keys(cx);
+    let rig = rig(cx);
+    two_sessions(&rig, cx);
+    let (window, panel) = rig.open_panel(cx);
+    let (five, p) = (secondary(cx, "5"), secondary(cx, "p"));
+    // Closed.
+    press(cx, window, &five);
+    settle(cx, window);
+    assert_eq!(pane_key(cx, &panel), None);
+    assert_eq!(sheets(cx, &panel), (false, false, false));
+    // Open: the list stays open, on the same panel.
+    press(cx, window, &p);
+    settle(cx, window);
+    press(cx, window, &five);
+    settle(cx, window);
+    assert_eq!(pane_key(cx, &panel), None);
+    assert_eq!(sheets(cx, &panel), (true, false, false));
 }
 
 fn composer_focused(
@@ -1670,7 +1875,7 @@ fn list_search_focused(
 // closes again with the composer focused, from the composer and from the
 // list's own search field.
 #[gpui_kit::test]
-fn cmd_k_opens_and_closes_the_session_list(cx: &mut TestAppContext) {
+fn cmd_p_opens_and_closes_the_session_list(cx: &mut TestAppContext) {
     bind_keys(cx);
     let rig = rig(cx);
     rig.summaries(cx, vec![summary("a", "Session A", "idle", "1")]);
@@ -1686,7 +1891,7 @@ fn cmd_k_opens_and_closes_the_session_list(cx: &mut TestAppContext) {
     .unwrap();
     assert!(composer_focused(cx, window, &panel));
 
-    let key = secondary(cx, "k");
+    let key = secondary(cx, "p");
     press(cx, window, &key);
     assert!(panel.read_with(cx, |p, _| p.picker_open_for_test()));
     assert!(list_search_focused(cx, window, &panel));
@@ -1698,11 +1903,11 @@ fn cmd_k_opens_and_closes_the_session_list(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn cmd_k_opens_the_session_list_from_a_new_quick_chats_bar(cx: &mut TestAppContext) {
+fn cmd_p_opens_the_session_list_from_a_new_quick_chats_bar(cx: &mut TestAppContext) {
     bind_keys(cx);
     let rig = rig(cx);
     let (window, panel) = rig.open_panel(cx);
-    let key = secondary(cx, "k");
+    let key = secondary(cx, "p");
     press(cx, window, &key);
     assert!(panel.read_with(cx, |p, _| p.picker_open_for_test()));
     press(cx, window, &key);
@@ -1751,10 +1956,10 @@ fn press_all(
     }
 }
 
-// quick-panel / Session list by keyboard: Cmd+M and Cmd+K in any order leave
+// quick-panel / Session list by keyboard: Cmd+M and Cmd+P in any order leave
 // one sheet open and the keyboard working; Esc then closes the sheet and the
 // panel, without the mouse.
-fn alternating_cmd_m_and_cmd_k(cx: &mut TestAppContext, session: bool) {
+fn alternating_cmd_m_and_cmd_p(cx: &mut TestAppContext, session: bool) {
     bind_keys(cx);
     let rig = rig(cx);
     with_models(&rig, cx);
@@ -1764,20 +1969,20 @@ fn alternating_cmd_m_and_cmd_k(cx: &mut TestAppContext, session: bool) {
         show_view(cx, &rig, &panel, long_view("chat", 1, "idle"));
     }
     settle(cx, window);
-    let (m, k) = (secondary(cx, "m"), secondary(cx, "k"));
+    let (m, k) = (secondary(cx, "m"), secondary(cx, "p"));
 
     // Each key opens its sheet, and the sheet it finds open closes.
     press_all(cx, window, &panel, &[&m]);
     assert_eq!(sheets(cx, &panel), (false, true, false));
     press_all(cx, window, &panel, &[&k]);
-    assert_eq!(sheets(cx, &panel), (true, false, false), "K replaces M");
+    assert_eq!(sheets(cx, &panel), (true, false, false), "P replaces M");
     press_all(cx, window, &panel, &[&m]);
-    assert_eq!(sheets(cx, &panel), (false, true, false), "M replaces K");
+    assert_eq!(sheets(cx, &panel), (false, true, false), "M replaces P");
     press_all(cx, window, &panel, &[&m]);
     assert_eq!(sheets(cx, &panel), (false, false, false), "M closes M");
     assert!(composer_focused(cx, window, &panel));
     press_all(cx, window, &panel, &[&k, &k]);
-    assert_eq!(sheets(cx, &panel), (false, false, false), "K closes K");
+    assert_eq!(sheets(cx, &panel), (false, false, false), "P closes P");
     assert!(composer_focused(cx, window, &panel));
 
     // A long alternating run, as it was found by hand.
@@ -1794,13 +1999,13 @@ fn alternating_cmd_m_and_cmd_k(cx: &mut TestAppContext, session: bool) {
 }
 
 #[gpui_kit::test]
-fn alternating_cmd_m_and_cmd_k_keeps_the_keyboard_in_a_conversation(cx: &mut TestAppContext) {
-    alternating_cmd_m_and_cmd_k(cx, true);
+fn alternating_cmd_m_and_cmd_p_keeps_the_keyboard_in_a_conversation(cx: &mut TestAppContext) {
+    alternating_cmd_m_and_cmd_p(cx, true);
 }
 
 #[gpui_kit::test]
-fn alternating_cmd_m_and_cmd_k_keeps_the_keyboard_in_a_new_quick_chat(cx: &mut TestAppContext) {
-    alternating_cmd_m_and_cmd_k(cx, false);
+fn alternating_cmd_m_and_cmd_p_keeps_the_keyboard_in_a_new_quick_chat(cx: &mut TestAppContext) {
+    alternating_cmd_m_and_cmd_p(cx, false);
 }
 
 /// A read-only session (archived, handed off): no composer.
@@ -1829,12 +2034,12 @@ fn then_next_frame(
     .unwrap();
 }
 
-// quick-panel / Session list by keyboard: Cmd/Ctrl+K puts the keyboard on
+// quick-panel / Session list by keyboard: Cmd/Ctrl+P puts the keyboard on
 // the list's search, so typing filters and the arrows move the cursor. Found
 // by hand: a focus check scheduled before the list was drawn found its
 // search missing and took the keyboard.
 #[gpui_kit::test]
-fn cmd_k_puts_the_keyboard_on_the_search(cx: &mut TestAppContext) {
+fn cmd_p_puts_the_keyboard_on_the_search(cx: &mut TestAppContext) {
     bind_keys(cx);
     let rig = rig(cx);
     rig.summaries(
@@ -1900,7 +2105,7 @@ fn esc_closes_the_panel_over_a_read_only_session_picked_from_the_list(cx: &mut T
     });
     show_view(cx, &rig, &panel, long_view("a", 1, "idle"));
     settle(cx, window);
-    let k = secondary(cx, "k");
+    let k = secondary(cx, "p");
     press(cx, window, &k);
     settle(cx, window);
     assert!(list_search_focused(cx, window, &panel));
@@ -1999,7 +2204,7 @@ fn a_click_in_the_list_leaves_the_arrows_working(cx: &mut TestAppContext) {
     let (window, panel) = rig.open_panel(cx);
     show_view(cx, &rig, &panel, long_view("chat", 1, "idle"));
     settle(cx, window);
-    let k = secondary(cx, "k");
+    let k = secondary(cx, "p");
     press(cx, window, &k);
     settle(cx, window);
     assert!(list_search_focused(cx, window, &panel));
@@ -2032,9 +2237,9 @@ fn the_sheet_that_replaces_another_has_the_keyboard(cx: &mut TestAppContext) {
     let (window, panel) = rig.open_panel(cx);
     show_view(cx, &rig, &panel, long_view("chat", 1, "idle"));
     settle(cx, window);
-    let (m, k) = (secondary(cx, "m"), secondary(cx, "k"));
+    let (m, k) = (secondary(cx, "m"), secondary(cx, "p"));
     press_all(cx, window, &panel, &[&m, &k]);
-    assert!(list_search_focused(cx, window, &panel), "K from the models");
+    assert!(list_search_focused(cx, window, &panel), "P from the models");
     // Down and Enter reach the list: the session of the row is shown.
     press(cx, window, "enter");
     assert_eq!(pane_key(cx, &panel).as_deref(), Some("a"));

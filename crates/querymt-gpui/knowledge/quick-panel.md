@@ -142,6 +142,25 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   the fallback. Renderers implement `EdgeLight`; a failing one is dropped for the ring.
   `activity.rs`, `edge.rs` and `edge_plan.rs` are pure and tested on every platform;
   `chrome/rim.rs` is macOS only.
+- **Surfaces over a material** (change `quick-panel-glass-surfaces`): translucent fills
+  compound, so a surface of the conversation is at most one layer. The activity dock (the
+  activity bar, the waiting bubble, the scroll-to-latest pill; `dock_fill` in
+  `session_view.rs`) uses `p.chip` with a `p.border` hairline over a material, like the
+  composer under it, and no glow; without a material it keeps `p.bg` and the halo shadows.
+  Boxes that float over the conversation (waiting list, MCP notice, read-only bar, table
+  copy chip) fill with `kit::overlay_fill(p)` (`surface`, or `popover` when
+  `!p.overlay_shadow()`) and draw their shadow only when `p.overlay_shadow()`. An attached
+  tool card paints one fill, its frame `tool_card_frame`; the blocks in it (`FadingScroll`,
+  `flat_frame`, `flat_note`, `card_heading`, the flat code card) paint none. A permission
+  request's command summary is one `chip` fill without border over a material
+  (`inbox::summary_fill`). The dock's text over `chip` is held to 4.5:1 by
+  `activity_text_over_a_white_window` in `hud.rs`.
+- **Keys**: Cmd/Ctrl+P toggles the session list (the main window's `ToggleSessionSwitcher`,
+  handled by the panel's root; no other key opens it). Cmd/Ctrl+1…8 (`OpenSidebarSession`)
+  show that session from anywhere in the panel: with the list closed they count the
+  unfiltered list, which is how it always opens (`set_sheet` clears its search whenever the
+  list closes or another sheet replaces it); a number with no such row does nothing and leaves an open sheet open. Any
+  sheet (list, model picker, folder chooser) closes when a session is shown.
 
 ## Testing
 

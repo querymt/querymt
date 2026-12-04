@@ -98,6 +98,14 @@ invariant when touching the projection (see [sessions.md](sessions.md)). Markdow
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
 turn diffs `src/ui/turn_diff.rs`, slash commands `src/ui/slash.rs`.
 
+**One fill per card.** An attached tool card (`tool_card_frame` in `session_view.rs`) is the
+only thing that paints `p.bg`; the blocks inside it (`FadingScroll`, `flat_frame`,
+`flat_note`, `card_heading`, the flat code card of `code.rs`) paint no fill. Over a
+translucent palette (the quick panel over a material) each extra `p.bg` layer would
+darken the material again; over an opaque one removing them changes no pixel. Do not add
+a background to a block inside a card. Raised bits (diff tints, the header strip) tint
+the card and stay.
+
 ### Detached remote session notice
 
 When a remote session's load says its owner node did not answer (`view.remote_link` with
@@ -340,7 +348,10 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
 - **Keys** (`src/ui/keys.rs`): actions (`NewSession`, `ToggleSessionSwitcher`,
   `ToggleCommandPalette`, `UndoWorkspace`, `OpenModelPicker`, `OpenSidebarSession { index }`, …) bound with no key
   context so they reach `QmtApp`'s root even with nothing focused; Cmd on macOS, Ctrl
-  elsewhere. Text inputs keep their own deeper bindings. On the Setup page the app shortcuts
+  elsewhere. `ToggleSessionSwitcher` and `OpenSidebarSession` are also handled by the quick
+  panel's root (its session list and its sessions by number); the panel is its own window,
+  so the two roots never see each other's keys. Text inputs keep their own deeper bindings.
+  On the Setup page the app shortcuts
   (sidebar, new session, palette, sidebar sessions) do nothing. The palette's entries
   are `PaletteTarget`s; on a session page it offers "Show tools"
   (`PaletteTarget::ShowTools(key)`, keywords mcp / servers / inventory) when
@@ -412,6 +423,11 @@ Design: the archived `desktop-themes` change
   `field_focus_border`, `row_icon_button`) and the Inbox tones use the theme's own colours;
   `Palette::lift` gives a translucent fill that paints exactly a token over the page and
   the same step over a card.
+- `kit::overlay_fill(p)` is the fill of a box that floats over the conversation: `p.surface`
+  when `p.overlay_shadow()` (every opaque palette), the see-through `p.popover` over the
+  quick panel's material, where such a box also draws no shadow. Use it, with
+  `overlay_shadow()` gating the shadow, instead of `p.surface` for new floating boxes the
+  compact pane can show.
 - `src/theme/accent.rs`: `Appearance { theme, accent }` is what `apply` takes. `Accent` is
   the theme's own (`Accent::Theme`, saved as an empty `prefs.accent`) or a `Preset` (the
   Svelte app's set); `Accent::apply_to` lays a preset over the theme's palette and keeps the

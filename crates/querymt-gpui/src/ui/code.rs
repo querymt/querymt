@@ -267,8 +267,9 @@ fn code_card(
     let card = div()
         .id(id)
         .w_full()
-        .bg(p.bg)
-        // Flat: sits inside a tool card that already draws the frame.
+        // Flat: sits inside a tool card that already draws the frame and the
+        // fill, so it paints nothing of its own (see `card_fill`).
+        .when_some(card_fill(p, flat), |el, bg| el.bg(bg))
         .when(!flat, |el| {
             el.rounded(px(8.)).border_1().border_color(p.border)
         })
@@ -289,6 +290,13 @@ fn code_card(
         )
         .into_any_element();
     (card, shown)
+}
+
+/// Fill of a code card: `p.bg` for a standalone card, none for a flat one,
+/// which lies on the attached tool card's own fill (one fill per card, so a
+/// translucent palette is not darkened twice).
+pub fn card_fill(p: &Palette, flat: bool) -> Option<Hsla> {
+    (!flat).then_some(p.bg)
 }
 
 /// Read-tool result: headers as dim labels, code as highlighted cards.

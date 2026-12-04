@@ -88,8 +88,9 @@ child, and the card frame is under it.
 ### D2. The dock uses the composer's look over a material
 
 `render_session`'s `halo_pill` closure, on `glass`, returns the `chip` fill with a 1 px
-`p.border` hairline instead of `p.surface`. The waiting bubble's open state uses
-`p.card_hover` (today `p.bg.blend(hover)`) and its hover `p.card_hover`. The scroll pill's
+`p.border` hairline instead of `p.surface`. Over glass, the waiting bubble's open state uses
+`p.card_hover` (today `p.bg.blend(hover)`) and its hover `p.card_hover`; without a material
+the open state keeps `p.bg.blend(hover)`, so the main window does not change (DEV-2). The scroll pill's
 hover `p.card` stays. The fill choice moves into a small pure function next to the closure
 (for example `dock_fill(p, glass) -> (Hsla, Option<Hsla>)`, fill and border) so a unit test
 can hold it without rendering.
@@ -142,7 +143,8 @@ Risks entry on a global `cmd-k`).
 `pick_nth` loses its `Sheet::Sessions` guard. With the list open it takes row `ix` of
 `picker_rows(cx)` as today. With it closed it takes row `ix` of the unfiltered list,
 `picker_rows(store, "", cx)`. Leaving `Sheet::Sessions` (a pick, Esc, Cmd/Ctrl+P, or
-opening another sheet) clears the list's search in `switch_sheet`, so the list always opens
+opening another sheet) clears the list's search in `set_sheet`, the one function every
+sheet change goes through, so the list always opens
 unfiltered and the hint on row n is the key that shows it with the list closed. `pick`
 already closes any sheet (including the model picker, without applying a model, and the
 folder chooser, without applying a folder) and focuses the composer, so a number pressed
