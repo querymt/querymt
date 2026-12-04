@@ -743,7 +743,7 @@ fn global_keystroke(action: &dyn Action, window: &Window) -> Option<Keystroke> {
     })
 }
 
-/// The shortcut of `action` in the platform's notation (⌘K on macOS, Ctrl+K
+/// The shortcut of `action` in the platform's notation (⌘P on macOS, Ctrl+P
 /// elsewhere), read from the keymap so a rebinding cannot leave a stale hint.
 /// `None` when the action has no global binding. Shows the highest-precedence
 /// binding when there are several.
@@ -1143,6 +1143,19 @@ pub fn state_label(state: &ConnState) -> &'static str {
         ConnState::Connecting => "connecting",
         ConnState::Failed(_) => "failed",
         ConnState::Idle => "stopped",
+    }
+}
+
+/// Fill of a box that floats over, or replaces part of, the conversation
+/// (the waiting-messages list, the MCP notice, the read-only bar, a table's
+/// copy button): `surface`, which is opaque, in every palette that has no
+/// material, and the see-through `popover` over a material, where such a box
+/// also draws no shadow (`Palette::overlay_shadow`).
+pub fn overlay_fill(p: &Palette) -> Hsla {
+    if p.overlay_shadow() {
+        p.surface
+    } else {
+        p.popover
     }
 }
 
@@ -2048,7 +2061,52 @@ pub fn loading_icon_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{boot_mark_nodes, context_colour, context_meter, context_tip, spinner_phase};
+    use super::{
+        boot_mark_nodes, context_colour, context_meter, context_tip, overlay_fill, spinner_phase,
+    };
+    use crate::quick::hud::hud_palette;
+    use crate::theme::Palette;
+
+    fn over_glass_overlay_is_see_through() {
+        for user in [Palette::dark(), Palette::light()] {
+            let p = hud_palette(&user, true);
+            assert_eq!(overlay_fill(&p), p.popover);
+            assert!(p.popover.a < 1.);
+            assert!(!p.overlay_shadow());
+        }
+    }
+
+    // quick-panel / Waiting-messages list over glass
+    #[test]
+    fn waiting_messages_list_over_glass() {
+        over_glass_overlay_is_see_through();
+    }
+
+    // quick-panel / Read-only session over glass
+    #[test]
+    fn read_only_session_over_glass() {
+        over_glass_overlay_is_see_through();
+    }
+
+    // quick-panel / MCP notice and table copy button over glass
+    #[test]
+    fn mcp_notice_and_table_copy_button_over_glass() {
+        over_glass_overlay_is_see_through();
+    }
+
+    // quick-panel / Floating panels without a material
+    #[test]
+    fn floating_panels_without_a_material() {
+        for p in [
+            Palette::dark(),
+            Palette::light(),
+            hud_palette(&Palette::dark(), false),
+            hud_palette(&Palette::light(), false),
+        ] {
+            assert_eq!(overlay_fill(&p), p.surface);
+            assert!(p.overlay_shadow());
+        }
+    }
 
     // The one place the context ring's thresholds live, for both windows.
     #[gpui_kit::test]

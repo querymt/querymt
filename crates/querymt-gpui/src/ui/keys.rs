@@ -8,8 +8,8 @@
 //! Shortcuts (Cmd on macOS, Ctrl elsewhere): N new session, P session
 //! switcher (the palette's session scope), Shift+P command palette (its
 //! command scope), B sidebar, Z / Shift+Z undo / redo, M model picker, T
-//! reasoning, 1 to 0 sidebar sessions, F find in the open session. O and K
-//! belong to the quick panel.
+//! reasoning, 1 to 0 sidebar sessions, F find in the open session. O belongs
+//! to the quick panel, which also answers P with its session list.
 //!
 //! One palette, three scopes picked by the search's first character: none,
 //! sessions; `>`, commands (Actions, Slash commands, Go to); `/` or `>/`, the
@@ -46,7 +46,6 @@ gpui_kit::actions!(
         OpenModelPicker,
         CycleReasoning,
         ChooseFolder,
-        ToggleSessionList,
         FindInSession,
         NavigateBack,
         NavigateForward,
@@ -87,9 +86,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k("cmd-t", "ctrl-t"), CycleReasoning, None),
         // Handled by the quick panel only.
         KeyBinding::new(k("cmd-o", "ctrl-o"), ChooseFolder, None),
-        // Handled by the quick panel only; the main window ignores it. A
-        // future main-window use of this key needs a key context on one side.
-        KeyBinding::new(k("cmd-k", "ctrl-k"), ToggleSessionList, None),
         // Find in the open session (main window only). A composer input is
         // not searchable, so its own `cmd-f` binding propagates to this one.
         KeyBinding::new(k("cmd-f", "ctrl-f"), FindInSession, None),
@@ -2679,25 +2675,6 @@ mod tests {
         .unwrap();
     }
 
-    /// The session list's key belongs to the quick panel: the main window
-    /// shows the same page, with the palette as it was.
-    #[gpui_kit::test]
-    fn toggle_session_list_changes_nothing_in_the_main_window(cx: &mut TestAppContext) {
-        cx.update(super::bind_keys);
-        for page in [Page::Start, Page::Session] {
-            let rig = rig(cx, page, Some(session_with(two_commands())), |_| {});
-            let mac = cx.update(|cx| cx.platform_info().is_mac());
-            let key = if mac { "cmd-k" } else { "ctrl-k" };
-            cx.update_window(rig.handle, |_, window, cx| window.press(key, cx))
-                .unwrap();
-            cx.run_until_parked();
-            rig.app.read_with(cx, |app, _| {
-                assert_eq!(app.page, page);
-                assert!(!app.palette_open);
-            });
-        }
-    }
-
     /// A shortcut's hint is read from the keymap in the platform's notation.
     #[gpui_kit::test]
     fn shortcut_label_shows_the_bound_key_in_the_platforms_notation(cx: &mut TestAppContext) {
@@ -2708,7 +2685,7 @@ mod tests {
             .update_window(rig.handle, |_, window, _| {
                 (
                     crate::ui::kit::shortcut_label(&super::OpenModelPicker, window),
-                    crate::ui::kit::shortcut_label(&super::ToggleSessionList, window),
+                    crate::ui::kit::shortcut_label(&super::ToggleSessionSwitcher, window),
                 )
             })
             .unwrap();
@@ -2721,7 +2698,7 @@ mod tests {
             (false, false) => "Ctrl+",
         };
         assert_eq!(model.as_deref(), Some(format!("{main}M").as_str()));
-        assert_eq!(list.as_deref(), Some(format!("{main}K").as_str()));
+        assert_eq!(list.as_deref(), Some(format!("{main}P").as_str()));
     }
 
     #[gpui_kit::test]

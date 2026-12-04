@@ -1514,6 +1514,13 @@ fn detail_section(
         )
 }
 
+/// Background tints of an added and a removed diff line. They tint the card's
+/// fill rather than repeat it, so they stay over a translucent palette.
+fn diff_tints(p: &Palette) -> (Hsla, Hsla) {
+    let alpha = if p.dark { 0.14 } else { 0.12 };
+    (p.success.opacity(alpha), p.danger.opacity(alpha))
+}
+
 /// Unified diff card: file header with +/- counts, then gutter line numbers
 /// (old | new), a sign column and the line, tinted per change. Snippet diffs
 /// (edit arguments) show every line; whole-file diffs collapse unchanged runs.
@@ -1532,10 +1539,7 @@ pub(super) fn diff_rows(
     let (mut adds, mut dels) = (0usize, 0usize);
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut shown = 0usize;
-    let (add_bg, del_bg) = (
-        p.success.opacity(if p.dark { 0.14 } else { 0.12 }),
-        p.danger.opacity(if p.dark { 0.14 } else { 0.12 }),
-    );
+    let (add_bg, del_bg) = diff_tints(p);
     let (add_gutter, del_gutter) = (p.success.opacity(0.28), p.danger.opacity(0.28));
     let gutter_fg = p.dim.opacity(0.8);
     // Offsets turn snippet-relative indices into file line numbers.
@@ -1772,7 +1776,6 @@ fn flat_frame(p: &Palette, mono: &SharedString, scale: f32) -> Div {
         .w_full()
         .px_3()
         .py_2()
-        .bg(p.bg)
         .font_family(mono.clone())
         .text_size(kit::mono_px_at(scale, 12.))
         .line_height(kit::mono_px_at(scale, TOOL_LINE_H))
@@ -1802,7 +1805,6 @@ fn card_heading(
                 .gap_2()
                 .px_3()
                 .pt_2()
-                .bg(p.bg)
                 .font_family(mono.clone())
                 .text_size(kit::mono_px_at(scale, 12.))
                 .child(div().flex_none().text_color(p.dim).child(prefix))
@@ -1818,7 +1820,6 @@ fn card_heading(
         .child(
             div()
                 .w_full()
-                .bg(p.bg)
                 .px(px(17.6))
                 .pt(px(6.4))
                 .child(div().w_full().h(px(1.)).bg(p.dim.opacity(0.35))),
@@ -1875,7 +1876,6 @@ fn scroll_area(
         key,
         area,
         bar: Some(bar),
-        bg: rc.p.bg,
     }
 }
 
@@ -1887,7 +1887,6 @@ struct FadingScroll {
     key: String,
     area: AnyElement,
     bar: Option<Scrollbar>,
-    bg: Hsla,
 }
 
 impl RenderOnce for FadingScroll {
@@ -1903,7 +1902,6 @@ impl RenderOnce for FadingScroll {
             .id(SharedString::from(format!("{}-wrap", self.key)))
             .relative()
             .w_full()
-            .bg(self.bg)
             .on_hover(move |hovered, _, cx| {
                 let reduce = cx.reduce_motion();
                 let _ = weak.update(cx, |f, cx| {
@@ -1922,13 +1920,7 @@ impl RenderOnce for FadingScroll {
 }
 
 fn flat_note(text: &'static str, p: &Palette) -> Div {
-    div()
-        .px_3()
-        .py_2()
-        .bg(p.bg)
-        .text_xs()
-        .text_color(p.dim)
-        .child(text)
+    div().px_3().py_2().text_xs().text_color(p.dim).child(text)
 }
 
 /// Skill metadata stays visible when the tool card is open; the long markdown
@@ -2421,6 +2413,38 @@ fn detail_well(p: &Palette) -> Div {
         .border_color(p.border.opacity(0.8))
 }
 
+/// Fill and border of the pills of the activity dock (the activity bar, the
+/// waiting-messages bubble, the scroll-to-latest button). Over a material they
+/// are faint pills like the composer under them: `chip` with a `border`
+/// hairline, and no glow (there is no page colour to glow with). Otherwise
+/// they are `bg` with the halo shadows, which the caller adds, so the border
+/// is `None`.
+fn dock_fill(p: &Palette, glass: bool) -> (Hsla, Option<Hsla>) {
+    if glass {
+        (p.chip, Some(p.border))
+    } else {
+        (p.bg, None)
+    }
+}
+
+/// Frame of an attached tool card, and the card's **only fill**.
+///
+/// Over a translucent palette (the quick panel over a material) every layer
+/// that paints `p.bg` darkens the material again, so the blocks inside the
+/// card (`FadingScroll`, `flat_frame`, `flat_note`, `card_heading`, the flat
+/// code card) paint nothing and let this fill show through. Do not add a
+/// background to them.
+fn tool_card_frame(p: &Palette) -> Div {
+    v_flex()
+        .mt_1()
+        .mb_2()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(p.border.opacity(0.8))
+        .overflow_hidden()
+        .bg(p.bg)
+}
+
 fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
     let hover = p.card_hover.opacity(0.55);
@@ -2615,15 +2639,8 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
         format!("tool-detail-{}", call.id),
     );
     if attached {
-        return v_flex()
+        return tool_card_frame(p)
             .debug_selector(move || card_selector)
-            .mt_1()
-            .mb_2()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(p.border.opacity(0.8))
-            .overflow_hidden()
-            .bg(p.bg)
             .child(row)
             .children(strip)
             .child(attached_content(call, rc))
@@ -4571,7 +4588,7 @@ impl SessionPane {
                 .px_3()
                 .py_2p5()
                 .rounded(px(12.))
-                .bg(p.surface)
+                .bg(kit::overlay_fill(p))
                 .border_1()
                 .border_color(p.border)
                 .children(rows)
@@ -6342,7 +6359,8 @@ impl SessionPane {
 
         // ---- activity dock (desktop `session-activity-bar-dock`): the
         // waiting-messages bubble, then the activity bar. Both use the halo
-        // look: a page-coloured fill with a feathered page-coloured glow.
+        // look: a page-coloured fill with a feathered page-coloured glow, or,
+        // over a material, the composer's faint pill (`dock_fill`).
         let waiting = !requests.is_empty();
         let glass = self.glass;
         let halo_pill = |el: Stateful<Div>| {
@@ -6351,11 +6369,12 @@ impl SessionPane {
                 .h(kit::rpx(DOCK_ROW_H))
                 .rounded(px(8.))
                 .text_color(p.muted);
-            if glass {
-                // No page colour to glow with: a plain raised pill.
-                return el.bg(p.surface);
+            let (fill, border) = dock_fill(&p, glass);
+            if let Some(border) = border {
+                // No page colour to glow with: a faint pill like the composer.
+                return el.bg(fill).border_1().border_color(border);
             }
-            el.bg(p.bg).shadow(vec![
+            el.bg(fill).shadow(vec![
                 BoxShadow {
                     color: p.bg,
                     offset: point(px(0.), px(0.)),
@@ -6464,7 +6483,10 @@ impl SessionPane {
                 .gap(px(6.4))
                 .px(px(9.6))
                 .cursor_pointer()
-                .when(waiting_open, |el| el.text_color(text).bg(p.bg.blend(hover)))
+                .when(waiting_open, |el| {
+                    el.text_color(text)
+                        .bg(if glass { hover } else { p.bg.blend(hover) })
+                })
                 .hover(move |s| s.text_color(text).bg(hover))
                 .tooltip(move |window, cx| kit::wrap_tip(hint.clone()).build(window, cx))
                 .child(kit::icon(
@@ -6569,8 +6591,8 @@ impl SessionPane {
                 .rounded(px(12.))
                 .border_1()
                 .border_color(p.border)
-                .bg(p.surface)
-                .shadow_lg()
+                .bg(kit::overlay_fill(&p))
+                .when(p.overlay_shadow(), |el| el.shadow_lg())
                 .child(
                     v_flex()
                         .id("waiting-list")
@@ -6677,7 +6699,7 @@ impl SessionPane {
                 .px_4()
                 .py_3()
                 .rounded(px(14.))
-                .bg(p.surface)
+                .bg(kit::overlay_fill(&p))
                 .border_1()
                 .border_color(p.border)
                 .text_sm()
@@ -7543,6 +7565,120 @@ mod compact_tests {
             vcx.debug_bounds("tool-card-t0").is_some(),
             "expands inline when asked"
         );
+    }
+
+    /// The fill a `Div` was given, if any.
+    fn fill_of(mut el: gpui_kit::Div) -> Option<gpui_kit::Fill> {
+        use gpui_kit::Styled as _;
+        el.style().background.clone()
+    }
+
+    fn glass_palette() -> crate::theme::Palette {
+        crate::quick::hud::hud_palette(&crate::theme::Palette::dark(), true)
+    }
+
+    // quick-panel / Expanded shell output over glass
+    #[gpui_kit::test]
+    fn expanded_shell_output_over_glass(cx: &mut gpui_kit::TestAppContext) {
+        let p = glass_palette();
+        let mono: gpui_kit::SharedString = "IBM Plex Mono".into();
+        // Only the card's frame fills; the blocks inside it do not.
+        assert!(fill_of(super::flat_frame(&p, &mono, 1.)).is_none());
+        assert!(fill_of(super::flat_note("note", &p)).is_none());
+        assert!(fill_of(super::flat_block("a".into(), &p, &mono, 1.)).is_none());
+        assert!(fill_of(super::tool_card_frame(&p)).is_some());
+
+        let (handle, pane) = pane(cx, 1, Density::Compact);
+        cx.update_window(handle, |_, _, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.set_palette(Some(glass_palette()), cx);
+                pane.set_glass(true, cx);
+            });
+        })
+        .unwrap();
+        expand(cx, handle, &pane, "t0");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-card-t0").is_some());
+    }
+
+    // quick-panel / Expanded file read and fetch over glass
+    #[gpui_kit::test]
+    fn expanded_file_read_and_fetch_over_glass() {
+        let p = glass_palette();
+        // `read_output(.., flat = true, ..)` draws its code cards with this fill.
+        assert!(super::super::code::card_fill(&p, true).is_none());
+        assert_eq!(super::super::code::card_fill(&p, false), Some(p.bg));
+    }
+
+    // quick-panel / Expanded edit over glass
+    #[gpui_kit::test]
+    fn expanded_edit_over_glass() {
+        let p = glass_palette();
+        let (add, del) = super::diff_tints(&p);
+        assert_eq!(add, p.success.opacity(0.14));
+        assert_eq!(del, p.danger.opacity(0.14));
+        let diff = crate::session::Diff {
+            path: "a.txt".into(),
+            old: Some("a\nb\n".into()),
+            new: "a\nc\n".into(),
+            old_start: None,
+            new_start: None,
+            snippet: true,
+        };
+        let (rows, adds, dels, _) = super::diff_rows(&diff, 50, &p, 1.);
+        assert_eq!((adds, dels), (1, 1));
+        assert!(!rows.is_empty());
+    }
+
+    // quick-panel / Expanded tool details without a material
+    #[gpui_kit::test]
+    fn expanded_tool_details_without_a_material() {
+        for p in [
+            crate::theme::Palette::dark(),
+            crate::theme::Palette::light(),
+        ] {
+            assert_eq!(
+                fill_of(super::tool_card_frame(&p)),
+                Some(gpui_kit::Fill::from(p.bg))
+            );
+        }
+    }
+
+    // quick-panel / Running tool over glass
+    #[gpui_kit::test]
+    fn running_tool_over_glass() {
+        let p = glass_palette();
+        let (fill, border) = super::dock_fill(&p, true);
+        assert!(fill.a < 0.2, "translucent, got {}", fill.a);
+        assert_eq!(fill, p.chip, "the composer's fill");
+        assert_eq!(border, Some(p.border));
+    }
+
+    // quick-panel / Waiting messages and scroll button over glass
+    #[gpui_kit::test]
+    fn waiting_messages_and_scroll_button_over_glass() {
+        // The three pills share one helper.
+        for user in [
+            crate::theme::Palette::dark(),
+            crate::theme::Palette::light(),
+        ] {
+            let p = crate::quick::hud::hud_palette(&user, true);
+            let (fill, _) = super::dock_fill(&p, true);
+            assert!(fill.a < 0.2);
+            assert_eq!(fill, p.chip);
+        }
+    }
+
+    // quick-panel / Activity row without a material
+    #[gpui_kit::test]
+    fn activity_row_without_a_material() {
+        for p in [
+            crate::theme::Palette::dark(),
+            crate::theme::Palette::light(),
+            crate::quick::hud::hud_palette(&crate::theme::Palette::dark(), false),
+        ] {
+            assert_eq!(super::dock_fill(&p, false), (p.bg, None));
+        }
     }
 
     #[gpui_kit::test]
