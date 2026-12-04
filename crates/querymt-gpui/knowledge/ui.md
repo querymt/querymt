@@ -98,13 +98,17 @@ invariant when touching the projection (see [sessions.md](sessions.md)). Markdow
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
 turn diffs `src/ui/turn_diff.rs`, slash commands `src/ui/slash.rs`.
 
-**One fill per card.** An attached tool card (`tool_card_frame` in `session_view.rs`) is the
-only thing that paints `p.bg`; the blocks inside it (`FadingScroll`, `flat_frame`,
-`flat_note`, `card_heading`, the flat code card of `code.rs`) paint no fill. Over a
-translucent palette (the quick panel over a material) each extra `p.bg` layer would
-darken the material again; over an opaque one removing them changes no pixel. Do not add
-a background to a block inside a card. Raised bits (diff tints, the header strip) tint
-the card and stay.
+**One fill per card.** An attached tool card's frame (`tool_card_frame` in
+`session_view.rs`) is the only part of the card that paints `p.bg`; the blocks inside it
+(`FadingScroll`, `flat_frame`, `flat_note`, `card_heading`, the flat code card of
+`code.rs`, whose `card_fill(p, flat)` is `None` when flat and `p.bg` for a standalone card)
+paint no fill. Over a translucent palette (the quick panel over a material) each extra
+`p.bg` layer would darken the material again; over an opaque one removing them changes no
+pixel. Do not add a background to a block inside a card. Raised bits (the diff line tints
+of `diff_tints`, the elided-lines row and hunk headers of `diff_rows`) tint the card and
+stay. The other surfaces of the conversation over a material (the activity dock's
+`dock_fill`, floating boxes' `kit::overlay_fill`, a permission summary's
+`inbox::summary_fill`) are in [quick-panel.md](quick-panel.md), "Look and motion".
 
 ### Detached remote session notice
 
@@ -350,7 +354,8 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   context so they reach `QmtApp`'s root even with nothing focused; Cmd on macOS, Ctrl
   elsewhere. `ToggleSessionSwitcher` and `OpenSidebarSession` are also handled by the quick
   panel's root (its session list and its sessions by number); the panel is its own window,
-  so the two roots never see each other's keys. Text inputs keep their own deeper bindings.
+  so the two roots never see each other's keys. `ChooseFolder` (Cmd/Ctrl+O) is handled by the
+  quick panel only; Cmd/Ctrl+K is not bound. Text inputs keep their own deeper bindings.
   On the Setup page the app shortcuts
   (sidebar, new session, palette, sidebar sessions) do nothing. The palette's entries
   are `PaletteTarget`s; on a session page it offers "Show tools"
@@ -423,11 +428,12 @@ Design: the archived `desktop-themes` change
   `field_focus_border`, `row_icon_button`) and the Inbox tones use the theme's own colours;
   `Palette::lift` gives a translucent fill that paints exactly a token over the page and
   the same step over a card.
-- `kit::overlay_fill(p)` is the fill of a box that floats over the conversation: `p.surface`
-  when `p.overlay_shadow()` (every opaque palette), the see-through `p.popover` over the
-  quick panel's material, where such a box also draws no shadow. Use it, with
-  `overlay_shadow()` gating the shadow, instead of `p.surface` for new floating boxes the
-  compact pane can show.
+- `kit::overlay_fill(p)` is the fill of a box that floats over, or replaces part of, the
+  conversation (the waiting-messages list, the MCP notice, the read-only bar, a table's copy
+  chip): `p.surface` when `p.overlay_shadow()` (every opaque palette), the see-through
+  `p.popover` over the quick panel's material, where such a box also draws no shadow. Use
+  it, with `overlay_shadow()` gating any shadow, instead of `p.surface` for new floating
+  boxes the compact pane can show.
 - `src/theme/accent.rs`: `Appearance { theme, accent }` is what `apply` takes. `Accent` is
   the theme's own (`Accent::Theme`, saved as an empty `prefs.accent`) or a `Preset` (the
   Svelte app's set); `Accent::apply_to` lays a preset over the theme's palette and keeps the
@@ -479,20 +485,20 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
-| `../src/ui/session_view.rs` | Session page, transcript row renderers (including reference wiring for user and assistant Markdown), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
+| `../src/ui/session_view.rs` | Session page, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
-| `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |
+| `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline); a permission's command summary fill (`summary_fill`). |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |
 | `../src/ui/mode_follow_tests.rs` | Tests: a session's model follows its mode (change `gpui-mode-models`): the mode's model, a mode without one, round trips (also before a model change is confirmed), quick and failed mode changes, a mode change reported by the agent, a pick during a mode change (busy) and one during a running turn. |
-| `../src/ui/keys.rs` | Key bindings and the palette (session, command and slash scopes). |
+| `../src/ui/keys.rs` | Key bindings (shared with the quick panel's root) and the palette (session, command and slash scopes). |
 | `../src/ui/mcp_composer.rs` | `McpHost`, the `+` menu's MCP section and the composer's MCP chip row, with a held change's Replace / Keep theirs. |
 | `../src/ui/mcp_servers.rs` | MCP server picker, add/edit dialog, replace confirmation, saved-server rows. |
 | `../src/ui/session_tools.rs` | A session's tools sheet (`querymt/session/tools`). |
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
 | `../src/ui/nav.rs` | `Route` and its URL paths, `initial_route` (URL, or `QMT_SESSION` / `--page` / `QMT_PAGE`), back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |
-| `../src/ui/kit.rs` | Small shared presentational helpers. |
-| `../src/ui/md.rs` | Transcript Markdown: styling, code/table/Mermaid cards, verified session links and glances, `Kept` (and its find highlights). |
+| `../src/ui/kit.rs` | Small shared presentational helpers, including `overlay_fill` and `shortcut_label` (a shortcut hint read from the keymap). |
+| `../src/ui/md.rs` | Transcript Markdown: styling, code/table/Mermaid cards (a table's copy chip on `overlay_fill`), verified session links and glances, `Kept` (and its find highlights). |
 | `../src/ui/find.rs` | Find in session: matcher, searchable text, `FindIndex`, and the find bar on `SessionPane`. |
 | `../src/ui/mermaid.rs` | Mermaid layout cache, `DiagramElement` (fit, zoom, pan), viewport maths, palette look; `mermaid/paint.rs` and `svg.rs` paint limu scenes with GPUI. |
 

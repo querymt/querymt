@@ -144,23 +144,28 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   `chrome/rim.rs` is macOS only.
 - **Surfaces over a material** (change `quick-panel-glass-surfaces`): translucent fills
   compound, so a surface of the conversation is at most one layer. The activity dock (the
-  activity bar, the waiting bubble, the scroll-to-latest pill; `dock_fill` in
-  `session_view.rs`) uses `p.chip` with a `p.border` hairline over a material, like the
-  composer under it, and no glow; without a material it keeps `p.bg` and the halo shadows.
+  activity bar, the waiting bubble, the scroll-to-latest pill, all through `halo_pill` and
+  `dock_fill` in `session_view.rs`) uses `p.chip` with a `p.border` hairline over a
+  material, like the composer under it, and no glow (the open waiting bubble takes the plain
+  hover fill, not `p.bg` blended); without a material it keeps `p.bg` and the halo shadows.
   Boxes that float over the conversation (waiting list, MCP notice, read-only bar, table
-  copy chip) fill with `kit::overlay_fill(p)` (`surface`, or `popover` when
-  `!p.overlay_shadow()`) and draw their shadow only when `p.overlay_shadow()`. An attached
-  tool card paints one fill, its frame `tool_card_frame`; the blocks in it (`FadingScroll`,
-  `flat_frame`, `flat_note`, `card_heading`, the flat code card) paint none. A permission
-  request's command summary is one `chip` fill without border over a material
-  (`inbox::summary_fill`). The dock's text over `chip` is held to 4.5:1 by
-  `activity_text_over_a_white_window` in `hud.rs`.
-- **Keys**: Cmd/Ctrl+P toggles the session list (the main window's `ToggleSessionSwitcher`,
-  handled by the panel's root; no other key opens it). Cmd/Ctrl+1…8 (`OpenSidebarSession`)
-  show that session from anywhere in the panel: with the list closed they count the
-  unfiltered list, which is how it always opens (`set_sheet` clears its search whenever the
-  list closes or another sheet replaces it); a number with no such row does nothing and leaves an open sheet open. Any
-  sheet (list, model picker, folder chooser) closes when a session is shown.
+  copy chip in `md.rs`) fill with `kit::overlay_fill(p)` (`surface`, or `popover` when
+  `!p.overlay_shadow()`); the only one with a shadow, the waiting list, draws it only when
+  `p.overlay_shadow()`. An attached tool card paints one fill, its frame
+  `tool_card_frame`; the blocks in it (`FadingScroll`, `flat_frame`, `flat_note`,
+  `card_heading`, the flat code card, `code::card_fill(p, true)` is `None`) paint none. A
+  permission request's command summary is one `chip` fill without border over a material
+  (`inbox::summary_fill`; otherwise `p.bg` with a `p.border` border). The dock's text over
+  `chip` is held to 4.5:1 by the `activity_text_over_a_white_window` test in `hud.rs`.
+- **Keys**: Cmd/Ctrl+P toggles the session list (`toggle_picker`, on the main window's
+  `ToggleSessionSwitcher`, handled by the panel's root; no other key opens it, and
+  Cmd/Ctrl+K is not bound). The list's button tooltips show that key. Cmd/Ctrl+1…8
+  (`OpenSidebarSession`, `pick_nth`) show that session from anywhere in the panel: with the
+  list open they count its rows as filtered, with it closed the unfiltered list, which is how
+  it always opens (`set_sheet`, which every sheet change goes through, clears its search
+  whenever the list closes or another sheet replaces it). A number with no such row does
+  nothing and leaves an open sheet open. Showing a session (`pick`) closes any sheet (list,
+  model picker, folder chooser) and puts the keyboard on the conversation.
 
 ## Testing
 
@@ -172,18 +177,27 @@ window's picker lists, Shift+click on the model before the first prompt, in a co
 and with no other recent model, and the model control staying busy (no swap, no picker)
 while a mode change is pending. `the_open_model_picker_follows_a_mode_change` covers a mode
 change with the picker open: the chosen row becomes the new mode's model and a pick is saved
-for that mode.
+for that mode. The keys are covered there too: Cmd/Ctrl+P opening and closing the list (from
+a conversation and from a new quick chat's bar, with the keyboard on its search, and
+alternating with Cmd/Ctrl+M), Cmd/Ctrl+K doing nothing, switching by number from a
+conversation, a new quick chat or over a picker, the list opening unfiltered (also after
+the model picker replaced it) and a number with no session.
+
+The surfaces over a material are tested where they are drawn, each test named after its
+`quick-panel` spec scenario (`// quick-panel / …`): the dock, tool card and code card fills
+in `compact_tests` of `src/ui/session_view.rs`, `overlay_fill` in `src/ui/kit.rs`,
+`summary_fill` in `src/ui/inbox.rs` and the dock's text contrast in `src/quick/hud.rs`.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
 | `../src/quick/mod.rs` | `QuickHost`, `QuickState`, `Picks` (no model), show/hide/toggle, release timer, enable/disable. |
-| `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers, `swap_model`, sizing. |
+| `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers (sheets, `set_sheet`), the session list's keys (Cmd/Ctrl+P, Cmd/Ctrl+1…8), `swap_model`, sizing. |
 | `../src/quick/hotkey.rs` | Global shortcut backends, shortcut recording, and recognizing the held shortcut (`is_shortcut`, `held_shortcut`). |
 | `../src/quick/instance.rs` | Single instance socket and `--quick` forwarding. |
 | `../src/quick/tray.rs` | Tray icon (16 px artwork, `packaging/icons/tray.png`) and its menu. |
-| `../src/quick/hud.rs` | The panel's own HUD palette, light or dark like the app. |
+| `../src/quick/hud.rs` | The panel's own HUD palette, light or dark like the app, and its contrast tests (including the dock's text over `chip`). |
 | `../src/quick/activity.rs` | Session activity tracker for the edge light. |
 | `../src/quick/edge.rs` | Edge light motion model, outline and renderer trait. |
 | `../src/quick/edge_plan.rs` | Keyframe plan for renderers that animate by themselves. |
