@@ -656,31 +656,49 @@ pub(crate) async fn seed_loaded_run_state(
 }
 
 /// Seeds a connection's translator from a `session/load` response: the run
-/// state (when the agent is local), the configuration options and the usage,
-/// delegation and compaction state of the history the snapshot carries.
+/// state (when the agent is local), the configuration options, the usage,
+/// delegation and compaction state of the history and what the snapshot
+/// reported about delegations.
 ///
 /// `snapshot` is the view of `response`'s snapshot, read once by the caller
-/// (it also takes the load's cut from it).
+/// (it also takes the load's cut from it). When it carries no event list and
+/// the agent is local, the history is read from the agent instead
+/// ([`restore_session_history`]), so every load path seeds the same way.
 ///
-/// Returns the delegation updates that history recovered, or `None` when the
-/// response carries no snapshot history, so the caller reads it itself.
+/// Returns the delegation updates that history recovered.
 pub(crate) async fn seed_translator_from_load(
     local_agent: Option<&AgentHandle>,
     session_id: &str,
     response: &crate::acp::protocol::LoadSessionResponse,
     snapshot: Option<&LoadSnapshotView>,
     translator: &Arc<std::sync::Mutex<AcpLiveEventTranslator>>,
-) -> Option<Vec<DelegationUpdateNotification>> {
+) -> Vec<DelegationUpdateNotification> {
     if let Some(local_agent) = local_agent {
         seed_loaded_run_state(local_agent, session_id, snapshot, translator).await;
     }
-    let mut translator = translator
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(options) = response.config_options.as_ref() {
-        translator.seed_config_options(session_id, options);
+    let seeded = {
+        let mut translator = translator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(options) = response.config_options.as_ref() {
+            translator.seed_config_options(session_id, options);
+        }
+        snapshot.and_then(|snapshot| translator.seed_history_from_snapshot(session_id, snapshot))
+    };
+    let recovered = match (seeded, local_agent) {
+        (Some(recovered), _) => recovered,
+        (None, Some(local_agent)) => {
+            restore_session_history(local_agent, session_id, translator).await
+        }
+        (None, None) => Vec::new(),
+    };
+    if let Some(snapshot) = snapshot {
+        translator
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .seed_load_delegations(session_id, snapshot);
     }
-    translator.seed_history_from_snapshot(session_id, snapshot?)
+    recovered
 }
 
 pub(crate) async fn restore_session_history(
@@ -3037,10 +3055,50 @@ impl AcpLiveEventTranslator {
         }
     }
 
+    /// Take current delegation observations, e.g. after the stream lagged.
+    /// Returns the pre-child stage updates the connection now owes its
+    /// client: a stage that changed while events were lost, or the `null`
+    /// stage of a delegation that ended without a child meanwhile.
     #[doc(hidden)]
-    pub fn restore_delegation_observations(&mut self, updates: &[DelegationUpdateNotification]) {
+    pub fn restore_delegation_observations(
+        &mut self,
+        updates: &[DelegationUpdateNotification],
+    ) -> Vec<(String, SessionUpdate)> {
+        let mut stage_updates = Vec::new();
         for update in updates {
+            if self.delegation_updates.restore_observation(update.clone())
+                && self.capabilities.subagents
+                && update.child_session_id.is_none()
+            {
+                stage_updates.extend(self.pending_stage_update(update));
+            }
+        }
+        stage_updates
+    }
+
+    /// After a load seeded the history: take what the snapshot reported
+    /// about delegations, without sending anything (the client has it from
+    /// the snapshot). The snapshot's delegation states let live events of a
+    /// delegation requested before the window be projected, and its pending
+    /// stages are recorded as sent, so a delegation that later ends without
+    /// a child gets its `null` stage.
+    pub(crate) fn seed_load_delegations(&mut self, session_id: &str, snapshot: &LoadSnapshotView) {
+        for update in snapshot
+            .delegation_updates
+            .iter()
+            .filter(|update| update.session_id == session_id)
+        {
             self.delegation_updates.restore_observation(update.clone());
+        }
+        for sent in &snapshot.delegate_stages {
+            // A stage sent live is newer than the snapshot's.
+            self.delegate_stages
+                .entry(sent.delegation_id.clone())
+                .or_insert_with(|| SentDelegationStage {
+                    session_id: session_id.to_owned(),
+                    tool_call_id: sent.tool_call_id.clone(),
+                    stage: Some(sent.stage),
+                });
         }
     }
 
@@ -4308,12 +4366,7 @@ fn rpc_session_load<'a, S: SendAgent>(
                         translator,
                     )
                     .await;
-                    notifications.extend(
-                        recovered
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(delegation_update_notification),
-                    );
+                    notifications.extend(recovered.into_iter().map(delegation_update_notification));
                 }
                 let request_lock = session_owners.request_lock(&session_id, conn_id).await;
                 let _request_guard = request_lock.lock().await;

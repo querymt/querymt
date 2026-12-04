@@ -290,6 +290,18 @@ fn kept_stage_applies_when_the_tool_call_starts_later() {
 }
 
 #[test]
+fn kept_stage_is_dropped_when_the_tool_call_starts_failed() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[live(stage_update("t3", "queued"))]);
+
+    core.apply(&[live(json!({
+        "sessionUpdate": "tool_call", "toolCallId": "t3", "title": "delegate",
+        "status": "failed"
+    }))]);
+    assert_eq!(tool_call(&core, "t3").expect("t3").delegation_stage, None);
+}
+
+#[test]
 fn update_with_other_fields_still_creates_the_tool_call() {
     let mut core = SessionCore::new("s1");
     core.apply(&[live(json!({

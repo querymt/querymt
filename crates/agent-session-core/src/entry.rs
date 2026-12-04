@@ -119,13 +119,19 @@ pub(crate) enum DelegationStageUpdate {
 }
 
 impl ToolCallEntry {
+    /// Whether the call ended `failed`. A failed call has no delegation stage.
+    pub(crate) fn is_failed(&self) -> bool {
+        self.status == "failed"
+    }
+
     /// Apply a delegation stage update. A stage means "no child yet", so one
-    /// that arrives after the child link is stale and ignored. Returns
-    /// whether the entry changed.
+    /// that arrives after the child link, or for a failed call, is stale and
+    /// ignored. Returns whether the entry changed.
     pub(crate) fn apply_delegation_stage(&mut self, update: &DelegationStageUpdate) -> bool {
         match update {
             DelegationStageUpdate::Set(stage)
                 if self.child_session_id.is_none()
+                    && !self.is_failed()
                     && self.delegation_stage.as_deref() != Some(stage) =>
             {
                 self.delegation_stage = Some(stage.clone());

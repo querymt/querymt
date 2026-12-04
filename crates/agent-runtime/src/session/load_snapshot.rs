@@ -61,6 +61,28 @@ fn merge_live_delegations(
     }
 }
 
+/// Observe `session_id`'s runtime and fold its live delegation states into
+/// the journal-derived `updates` ([`merge_live_delegations`]).
+///
+/// Call it only after the journal was read: a live state replaces the
+/// journal's, so an observation taken before the read could overwrite newer
+/// journal state (a delegation that ended meanwhile) with an older one.
+async fn observe_live_delegations(
+    agent: &LocalAgentHandle,
+    session_id: &str,
+    updates: &mut Vec<crate::control::delegation_notifications::DelegationUpdateNotification>,
+) -> crate::agent::messages::SessionRuntimeStatus {
+    let runtime_status = agent
+        .observe_session_runtimes(&[session_id.to_string()])
+        .await
+        .remove(session_id)
+        .unwrap_or_else(|| {
+            crate::agent::messages::SessionRuntimeStatus::unavailable("observation_unavailable")
+        });
+    merge_live_delegations(updates, &runtime_status.delegation_activity);
+    runtime_status
+}
+
 pub fn cursor_from_events(events: &[AgentEvent]) -> StreamCursor {
     let mut cursor = StreamCursor::default();
     for event in events {
@@ -178,14 +200,7 @@ pub(crate) async fn load_session_snapshot_with_bookmark(
     );
     let mut delegation_updates =
         crate::control::delegation_notifications::delegation_updates_from_events(&audit.events);
-    let runtime_status = agent
-        .observe_session_runtimes(&[session_id.to_string()])
-        .await
-        .remove(session_id)
-        .unwrap_or_else(|| {
-            crate::agent::messages::SessionRuntimeStatus::unavailable("observation_unavailable")
-        });
-    merge_live_delegations(&mut delegation_updates, &runtime_status.delegation_activity);
+    let runtime_status = observe_live_delegations(agent, session_id, &mut delegation_updates).await;
     // Journal-backed sessions (remote attached, or merely bookmarked while
     // offline) live on their peer and have no local history rows, so
     // the prompt read reports `SessionNotFound`. Treat that as no user prompt
@@ -258,47 +273,35 @@ async fn windowed_snapshot(
             .unwrap_or(0),
         None => journal.history_epoch(session_id).await?,
     };
-    // Runtime observation is independent of the journal reads; a failure
-    // there only makes the runtime status unavailable.
-    let observe = async {
-        agent
-            .observe_session_runtimes(&[session_id.to_string()])
-            .await
-            .remove(session_id)
-            .unwrap_or_else(|| {
-                crate::agent::messages::SessionRuntimeStatus::unavailable("observation_unavailable")
-            })
+    let read = read_window(
+        journal.as_ref(),
+        session_id,
+        source_node.as_deref(),
+        None,
+        epoch,
+        &window,
+    )
+    .await?;
+    let window_start = if read.history.complete {
+        None
+    } else {
+        read.events.first().map(|event| event.seq)
     };
-    let read_journal = async {
-        let read = read_window(
-            journal.as_ref(),
-            session_id,
-            source_node.as_deref(),
-            None,
-            epoch,
-            &window,
-        )
-        .await?;
-        let window_start = if read.history.complete {
-            None
-        } else {
-            read.events.first().map(|event| event.seq)
-        };
-        let pass = summarize_history(
-            journal.as_ref(),
-            session_id,
-            source_node.as_deref(),
-            window_start,
-        )
-        .await?;
-        SessionResult::Ok((read, pass))
-    };
-    let (journal_result, runtime_status) = tokio::join!(read_journal, observe);
-    let (read, pass) = journal_result?;
+    let pass = summarize_history(
+        journal.as_ref(),
+        session_id,
+        source_node.as_deref(),
+        window_start,
+    )
+    .await?;
     audit.events = read.events;
 
+    // The runtime is observed after the journal read, not alongside it, so a
+    // live state never replaces newer journal state; this adds the
+    // observation's latency to the load. A failed observation only makes
+    // the runtime status unavailable.
     let mut delegation_updates = pass.delegation_updates;
-    merge_live_delegations(&mut delegation_updates, &runtime_status.delegation_activity);
+    let runtime_status = observe_live_delegations(agent, session_id, &mut delegation_updates).await;
     // A window that covers the whole session carries every prompt; otherwise
     // only the prompts of the window's own prompt events (older ones arrive
     // with their events).

@@ -382,7 +382,8 @@ impl SessionCore {
                     let stage = existing.delegation_stage.take();
                     let mut next = entry;
                     next.child_session_id = child;
-                    next.delegation_stage = stage;
+                    // A failed call has no delegation stage.
+                    next.delegation_stage = stage.filter(|_| !next.is_failed());
                     let changed = *existing != next;
                     *existing = next;
                     changed
@@ -438,17 +439,18 @@ impl SessionCore {
                 return false;
             };
             let before = call.clone();
+            // Status first: a stage is not applied to a call that is failed.
+            if let Some(value) = &fields.status {
+                call.status = wire_str(value);
+                if call.is_failed() {
+                    call.delegation_stage = None;
+                }
+            }
             if let Some(stage) = &stage {
                 call.apply_delegation_stage(stage);
             }
             if let Some(value) = &fields.kind {
                 call.kind = wire_str(value);
-            }
-            if let Some(value) = &fields.status {
-                call.status = wire_str(value);
-                if call.status == "failed" {
-                    call.delegation_stage = None;
-                }
             }
             if let Some(value) = &fields.title {
                 call.title.clone_from(value);

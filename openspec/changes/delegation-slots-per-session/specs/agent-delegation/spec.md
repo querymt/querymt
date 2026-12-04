@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Parallel delegation slots are per parent session
-At most `max_parallel` delegations requested by one parent session SHALL execute at once; further delegations of that session SHALL wait in request order until one of its running delegations ends. Delegations of different parent sessions SHALL NOT wait for each other, whichever profile or runtime they share. A delegated session that delegates SHALL count as its own parent session.
+At most `max_parallel` delegations requested by one parent session SHALL execute at once; further delegations of that session SHALL wait, in the order they request a slot, until one of its running delegations ends. Delegations of different parent sessions SHALL NOT wait for each other, whichever profile or runtime they share. A delegated session that delegates SHALL count as its own parent session.
 
 #### Scenario: Delegations of different sessions run at the same time
 - **WHEN** `max_parallel = 1` and two sessions of the same runtime each request one delegation while the other's delegation is running

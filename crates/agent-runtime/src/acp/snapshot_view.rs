@@ -8,8 +8,13 @@
 
 use crate::acp::delivery::LoadCut;
 use crate::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY;
+use crate::control::delegation_notifications::DelegationUpdateNotification;
 use crate::session::history_window::SessionHistorySummary;
+use querymt_agent_core::delegation_update::DelegationStage;
 use querymt_agent_core::events::AgentEvent;
+use querymt_agent_core::replay::{
+    DELEGATION_ID_META_KEY, DELEGATION_META_KEY, DELEGATION_STAGE_META_KEY, QUERYMT_META_NAMESPACE,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -54,6 +59,38 @@ pub(crate) struct LoadSnapshotView {
     pub(crate) summary: Option<SessionHistorySummary>,
     /// The snapshot's accounting reports history that was not transferred.
     pub(crate) untransferred_history: bool,
+    /// The pre-child stages the snapshot's `delegateToolCallUpdates` give the
+    /// client, so the connection knows which ones it must clear later.
+    pub(crate) delegate_stages: Vec<LoadDelegateStage>,
+    /// The snapshot's delegation states (`delegationUpdates`), including
+    /// delegations requested before a window, whose events the translator
+    /// does not see.
+    pub(crate) delegation_updates: Vec<DelegationUpdateNotification>,
+}
+
+/// One entry of a snapshot's `delegateToolCallUpdates`: the stage a
+/// delegation without a child was reported at on its delegate tool call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoadDelegateStage {
+    pub(crate) delegation_id: String,
+    pub(crate) tool_call_id: String,
+    pub(crate) stage: DelegationStage,
+}
+
+impl LoadDelegateStage {
+    /// Reads a `tool_call_update` carrying `_meta.querymt.delegation`; `None`
+    /// for anything else, or for a `null` stage.
+    fn from_update(update: &Value) -> Option<Self> {
+        let delegation = update
+            .get("_meta")?
+            .get(QUERYMT_META_NAMESPACE)?
+            .get(DELEGATION_META_KEY)?;
+        Some(Self {
+            delegation_id: delegation.get(DELEGATION_ID_META_KEY)?.as_str()?.to_owned(),
+            tool_call_id: update.get("toolCallId")?.as_str()?.to_owned(),
+            stage: DelegationStage::deserialize(delegation.get(DELEGATION_STAGE_META_KEY)?).ok()?,
+        })
+    }
 }
 
 impl LoadSnapshotView {
@@ -114,6 +151,27 @@ impl LoadSnapshotView {
                     .any(|reason| reason["kind"] == "untransferred_history")
             });
 
+        let delegate_stages = snapshot
+            .get("delegateToolCallUpdates")
+            .and_then(Value::as_array)
+            .map(|updates| {
+                updates
+                    .iter()
+                    .filter_map(LoadDelegateStage::from_update)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let delegation_updates = snapshot
+            .get("delegationUpdates")
+            .and_then(Value::as_array)
+            .map(|updates| {
+                updates
+                    .iter()
+                    .filter_map(|update| DelegationUpdateNotification::deserialize(update).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+
         Some(Self {
             cut: LoadCut {
                 session_seq: newest.unwrap_or(0),
@@ -123,6 +181,8 @@ impl LoadSnapshotView {
             history,
             summary,
             untransferred_history,
+            delegate_stages,
+            delegation_updates,
         })
     }
 }
@@ -244,6 +304,45 @@ mod tests {
                 .unwrap()
                 .summary
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn delegate_stages_are_read_from_the_tool_call_updates() {
+        let update = |id: &str, stage: Value| {
+            json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": format!("t-{id}"),
+                "_meta": { "querymt": { "delegation": { "delegationId": id, "stage": stage } } },
+            })
+        };
+        let meta = meta(json!({
+            "delegateToolCallUpdates": [
+                update("d1", json!("queued")),
+                update("d2", json!("executing")),
+                update("d3", Value::Null),
+                { "sessionUpdate": "tool_call_update", "toolCallId": "t4" },
+            ],
+        }));
+        let view = LoadSnapshotView::from_meta(Some(&meta)).unwrap();
+        assert_eq!(
+            view.delegate_stages,
+            [
+                LoadDelegateStage {
+                    delegation_id: "d1".into(),
+                    tool_call_id: "t-d1".into(),
+                    stage: DelegationStage::Queued,
+                },
+                LoadDelegateStage {
+                    delegation_id: "d2".into(),
+                    tool_call_id: "t-d2".into(),
+                    stage: DelegationStage::Executing,
+                },
+            ]
+        );
+        assert!(
+            view.delegation_updates.is_empty(),
+            "no `delegationUpdates` key"
         );
     }
 

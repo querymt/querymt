@@ -270,4 +270,33 @@ fn failed_delegate_call_clears_the_stage() {
         "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed"
     }))]);
     assert_eq!(stage_of(&core, "t1"), None);
+
+    // A stage that arrives after the failure is stale.
+    core.apply(&[stage_update("t1", "queued")]);
+    assert_eq!(stage_of(&core, "t1"), None);
+}
+
+#[test]
+fn restated_failed_tool_call_drops_the_stage() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[delegate_call("t1"), stage_update("t1", "queued")]);
+    core.apply(&[live(json!({
+        "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "delegate",
+        "status": "failed"
+    }))]);
+    assert_eq!(stage_of(&core, "t1"), None);
+}
+
+#[test]
+fn update_that_leaves_failed_can_carry_a_stage() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[live(json!({
+        "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "delegate",
+        "status": "failed"
+    }))]);
+    core.apply(&[live(json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed",
+        "_meta": { "querymt": { "delegation": { "delegationId": "d1", "stage": "queued" } } }
+    }))]);
+    assert_eq!(stage_of(&core, "t1").as_deref(), Some("queued"));
 }

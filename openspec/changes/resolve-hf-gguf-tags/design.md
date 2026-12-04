@@ -84,12 +84,15 @@ flowchart TD
     C -- no HTTP response --> R{remembered answer?}
     R -- yes --> D[download parts]
     R -- no --> X3[error: unreachable and never resolved]
-    E --> P{more than one part?}
+    E --> P{more than one part, or resolved from a tag?}
     P -- no --> D
     P -- yes --> I[repo info: commit + file list]
     I -- a part is not listed --> X4[error naming the part]
-    I -- ok --> D
-    I -- no HTTP response --> D
+    I -- ok with a commit --> D
+    I -- fails or has no commit --> R2{remembered revision for these files?}
+    R2 -- yes --> D
+    R2 -- no, one file --> D
+    R2 -- no, split --> X5[error: parts cannot be pinned to one commit]
     D --> F[path of first part]
 ```
 
@@ -97,19 +100,21 @@ flowchart TD
 - The seams for tests are internal: the resolver core takes the endpoint, the token and the record directory as arguments and a small `RepoLookup` trait (commit and GGUF file list of a repository) whose production implementation is one `hf-hub` `info()` call. `download_hf_model_sync` is a thin wrapper over a core that takes the per-file fetch as a closure. The HTTP request itself is exercised in tests against a one-shot `std::net::TcpListener`, so the path, the user agent and the token header are asserted on the real request without a mock crate.
 - The public functions read the endpoint from `HF_ENDPOINT` (default `https://huggingface.co`) and the token in `hf-hub`'s order: none when `HF_HUB_DISABLE_IMPLICIT_TOKEN` is set, else `HF_TOKEN`, the file named by `HF_TOKEN_PATH`, then `$HF_HOME/token` with `hf_hub`'s `hf_home()` default. `hf-hub` keeps its own resolver private, hence the copy.
 
-### 4. Split models are pinned to one commit
+### 4. Split models are pinned to one commit; tags are pinned when possible
 
 For more than one part, one `info()` call gives the commit `sha` and the repository's files. The parts are checked against that list before anything is downloaded, so a missing part fails before a multi-gigabyte download starts. Each part is then fetched with the existing `download_hf_file_sync` and `HfFileRef::with_revision(sha)`, which puts all parts under one `snapshots/<sha>/…` folder, where llama.cpp finds them from the first part. Parts download one after another; each file already downloads with Xet concurrency.
 
-Single-file models are not pinned and make no `info()` call, as today.
+When the `info()` call fails or reports no commit, a split model is downloaded only with a commit already known: the `revision` of a remembered answer for the same tag and the same files (decision 5). Without one the load fails with `ModelRefError::Download` instead of fetching parts that may come from different commits. As a consequence, a split model named by an explicit `<repo>:<file>.gguf` reference has no remembered answer and does not load while Hugging Face is unreachable, even when its parts are cached.
+
+A single file resolved from a tag makes the same `info()` call, best effort: its commit, else the remembered one, pins the download and is recorded; when neither is known it is fetched unpinned and recorded with `revision: null`. A single file named by an explicit reference makes no `info()` call and is not pinned, as today.
 
 Alternative: `snapshot_download` with `allow_patterns`. Rejected: its patterns are globs, file names would need escaping, and it bypasses the progress handling in `download_hf_file_sync`.
 
 ### 5. Remembered answers are plain files, used only when the request gets no response
 
-`<dirs::cache_dir()>/querymt/hf-gguf-tags/<owner>--<repo>/<tag>.json` holding `{ "files": [...], "revision": "<sha>" | null }`, written to a temporary file and renamed after a successful resolution. `<cache>/querymt` is the directory `crates/querymt/src/plugin/host/mod.rs` `PluginRegistry::from_config` already uses. A write failure is logged and does not fail the load.
+`<dirs::cache_dir()>/querymt/hf-gguf-tags/<owner>--<repo>/<tag>.json` holding `{ "files": [...], "revision": "<sha>" | null }` (`revision` is the commit decision 4 pinned the files to; `null` only for a single file whose commit could not be learned), written to a temporary file and renamed after a successful resolution. `<cache>/querymt` is the directory `crates/querymt/src/plugin/host/mod.rs` `PluginRegistry::from_config` already uses. A write failure is logged and does not fail the load.
 
-The record is read only when the manifest request fails without an HTTP status (connect, DNS, timeout; 10 s connect and 30 s total), or when a 200 answer's body cannot be read (cut off or timed out), which carries no answer either. With the recorded `revision`, `hf-hub` returns the cached files without any request. A 4xx or 5xx answer never falls back, so a tag that Hugging Face stopped serving is reported instead of silently loading an old file. There is no database and no migration: a missing or unreadable record means "never resolved".
+The record is read only when the manifest request fails without an HTTP status (connect, DNS, timeout; 10 s connect and 30 s total), or when a 200 answer's body cannot be read (cut off or timed out), which carries no answer either. With a recorded `revision`, `hf-hub` returns the cached files without any request; a split model's record always has one. A single-file record with `revision: null` is fetched at the default revision, relying on `hf-hub`'s fallback to the cache on a transient error, and is not pinned. A 4xx or 5xx answer never falls back, so a tag that Hugging Face stopped serving is reported instead of silently loading an old file. There is no database and no migration: a missing or unreadable record means "never resolved".
 
 Alternative: find the model in the cached snapshot by matching the tag when offline. Rejected: it reintroduces client-side matching.
 
@@ -118,7 +123,7 @@ Alternative: find the model in the cached snapshot by matching the tag when offl
 - 400: `ModelRefError::Invalid` with repository, tag, Hugging Face's `error` text, the repository's `.gguf` paths from one `info()` call (split models collapsed to their first part with the same helper the cached list uses; omitted when the call fails) and the hint `<repo>:<path>.gguf`.
 - 401, 404: `ModelRefError::Invalid` stating that the repository does not exist or needs access, naming `HF_TOKEN`.
 - 200 without `ggufFile.rfilename`, or any other status: `ModelRefError::Download` naming the status.
-- No response and no record, and a missing part: `ModelRefError::Download`.
+- No response and no record, a split model whose commit is neither looked up nor remembered, and a missing part: `ModelRefError::Download`.
 
 `LlamaCppProvider::map_model_ref_error` already maps `Invalid` to `LLMError::InvalidRequest` and `Download` to `LLMError::ProviderError`. A successful resolution logs `Resolved <repo>:<tag> to <path> (<n> parts)` at info level, so Hugging Face's pick is visible.
 
@@ -143,7 +148,8 @@ In `crates/providers/llama-cpp/src/provider.rs`, the `ModelRef::Hf` arm of `reso
 - [**BREAKING**: a selector that is not a quantization tag and matched the guessed name stops working in `model` and `speculative.model`] → The error lists the repository's files and the explicit form. CHANGELOG entry under Breaking.
 - [A mirror set through `HF_ENDPOINT` may not serve `/v2/…/manifests`] → Tags fail with the status in the error; explicit file references work.
 - [`mistralrs` now lists cached models in subfolders and gets the first part of a split model as its file; whether mistral.rs loads those is not verified] → Root-level entries behave as before. Recorded as an open question; no `mistralrs` behaviour is specified by this change beyond the list.
-- [A remembered answer can be older than the repository] → It is used only without a response from Hugging Face, and is pinned to the commit it was resolved at, so the parts stay consistent.
+- [A remembered answer can be older than the repository] → It is used only without a response from Hugging Face. It is pinned to the commit it was resolved at, so the parts stay consistent; only a single file whose commit could not be learned is recorded unpinned, and loads whatever `hf-hub` has cached for the default revision.
+- [A cached split model named by an explicit file reference does not load offline] → Its commit is known only from `info()`, and remembered answers exist only for tags. Using the tag form gives offline loading through the remembered answer.
 - [A 400 costs a second request for the file list] → Only on the failure path.
 
 ## Migration Plan

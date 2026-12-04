@@ -1070,3 +1070,226 @@ async fn snapshot_omits_delegations_that_have_a_child() {
         CHILD
     );
 }
+
+// --- Pre-child stages a load snapshot gave the client ---------------------
+
+/// The state of `delegation-1` while it waits for a slot, as a load
+/// snapshot's `delegationUpdates` carries it.
+fn queued_observation() -> crate::control::delegation_notifications::DelegationUpdateNotification {
+    let mut live = translator(subagents());
+    live.translate_event(&requested());
+    live.translate_event(&stage(3, Some(DelegationStage::Queued)))
+        .delegation
+        .expect("the stage projects a snapshot")
+}
+
+/// A `session/load` snapshot of `PARENT` with `events` (`None`: the snapshot
+/// carries no event list) that reports `delegation-1` as queued.
+fn queued_load_meta(events: Option<Vec<Value>>) -> serde_json::Map<String, Value> {
+    let observation = queued_observation();
+    let mut snapshot = json!({
+        "history": { "complete": false },
+        "delegateToolCallUpdates": [
+            crate::acp::shared::delegate_tool_call_update(&observation).expect("a queued stage")
+        ],
+        "delegationUpdates": [observation],
+    });
+    if let Some(events) = events {
+        snapshot["audit"] = json!({ "events": events });
+    }
+    serde_json::Map::from_iter([(
+        crate::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.to_owned(),
+        snapshot,
+    )])
+}
+
+/// Seeds `translator` the way both load paths do.
+async fn seed_from_load(
+    translator: AcpLiveEventTranslator,
+    meta: &serde_json::Map<String, Value>,
+) -> AcpLiveEventTranslator {
+    let view = super::snapshot_view::LoadSnapshotView::from_meta(Some(meta)).expect("a snapshot");
+    let translator = std::sync::Arc::new(std::sync::Mutex::new(translator));
+    crate::acp::shared::seed_translator_from_load(
+        None,
+        PARENT,
+        &crate::acp::protocol::LoadSessionResponse::new(),
+        Some(&view),
+        &translator,
+    )
+    .await;
+    std::sync::Arc::into_inner(translator)
+        .expect("one owner")
+        .into_inner()
+        .expect("not poisoned")
+}
+
+fn requested_history() -> Value {
+    serde_json::to_value(agent_event(
+        1,
+        AgentEventKind::DelegationRequested {
+            delegation: delegation(),
+            tool_call_id: Some("call-1".into()),
+            batch_id: None,
+            cycle_id: None,
+            handoff_from: None,
+        },
+    ))
+    .expect("event serializes")
+}
+
+// agent-delegation / Delegation cancelled while queued clears its stage,
+// for a stage the client got from a load snapshot.
+#[tokio::test]
+async fn stage_from_a_load_is_cleared_when_the_delegation_is_cancelled() {
+    let mut translator = seed_from_load(
+        translator(subagents()),
+        &queued_load_meta(Some(vec![requested_history()])),
+    )
+    .await;
+
+    let cancel = updates(&mut translator, &cancelled());
+    assert_eq!(stages_of(&cancel), [Value::Null], "{cancel:?}");
+    assert_eq!(cancel[0].0, PARENT);
+    assert_eq!(cancel[0].1["toolCallId"], "call-1");
+}
+
+#[tokio::test]
+async fn stage_from_a_load_is_cleared_for_a_delegation_requested_before_the_window() {
+    // The window holds none of the delegation's events.
+    let mut translator =
+        seed_from_load(translator(subagents()), &queued_load_meta(Some(Vec::new()))).await;
+
+    let failure = updates(&mut translator, &failed());
+    assert_eq!(stages_of(&failure), [Value::Null], "{failure:?}");
+    assert_eq!(failure[0].1["toolCallId"], "call-1");
+}
+
+#[tokio::test]
+async fn stage_from_a_load_is_not_sent_again() {
+    let mut translator =
+        seed_from_load(translator(subagents()), &queued_load_meta(Some(Vec::new()))).await;
+
+    assert!(
+        updates(&mut translator, &stage(4, Some(DelegationStage::Queued))).is_empty(),
+        "the client has `queued` from the snapshot"
+    );
+    let executing = updates(&mut translator, &stage(5, Some(DelegationStage::Executing)));
+    assert_eq!(stages_of(&executing), [json!("executing")], "{executing:?}");
+}
+
+#[tokio::test]
+async fn stage_from_a_load_without_events_is_recorded_too() {
+    // A snapshot without an event list (and no local agent to read the
+    // history from) still records what it told the client.
+    let mut translator = seed_from_load(translator(subagents()), &queued_load_meta(None)).await;
+
+    let cancel = updates(&mut translator, &cancelled());
+    assert_eq!(stages_of(&cancel), [Value::Null], "{cancel:?}");
+}
+
+#[test]
+fn lag_recovery_clears_the_stage_of_a_delegation_that_ended_meanwhile() {
+    let mut translator = translator(subagents());
+    updates(&mut translator, &requested());
+    updates(&mut translator, &stage(3, Some(DelegationStage::Queued)));
+
+    // The cancellation was lost in the lag; the recovery observes its end.
+    let mut ended = queued_observation();
+    ended.state = crate::control::delegation_notifications::DelegationUpdateState::Cancelled;
+    ended.finished_at = Some(5);
+    ended.stage = None;
+    ended.session_seq = Some(5);
+    let recovered = translator.restore_delegation_observations(&[ended.clone()]);
+    let recovered: Vec<_> = recovered
+        .into_iter()
+        .map(|(session, update)| (session, serde_json::to_value(update).unwrap()))
+        .collect();
+    assert_eq!(stages_of(&recovered), [Value::Null], "{recovered:?}");
+    assert_eq!(recovered[0].0, PARENT);
+
+    // Nothing more once the end was reported.
+    assert!(
+        translator
+            .restore_delegation_observations(&[ended])
+            .is_empty()
+    );
+}
+
+#[test]
+fn lag_recovery_without_the_subagents_capability_sends_no_stage() {
+    let mut translator = translator(AcpSessionUpdateCapabilities::default());
+    assert!(
+        translator
+            .restore_delegation_observations(&[queued_observation()])
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn full_load_of_a_queued_delegation_then_cancel_clears_the_stage() {
+    // End to end: the snapshot as the agent builds it.
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let session_id = fixture.create_session().await;
+    let stream = fixture.config.event_sink.session_stream(&session_id);
+    stream.emit(AgentEventKind::DelegationRequested {
+        delegation: delegation(),
+        tool_call_id: Some("t2".into()),
+        batch_id: None,
+        cycle_id: None,
+        handoff_from: None,
+    });
+    stream.emit(AgentEventKind::DelegationStageChanged {
+        delegation_id: "delegation-1".into(),
+        stage: Some(DelegationStage::Queued),
+        source_epoch: "workflow-1".into(),
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while stream.published_tip() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("events are published");
+    let snapshot = crate::session::load_session_snapshot(
+        fixture.handle.as_ref(),
+        crate::session::backend::StorageBackend::view_store(fixture.storage.as_ref()).unwrap(),
+        &session_id,
+    )
+    .await
+    .unwrap();
+    let meta = serde_json::Map::from_iter([(
+        crate::acp::shared::SESSION_LOAD_SNAPSHOT_RESPONSE_KEY.to_owned(),
+        serde_json::to_value(&snapshot).unwrap(),
+    )]);
+    let view = super::snapshot_view::LoadSnapshotView::from_meta(Some(&meta)).unwrap();
+    assert_eq!(view.delegate_stages.len(), 1, "{:?}", view.delegate_stages);
+    assert_eq!(view.delegate_stages[0].tool_call_id, "t2");
+
+    let translator = std::sync::Arc::new(std::sync::Mutex::new(translator(subagents())));
+    crate::acp::shared::seed_translator_from_load(
+        None,
+        &session_id,
+        &crate::acp::protocol::LoadSessionResponse::new(),
+        Some(&view),
+        &translator,
+    )
+    .await;
+    // Live events carry real timestamps, later than the request's.
+    let cancel = EventEnvelope::Durable(DurableEvent {
+        session_seq: 0,
+        event_id: "evt-cancel".into(),
+        stream_seq: 9,
+        timestamp: OffsetDateTime::now_utc().unix_timestamp() + 60,
+        session_id: session_id.clone(),
+        origin: EventOrigin::Local,
+        source_node: None,
+        kind: AgentEventKind::DelegationCancelled {
+            delegation_id: "delegation-1".into(),
+            reason: None,
+        },
+    });
+    let cancel = updates(&mut translator.lock().unwrap(), &cancel);
+    assert_eq!(stages_of(&cancel), [Value::Null], "{cancel:?}");
+    assert_eq!(cancel[0].1["toolCallId"], "t2");
+}
