@@ -2283,6 +2283,33 @@ fn repository_knowledge_schema_is_generated_for_both_config_roots() {
         for key in ["enabled", "root", "max_files", "force_hash", "delivery"] {
             assert!(props.contains_key(key), "missing {key}");
         }
+        let delivery = schema
+            .pointer("/$defs/DelegateRepositoryKnowledge/properties/delivery")
+            .expect("DelegateRepositoryKnowledge.delivery must be in the schema");
+        let delivery_ref = delivery
+            .pointer("/$ref")
+            .and_then(|v| v.as_str())
+            .map(|r| r.trim_start_matches("#/$defs/").to_string())
+            .unwrap_or_else(|| panic!("delivery should reference its definition: {delivery}"));
+        let override_props = schema
+            .pointer(&format!("/$defs/{delivery_ref}/properties"))
+            .and_then(|v| v.as_object())
+            .expect("delivery override schema");
+        for key in [
+            "orientation",
+            "index_context",
+            "max_cards",
+            "max_tokens",
+            "max_bytes",
+        ] {
+            assert!(override_props.contains_key(key), "missing {key}");
+        }
+        assert!(
+            schema
+                .pointer("/$defs/DelegateConfig/properties/repository_knowledge")
+                .is_some(),
+            "DelegateConfig.repository_knowledge"
+        );
     }
 }
 
@@ -2932,4 +2959,128 @@ async fn documented_agent_delegation_example_loads() {
         (600, 5, 5)
     );
     assert!(settings.summary.is_some());
+}
+
+// ── [delegates.repository_knowledge.delivery] ───────────────────────────
+
+/// The example of `docs/docs/agent/configuration.md`; keep the two identical.
+const DELEGATE_DELIVERY_OVERRIDE_EXAMPLE: &str = r#"
+[[delegates]]
+id = "explorer"
+provider = "anthropic"
+model = "claude-haiku-4-5"
+tools = ["read_tool", "repo_knowledge_query", "repo_knowledge_get"]
+
+[delegates.repository_knowledge.delivery]
+orientation = true
+index_context = false
+max_cards = 1
+max_tokens = 400
+max_bytes = 2048
+"#;
+
+#[test]
+fn delegate_repository_knowledge_defaults_to_no_override() {
+    let delegate =
+        parse_delegate("[[delegates]]\nid = \"coder\"\nprovider = \"p\"\nmodel = \"m\"\n");
+    assert_eq!(
+        delegate.repository_knowledge,
+        DelegateRepositoryKnowledge::default()
+    );
+    assert_eq!(
+        delegate.repository_knowledge.delivery,
+        RepositoryKnowledgeDeliveryOverride::default()
+    );
+}
+
+#[test]
+fn delegate_delivery_override_accepts_valid_values() {
+    let delegate = parse_delegate(DELEGATE_DELIVERY_OVERRIDE_EXAMPLE);
+    let delivery = &delegate.repository_knowledge.delivery;
+    assert_eq!(delivery.orientation, Some(true));
+    assert_eq!(delivery.index_context, Some(false));
+    assert_eq!(delivery.max_cards, Some(1));
+    assert_eq!(delivery.max_tokens, Some(400));
+    assert_eq!(delivery.max_bytes, Some(2048));
+}
+
+#[tokio::test]
+async fn unknown_delegate_repository_knowledge_key_is_rejected() {
+    for (extra, key) in [
+        (
+            "[delegates.repository_knowledge]\nenabled = false\n",
+            "enabled",
+        ),
+        (
+            "[delegates.repository_knowledge.delivery]\ncards = 1\n",
+            "cards",
+        ),
+    ] {
+        let toml = format!("{AGENT_HEAD}{}{extra}", delegate_toml("coder", ""));
+        let error = error_text(load_single(toml).await.unwrap_err());
+        assert!(error.contains(key), "{key}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn invalid_delivery_override_value_is_rejected() {
+    for (extra, key) in [
+        ("orientation = \"yes\"", "orientation"),
+        ("max_cards = -1", "max_cards"),
+    ] {
+        let toml = format!(
+            "{AGENT_HEAD}{}[delegates.repository_knowledge.delivery]\n{extra}\n",
+            delegate_toml("coder", "")
+        );
+        let error = error_text(load_single(toml).await.unwrap_err());
+        assert!(error.contains(key), "{key}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn delegate_lists_a_repository_tool_while_the_feature_is_disabled() {
+    let delegate = delegate_toml(
+        "explorer",
+        "tools = [\"read_tool\", \"repo_knowledge_query\"]",
+    );
+    for head in [
+        AGENT_HEAD.to_string(),
+        format!("{AGENT_HEAD}[agent.repository_knowledge]\nenabled = false\n"),
+    ] {
+        let error = error_text(load_single(format!("{head}{delegate}")).await.unwrap_err());
+        assert!(
+            error.contains("explorer")
+                && error.contains("repo_knowledge_query")
+                && error.contains("[agent.repository_knowledge] enabled"),
+            "{error}"
+        );
+    }
+    let enabled = format!("{AGENT_HEAD}[agent.repository_knowledge]\nenabled = true\n{delegate}");
+    load_single(enabled).await.expect("loads once enabled");
+}
+
+#[tokio::test]
+async fn quorum_delegate_lists_a_repository_tool_while_the_feature_is_disabled() {
+    let body = |enabled: bool| {
+        format!(
+            "[quorum]\ncwd = \".\"\n[quorum.repository_knowledge]\nenabled = {enabled}\n\n\
+             [planner]\nprovider = \"p\"\nmodel = \"m\"\n\n\
+             [[delegates]]\nid = \"explorer\"\nprovider = \"p\"\nmodel = \"m\"\n\
+             tools = [\"repo_knowledge_get\"]\n"
+        )
+    };
+    let error = error_text(
+        load_config(ConfigSource::Toml(body(false)))
+            .await
+            .unwrap_err(),
+    );
+    assert!(
+        error.contains("explorer")
+            && error.contains("repo_knowledge_get")
+            && error.contains("[quorum.repository_knowledge] enabled"),
+        "{error}"
+    );
+    load_config(ConfigSource::Toml(body(true)))
+        .await
+        .expect("loads once enabled");
 }

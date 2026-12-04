@@ -5376,6 +5376,7 @@ mod mcp_tool_tests {
                 skills_project_root: dir.path().to_path_buf(),
                 workspace_service: None,
                 repository_knowledge: None,
+                repository_retrieval_usable: Default::default(),
             },
             Default::default(),
             agent.storage.clone(),

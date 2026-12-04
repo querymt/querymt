@@ -5,9 +5,9 @@
       "dependencies": {
         "crates/agent-core/src/delegation/model_overrides.rs": "sha256-v1:ee9d150cc5f6a4750d9ab59a9949b39fa17a170a62425fcab8dc07e6402289f8",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:9056d140ed2578d95b5611dc3d12bcf36dbd273d26a3a59c4bf6a00fb6006562",
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:5cc40f44caa93e19ee5fdc2ce31225b1417fe75cdd6348bcee7297fc89711e2b",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
         "crates/agent-runtime/src/delegation/core.rs": "sha256-v1:9ea9fdccd2e70919d3de9f84835cdd07406bac3a19a924e4eda245c0495c1466",
-        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:a837dfde512ac8ec798cbc1d3336d821b5aaec473a36ad5b4d7db2413c83874a",
+        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:1c683ae4dfe31551c98d010ac7f3073079bc2193279cee1ba61abf09a3ff9539",
         "crates/agent-runtime/src/delegation/watchdog.rs": "sha256-v1:752dc98115dce987edb220ca673f704af007df9754c5ce8f839dd7792e0db140"
       },
       "text": "sha256-v1:997aa9c14389370d5251edfb51b1a444217a46fe17c149111be9aaf2d3073d1c"
@@ -16,9 +16,9 @@
       "dependencies": {
         "crates/agent-core/src/delegation/model_overrides.rs": "sha256-v1:ee9d150cc5f6a4750d9ab59a9949b39fa17a170a62425fcab8dc07e6402289f8",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:9056d140ed2578d95b5611dc3d12bcf36dbd273d26a3a59c4bf6a00fb6006562",
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:5cc40f44caa93e19ee5fdc2ce31225b1417fe75cdd6348bcee7297fc89711e2b",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
         "crates/agent-runtime/src/delegation/core.rs": "sha256-v1:9ea9fdccd2e70919d3de9f84835cdd07406bac3a19a924e4eda245c0495c1466",
-        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:a837dfde512ac8ec798cbc1d3336d821b5aaec473a36ad5b4d7db2413c83874a",
+        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:1c683ae4dfe31551c98d010ac7f3073079bc2193279cee1ba61abf09a3ff9539",
         "crates/agent-runtime/src/delegation/watchdog.rs": "sha256-v1:752dc98115dce987edb220ca673f704af007df9754c5ce8f839dd7792e0db140"
       },
       "text": "sha256-v1:6ca34ae0a2bfff4ddf7a5400b17865ab83bfef5c9e3def8899322c4450fbb52c"
@@ -27,9 +27,9 @@
       "dependencies": {
         "crates/agent-core/src/delegation/model_overrides.rs": "sha256-v1:ee9d150cc5f6a4750d9ab59a9949b39fa17a170a62425fcab8dc07e6402289f8",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:9056d140ed2578d95b5611dc3d12bcf36dbd273d26a3a59c4bf6a00fb6006562",
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:5cc40f44caa93e19ee5fdc2ce31225b1417fe75cdd6348bcee7297fc89711e2b",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
         "crates/agent-runtime/src/delegation/core.rs": "sha256-v1:9ea9fdccd2e70919d3de9f84835cdd07406bac3a19a924e4eda245c0495c1466",
-        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:a837dfde512ac8ec798cbc1d3336d821b5aaec473a36ad5b4d7db2413c83874a",
+        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:1c683ae4dfe31551c98d010ac7f3073079bc2193279cee1ba61abf09a3ff9539",
         "crates/agent-runtime/src/delegation/watchdog.rs": "sha256-v1:752dc98115dce987edb220ca673f704af007df9754c5ce8f839dd7792e0db140"
       },
       "text": "sha256-v1:7d80a3eb5496c321b73be658ebca5e0ee32f449b0a79aee599415061136ebb3f"
@@ -38,9 +38,9 @@
       "dependencies": {
         "crates/agent-core/src/delegation/model_overrides.rs": "sha256-v1:ee9d150cc5f6a4750d9ab59a9949b39fa17a170a62425fcab8dc07e6402289f8",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:9056d140ed2578d95b5611dc3d12bcf36dbd273d26a3a59c4bf6a00fb6006562",
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:5cc40f44caa93e19ee5fdc2ce31225b1417fe75cdd6348bcee7297fc89711e2b",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
         "crates/agent-runtime/src/delegation/core.rs": "sha256-v1:9ea9fdccd2e70919d3de9f84835cdd07406bac3a19a924e4eda245c0495c1466",
-        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:a837dfde512ac8ec798cbc1d3336d821b5aaec473a36ad5b4d7db2413c83874a",
+        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:1c683ae4dfe31551c98d010ac7f3073079bc2193279cee1ba61abf09a3ff9539",
         "crates/agent-runtime/src/delegation/watchdog.rs": "sha256-v1:752dc98115dce987edb220ca673f704af007df9754c5ce8f839dd7792e0db140"
       },
       "text": "sha256-v1:26f3a43749997bc1960c43db49bfe9d0258dcd824b80492c8fa98be48269d008"
@@ -49,9 +49,9 @@
       "dependencies": {
         "crates/agent-core/src/delegation/model_overrides.rs": "sha256-v1:ee9d150cc5f6a4750d9ab59a9949b39fa17a170a62425fcab8dc07e6402289f8",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:9056d140ed2578d95b5611dc3d12bcf36dbd273d26a3a59c4bf6a00fb6006562",
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:5cc40f44caa93e19ee5fdc2ce31225b1417fe75cdd6348bcee7297fc89711e2b",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
         "crates/agent-runtime/src/delegation/core.rs": "sha256-v1:9ea9fdccd2e70919d3de9f84835cdd07406bac3a19a924e4eda245c0495c1466",
-        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:a837dfde512ac8ec798cbc1d3336d821b5aaec473a36ad5b4d7db2413c83874a",
+        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:1c683ae4dfe31551c98d010ac7f3073079bc2193279cee1ba61abf09a3ff9539",
         "crates/agent-runtime/src/delegation/watchdog.rs": "sha256-v1:752dc98115dce987edb220ca673f704af007df9754c5ce8f839dd7792e0db140"
       },
       "text": "sha256-v1:8b122450b83a0fd87cf0938f4f5bf15497446111847fd327acd1c67ac1d2ec29"
@@ -60,9 +60,9 @@
       "dependencies": {
         "crates/agent-core/src/delegation/model_overrides.rs": "sha256-v1:ee9d150cc5f6a4750d9ab59a9949b39fa17a170a62425fcab8dc07e6402289f8",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:9056d140ed2578d95b5611dc3d12bcf36dbd273d26a3a59c4bf6a00fb6006562",
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:5cc40f44caa93e19ee5fdc2ce31225b1417fe75cdd6348bcee7297fc89711e2b",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
         "crates/agent-runtime/src/delegation/core.rs": "sha256-v1:9ea9fdccd2e70919d3de9f84835cdd07406bac3a19a924e4eda245c0495c1466",
-        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:a837dfde512ac8ec798cbc1d3336d821b5aaec473a36ad5b4d7db2413c83874a",
+        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:1c683ae4dfe31551c98d010ac7f3073079bc2193279cee1ba61abf09a3ff9539",
         "crates/agent-runtime/src/delegation/watchdog.rs": "sha256-v1:752dc98115dce987edb220ca673f704af007df9754c5ce8f839dd7792e0db140"
       },
       "text": "sha256-v1:155b2ceae325c0bfc13b0525edcb85fc19f58008a145e9352c41d09cba42f96a"
@@ -71,20 +71,20 @@
       "dependencies": {
         "crates/agent-core/src/delegation/model_overrides.rs": "sha256-v1:ee9d150cc5f6a4750d9ab59a9949b39fa17a170a62425fcab8dc07e6402289f8",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:9056d140ed2578d95b5611dc3d12bcf36dbd273d26a3a59c4bf6a00fb6006562",
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:5cc40f44caa93e19ee5fdc2ce31225b1417fe75cdd6348bcee7297fc89711e2b",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
         "crates/agent-runtime/src/delegation/core.rs": "sha256-v1:9ea9fdccd2e70919d3de9f84835cdd07406bac3a19a924e4eda245c0495c1466",
-        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:a837dfde512ac8ec798cbc1d3336d821b5aaec473a36ad5b4d7db2413c83874a",
+        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:1c683ae4dfe31551c98d010ac7f3073079bc2193279cee1ba61abf09a3ff9539",
         "crates/agent-runtime/src/delegation/watchdog.rs": "sha256-v1:752dc98115dce987edb220ca673f704af007df9754c5ce8f839dd7792e0db140"
       },
-      "text": "sha256-v1:1e3b6f3c6ba8c10f916952f61a1efa9cb775bc54b900037071a8eea80f458662"
+      "text": "sha256-v1:f09fbf3a8f93afd7bf9f595fb78b86f71ecbdfb8330e1705edbf18202c29859a"
     },
     "section:[\"Delegation lifecycle\",\"Stalled delegates\"]": {
       "dependencies": {
         "crates/agent-core/src/delegation/model_overrides.rs": "sha256-v1:ee9d150cc5f6a4750d9ab59a9949b39fa17a170a62425fcab8dc07e6402289f8",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:9056d140ed2578d95b5611dc3d12bcf36dbd273d26a3a59c4bf6a00fb6006562",
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:5cc40f44caa93e19ee5fdc2ce31225b1417fe75cdd6348bcee7297fc89711e2b",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
         "crates/agent-runtime/src/delegation/core.rs": "sha256-v1:9ea9fdccd2e70919d3de9f84835cdd07406bac3a19a924e4eda245c0495c1466",
-        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:a837dfde512ac8ec798cbc1d3336d821b5aaec473a36ad5b4d7db2413c83874a",
+        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:1c683ae4dfe31551c98d010ac7f3073079bc2193279cee1ba61abf09a3ff9539",
         "crates/agent-runtime/src/delegation/watchdog.rs": "sha256-v1:752dc98115dce987edb220ca673f704af007df9754c5ce8f839dd7792e0db140"
       },
       "text": "sha256-v1:1854917d75d75fc89033d6a8ab22a104e83a7c1e6e83bbc96a22da00ca50db4c"
@@ -93,9 +93,9 @@
       "dependencies": {
         "crates/agent-core/src/delegation/model_overrides.rs": "sha256-v1:ee9d150cc5f6a4750d9ab59a9949b39fa17a170a62425fcab8dc07e6402289f8",
         "crates/agent-runtime/src/agent/execution/wait.rs": "sha256-v1:9056d140ed2578d95b5611dc3d12bcf36dbd273d26a3a59c4bf6a00fb6006562",
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:5cc40f44caa93e19ee5fdc2ce31225b1417fe75cdd6348bcee7297fc89711e2b",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
         "crates/agent-runtime/src/delegation/core.rs": "sha256-v1:9ea9fdccd2e70919d3de9f84835cdd07406bac3a19a924e4eda245c0495c1466",
-        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:a837dfde512ac8ec798cbc1d3336d821b5aaec473a36ad5b4d7db2413c83874a",
+        "crates/agent-runtime/src/delegation/roster.rs": "sha256-v1:1c683ae4dfe31551c98d010ac7f3073079bc2193279cee1ba61abf09a3ff9539",
         "crates/agent-runtime/src/delegation/watchdog.rs": "sha256-v1:752dc98115dce987edb220ca673f704af007df9754c5ce8f839dd7792e0db140"
       },
       "text": "sha256-v1:31d35fc1f337c3422d327175ada5d0cd113334739e32ac30a4293abddb765ea7"

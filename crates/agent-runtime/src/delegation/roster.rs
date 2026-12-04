@@ -40,6 +40,10 @@ pub enum RosterError {
     FilePromptPart { id: AgentId },
     #[error("agent '{id}' is configured `isolated` but the workspace service is not enabled")]
     IsolationWithoutWorkspace { id: AgentId },
+    #[error(
+        "agent '{id}' selects the repository knowledge tool `{tool}` but `[agent.repository_knowledge] enabled` is not true; enable repository knowledge or remove the tool"
+    )]
+    RepositoryKnowledgeDisabled { id: AgentId, tool: String },
     /// The source is part of the chain, not of this message.
     #[error("cannot build agent '{id}'")]
     Build {

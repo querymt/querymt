@@ -15,6 +15,26 @@
 
 ### Added
 
+- **Delegates can use repository knowledge.** `repo_knowledge_query`,
+  `repo_knowledge_get`, `repo_knowledge_list` and `repo_knowledge_stats` are valid
+  in `[[delegates]] tools`, in a local member added with `querymt/agents/add`, and
+  in the `[planner] tools` of a `[quorum]` configuration (which failed with
+  `Unknown local tool` before). A delegate that lists one while
+  `[agent.repository_knowledge] enabled` is not `true` is rejected, at load time, at
+  build time and by `querymt/agents/add`, with an error naming the delegate, the tool
+  and the key. The root agent's `tools` list is not checked, so the documented
+  rollback of root-only profiles is unchanged. Python: `SubagentError.code` gains
+  `repository_knowledge_disabled`.
+
+- **Per-delegate automatic delivery: `[delegates.repository_knowledge.delivery]`.**
+  The keys `orientation`, `index_context`, `max_cards`, `max_tokens` and `max_bytes`
+  replace the profile's `[agent.repository_knowledge.delivery]` value for that
+  delegate (same caps); an absent key inherits it. Orientation, index enrichment,
+  the per-turn budget, post-compaction re-delivery and the session-start warm-up
+  follow the agent's own settings. `querymt/agents/add` accepts the same table for a
+  local member. Rust: `DelegateConfigBuilder::repository_delivery` and the public
+  `RepositoryKnowledgeDeliveryOverride`.
+
 - **A delegate tool call reports a delegation that has no child session yet
   (additive).** For clients that advertise `subagents`, a `tool_call_update`
   with `_meta.querymt.delegation` (`{ delegationId, stage }`, stage `queued`
@@ -467,6 +487,16 @@
   `AgentConfigBuilder::with_strict_mcp_tools` set it from code.
 
 ### Changed
+
+- **The `coder-team` profile enables repository knowledge for its explorer.** Its
+  explorer gets the four `repo_knowledge_*` tools and orientation cards; the
+  coder and reviewer get neither. In a checkout without `.qmt/knowledge.toml`
+  nothing is read or built. The profile is embedded in `qmtcode`.
+
+- **The "retrieval tools are excluded" warning is logged per runtime.** It is
+  emitted only when no agent of the runtime, root or delegate, can use
+  `repo_knowledge_query` and `repo_knowledge_get`, not for every session of an
+  agent that does not list them.
 
 - **BREAKING: qmacp and qmcp use a full `ws://` or `wss://` URL as given.** A URL
   without a port no longer gets port 3030 and a bare or `/` path no longer becomes

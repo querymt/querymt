@@ -49,7 +49,8 @@ pub use settings::{
     REPOSITORY_KNOWLEDGE_MAX_DELIVERY_BYTES, REPOSITORY_KNOWLEDGE_MAX_DELIVERY_CARDS,
     REPOSITORY_KNOWLEDGE_MAX_DELIVERY_TOKENS, REPOSITORY_KNOWLEDGE_MAX_RESPONSE_BYTES,
     REPOSITORY_KNOWLEDGE_MAX_RESULT_LIMIT, REPOSITORY_KNOWLEDGE_MIN_RESPONSE_BYTES,
-    RepositoryKnowledgeDeliverySettings, RepositoryKnowledgeSettings,
+    RepositoryKnowledgeDeliveryOverride, RepositoryKnowledgeDeliverySettings,
+    RepositoryKnowledgeSettings,
 };
 
 pub use store::{

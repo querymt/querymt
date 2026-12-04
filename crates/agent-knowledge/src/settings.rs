@@ -151,6 +151,53 @@ impl RepositoryKnowledgeDeliverySettings {
     }
 }
 
+/// Per-delegate override of the automatic delivery controls
+/// (`[delegates.repository_knowledge.delivery]`).
+///
+/// Every key is optional: a key that is set replaces the profile's value, an
+/// absent key inherits it. The caps stay in
+/// [`RepositoryKnowledgeDeliverySettings::effective_max_cards`] and friends, so
+/// an override is capped exactly like a profile value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RepositoryKnowledgeDeliveryOverride {
+    /// Replaces `orientation` when set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<bool>,
+
+    /// Replaces `index_context` when set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_context: Option<bool>,
+
+    /// Replaces `max_cards` when set (capped at 4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_cards: Option<usize>,
+
+    /// Replaces `max_tokens` when set (capped at 2000).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<usize>,
+
+    /// Replaces `max_bytes` when set (capped at 16 KiB).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<usize>,
+}
+
+impl RepositoryKnowledgeDeliveryOverride {
+    /// The `base` settings with every key set in this override replaced.
+    pub fn apply(
+        &self,
+        base: &RepositoryKnowledgeDeliverySettings,
+    ) -> RepositoryKnowledgeDeliverySettings {
+        RepositoryKnowledgeDeliverySettings {
+            orientation: self.orientation.unwrap_or(base.orientation),
+            index_context: self.index_context.unwrap_or(base.index_context),
+            max_cards: self.max_cards.unwrap_or(base.max_cards),
+            max_tokens: self.max_tokens.unwrap_or(base.max_tokens),
+            max_bytes: self.max_bytes.unwrap_or(base.max_bytes),
+        }
+    }
+}
+
 impl RepositoryKnowledgeSettings {
     /// Settings with the feature enabled and every other value defaulted.
     pub fn enabled() -> Self {
@@ -210,5 +257,58 @@ impl RepositoryKnowledgeSettings {
     /// Either automatic delivery stage is active.
     pub fn delivery_active(&self) -> bool {
         self.orientation_active() || self.index_context_active()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delivery_override_replaces_only_the_keys_it_sets() {
+        let base = RepositoryKnowledgeDeliverySettings {
+            orientation: true,
+            index_context: true,
+            max_cards: 2,
+            ..RepositoryKnowledgeDeliverySettings::default()
+        };
+        let over = RepositoryKnowledgeDeliveryOverride {
+            index_context: Some(false),
+            max_cards: Some(1),
+            ..Default::default()
+        };
+        let merged = over.apply(&base);
+        assert!(merged.orientation);
+        assert!(!merged.index_context);
+        assert_eq!(merged.max_cards, 1);
+        assert_eq!(merged.max_tokens, 600);
+        assert_eq!(merged.max_bytes, 4096);
+    }
+
+    #[test]
+    fn empty_delivery_override_returns_the_base_settings() {
+        let base = RepositoryKnowledgeDeliverySettings {
+            orientation: true,
+            max_cards: 3,
+            ..RepositoryKnowledgeDeliverySettings::default()
+        };
+        assert_eq!(
+            RepositoryKnowledgeDeliveryOverride::default().apply(&base),
+            base
+        );
+    }
+
+    #[test]
+    fn delivery_override_above_the_caps_is_capped_by_the_effective_limits() {
+        let over = RepositoryKnowledgeDeliveryOverride {
+            max_cards: Some(10),
+            max_tokens: Some(5_000),
+            max_bytes: Some(100_000),
+            ..Default::default()
+        };
+        let merged = over.apply(&RepositoryKnowledgeDeliverySettings::default());
+        assert_eq!(merged.effective_max_cards(), 4);
+        assert_eq!(merged.effective_max_tokens(), 2_000);
+        assert_eq!(merged.effective_max_bytes(), 16 * 1024);
     }
 }

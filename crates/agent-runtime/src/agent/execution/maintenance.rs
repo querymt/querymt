@@ -2740,6 +2740,7 @@ mod tests {
                 &settings,
                 repo.cache.path().join("config"),
             );
+        config.repository_delivery = Some(settings.delivery.clone());
         env.runtime = SessionRuntime::new(
             Some(repo.dir.path().to_path_buf()),
             Default::default(),

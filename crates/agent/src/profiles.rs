@@ -2366,6 +2366,57 @@ features = ["cuda12.9"]
             );
         }
 
+        // Repository knowledge is on for the runtime with no profile-level
+        // delivery; only the explorer lists the tools and turns orientation on.
+        let knowledge = &config.agent.repository_knowledge;
+        assert!(knowledge.enabled);
+        assert!(!knowledge.delivery.orientation && !knowledge.delivery.index_context);
+        let repository_tools = |id: &str| -> Vec<String> {
+            let delegate = config
+                .delegates
+                .iter()
+                .find(|delegate| delegate.id == id)
+                .unwrap_or_else(|| panic!("{id} is a delegate"));
+            delegate
+                .tools
+                .iter()
+                .filter_map(|tool| tool.as_builtin())
+                .filter(|name| name.starts_with("repo_knowledge_"))
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(
+            repository_tools("explorer"),
+            [
+                "repo_knowledge_query",
+                "repo_knowledge_get",
+                "repo_knowledge_list",
+                "repo_knowledge_stats",
+            ]
+        );
+        for id in ["coder", "reviewer"] {
+            assert!(repository_tools(id).is_empty(), "{id}");
+        }
+        for delegate in &config.delegates {
+            let delivery = &delegate.repository_knowledge.delivery;
+            if delegate.id == "explorer" {
+                assert_eq!(
+                    *delivery,
+                    crate::config::RepositoryKnowledgeDeliveryOverride {
+                        orientation: Some(true),
+                        ..Default::default()
+                    }
+                );
+            } else {
+                assert_eq!(
+                    *delivery,
+                    crate::config::RepositoryKnowledgeDeliveryOverride::default(),
+                    "{}",
+                    delegate.id
+                );
+            }
+        }
+
         crate::api::Agent::builder_from_config(*config)
             .expect("embedded coder-team tools should validate");
     }

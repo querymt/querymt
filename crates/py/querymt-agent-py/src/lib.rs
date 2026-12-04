@@ -36,7 +36,7 @@ pyo3::create_exception!(
     "Changing the agent's subagents failed. `.code` is a stable machine-readable \
      identifier (`invalid_id`, `duplicate_id`, `unknown_agent`, `delegation_disabled`, \
      `mesh_required`, `peer_routing_unsupported`, `file_prompt_part`, \
-     `isolation_without_workspace`, `build_failed`)."
+     `isolation_without_workspace`, `repository_knowledge_disabled`, `build_failed`)."
 );
 
 /// What a subagent is configured with, shared by `Agent.single(subagents=[...])`
@@ -135,6 +135,7 @@ fn subagent_code(err: &RosterError) -> &'static str {
         RosterError::PeerRoutingUnsupported => "peer_routing_unsupported",
         RosterError::FilePromptPart { .. } => "file_prompt_part",
         RosterError::IsolationWithoutWorkspace { .. } => "isolation_without_workspace",
+        RosterError::RepositoryKnowledgeDisabled { .. } => "repository_knowledge_disabled",
         RosterError::Build { .. } => "build_failed",
         _ => "error",
     }
