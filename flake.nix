@@ -66,6 +66,22 @@
         };
 
         workspaceCargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
+        # One hash per Git revision in Cargo.lock. When a revision changes, set
+        # its entry to pkgs.lib.fakeHash and build to get the new fetchgit hash.
+        workspaceCargoLock = {
+          lockFile = ./Cargo.lock;
+          outputHashes = {
+            "candle-core-0.11.0" = "sha256-mjBixkm4Yj/2ydvfOHHxBR/0IB8URlZjIyqiLI1/r2A=";
+            "izwi-asr-toolkit-0.1.0-beta-12" = "sha256-8O5EuxWuX8ydtTW09any1ufKTaQ//wND3Tmh+usA5Es=";
+            "kimi-auth-0.1.0" = "sha256-3qDWu5dpBzc94iHYw2EMY8mfi5Oqna0tGncmVJVntfc=";
+            "libp2p-iroh-0.1.3" = "sha256-CBhdFcdJOdoY5plDJnlgf0OHUd6Waun+fFPjcONcMJw=";
+            "llama-cpp-2-0.1.162" = "sha256-Pp9Wt59aip+OR3BpnWn9JJg7BFWfuJb7Qw9EMqbp+Jw=";
+            "mistralrs-0.9.5" = "sha256-3NZGfKyznzb80diu3Va2GwvQKQeQxypJ5JoGyzeA9ak=";
+            "similarity-core-0.5.1" = "sha256-xRNa5qpX7DzgKhf0og4QcDFFflHnXKUpg1Ddv5w4v0k=";
+            "tree-sitter-kotlin-0.4.0" = "sha256-2tTfYl++2YheRTF5LP8vNKM2WSoW++q1GS+zBjX4tIw=";
+            "tree-sitter-lean-0.2.0" = "sha256-jGf+Fb/etKZMISudpKG+a0AS+q8meX29Q6KlRIHZnQY=";
+          };
+        };
         # Git metadata is absent in the build sandbox; use the flake source revision.
         sourceRevision = self.shortRev or self.dirtyShortRev or "unknown";
 
@@ -113,10 +129,7 @@
             pname = name;
             version = workspaceCargoToml.workspace.package.version;
             src = ./.;
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              allowBuiltinFetchGit = true;
-            };
+            cargoLock = workspaceCargoLock;
             cargoBuildFlags = [
               "-p"
               name
@@ -229,10 +242,7 @@
           pname = "querymt-gpui";
           version = workspaceCargoToml.workspace.package.version;
           src = ./.;
-          cargoLock = {
-            lockFile = ./Cargo.lock;
-            allowBuiltinFetchGit = true;
-          };
+          cargoLock = workspaceCargoLock;
           cargoBuildFlags = ["-p" "querymt-gpui" "--bin" "querymt-gpui"];
 
           nativeBuildInputs = with pkgs; [pkg-config makeWrapper copyDesktopItems];
@@ -295,10 +305,7 @@
           pname = "querymt-gpui-web";
           version = workspaceCargoToml.workspace.package.version;
           src = ./.;
-          cargoLock = {
-            lockFile = ./Cargo.lock;
-            allowBuiltinFetchGit = true;
-          };
+          cargoLock = workspaceCargoLock;
           nativeBuildInputs = [wasmBindgenCli pkgs.binaryen];
 
           preBuild = gpuiFontSetup;
@@ -334,10 +341,7 @@
             pname = "qmtcode";
             version = workspaceCargoToml.workspace.package.version;
             src = ./.;
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              allowBuiltinFetchGit = true;
-            };
+            cargoLock = workspaceCargoLock;
             cargoBuildFlags = [
               "-p"
               "querymt-agent"
@@ -381,10 +385,7 @@
             pname = "qmt";
             version = workspaceCargoToml.workspace.package.version;
             src = ./.;
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              allowBuiltinFetchGit = true;
-            };
+            cargoLock = workspaceCargoLock;
             cargoBuildFlags = [
               "-p"
               "querymt-cli"

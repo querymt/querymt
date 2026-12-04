@@ -9,6 +9,13 @@ on:
       - nix/**
       - Cargo.toml
       - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/**
+      - 'crates/**/Cargo.toml'
+      - 'crates/**/build.rs'
+      - crates/agent/build_support/**
+      - crates/agent/dashboard-placeholder/**
+      - crates/querymt-gpui/**
       - .github/workflows/nix.yml
   pull_request:
     paths:
@@ -17,6 +24,13 @@ on:
       - nix/**
       - Cargo.toml
       - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/**
+      - 'crates/**/Cargo.toml'
+      - 'crates/**/build.rs'
+      - crates/agent/build_support/**
+      - crates/agent/dashboard-placeholder/**
+      - crates/querymt-gpui/**
       - .github/workflows/nix.yml
 
 # A newer push to a pull request supersedes the run in progress.
@@ -57,3 +71,10 @@ jobs:
 
       - name: Check flake
         run: nix flake check
+
+      - name: Build and smoke-test release apps
+        run: |
+          for app in qmt qmtcode qmacp qmcp querymt-gpui; do
+            echo "Smoke-testing $app"
+            nix run --print-build-logs ".#$app" -- --version
+          done
