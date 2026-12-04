@@ -102,13 +102,11 @@ qualify() {
 any=false
 test_args=""
 codecov_specs=""
-lower_args=""
 for p in $PKGS; do
   hit "$p" || continue
   any=true
   test_args+=" -p $(pkg_name "$p")"
   codecov_specs+=" $(pkg_name "$p")=$(pkg_dir "$p")"
-  case $p in protocol | core | index | knowledge | sqlite | services) lower_args+=" -p $(pkg_name "$p")" ;; esac
 done
 
 # `pkg/feature` keeps --features valid for a multi-package selection.
@@ -118,34 +116,37 @@ if hit runtime; then features+="${features:+,}$(qualify querymt-agent-runtime "$
 feature_flag=""
 if [[ -n $features ]]; then feature_flag="--features $features"; fi
 
-clippy='[]'
-add() { clippy="$(jq -c --arg n "$1" --arg f "$2" '. + [{name: $n, flags: $f}]' <<<"$clippy")"; }
-if [[ -n $lower_args ]]; then add lower "${lower_args# }"; fi
-if hit runtime; then add runtime "-p querymt-agent-runtime --features $RUNTIME_FEATURES"; fi
-if hit agent; then add agent "-p querymt-agent --features $AGENT_FEATURES"; fi
-
 # Standalone builds: each package must compile on its own, with only the features
 # it declares itself (run with the workspace-hack disabled, which would otherwise
-# unify them). One matrix entry per affected package; `checks` is a JSON array of
-# `cargo check` argument strings joined with "|".
+# unify them). Packages are grouped into a few jobs (one runner slot and one
+# `cargo hakari disable` per group instead of per package): `lower` for the
+# packages below the runtime, `upper` for runtime and agent. `checks` is a JSON
+# array of `cargo check` argument strings joined with "|".
 standalone='[]'
-sa() {
+add_group() { # group checks...
+  local joined="$2" c
+  for c in "${@:3}"; do joined+="|$c"; done
+  if jq -e --arg n "$1" 'any(.[]; .name == $n)' <<<"$standalone" >/dev/null; then
+    standalone="$(jq -c --arg n "$1" --arg c "$joined" 'map(if .name == $n then .checks += "|" + $c else . end)' <<<"$standalone")"
+  else
+    standalone="$(jq -c --arg n "$1" --arg c "$joined" '. + [{name: $n, checks: $c}]' <<<"$standalone")"
+  fi
+}
+sa() { # package group checks...
   hit "$1" || return 0
-  local joined="" c
-  for c in "${@:2}"; do joined+="${joined:+|}$c"; done
-  standalone="$(jq -c --arg n "$1" --arg c "$joined" '. + [{name: $n, checks: $c}]' <<<"$standalone")"
+  add_group "$2" "${@:3}"
 }
 # The protocol types also build for the browser (wasm32-unknown-unknown).
-sa protocol "-p querymt-agent-protocol-types --no-default-features" "-p querymt-agent-protocol-types --features test-support" \
+sa protocol lower "-p querymt-agent-protocol-types --no-default-features" "-p querymt-agent-protocol-types --features test-support" \
   "-p querymt-agent-protocol-types --target wasm32-unknown-unknown"
-sa core "-p querymt-agent-core --no-default-features" "-p querymt-agent-core --features test-support"
-sa index "-p querymt-agent-index --no-default-features"
-sa knowledge "-p querymt-agent-knowledge --no-default-features"
-sa sqlite "-p querymt-agent-sqlite --no-default-features" "-p querymt-agent-sqlite --features test-support"
-sa services "-p querymt-agent-services --no-default-features" "-p querymt-agent-services --features test-support"
-sa runtime "-p querymt-agent-runtime --no-default-features" "-p querymt-agent-runtime --features test-support" \
+sa core lower "-p querymt-agent-core --no-default-features" "-p querymt-agent-core --features test-support"
+sa index lower "-p querymt-agent-index --no-default-features"
+sa knowledge lower "-p querymt-agent-knowledge --no-default-features"
+sa sqlite lower "-p querymt-agent-sqlite --no-default-features" "-p querymt-agent-sqlite --features test-support"
+sa services lower "-p querymt-agent-services --no-default-features" "-p querymt-agent-services --features test-support"
+sa runtime upper "-p querymt-agent-runtime --no-default-features" "-p querymt-agent-runtime --features test-support" \
   "-p querymt-agent-runtime --features $RUNTIME_FEATURES"
-sa agent "-p querymt-agent --lib --no-default-features"
+sa agent upper "-p querymt-agent --lib --no-default-features"
 
 emit() { echo "$1=$2" >>"${GITHUB_OUTPUT:-/dev/stdout}"; }
 emit any "$any"
@@ -155,5 +156,4 @@ done
 emit test_args "${test_args# }"
 emit features "$feature_flag"
 emit codecov_specs "${codecov_specs# }"
-emit clippy "$clippy"
 emit standalone "$standalone"

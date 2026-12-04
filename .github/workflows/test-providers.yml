@@ -115,7 +115,12 @@ jobs:
         if: ${{ matrix.changed == 'true' || needs.detect-changes.outputs.shared == 'true' }}
         uses: swatinem/rust-cache@v2
         with:
-          key: provider-${{ matrix.provider }}
+          # One cache shared by every provider (they build mostly the same
+          # dependencies) instead of one ~1.4 GB entry per provider, and only the
+          # default branch writes it: PR copies crowd the repository cache quota
+          # and evict the shared caches the other workflows depend on.
+          shared-key: providers-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install cargo-llvm-cov
         if: ${{ matrix.changed == 'true' || needs.detect-changes.outputs.shared == 'true' }}

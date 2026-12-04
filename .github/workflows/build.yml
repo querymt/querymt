@@ -31,8 +31,17 @@ jobs:
     needs: desktop-web
     runs-on: ${{ matrix.os }}
 
+    # This job has no rust-cache step on purpose. Nightly and release builds ran
+    # one per target (28 entries of 1.5-2.8 GB) into the 10 GB repository cache,
+    # evicting the test caches that pull requests restore, and only the next
+    # nightly or a later tag could ever have reused them (tag caches are scoped
+    # to their tag).
+    #
+    # The nightly is capped so it cannot take the whole concurrent-job pool (20 on
+    # the Free plan) and queue every pull request behind it. Releases are not.
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.is_nightly && 12 || 28 }}
       matrix:
         include:
           # ─── Linux (Static MUSL) ──────────────────────────────────────────
@@ -226,11 +235,6 @@ jobs:
         with:
           target: ${{ matrix.target }}
 
-      - name: Cache Cargo dependencies
-        uses: swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}-${{ matrix.binary }}
-
       - name: Download embedded dashboard (QueryMT Desktop web)
         if: matrix.binary == 'qmtcode'
         uses: actions/download-artifact@v8
@@ -383,11 +387,6 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
-
-      - name: Cache Cargo dependencies
-        uses: swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}-desktop
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -613,11 +612,6 @@ jobs:
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
-
-      - name: Cache Cargo dependencies
-        uses: swatinem/rust-cache@v2
-        with:
-          key: wasm32-desktop-web
 
       - name: Install wasm-bindgen
         uses: taiki-e/install-action@v2
