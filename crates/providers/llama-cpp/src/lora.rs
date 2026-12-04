@@ -399,7 +399,7 @@ fn locate(index: usize, raw: &str) -> Result<Located, LoraError> {
     match parse_model_ref(raw).map_err(|err| invalid(err.to_string()))? {
         ModelRef::LocalPath(path) if path.exists() => Ok(Located::Local(path)),
         ModelRef::LocalPath(path) => Err(LoraError::NotFound { index, path }),
-        ModelRef::Hf(model) => Ok(Located::Hf(HfFileRef::from(&model))),
+        ModelRef::Hf(model) => Ok(Located::Hf(model.conventional_file_ref())),
         ModelRef::HfRepo(repo) => Err(invalid(format!(
             "a Hugging Face repo needs a selector: {repo}:<selector>"
         ))),
@@ -534,6 +534,22 @@ mod tests {
         ];
         let active: Vec<_> = active_scales(&configured).collect();
         assert_eq!(active, [(2, 0.5)]);
+    }
+
+    #[test]
+    fn adapter_selector_names_a_file_by_convention() {
+        // `locate` needs no network: an adapter selector is never sent to Hugging Face as a tag.
+        let Ok(Located::Hf(file)) = locate(0, "owner/style-GGUF:shakespeare") else {
+            panic!("expected a Hugging Face adapter file");
+        };
+        assert_eq!(file.repo, "owner/style-GGUF");
+        assert_eq!(file.file, "style-shakespeare.gguf");
+        assert_eq!(file.revision, None);
+
+        let Ok(Located::Hf(file)) = locate(0, "owner/style-GGUF:custom/adapter.gguf") else {
+            panic!("expected a Hugging Face adapter file");
+        };
+        assert_eq!(file.file, "custom/adapter.gguf");
     }
 
     #[test]

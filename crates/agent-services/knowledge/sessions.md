@@ -70,7 +70,17 @@ builds its provider once through `snapshot()` and `build_provider_snapshot`, wit
 shared cache, and shares the result across its clones. A model switch therefore takes effect on
 the next turn, not in the middle of one. Neither cache prevents a second model instance;
 sharing a loaded model is up to the provider plugin (the llama.cpp factory keeps its own
-single-slot model cache). The mesh quota estimate for a request (`ProviderSnapshot::quota_inputs`,
+single-slot model cache). Opening a provider (`LLMProviderFactory::from_config`, which can load
+a model and download files for a native plugin, taking minutes) is synchronous, so
+`open_provider` runs it on a blocking thread (`spawn_blocking_in_span`) instead of an async
+worker. The run building the provider can then see its cancellation before the open returns.
+Dropping the future leaves the open running on its own thread; the provider it builds is
+dropped. Opens of one factory instance are serialized by a per-factory gate (`open_gate`,
+shared by every `SessionProvider`) that the open holds until `from_config` returns, also after
+the future was dropped, so a run started after a cancelled one waits (cancellably) for that
+open instead of loading the same model a second time. The cache-hint probe
+(`with_default_cache_hints`) opens through the same path. The native-HTTP fallback that
+attaches the key resolver still calls `from_config` directly. The mesh quota estimate for a request (`ProviderSnapshot::quota_inputs`,
 `QuotaEstimate::for_chat` in `querymt-remote`) caps its reservation at the window the built provider
 reports in its capabilities, else the catalog's limit (the profile fallback applies only when the
 catalog has no entry for the model); never at a value

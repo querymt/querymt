@@ -24,7 +24,8 @@ use querymt::completion::{CompletionProvider, CompletionRequest, CompletionRespo
 use querymt::embedding::EmbeddingProvider;
 use querymt::error::LLMError;
 use querymt_provider_common::{
-    HfFileRef, ModelRef, ModelRefError, download_hf_file_sync, parse_model_ref, terminal_progress,
+    HfModelRef, HfSelector, ModelRef, ModelRefError, download_hf_model_sync, parse_model_ref,
+    resolve_hf_model, terminal_progress, validate_hf_tag,
 };
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -446,20 +447,38 @@ impl LlamaCppProvider {
         }
     }
 
-    /// Resolve a model path, potentially downloading from Hugging Face Hub.
-    fn resolve_model_path(raw: &str) -> Result<PathBuf, LLMError> {
+    /// Resolve and download a Hugging Face model: Hugging Face names the file of a quantization
+    /// tag, a split model is fetched whole. Returns the path of the first part.
+    fn fetch_hf_model(model: &HfModelRef) -> Result<PathBuf, ModelRefError> {
+        let files = resolve_hf_model(model)?;
+        download_hf_model_sync(&files, |label| terminal_progress(label))
+    }
+
+    /// Resolve a model path, potentially downloading from Hugging Face Hub with `fetch_hf`.
+    fn resolve_model_path(
+        raw: &str,
+        fetch_hf: &impl Fn(&HfModelRef) -> Result<PathBuf, ModelRefError>,
+    ) -> Result<PathBuf, LLMError> {
         let model_ref = parse_model_ref(raw).map_err(Self::map_model_ref_error)?;
         match model_ref {
             ModelRef::LocalPath(path) => Ok(path),
-            ModelRef::Hf(model) => {
-                let file = HfFileRef::from(&model);
-                download_hf_file_sync(&file, terminal_progress(&model.file))
-                    .map_err(Self::map_model_ref_error)
-            }
+            ModelRef::Hf(model) => fetch_hf(&model).map_err(Self::map_model_ref_error),
             ModelRef::HfRepo(repo) => Err(LLMError::InvalidRequest(format!(
                 "llama_cpp model must include a selector for Hugging Face repos: {repo}:<selector>"
             ))),
         }
+    }
+
+    /// Resolve `speculative.model`, if set, like `model`.
+    fn resolve_sidecar_path(
+        cfg: &LlamaCppConfig,
+        fetch_hf: &impl Fn(&HfModelRef) -> Result<PathBuf, ModelRefError>,
+    ) -> Result<Option<PathBuf>, LLMError> {
+        cfg.speculative
+            .as_ref()
+            .and_then(|m| m.model.as_deref())
+            .map(|raw| Self::resolve_model_path(raw, fetch_hf))
+            .transpose()
     }
 
     /// Parse a model reference without touching the network or the disk.
@@ -468,6 +487,10 @@ impl LlamaCppProvider {
             ModelRef::HfRepo(repo) => Err(LLMError::InvalidRequest(format!(
                 "llama_cpp model must include a selector for Hugging Face repos: {repo}:<selector>"
             ))),
+            ModelRef::Hf(HfModelRef {
+                selector: HfSelector::Tag(tag),
+                ..
+            }) => validate_hf_tag(&tag).map_err(Self::map_model_ref_error),
             ModelRef::LocalPath(_) | ModelRef::Hf(_) => Ok(()),
         }
     }
@@ -506,7 +529,7 @@ impl LlamaCppProvider {
         if let Some(speculative) = &cfg.speculative {
             speculative.params().map_err(LLMError::InvalidRequest)?;
         }
-        let model_path = Self::resolve_model_path(&cfg.model)?;
+        let model_path = Self::resolve_model_path(&cfg.model, &Self::fetch_hf_model)?;
         if !model_path.exists() {
             return Err(LLMError::InvalidRequest(format!(
                 "Model path does not exist: {}",
@@ -514,12 +537,7 @@ impl LlamaCppProvider {
             )));
         }
 
-        let sidecar_path = cfg
-            .speculative
-            .as_ref()
-            .and_then(|m| m.model.as_deref())
-            .map(Self::resolve_model_path)
-            .transpose()?;
+        let sidecar_path = Self::resolve_sidecar_path(&cfg, &Self::fetch_hf_model)?;
         let key = cache_key(
             &cfg,
             &model_path,
@@ -578,13 +596,8 @@ impl LlamaCppProvider {
             speculative.params().map_err(LLMError::InvalidRequest)?;
         }
 
-        let model_path = Self::resolve_model_path(&cfg.model)?;
-        let mtp_model_path = cfg
-            .speculative
-            .as_ref()
-            .and_then(|m| m.model.as_deref())
-            .map(Self::resolve_model_path)
-            .transpose()?;
+        let model_path = Self::resolve_model_path(&cfg.model, &Self::fetch_hf_model)?;
+        let mtp_model_path = Self::resolve_sidecar_path(&cfg, &Self::fetch_hf_model)?;
         let key = cache_key(
             &cfg,
             &model_path,
@@ -1541,5 +1554,68 @@ mod tests {
         assert_eq!(with_fitted_n_ctx(cfg.clone(), None).n_ctx, None);
         cfg.n_ctx = Some(8192);
         assert_eq!(with_fitted_n_ctx(cfg, Some(32_768)).n_ctx, Some(8192));
+    }
+
+    #[test]
+    fn selector_that_is_neither_a_file_nor_a_tag_is_rejected() {
+        let err = super::LlamaCppProvider::check_model_ref("owner/repo-GGUF:some folder/Q4")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(".gguf file path or a quantization tag"),
+            "{err}"
+        );
+        for ok in [
+            "owner/repo-GGUF:UD-Q5_K_M",
+            "owner/repo-GGUF:Q8_0/model-Q8_0.gguf",
+            "hf:owner/repo-GGUF:Q8_0/model-Q8_0.gguf",
+            "/models/m.gguf",
+        ] {
+            super::LlamaCppProvider::check_model_ref(ok).expect(ok);
+        }
+    }
+
+    #[test]
+    fn repository_without_a_selector_is_rejected() {
+        let err = super::LlamaCppProvider::check_model_ref("unsloth/Qwen4-35B-A3B-GGUF")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("unsloth/Qwen4-35B-A3B-GGUF:<selector>"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn sidecar_tag_resolves_like_the_model_tag() {
+        use querymt_provider_common::{HfModelRef, HfSelector};
+        use std::cell::RefCell;
+
+        let requested = RefCell::new(Vec::new());
+        let fetch = |model: &HfModelRef| {
+            requested.borrow_mut().push(model.clone());
+            Ok(PathBuf::from("/cache/draft-Q8_0.gguf"))
+        };
+        let mut cfg = base_config();
+        cfg.speculative = speculative(Some("owner/draft-GGUF:Q8_0"));
+
+        let sidecar = super::LlamaCppProvider::resolve_sidecar_path(&cfg, &fetch).unwrap();
+        assert_eq!(
+            sidecar.as_deref(),
+            Some(Path::new("/cache/draft-Q8_0.gguf"))
+        );
+        assert_eq!(
+            requested.borrow().clone(),
+            vec![HfModelRef {
+                repo: "owner/draft-GGUF".to_string(),
+                selector: HfSelector::Tag("Q8_0".to_string()),
+            }]
+        );
+
+        cfg.speculative = speculative(None);
+        assert_eq!(
+            super::LlamaCppProvider::resolve_sidecar_path(&cfg, &fetch).unwrap(),
+            None
+        );
     }
 }

@@ -5,7 +5,7 @@ use querymt::error::LLMError;
 
 use crate::config::{MistralRSConfig, MistralRSMtpConfig};
 use crate::factory::create_factory;
-use crate::model::{model_cache_key, mtp_config, paged_attn_config};
+use crate::model::{gguf_spec_from_config, model_cache_key, mtp_config, paged_attn_config};
 
 fn test_config() -> MistralRSConfig {
     MistralRSConfig {
@@ -49,6 +49,26 @@ fn get_provider() -> Box<dyn LLMProvider> {
     let factory = create_factory();
     let json_cfg = serde_json::to_string(&test_config()).unwrap();
     factory.from_config(&json_cfg).unwrap()
+}
+
+#[test]
+fn gguf_spec_expands_every_part_of_a_split_model() {
+    let mut cfg = test_config();
+    cfg.model = "owner/repo-GGUF:Q8_0/model-Q8_0-00002-of-00003.gguf".to_string();
+    let spec = gguf_spec_from_config(&cfg).unwrap().unwrap();
+    assert_eq!(spec.model_id, "owner/repo-GGUF");
+    assert_eq!(
+        spec.files,
+        vec![
+            "Q8_0/model-Q8_0-00001-of-00003.gguf",
+            "Q8_0/model-Q8_0-00002-of-00003.gguf",
+            "Q8_0/model-Q8_0-00003-of-00003.gguf",
+        ]
+    );
+
+    cfg.model = "owner/repo-GGUF:model-Q8_0.gguf".to_string();
+    let spec = gguf_spec_from_config(&cfg).unwrap().unwrap();
+    assert_eq!(spec.files, vec!["model-Q8_0.gguf"]);
 }
 
 #[test]

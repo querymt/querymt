@@ -13,3 +13,9 @@ dirs.workspace = true
 hf-hub.workspace = true
 indicatif = "0.18"
 log.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3.0"
