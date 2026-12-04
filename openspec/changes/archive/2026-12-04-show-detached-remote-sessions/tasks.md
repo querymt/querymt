@@ -81,7 +81,7 @@ Starts after `route-remote-session-operations` is applied.
   - Automatic attempt while the owner is still offline → `automatic_attempt_while_the_owner_is_still_offline`
 
   Verify with `cargo t-gpui -E 'test(/window_activated_|automatic_attempt_while/)'`.
-- [ ] 4.5 Run the Design Guides "Design review checklist" against the notice in a real window (`cargo r-gpui`, a session bookmarked on a stopped peer):
+- [x] 4.5 Run the Design Guides "Design review checklist" against the notice in a real window (`cargo r-gpui`, a session bookmarked on a stopped peer):
   - keyboard path;
   - minimum window width (the notice text wraps and the button stays visible);
   - light and dark themes.
