@@ -6,7 +6,10 @@ use querymt::chat::{
     ChatCall, ChatMessage, ChatMessagePart, ChatOutput, ChatOutputItem, ChatOutputStatus, ChatRole,
     FinishReason, GenerationOptions,
 };
-use querymt::error::{LLMError, TransportErrorKind};
+use querymt::error::{LLMError, ProviderErrorKind, TransportErrorKind};
+use querymt_agent_core::model::{AgentMessage, MessagePart};
+use querymt_agent_core::protocol::ContentBlock;
+use querymt_agent_core::session::store::GeneratedTitleMode;
 use querymt_agent_services::accounting::{
     AttemptOperation, AttemptPurpose, AttemptRecorder, CycleAccounting, resolve_billing_basis,
     run_attempt,
@@ -43,8 +46,165 @@ pub(crate) enum TitleError {
         "Cannot use the title model; check [agent.session_title] and its provider configuration"
     )]
     Provider,
+    #[error(
+        "The title provider does not support a per-request reasoning_effort; remove it from [agent.session_title] or select a different title model"
+    )]
+    EffortUnsupported,
+    #[error(
+        "The title model rejected the request with reasoning_effort; check the supported levels for [agent.session_title]"
+    )]
+    EffortRejected,
     #[error("Could not read the session or its title accounting state")]
     Storage,
+}
+
+/// The triggering turn's visible text and original accounting cycle.
+pub(crate) struct AutomaticTitle {
+    text: Vec<(ChatRole, String)>,
+    cycle: CycleAccounting,
+}
+
+impl AutomaticTitle {
+    pub(crate) fn capture(
+        prompt: &[ContentBlock],
+        final_reply: Option<&AgentMessage>,
+        cycle: CycleAccounting,
+    ) -> Option<Self> {
+        let user = collect_text(
+            prompt.iter().filter_map(|block| match block {
+                ContentBlock::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            }),
+            MAX_INPUT,
+        );
+        if user.is_empty() {
+            return None;
+        }
+        let remaining = MAX_INPUT - user.chars().count();
+        let mut text = vec![(ChatRole::User, user)];
+        if let Some(reply) = final_reply.filter(|_| remaining != 0) {
+            let answer = collect_text(final_text(reply), remaining);
+            if !answer.is_empty() {
+                text.push((ChatRole::Assistant, answer));
+            }
+        }
+        Some(Self { text, cycle })
+    }
+
+    pub(crate) fn spawn(self, config: &Arc<AgentConfig>, session_id: &str) {
+        let job = match TitleJob::try_start(config, session_id) {
+            Ok(job) => job,
+            Err(TitleError::Busy) => {
+                // No capacity is an attempt that fails before dispatch: spend the
+                // one-shot claim so a later turn does not generate instead (D2).
+                let store = config.provider.history_store();
+                let session_id = session_id.to_owned();
+                tokio::spawn(async move {
+                    let claim = tokio::time::timeout(
+                        DEADLINE,
+                        store.claim_automatic_session_title(&session_id),
+                    )
+                    .await;
+                    if let Ok(Ok(Some(_))) = claim {
+                        log::debug!(
+                            "Automatic session title skipped for {session_id}: {}",
+                            TitleError::Busy
+                        );
+                    }
+                });
+                return;
+            }
+            Err(_) => return,
+        };
+        let config = config.clone();
+        tokio::spawn(async move {
+            if let Err(error) = job.commit_automatic(&config, self).await {
+                log::debug!(
+                    "Automatic session title skipped for {}: {error}",
+                    job.session_id
+                );
+            }
+        });
+    }
+}
+
+fn collect_text<'a>(fragments: impl IntoIterator<Item = &'a str>, mut remaining: usize) -> String {
+    let mut result = String::new();
+    for fragment in fragments {
+        let fragment = fragment.trim();
+        if fragment.is_empty() {
+            continue;
+        }
+        if remaining <= usize::from(!result.is_empty()) {
+            break;
+        }
+        if !result.is_empty() {
+            result.push('\n');
+            remaining -= 1;
+        }
+        for c in fragment.chars().take(remaining) {
+            result.push(c);
+            remaining -= 1;
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+    result
+}
+
+fn final_text(reply: &AgentMessage) -> impl Iterator<Item = &str> {
+    let used_tool = reply
+        .parts
+        .iter()
+        .any(|part| matches!(part, MessagePart::ToolUse(_)));
+    reply
+        .parts
+        .iter()
+        .filter(move |_| !used_tool)
+        .flat_map(|part| {
+            let (legacy, output) = match part {
+                MessagePart::Text { content } => (Some(content.as_str()), None),
+                MessagePart::Output { output }
+                    if matches!(output.finish_reason, None | Some(FinishReason::Stop))
+                        && output
+                            .status
+                            .is_none_or(|s| s == ChatOutputStatus::Completed)
+                        && !output
+                            .items
+                            .iter()
+                            .any(|item| matches!(item, ChatOutputItem::FunctionCall(_))) =>
+                {
+                    (None, Some(output))
+                }
+                _ => (None, None),
+            };
+            legacy.into_iter().chain(
+                output
+                    .into_iter()
+                    .flat_map(|output| &output.items)
+                    .filter_map(|item| match item {
+                        ChatOutputItem::Message(message)
+                            if message.role == ChatRole::Assistant
+                                && message
+                                    .phase
+                                    .as_deref()
+                                    .is_none_or(|phase| phase == "final_answer")
+                                && message
+                                    .status
+                                    .is_none_or(|s| s == ChatOutputStatus::Completed) =>
+                        {
+                            Some(&message.parts)
+                        }
+                        _ => None,
+                    })
+                    .flatten()
+                    .filter_map(|part| match part {
+                        ChatMessagePart::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    }),
+            )
+        })
 }
 
 pub(crate) struct TitleJob {
@@ -75,7 +235,40 @@ impl TitleJob {
         })
     }
 
+    async fn commit_automatic(
+        &self,
+        config: &AgentConfig,
+        input: AutomaticTitle,
+    ) -> Result<(), TitleError> {
+        let store = config.provider.history_store();
+        let revision = timeout_at(
+            self.deadline,
+            store.claim_automatic_session_title(&self.session_id),
+        )
+        .await
+        .map_err(|_| TitleError::Timeout)?
+        .map_err(|_| TitleError::Storage)?;
+        let Some(revision) = revision else {
+            return Ok(());
+        };
+        let title = self.generate(config, &input.text, &input.cycle).await?;
+        if let Some(mutation) = store
+            .commit_generated_session_title(
+                &self.session_id,
+                revision,
+                title,
+                GeneratedTitleMode::Automatic,
+            )
+            .await
+            .map_err(|_| TitleError::Storage)?
+        {
+            config.publish_session_title_mutation(&self.session_id, &mutation);
+        }
+        Ok(())
+    }
+
     /// Use the owning session's maintenance cycle and stored conversation without loading an actor.
+    #[allow(dead_code, reason = "ACP caller is added in task 3.2")]
     pub(crate) async fn generate_from_recent_history(
         &self,
         config: &AgentConfig,
@@ -134,6 +327,14 @@ impl TitleJob {
             }
             _ => GenerationOptions::NONE.with_max_tokens(96),
         };
+        let options = if let Some(effort) = settings.reasoning_effort {
+            if !capabilities.options.reasoning_effort {
+                return Err(TitleError::EffortUnsupported);
+            }
+            options.with_reasoning_effort(effort)
+        } else {
+            options
+        };
         let transcript =
             serde_json::to_string(&text).expect("serializing role/text pairs is infallible");
         let messages = [ChatMessage::user()
@@ -185,6 +386,17 @@ impl TitleJob {
                 ..
             }
             | LLMError::Cancelled => TitleError::Timeout,
+            LLMError::InvalidRequest(_)
+            | LLMError::HttpStatus {
+                status_code: 400 | 422,
+                ..
+            } if settings.reasoning_effort.is_some() => TitleError::EffortRejected,
+            LLMError::ProviderResponseError(failure)
+                if settings.reasoning_effort.is_some()
+                    && failure.kind() == ProviderErrorKind::InvalidRequest =>
+            {
+                TitleError::EffortRejected
+            }
             _ => TitleError::Provider,
         })?;
         validate_response(&response)

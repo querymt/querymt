@@ -1,10 +1,18 @@
 use super::*;
+use crate::acp::protocol::{PromptRequest, PromptResponse, StopReason};
 use crate::agent::AgentConfigBuilder;
+use crate::agent::core::{McpToolState, SessionRuntime};
+use crate::agent::messages::{
+    Cancel, GetReasoningEffort, Prompt, ScheduledPrompt, SetReasoningEffort,
+};
+use crate::agent::session_actor::SessionActor;
 use crate::config::SessionTitleConfig;
 use crate::session::sqlite_storage::SqliteStorage;
 use crate::session::store::{SessionExecutionConfig, SessionStore};
 use crate::test_utils::helpers::mock_plugin_registry_for;
 use async_trait::async_trait;
+use kameo::actor::{ActorRef, Spawn};
+use querymt::chat::ReasoningEffort;
 use querymt::chat::{ChatCapabilities, ChatProvider, GenerationOptionSupport, ToolResultPart};
 use querymt::completion::{CompletionProvider, CompletionRequest, CompletionResponse};
 use querymt::embedding::EmbeddingProvider;
@@ -15,6 +23,16 @@ use querymt_agent_core::model::{AgentMessage, MessagePart, NoticeSource};
 use querymt_agent_core::protocol::{ContentBlock, ImageContent, TextContent};
 use querymt_agent_core::session::domain::{IntentSnapshot, RevertState};
 use querymt_agent_services::accounting::ScopeTotals;
+use tokio::sync::{Barrier, Notify};
+
+#[derive(Default)]
+struct EffortProbe {
+    supported: bool,
+    reject: bool,
+    title_default: Option<ReasoningEffort>,
+    chat: Vec<Option<ReasoningEffort>>,
+    title: Vec<(Option<ReasoningEffort>, Option<ReasoningEffort>)>,
+}
 
 #[derive(Clone)]
 struct FakeTitleModel {
@@ -24,6 +42,11 @@ struct FakeTitleModel {
     per_request_cap: bool,
     /// The `max_tokens` of every config the factory built a provider from.
     configured_caps: Arc<Mutex<Vec<Option<u64>>>>,
+    title_gate: Option<Arc<Barrier>>,
+    started: Arc<Notify>,
+    is_chat: bool,
+    configured_effort: Option<ReasoningEffort>,
+    effort: Arc<Mutex<EffortProbe>>,
 }
 
 #[async_trait]
@@ -31,14 +54,44 @@ impl ChatProvider for FakeTitleModel {
     fn capabilities(&self) -> ChatCapabilities {
         ChatCapabilities::NONE.with_options(GenerationOptionSupport {
             max_tokens: self.per_request_cap,
-            reasoning_effort: false,
+            reasoning_effort: self.is_chat || self.effort.lock().unwrap().supported,
         })
     }
 
     async fn chat(&self, call: &ChatCall<'_>) -> Result<ChatOutput, LLMError> {
+        if self.is_chat {
+            self.effort
+                .lock()
+                .unwrap()
+                .chat
+                .push(call.options.reasoning_effort.or(self.configured_effort));
+            let mut reply = answer("Final chat answer");
+            reply.usage = Some(Usage {
+                input_tokens: 10,
+                output_tokens: 5,
+                ..Usage::default()
+            });
+            return Ok(reply);
+        }
         assert!(call.tools.is_none());
         assert_eq!(call.options.max_tokens.is_some(), self.per_request_cap);
         self.calls.lock().unwrap().extend_from_slice(call.messages);
+        let rejected = {
+            let mut effort = self.effort.lock().unwrap();
+            let requested = call.options.reasoning_effort;
+            let effective = requested.or(effort.title_default);
+            effort.title.push((requested, effective));
+            requested.is_some() && effort.reject
+        };
+        self.started.notify_one();
+        if rejected {
+            return Err(LLMError::InvalidRequest(
+                "mock rejects the requested effort".into(),
+            ));
+        }
+        if let Some(gate) = &self.title_gate {
+            gate.wait().await;
+        }
         match &self.reply {
             Some(reply) => Ok(reply.clone()),
             None => std::future::pending().await,
@@ -67,10 +120,16 @@ impl LLMProviderFactory for FakeTitleModel {
         "mock"
     }
     fn config_schema(&self) -> String {
-        r#"{"type":"object","properties":{"model":{"type":"string"},"max_tokens":{"type":"integer"}}}"#.into()
+        r#"{"type":"object","properties":{"model":{"type":"string"},"max_tokens":{"type":"integer"},"reasoning_effort":{"type":"string"}}}"#.into()
     }
     fn from_config(&self, config: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
         let config: serde_json::Value = serde_json::from_str(config)?;
+        let mut model = self.clone();
+        if config["model"] == "chat-model" {
+            model.is_chat = true;
+            model.configured_effort = serde_json::from_value(config["reasoning_effort"].clone())?;
+            return Ok(Box::new(model));
+        }
         self.configured_caps
             .lock()
             .unwrap()
@@ -88,7 +147,9 @@ struct Fixture {
     id: String,
     calls: Arc<Mutex<Vec<ChatMessage>>>,
     configured_caps: Arc<Mutex<Vec<Option<u64>>>>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
+    started: Arc<Notify>,
+    effort: Arc<Mutex<EffortProbe>>,
 }
 
 impl Fixture {
@@ -97,9 +158,27 @@ impl Fixture {
     }
 
     async fn with_per_request_cap(reply: Option<ChatOutput>, per_request_cap: bool) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::open(
+            tempfile::tempdir().unwrap(),
+            None,
+            reply,
+            per_request_cap,
+            None,
+        )
+        .await
+    }
+
+    async fn open(
+        dir: tempfile::TempDir,
+        id: Option<String>,
+        reply: Option<ChatOutput>,
+        per_request_cap: bool,
+        title_gate: Option<Arc<Barrier>>,
+    ) -> Self {
         let calls = Arc::default();
+        let started = Arc::new(Notify::new());
         let configured_caps = Arc::default();
+        let effort = Arc::default();
         let registry = mock_plugin_registry_for(
             dir.path(),
             Arc::new(FakeTitleModel {
@@ -107,30 +186,42 @@ impl Fixture {
                 reply,
                 per_request_cap,
                 configured_caps: Arc::clone(&configured_caps),
+                is_chat: false,
+                configured_effort: None,
+                title_gate,
+                started: started.clone(),
+                effort: Arc::clone(&effort),
             }),
         )
         .unwrap();
-        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let storage = Arc::new(
+            SqliteStorage::connect(dir.path().join("sessions.db"))
+                .await
+                .unwrap()
+                .with_run_lease_root(dir.path().join("leases")),
+        );
         let config = AgentConfigBuilder::new(
             Arc::new(registry),
             storage,
-            LLMParams::new()
-                .provider("unused-chat")
-                .model("unused-chat"),
+            LLMParams::new().provider("mock").model("chat-model"),
         )
-        .with_session_title(Some(SessionTitleConfig {
-            provider: "mock".into(),
-            model: "title-model".into(),
-            reasoning_effort: None,
-            automatic: true,
-        }))
+        .with_session_title(Some(
+            toml::from_str::<SessionTitleConfig>("provider = 'mock'\nmodel = 'title-model'")
+                .unwrap(),
+        ))
         .build();
-        let session = config
-            .provider
-            .create_session(None, None, &SessionExecutionConfig::default())
-            .await
-            .unwrap();
-        let id = session.session().public_id.clone();
+        let id = if let Some(id) = id {
+            id
+        } else {
+            config
+                .provider
+                .create_session(None, None, &SessionExecutionConfig::default())
+                .await
+                .unwrap()
+                .session()
+                .public_id
+                .clone()
+        };
         let store = config.provider.history_store();
         Self {
             config,
@@ -138,8 +229,29 @@ impl Fixture {
             id,
             calls,
             configured_caps,
-            _dir: dir,
+            dir,
+            started,
+            effort,
         }
+    }
+
+    fn actor(&self, id: &str) -> (ActorRef<SessionActor>, Arc<SessionRuntime>) {
+        let runtime = SessionRuntime::new(None, Default::default(), McpToolState::empty());
+        let actor = SessionActor::spawn(SessionActor::new(
+            Arc::new(self.config.clone()),
+            id.to_owned(),
+            runtime.clone(),
+        ));
+        (actor, runtime)
+    }
+
+    async fn title(&self, id: &str) -> Option<String> {
+        self.store
+            .get_session_title_state(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .title
     }
 
     async fn message(&self, role: ChatRole, parts: Vec<MessagePart>) -> String {
@@ -175,6 +287,496 @@ fn answer(text: &str) -> ChatOutput {
         None,
         Some(FinishReason::Stop),
     )
+}
+
+fn text_prompt(id: &str, text: &str) -> Prompt {
+    Prompt::new(PromptRequest::new(
+        id.to_owned(),
+        vec![ContentBlock::Text(TextContent::new(text))],
+    ))
+}
+
+async fn run_prompt(actor: &ActorRef<SessionActor>, prompt: Prompt) -> PromptResponse {
+    tokio::time::timeout(Duration::from_secs(5), actor.ask(prompt))
+        .await
+        .expect("chat must complete independently of title work")
+        .unwrap()
+}
+
+async fn wait_for_title_job(id: &str) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while SESSIONS.lock().unwrap().contains(id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+// A prompt reply is sent before PromptFinished, which is itself persisted by the actor.
+async fn wait_idle(actor: &ActorRef<SessionActor>) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let status = actor
+                .ask(crate::agent::messages::GetRuntimeStatus)
+                .await
+                .unwrap();
+            if status.active_run_id.is_none() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn first_eligible_turn_gets_a_title_without_delaying_chat() {
+    let gate = Arc::new(Barrier::new(2));
+    let f = Fixture::open(
+        tempfile::tempdir().unwrap(),
+        None,
+        Some(answer("Generated title")),
+        true,
+        Some(gate.clone()),
+    )
+    .await;
+    let (actor, _) = f.actor(&f.id);
+    let mut events = f.config.subscribe_events();
+    assert_eq!(
+        run_prompt(&actor, text_prompt(&f.id, "First question"))
+            .await
+            .stop_reason,
+        StopReason::EndTurn
+    );
+    tokio::time::timeout(Duration::from_secs(5), f.started.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        run_prompt(&actor, text_prompt(&f.id, "Second question"))
+            .await
+            .stop_reason,
+        StopReason::EndTurn
+    );
+    wait_idle(&actor).await;
+    {
+        let calls = f.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let text = calls[0].text();
+        assert!(text.contains("First question") && text.contains("Final chat answer"));
+        assert!(!text.contains("Second question"));
+    }
+    assert_eq!(f.title(&f.id).await.as_deref(), Some("First question"));
+    let before = f
+        .store
+        .get_session_title_state(&f.id)
+        .await
+        .unwrap()
+        .unwrap();
+    gate.wait().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let AgentEventKind::SessionMetadataUpdated {
+                title: Some(title),
+                updated_at,
+            } = events.recv().await.unwrap().kind()
+            {
+                assert_eq!(title.as_deref(), Some("Generated title"));
+                assert!(updated_at.is_none());
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let after = f
+        .store
+        .get_session_title_state(&f.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.title.as_deref(), Some("Generated title"));
+    assert_eq!(after.updated_at, before.updated_at);
+
+    let events = f
+        .config
+        .event_sink
+        .journal()
+        .load_session_stream(&f.id, None, None)
+        .await
+        .unwrap();
+    let cycles: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            AgentEventKind::LlmAttemptSettled { settlement } => Some((
+                settlement.attempt.purpose,
+                settlement.attempt.cycle_id.as_str(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cycles.len(), 3);
+    assert_eq!(cycles[0].0, AttemptPurpose::MainResponse);
+    assert_eq!(cycles[1].0, AttemptPurpose::MainResponse);
+    assert_eq!(cycles[2], (AttemptPurpose::SessionTitle, cycles[0].1));
+    assert_ne!(cycles[2].1, cycles[1].1);
+}
+
+#[tokio::test]
+async fn ineligible_activity_does_not_trigger_generation() {
+    use querymt_agent_core::session::domain::{Task, TaskKind, TaskStatus};
+
+    let f = Fixture::new(Some(answer("Unexpected title"))).await;
+    let (actor, runtime) = f.actor(&f.id);
+    // Native maintenance on an empty session completes without calling chat.
+    assert_eq!(
+        run_prompt(&actor, text_prompt(&f.id, "/compact"))
+            .await
+            .stop_reason,
+        StopReason::EndTurn
+    );
+    wait_idle(&actor).await;
+    let mut registry = crate::slash_commands::SlashCommandRegistry::new();
+    registry.register(crate::slash_commands::SlashCommand {
+        name: "explain".into(),
+        source: crate::slash_commands::SlashCommandSource::Project(f.dir.path().to_path_buf()),
+        path: f.dir.path().join("explain.md"),
+        description: "Explain a topic".into(),
+        argument_hint: None,
+        tags: Vec::new(),
+        template: "Explain $ARGUMENTS".into(),
+        script: None,
+        requires_script: false,
+        arguments: None,
+    });
+    f.config.slash_command_registry.store(Arc::new(registry));
+    assert_eq!(
+        run_prompt(&actor, text_prompt(&f.id, "/explain closures"))
+            .await
+            .stop_reason,
+        StopReason::EndTurn
+    );
+    wait_idle(&actor).await;
+    assert_eq!(
+        run_prompt(&actor, text_prompt(&f.id, "   "))
+            .await
+            .stop_reason,
+        StopReason::EndTurn
+    );
+    wait_idle(&actor).await;
+
+    let permit = runtime.execution_permit.acquire().await.unwrap();
+    let mut events = f.config.subscribe_events();
+    let cancelled = tokio::spawn({
+        let actor = actor.clone();
+        let prompt = text_prompt(&f.id, "Cancelled question");
+        async move { run_prompt(&actor, prompt).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !matches!(
+            events.recv().await.unwrap().kind(),
+            AgentEventKind::RunStarted { .. }
+        ) {}
+    })
+    .await
+    .unwrap();
+    actor.ask(Cancel).await.unwrap();
+    assert_eq!(cancelled.await.unwrap().stop_reason, StopReason::Cancelled);
+    drop(permit);
+    wait_idle(&actor).await;
+
+    let now = time::OffsetDateTime::now_utc();
+    let task = f
+        .store
+        .create_task(Task {
+            id: 0,
+            public_id: uuid::Uuid::new_v4().to_string(),
+            session_id: f.store.get_session(&f.id).await.unwrap().unwrap().id,
+            kind: TaskKind::Recurring,
+            status: TaskStatus::Active,
+            expected_deliverable: None,
+            acceptance_criteria: None,
+            revision: 1,
+            creation_key: None,
+            completion_evidence: None,
+            completed_at: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+    let scheduled = actor
+        .ask(ScheduledPrompt {
+            schedule_public_id: "fixture-schedule".into(),
+            turn_id: querymt_agent_core::model::TurnId::new(),
+            task_public_id: task.public_id,
+            prompt_text: "Scheduled work".into(),
+            execution_limits: None,
+            origin: crate::session::domain_schedule::ScheduleOrigin::Local,
+        })
+        .await
+        .unwrap();
+    assert_eq!(scheduled.stop_reason, StopReason::EndTurn);
+    wait_idle(&actor).await;
+
+    #[cfg(feature = "remote")]
+    {
+        use crate::agent::remote::test_helpers::fixtures::get_test_mesh;
+        use crate::agent::session_actor::{PeerTurn, TurnAuthority};
+        use querymt_remote::{
+            NodeId,
+            peer_access::{PeerGrant, PeerGrantKey},
+        };
+        let mesh = get_test_mesh().await;
+        f.config.provider.set_mesh(Some(mesh.clone()));
+        let store = mesh.quota_store();
+        let key = PeerGrantKey {
+            host: NodeId::from_peer_id(*mesh.peer_id()),
+            peer: NodeId::from_peer_id(libp2p::PeerId::random()),
+        };
+        store
+            .replace_grant(&key, uuid::Uuid::nil(), PeerGrant::Full)
+            .await
+            .unwrap();
+        let mut prompt = text_prompt(&f.id, "Peer-granted question");
+        prompt.authority =
+            TurnAuthority::Peer(PeerTurn::test_peer(key, PeerGrant::Full, store.clone()));
+        assert_eq!(
+            run_prompt(&actor, prompt).await.stop_reason,
+            StopReason::EndTurn
+        );
+        wait_idle(&actor).await;
+    }
+
+    let source = f.prompt("Parent thread").await;
+    let child_id = f
+        .store
+        .fork_session(
+            &f.id,
+            &source,
+            querymt_agent_core::session::domain::ForkOrigin::Delegation,
+        )
+        .await
+        .unwrap();
+    // Clear the inherited fork name so only the delegation-child gate can skip this turn.
+    f.store
+        .set_manual_session_title(&child_id, None)
+        .await
+        .unwrap();
+    let (child, _) = f.actor(&child_id);
+    assert_eq!(
+        run_prompt(&child, text_prompt(&child_id, "Delegated work"))
+            .await
+            .stop_reason,
+        StopReason::EndTurn
+    );
+    wait_idle(&child).await;
+    assert!(!SESSIONS.lock().unwrap().contains(&child_id));
+    assert!(!SESSIONS.lock().unwrap().contains(&f.id));
+    assert!(f.calls.lock().unwrap().is_empty());
+    assert!(
+        f.store
+            .claim_automatic_session_title(&child_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    // Migration 0043 sets this bit on every pre-upgrade row, checked in the SQLite upgrade suite.
+    // Reproduce that row state in this runtime fixture before loading/prompting it.
+    assert!(
+        f.store
+            .claim_automatic_session_title(&f.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    actor.stop_gracefully().await.unwrap();
+    actor.wait_for_shutdown().await;
+    let (legacy, _) = f.actor(&f.id);
+    let _ = f.title(&f.id).await;
+    assert_eq!(
+        run_prompt(&legacy, text_prompt(&f.id, "Prompt after upgrade"))
+            .await
+            .stop_reason,
+        StopReason::EndTurn
+    );
+    wait_idle(&legacy).await;
+    wait_for_title_job(&f.id).await;
+    assert!(f.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn automatic_failure_does_not_retry_on_later_turns() {
+    let f = Fixture::new(Some(answer("Invalid\nTitle"))).await;
+    let (actor, _) = f.actor(&f.id);
+    run_prompt(&actor, text_prompt(&f.id, "Fallback question")).await;
+    tokio::time::timeout(Duration::from_secs(5), f.started.notified())
+        .await
+        .unwrap();
+    wait_for_title_job(&f.id).await;
+    assert_eq!(f.calls.lock().unwrap().len(), 1);
+    assert_eq!(f.title(&f.id).await.as_deref(), Some("Fallback question"));
+    run_prompt(&actor, text_prompt(&f.id, "Later question")).await;
+    wait_idle(&actor).await;
+    wait_for_title_job(&f.id).await;
+    assert_eq!(f.calls.lock().unwrap().len(), 1);
+
+    actor.stop_gracefully().await.unwrap();
+    actor.wait_for_shutdown().await;
+    let Fixture { dir, id, .. } = f;
+    let restarted = Fixture::open(
+        dir,
+        Some(id),
+        Some(answer("Valid recovered title")),
+        true,
+        None,
+    )
+    .await;
+    let (actor, _) = restarted.actor(&restarted.id);
+    run_prompt(
+        &actor,
+        text_prompt(&restarted.id, "Question after reopening"),
+    )
+    .await;
+    wait_idle(&actor).await;
+    wait_for_title_job(&restarted.id).await;
+    assert_eq!(
+        restarted.title(&restarted.id).await.as_deref(),
+        Some("Fallback question")
+    );
+    assert!(restarted.calls.lock().unwrap().is_empty());
+    assert_eq!(restarted.generate().await.unwrap(), "Valid recovered title");
+
+    // No free title slot when the first eligible turn finishes is also a failed
+    // attempt: it spends the claim, and a later turn does not generate instead.
+    let busy = restarted
+        .config
+        .provider
+        .create_session(None, None, &SessionExecutionConfig::default())
+        .await
+        .unwrap()
+        .session()
+        .public_id
+        .clone();
+    let (actor, _) = restarted.actor(&busy);
+    assert!(SESSIONS.lock().unwrap().insert(busy.clone()));
+    run_prompt(&actor, text_prompt(&busy, "Question while busy")).await;
+    wait_idle(&actor).await;
+    SESSIONS.lock().unwrap().remove(&busy);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    run_prompt(
+        &actor,
+        text_prompt(&busy, "Question after the pool frees up"),
+    )
+    .await;
+    wait_idle(&actor).await;
+    wait_for_title_job(&busy).await;
+    assert_eq!(restarted.calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        restarted.title(&busy).await.as_deref(),
+        Some("Question while busy")
+    );
+}
+
+async fn prompt_with_high_chat_effort(f: &Fixture) -> ActorRef<SessionActor> {
+    let (actor, _) = f.actor(&f.id);
+    actor
+        .ask(SetReasoningEffort {
+            effort: Some(ReasoningEffort::High),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        run_prompt(&actor, text_prompt(&f.id, "Question about effort"))
+            .await
+            .stop_reason,
+        StopReason::EndTurn
+    );
+    wait_idle(&actor).await;
+    wait_for_title_job(&f.id).await;
+    actor
+}
+
+#[tokio::test]
+async fn both_generation_paths_use_the_configured_title_effort() {
+    let mut f = Fixture::new(Some(answer("Title using low effort"))).await;
+    f.config.session_title.as_mut().unwrap().reasoning_effort = Some(ReasoningEffort::Low);
+    f.effort.lock().unwrap().supported = true;
+    let actor = prompt_with_high_chat_effort(&f).await;
+    assert_eq!(
+        f.title(&f.id).await.as_deref(),
+        Some("Title using low effort")
+    );
+    assert_eq!(f.generate().await.unwrap(), "Title using low effort");
+    assert_eq!(
+        actor.ask(GetReasoningEffort).await.unwrap(),
+        Some(ReasoningEffort::High)
+    );
+    let effort = f.effort.lock().unwrap();
+    assert_eq!(
+        effort.title,
+        [(Some(ReasoningEffort::Low), Some(ReasoningEffort::Low)); 2]
+    );
+    assert_eq!(effort.chat, [Some(ReasoningEffort::High)]);
+}
+
+#[tokio::test]
+async fn omitted_title_effort_leaves_the_provider_default_in_effect() {
+    let f = Fixture::new(Some(answer("Use provider default"))).await;
+    {
+        let mut effort = f.effort.lock().unwrap();
+        effort.supported = true;
+        effort.title_default = Some(ReasoningEffort::Medium);
+    }
+    prompt_with_high_chat_effort(&f).await;
+    assert_eq!(
+        f.title(&f.id).await.as_deref(),
+        Some("Use provider default")
+    );
+    let effort = f.effort.lock().unwrap();
+    assert_eq!(effort.title, [(None, Some(ReasoningEffort::Medium))]);
+    assert_eq!(effort.chat, [Some(ReasoningEffort::High)]);
+}
+
+#[tokio::test]
+async fn unsupported_title_effort_preserves_the_existing_title() {
+    let mut f = Fixture::new(Some(answer("Must not be committed"))).await;
+    f.config.session_title.as_mut().unwrap().reasoning_effort = Some(ReasoningEffort::Max);
+    prompt_with_high_chat_effort(&f).await;
+    assert_eq!(
+        f.title(&f.id).await.as_deref(),
+        Some("Question about effort")
+    );
+    assert!(f.effort.lock().unwrap().title.is_empty());
+
+    f.store
+        .set_manual_session_title(&f.id, Some("Keep this name".into()))
+        .await
+        .unwrap();
+    let mut events = f.config.subscribe_events();
+    let unsupported = f.generate().await.unwrap_err();
+    assert!(unsupported.to_string().contains("reasoning_effort"));
+    assert!(f.effort.lock().unwrap().title.is_empty());
+    {
+        let mut effort = f.effort.lock().unwrap();
+        effort.supported = true;
+        effort.reject = true;
+    }
+    let rejected = f.generate().await.unwrap_err();
+    assert!(rejected.to_string().contains("reasoning_effort"));
+    assert_eq!(
+        f.effort.lock().unwrap().title,
+        [(Some(ReasoningEffort::Max), Some(ReasoningEffort::Max))]
+    );
+    assert_eq!(f.title(&f.id).await.as_deref(), Some("Keep this name"));
+    while let Ok(event) = events.try_recv() {
+        assert!(!matches!(
+            event.kind(),
+            AgentEventKind::SessionMetadataUpdated { title: Some(_), .. }
+        ));
+    }
 }
 
 #[tokio::test]

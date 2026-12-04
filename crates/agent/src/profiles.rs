@@ -1885,6 +1885,27 @@ features = ["cuda12.9"]
     }
 
     #[tokio::test]
+    async fn locked_profile_requires_a_declared_title_provider() {
+        let content = format!(
+            "[profile]\nid = \"locked\"\nprovider_mode = \"locked\"\n{PINNED_LLAMA}\n\
+             [agent]\nprovider = \"llama_cpp\"\nmodel = \"m\"\n\n\
+             [agent.session_title]\nprovider = \"openai\"\nmodel = \"title\"\nautomatic = false\n"
+        );
+        let error = check_profile_providers(&content, &["openai"])
+            .await
+            .expect_err("a globally configured provider is not declared in the locked profile");
+        assert!(
+            error
+                .to_string()
+                .contains("agent.session_title.provider refers to undeclared provider 'openai'"),
+            "{error}"
+        );
+        check_profile_providers(&content.replace("\"openai\"", "\"llama_cpp\""), &[])
+            .await
+            .expect("the title model may use a declared provider");
+    }
+
+    #[tokio::test]
     async fn locked_profile_rejects_undeclared_root_provider() {
         let content = "[profile]\nid = \"locked\"\nprovider_mode = \"locked\"\n\n\
                        [agent]\nprovider = \"llama_cpp\"\nmodel = \"model.gguf\"\n";

@@ -153,10 +153,13 @@ impl LocalAgentHandle {
             .set_manual_session_title(session_id, title)
             .await
             .map_err(AgentError::from)?;
-        self.publish_session_title_mutation(session_id, &mutation);
+        self.config
+            .publish_session_title_mutation(session_id, &mutation);
         Ok(mutation.state)
     }
+}
 
+impl AgentConfig {
     pub(crate) fn publish_session_title_mutation(
         &self,
         session_id: &str,
@@ -176,7 +179,9 @@ impl LocalAgentHandle {
             );
         }
     }
+}
 
+impl LocalAgentHandle {
     /// Apply `change` to the session, wherever it lives. A remote session
     /// that is not attached (its owner was unreachable when it was opened) is
     /// connected first, and a stale attachment is replaced once. Returns the
