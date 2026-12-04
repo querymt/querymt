@@ -252,6 +252,14 @@
 
           preBuild = gpuiFontSetup;
 
+          # rustToolchain carries rust-src, so rustc records real std source paths
+          # (`${rustToolchain}/lib/rustlib/src/...`) in panic locations instead of
+          # `/rustc/<hash>/...`. Those strings made the whole toolchain (~2.3G with
+          # rust-docs and gcc) a runtime dependency of the binary. Remap them and
+          # fail the build if a reference comes back.
+          RUSTFLAGS = "--remap-path-prefix=${rustToolchain}=/rust-toolchain";
+          disallowedReferences = [rustToolchain];
+
           # See qmt below: cargo-auditable fails on this workspace's `dep:` features.
           auditable = false;
           # Tested by .github/workflows/test-gpui.yml (GPUI tests need a display

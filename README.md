@@ -68,6 +68,10 @@ curl -fsSL https://query.mt/install.sh | sh
 On Windows, run `irm https://query.mt/install.ps1 | iex` in PowerShell.
 On Linux with Nix, try `nix run github:querymt/querymt#qmtcode -- --help`
 or use the [NixOS and Home Manager module](nix/modules/qmtcode.nix).
+Nightly and stable releases are cached on Cachix for Linux (x86_64, aarch64)
+and Apple Silicon: run `cachix use querymt` once, and
+`nix profile install github:querymt/querymt/nightly#qmtcode` (or a release tag
+such as `v0.6.0`) downloads it instead of compiling.
 
 Use `qmt auth login <provider>` to sign in from the CLI.
 For example, `qmt auth login anthropic` signs you in to Claude. The
