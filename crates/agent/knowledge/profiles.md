@@ -82,9 +82,9 @@ registry, because that registry is what resolves every model at run time.
 `AgentBuilder::build` then calls `ensure_profile_providers_resolvable` once the registry exists
 and the dotagents model preset step has run, before anything starts. The references come from
 the lowered builder, so `[agent]`, `[quorum]` and every delegate are covered by one list: the
-root's model (`agent.provider` / `planner.provider`) and its compaction provider, each
-delegate's provider and compaction provider (named `delegate '<id>' ...`), and the provider of
-an enabled delegation summarizer (`non_root_model_references`, which counts the summarizer only
+root's model (`agent.provider` / `planner.provider`), its compaction and session-title providers
+(including manual-only titles), each delegate's provider and compaction provider (named
+`delegate '<id>' ...`), and the provider of an enabled delegation summarizer (`non_root_model_references`, which counts the summarizer only
 when the runtime delegates). A dotagents model preset that applies has already checked its
 provider against the same registry and replaced the root model, so the root model is checked
 only when no preset applied. A delegate with `peer` is refused too (`peer_delegate_ids`, again
@@ -143,8 +143,8 @@ to the embedded `default` profile if it is listed, else to the active profile.
 
 - The `[profile]` table never reaches runtime config deserialization.
 - Profile ids are unique across all catalog sources.
-- A locked profile cannot start while any root, delegate, compaction or summary provider is
-  undeclared or a delegate routes to a mesh peer, and provider artifacts must be digest-pinned
+- A locked profile cannot start while any root, delegate, compaction, session-title or summary
+  provider is undeclared or a delegate routes to a mesh peer, and provider artifacts must be digest-pinned
   `oci://` references.
 - A session is never resumed under a different provider lock than it was created with.
 - A reload shuts down only runtimes whose fingerprint changed.

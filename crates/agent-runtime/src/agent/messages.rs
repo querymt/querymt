@@ -159,6 +159,7 @@ pub(crate) struct PromptFinished {
     pub generation: u64,
     pub run_id: querymt_agent_core::model::TurnId,
     pub disposition: RunCompletionDisposition,
+    pub automatic_title: Option<crate::agent::session_title::AutomaticTitle>,
 }
 
 pub(crate) struct RunPhaseChanged {

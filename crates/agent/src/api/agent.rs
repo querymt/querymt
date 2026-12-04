@@ -448,6 +448,12 @@ impl AgentBuilder {
                 .as_ref()
                 .and_then(|execution| execution.compaction.provider.as_deref()),
         );
+        add(
+            "agent.session_title.provider".to_string(),
+            self.session_title
+                .as_ref()
+                .map(|settings| settings.provider.as_str()),
+        );
         for member in &self.delegates {
             add(
                 format!("delegate '{}' provider", member.id),

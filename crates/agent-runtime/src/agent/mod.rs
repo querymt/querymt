@@ -39,10 +39,6 @@ pub use querymt_agent_core::session_control;
 pub mod session_materializer;
 pub mod session_mcp;
 pub mod session_registry;
-#[allow(
-    dead_code,
-    reason = "Automatic and ACP callers are added in tasks 2.3 and 3.1"
-)]
 pub(crate) mod session_title;
 pub(crate) mod session_tool_inventory;
 pub mod slash_reload;

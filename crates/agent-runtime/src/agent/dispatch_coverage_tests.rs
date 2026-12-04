@@ -23,6 +23,8 @@ const SITES: &[(&str, usize, Class)] = &[
     // Auxiliary generation.
     ("session/compaction.rs", 2, Class::Recorded),
     ("delegation/summarizer.rs", 2, Class::Recorded),
+    // Session titles: one tool-free request through `run_attempt`.
+    ("agent/session_title.rs", 1, Class::Recorded),
     // `Agent::chat` / `AgentRunner::chat` run a normal prompt cycle.
     ("runner.rs", 1, Class::AgentApi),
 ];

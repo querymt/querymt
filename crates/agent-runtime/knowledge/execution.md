@@ -86,12 +86,20 @@ Source: `crates/agent-runtime/src/agent/execution/stage.rs`, `crates/agent-runti
 owner-local provider/model and makes one tool-free call with a fixed instruction and bounded
 conversation text. The title snapshot is built with an internal `max_tokens` build parameter
 (`CONFIG_MAX_TOKENS`), so providers without a per-request cap are bounded too; where the
-provider advertises one, the request also sets a tighter cap for non-reasoning models. The chat
-provider's parameters are not changed. It has a 15-second deadline and takes a per-session slot plus a process-wide
-permit, not a run lease. On the recent-history path it uses a maintenance accounting cycle;
-callers with an existing cycle can pass it explicitly. A `session_title` attempt settles before
-title validation and never produces a main-response step or contributes to context occupancy.
-The title service does not add messages or invoke turn hooks or middleware.
+provider advertises one, the request also sets a tighter cap for non-reasoning models. Both
+paths apply an explicit title `reasoning_effort` only if the provider advertises per-request
+support; a provider rejection fails the attempt without retry. Omission leaves the title model's
+default in effect, and the chat provider's parameters are not changed. It has a 15-second deadline and takes a per-session slot
+plus a process-wide permit, not a run lease. `PromptFinished` starts automatic work after sending
+the prompt reply and persisting successful completion. It carries only bounded text from that
+local interactive root turn and its original accounting cycle, not the next turn or a history
+query. The job claims the one-shot in storage before inference and commits only at the claimed
+revision; the automatic commit does not change activity time. If no title slot is free when
+the turn finishes, it still spends the claim and dispatches nothing, so a later turn never
+generates instead. The recent-history path uses a
+maintenance accounting cycle. A `session_title` attempt settles before title validation and
+never produces a main-response step or contributes to context occupancy. The title service does
+not add messages or invoke turn hooks or middleware.
 
 ## Run slot
 

@@ -53,3 +53,39 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: Accepted, with a review fix. The fixed caps implement D2's bounded message/part reads, and stopping at the newest compaction request matches the repository's definition of effective history (`filter_to_effective_history`). Excluding steering only sends less text. However, the `legacy user text` rule also matched `inject_wait_message` (`crates/agent-runtime/src/agent/execution/wait.rs`). It stores delegation wait results as a user `Text` part inside the run, so those results were sent to the title model as a user turn and pushed a real turn out of the three-turn window. The extended `regeneration_sends_only_bounded_visible_text` reproduced this (`missing second turn is visible`). Plain user text now counts as a prompt only when the session's oldest user text/prompt message has no prompt part (sessions stored before prompt parts). That check reads from the start of the session's index order and stops at the first such message. The legacy path is covered by `rejected_model_result_still_accounts_for_usage`. Known limit, inside this deviation's stated bounds: a latest turn longer than 128 stored messages supplies no text, so regeneration may report no context. tasks.md 2.2 records the bounds.
+
+## DEV-7: Do not claim a turn when no title job slot is available
+- Ref: task 2.3; design D2; session-titles / Automatic generation is a one-shot background operation
+- Planned: Attempt generation after the first eligible turn, without queuing work or exceeding the concurrency cap.
+- Implemented: Try to reserve the title slots before doing any detached database work. If the pool is full, this turn does not claim or dispatch; a subsequent eligible turn can claim if none ever did.
+- Why: This bounds even claim I/O and avoids adding an automatic backlog or delaying prompts.
+- Contradicts a requirement or design decision: yes
+- Status: resolved
+- Ruling: Resolved by the reviewer. Leaving the claim for a later turn means generation can run after a turn other than the first eligible one, against the requirement "attempt generation after the first successfully completed interactive turn". A full pool is now handled as an attempt that fails before dispatch, like an unusable provider or unsupported effort: `AutomaticTitle::spawn` (`session_title.rs`) still spends the one-shot claim (a short detached write bounded by the 15-second deadline, outside the title slots), dispatches nothing and logs a safe debug line. There is still no queue, backlog or retry, model work stays capped at four jobs and one per session, and explicit regeneration remains available. The same path covers a session whose own title job is in flight. `automatic_failure_does_not_retry_on_later_turns` was extended and failed before the fix (two title requests); results are in tasks.md 2.3. Trade-off for the record: under saturation such a session keeps its fallback title until the user regenerates it.
+
+## DEV-8: Verify the migrated claim with separate storage and runtime fixtures
+- Ref: task 2.3; session-titles / Ineligible activity does not trigger generation
+- Planned: Verify that loading or prompting a pre-upgrade session does not dispatch.
+- Implemented: The runtime test pre-seeds the same durable claim that migration 0043 writes before reopening the actor and prompting it. The existing SQLite upgrade-parity test independently verifies the actual migration.
+- Why: Reuses the isolated runtime and SQLite upgrade fixtures without adding a raw SQLite dependency to the runtime tests.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: Accepted. `legacy_baseline_upgrade_matches_fresh_install` (`crates/agent-sqlite/src/session/sqlite_storage/tests.rs`) checks that upgraded rows, named and unnamed, have `automatic_title_claimed = 1`, and the runtime fixture reproduces that row state before reopening the actor, reading its title and prompting it; the test then confirms no title request. Together they cover the scenario without a raw SQLite dependency in the runtime crate. Recorded in tasks.md 2.3.
+
+## DEV-9: Verify automatic dispatch after implementation
+- Ref: task 2.3; AGENTS.md focused red/green test policy
+- Planned: Run the regression tests against the previous runtime before applying automatic dispatch.
+- Implemented: Verified automatic dispatch with the new implementation in place. Initial failures exposed fixture problems, not the absence of the feature.
+- Why: The dispatch and actor fixtures were developed together; the remaining validation time went to exercising the peer and delegation fixtures and checking later tasks.
+- Contradicts a requirement or design decision: no
+- Status: resolved
+- Ruling: Resolved by the reviewer. With the parent's runtime sources (`session_actor.rs`, `session_title.rs`, `messages.rs`, `mod.rs`, `handle/send_agent_config.rs`) and the new tests, `first_eligible_turn_gets_a_title_without_delaying_chat` and `automatic_failure_does_not_retry_on_later_turns` failed (no title request started) and `ineligible_activity_does_not_trigger_generation` passed, as a no-dispatch test must. With this change all three pass. Recorded in tasks.md 2.3.
+
+## DEV-10: Exercise the regeneration effort at the request seam
+- Ref: task 2.5; D1-D2; session-titles / Both generation paths use the configured title effort; Unsupported title effort preserves the existing title
+- Planned: Exercise automatic generation and explicit regeneration with the title override.
+- Implemented: Run an actual automatic turn and invoke the same recent-history generation path that regeneration will call, without invoking an ACP method or running the replacement commit.
+- Why: ACP registration and regeneration commits are tasks 3.1 and 3.2. The request seam verifies provider options and errors without implementing those tasks out of order.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: Accepted. D1 puts the override on the shared request path, and both `commit_automatic` and `generate_from_recent_history` reach the one `TitleJob::generate`, which sets `GenerationOptions` and checks the capability before dispatch; the tests check the captured effort, the unchanged chat effort, the missing capability (no request) and a model rejection (one request, no retry, title unchanged, no patch). Regeneration's ACP method and commit belong to 3.1 and 3.2. tasks.md 3.2 now requires regeneration to call `TitleJob::generate_from_recent_history`, so the verified seam is the one it uses.
