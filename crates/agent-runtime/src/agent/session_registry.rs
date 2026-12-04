@@ -818,24 +818,36 @@ impl SessionRegistry {
         &self,
         req: ListSessionsRequest,
     ) -> Result<ListSessionsResponse, Error> {
-        let sessions = self
-            .config
-            .provider
-            .history_store()
+        let store = self.config.provider.history_store();
+        let sessions = store
             .list_sessions()
             .await
             .map_err(|e| Error::internal_error().data(e.to_string()))?;
-
+        let mut references = if store.supports_session_titles() {
+            let ids: Vec<_> = sessions
+                .iter()
+                .map(|session| session.public_id.clone())
+                .collect();
+            store
+                .lookup_session_references(&ids)
+                .await
+                .map_err(|e| Error::internal_error().data(e.to_string()))?
+        } else {
+            Default::default()
+        };
+        use querymt_agent_core::session::location::SessionReference;
         let session_infos: Vec<SessionInfo> = sessions
             .into_iter()
             .map(|s| {
+                let title = match references.remove(&s.public_id) {
+                    Some(SessionReference::Local { title, .. }) => title,
+                    _ => s.name,
+                };
                 let mut info = SessionInfo::new(
                     crate::acp::protocol::SessionId::from(s.public_id),
                     std::path::PathBuf::new(),
                 );
-                if let Some(name) = s.name {
-                    info.title = Some(name);
-                }
+                info.title = title;
                 if let Some(updated_at) = s.updated_at {
                     info.updated_at = Some(
                         updated_at

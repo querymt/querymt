@@ -1375,6 +1375,17 @@ impl LocalAgentHandle {
             );
         }
 
+        let store = self.config.provider.history_store();
+        if store.supports_session_titles()
+            && let Some(state) = store
+                .get_session_title_state(session_id)
+                .await
+                .map_err(crate::error::AgentError::from)?
+        {
+            meta.insert("title".into(), serde_json::json!(state.title));
+            meta.insert("updatedAt".into(), serde_json::json!(state.updated_at));
+        }
+
         // A read-only session has no attachable binding (its workspace is
         // archived or was handed off); `sessionAccess` discloses its state.
         let read_only = self

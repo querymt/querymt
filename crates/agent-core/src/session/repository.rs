@@ -40,6 +40,39 @@ pub trait SessionRepository: Send + Sync {
         ))
     }
 
+    fn supports_session_titles(&self) -> bool {
+        false
+    }
+
+    async fn get_session_title_state(
+        &self,
+        _session_id: &str,
+    ) -> SessionResult<Option<crate::session::store::SessionTitleState>> {
+        Err(session_titles_unsupported())
+    }
+
+    async fn set_manual_session_title(
+        &self,
+        _session_id: &str,
+        _name: Option<String>,
+    ) -> SessionResult<crate::session::store::SessionTitleMutation> {
+        Err(session_titles_unsupported())
+    }
+
+    async fn claim_automatic_session_title(&self, _session_id: &str) -> SessionResult<Option<u64>> {
+        Err(session_titles_unsupported())
+    }
+
+    async fn commit_generated_session_title(
+        &self,
+        _session_id: &str,
+        _expected_revision: u64,
+        _title: String,
+        _mode: crate::session::store::GeneratedTitleMode,
+    ) -> SessionResult<Option<crate::session::store::SessionTitleMutation>> {
+        Err(session_titles_unsupported())
+    }
+
     /// Overwrite a session's durable working directory (RFC 3339 `updated_at`
     /// bump included). Used when a session's execution workspace changes
     /// durably — e.g. an isolated fork binding its own checkout so the session
@@ -96,6 +129,12 @@ pub trait SessionRepository: Send + Sync {
 
     /// List child sessions (forks) of a parent session
     async fn list_child_sessions(&self, parent_id: &str) -> SessionResult<Vec<String>>;
+}
+
+pub(super) fn session_titles_unsupported() -> crate::session::error::SessionError {
+    crate::session::error::SessionError::InvalidOperation(
+        "Session titles are unsupported by this store".into(),
+    )
 }
 
 /// Repository for task management

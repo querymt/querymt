@@ -28,8 +28,9 @@ use querymt_agent_core::session::repository::{
     ProgressRepository, SessionRepository, TaskRepository,
 };
 use querymt_agent_core::session::store::{
-    CustomModel, DelegateAssignmentWrite, DelegateAssignments, LLMConfig, RemoteSessionBookmark,
-    Session, SessionExecutionConfig, SessionStore, TaskPatch, extract_llm_config_values,
+    CustomModel, DelegateAssignmentWrite, DelegateAssignments, GeneratedTitleMode, LLMConfig,
+    RemoteSessionBookmark, Session, SessionExecutionConfig, SessionStore, SessionTitleMutation,
+    SessionTitleState, TaskPatch, extract_llm_config_values,
 };
 use querymt_agent_core::session_control::{SessionControlState, SessionModelBinding};
 use std::collections::{HashMap, HashSet};
@@ -201,25 +202,7 @@ fn insert_intent_snapshot(
     )?;
     snapshot.id = conn.last_insert_rowid();
 
-    // The title derives from the first intent; keep its search projection current.
-    let fts_row_exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sessions_fts WHERE rowid = ?)",
-        params![snapshot.session_id],
-        |row| row.get(0),
-    )?;
-    if fts_row_exists {
-        conn.execute(
-            r#"INSERT INTO sessions_fts(sessions_fts, rowid) VALUES ('delete', ?1)"#,
-            params![snapshot.session_id],
-        )?;
-    }
-    conn.execute(
-        r#"INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
-           SELECT s.id, s.public_id, COALESCE(s.name, ''), COALESCE(s.cwd, ''),
-                  COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = s.id ORDER BY i.id ASC LIMIT 1), '')
-           FROM sessions s WHERE s.id = ?1"#,
-        params![snapshot.session_id],
-    )?;
+    crate::session::schema::refresh_session_fts(conn, snapshot.session_id)?;
 
     Ok(snapshot)
 }
@@ -544,6 +527,47 @@ impl SessionStore for SqliteStorage {
     ) -> SessionResult<String> {
         let repo = SqliteSessionRepository::new(self.conn.clone());
         repo.set_session_name(session_id, name).await
+    }
+
+    fn supports_session_titles(&self) -> bool {
+        true
+    }
+
+    async fn get_session_title_state(
+        &self,
+        session_id: &str,
+    ) -> SessionResult<Option<SessionTitleState>> {
+        SqliteSessionRepository::new(self.conn.clone())
+            .get_session_title_state(session_id)
+            .await
+    }
+
+    async fn set_manual_session_title(
+        &self,
+        session_id: &str,
+        name: Option<String>,
+    ) -> SessionResult<SessionTitleMutation> {
+        SqliteSessionRepository::new(self.conn.clone())
+            .set_manual_session_title(session_id, name)
+            .await
+    }
+
+    async fn claim_automatic_session_title(&self, session_id: &str) -> SessionResult<Option<u64>> {
+        SqliteSessionRepository::new(self.conn.clone())
+            .claim_automatic_session_title(session_id)
+            .await
+    }
+
+    async fn commit_generated_session_title(
+        &self,
+        session_id: &str,
+        expected_revision: u64,
+        title: String,
+        mode: GeneratedTitleMode,
+    ) -> SessionResult<Option<SessionTitleMutation>> {
+        SqliteSessionRepository::new(self.conn.clone())
+            .commit_generated_session_title(session_id, expected_revision, title, mode)
+            .await
     }
 
     async fn set_session_cwd(
@@ -2893,10 +2917,12 @@ impl SessionStore for SqliteStorage {
         self.run_blocking_session(move |conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT ids.value, s.public_id, s.name, s.cwd, s.fork_origin,
-                        b.node_id, b.peer_label, b.cwd, b.created_at, b.title, b.fork_origin
+                    "SELECT ids.value, s.public_id, t.title, s.cwd, s.fork_origin,
+                        b.node_id, b.peer_label, b.cwd, b.created_at, b.title, b.fork_origin,
+                        t.is_fallback
                  FROM json_each(?1) ids
                  LEFT JOIN sessions s ON s.public_id = ids.value
+                 LEFT JOIN session_titles t ON t.id = s.id
                  LEFT JOIN remote_session_bookmarks b ON b.session_id = ids.value",
                 )
                 .db()?;
@@ -2906,7 +2932,10 @@ impl SessionStore for SqliteStorage {
                 let id: String = row.get(0).db()?;
                 let local = if row.get::<_, Option<String>>(1).db()?.is_some() {
                     Some(SessionReference::Local {
-                        title: row.get(2).db()?,
+                        title: crate::session::repo_session::project_session_title(
+                            row.get(2).db()?,
+                            row.get(11).db()?,
+                        ),
                         cwd: row.get(3).db()?,
                         fork_origin: row.get(4).db()?,
                     })
