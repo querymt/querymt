@@ -1,0 +1,859 @@
+# The embedded QueryMT manifest: the `_querymt/*` extension methods that have no typed qmacp
+# command (mirrors crates/agent-runtime/src/agent/handle/ext.rs `handle_ext_method`). Typed
+# commands (models, profiles, pin, steer, queue, lifecycle, runtime, account, mesh access) are not
+# repeated here. Every command is gated on `_querymt/capabilities` advertising its method.
+#
+# Each command takes typed arguments taken from its handler's request struct; the params template
+# maps them to the wire field names the struct declares. Absent optional arguments are left out.
+# Only payloads that are nested or tri-state objects (agents add, session set-delegate-model,
+# schedules create) take one required `json` argument used as the whole params (inline, @PATH or -).
+version = 1
+namespace = "querymt"
+description = "QueryMT extension methods without a typed qmacp command"
+
+[discovery]
+method = "_querymt/capabilities"
+methods = "/methods"
+
+[[command]]
+name = "agents list"
+method = "_querymt/agents/list"
+about = "List the delegate roster"
+params = { "profile_id" = "{profile_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/agents/list"
+[[command.arg]]
+name = "profile_id"
+help = "profile whose runtime is addressed (default: the serving root)"
+
+[[command]]
+name = "agents add"
+method = "_querymt/agents/add"
+about = "Add a delegate to the roster (params: {profile_id?, agent: MemberSpec})"
+params = "{params}"
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/agents/add"
+[[command.arg]]
+name = "params"
+type = "json"
+positional = true
+required = true
+help = "request params as JSON (inline, @PATH or -): {\"profile_id\"?, \"agent\": {...}}"
+
+[[command]]
+name = "agents remove"
+method = "_querymt/agents/remove"
+about = "Remove a delegate from the roster"
+params = { "id" = "{id}", "profile_id" = "{profile_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/agents/remove"
+[[command.arg]]
+name = "id"
+positional = true
+required = true
+help = "id of the roster member to remove"
+[[command.arg]]
+name = "profile_id"
+help = "profile whose runtime is addressed (default: the serving root)"
+
+[[command]]
+name = "profile agents"
+method = "_querymt/profile/agents"
+about = "List the agents of a profile"
+params = { "profile_id" = "{profile_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/profile/agents"
+[[command.arg]]
+name = "profile_id"
+positional = true
+required = true
+help = "profile id"
+
+[[command]]
+name = "profile set-active"
+method = "_querymt/profile/setActive"
+about = "Set the active profile"
+params = { "profile_id" = "{profile_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/profile/setActive"
+[[command.arg]]
+name = "profile_id"
+positional = true
+required = true
+help = "profile id"
+
+[[command]]
+name = "session set-delegate-model"
+method = "_querymt/session/setDelegateModel"
+about = "Set or clear a delegate's model override (model_id may be null, so the params are JSON)"
+params = "{params}"
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/session/setDelegateModel"
+[[command.arg]]
+name = "params"
+type = "json"
+positional = true
+required = true
+help = "request params as JSON (inline, @PATH or -): {\"session_id\", \"agent_id\", \"model_id\" (string or null), \"node_id\"?, \"reasoning_effort\"?, \"expected_revision\"?}"
+
+[[command]]
+name = "session delegate-models"
+method = "_querymt/session/delegateModels"
+about = "Show a session's delegate model assignments"
+params = { "session_id" = "{session_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/session/delegateModels"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "session id"
+
+[[command]]
+name = "model-info"
+method = "_querymt/modelInfo"
+about = "Look up the registry entry of one model"
+params = { "models" = [{ "provider" = "{provider}", "model" = "{model}" }] }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/modelInfo"
+[[command.arg]]
+name = "provider"
+positional = true
+required = true
+help = "provider name"
+[[command.arg]]
+name = "model"
+positional = true
+required = true
+help = "model name"
+
+[[command]]
+name = "auth status"
+method = "_querymt/auth/status"
+about = "Show provider authentication status"
+params = { "provider" = "{provider}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/auth/status"
+[[command.arg]]
+name = "provider"
+help = "limit the answer to one provider"
+
+[[command]]
+name = "auth start"
+method = "_querymt/auth/start"
+about = "Start a login flow"
+params = { "provider" = "{provider}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/auth/start"
+[[command.arg]]
+name = "provider"
+positional = true
+required = true
+help = "provider name"
+
+[[command]]
+name = "auth complete"
+method = "_querymt/auth/complete"
+about = "Complete a login flow"
+params = { "flow_id" = "{flow_id}", "response" = "{response}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/auth/complete"
+[[command.arg]]
+name = "flow_id"
+positional = true
+required = true
+help = "flow id from auth start"
+[[command.arg]]
+name = "response"
+positional = true
+required = true
+help = "the authorization response (code or redirect URL)"
+
+[[command]]
+name = "auth logout"
+method = "_querymt/auth/logout"
+about = "Log out of a provider"
+params = { "provider" = "{provider}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/auth/logout"
+[[command.arg]]
+name = "provider"
+positional = true
+required = true
+help = "provider name"
+
+[[command]]
+name = "auth set-api-token"
+method = "_querymt/auth/setApiToken"
+about = "Store an API key"
+params = { "provider" = "{provider}", "api_key" = "{api_key}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/auth/setApiToken"
+[[command.arg]]
+name = "provider"
+positional = true
+required = true
+help = "provider name"
+[[command.arg]]
+name = "api_key"
+positional = true
+required = true
+help = "the API key"
+
+[[command]]
+name = "auth clear-api-token"
+method = "_querymt/auth/clearApiToken"
+about = "Remove a stored API key"
+params = { "provider" = "{provider}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/auth/clearApiToken"
+[[command.arg]]
+name = "provider"
+positional = true
+required = true
+help = "provider name"
+
+[[command]]
+name = "auth set-method"
+method = "_querymt/auth/setMethod"
+about = "Choose a provider's authentication method"
+params = { "provider" = "{provider}", "method" = "{method}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/auth/setMethod"
+[[command.arg]]
+name = "provider"
+positional = true
+required = true
+help = "provider name"
+[[command.arg]]
+name = "method"
+positional = true
+required = true
+help = "authentication method"
+
+[[command]]
+name = "session tools"
+method = "_querymt/session/tools"
+about = "List the tools of a running session"
+params = { "session_id" = "{session_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/session/tools"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "session id"
+
+[[command]]
+name = "session history"
+method = "_querymt/session/history"
+about = "Page backwards through a session's history"
+params = { "sessionId" = "{session_id}", "before" = "{before}", "loadWindow" = { "maxTurns" = "{max_turns}", "maxBytes" = "{max_bytes}", "truncateBytes" = "{truncate_bytes}" } }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/session/history"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "session id"
+[[command.arg]]
+name = "before"
+positional = true
+required = true
+help = "the history.before token of the previous response"
+[[command.arg]]
+name = "max_turns"
+type = "integer"
+help = "load window: most recent turns"
+[[command.arg]]
+name = "max_bytes"
+type = "integer"
+help = "load window: byte budget"
+[[command.arg]]
+name = "truncate_bytes"
+type = "integer"
+help = "load window: per-entry truncation size"
+
+[[command]]
+name = "session tool-content"
+method = "_querymt/session/toolContent"
+about = "Fetch the full text of a truncated tool result or arguments"
+params = { "sessionId" = "{session_id}", "toolCallId" = "{tool_call_id}", "part" = "{part}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/session/toolContent"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "session id"
+[[command.arg]]
+name = "tool_call_id"
+positional = true
+required = true
+help = "tool call id"
+[[command.arg]]
+name = "part"
+positional = true
+required = true
+help = "which part to fetch: result or arguments"
+
+[[command]]
+name = "session undo"
+method = "_querymt/session/undo"
+about = "Undo a session back to a message"
+params = { "session_id" = "{session_id}", "message_id" = "{message_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/session/undo"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "session id"
+[[command.arg]]
+name = "message_id"
+positional = true
+required = true
+help = "message to undo back to"
+
+[[command]]
+name = "session redo"
+method = "_querymt/session/redo"
+about = "Redo the last undo"
+params = { "session_id" = "{session_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/session/redo"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "session id"
+
+[[command]]
+name = "session undo-stack"
+method = "_querymt/session/undoStack"
+about = "Show a session's undo stack"
+params = { "session_id" = "{session_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/session/undoStack"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "session id"
+
+[[command]]
+name = "worktree create"
+method = "_querymt/worktree/create"
+about = "Create an isolated worktree session"
+params = { "cwd" = "{cwd}", "include_local_changes" = "{include_local_changes}", "base_ref" = "{base_ref}", "name" = "{name}", "source_session_id" = "{source_session_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/create"
+[[command.arg]]
+name = "cwd"
+positional = true
+required = true
+help = "source repository directory to isolate from"
+[[command.arg]]
+name = "include_local_changes"
+type = "boolean"
+help = "capture uncommitted changes (--include-local-changes=false pins a commit)"
+[[command.arg]]
+name = "base_ref"
+help = "base ref for commit-mode isolation"
+[[command.arg]]
+name = "name"
+help = "display name for the new session"
+[[command.arg]]
+name = "source_session_id"
+help = "session the new worktree session descends from"
+
+[[command]]
+name = "worktree handoff"
+method = "_querymt/worktree/handoff"
+about = "Hand a workspace off to a successor session"
+params = { "workspace_id" = "{workspace_id}", "session_id" = "{session_id}", "name" = "{name}", "summary" = "{summary}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/handoff"
+[[command.arg]]
+name = "workspace_id"
+help = "workspace id (give this or --session-id)"
+[[command.arg]]
+name = "session_id"
+help = "id of the session that owns the workspace (give this or --workspace-id)"
+[[command.arg]]
+name = "name"
+help = "display name for the successor session"
+[[command.arg]]
+name = "summary"
+type = "boolean"
+help = "seed the successor with a summary of the previous conversation"
+
+[[command]]
+name = "worktree list"
+method = "_querymt/worktree/list"
+about = "List worktrees"
+params = {}
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/list"
+
+[[command]]
+name = "worktree status"
+method = "_querymt/worktree/status"
+about = "Show a worktree's status"
+params = { "workspace_id" = "{workspace_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/status"
+[[command.arg]]
+name = "workspace_id"
+positional = true
+required = true
+help = "workspace id"
+
+[[command]]
+name = "worktree result"
+method = "_querymt/worktree/result"
+about = "Show a worktree's result"
+params = { "workspace_id" = "{workspace_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/result"
+[[command.arg]]
+name = "workspace_id"
+positional = true
+required = true
+help = "workspace id"
+
+[[command]]
+name = "worktree publish"
+method = "_querymt/worktree/publish"
+about = "Publish a worktree"
+params = { "workspace_id" = "{workspace_id}", "session_id" = "{session_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/publish"
+[[command.arg]]
+name = "workspace_id"
+help = "workspace id (give this or --session-id)"
+[[command.arg]]
+name = "session_id"
+help = "id of the session that owns the workspace (give this or --workspace-id)"
+
+[[command]]
+name = "worktree merge"
+method = "_querymt/worktree/merge"
+about = "Merge a worktree"
+params = { "workspace_id" = "{workspace_id}", "session_id" = "{session_id}", "commit" = "{commit}", "archive" = "{archive}", "remove" = "{remove}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/merge"
+[[command.arg]]
+name = "workspace_id"
+help = "workspace id (give this or --session-id)"
+[[command.arg]]
+name = "session_id"
+help = "id of the session that owns the workspace (give this or --workspace-id)"
+[[command.arg]]
+name = "commit"
+help = "the version to merge"
+[[command.arg]]
+name = "archive"
+type = "boolean"
+help = "archive the workspace after merging"
+[[command.arg]]
+name = "remove"
+type = "boolean"
+help = "remove the workspace after merging (not with --archive)"
+
+[[command]]
+name = "worktree remove"
+method = "_querymt/worktree/remove"
+about = "Remove a worktree"
+params = { "workspace_id" = "{workspace_id}", "session_id" = "{session_id}", "archive" = "{archive}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/remove"
+[[command.arg]]
+name = "workspace_id"
+help = "workspace id (give this or --session-id)"
+[[command.arg]]
+name = "session_id"
+help = "id of the session that owns the workspace (give this or --workspace-id)"
+[[command.arg]]
+name = "archive"
+type = "boolean"
+help = "archive an owned workspace first"
+
+[[command]]
+name = "worktree recover"
+method = "_querymt/worktree/recover"
+about = "Recover an interrupted worktree operation"
+params = { "workspace_id" = "{workspace_id}", "session_id" = "{session_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/recover"
+[[command.arg]]
+name = "workspace_id"
+help = "workspace id (give this or --session-id)"
+[[command.arg]]
+name = "session_id"
+help = "id of the session that owns the workspace (give this or --workspace-id)"
+
+[[command]]
+name = "worktree archive"
+method = "_querymt/worktree/archive"
+about = "Archive a worktree"
+params = { "workspace_id" = "{workspace_id}", "session_id" = "{session_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/worktree/archive"
+[[command.arg]]
+name = "workspace_id"
+help = "workspace id (give this or --session-id)"
+[[command.arg]]
+name = "session_id"
+help = "id of the session that owns the workspace (give this or --workspace-id)"
+
+[[command]]
+name = "mesh status"
+method = "_querymt/mesh/status"
+about = "Show mesh status"
+params = {}
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/mesh/status"
+
+[[command]]
+name = "mesh join"
+method = "_querymt/mesh/join"
+about = "Join a mesh"
+params = { "invite" = "{invite}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/mesh/join"
+[[command.arg]]
+name = "invite"
+positional = true
+required = true
+help = "invite URL or token"
+
+[[command]]
+name = "mesh create-invite"
+method = "_querymt/mesh/createInvite"
+about = "Create a mesh invite"
+params = { "mesh_name" = "{mesh_name}", "ttl" = "{ttl}", "max_uses" = "{max_uses}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/mesh/createInvite"
+[[command.arg]]
+name = "mesh_name"
+help = "name for the mesh"
+[[command.arg]]
+name = "ttl"
+help = "invite lifetime, for example 24h"
+[[command.arg]]
+name = "max_uses"
+type = "integer"
+help = "how many times the invite can be used"
+
+[[command]]
+name = "mesh list-invites"
+method = "_querymt/mesh/listInvites"
+about = "List mesh invites"
+params = {}
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/mesh/listInvites"
+
+[[command]]
+name = "mesh revoke-invite"
+method = "_querymt/mesh/revokeInvite"
+about = "Revoke a mesh invite"
+params = { "invite_id" = "{invite_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/mesh/revokeInvite"
+[[command.arg]]
+name = "invite_id"
+positional = true
+required = true
+help = "invite id"
+
+[[command]]
+name = "remote sessions"
+method = "_querymt/remote/sessions"
+about = "List a node's sessions"
+params = { "node_id" = "{node_id}", "offset" = "{offset}", "limit" = "{limit}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/remote/sessions"
+[[command.arg]]
+name = "node_id"
+positional = true
+required = true
+help = "node id"
+[[command.arg]]
+name = "offset"
+type = "integer"
+help = "sessions to skip"
+[[command.arg]]
+name = "limit"
+type = "integer"
+help = "most sessions to return"
+
+[[command]]
+name = "remote create-session"
+method = "_querymt/remote/createSession"
+about = "Create a session on a node"
+params = { "node_id" = "{node_id}", "profile_id" = "{profile_id}", "cwd" = "{cwd}", "attach" = "{attach}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/remote/createSession"
+[[command.arg]]
+name = "node_id"
+positional = true
+required = true
+help = "node id"
+[[command.arg]]
+name = "profile_id"
+help = "profile for the new session"
+[[command.arg]]
+name = "cwd"
+help = "working directory"
+[[command.arg]]
+name = "attach"
+type = "boolean"
+help = "attach after creating (the server's default is true)"
+
+[[command]]
+name = "remote attach-session"
+method = "_querymt/remote/attachSession"
+about = "Attach to a session on a node"
+params = { "node_id" = "{node_id}", "session_id" = "{session_id}", "_meta" = "{meta}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/remote/attachSession"
+[[command.arg]]
+name = "node_id"
+positional = true
+required = true
+help = "node id"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "session id"
+[[command.arg]]
+name = "meta"
+type = "json"
+help = "`_meta` object as JSON (inline, @PATH or -), for example a loadWindow"
+
+[[command]]
+name = "remote dismiss-session"
+method = "_querymt/remote/dismissSession"
+about = "Dismiss an attached remote session"
+params = { "session_id" = "{session_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/remote/dismissSession"
+[[command.arg]]
+name = "session_id"
+positional = true
+required = true
+help = "session id"
+
+[[command]]
+name = "schedules create"
+method = "_querymt/schedules/create"
+about = "Create a schedule (the trigger is a nested object, so the params are JSON)"
+params = "{params}"
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/schedules/create"
+[[command.arg]]
+name = "params"
+type = "json"
+positional = true
+required = true
+help = "request params as JSON (inline, @PATH or -): {\"session_id\", \"prompt\", \"trigger\", \"node_id\"?, \"max_steps\"?, \"max_cost_usd\"?, \"max_runs\"?}"
+
+[[command]]
+name = "schedules list"
+method = "_querymt/schedules/list"
+about = "List schedules"
+params = { "node_id" = "{node_id}", "session_id" = "{session_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/schedules/list"
+[[command.arg]]
+name = "node_id"
+help = "node id"
+[[command.arg]]
+name = "session_id"
+help = "limit to one session"
+
+[[command]]
+name = "schedules get"
+method = "_querymt/schedules/get"
+about = "Get a schedule"
+params = { "schedule_public_id" = "{schedule_public_id}", "node_id" = "{node_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/schedules/get"
+[[command.arg]]
+name = "schedule_public_id"
+positional = true
+required = true
+help = "schedule id"
+[[command.arg]]
+name = "node_id"
+help = "node id"
+
+[[command]]
+name = "schedules pause"
+method = "_querymt/schedules/pause"
+about = "Pause a schedule"
+params = { "schedule_public_id" = "{schedule_public_id}", "node_id" = "{node_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/schedules/pause"
+[[command.arg]]
+name = "schedule_public_id"
+positional = true
+required = true
+help = "schedule id"
+[[command.arg]]
+name = "node_id"
+help = "node id"
+
+[[command]]
+name = "schedules resume"
+method = "_querymt/schedules/resume"
+about = "Resume a schedule"
+params = { "schedule_public_id" = "{schedule_public_id}", "node_id" = "{node_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/schedules/resume"
+[[command.arg]]
+name = "schedule_public_id"
+positional = true
+required = true
+help = "schedule id"
+[[command.arg]]
+name = "node_id"
+help = "node id"
+
+[[command]]
+name = "schedules trigger"
+method = "_querymt/schedules/trigger"
+about = "Trigger a schedule"
+params = { "schedule_public_id" = "{schedule_public_id}", "node_id" = "{node_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/schedules/trigger"
+[[command.arg]]
+name = "schedule_public_id"
+positional = true
+required = true
+help = "schedule id"
+[[command.arg]]
+name = "node_id"
+help = "node id"
+
+[[command]]
+name = "schedules delete"
+method = "_querymt/schedules/delete"
+about = "Delete a schedule"
+params = { "schedule_public_id" = "{schedule_public_id}", "node_id" = "{node_id}" }
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/schedules/delete"
+[[command.arg]]
+name = "schedule_public_id"
+positional = true
+required = true
+help = "schedule id"
+[[command.arg]]
+name = "node_id"
+help = "node id"
+
+[[command]]
+name = "update-plugins"
+method = "_querymt/updatePlugins"
+about = "Update plugins"
+params = {}
+[command.requires]
+method = "_querymt/capabilities"
+pointer = "/methods"
+contains = "querymt/updatePlugins"

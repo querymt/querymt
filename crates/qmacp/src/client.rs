@@ -1,64 +1,30 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use agent_client_protocol::{
     JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, UntypedMessage,
     schema::ProtocolVersion, v1::schema as acp,
 };
-use anyhow::{Context, Result, bail};
-use futures_util::{SinkExt, StreamExt};
+use anyhow::Result;
+use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex, mpsc, oneshot};
-use tokio_tungstenite::{
-    Connector, connect_async_tls_with_config,
-    tungstenite::{Message, client::IntoClientRequest},
-};
+use tokio::sync::{Mutex, mpsc};
 
 use crate::events;
+use crate::options::{CHANNEL_TEXT_LIMIT, ClientOptions, Events};
 use crate::policy::{self, PermissionPolicy};
+use crate::rpc::{
+    Answered, Diagnostics, InboundHandler, Outgoing, Peer, PeerConfig, Responder, error_reply,
+};
+use crate::transport::Transport;
+use crate::transport::websocket::{self, WebSocketOptions};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_PROMPT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// A JSON-RPC error returned by the server, distinct from a lost connection.
-#[derive(Debug)]
-pub struct RpcResponseError(Value);
+pub use crate::rpc::{RpcError, RpcResponseError};
 
-impl RpcResponseError {
-    /// Structured JSON-RPC error data supplied by the server.
-    pub fn data(&self) -> Option<&Value> {
-        self.0.get("data")
-    }
-
-    /// Whether the protocol error establishes that the request was rejected.
-    pub fn is_rejection(&self) -> bool {
-        matches!(
-            self.0.get("code").and_then(Value::as_i64),
-            Some(-32700 | -32600 | -32601 | -32602)
-        )
-    }
-}
-
-impl std::fmt::Display for RpcResponseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::error::Error for RpcResponseError {}
-
-#[derive(Debug)]
-enum RpcFailure {
-    Response(Value),
-    Transport(String),
-}
-
-type RpcResult = Result<Value, RpcFailure>;
-type PendingRequests = Arc<Mutex<HashMap<i64, oneshot::Sender<RpcResult>>>>;
-type Outbound = (Message, Option<oneshot::Sender<Result<(), String>>>);
 /// The compact `cursor` events announced on this connection, per session.
 type AnnouncedCursors = Arc<Mutex<HashMap<String, Vec<Value>>>>;
 
@@ -112,36 +78,95 @@ impl AssistantText {
     }
 }
 
+/// Records that the reader of stdout has gone, so long-running loops can stop.
+#[derive(Default)]
+struct OutputGate {
+    closed: std::sync::atomic::AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl OutputGate {
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    async fn wait_closed(&self) {
+        loop {
+            let notified = self.notify.notified();
+            if self.is_closed() {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
 #[derive(Clone)]
 enum EventSink {
-    Cli(bool),
-    Channel(mpsc::Sender<Value>),
+    Cli { stream: bool, gate: Arc<OutputGate> },
+    Channel(mpsc::Sender<Value>, Arc<OutputGate>),
 }
 
 impl EventSink {
+    fn cli(stream: bool) -> Self {
+        Self::Cli {
+            stream,
+            gate: Arc::default(),
+        }
+    }
+
+    fn gate(&self) -> &Arc<OutputGate> {
+        match self {
+            Self::Cli { gate, .. } | Self::Channel(_, gate) => gate,
+        }
+    }
+
     async fn emit(&self, event: Value) {
         match self {
-            Self::Cli(true) => {
-                let _ = crate::output::write_event(&event);
+            Self::Cli { stream: true, gate } => {
+                if let Err(error) = crate::output::write_event(&event)
+                    && crate::output::is_closed(&error)
+                {
+                    gate.close();
+                }
             }
-            Self::Cli(false) => {}
-            Self::Channel(sender) => {
+            Self::Cli { stream: false, .. } => {}
+            Self::Channel(sender, _) => {
                 let _ = sender.send(event).await;
             }
         }
     }
 }
 
-/// Native ACP WebSocket client. Dropping it closes only its connection, not the remote session.
+/// The parts of `ClientOptions` that shape `initialize` and what follows it.
+struct Handshake {
+    protocol_version: u16,
+    client_capabilities: Option<Value>,
+    advertise: Map<String, Value>,
+    client_info: Option<(String, String)>,
+    authenticate: Option<String>,
+}
+
+/// Native ACP client. Dropping it closes only its connection, not the remote session.
+///
+/// It wraps an [`rpc::Peer`] and registers the QueryMT inbound handler (event compaction,
+/// assistant-text capture, cursor recording and the built-in permission and elicitation replies).
 pub struct AcpClient {
-    tx: mpsc::UnboundedSender<Outbound>,
-    pending: PendingRequests,
-    next_id: AtomicI64,
-    initialized: Mutex<Option<acp::InitializeResponse>>,
+    peer: Peer,
+    initialized: Mutex<Option<(acp::InitializeResponse, Value)>>,
+    handshake: Handshake,
+    /// Set once the agent answered `_querymt/session/runtimeState` with `-32601` (D10).
+    runtime_state_unsupported: std::sync::atomic::AtomicBool,
+    /// Results of gate discovery calls (`ext` commands), by method, for this connection.
+    gate_cache: Mutex<HashMap<String, Value>>,
     assistant_text: Arc<Mutex<AssistantText>>,
     cursors: AnnouncedCursors,
     event_sink: EventSink,
-    tasks: [tokio::task::JoinHandle<()>; 2],
 }
 
 impl AcpClient {
@@ -152,12 +177,17 @@ impl AcpClient {
         permission: PermissionPolicy,
         stream_events: bool,
     ) -> Result<Self> {
-        Self::connect_inner(
+        let events = if stream_events {
+            Events::Stdout
+        } else {
+            Events::Quiet
+        };
+        Self::connect_ws(
             url,
             endpoint,
-            permission,
-            EventSink::Cli(stream_events),
-            None,
+            ClientOptions::default()
+                .permission(permission)
+                .events(events),
         )
         .await
     }
@@ -170,122 +200,105 @@ impl AcpClient {
         permission: PermissionPolicy,
         event_tx: mpsc::Sender<Value>,
     ) -> Result<Self> {
-        Self::connect_inner(
+        Self::connect_ws(
             url,
             endpoint,
-            permission,
-            EventSink::Channel(event_tx),
-            Some(1024 * 1024),
+            ClientOptions::default()
+                .permission(permission)
+                .events(Events::Channel(event_tx)),
         )
         .await
     }
 
-    async fn connect_inner(
-        url: &str,
-        endpoint: &str,
-        permission: PermissionPolicy,
-        event_sink: EventSink,
-        text_limit: Option<usize>,
-    ) -> Result<Self> {
-        let connect = async {
-            let request = url.into_client_request()?;
-            let connector = match request.uri().scheme_str() {
-                Some("wss") => Some(native_tls_connector()?),
-                _ => None,
-            };
-            Ok::<_, anyhow::Error>(
-                connect_async_tls_with_config(request, None, false, connector).await?,
-            )
+    /// Open a WebSocket to `url` (`endpoint` is the label used in errors) and connect over it.
+    pub async fn connect_ws(url: &str, endpoint: &str, options: ClientOptions) -> Result<Self> {
+        let transport = websocket::connect(
+            url,
+            endpoint,
+            &WebSocketOptions {
+                connect_timeout: options.connect_timeout,
+                headers: options.headers.clone(),
+                extra_roots: options.extra_roots.clone(),
+            },
+        )
+        .await?;
+        Ok(Self::connect_with(transport, options))
+    }
+
+    /// Run a client over an already connected transport.
+    pub fn connect_with(transport: Transport, options: ClientOptions) -> Self {
+        let (event_sink, text_limit) = match options.events.clone() {
+            Events::Quiet => (EventSink::cli(false), None),
+            Events::Stdout => (EventSink::cli(true), None),
+            Events::Channel(sender) => (
+                EventSink::Channel(sender, Arc::default()),
+                Some(CHANNEL_TEXT_LIMIT),
+            ),
         };
-        let (socket, _) = tokio::time::timeout(CONNECT_TIMEOUT, connect)
-            .await
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "connect {endpoint} timed out after {}s",
-                    CONNECT_TIMEOUT.as_secs()
-                )
-            })?
-            .with_context(|| format!("connect {endpoint}"))?;
-        let (mut write, mut read) = socket.split();
-        let (tx, mut rx) = mpsc::unbounded_channel::<Outbound>();
-        let pending: PendingRequests = Arc::new(Mutex::new(HashMap::new()));
-
-        let pending_write = pending.clone();
-        let writer = tokio::spawn(async move {
-            while let Some((message, ack)) = rx.recv().await {
-                let result = write
-                    .send(message)
-                    .await
-                    .map_err(|error| format!("WebSocket write failed: {error}"));
-                if let Some(ack) = ack {
-                    let _ = ack.send(result.clone());
-                }
-                if let Err(error) = result {
-                    fail_pending(&pending_write, error).await;
-                    return;
-                }
-            }
-            fail_pending(&pending_write, "WebSocket writer stopped").await;
-        });
-
-        let pending_read = pending.clone();
-        let tx_read = tx.clone();
         let assistant_text = Arc::new(Mutex::new(AssistantText {
             limit: text_limit,
             ..Default::default()
         }));
-        let assistant_read = assistant_text.clone();
         let cursors: AnnouncedCursors = Arc::new(Mutex::new(HashMap::new()));
-        let cursors_read = cursors.clone();
-        let events_read = event_sink.clone();
-        let reader = tokio::spawn(async move {
-            while let Some(message) = read.next().await {
-                match message {
-                    Ok(Message::Text(text)) => {
-                        if let Err(err) = handle_inbound(
-                            &pending_read,
-                            &tx_read,
-                            &assistant_read,
-                            &cursors_read,
-                            text.as_ref(),
-                            permission,
-                            &events_read,
-                        )
-                        .await
-                        {
-                            eprintln!("inbound error: {err:#}");
-                        }
-                    }
-                    Ok(Message::Close(_)) => break,
-                    Ok(Message::Ping(data)) => {
-                        if tx_read.send((Message::Pong(data), None)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(err) => {
-                        eprintln!("WebSocket read failed: {err}");
-                        break;
-                    }
-                }
-            }
-            fail_pending(&pending_read, "WebSocket connection closed").await;
-        });
-
-        Ok(Self {
-            tx,
-            pending,
-            next_id: AtomicI64::new(1),
+        let handler = QueryMtHandler {
+            assistant_text: assistant_text.clone(),
+            cursors: cursors.clone(),
+            permission: options.permission,
+            event_sink: event_sink.clone(),
+            extension_events: options.extension_events,
+            diagnostics: options.diagnostics,
+        };
+        let responders = options
+            .responders
+            .into_iter()
+            .map(|inner| {
+                Arc::new(EventingResponder {
+                    inner,
+                    sink: event_sink.clone(),
+                }) as Arc<dyn Responder>
+            })
+            .collect();
+        let peer = Peer::start(
+            transport,
+            Arc::new(handler),
+            PeerConfig {
+                request_timeout: options.request_timeout,
+                diagnostics: options.diagnostics,
+                trace: options.trace,
+                responders,
+                meta: options.meta,
+            },
+        );
+        Self {
+            peer,
             initialized: Mutex::new(None),
+            handshake: Handshake {
+                protocol_version: options.protocol_version,
+                client_capabilities: options.client_capabilities,
+                advertise: options.advertise,
+                client_info: options.client_info,
+                authenticate: options.authenticate,
+            },
+            runtime_state_unsupported: std::sync::atomic::AtomicBool::new(false),
+            gate_cache: Mutex::new(HashMap::new()),
             assistant_text,
             cursors,
             event_sink,
-            tasks: [writer, reader],
-        })
+        }
     }
 
     pub async fn emit(&self, event: Value) {
         self.event_sink.emit(event).await;
+    }
+
+    /// Resolves when a write of an event to stdout fails because the reader has gone.
+    pub async fn wait_output_closed(&self) {
+        self.event_sink.gate().wait_closed().await;
+    }
+
+    /// Whether a write of an event to stdout failed because the reader has gone.
+    pub fn output_closed(&self) -> bool {
+        self.event_sink.gate().is_closed()
     }
 
     pub async fn capture_assistant_text(&self, session_id: Option<&str>) {
@@ -305,19 +318,123 @@ impl AcpClient {
         )
     }
 
+    /// Whether this connection's agent has already answered the runtime-state method with
+    /// `-32601`, so callers can skip asking again.
+    pub fn runtime_state_unsupported(&self) -> bool {
+        self.runtime_state_unsupported
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Remember that the agent does not implement the runtime-state method.
+    pub fn set_runtime_state_unsupported(&self) {
+        self.runtime_state_unsupported
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub async fn initialize(&self) -> Result<acp::InitializeResponse> {
+        Ok(self.initialize_both().await?.0)
+    }
+
+    /// The `initialize` result exactly as the agent sent it (unknown fields and `_meta` kept).
+    pub async fn initialize_raw(&self) -> Result<Value> {
+        Ok(self.initialize_both().await?.1)
+    }
+
+    async fn initialize_both(&self) -> Result<(acp::InitializeResponse, Value)> {
         if let Some(cached) = self.initialized.lock().await.clone() {
             return Ok(cached);
         }
-        let response = self
-            .request(
-                acp::InitializeRequest::new(ProtocolVersion::V1)
-                    .client_capabilities(client_capabilities())
-                    .client_info(acp::Implementation::new("qmacp", env!("CARGO_PKG_VERSION"))),
+        let params = initialize_request_params(&self.handshake)?;
+        let raw = self
+            .request_raw("initialize", params, self.peer.request_timeout())
+            .await?;
+        // An agent may answer with another protocol version; that is not refused.
+        let typed: acp::InitializeResponse =
+            serde_json::from_value(raw.clone()).map_err(|error| {
+                anyhow::Error::new(RpcError::Decode {
+                    method: "initialize".into(),
+                    source: error.to_string(),
+                })
+            })?;
+        if let Some(method) = &self.handshake.authenticate {
+            let advertised = typed
+                .auth_methods
+                .iter()
+                .any(|known| known.id().to_string() == *method);
+            if !advertised {
+                return Err(anyhow::Error::new(crate::error::CliError::Usage(format!(
+                    "the agent does not advertise the auth method `{method}`"
+                ))));
+            }
+            self.request_raw(
+                "authenticate",
+                json!({"methodId": method}),
+                self.peer.request_timeout(),
             )
             .await?;
-        *self.initialized.lock().await = Some(response.clone());
-        Ok(response)
+        }
+        *self.initialized.lock().await = Some((typed.clone(), raw.clone()));
+        Ok((typed, raw))
+    }
+
+    /// Every inbound frame that has a `method`, in order and without loss. Subscribe before the
+    /// first request to see early frames. The receiver ends when the connection does.
+    pub fn subscribe(&self) -> mpsc::UnboundedReceiver<Arc<Value>> {
+        self.peer.subscribe()
+    }
+
+    /// How the connection ended, once it has, and whether the peer closed it cleanly.
+    pub fn connection_end(&self) -> Option<(RpcError, bool)> {
+        self.peer.connection_end()
+    }
+
+    /// Wait until every frame queued so far (replies included) has been written.
+    pub async fn flush(&self) -> Result<()> {
+        self.peer.flush().await
+    }
+
+    /// Send one request with `method` exactly as given (no `_` prefix is added) and return its
+    /// `result` unchanged. The connection is initialized first.
+    pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value> {
+        self.initialize().await?;
+        self.request_raw(method, params, self.peer.request_timeout())
+            .await
+    }
+
+    /// Like [`call_raw`](Self::call_raw) with its own deadline.
+    pub async fn call_raw_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
+        self.initialize().await?;
+        self.request_raw(method, params, timeout).await
+    }
+
+    /// `call_raw(method, {})`, remembered for the rest of this connection: several gated
+    /// commands in one batch cost one discovery request. Only successes are remembered.
+    pub async fn call_raw_cached(&self, method: &str) -> Result<Value> {
+        if let Some(known) = self.gate_cache.lock().await.get(method) {
+            return Ok(known.clone());
+        }
+        let result = self.call_raw(method, json!({})).await?;
+        self.gate_cache
+            .lock()
+            .await
+            .insert(method.to_owned(), result.clone());
+        Ok(result)
+    }
+
+    /// The per-request wait this client was configured with.
+    pub fn request_timeout(&self) -> Duration {
+        self.peer.request_timeout()
+    }
+
+    /// Send one notification with `method` exactly as given and wait until it is flushed.
+    pub async fn notify_raw(&self, method: &str, params: Value) -> Result<()> {
+        self.initialize().await?;
+        self.peer.notify(method, params).await
     }
 
     pub async fn extension(&self, method: &str, params: Value) -> Result<Value> {
@@ -429,14 +546,20 @@ impl AcpClient {
         text: String,
         timeout: Option<Duration>,
     ) -> Result<acp::PromptResponse> {
-        self.request_with_timeout(
+        let request = self.request_with_timeout(
             acp::PromptRequest::new(
                 session_id,
                 vec![acp::ContentBlock::Text(acp::TextContent::new(text))],
             ),
             timeout.unwrap_or(DEFAULT_PROMPT_TIMEOUT),
-        )
-        .await
+        );
+        // A closed stdout stops the wait; the remote turn is not cancelled.
+        tokio::select! {
+            result = request => result,
+            () = self.event_sink.gate().wait_closed() => {
+                Err(anyhow::Error::new(crate::output::OutputError::Closed))
+            }
+        }
     }
 
     pub async fn cancel(&self, session_id: String) -> Result<()> {
@@ -448,7 +571,10 @@ impl AcpClient {
         R: JsonRpcRequest + Send + Sync + 'static,
         R::Response: Send + 'static,
     {
-        Ok(self.request_with_json(request, REQUEST_TIMEOUT).await?.0)
+        Ok(self
+            .request_with_json(request, self.peer.request_timeout())
+            .await?
+            .0)
     }
 
     pub async fn request_json<R>(&self, request: R) -> Result<(R::Response, Value)>
@@ -456,7 +582,8 @@ impl AcpClient {
         R: JsonRpcRequest + Send + Sync + 'static,
         R::Response: Send + 'static,
     {
-        self.request_with_json(request, REQUEST_TIMEOUT).await
+        self.request_with_json(request, self.peer.request_timeout())
+            .await
     }
 
     async fn request_with_timeout<R>(&self, request: R, timeout: Duration) -> Result<R::Response>
@@ -479,7 +606,12 @@ impl AcpClient {
         let message = request.to_untyped_message()?;
         let method = message.method.clone();
         let result = self.request_raw(&method, message.params, timeout).await?;
-        let typed = R::Response::from_json(&method, result.clone())?;
+        let typed = R::Response::from_json(&method, result.clone()).map_err(|error| {
+            anyhow::Error::new(RpcError::Decode {
+                method: method.clone(),
+                source: error.to_string(),
+            })
+        })?;
         Ok((typed, result))
     }
 
@@ -488,87 +620,12 @@ impl AcpClient {
         N: JsonRpcNotification + Send + Sync + 'static,
     {
         let message = notification.to_untyped_message()?;
-        let envelope = json!({
-            "jsonrpc": "2.0",
-            "method": message.method,
-            "params": message.params,
-        });
-        let (ack_tx, ack_rx) = oneshot::channel();
-        self.tx
-            .send((Message::Text(envelope.to_string().into()), Some(ack_tx)))
-            .context("WebSocket writer is closed")?;
-        // Flush notifications before this per-call client is dropped.
-        tokio::time::timeout(REQUEST_TIMEOUT, ack_rx)
-            .await
-            .context("WebSocket notification write timed out")?
-            .context("WebSocket writer stopped before flushing notification")?
-            .map_err(anyhow::Error::msg)
+        self.peer.notify(&message.method, message.params).await
     }
 
     async fn request_raw(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = oneshot::channel();
-        self.pending.lock().await.insert(id, tx);
-        let envelope = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        });
-        if self
-            .tx
-            .send((Message::Text(envelope.to_string().into()), None))
-            .is_err()
-        {
-            self.pending.lock().await.remove(&id);
-            bail!("WebSocket writer is closed");
-        }
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(result)) => result.map_err(|error| match error {
-                RpcFailure::Response(value) => anyhow::Error::new(RpcResponseError(value)),
-                RpcFailure::Transport(message) => anyhow::Error::msg(message),
-            }),
-            Ok(Err(_)) => bail!("request {method} was dropped"),
-            Err(_) => {
-                self.pending.lock().await.remove(&id);
-                bail!("request {method} timed out after {}s", timeout.as_secs());
-            }
-        }
+        self.peer.call(method, params, timeout).await
     }
-}
-
-impl Drop for AcpClient {
-    fn drop(&mut self) {
-        // A tool call owns its connection; cancellation must not leave reader/writer tasks alive.
-        for task in &self.tasks {
-            task.abort();
-        }
-    }
-}
-
-fn native_tls_connector() -> Result<Connector> {
-    let certificates = rustls_native_certs::load_native_certs();
-    if certificates.certs.is_empty() {
-        bail!(
-            "no native root CA certificates found (errors: {:?})",
-            certificates.errors
-        );
-    }
-    let mut roots = rustls::RootCertStore::empty();
-    let (added, _) = roots.add_parsable_certificates(certificates.certs);
-    if added == 0 {
-        bail!("no usable native root CA certificates found");
-    }
-    // Cargo features are additive. Select ring for this connection explicitly,
-    // without relying on or changing the embedding application's global provider.
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .context("configure TLS protocol versions")?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
-    Ok(Connector::Rustls(Arc::new(config)))
 }
 
 fn build_list_sessions_request(
@@ -589,126 +646,224 @@ fn build_list_sessions_request(
     request
 }
 
-async fn fail_pending(pending: &PendingRequests, message: impl Into<String>) {
-    let message = message.into();
-    for (_, waiter) in pending.lock().await.drain() {
-        let _ = waiter.send(Err(RpcFailure::Transport(message.clone())));
-    }
-}
-
-async fn handle_inbound(
-    pending: &PendingRequests,
-    tx: &mpsc::UnboundedSender<Outbound>,
-    assistant_text: &Mutex<AssistantText>,
-    cursors: &Mutex<HashMap<String, Vec<Value>>>,
-    text: &str,
+/// The QueryMT inbound handler: compacts `session/update` and the QueryMT notifications into
+/// events, records assistant text and cursors, and answers every inbound request.
+struct QueryMtHandler {
+    assistant_text: Arc<Mutex<AssistantText>>,
+    cursors: AnnouncedCursors,
     permission: PermissionPolicy,
-    event_sink: &EventSink,
-) -> Result<()> {
-    let value: Value = serde_json::from_str(text).context("inbound JSON")?;
-    if value.get("method").is_none() {
-        let Some(id) = value.get("id").and_then(Value::as_i64) else {
-            return Ok(());
-        };
-        let result = if let Some(error) = value.get("error") {
-            Err(RpcFailure::Response(error.clone()))
-        } else {
-            Ok(value.get("result").cloned().unwrap_or(Value::Null))
-        };
-        if let Some(waiter) = pending.lock().await.remove(&id) {
-            let _ = waiter.send(result);
-        }
-        return Ok(());
-    }
-
-    let method = value
-        .get("method")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let params = value.get("params").cloned().unwrap_or(Value::Null);
-    if method == "session/update" {
-        let session_id = params.get("sessionId").cloned().unwrap_or(Value::Null);
-        let update = params.get("update").cloned().unwrap_or(Value::Null);
-        if let Some(event) = events::compact_session_update(&session_id, &update) {
-            if params["_meta"]["querymtReplay"] != true {
-                assistant_text.lock().await.observe(&event);
-            }
-            if event["type"] == "cursor" {
-                record_cursor(cursors, &event).await;
-            }
-            event_sink.emit(event).await;
-        }
-    } else if matches!(
-        method.as_str(),
-        "querymt/session/inputState" | "_querymt/session/inputState"
-    ) && let Some(event) = events::compact_input_state(&params)
-    {
-        event_sink.emit(event).await;
-    }
-
-    if value.get("id").is_none()
-        && matches!(
-            method.as_str(),
-            "querymt/mesh/peerAccessChanged" | "_querymt/mesh/peerAccessChanged"
-        )
-        && params["version"].as_u64() == Some(1)
-        && let (
-            Some(peer_id),
-            Some(direction @ ("incoming" | "outgoing")),
-            Some(reason @ ("policy" | "quota" | "availability" | "catalog")),
-        ) = (
-            params["peer_id"].as_str(),
-            params["direction"].as_str(),
-            params["reason"].as_str(),
-        )
-    {
-        event_sink.emit(json!({"type": "mesh_peer_access_changed", "version": 1, "peer_id": peer_id, "direction": direction, "reason": reason})).await;
-    }
-
-    if let Some(id) = value.get("id").cloned() {
-        let (reply, event) = inbound_request_reply(id, &method, &params, permission)?;
-        if let Some(event) = event {
-            event_sink.emit(event).await;
-        }
-        tx.send((Message::Text(reply.to_string().into()), None))
-            .context("reply to inbound request")?;
-    }
-    Ok(())
+    event_sink: EventSink,
+    /// Also emit every `_`-prefixed notification as `{"type":"extension"}`.
+    extension_events: bool,
+    diagnostics: Diagnostics,
 }
 
-fn inbound_request_reply(
+/// Emits the event of a responder's answer on the client's event sink.
+struct EventingResponder {
+    inner: Arc<dyn Responder>,
+    sink: EventSink,
+}
+
+impl Responder for EventingResponder {
+    fn matches(&self, method: &str) -> bool {
+        self.inner.matches(method)
+    }
+
+    fn answer<'a>(&'a self, frame: &'a Value) -> BoxFuture<'a, Answered> {
+        Box::pin(async move {
+            let mut answered = self.inner.answer(frame).await;
+            if let Some(event) = answered.event.take() {
+                self.sink.emit(event).await;
+            }
+            answered
+        })
+    }
+}
+
+impl InboundHandler for QueryMtHandler {
+    fn handle<'a>(&'a self, value: &'a Value, out: &'a Outgoing) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let method = value
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let params = value.get("params").cloned().unwrap_or(Value::Null);
+            let event_sink = &self.event_sink;
+            if self.extension_events && value.get("id").is_none() && method.starts_with('_') {
+                event_sink
+                    .emit(json!({"type": "extension", "method": method, "params": params}))
+                    .await;
+            }
+            if method == "session/update" {
+                let session_id = params.get("sessionId").cloned().unwrap_or(Value::Null);
+                let update = params.get("update").cloned().unwrap_or(Value::Null);
+                if let Some(event) = events::compact_session_update(&session_id, &update) {
+                    if params["_meta"]["querymtReplay"] != true {
+                        self.assistant_text.lock().await.observe(&event);
+                    }
+                    if event["type"] == "cursor" {
+                        record_cursor(&self.cursors, &event).await;
+                    }
+                    event_sink.emit(event).await;
+                }
+            } else if matches!(
+                method.as_str(),
+                "querymt/session/inputState" | "_querymt/session/inputState"
+            ) && let Some(event) = events::compact_input_state(&params)
+            {
+                event_sink.emit(event).await;
+            }
+
+            if value.get("id").is_none()
+                && matches!(
+                    method.as_str(),
+                    "querymt/mesh/peerAccessChanged" | "_querymt/mesh/peerAccessChanged"
+                )
+                && params["version"].as_u64() == Some(1)
+                && let (
+                    Some(peer_id),
+                    Some(direction @ ("incoming" | "outgoing")),
+                    Some(reason @ ("policy" | "quota" | "availability" | "catalog")),
+                ) = (
+                    params["peer_id"].as_str(),
+                    params["direction"].as_str(),
+                    params["reason"].as_str(),
+                )
+            {
+                event_sink.emit(json!({"type": "mesh_peer_access_changed", "version": 1, "peer_id": peer_id, "direction": direction, "reason": reason})).await;
+            }
+
+            if let Some(id) = value.get("id").cloned() {
+                let (reply, event) = inbound_request_reply(id, &method, &params, self.permission);
+                if reply["error"]["code"] == -32601 {
+                    self.diagnostics
+                        .report(&format!("unhandled request {method}: answered -32601"));
+                }
+                // A failing reply must not stop the handling of later frames: report it and go on.
+                if !out.send(&reply) {
+                    self.diagnostics.report(&format!(
+                        "inbound error: cannot reply to {method}: writer is closed"
+                    ));
+                }
+                if let Some(event) = event {
+                    event_sink.emit(event).await;
+                }
+            }
+        })
+    }
+}
+
+/// The reply to one inbound request, and the event it produces. Every request gets a reply:
+/// params that do not parse are answered with `-32602`.
+pub fn inbound_request_reply(
     id: Value,
     method: &str,
     params: &Value,
     permission: PermissionPolicy,
-) -> Result<(Value, Option<Value>)> {
+) -> (Value, Option<Value>) {
     if acp::RequestPermissionRequest::matches_method(method) {
-        let request = acp::RequestPermissionRequest::parse_message(method, params)?;
+        let request = match acp::RequestPermissionRequest::parse_message(method, params) {
+            Ok(request) => request,
+            Err(error) => {
+                return (
+                    error_reply(id, -32602, format!("invalid params: {error}")),
+                    None,
+                );
+            }
+        };
         let (response, event) = policy::permission_response(&request, permission);
-        let result = response.into_json(method)?;
-        return Ok((
-            json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-            Some(event),
-        ));
+        return match response.into_json(method) {
+            Ok(result) => (
+                json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+                Some(event),
+            ),
+            Err(error) => (
+                error_reply(id, -32603, format!("internal error: {error}")),
+                None,
+            ),
+        };
     }
     if acp::CreateElicitationRequest::matches_method(method) {
-        let request = acp::CreateElicitationRequest::parse_message(method, params)?;
-        let result = policy::elicitation_cancel_response().into_json(method)?;
-        return Ok((
-            json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-            Some(policy::elicitation_event(&id, &request)),
-        ));
+        let request = match acp::CreateElicitationRequest::parse_message(method, params) {
+            Ok(request) => request,
+            Err(error) => {
+                return (
+                    error_reply(id, -32602, format!("invalid params: {error}")),
+                    None,
+                );
+            }
+        };
+        return match policy::elicitation_cancel_response().into_json(method) {
+            Ok(result) => {
+                let event = policy::elicitation_event(&id, &request);
+                (
+                    json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+                    Some(event),
+                )
+            }
+            Err(error) => (
+                error_reply(id, -32603, format!("internal error: {error}")),
+                None,
+            ),
+        };
     }
 
-    Ok((
-        json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "error": { "code": -32601, "message": format!("qmacp does not support {method}") },
-        }),
+    (
+        error_reply(id, -32601, format!("qmacp does not support {method}")),
         None,
-    ))
+    )
+}
+
+/// Apply the handshake overrides to the default `initialize` params.
+fn initialize_params(handshake: &Handshake, mut params: Value) -> Value {
+    params["protocolVersion"] = json!(handshake.protocol_version);
+    if let Some(capabilities) = &handshake.client_capabilities {
+        params["clientCapabilities"] = capabilities.clone();
+    }
+    if !handshake.advertise.is_empty() {
+        let capabilities = &mut params["clientCapabilities"];
+        if !capabilities["_meta"].is_object() {
+            capabilities["_meta"] = json!({});
+        }
+        for (key, value) in &handshake.advertise {
+            capabilities["_meta"][key] = value.clone();
+        }
+    }
+    if let Some((name, version)) = &handshake.client_info {
+        params["clientInfo"]["name"] = json!(name);
+        params["clientInfo"]["version"] = json!(version);
+    }
+    params
+}
+
+/// The handshake requests `pipe --init` sends, in order: `initialize` built from the options
+/// with the same builder as [`AcpClient::initialize`], then `authenticate` when one is set. Each is
+/// `(method, params)`, without the outbound `_meta` merge.
+pub fn handshake_requests(options: &ClientOptions) -> Result<Vec<(String, Value)>> {
+    let handshake = Handshake {
+        protocol_version: options.protocol_version,
+        client_capabilities: options.client_capabilities.clone(),
+        advertise: options.advertise.clone(),
+        client_info: options.client_info.clone(),
+        authenticate: options.authenticate.clone(),
+    };
+    let mut requests = vec![(
+        "initialize".to_owned(),
+        initialize_request_params(&handshake)?,
+    )];
+    if let Some(method) = &handshake.authenticate {
+        requests.push(("authenticate".to_owned(), json!({ "methodId": method })));
+    }
+    Ok(requests)
+}
+
+/// The `initialize` params qmacp sends: the default request with the handshake options applied.
+fn initialize_request_params(handshake: &Handshake) -> Result<Value> {
+    let request = acp::InitializeRequest::new(ProtocolVersion::V1)
+        .client_capabilities(client_capabilities())
+        .client_info(acp::Implementation::new("qmacp", env!("CARGO_PKG_VERSION")));
+    Ok(initialize_params(handshake, serde_json::to_value(request)?))
 }
 
 fn client_capabilities() -> acp::ClientCapabilities {
@@ -745,33 +900,45 @@ mod tests {
         assert!(capabilities["elicitation"]["form"].is_object());
     }
 
+    /// A transport whose write never completes, as a writer stalled in `send()`.
+    struct StalledSink(Arc<std::sync::Mutex<Vec<Value>>>);
+
+    impl crate::transport::FrameSink for StalledSink {
+        fn send(&mut self, text: String) -> BoxFuture<'_, Result<(), String>> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(serde_json::from_str(&text).unwrap());
+            Box::pin(std::future::pending())
+        }
+    }
+
+    struct SilentStream;
+
+    impl crate::transport::FrameStream for SilentStream {
+        fn next(
+            &mut self,
+        ) -> BoxFuture<'_, Result<Option<crate::transport::Inbound>, crate::rpc::RpcError>>
+        {
+            Box::pin(std::future::pending())
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn cancel_write_deadline_is_classified_as_timeout() {
         use crate::error::{CliError, ExitCode};
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<Outbound>();
-        let writer = tokio::spawn(async move {
-            let (message, ack) = rx.recv().await.unwrap();
-            let message: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
-            assert_eq!(message["method"], "session/cancel");
-            let ack = ack.unwrap();
-            // Keep the acknowledgment alive, simulating a writer stalled in send().
-            std::future::pending::<()>().await;
-            drop(ack);
-        });
-        let client = AcpClient {
-            tx,
-            pending: Arc::new(Mutex::new(HashMap::new())),
-            next_id: AtomicI64::new(1),
-            initialized: Mutex::new(None),
-            assistant_text: Arc::new(Mutex::new(AssistantText::default())),
-            cursors: Arc::new(Mutex::new(HashMap::new())),
-            event_sink: EventSink::Cli(false),
-            tasks: [writer, tokio::spawn(std::future::pending())],
+        let written = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let transport = crate::transport::Transport {
+            name: "WebSocket",
+            sink: Box::new(StalledSink(written.clone())),
+            stream: Box::new(SilentStream),
         };
+        let client = AcpClient::connect_with(transport, ClientOptions::default());
         let started = tokio::time::Instant::now();
         let error = client.cancel("fixture-session".into()).await.unwrap_err();
-        assert_eq!(started.elapsed(), REQUEST_TIMEOUT);
+        assert_eq!(started.elapsed(), crate::rpc::DEFAULT_REQUEST_TIMEOUT);
+        assert_eq!(written.lock().unwrap()[0]["method"], "session/cancel");
         assert!(error.is::<tokio::time::error::Elapsed>());
         let error = CliError::from_notification(error);
         assert_eq!(error.exit_code(), ExitCode::Timeout);
@@ -887,8 +1054,7 @@ mod tests {
             "session/request_permission",
             &params,
             PermissionPolicy::AllowOnce,
-        )
-        .unwrap();
+        );
         assert_eq!(reply["id"], "querymt:conn:1");
         assert_eq!(reply["result"]["outcome"]["optionId"], "allow");
         assert_eq!(event.unwrap()["optionId"], "allow");
@@ -909,8 +1075,7 @@ mod tests {
             "elicitation/create",
             &params,
             PermissionPolicy::AllowOnce,
-        )
-        .unwrap();
+        );
         assert_eq!(reply["id"], "elic-1");
         assert_eq!(reply["result"]["action"], "cancel");
         assert_eq!(event.unwrap()["cancelled"], true);

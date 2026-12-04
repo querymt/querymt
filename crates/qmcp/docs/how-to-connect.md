@@ -22,7 +22,9 @@ qmtcode --acp-ws
 ```
 
 qmcp connects to `ws://127.0.0.1:3030/acp/ws` by default. Change it with `--url`
-or `QMCP_ACP_URL`. Prefer `wss://` for remote ACP connections; plaintext
+or `QMCP_ACP_URL`. A full `ws://` or `wss://` URL is used exactly as given: no port
+3030 or `/acp/ws` is added, so spell out the port and path your server uses. Only
+the `HOST[:PORT][/PATH]` shorthand gets those defaults. Prefer `wss://` for remote ACP connections; plaintext
 non-loopback ACP requires `--allow-insecure`. qmcp does not launch QueryMT.
 
 ## Local stdio

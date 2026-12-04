@@ -1,8 +1,8 @@
 ---
 name: qmacp
-description: "JSON CLI for a running QueryMT ACP WebSocket server (qmtcode --acp-ws). Find/create sessions, prompt, follow, steer, queue, configure, cancel, and inspect live protocol behavior. Use for operating live sessions, arranging agent callbacks from scripts/watchers, and testing/developing qmtcode."
+description: "JSON CLI for any ACP agent (QueryMT qmtcode --acp-ws, another agent over WebSocket, or a spawned stdio agent). Find/create sessions, prompt, follow, steer, queue, configure, cancel, and inspect live protocol behavior. Use for operating live sessions, arranging agent callbacks from scripts/watchers, and testing/developing qmtcode."
 license: MIT
-compatibility: "Requires the qmacp binary on PATH and a running qmtcode --acp-ws. Uses the shell."
+compatibility: "Requires the qmacp binary on PATH and an ACP agent: a running qmtcode --acp-ws, another WebSocket agent, or a stdio agent qmacp spawns. Uses the shell."
 allowed-tools: shell
 metadata:
   version: "0.2.2"
@@ -69,6 +69,11 @@ label agent-to-agent messages.
 | Prompt, follow/watch, steer/queue, discard, cancel, or close | [Live control](control.md) |
 | Design a task-specific callback and resume after an external event | [Callbacks and examples](callbacks.md) |
 | Use qmacp to validate a running qmtcode candidate | [Testing qmtcode](testing.md) |
+| Send a request or notification qmacp has no command for; set `_meta`, timeouts or the handshake | [Raw RPC](raw.md) |
+| Connect to a non-QueryMT agent, a spawned stdio agent or a saved config entry | [Connecting](connecting.md) |
+| Add commands for an extension with a manifest; list what an agent offers | [Extensions](extensions.md) |
+| Watch inbound messages, trace frames, answer agent requests, ask for permissions | [Observe and respond](inbound.md) |
+| Pipe raw frames to an agent, or proxy a stdio agent to WebSocket clients | [Pipe and proxy](transports.md) |
 
 References are relative to this skill directory, not the session workspace.
 Load only the reference needed at the current boundary. Proactively use callbacks
