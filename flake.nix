@@ -99,6 +99,10 @@
           gdb
         ];
 
+        # glibc headers for bindgen on Linux; Darwin's libc has no `dev` output
+        # and clang finds the SDK headers itself.
+        bindgenClangArgs = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "-isystem ${pkgs.stdenv.cc.libc.dev}/include";
+
         # Standalone ACP/MCP client binaries (crates/qmacp, crates/qmcp). They do
         # not use the agent stack, so they need no dashboard or bindgen setup.
         mkAcpClient = {
@@ -246,6 +250,14 @@
 
           preBuild = gpuiFontSetup;
 
+          # rustToolchain carries rust-src, so rustc records real std source paths
+          # (`${rustToolchain}/lib/rustlib/src/...`) in panic locations instead of
+          # `/rustc/<hash>/...`. Those strings made the whole toolchain (~2.3G with
+          # rust-docs and gcc) a runtime dependency of the binary. Remap them and
+          # fail the build if a reference comes back.
+          RUSTFLAGS = "--remap-path-prefix=${rustToolchain}=/rust-toolchain";
+          disallowedReferences = [rustToolchain];
+
           # See qmt below: cargo-auditable fails on this workspace's `dep:` features.
           auditable = false;
           # Tested by .github/workflows/test-gpui.yml (GPUI tests need a display
@@ -341,7 +353,7 @@
             ];
             buildInputs = commonInputs;
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-            BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc.dev}/include";
+            BINDGEN_EXTRA_CLANG_ARGS = bindgenClangArgs;
             # The dashboard embeds QueryMT Desktop web, built above.
             QMT_UI_DIST = "${querymtGpuiWeb}";
             env.QMT_GIT_SHA = sourceRevision;
@@ -388,7 +400,7 @@
             ];
             buildInputs = commonInputs;
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-            BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc.dev}/include";
+            BINDGEN_EXTRA_CLANG_ARGS = bindgenClangArgs;
             env.QMT_GIT_SHA = sourceRevision;
             # Use bundled AWS-LC, as qmtcode does, rather than requiring a system install.
             dontCargoUseSystemLibs = true;

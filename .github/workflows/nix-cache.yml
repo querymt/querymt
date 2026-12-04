@@ -1,0 +1,145 @@
+name: Nix Cache
+
+# Builds the flake packages for the nightly and stable releases and pushes them
+# to Cachix, so these download instead of compiling:
+#
+#   nix profile install github:querymt/querymt/nightly#qmtcode   # rolling `nightly` tag
+#   nix profile install github:querymt/querymt/v0.6.0#qmtcode    # stable release tag
+#
+# Other refs (main, branches) still build locally: every commit changes the
+# derivations (`src = ./.` and QMT_GIT_SHA come from the flake revision).
+#
+# Packages are built from `github:<repo>/<commit>`, the same source tarball a
+# user's `github:` flake ref fetches, so the cached derivations are exactly the
+# ones users evaluate.
+#
+# Storage (zstd NARs, 0.6.0): qmtcode ~76M, qmt ~23M, querymt-gpui ~16M,
+# qmcp ~8M, qmacp ~3M; about 125M per system and ~375M per release for the
+# three systems. Only package outputs and their runtime closures are pushed
+# (paths on cache.nixos.org are skipped), never toolchains or vendored crates.
+# Pins keep the newest nightly and the two newest stable releases (~1.1G);
+# Cachix collects other paths least-recently-used first when the account is full.
+#
+# Setup: create the `querymt` cache on cachix.org and store a write token for it
+# as the CACHIX_AUTH_TOKEN repository secret. Without the secret the packages
+# are still built but nothing is pushed.
+
+on:
+  workflow_run:
+    workflows: [Nightly, Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag, branch or commit to build (for example nightly or v0.6.0)
+        required: true
+        default: nightly
+      channel:
+        description: Pin channel (nightly keeps 1 revision, stable keeps 2)
+        required: true
+        type: choice
+        options: [nightly, stable]
+        default: nightly
+
+# A newer nightly cancels an older one still building; each release (and each
+# manually dispatched ref) gets its own group, so none is dropped.
+concurrency:
+  group: nix-cache-${{ github.event.workflow_run.name == 'Release' && github.event.workflow_run.head_sha || github.event.workflow_run.name || inputs.ref }}
+  cancel-in-progress: true
+
+env:
+  CACHIX_CACHE: querymt
+  # Secrets cannot appear in `if:` directly.
+  HAS_CACHIX_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN != '' }}
+
+jobs:
+  resolve:
+    name: Resolve commit
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      rev: ${{ steps.resolve.outputs.rev }}
+      channel: ${{ steps.resolve.outputs.channel }}
+    steps:
+      - name: Resolve commit and channel
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ]; then
+            ref="$INPUT_REF"
+            channel="$INPUT_CHANNEL"
+          elif [ "$RUN_NAME" = Nightly ]; then
+            # The nightly run moves the `nightly` tag; when it found no changes
+            # the tag stays put and everything below is already cached.
+            ref=nightly
+            channel=nightly
+          else
+            # Release runs on the pushed v*.*.* tag.
+            ref="$RUN_SHA"
+            channel=stable
+          fi
+          rev=$(gh api "repos/${GH_REPO}/commits/${ref}" --jq .sha)
+          echo "Building ${ref} (${rev}) for the ${channel} channel"
+          echo "rev=${rev}" >> "$GITHUB_OUTPUT"
+          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.package }} (${{ matrix.system }})
+    needs: resolve
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [qmt, qmtcode, qmacp, qmcp, querymt-gpui]
+        system: [x86_64-linux, aarch64-linux, aarch64-darwin]
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-latest
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+          - system: aarch64-darwin
+            runner: macos-latest
+    env:
+      FLAKE: github:${{ github.repository }}/${{ needs.resolve.outputs.rev }}
+      CHANNEL: ${{ needs.resolve.outputs.channel }}
+    steps:
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+
+      # Also adds the cache as a substituter, so reruns (and a nightly that did
+      # not change) reuse finished packages.
+      - name: Set up Cachix
+        uses: cachix/cachix-action@v18
+        with:
+          name: ${{ env.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          # Pushed explicitly below: the action's default pushes every new store
+          # path (Rust toolchain, vendored crates, intermediate builds), which
+          # would fill the 5G free plan within a few builds.
+          skipPush: true
+
+      - name: Build
+        run: |
+          nix build "${FLAKE}#packages.${{ matrix.system }}.${{ matrix.package }}" \
+            --print-build-logs --no-link --print-out-paths > out-paths
+          cat out-paths
+          xargs nix path-info --closure-size --human-readable < out-paths
+
+      - name: Push and pin
+        if: env.HAS_CACHIX_TOKEN == 'true'
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          if [ "$CHANNEL" = stable ]; then keep=2; else keep=1; fi
+          cachix push "$CACHIX_CACHE" < out-paths
+          cachix pin "$CACHIX_CACHE" "${{ matrix.package }}-${{ matrix.system }}-${CHANNEL}" \
+            "$(head -n1 out-paths)" --keep-revisions "$keep"
