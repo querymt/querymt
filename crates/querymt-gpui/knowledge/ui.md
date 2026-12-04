@@ -2,7 +2,7 @@
 id: gpui-ui
 title: UI shell, pages and the session pane
 description: How the main window is put together (QmtApp, pages, sidebar, modals), how one SessionPane renders a session in both the main window and the quick panel (density, RenderCtx, row cache), and the shared pieces (model picker, keys, themes, palette, accents, typography and font settings, fuzzy search).
-tags: ui, gpui, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, composer, plus menu, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, themes, palette, accent, appearance, typography, fonts, font size, code size, text settings, search
+tags: ui, gpui, detached, reconnect, unreachable, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, composer, plus menu, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, themes, palette, accent, appearance, typography, fonts, font size, code size, text settings, search
 knowledge_paths: ["crates/querymt-gpui/src/ui/**", "crates/querymt-gpui/src/theme/**", "crates/querymt-gpui/src/search.rs"]
 knowledge_sources: ["crates/querymt-gpui/src/ui/mod.rs", "crates/querymt-gpui/src/ui/session_pane.rs", "crates/querymt-gpui/src/ui/model_picker.rs", "crates/querymt-gpui/src/ui/keys.rs#bind_keys", "crates/querymt-gpui/src/theme/mod.rs", "crates/querymt-gpui/src/theme/fonts.rs", "crates/querymt-gpui/src/ui/text_settings.rs"]
 ---
@@ -97,6 +97,23 @@ list is virtualized; row signatures are built from `Item.key`, `Item.rev` and th
 invariant when touching the projection (see [sessions.md](sessions.md)). Markdown is
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
 turn diffs `src/ui/turn_diff.rs`, slash commands `src/ui/slash.rs`.
+
+### Detached remote session notice
+
+When a remote session's load says its owner node did not answer (`view.remote_link` with
+`detached`; state and reconnect rules in [sessions.md](sessions.md), "Detached remote
+sessions"), `SessionPane::reconnect_notice` (`src/ui/session_view.rs`) draws a row between
+the dock and the composer (`session-detached`): a `WifiOff` icon and
+`detached_notice_text`, "{node} is unreachable — showing the last saved copy." or, after
+a manual reconnect that did not attach, "{node} is still unreachable." It names the node
+(label, else id), never says "Error", and does not disable the composer (the agent connects
+the owner on demand). When `OpenSession::can_reconnect` it has a ghost `Reconnect` button
+(`session-reconnect`, accessibility label "Reconnect to {node}", loading while a manual
+reconnect runs) that calls `SessionPane::reconnect` (`ReconnectOrigin::Manual`); in the focus
+order it sits right before the composer. `SessionPane` also observes window activation
+(`src/ui/session_pane.rs`): when its window becomes active it asks its session for an
+`ReconnectOrigin::Automatic` reconnect, which the session's gate may refuse. Tests:
+`detached_tests` at the end of `session_view.rs`.
 
 User and assistant Markdown rows discover session UUIDs as they render, not by scanning
 history. Verified links open in the current pane with Back to the source; unresolved IDs
@@ -445,8 +462,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
-| `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back. |
-| `../src/ui/session_view.rs` | Session page, transcript row renderers (including reference wiring for user and assistant Markdown), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, `Density`. |
+| `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
+| `../src/ui/session_view.rs` | Session page, transcript row renderers (including reference wiring for user and assistant Markdown), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |

@@ -13,8 +13,9 @@ use serde_json::{Value, json};
 
 use super::projection::Projection;
 use super::{
-    Compaction, CompactionStatus, ContentFetch, ForkTarget, ItemKind, PendingInput, SelectOption,
-    SessionAccess, SessionView, ToolCall, TurnDiffChange, TurnDiffFile, WorkEntry, diff_stats,
+    Compaction, CompactionStatus, ContentFetch, ForkTarget, ItemKind, PendingInput, RemoteLink,
+    SelectOption, SessionAccess, SessionView, ToolCall, TurnDiffChange, TurnDiffFile, WorkEntry,
+    diff_stats,
 };
 
 /// An input of the session core from its adjacently tagged JSON form, so the
@@ -268,6 +269,7 @@ impl SessionView {
     /// response's config options.
     fn load_parts(&mut self, response: &Value) -> LoadParts {
         self.access = SessionAccess::parse(response);
+        self.remote_link = RemoteLink::parse(response);
         self.apply_modes(response.get("modes"));
         LoadParts {
             options: response.get("configOptions").cloned(),
@@ -282,7 +284,13 @@ impl SessionView {
             self.last_used = parts.context_used;
             self.show_context();
         }
-        self.apply_config(parts.options.as_ref());
+        // An empty list (a detached load without recorded options) says
+        // nothing: the controls keep what they show.
+        let options = parts
+            .options
+            .as_ref()
+            .filter(|list| list.as_array().is_some_and(|list| !list.is_empty()));
+        self.apply_config(options);
         self.sync_inputs();
         if let Some(notice) = self.after_load_notice.take() {
             self.push_notice(notice, false);
@@ -713,6 +721,7 @@ impl SessionView {
             undo_pending: self.undo_pending,
             after_load_notice: None,
             access: self.access.clone(),
+            remote_link: self.remote_link.clone(),
             queue: Vec::new(),
             hydrating: false,
             flush_scheduled: false,

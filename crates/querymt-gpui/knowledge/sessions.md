@@ -2,7 +2,7 @@
 id: gpui-sessions
 title: Open sessions, the session core and the transcript projection
 description: How a conversation is held open (OpenSession, SessionKey, the store's weak hub), how agent inputs reach SessionCore and are projected into transcript Items, batching, background hydration, the single prompt path and steer/queue delivery.
-tags: session, open session, transcript, projection, reducer, session core, overlay, prompt, steer, queue, flush, hydration, lifetime, undo, fork
+tags: session, open session, transcript, projection, reducer, session core, overlay, prompt, steer, queue, flush, hydration, lifetime, undo, fork, remote, detached, reconnect, remoteAttachment, attachSession
 knowledge_paths: ["crates/querymt-gpui/src/session.rs", "crates/querymt-gpui/src/session/*.rs", "crates/querymt-gpui/src/ui/session_pane.rs"]
 knowledge_sources: ["crates/querymt-gpui/src/session/open.rs", "crates/querymt-gpui/src/session/view.rs", "crates/querymt-gpui/src/session/projection.rs", "crates/querymt-gpui/src/session/overlay.rs", "crates/querymt-gpui/src/store.rs#AgentsStore::open", "crates/querymt-gpui/src/store/mcp_session.rs#AgentsStore::after_load_mcp"]
 ---
@@ -23,8 +23,9 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
   boundary; the rest of the store keeps `&str` (`src/session/open.rs`).
 - `OpenSession` is a GPUI entity holding `key`, `view: SessionView`, a `Link` (the
   agent's `Rc<RpcClient>`, `connected`, `generation`, `SessionCaps`, which include
-  `mcp_replace` and `session_tools`; only tests read those two, the store decides from
-  `AgentRuntime`) and an `McpSnapshot`: the session's attached MCP servers, the saved list,
+  `mcp_replace` and `session_tools`, read only by tests (the store decides from
+  `AgentRuntime`), and `remote_attach` (`querymt/remote/attachSession`), which gates
+  reconnecting a detached remote session) and an `McpSnapshot`: the session's attached MCP servers, the saved list,
   the agent's connectors, the secrets cache and whether the session is remote, which the
   store hands it at `adopt` and replaces with `set_mcp` whenever they change (see
   [mcp-servers.md](mcp-servers.md)). It also holds `mode_models` (mode id -> model selection
@@ -34,7 +35,8 @@ cites D9 of the archived slash-commands change. See the map in [README.md](READM
   confirmation unless a mode change is unconfirmed then; read through `mode_model`),
   `model_inflight` (the key of the model change sent) and `model_wanted`, a model change
   waiting for it (see "Options" below); `intended_model` is the waiting key, else the one
-  in flight.
+  in flight. Finally `reconnect` (`ReconnectState`) and `last_auto_reconnect` for a
+  detached remote session (see "Detached remote sessions" below).
 - `AgentsStore::open(SessionRef)` returns the live entity from the store's hub
   (`HashMap<SessionKey, WeakEntity<OpenSession>>`) or creates one and starts `session/load`.
   A session whose last load failed is reloaded when opened again.
@@ -141,6 +143,40 @@ GPUI panics on re-entrant entity updates, so:
   `apply_session_model`, `follow_mode`) decides which model a mode change switches to; see
   "A session follows its mode" in [ui.md](ui.md).
 
+## Detached remote sessions
+
+OpenSpec change `show-detached-remote-sessions` (archived as
+`openspec/changes/archive/2026-12-04-show-detached-remote-sessions/`, decisions 4–6 are the
+desktop side); accepted behaviour in `openspec/specs/desktop-remote-sessions/spec.md`.
+
+- **What the load said lives on `SessionView`.** `load_parts` parses
+  `_meta.querymt.remoteAttachment` with `RemoteLink::parse` into `view.remote_link:
+  Option<RemoteLink { node_id, node_label, detached: Option<Detached> }>` (`src/session.rs`).
+  `state: "attached"` gives `detached: None`, `"detached"` gives `Detached { retry_after
+  (from retryAfterMs), loaded_at, still_unreachable: false }`; an unknown state or a missing
+  `nodeId` parses as `None` (never guessed). `node_name()` is the label, else the id.
+  `loaded_at` is `session::Instant`, `std::time::Instant` natively and `web_time::Instant`
+  on wasm (std's panics in the browser).
+- **An empty `configOptions` keeps the controls.** `after_load` applies the response's
+  options only when the list is non-empty: a detached load without recorded options says
+  nothing about them, so the model, mode and effort controls keep what they show.
+- **Reconnect is on `OpenSession`** (`src/session/open.rs`). `can_reconnect` needs
+  `caps.remote_attach` and a detached link; `reconnect(origin)` /
+  `reconnect_at(origin, now)` send `_querymt/remote/attachSession { session_id, node_id }`
+  with at most one in flight (`ReconnectState::{Idle, Running { origin }}`;
+  `reconnecting()` is true only for a manual one, which is what the button shows busy).
+  `ReconnectOrigin::Automatic` runs only when `may_retry(now, last_auto_reconnect,
+  detached)` allows: not before `retry_after` counted from `loaded_at`, and at most once per
+  `AUTO_RECONNECT_INTERVAL` (30 s) counted from the last automatic attempt, else the load.
+- `finish_reconnect` applies a result only if `load_seq` is unchanged and the session is
+  still detached. `attached: true` clears `detached`, applies the reply's `config_options`
+  and reloads; otherwise a manual attempt sets `still_unreachable` and an automatic one
+  leaves the view as it was.
+- `note_owner_reached` clears `detached` when a prompt (`finish_prompt`) or an option
+  change (`set_option`) succeeds: the agent connected the owner on demand.
+- The surface side (the notice, the button, the window-activation trigger) is in
+  [ui.md](ui.md), "Detached remote session notice".
+
 ## Turns, undo and fork
 
 Turn helpers (`turn_range`, `turn_text`, undo targets, fork points, turn diffs) work on the
@@ -160,8 +196,15 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
   each mode's pick (`mode_models`): a pick in a session sets the mode's model, a session
   starts on its mode's model, and a launch, a prompt or opening a session sets nothing.
 - `src/session/open.rs` (its own tests): model changes asked for during a pending one (the
-  waiting one is still sent after a failure, and not when the session already has it), and
-  a model confirmed during a mode change leaving the destination mode's memory alone.
+  waiting one is still sent after a failure, and not when the session already has it), a
+  model confirmed during a mode change leaving the destination mode's memory alone, and the
+  automatic reconnect gate (`may_retry`: 30 s, `retryAfterMs`, both, a clock gone back).
+- Detached remote sessions: `RemoteLink::parse` in `src/session.rs` (`undo_tests`);
+  `src/session/view_tests.rs` (a detached reload keeps the controls);
+  `src/store/open_tests.rs` (a model change or a prompt that succeeds clears the detached
+  state, a failed change keeps it, automatic reconnects spaced by an injected clock);
+  `detached_tests` in `src/ui/session_view.rs` (the notice, Reconnect by mouse and keyboard,
+  window activation and its gates).
 - `src/ui/mode_follow_tests.rs`: a session's model follows its mode, driven through
   `SessionPane::cycle_session_mode` against the store's fake RPC (change `gpui-mode-models`):
   the model request waits for the mode's confirmation, a mode without a model keeps the
@@ -175,9 +218,9 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
 
 | File | Purpose |
 |------|---------|
-| `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind`, `ToolCall`) and the session module root. |
-| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`). |
-| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, turn tables, option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
+| `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind`, `ToolCall`), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
+| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`); reconnecting a detached remote session (`ReconnectOrigin`, `may_retry`, `note_owner_reached`). |
+| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, loads (`remote_link`; an empty options list keeps the controls), turn tables, option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
 | `../src/session/projection.rs` | Incremental projection of `SessionCore` turns into `Item` rows. |
 | `../src/session/overlay.rs` | Client-only session state the reducer leaves out. |
 

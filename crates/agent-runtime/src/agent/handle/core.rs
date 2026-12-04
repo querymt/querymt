@@ -595,6 +595,23 @@ impl LocalAgentHandle {
             meta.insert("nodeLabel".into(), serde_json::json!(bookmark.peer_label));
             meta.insert("cwd".into(), serde_json::json!(bookmark.cwd));
             meta.insert("title".into(), serde_json::json!(bookmark.title));
+            // Next to the session access state the app reads under `querymt`.
+            let attachment = crate::agent::handle::model_registry::RemoteAttachmentMeta::new(
+                opened.attachment,
+                bookmark.node_id.clone(),
+                (!bookmark.peer_label.is_empty()).then(|| bookmark.peer_label.clone()),
+            );
+            match serde_json::to_value(attachment) {
+                Ok(value) => {
+                    meta.entry(crate::acp::shared::QUERYMT_META_NAMESPACE)
+                        .or_insert_with(|| serde_json::json!({}))
+                        .as_object_mut()
+                        .map(|querymt| querymt.insert("remoteAttachment".into(), value));
+                }
+                Err(error) => {
+                    tracing::warn!(session_id, %error, "could not serialize remote attachment state");
+                }
+            }
             if let Some(profile) = opened.profile {
                 meta.insert(
                     "profileId".into(),

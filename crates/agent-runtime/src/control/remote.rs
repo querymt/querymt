@@ -138,7 +138,7 @@ fn remote_attach_info(
     RemoteSessionAttachInfo {
         session_id,
         node_id,
-        attached: opened.attached,
+        attached: opened.attachment.is_attached(),
         config_options,
         profile_id: profile
             .as_ref()
