@@ -5,8 +5,10 @@ use parking_lot::Mutex;
 use querymt_agent_core::session::domain::{ForkInfo, ForkOrigin, ForkPointType};
 use querymt_agent_core::session::error::{SessionError, SessionResult};
 use querymt_agent_core::session::repository::SessionRepository;
-use querymt_agent_core::session::store::Session;
-use rusqlite::{Connection, OptionalExtension, params};
+use querymt_agent_core::session::store::{
+    GeneratedTitleMode, Session, SessionTitleMutation, SessionTitleState,
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -246,23 +248,102 @@ impl SessionRepository for SqliteSessionRepository {
         session_id: &str,
         name: Option<String>,
     ) -> SessionResult<String> {
-        let session_id = session_id.to_string();
-        let updated_at = format_rfc3339(&OffsetDateTime::now_utc());
-        let updated_at_for_write = updated_at.clone();
+        Ok(self
+            .set_manual_session_title(session_id, name)
+            .await?
+            .state
+            .updated_at)
+    }
 
+    fn supports_session_titles(&self) -> bool {
+        true
+    }
+
+    async fn get_session_title_state(
+        &self,
+        session_id: &str,
+    ) -> SessionResult<Option<SessionTitleState>> {
+        let session_id = session_id.to_owned();
+        self.run_blocking(move |conn| read_title_state(conn, &session_id))
+            .await
+    }
+
+    async fn set_manual_session_title(
+        &self,
+        session_id: &str,
+        name: Option<String>,
+    ) -> SessionResult<SessionTitleMutation> {
+        let id = session_id.to_owned();
         self.run_blocking(move |conn| {
-            let affected = conn.execute(
-                "UPDATE sessions SET name = ?, updated_at = ? WHERE public_id = ?",
-                params![name, updated_at_for_write, session_id],
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let Some(before) = read_title_state(&tx, &id)? else {
+                return Ok(None);
+            };
+            let now = format_rfc3339(&OffsetDateTime::now_utc());
+            tx.execute(
+                "UPDATE sessions SET name = ?, updated_at = ?, title_revision = title_revision + 1
+                 WHERE public_id = ?",
+                params![name, now, id],
             )?;
-            if affected == 0 {
-                return Err(rusqlite::Error::QueryReturnedNoRows);
-            }
-            Ok(())
+            let mutation = title_mutation(&tx, &id, before)?;
+            tx.commit()?;
+            Ok(Some(mutation))
         })
-        .await?;
+        .await?
+        .ok_or_else(|| SessionError::SessionNotFound(session_id.to_owned()))
+    }
 
-        Ok(updated_at)
+    async fn claim_automatic_session_title(&self, session_id: &str) -> SessionResult<Option<u64>> {
+        let id = session_id.to_owned();
+        self.run_blocking(move |conn| {
+            conn.query_row(
+                "UPDATE sessions SET automatic_title_claimed = 1
+                 WHERE public_id = ? AND automatic_title_claimed = 0
+                 RETURNING CASE WHEN name IS NULL AND generated_title IS NULL THEN title_revision END",
+                [&id],
+                |row| row.get::<_, Option<i64>>(0)?.map(|value| title_revision(0, value)).transpose(),
+            ).optional().map(Option::flatten)
+        }).await
+    }
+
+    async fn commit_generated_session_title(
+        &self,
+        session_id: &str,
+        expected_revision: u64,
+        title: String,
+        mode: GeneratedTitleMode,
+    ) -> SessionResult<Option<SessionTitleMutation>> {
+        let Ok(expected_revision) = i64::try_from(expected_revision) else {
+            return Ok(None);
+        };
+        let id = session_id.to_owned();
+        self.run_blocking(move |conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let Some(before) = read_title_state(&tx, &id)? else { return Ok(None) };
+            let changed = match mode {
+                GeneratedTitleMode::Automatic => tx.execute(
+                    "UPDATE sessions SET generated_title = ?1, title_revision = title_revision + 1
+                     WHERE public_id = ?2 AND title_revision = ?3 AND automatic_title_claimed = 1
+                       AND name IS NULL AND generated_title IS NULL",
+                    params![title, id, expected_revision],
+                )?,
+                GeneratedTitleMode::Replace => {
+                    let now = format_rfc3339(&OffsetDateTime::now_utc());
+                    tx.execute(
+                        "UPDATE sessions SET generated_title = ?1, title_revision = title_revision + 1,
+                             name = NULL, updated_at = ?4
+                         WHERE public_id = ?2 AND title_revision = ?3",
+                        params![title, id, expected_revision, now],
+                    )?
+                }
+            };
+            if changed == 0 {
+                return Ok(None);
+            }
+            let mutation = title_mutation(&tx, &id, before)?;
+            tx.commit()?;
+            Ok(Some(mutation))
+        }).await
     }
 
     async fn set_session_cwd(
@@ -437,6 +518,52 @@ impl SessionRepository for SqliteSessionRepository {
         })
         .await
     }
+}
+
+pub(super) fn project_session_title(title: Option<String>, is_fallback: bool) -> Option<String> {
+    if is_fallback {
+        title.map(|summary| {
+            querymt_agent_core::session::projection::truncate_with_ellipsis(&summary, 80)
+        })
+    } else {
+        title
+    }
+}
+
+fn title_revision(column: usize, value: i64) -> rusqlite::Result<u64> {
+    u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
+}
+
+fn read_title_state(
+    conn: &Connection,
+    session_id: &str,
+) -> rusqlite::Result<Option<SessionTitleState>> {
+    conn.query_row(
+        "SELECT t.title, t.is_fallback, s.updated_at, s.title_revision
+         FROM sessions s JOIN session_titles t ON t.id = s.id WHERE s.public_id = ?",
+        [session_id],
+        |row| {
+            Ok(SessionTitleState {
+                title: project_session_title(row.get(0)?, row.get(1)?),
+                updated_at: row.get(2)?,
+                revision: title_revision(3, row.get(3)?)?,
+            })
+        },
+    )
+    .optional()
+}
+
+fn title_mutation(
+    conn: &Connection,
+    id: &str,
+    before: SessionTitleState,
+) -> rusqlite::Result<SessionTitleMutation> {
+    let state = read_title_state(conn, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    Ok(SessionTitleMutation {
+        title_changed: before.title != state.title,
+        activity_changed: before.updated_at != state.updated_at,
+        state,
+    })
 }
 
 fn normalize_session_cwd(cwd: &Path) -> SessionResult<PathBuf> {

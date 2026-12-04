@@ -29,7 +29,7 @@
         "crates/agent-services/src/session/pruning.rs": "sha256-v1:47746eb010844d152cdc96505bdd0c204c306f015771ad50351145e26b3b90c6",
         "crates/agent-services/src/session/run_lease.rs": "sha256-v1:affaef1a74bad61fe1a93ac855e9c2e8d6c38f2d5e9ff908dca3f17aee0a4014"
       },
-      "text": "sha256-v1:9a258ec78fe4bec048514fd052ff26d37749df7b777ea8e5d45bc468f7f24bac"
+      "text": "sha256-v1:439eea661f38eb05fe5f04fe64938101f6bdcfafc34fa6b68ab68128b382996c"
     },
     "section:[\"Session storage and history\",\"Three compaction layers\"]": {
       "dependencies": {

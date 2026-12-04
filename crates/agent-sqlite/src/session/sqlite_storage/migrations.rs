@@ -205,7 +205,54 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         version: "0042_workspace_result_publisher",
         apply: migration_0042_workspace_result_publisher,
     },
+    Migration {
+        version: "0043_session_titles",
+        apply: migration_0043_session_titles,
+    },
 ];
+
+fn migration_0043_session_titles(conn: &mut Connection) -> Result<(), rusqlite::Error> {
+    let tx = conn.transaction()?;
+    let columns = {
+        let mut stmt = tx.prepare("PRAGMA table_info(sessions)")?;
+        stmt.query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<HashSet<_>, _>>()?
+    };
+    for (name, ddl) in [
+        (
+            "generated_title",
+            "ALTER TABLE sessions ADD COLUMN generated_title TEXT",
+        ),
+        (
+            "title_revision",
+            "ALTER TABLE sessions ADD COLUMN title_revision INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "automatic_title_claimed",
+            "ALTER TABLE sessions ADD COLUMN automatic_title_claimed INTEGER NOT NULL DEFAULT 0",
+        ),
+    ] {
+        if !columns.contains(name) {
+            tx.execute(ddl, [])?;
+        }
+    }
+
+    tx.execute_batch(
+        "DROP TRIGGER IF EXISTS sessions_ai;
+         DROP TRIGGER IF EXISTS sessions_au;
+         DROP TRIGGER IF EXISTS sessions_ad;
+         DROP TABLE IF EXISTS sessions_fts;
+         DROP VIEW IF EXISTS session_titles;",
+    )?;
+    tx.execute("UPDATE sessions SET automatic_title_claimed = 1", [])?;
+    tx.execute_batch(schema::SESSION_TITLE_SEARCH_DDL)?;
+    tx.execute_batch(
+        "INSERT INTO sessions_fts(rowid, public_id, cwd, title)
+         SELECT s.id, s.public_id, s.cwd, t.title
+         FROM sessions s JOIN session_titles t ON t.id = s.id;",
+    )?;
+    tx.commit()
+}
 
 /// Record which delegation published each retained result, so a result
 /// published by a delegation that ran by handoff is accepted on that run's

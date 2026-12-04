@@ -31,6 +31,17 @@ entities (tasks, intents, decisions, progress, artifacts, delegations) are defin
 schedules in `crates/agent-core/src/session/domain_schedule.rs`, and they are persisted by the
 `crates/agent-sqlite/src/session/repo_*.rs` repositories.
 
+SQLite session titles are an optional `SessionStore` capability. The effective title is the
+manual `sessions.name`, then `generated_title`, then a clipped excerpt of the earliest intent
+snapshot. The `session_titles` view in `crates/agent-sqlite/src/session/schema.rs` supplies this
+precedence to title reads, list projections and FTS indexing. Manual reset only clears the
+manual name; it never changes the generated title or planning intent. Every manual write
+advances the title revision, even if the effective title is unchanged. Generated writes compare
+against that revision, and the automatic claim and write leave conversation activity unchanged.
+Migration `0043_session_titles` claims existing sessions so they are not automatically backfilled.
+Local ACP loads and replay read the current title from storage, not from historical title patches.
+The runtime publishes committed title and activity changes through `session_info_update`.
+
 ## Three compaction layers
 
 1. **Tool output truncation** cuts one tool result before it is stored (see the tool
