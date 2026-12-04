@@ -3,21 +3,15 @@
 //!
 //! ## How it works
 //!
-//! 1. **`register_actor`:** delegates to the inner `MeshHandle` *and* stores
-//!    the name in a shared `RegistrationEntry` list so `RegistryExchangeActor`
-//!    can serve it to peers on demand.
+//! 1. **`register_actor`:** delegates to the inner `MeshHandle`.
 //!
-//! 2. **On peer discovery (mDNS `Discovered`):** looks up the new peer's
-//!    `RegistryExchangeActor`, calls `GetRegistrations`, and for each entry
-//!    pre-warms the cache with a Kademlia lookup.
-//!
-//! 3. **`lookup_actor` (via `DynMeshTransport` concrete methods):** checks the
+//! 2. **`lookup_actor` (via `DynMeshTransport` concrete methods):** checks the
 //!    local `HashMap<String, CachedEntry>` first.  On hit, returns the cloned
 //!    `RemoteActorRef` (zero network calls).  On miss, falls back to the inner
 //!    `MeshHandle` (which already has Phase 1b retry built-in) and caches the
 //!    result.
 //!
-//! 4. **On peer expiry (mDNS `Expired`):** evicts all cache entries for that
+//! 3. **On peer expiry (mDNS `Expired`):** evicts all cache entries for that
 //!    peer (determined by `RemoteActorRef::id().peer_id()`).
 //!
 //! ## Cache representation
@@ -40,13 +34,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use kameo::actor::{ActorRef, RemoteActorRef, Spawn};
+use kameo::actor::{ActorRef, RemoteActorRef};
 use libp2p::PeerId;
 use tokio::sync::broadcast;
-use tracing::Instrument;
 
 use super::mesh::{MeshHandle, PeerEvent};
-use super::registry_exchange::{GetRegistrations, RegistrationEntry, RegistryExchangeActor};
 
 // ── Cache entry ───────────────────────────────────────────────────────────────
 
@@ -68,46 +60,20 @@ pub struct CachedMeshTransport {
     inner: Arc<MeshHandle>,
     /// name → list of cached refs (one per peer that registered under that name)
     cache: Arc<RwLock<HashMap<String, Vec<CachedEntry>>>>,
-    /// Local registration table, shared with `RegistryExchangeActor`.
-    local_registrations: Arc<RwLock<Vec<RegistrationEntry>>>,
 }
 
 impl CachedMeshTransport {
     /// Create a `CachedMeshTransport` wrapping `handle`.
     ///
-    /// Spawns a `RegistryExchangeActor`, registers it in the DHT, and starts
-    /// a background task that:
-    /// * pre-warms the cache whenever mDNS discovers a new peer.
-    /// * evicts stale entries when a peer's mDNS record expires.
+    /// Starts a background task that evicts stale entries when a peer's mDNS
+    /// record expires.
     pub async fn new(handle: MeshHandle) -> Self {
-        let local_registrations: Arc<RwLock<Vec<RegistrationEntry>>> =
-            Arc::new(RwLock::new(Vec::new()));
         let cache: Arc<RwLock<HashMap<String, Vec<CachedEntry>>>> =
             Arc::new(RwLock::new(HashMap::new()));
-
-        // Spawn and register the RegistryExchangeActor.
-        let exchange_actor = RegistryExchangeActor::new(Arc::clone(&local_registrations));
-        let exchange_ref = RegistryExchangeActor::spawn(exchange_actor);
-        let exchange_dht_name = RegistryExchangeActor::dht_name(handle.peer_id());
-        {
-            let reg_span = tracing::info_span!(
-                "remote.cached_transport.register_exchange",
-                dht_name = %exchange_dht_name
-            );
-            handle
-                .register_actor(exchange_ref, exchange_dht_name.clone())
-                .instrument(reg_span)
-                .await;
-        }
-        log::info!(
-            "CachedMeshTransport: RegistryExchangeActor registered as '{}'",
-            exchange_dht_name
-        );
 
         let transport = Self {
             inner: Arc::new(handle),
             cache: Arc::clone(&cache),
-            local_registrations,
         };
 
         // Start background task for cache maintenance.
@@ -198,19 +164,11 @@ impl CachedMeshTransport {
 
     fn spawn_cache_maintenance_task(&self) {
         let mut rx = self.inner.subscribe_peer_events();
-        let inner = Arc::clone(&self.inner);
         let cache = Arc::clone(&self.cache);
 
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {
-                    Ok(PeerEvent::Discovered(peer_id)) => {
-                        let inner2 = Arc::clone(&inner);
-                        let cache2 = Arc::clone(&cache);
-                        tokio::spawn(async move {
-                            prewarm_cache_for_peer(&inner2, &cache2, peer_id).await;
-                        });
-                    }
                     Ok(PeerEvent::Expired(peer_id)) => {
                         // Evict all cache entries for this peer.
                         {
@@ -241,138 +199,6 @@ impl CachedMeshTransport {
     }
 }
 
-/// Pre-warm the cache for a newly discovered peer.
-///
-/// 1. Looks up the peer's `RegistryExchangeActor` in the DHT.
-/// 2. Calls `GetRegistrations` to retrieve all actor names registered there.
-/// 3. For each name, does a Kademlia lookup (Phase 1b retry included) and
-///    stores the resulting `RemoteActorRef` in `cache`.
-///
-/// Only `ProviderHostActor` and `RemoteNodeManager` are pre-warmed here
-/// because those are the actors that suffer most from cold-lookup latency.
-/// Extending to more types is straightforward but increases startup chatter.
-async fn prewarm_cache_for_peer(
-    handle: &MeshHandle,
-    cache: &Arc<RwLock<HashMap<String, Vec<CachedEntry>>>>,
-    peer_id: PeerId,
-) {
-    use super::node_manager::RemoteNodeManager;
-    use querymt_remote::ProviderHostActor;
-
-    let exchange_name = RegistryExchangeActor::dht_name(&peer_id);
-    let exchange_ref = match handle
-        .lookup_actor::<RegistryExchangeActor>(&exchange_name)
-        .await
-    {
-        Ok(Some(r)) => r,
-        Ok(None) => {
-            log::debug!(
-                "CachedMeshTransport: no RegistryExchangeActor on peer {} (old node?)",
-                peer_id
-            );
-            return;
-        }
-        Err(e) => {
-            log::debug!(
-                "CachedMeshTransport: RegistryExchangeActor lookup failed for {}: {}",
-                peer_id,
-                e
-            );
-            return;
-        }
-    };
-
-    let registrations: Vec<RegistrationEntry> = match exchange_ref
-        .ask::<GetRegistrations>(&GetRegistrations)
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            log::debug!(
-                "CachedMeshTransport: GetRegistrations failed for {}: {}",
-                peer_id,
-                e
-            );
-            return;
-        }
-    };
-
-    log::info!(
-        "CachedMeshTransport: pre-warming cache for peer {} ({} entries)",
-        peer_id,
-        registrations.len()
-    );
-
-    for entry in &registrations {
-        let name = &entry.dht_name;
-
-        // Detect actor type from the DHT name prefix and pre-warm accordingly.
-        if name.starts_with("provider_host::") {
-            match handle.lookup_actor::<ProviderHostActor>(name).await {
-                Ok(Some(r)) => {
-                    insert_into_cache(cache, name, Some(peer_id), r);
-                    log::debug!(
-                        "CachedMeshTransport: pre-warmed ProviderHostActor '{}'",
-                        name
-                    );
-                }
-                Ok(None) => {
-                    log::debug!(
-                        "CachedMeshTransport: ProviderHostActor '{}' not found in DHT",
-                        name
-                    );
-                }
-                Err(e) => {
-                    log::debug!(
-                        "CachedMeshTransport: ProviderHostActor '{}' lookup error: {}",
-                        name,
-                        e
-                    );
-                }
-            }
-        } else if name.starts_with("node_manager") {
-            match handle.lookup_actor::<RemoteNodeManager>(name).await {
-                Ok(Some(r)) => {
-                    insert_into_cache(cache, name, Some(peer_id), r);
-                    log::debug!(
-                        "CachedMeshTransport: pre-warmed RemoteNodeManager '{}'",
-                        name
-                    );
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    log::debug!(
-                        "CachedMeshTransport: RemoteNodeManager '{}' lookup error: {}",
-                        name,
-                        e
-                    );
-                }
-            }
-        }
-        // Other actor types (session, stream_rx, event_relay) are ephemeral
-        // or session-scoped — not worth pre-warming.
-    }
-}
-
-/// Helper to insert a `RemoteActorRef<A>` into the cache map.
-fn insert_into_cache<A: kameo::Actor + kameo::remote::RemoteActor + 'static + Send + Sync>(
-    cache: &Arc<RwLock<HashMap<String, Vec<CachedEntry>>>>,
-    name: &str,
-    peer_id: Option<PeerId>,
-    r: RemoteActorRef<A>,
-) {
-    let entry = CachedEntry {
-        peer_id,
-        ref_any: Arc::new(r) as Arc<dyn Any + Send + Sync>,
-        cached_at: Instant::now(),
-    };
-    cache
-        .write()
-        .entry(name.to_string())
-        .or_default()
-        .push(entry);
-}
-
 // ── CachedDynMeshTransport — public façade ────────────────────────────────────
 
 /// Public wrapper that exposes the same interface as [`DynMeshTransport`] but
@@ -385,7 +211,7 @@ pub struct CachedDynMeshTransport {
 }
 
 impl CachedDynMeshTransport {
-    /// Wrap a [`MeshHandle`] with a pre-warming cache layer.
+    /// Wrap a [`MeshHandle`] with a cache layer.
     pub async fn new(handle: MeshHandle) -> Self {
         Self {
             cached: Arc::new(CachedMeshTransport::new(handle).await),
@@ -414,20 +240,10 @@ impl CachedDynMeshTransport {
     where
         A: kameo::Actor + kameo::remote::RemoteActor,
     {
-        let name = name.into();
-        // Record in local registration table for RegistryExchangeActor.
-        let actor_seq_id = actor_ref.id().sequence_id();
-        let entry = RegistrationEntry {
-            dht_name: name.clone(),
-            actor_sequence_id: actor_seq_id,
-        };
-        {
-            let mut reg = self.cached.local_registrations.write();
-            if !reg.iter().any(|e| e.dht_name == name) {
-                reg.push(entry);
-            }
-        }
-        self.cached.inner.register_actor(actor_ref, name).await
+        self.cached
+            .inner
+            .register_actor(actor_ref, name.into())
+            .await
     }
 
     /// Look up a [`ProviderHostActor`] — cache-first.

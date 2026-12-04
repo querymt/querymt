@@ -14,7 +14,6 @@ use crate::mesh_events::MeshEvent;
 use crate::mesh_ingress::{InboundRouter, SharingCallError, SharingRequest, SharingResponse};
 use crate::mesh_routes::{MeshRoute, RouteTable};
 use crate::mesh_runtime_support::{DialReason, SwarmCommand};
-use crate::peer_access::SharingProtocol;
 use crate::peer_access::quota::QuotaStore;
 use crate::{
     InviteError, InviteGrant, InvitePermissions, InviteStore, MeshScopeId, MeshStateStore,
@@ -45,7 +44,7 @@ pub enum RemoteLookupError {
 }
 
 type PeerNodeResolver = Arc<
-    dyn Fn(&MeshHandle, &str) -> Pin<Box<dyn Future<Output = Option<NodeId>> + Send>> + Send + Sync,
+    dyn Fn(&MeshEgress, &str) -> Pin<Box<dyn Future<Output = Option<NodeId>> + Send>> + Send + Sync,
 >;
 
 #[derive(Clone)]
@@ -54,8 +53,12 @@ pub(crate) struct MeshPolicy {
     pub(crate) store: Arc<dyn QuotaStore>,
 }
 
+/// Everything a mesh node does that does not need its access policy: outbound
+/// asks, actor registration and lookup, peer identity, routes, scopes and peer
+/// events. A handler registered on the [`InboundRouter`] holds this type, so it
+/// does not keep the router alive through a reference cycle.
 #[derive(Clone)]
-pub struct MeshHandle {
+pub struct MeshEgress {
     peer_id: PeerId,
     pub(crate) peer_events_tx: broadcast::Sender<MeshEvent>,
     routes: Arc<RouteTable>,
@@ -73,14 +76,147 @@ pub struct MeshHandle {
     pub(crate) catalog_refresh_generation: Arc<std::sync::atomic::AtomicU64>,
     peer_node_resolver: Option<PeerNodeResolver>,
     pub(crate) iroh_diagnostics: crate::iroh_diagnostics::IrohDiagnostics,
-    known_sharing: Arc<RwLock<std::collections::HashSet<PeerId>>>,
-    pub(crate) policy: Option<MeshPolicy>,
-    pub(crate) sharing_enabled: bool,
+    /// The node's own router, for requests the node sends to itself (tests).
+    #[cfg(any(test, feature = "test-support"))]
+    loopback: Arc<std::sync::OnceLock<Weak<InboundRouter>>>,
+}
+
+/// A mesh node: its [`MeshEgress`] and the access policy that decides every
+/// protected inbound request.
+#[derive(Clone)]
+pub struct MeshHandle {
+    pub(crate) egress: MeshEgress,
+    pub(crate) policy: MeshPolicy,
+}
+
+impl std::ops::Deref for MeshHandle {
+    type Target = MeshEgress;
+
+    fn deref(&self) -> &MeshEgress {
+        &self.egress
+    }
 }
 
 impl std::fmt::Debug for MeshHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MeshHandle")
+        std::fmt::Debug::fmt(&self.egress, f)
+    }
+}
+
+impl MeshHandle {
+    pub(crate) fn with_policy(egress: MeshEgress, policy: MeshPolicy) -> Self {
+        #[cfg(any(test, feature = "test-support"))]
+        let _ = egress.loopback.set(Arc::downgrade(&policy.router));
+        Self { egress, policy }
+    }
+
+    /// A handle over an in-memory policy, for tests that need no real store.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_for_test(
+        peer_id: PeerId,
+        peer_events_tx: broadcast::Sender<MeshEvent>,
+        routes: Arc<RouteTable>,
+        local_hostname: String,
+        re_register_fns: Arc<RwLock<HashMap<String, ReRegisterFn>>>,
+        keypair: libp2p::identity::Keypair,
+        invite_store: Option<Arc<RwLock<InviteStore>>>,
+        mesh_state_store: Option<Arc<RwLock<MeshStateStore>>>,
+        transport_mode: MeshTransportMode,
+        swarm_cmd_tx: mpsc::UnboundedSender<SwarmCommand>,
+        stream_reconnect_grace: std::time::Duration,
+    ) -> Self {
+        let store: Arc<dyn QuotaStore> =
+            Arc::new(crate::MeshAccessStore::new(MeshStateStore::in_memory()));
+        let router = Arc::new(InboundRouter::new(peer_id, store.clone()));
+        Self::with_policy(
+            MeshEgress::new(
+                peer_id,
+                peer_events_tx,
+                routes,
+                local_hostname,
+                re_register_fns,
+                keypair,
+                invite_store,
+                mesh_state_store,
+                transport_mode,
+                swarm_cmd_tx,
+                stream_reconnect_grace,
+            ),
+            MeshPolicy { router, store },
+        )
+    }
+
+    /// A handle over an in-memory policy whose own identity is `peer` and that
+    /// may send sharing requests to itself with Full access: the requests are
+    /// delivered to its own router, as if a peer with this identity sent them.
+    #[cfg(test)]
+    pub(crate) async fn new_loopback_for_test(peer: PeerId) -> Self {
+        let mesh = Self::new_for_test(
+            peer,
+            broadcast::channel(8).0,
+            Arc::new(RouteTable::new(std::time::Duration::from_secs(60))),
+            "loopback-fixture".into(),
+            Default::default(),
+            libp2p::identity::Keypair::generate_ed25519(),
+            None,
+            None,
+            MeshTransportMode::Lan,
+            mpsc::unbounded_channel().0,
+            std::time::Duration::from_secs(5),
+        );
+        mesh.grant_full_to_self().await;
+        mesh
+    }
+
+    /// Give this node Full access to itself (see [`Self::new_loopback_for_test`]).
+    #[cfg(test)]
+    pub(crate) async fn grant_full_to_self(&self) {
+        let key = crate::peer_access::PeerGrantKey {
+            host: crate::NodeId::from_peer_id(*self.peer_id()),
+            peer: crate::NodeId::from_peer_id(*self.peer_id()),
+        };
+        let revision = self.policy.store.grant(&key).await.unwrap().revision;
+        self.policy
+            .store
+            .replace_grant(&key, revision, crate::peer_access::PeerGrant::Full)
+            .await
+            .unwrap();
+    }
+
+    pub fn with_peer_node_resolver(mut self, resolver: PeerNodeResolver) -> Self {
+        self.egress = self.egress.with_peer_node_resolver(resolver);
+        self
+    }
+
+    /// The guarded route registry for local resource exports.
+    pub fn inbound_router(&self) -> &Arc<InboundRouter> {
+        &self.policy.router
+    }
+
+    /// The host's policy store.
+    pub fn quota_store(&self) -> &Arc<dyn QuotaStore> {
+        &self.policy.store
+    }
+
+    /// An outbound handle that can be retained by a registered ingress handler
+    /// without keeping the ingress router alive through a reference cycle.
+    pub fn sharing_egress(&self) -> MeshEgress {
+        self.egress.clone()
+    }
+
+    /// Whether these handles use the same local registration owner.
+    pub fn same_export_runtime(&self, other: &Self) -> bool {
+        Arc::ptr_eq(
+            &self.egress.registration_states,
+            &other.egress.registration_states,
+        ) && Arc::ptr_eq(&self.policy.router, &other.policy.router)
+    }
+}
+
+impl std::fmt::Debug for MeshEgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeshEgress")
             .field("peer_id", &self.peer_id)
             .field("local_hostname", &self.local_hostname)
             .field("re_register_fns_count", &self.re_register_fns.read().len())
@@ -91,7 +227,7 @@ impl std::fmt::Debug for MeshHandle {
     }
 }
 
-impl MeshHandle {
+impl MeshEgress {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         peer_id: PeerId,
@@ -124,9 +260,8 @@ impl MeshHandle {
             catalog_refresh_generation: Default::default(),
             peer_node_resolver: None,
             iroh_diagnostics: Default::default(),
-            known_sharing: Default::default(),
-            policy: None,
-            sharing_enabled: false,
+            #[cfg(any(test, feature = "test-support"))]
+            loopback: Default::default(),
         }
     }
 
@@ -144,66 +279,19 @@ impl MeshHandle {
         &self.peer_id
     }
 
-    /// The guarded route registry for local resource exports.
-    pub fn inbound_router(&self) -> Option<&Arc<InboundRouter>> {
-        self.policy.as_ref().map(|policy| &policy.router)
-    }
-
-    /// The host's policy store, when this mesh was bootstrapped with one.
-    pub fn quota_store(&self) -> Option<&Arc<dyn QuotaStore>> {
-        self.policy.as_ref().map(|policy| &policy.store)
-    }
-
-    /// An outbound handle that can be retained by a registered ingress handler
-    /// without keeping the ingress router alive through a reference cycle.
-    pub fn sharing_egress(&self) -> Self {
-        let mut egress = self.clone();
-        egress.policy = None;
-        egress
-    }
-
-    /// Probe the remote transport without performing a protected operation.
-    /// Once a peer has negotiated v1 it cannot silently downgrade in this runtime.
-    pub async fn sharing_protocol(
-        &self,
-        peer: PeerId,
-    ) -> Result<SharingProtocol, SharingCallError> {
+    /// Probe whether the peer speaks the sharing protocol, without performing a
+    /// protected operation. `Ok(false)` means the peer's libp2p negotiation found
+    /// no common protocol: its node runs an incompatible build.
+    pub async fn sharing_protocol(&self, peer: PeerId) -> Result<bool, SharingCallError> {
         match self.sharing_exchange(peer, SharingRequest::Probe).await {
-            Ok(SharingResponse::Supported) => {
-                self.known_sharing.write().insert(peer);
-                Ok(SharingProtocol::V1)
-            }
+            Ok(SharingResponse::Supported) => Ok(true),
             Ok(_) => Err(SharingCallError::UnexpectedReply),
-            Err(SharingCallError::UnsupportedProtocol)
-                if !self.known_sharing.read().contains(&peer) =>
-            {
-                Ok(SharingProtocol::Legacy)
-            }
+            Err(SharingCallError::UnsupportedProtocol) => Ok(false),
             Err(error) => Err(error),
         }
     }
 
-    /// Select the protocol on a guarded mesh. An older local runtime has only
-    /// the legacy transport; it cannot negotiate v1.
-    pub async fn select_sharing_protocol(
-        &self,
-        peer: PeerId,
-        timeout: Duration,
-    ) -> Result<SharingProtocol, SharingCallError> {
-        if !self.sharing_enabled {
-            return Ok(SharingProtocol::Legacy);
-        }
-        if self.known_sharing.read().contains(&peer) {
-            return Ok(SharingProtocol::V1);
-        }
-        tokio::time::timeout(timeout, self.sharing_protocol(peer))
-            .await
-            .map_err(|_| {
-                SharingCallError::Transport(libp2p::request_response::OutboundFailure::Timeout)
-            })?
-    }
-
-    /// Send a grant-aware operation. Errors never fall back to the legacy route.
+    /// Send a grant-aware operation.
     pub async fn sharing_call(
         &self,
         peer: PeerId,
@@ -213,10 +301,7 @@ impl MeshHandle {
             .sharing_exchange(peer, SharingRequest::Actor(Box::new(request)))
             .await?
         {
-            SharingResponse::Actor(result) => {
-                self.known_sharing.write().insert(peer);
-                result.map_err(SharingCallError::from)
-            }
+            SharingResponse::Actor(result) => result.map_err(SharingCallError::from),
             SharingResponse::Supported | SharingResponse::Trust(_) | SharingResponse::TrustBusy => {
                 Err(SharingCallError::UnexpectedReply)
             }
@@ -228,6 +313,24 @@ impl MeshHandle {
         peer: PeerId,
         request: SharingRequest,
     ) -> Result<SharingResponse, SharingCallError> {
+        // A node cannot dial itself. Tests that simulate several nodes in one
+        // process deliver a request to the node's own router, as the protocol
+        // would deliver it from a peer with this node's identity.
+        #[cfg(any(test, feature = "test-support"))]
+        if peer == self.peer_id
+            && let Some(router) = self.loopback.get().and_then(Weak::upgrade)
+        {
+            return match request {
+                SharingRequest::Probe => Ok(SharingResponse::Supported),
+                SharingRequest::Actor(request) => {
+                    use crate::mesh_ingress::MeshIngress;
+                    Ok(SharingResponse::Actor(
+                        router.handle_v1(peer, *request).await,
+                    ))
+                }
+                SharingRequest::Trust(_) => Err(SharingCallError::Unavailable),
+            };
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.swarm_cmd_tx
             .send(SwarmCommand::Sharing { peer, request, tx })
@@ -348,16 +451,6 @@ impl MeshHandle {
         })
     }
 
-    /// Whether these handles use the same local registration owner.
-    pub fn same_export_runtime(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.registration_states, &other.registration_states)
-            && match (self.inbound_router(), other.inbound_router()) {
-                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-                (None, None) => true,
-                _ => false,
-            }
-    }
-
     pub async fn lookup_actor<A>(
         &self,
         name: impl Into<String>,
@@ -462,7 +555,7 @@ impl MeshHandle {
         self.routes.peer_ids()
     }
 
-    pub fn set_config_scopes(&mut self, scopes: Vec<MeshScopeId>) {
+    pub fn set_config_scopes(&self, scopes: Vec<MeshScopeId>) {
         let mut guard = self.config_scopes.write();
         *guard = scopes;
         guard.sort_by_key(|s| s.to_string());
@@ -721,7 +814,7 @@ mod tests {
         mode: MeshTransportMode,
     ) -> (
         tempfile::TempDir,
-        MeshHandle,
+        MeshEgress,
         broadcast::Receiver<MeshEvent>,
         mpsc::UnboundedReceiver<SwarmCommand>,
     ) {
@@ -742,7 +835,7 @@ mod tests {
         let re_register_fns = Arc::new(RwLock::new(HashMap::new()));
         let (swarm_cmd_tx, swarm_cmd_rx) = mpsc::unbounded_channel();
 
-        let mesh = MeshHandle::new(
+        let mesh = MeshEgress::new(
             peer_id,
             peer_events_tx,
             routes,
@@ -759,149 +852,148 @@ mod tests {
         (dir, mesh, peer_events_rx, swarm_cmd_rx)
     }
 
-    #[tokio::test]
-    async fn failure_does_not_trigger_a_legacy_downgrade() {
-        let (_dir, mut mesh, _events, mut commands) = test_mesh_with_stores(MeshTransportMode::Lan);
-        mesh.sharing_enabled = true;
-        let peer = PeerId::random();
-        let exchange = tokio::spawn(async move {
-            for result in [
-                Err(SharingCallError::Transport(
-                    libp2p::request_response::OutboundFailure::Timeout,
-                )),
-                Ok(SharingResponse::Supported),
-                Err(SharingCallError::UnsupportedProtocol),
-            ] {
-                let Some(SwarmCommand::Sharing {
-                    peer: target,
-                    request: SharingRequest::Probe,
-                    tx,
-                }) = commands.recv().await
-                else {
-                    panic!("expected a mesh capability probe");
-                };
-                assert_eq!(target, peer);
-                tx.send(result).unwrap();
+    #[derive(kameo::Actor)]
+    struct CountingFixture;
+    impl kameo::remote::RemoteActor for CountingFixture {
+        const REMOTE_ID: &'static str = "test::counting_fixture";
+    }
+    impl kameo::remote::RemoteMessage<String> for CountingFixture {
+        const REMOTE_ID: &'static str = "test::counting_fixture::ask";
+    }
+
+    /// A reference to an actor on `peer`, without any lookup.
+    fn remote_fixture(peer: PeerId) -> kameo::actor::RemoteActorRef<CountingFixture> {
+        rmp_serde::from_slice(
+            &rmp_serde::to_vec(&(kameo::actor::ActorId::new_with_peer_id(7, peer),)).unwrap(),
+        )
+        .unwrap()
+    }
+
+    /// Answer every command with `reply` and count the outbound requests.
+    fn answering_peer(
+        mut commands: mpsc::UnboundedReceiver<SwarmCommand>,
+        reply: fn() -> Result<SharingResponse, SharingCallError>,
+    ) -> Arc<std::sync::atomic::AtomicUsize> {
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = sent.clone();
+        tokio::spawn(async move {
+            while let Some(SwarmCommand::Sharing { tx, .. }) = commands.recv().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let _ = tx.send(reply());
             }
         });
-        tokio::time::timeout(Duration::from_secs(2), async {
-            let failed: Result<(), _> = crate::request_timeout::with_sharing_protocol(
-                &mesh,
-                Some(peer),
-                Duration::from_secs(1),
-                async { panic!("a failed probe must not run the guarded operation") },
-                async { panic!("a failed probe must not run the legacy operation") },
-            )
-            .await;
-            assert!(matches!(
-                failed,
-                Err(SharingCallError::Transport(
-                    libp2p::request_response::OutboundFailure::Timeout
-                ))
-            ));
-            assert_eq!(
-                mesh.sharing_protocol(peer).await.unwrap(),
-                SharingProtocol::V1
-            );
-            assert!(matches!(
-                mesh.sharing_protocol(peer).await,
-                Err(SharingCallError::UnsupportedProtocol)
-            ));
-            exchange.await.unwrap();
-        })
-        .await
-        .unwrap();
+        sent
     }
 
     #[tokio::test]
-    async fn guarded_rejection_is_not_replayed_and_legacy_uses_only_legacy() {
-        use crate::mesh_ingress::SharingRejection;
-        use crate::request_timeout::with_sharing_protocol;
-        use kameo::actor::ActorId;
+    async fn request_to_a_peer_without_the_sharing_protocol() {
+        use crate::request_timeout::{RemoteAskFailure, SharingAskError, ask};
+        use crate::{DeliveryCertainty, RemoteTransportFailureKind};
 
-        let (_dir, mut mesh, _, mut commands) = test_mesh_with_stores(MeshTransportMode::Lan);
-        mesh.sharing_enabled = true;
-        let guarded = PeerId::random();
-        let legacy = PeerId::random();
-        let actor_id = ActorId::new_with_peer_id(7, guarded);
+        crate::provider_host_actor::tests::init_local_actor_swarm();
+        let (_dir, mesh, _events, commands) = test_mesh_with_stores(MeshTransportMode::Lan);
+        let peer = PeerId::random();
+        let sent = answering_peer(commands, || Err(SharingCallError::UnsupportedProtocol));
         let timeout = Duration::from_secs(2);
+        let error = ask::<_, _, u32, String>(
+            &mesh,
+            &remote_fixture(peer),
+            &"request".to_owned(),
+            timeout,
+            timeout,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            SharingAskError::Sharing(SharingCallError::UnsupportedProtocol)
+        ));
+        // The report is a protocol mismatch the request never left for.
+        let RemoteAskFailure::Transport(failure) = RemoteAskFailure::from(error) else {
+            panic!("expected a transport failure");
+        };
+        assert_eq!(failure.kind, RemoteTransportFailureKind::ProtocolMismatch);
+        assert_eq!(failure.delivery, DeliveryCertainty::NotDelivered);
+        assert!(
+            failure.to_string().contains("must run a compatible build"),
+            "{failure}"
+        );
+        // No request in another format follows, then or later.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(sent.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn denied_request_is_not_repeated_in_another_format() {
+        use crate::mesh_ingress::SharingRejection;
+        use crate::request_timeout::{RemoteAskFailure, SharingAskError, ask};
+
+        crate::provider_host_actor::tests::init_local_actor_swarm();
+        let (_dir, mesh, _events, commands) = test_mesh_with_stores(MeshTransportMode::Lan);
+        let peer = PeerId::random();
+        let sent = answering_peer(commands, || {
+            Ok(SharingResponse::Actor(Err(SharingRejection::Denied)))
+        });
+        let timeout = Duration::from_secs(2);
+        let error = ask::<_, _, u32, String>(
+            &mesh,
+            &remote_fixture(peer),
+            &"request".to_owned(),
+            timeout,
+            timeout,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            SharingAskError::Sharing(SharingCallError::Rejected(SharingRejection::Denied))
+        ));
+        assert!(matches!(
+            RemoteAskFailure::from(error),
+            RemoteAskFailure::AccessDenied
+        ));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(sent.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn sharing_probe_reports_support() {
+        let (_dir, mesh, _events, mut commands) = test_mesh_with_stores(MeshTransportMode::Lan);
+        let peer = PeerId::random();
         let exchange = tokio::spawn(async move {
-            for (expected, response) in [
-                (guarded, Ok(SharingResponse::Supported)),
-                (legacy, Err(SharingCallError::UnsupportedProtocol)),
+            for result in [
+                Ok(SharingResponse::Supported),
+                Err(SharingCallError::UnsupportedProtocol),
+                Err(SharingCallError::Transport(
+                    libp2p::request_response::OutboundFailure::Timeout,
+                )),
             ] {
                 let Some(SwarmCommand::Sharing {
-                    peer,
                     request: SharingRequest::Probe,
                     tx,
+                    ..
                 }) = commands.recv().await
                 else {
-                    panic!("expected a probe to {expected}");
+                    panic!("expected a capability probe");
                 };
-                assert_eq!(peer, expected);
-                tx.send(response).unwrap();
-                if expected == guarded {
-                    let Some(SwarmCommand::Sharing {
-                        peer,
-                        request: SharingRequest::Actor(request),
-                        tx,
-                    }) = commands.recv().await
-                    else {
-                        panic!("expected the v1 actor call");
-                    };
-                    assert_eq!(peer, guarded);
-                    assert!(
-                        matches!(*request, SwarmRequest::Ask { actor_id: id, .. } if id == actor_id)
-                    );
-                    tx.send(Ok(SharingResponse::Actor(Err(SharingRejection::Denied))))
-                        .unwrap();
-                }
+                tx.send(result).unwrap();
             }
         });
-        let result = with_sharing_protocol(
-            &mesh,
-            Some(guarded),
-            timeout,
-            mesh.sharing_call(
-                guarded,
-                SwarmRequest::Ask {
-                    actor_id,
-                    actor_remote_id: "fixture.actor".into(),
-                    message_remote_id: "fixture.request".into(),
-                    payload: vec![],
-                    mailbox_timeout: Some(timeout),
-                    reply_timeout: Some(timeout),
-                    immediate: false,
-                },
-            ),
-            async { panic!("must not replay a rejected call as legacy") },
-        )
-        .await
-        .unwrap();
+        assert!(mesh.sharing_protocol(peer).await.unwrap());
+        assert!(!mesh.sharing_protocol(peer).await.unwrap());
         assert!(matches!(
-            result,
-            Err(SharingCallError::Rejected(SharingRejection::Denied))
+            mesh.sharing_protocol(peer).await,
+            Err(SharingCallError::Transport(
+                libp2p::request_response::OutboundFailure::Timeout
+            ))
         ));
-        let result = with_sharing_protocol(
-            &mesh,
-            Some(legacy),
-            timeout,
-            async { panic!("a legacy peer must not receive a v1 actor request") },
-            async { "legacy" },
-        )
-        .await
-        .unwrap();
-        assert_eq!(result, "legacy");
-        tokio::time::timeout(timeout, exchange)
-            .await
-            .unwrap()
-            .unwrap();
+        exchange.await.unwrap();
     }
 
     #[tokio::test]
     async fn guarded_ask_preserves_typed_replies_and_uses_the_selected_peer() {
         use crate::mesh_state::MeshAccessStore;
-        use crate::request_timeout::{SharingAskError, ask_sharing_v1};
+        use crate::request_timeout::{SharingAskError, ask};
         use crate::{DirectoryMode, LanDiscovery, LanMeshConfig, MeshRuntimeConfig};
         use kameo::actor::{RemoteActorRef, Spawn};
         use kameo::error::RemoteSendError;
@@ -980,7 +1072,7 @@ mod tests {
                 }
             });
             let msg = "request".to_owned();
-            let ask = || ask_sharing_v1::<_, _, u32, String>(&mesh, &remote, &msg, timeout);
+            let ask = || ask::<_, _, u32, String>(&mesh, &remote, &msg, timeout, timeout);
             assert_eq!(ask().await.unwrap(), 42);
             assert!(matches!(ask().await, Err(SharingAskError::Actor(RemoteSendError::HandlerError(error))) if error == "rejected"));
             assert!(matches!(ask().await, Err(SharingAskError::Actor(RemoteSendError::DeserializeHandlerError(_)))));
@@ -1065,7 +1157,7 @@ mod tests {
 
     #[test]
     fn create_invite_adds_iroh_scope_and_persists_hosted_mesh() {
-        let (_dir, mut mesh, _events_rx, _swarm_cmd_rx) =
+        let (_dir, mesh, _events_rx, _swarm_cmd_rx) =
             test_mesh_with_stores(MeshTransportMode::Composite);
         mesh.set_config_scopes(vec![MeshScopeId::lan_default()]);
 

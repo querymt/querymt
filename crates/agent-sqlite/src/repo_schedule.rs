@@ -661,7 +661,6 @@ mod tests {
         let origin = ScheduleOrigin::Peer {
             host: "origin-host".into(),
             peer: "origin-peer".into(),
-            protocol: SchedulePeerProtocol::V1,
         };
         schedule.config.origin = origin.clone();
         let id = repo.create_schedule(schedule).await.unwrap().public_id;

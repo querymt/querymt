@@ -60,7 +60,13 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
 - `src/quick/hotkey.rs`: `Hotkey::{Native, Portal, Unavailable}`. `global-hotkey` on
   macOS, Windows and X11; the GlobalShortcuts portal on Wayland. Presses go through one
   bounded channel to a foreground loop. A new shortcut is registered before the old one is
-  dropped, so a taken shortcut leaves the previous one working.
+  dropped, so a taken shortcut leaves the previous one working. The shortcut opens the
+  panel while its keys are still held, and their auto-repeat reaches the panel as key
+  presses (on Windows Ctrl+Alt is AltGr, so Ctrl+Alt+Space would type spaces). The panel's
+  `capture_key_down` swallows them: `is_shortcut(keystroke, shortcut)` compares modifiers
+  and key regardless of spelling, against `held_shortcut(status, saved)`, the registered
+  shortcut when one is active (a rejected change leaves the old one registered) and the
+  saved preference otherwise.
 - `src/quick/instance.rs`: one instance per user on a local socket. A later start sends
   `Command::Quick` (`--quick`) or `Command::Show` and exits.
 - `src/quick/tray.rs`: Open QueryMT, Quick panel, Quit (ksni on Linux, no GTK). With the
@@ -155,7 +161,7 @@ for that mode.
 |------|---------|
 | `../src/quick/mod.rs` | `QuickHost`, `QuickState`, `Picks` (no model), show/hide/toggle, release timer, enable/disable. |
 | `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers, `swap_model`, sizing. |
-| `../src/quick/hotkey.rs` | Global shortcut backends and shortcut recording. |
+| `../src/quick/hotkey.rs` | Global shortcut backends, shortcut recording, and recognizing the held shortcut (`is_shortcut`, `held_shortcut`). |
 | `../src/quick/instance.rs` | Single instance socket and `--quick` forwarding. |
 | `../src/quick/tray.rs` | Tray icon (16 px artwork, `packaging/icons/tray.png`) and its menu. |
 | `../src/quick/hud.rs` | The panel's own HUD palette, light or dark like the app. |

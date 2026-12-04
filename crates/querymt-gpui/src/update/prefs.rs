@@ -39,6 +39,12 @@ pub struct UpdatePrefs {
     /// When the last check finished, in seconds since the Unix epoch.
     #[serde(default)]
     pub last_check: Option<u64>,
+    /// The version a Windows setup was started for, just before the app quit
+    /// for it. The next start compares it with its own version: still older
+    /// means the setup did not finish, and the app says so instead of offering
+    /// the same update as if nothing had happened.
+    #[serde(default)]
+    pub pending_install: Option<String>,
 }
 
 fn default_auto_check() -> bool {
@@ -52,6 +58,7 @@ impl Default for UpdatePrefs {
             auto_check: true,
             skipped_version: None,
             last_check: None,
+            pending_install: None,
         }
     }
 }

@@ -422,9 +422,39 @@ impl SessionPane {
             cwd,
             title,
         };
-        let session = self.store.update(cx, |s, cx| s.open(target, cx));
-        self.back.push(current);
-        self.show(session, cx);
+        self.follow_reference(current, target, cx);
+    }
+
+    pub(super) fn open_reference(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(current) = self.current_ref(cx) else {
+            return;
+        };
+        let Some(summary) = self
+            .store
+            .read(cx)
+            .session_reference(current.key.agent.as_str(), id)
+        else {
+            return;
+        };
+        let target = SessionRef {
+            key: SessionKey::new(&summary.agent_id, &summary.id),
+            cwd: summary.cwd.clone(),
+            title: summary.display_title(),
+        };
+        self.follow_reference(current, target, cx);
+    }
+
+    fn follow_reference(
+        &mut self,
+        current: SessionRef,
+        target: SessionRef,
+        cx: &mut Context<Self>,
+    ) {
+        if target.key != current.key {
+            let session = self.store.update(cx, |s, cx| s.open(target, cx));
+            self.back.push(current);
+            self.show(session, cx);
+        }
     }
 
     /// Back: to the session this one was opened from, else out of the pane

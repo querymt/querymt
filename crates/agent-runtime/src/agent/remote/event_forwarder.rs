@@ -19,14 +19,14 @@ use kameo::error::RemoteSendError;
 use super::event_relay::{EventRelayActor, RelayLagged, RelayedEvent};
 #[cfg(feature = "remote")]
 use querymt_remote::{
-    MeshHandle,
+    MeshEgress, destination_is_gone,
     mesh_ingress::PeerRequest,
-    peer_access::{GrantStore, PolicyChange, PolicyEffect, SharingProtocol},
+    peer_access::{GrantStore, PolicyChange, PolicyEffect},
 };
 
 #[cfg(feature = "remote")]
 pub(crate) struct PeerSubscription {
-    pub(crate) egress: MeshHandle,
+    pub(crate) egress: MeshEgress,
     pub(crate) store: Arc<dyn GrantStore>,
     pub(crate) origin: PeerRequest,
     pub(crate) changes: Option<tokio::sync::broadcast::Receiver<PolicyChange>>,
@@ -55,7 +55,7 @@ impl PeerSubscription {
 
     async fn has_sessions(&self) -> bool {
         matches!(self.store.grant(self.origin.key()).await, Ok(state)
-            if state.grant.allows_sessions(self.origin.protocol()))
+            if state.grant.allows_sessions())
     }
 
     async fn wait_for_loss(
@@ -81,30 +81,22 @@ impl PeerSubscription {
 #[cfg(feature = "remote")]
 fn lost_sessions(origin: &PeerRequest, change: &PolicyChange) -> bool {
     &change.key == origin.key()
-        && matches!(&change.effect, PolicyEffect::Grant(grant) if !grant.allows_sessions(origin.protocol()))
+        && matches!(&change.effect, PolicyEffect::Grant(grant) if !grant.allows_sessions())
 }
 
 #[cfg(feature = "remote")]
 async fn deliver<M>(
+    egress: &MeshEgress,
     relay: &RemoteActorRef<EventRelayActor>,
     message: &M,
-    subscriber: Option<&PeerSubscription>,
 ) -> Result<(), (String, bool)>
 where
     EventRelayActor: kameo::remote::RemoteMessage<M> + kameo::message::Message<M, Reply = ()>,
     M: serde::Serialize + Send + Sync + 'static,
 {
-    use querymt_remote::request_timeout::{SharingAskError, ask_sharing_v1};
+    use querymt_remote::request_timeout::{SharingAskError, ask};
     let timeout = std::time::Duration::from_secs(3);
-    if let Some(subscriber) = subscriber
-        && subscriber.origin.protocol() == SharingProtocol::V1
-    {
-        return ask_sharing_v1::<_, _, (), crate::error::AgentError>(
-            &subscriber.egress,
-            relay,
-            message,
-            timeout,
-        )
+    ask::<_, _, (), crate::error::AgentError>(egress, relay, message, timeout, timeout)
         .await
         .map_err(|error| {
             let terminal = matches!(
@@ -112,14 +104,7 @@ where
                 SharingAskError::Actor(RemoteSendError::HandlerError(_))
             ) || matches!(&error, SharingAskError::Actor(error) if destination_is_gone(error));
             (error.to_string(), terminal)
-        });
-    }
-    relay
-        .tell(message)
-        .mailbox_timeout(timeout)
-        .send_ack()
-        .await
-        .map_err(|error| (error.to_string(), destination_is_gone(&error)))
+        })
 }
 
 /// An owned event-forwarder task. Dropping the handle cancels the task.
@@ -149,18 +134,6 @@ impl Drop for EventForwarderHandle {
 pub struct EventForwarder;
 
 #[cfg(feature = "remote")]
-fn destination_is_gone<E>(error: &RemoteSendError<E>) -> bool {
-    matches!(
-        error,
-        RemoteSendError::ActorNotRunning
-            | RemoteSendError::ActorStopped
-            | RemoteSendError::UnknownActor { .. }
-            | RemoteSendError::UnknownMessage { .. }
-            | RemoteSendError::BadActorType
-    )
-}
-
-#[cfg(feature = "remote")]
 impl EventForwarder {
     /// Start forwarding events from the given fanout to the relay actor.
     ///
@@ -175,8 +148,16 @@ impl EventForwarder {
         relay_ref: RemoteActorRef<EventRelayActor>,
         source_label: String,
         filter_session_id: String,
+        egress: MeshEgress,
     ) -> EventForwarderHandle {
-        Self::start_with_policy(fanout, relay_ref, source_label, filter_session_id, None)
+        Self::start_with_policy(
+            fanout,
+            relay_ref,
+            source_label,
+            filter_session_id,
+            egress,
+            None,
+        )
     }
 
     #[allow(
@@ -188,6 +169,7 @@ impl EventForwarder {
         relay_ref: RemoteActorRef<EventRelayActor>,
         source_label: String,
         filter_session_id: String,
+        egress: MeshEgress,
         mut subscriber: Option<PeerSubscription>,
     ) -> EventForwarderHandle {
         let mut rx = fanout.subscribe();
@@ -237,7 +219,7 @@ impl EventForwarder {
                         let result = tokio::select! {
                             biased;
                             _ = &mut revoked => break,
-                            result = deliver(&relay_ref, &message, subscriber.as_ref()) => result,
+                            result = deliver(&egress, &relay_ref, &message) => result,
                         };
                         if let Err((error, terminal)) = result {
                             tracing::warn!(
@@ -271,7 +253,7 @@ impl EventForwarder {
                         let result = tokio::select! {
                             biased;
                             _ = &mut revoked => break,
-                            result = deliver(&relay_ref, &message, subscriber.as_ref()) => result,
+                            result = deliver(&egress, &relay_ref, &message) => result,
                         };
                         if let Err((error, terminal)) = result {
                             if terminal {

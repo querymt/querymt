@@ -73,6 +73,15 @@ pub trait SessionStore: Send + Sync {
         Ok(locations)
     }
 
+    /// Read exact-ID metadata without loading or attaching to sessions.
+    /// Stores without a coherent metadata snapshot can omit discovery.
+    async fn lookup_session_references(
+        &self,
+        _session_ids: &[String],
+    ) -> SessionResult<HashMap<String, crate::session::location::SessionReference>> {
+        Ok(HashMap::new())
+    }
+
     /// Whether this store provides authoritative persisted session lifecycle state.
     fn supports_session_lifecycle(&self) -> bool {
         false

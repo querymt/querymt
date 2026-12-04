@@ -1,9 +1,8 @@
 //! The one client path for asking a remote actor and translating its failure.
 //!
-//! Every outbound ask negotiates the sharing protocol with the owner, so a
-//! guarded owner applies the caller's actual grant instead of the legacy
-//! "full grant only" rule. Every failure is translated by [`RemoteCallError`],
-//! so an access refusal or a transport failure looks the same on every path.
+//! Every outbound ask uses the sharing protocol, so a guarded owner applies the
+//! caller's actual grant. Every failure is translated by [`RemoteCallError`], so
+//! an access refusal or a transport failure looks the same on every path.
 
 use crate::agent::file_proxy::FileProxyError;
 use crate::agent::undo::UndoError;
@@ -12,7 +11,7 @@ use kameo::actor::RemoteActorRef;
 use kameo::message::Message;
 use kameo::remote::{RemoteActor, RemoteMessage};
 use kameo::reply::Reply;
-use querymt_remote::request_timeout::{RemoteAskFailure, ask_with_sharing_timeouts};
+use querymt_remote::request_timeout::{RemoteAskFailure, SharingAskError, ask};
 use querymt_remote::{MeshHandle, RemoteTransportFailure, RemoteTransportFailureKind};
 use std::time::Duration;
 
@@ -42,6 +41,14 @@ pub(crate) trait RemoteCallError: Sized {
     /// The request failed in transport.
     fn transport(failure: RemoteTransportFailure) -> Self;
 
+    /// Another node does not serve a requested message: the two nodes run
+    /// incompatible builds. Defaults to the typed transport failure, which is
+    /// never retried.
+    fn incompatible_build(node: &str, failure: RemoteTransportFailure) -> Self {
+        let _ = node;
+        Self::transport(failure)
+    }
+
     /// Translate a failed ask whose remote handler error converts into `Self`.
     fn from_remote<E: Into<Self>>(failure: RemoteAskFailure<E>) -> Self {
         match failure {
@@ -60,6 +67,12 @@ impl RemoteCallError for AgentError {
     fn transport(failure: RemoteTransportFailure) -> Self {
         Self::from_transport_failure(failure)
     }
+
+    fn incompatible_build(node: &str, _failure: RemoteTransportFailure) -> Self {
+        Self::RemoteNodeUpgradeRequired {
+            node: node.to_string(),
+        }
+    }
 }
 
 impl RemoteCallError for agent_client_protocol::Error {
@@ -70,11 +83,24 @@ impl RemoteCallError for agent_client_protocol::Error {
     fn transport(failure: RemoteTransportFailure) -> Self {
         AgentError::from_transport_failure(failure).into()
     }
+
+    fn incompatible_build(node: &str, failure: RemoteTransportFailure) -> Self {
+        AgentError::incompatible_build(node, failure).into()
+    }
 }
 
 impl RemoteCallError for FileProxyError {
     fn access_denied() -> Self {
         Self::AccessDenied
+    }
+
+    fn incompatible_build(node: &str, _failure: RemoteTransportFailure) -> Self {
+        Self::ActorSend(
+            AgentError::RemoteNodeUpgradeRequired {
+                node: node.to_string(),
+            }
+            .to_string(),
+        )
     }
 
     fn transport(failure: RemoteTransportFailure) -> Self {
@@ -87,15 +113,24 @@ impl RemoteCallError for UndoError {
         Self::AccessDenied
     }
 
+    fn incompatible_build(node: &str, _failure: RemoteTransportFailure) -> Self {
+        Self::Other(
+            AgentError::RemoteNodeUpgradeRequired {
+                node: node.to_string(),
+            }
+            .to_string(),
+        )
+    }
+
     fn transport(failure: RemoteTransportFailure) -> Self {
         Self::from_transport_failure(failure)
     }
 }
 
-/// Ask a remote actor over the protocol negotiated with its owner.
+/// Ask a remote actor over the sharing protocol.
 ///
-/// Without a mesh handle (a bare reference built in tests) the plain Kameo
-/// ask is used. A reply timeout names the message and its bounds.
+/// Without a mesh handle (a bare reference built in tests) the ask fails as
+/// unavailable. A reply timeout names the message and its bounds.
 ///
 /// # Errors
 ///
@@ -116,18 +151,15 @@ where
     T: RemoteCallError,
 {
     let result = match mesh {
-        Some(mesh) => {
-            ask_with_sharing_timeouts(mesh, actor, message, timeouts.mailbox, timeouts.reply)
-                .await
-                .map_err(RemoteAskFailure::from)
-        }
-        None => actor
-            .ask(message)
-            .mailbox_timeout(timeouts.mailbox)
-            .reply_timeout(timeouts.reply)
-            .send()
+        Some(mesh) => ask(mesh, actor, message, timeouts.mailbox, timeouts.reply)
             .await
             .map_err(RemoteAskFailure::from),
+        // A bare reference has no transport to send on.
+        None => Err(RemoteAskFailure::from(SharingAskError::<
+            <A::Reply as Reply>::Error,
+        >::from(
+            querymt_remote::mesh_ingress::SharingCallError::Unavailable,
+        ))),
     };
     result.map_err(|mut failure| {
         let message_id = <A as RemoteMessage<M>>::REMOTE_ID;
@@ -178,15 +210,11 @@ mod tests {
     }
 
     #[test]
-    fn access_refusals_are_typed_on_both_protocols() {
-        let legacy = translate(SharingAskError::Actor(RemoteSendError::DeserializeMessage(
-            "mesh access denied".into(),
-        )));
-        let v1 = translate(SharingAskError::Sharing(SharingCallError::Rejected(
+    fn access_refusals_are_typed() {
+        let denied = translate(SharingAskError::Sharing(SharingCallError::Rejected(
             SharingRejection::Changed,
         )));
-        assert!(matches!(legacy, AgentError::MeshAccessDenied));
-        assert!(matches!(v1, AgentError::MeshAccessDenied));
+        assert!(matches!(denied, AgentError::MeshAccessDenied));
         assert!(matches!(
             UndoError::from_remote::<UndoError>(RemoteAskFailure::AccessDenied),
             UndoError::AccessDenied

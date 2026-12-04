@@ -37,7 +37,7 @@ use querymt_remote::ProviderHostActor;
 
 /// Abstraction over the mesh networking layer.
 ///
-/// [`MeshHandle`] implements this trait directly. Future implementations may
+/// [`MeshEgress`](querymt_remote::MeshEgress), the part of every [`MeshHandle`] that does not hold the policy, implements this trait directly. Future implementations may
 /// add caching, different discovery mechanisms, or alternative transports while
 /// keeping the rest of the crate unchanged.
 ///
@@ -80,10 +80,10 @@ pub trait MeshTransport: Send + Sync + 'static {
         A: kameo::Actor + kameo::remote::RemoteActor;
 }
 
-// ── MeshTransport impl for MeshHandle ────────────────────────────────────────
+// ── MeshTransport impl for MeshEgress ────────────────────────────────────────
 
 #[async_trait::async_trait]
-impl MeshTransport for MeshHandle {
+impl MeshTransport for querymt_remote::MeshEgress {
     fn peer_id(&self) -> &PeerId {
         self.peer_id()
     }

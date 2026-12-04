@@ -88,11 +88,16 @@ runs:
       with:
         target: ${{ inputs.target }}
 
+    # Registry and git downloads only (`cache-targets: false`), so every variant of
+    # every native provider can share one entry per OS/arch instead of storing its
+    # own copy under a per-target, per-feature key (about 37 entries). Only the
+    # default branch saves: tag refs can never restore each other's caches.
     - name: Cache Cargo dependencies
       uses: swatinem/rust-cache@v2
       with:
-        key: native-${{ inputs.target }}-${{ inputs.feature_tag }}
+        shared-key: native-registry
         cache-targets: "false"
+        save-if: ${{ github.ref == 'refs/heads/main' }}
 
     # ── CUDA steps (conditional) ──────────────────────────────────────────
 

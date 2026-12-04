@@ -1236,6 +1236,7 @@ pub struct AgentRuntime {
     pub can_fork_sessions: bool,
     /// Parent session id -> its loaded direct children.
     pub children: HashMap<String, ChildList>,
+    delegate_references: DelegateReferences,
     pub(crate) schedules: automations::ScheduleCatalog,
     pub mesh: Option<MeshStatus>,
     pub mesh_nodes: Vec<MeshNode>,
@@ -1263,6 +1264,15 @@ pub struct AgentRuntime {
     pub accounts: accounts::Accounts,
     /// `_querymt/models` answered (or failed) since connecting.
     pub models_loaded: bool,
+    /// Provider -> why the agent could not list its models
+    /// (`meta.provider_errors` of `_querymt/models`).
+    pub model_errors: std::collections::BTreeMap<String, String>,
+    /// A `querymt/models/changed` arrived while models were being read.
+    models_reload_queued: bool,
+    /// The last models read started, and the one whose answer is shown:
+    /// a read never replaces the answer of a later one.
+    models_read_started: u64,
+    models_read_applied: u64,
     pub profiles: Vec<Profile>,
     /// The profile the agent starts sessions on when none is asked for
     /// (`active_profile_id` of `_querymt/profiles`).
@@ -1368,6 +1378,44 @@ impl AgentRuntime {
     fn set_models(&mut self, models: Vec<Model>) {
         self.models = models;
         self.name_model_nodes();
+    }
+
+    /// Takes a models answer: the list and the providers that failed to
+    /// list theirs. A provider failure is logged when it is new or changed.
+    fn apply_models(&mut self, models: ModelsAnswer) {
+        for (provider, error) in &models.errors {
+            if self.model_errors.get(provider) != Some(error) {
+                self.log_warn(format!("Could not list {provider} models: {error}"));
+            }
+        }
+        self.model_errors = models.errors;
+        self.set_models(models.models);
+    }
+
+    /// Starts a models read. It is pending (a `models/changed` meanwhile is
+    /// queued) until [`Self::end_models_read`], after its `modelInfo`.
+    fn begin_models_read(&mut self) -> u64 {
+        self.models_read_started += 1;
+        self.pending.insert("models".into());
+        self.models_reload_queued = false;
+        self.models_read_started
+    }
+
+    /// Takes the answer of `read` unless a later read's is already shown
+    /// (its list and its provider errors).
+    fn apply_models_read(&mut self, read: u64, models: ModelsAnswer) {
+        if read < self.models_read_applied {
+            return;
+        }
+        self.models_read_applied = read;
+        self.apply_models(models);
+    }
+
+    /// `read` is done; models stay pending while a later read runs.
+    fn end_models_read(&mut self, read: u64) {
+        if read == self.models_read_started {
+            self.pending.remove("models");
+        }
     }
 
     /// Every loaded copy of a session: the catalog row and nested child rows.
@@ -2523,6 +2571,7 @@ impl AgentsStore {
             s.pinned = pinned;
         }
         rt.begin_session_action(session_id);
+        self.invalidate_reference_glance(&SessionKey::new(agent_id, session_id));
         cx.notify();
         let (agent_id, session_id) = (agent_id.to_string(), session_id.to_string());
         cx.spawn(async move |this, cx| {
@@ -2602,6 +2651,12 @@ impl AgentsStore {
                     Ok(_) => {
                         rt.end_session_action(&session_id, None);
                         rt.sessions.retain(|x| x.id != session_id);
+                        let id = session_id.to_ascii_lowercase();
+                        rt.delegate_references.sessions.remove(&id);
+                        rt.delegate_references.glances.remove(&id);
+                        rt.delegate_references.glance_revisions.remove(&id);
+                        rt.delegate_references.wanted.remove(&id);
+                        rt.delegate_references.deleted.insert(id);
                         rt.children.remove(&session_id);
                         for list in rt.children.values_mut() {
                             list.sessions.retain(|x| x.id != session_id);
@@ -2836,8 +2891,27 @@ impl AgentsStore {
         }
     }
 
-    /// Ask the agent to rebuild its model catalog, then reload the list and capabilities.
+    /// Ask the agent to rebuild its model catalog and answer with the rebuilt
+    /// one, then take the list and its capabilities.
     pub fn refresh_models(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.load_models(id, ModelsRead::Rebuild, cx);
+    }
+
+    /// Re-read the agent's current model catalog (after `models/changed`).
+    /// A read already in flight is followed by one more, so the last change
+    /// is not missed; models, not sessions or capabilities, are re-read.
+    pub fn reload_models(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(rt) = self.runtime.get_mut(id) else {
+            return;
+        };
+        if rt.pending.contains("models") {
+            rt.models_reload_queued = true;
+            return;
+        }
+        self.load_models(id, ModelsRead::Current, cx);
+    }
+
+    fn load_models(&mut self, id: &str, read: ModelsRead, cx: &mut Context<Self>) {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
@@ -2845,42 +2919,44 @@ impl AgentsStore {
             return;
         };
         let (generation, id) = (rt.generation, id.to_string());
-        rt.pending.insert("models".into());
+        let seq = rt.begin_models_read();
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
-            let refreshed = rpc
-                .request(
-                    "_querymt/refreshModels",
-                    json!({ "wait_for_completion": true }),
-                )
-                .await;
-            let models = match refreshed {
-                Ok(v) if v.get("models").is_some() => Ok(v),
-                _ => rpc.request("_querymt/models", json!({})).await,
-            };
-            let models = match models {
-                Ok(v) => parse_models(&v),
+            let models = match fetch_models(&rpc, read).await {
+                Ok(models) => models,
                 Err(err) => {
                     let _ = this.update(cx, |s, cx| {
                         if let Some(rt) = s.live(&id, generation) {
                             rt.log_warn(format!("Models unavailable: {err}"));
-                            rt.pending.remove("models");
+                            rt.end_models_read(seq);
                         }
+                        s.after_models_read(&id, generation, cx);
                         cx.notify();
                     });
                     return;
                 }
             };
-            let models = hydrate_model_info(&rpc, models).await;
+            let models = models.hydrated(&rpc).await;
             let _ = this.update(cx, |s, cx| {
                 if let Some(rt) = s.live(&id, generation) {
-                    rt.set_models(models);
-                    rt.pending.remove("models");
+                    rt.apply_models_read(seq, models);
+                    rt.end_models_read(seq);
                 }
+                s.after_models_read(&id, generation, cx);
                 cx.notify();
             });
         });
         rt.tasks.push(task);
+    }
+
+    /// Runs the read that a `models/changed` queued during the last one.
+    fn after_models_read(&mut self, id: &str, generation: u64, cx: &mut Context<Self>) {
+        if self
+            .live(id, generation)
+            .is_some_and(|rt| rt.models_reload_queued)
+        {
+            self.reload_models(id, cx);
+        }
     }
 
     /// A credential changed: re-read the auth state, and every provider's
@@ -3106,6 +3182,7 @@ impl AgentsStore {
         rt.tasks.clear();
         mesh_access::connection_replaced(&mut rt.sharing);
         rt.generation += 1;
+        rt.delegate_references = DelegateReferences::default();
         // Actions in flight belonged to the old connection.
         rt.pending.clear();
         rt.remote_usage_wake = None;
@@ -3265,6 +3342,7 @@ impl AgentsStore {
         self.early_commands.clear_agent(id);
         if let Some(rt) = self.runtime.get_mut(id) {
             rt.generation += 1;
+            rt.delegate_references = DelegateReferences::default();
             // Actions in flight belonged to the old connection.
             rt.pending.clear();
             rt.remote_usage_wake = None;
@@ -3814,12 +3892,14 @@ impl AgentsStore {
         message_id: String,
         cx: &mut Context<Self>,
     ) {
+        self.invalidate_reference_glance(&session.read(cx).key);
         let blocked = self.fork_pending_for(session.read(cx).key.agent.as_str());
         session.update(cx, |o, cx| o.undo_to(message_id, blocked, cx));
     }
 
     /// Re-apply the most recently undone turn (`querymt/session/redo`).
     pub fn redo_workspace(&mut self, session: &Entity<OpenSession>, cx: &mut Context<Self>) {
+        self.invalidate_reference_glance(&session.read(cx).key);
         let blocked = self.fork_pending_for(session.read(cx).key.agent.as_str());
         session.update(cx, |o, cx| o.redo(blocked, cx));
     }
@@ -4360,6 +4440,186 @@ impl AgentsStore {
             .find(|s| s.id == session_id)
     }
 
+    /// Only listed sessions count. Prefer the owning connection of the transcript;
+    /// if more than one other connection knows the ID, do not guess.
+    pub(crate) fn session_reference(&self, agent: &str, id: &str) -> Option<&SessionSummary> {
+        let id = id.to_ascii_lowercase();
+        if self
+            .runtime
+            .get(agent)
+            .is_some_and(|rt| rt.delegate_references.ambiguous.contains(&id))
+        {
+            return None;
+        }
+        self.runtime
+            .get(agent)
+            .and_then(|rt| self.reference_on(rt, &id))
+            .or_else(|| {
+                let mut others = self.runtime.iter().filter_map(|(key, rt)| {
+                    if key == agent {
+                        None
+                    } else {
+                        self.reference_on(rt, &id)
+                    }
+                });
+                let first = others.next()?;
+                others.next().is_none().then_some(first)
+            })
+    }
+
+    fn reference_on<'a>(&self, rt: &'a AgentRuntime, id: &str) -> Option<&'a SessionSummary> {
+        if !rt.is_connected()
+            || rt.delegate_references.deleted.contains(id)
+            || rt.delegate_references.ambiguous.contains(id)
+        {
+            return None;
+        }
+        let mut listed = rt
+            .sessions
+            .iter()
+            .chain(rt.children.values().flat_map(|list| &list.sessions))
+            .filter(|s| s.id.eq_ignore_ascii_case(id));
+        let first = listed.next();
+        if let Some(first) = first {
+            if listed.any(|other| {
+                other.remote.as_ref().map(|r| &r.node_id)
+                    != first.remote.as_ref().map(|r| &r.node_id)
+            }) {
+                return None;
+            }
+            return Some(first);
+        }
+        rt.delegate_references.sessions.get(id)
+    }
+
+    pub(crate) fn wants_delegate_references(&self, agent: &str, ids: &[String]) -> bool {
+        use querymt_agent_session_core::reference::LOOKUP_METHOD;
+        let Some(rt) = self.runtime.get(agent).filter(|rt| {
+            rt.is_connected() && rt.rpc.is_some() && rt.supports_method(LOOKUP_METHOD)
+        }) else {
+            return false;
+        };
+        let cache = &rt.delegate_references;
+        ids.iter().any(|id| {
+            self.reference_on(rt, id).is_none()
+                && !cache.wanted.contains(id)
+                && !cache.deleted.contains(id)
+                && cache.misses.get(id).is_none_or(|until| *until <= now_ms())
+        })
+    }
+
+    /// Share a resumable metadata-only scan across rendered messages and panes.
+    pub(crate) fn discover_delegate_references(
+        &mut self,
+        agent: &str,
+        ids: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        use querymt_agent_session_core::reference::{
+            LookupResponse, LookupResult, MAX_LOOKUP_IDS, ReferenceLocation,
+        };
+        if !self.wants_delegate_references(agent, ids) {
+            return;
+        }
+        let wanted = ids
+            .iter()
+            .filter(|id| self.wants_delegate_references(agent, std::slice::from_ref(id)))
+            .cloned()
+            .collect::<Vec<_>>();
+        let Some(rt) = self.runtime.get_mut(agent) else {
+            return;
+        };
+        let Some(rpc) = rt.rpc.clone() else { return };
+        let cache = &mut rt.delegate_references;
+        cache.wanted.extend(wanted);
+        if cache.running {
+            return;
+        }
+        cache.running = true;
+        let (agent, generation) = (agent.to_owned(), rt.generation);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
+            while let Ok(Some(batch)) = this.update(cx, |store, _| {
+                let rt = store.live(&agent, generation)?;
+                let cache = &mut rt.delegate_references;
+                if cache.wanted.is_empty() {
+                    cache.running = false;
+                    return None;
+                }
+                Some(
+                    cache
+                        .wanted
+                        .iter()
+                        .take(MAX_LOOKUP_IDS)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )
+            }) {
+                let result = rpc
+                    .request("_querymt/session/lookup", json!({"sessionIds": batch}))
+                    .await
+                    .ok()
+                    .and_then(|value| serde_json::from_value::<LookupResponse>(value).ok());
+                let _ = this.update(cx, |store, cx| {
+                    let Some(rt) = store.live(&agent, generation) else {
+                        return;
+                    };
+                    let cache = &mut rt.delegate_references;
+                    cache.misses.retain(|_, until| *until > now_ms());
+                    for id in &batch {
+                        if cache.wanted.remove(id) && !cache.deleted.contains(id) {
+                            cache.misses.insert(id.clone(), now_ms() + 30_000.);
+                        }
+                    }
+                    let Some(result) = result else { return };
+                    for found in result.sessions {
+                        let id = found.session_id;
+                        if !batch.contains(&id) || cache.deleted.contains(&id) {
+                            continue;
+                        }
+                        match found.result {
+                            LookupResult::Found { metadata, .. } => {
+                                let remote = match metadata.location {
+                                    ReferenceLocation::Local => None,
+                                    ReferenceLocation::Remote { owner } => Some(RemoteOwner {
+                                        node_id: owner.node_id,
+                                        label: owner.label,
+                                        connected: false,
+                                    }),
+                                };
+                                cache.sessions.insert(
+                                    id.clone(),
+                                    SessionSummary {
+                                        agent_id: agent.clone(),
+                                        id: id.clone(),
+                                        cwd: metadata.cwd.unwrap_or_default(),
+                                        title: metadata.title.unwrap_or_default(),
+                                        fork_origin: metadata.fork_origin,
+                                        remote,
+                                        ..SessionSummary::default()
+                                    },
+                                );
+                                cache.ambiguous.remove(&id);
+                                cache.misses.remove(&id);
+                            }
+                            LookupResult::Ambiguous => {
+                                cache.ambiguous.insert(id);
+                            }
+                            LookupResult::NotFound => {
+                                cache.ambiguous.remove(&id);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        });
+        rt.tasks.retain(|task| !task.is_ready());
+        rt.tasks.push(task);
+    }
+
     /// The primary agent lets the user attach MCP servers to sessions
     /// (`features.session_mcp_replace`); Settings → Connectors shows "Your MCP
     /// servers" only then. Native builds only: the browser has no credential
@@ -4375,6 +4635,137 @@ impl AgentsStore {
     // ---- internals ----------------------------------------------------------
 
     /// Runtime of `id` if `generation` is still the current connection.
+    pub(crate) fn known_reference_pin(&self, summary: &SessionSummary) -> Option<bool> {
+        // Mesh pins live on the owning node, not in the viewer's catalog.
+        if summary.remote.is_some() || !self.runtime.get(&summary.agent_id)?.can_pin() {
+            return None;
+        }
+        self.session_summary(&summary.agent_id, &summary.id)
+            .map(|listed| listed.pinned)
+    }
+
+    pub(crate) fn reference_glance_stamp(&self, summary: &SessionSummary) -> Option<(u64, u64)> {
+        let rt = self.runtime.get(&summary.agent_id)?;
+        rt.is_connected().then(|| {
+            (
+                rt.generation,
+                rt.delegate_references
+                    .glance_revisions
+                    .get(&summary.id)
+                    .copied()
+                    .unwrap_or_default(),
+            )
+        })
+    }
+
+    pub(crate) fn load_reference_glance(
+        &mut self,
+        summary: &SessionSummary,
+        cx: &mut Context<Self>,
+    ) -> Option<
+        futures::channel::oneshot::Receiver<
+            Option<querymt_agent_session_core::reference::SessionGlance>,
+        >,
+    > {
+        use futures::future::{Either, select};
+        use querymt_agent_session_core::reference::{
+            LOOKUP_METHOD, LookupResponse, LookupResult, ReferenceLocation, SessionGlance,
+        };
+        let rt = self.runtime.get_mut(&summary.agent_id)?;
+        if !rt.is_connected() || !rt.supports_method(LOOKUP_METHOD) {
+            return None;
+        }
+        let rpc = rt.rpc.clone()?;
+        let (send, receive) = futures::channel::oneshot::channel();
+        let references = &mut rt.delegate_references;
+        let remote = summary.remote.as_ref().map(|r| r.node_id.clone());
+        let id = summary.id.clone();
+        if remote.is_none()
+            && let Some((at, glance)) = references.glances.get(&id)
+            && now_ms() - at < 30_000.
+        {
+            let _ = send.send(Some(glance.clone()));
+            return Some(receive);
+        }
+        // Never join an authorization check from an earlier remote hover.
+        if !references.glance_in_flight.insert(id.clone()) {
+            return None;
+        }
+        let (agent, generation, revision) = (
+            summary.agent_id.clone(),
+            rt.generation,
+            *references.glance_revisions.entry(id.clone()).or_default(),
+        );
+        cx.spawn(async move |store, cx| {
+            let request = rpc.request(
+                "_querymt/session/lookup",
+                json!({"sessionIds": [&id], "includeLastTurn": true}),
+            );
+            let deadline = cx.background_executor().timer(Duration::from_secs(2));
+            let glance = match select(Box::pin(request), Box::pin(deadline)).await {
+                Either::Left((Ok(value), _)) => serde_json::from_value::<LookupResponse>(value)
+                    .ok()
+                    .and_then(|res| {
+                        let entry = res
+                            .sessions
+                            .into_iter()
+                            .find(|e| e.session_id.eq_ignore_ascii_case(&id))?;
+                        let LookupResult::Found {
+                            metadata,
+                            last_turn,
+                            glance_status,
+                        } = entry.result
+                        else {
+                            return None;
+                        };
+                        let matches_owner = match metadata.location {
+                            ReferenceLocation::Local => remote.is_none(),
+                            ReferenceLocation::Remote { owner } => {
+                                remote.as_deref() == Some(owner.node_id.as_str())
+                            }
+                        };
+                        matches_owner.then_some(SessionGlance {
+                            status: glance_status.map(|status| *status).unwrap_or_default(),
+                            last_turn: last_turn.flatten(),
+                        })
+                    }),
+                _ => None,
+            };
+            let glance = store
+                .update(cx, |store, _| {
+                    let rt = store.live(&agent, generation)?;
+                    let cache = &mut rt.delegate_references;
+                    cache.glance_in_flight.remove(&id);
+                    let glance = glance.filter(|_| {
+                        cache.glance_revisions.get(&id) == Some(&revision)
+                            && !cache.deleted.contains(&id.to_ascii_lowercase())
+                    })?;
+                    if remote.is_none() {
+                        cache.glances.retain(|_, (at, _)| now_ms() - *at < 30_000.);
+                        if cache.glances.len() < 64 {
+                            cache.glances.insert(id, (now_ms(), glance.clone()));
+                        }
+                    }
+                    Some(glance)
+                })
+                .ok()
+                .flatten();
+            let _ = send.send(glance);
+        })
+        .detach();
+        Some(receive)
+    }
+
+    fn invalidate_reference_glance(&mut self, key: &SessionKey) {
+        if let Some(rt) = self.runtime.get_mut(key.agent.as_str()) {
+            let cache = &mut rt.delegate_references;
+            cache.glances.remove(key.session.as_str());
+            if let Some(revision) = cache.glance_revisions.get_mut(key.session.as_str()) {
+                *revision = revision.wrapping_add(1);
+            }
+        }
+    }
+
     fn live(&mut self, id: &str, generation: u64) -> Option<&mut AgentRuntime> {
         self.runtime
             .get_mut(id)
@@ -4464,6 +4855,18 @@ impl AgentsStore {
                 // The open session an input is addressed to; inputs for a
                 // session no surface holds change no transcript.
                 let key = SessionKey::from_update(id, &params);
+                if let Some(key) = &key
+                    && (method.ends_with("session/stateUpdate")
+                        || method.ends_with("session/runtimeChanged")
+                        || method.ends_with("session/plansChanged")
+                        || method.contains("lifecycle")
+                        || params
+                            .pointer("/update/sessionUpdate")
+                            .and_then(Value::as_str)
+                            == Some("agent_message_chunk"))
+                {
+                    self.invalidate_reference_glance(key);
+                }
                 let target = key.as_ref().and_then(|k| self.live_session(k));
                 if method == "session/update" {
                     match &target {
@@ -4561,6 +4964,9 @@ impl AgentsStore {
                 {
                     self.schedule_sessions_refresh(id, Duration::from_millis(1200), cx);
                 } else if method.trim_start_matches('_') == "querymt/session/pinsChanged" {
+                    if let Some(key) = &key {
+                        self.invalidate_reference_glance(key);
+                    }
                     self.on_pins_changed(id, &params, cx);
                 } else if mesh_live::is_membership_change(&method) {
                     self.on_mesh_membership_changed(id, cx);
@@ -4583,7 +4989,10 @@ impl AgentsStore {
                     if let Some(key) = key.as_ref().filter(|_| target.is_some()) {
                         self.refresh_delegates(key, cx);
                     }
-                } else if method.contains("models/changed") || method.contains("nodesChanged") {
+                } else if method.contains("models/changed") {
+                    // The agent rebuilt its catalog (credentials, plugins, mesh).
+                    self.reload_models(id, cx);
+                } else if method.contains("nodesChanged") {
                     self.refresh(id, cx);
                 }
             }
@@ -4637,9 +5046,21 @@ const CATALOG_PAGES: usize = 200;
 /// Children pages of one parent (10 per page).
 const CHILD_PAGES: usize = 50;
 
+#[derive(Default)]
+struct DelegateReferences {
+    sessions: HashMap<String, SessionSummary>,
+    wanted: std::collections::HashSet<String>,
+    deleted: std::collections::HashSet<String>,
+    ambiguous: std::collections::HashSet<String>,
+    misses: HashMap<String, f64>,
+    glances: HashMap<String, (f64, querymt_agent_session_core::reference::SessionGlance)>,
+    glance_revisions: HashMap<String, u64>,
+    glance_in_flight: std::collections::HashSet<String>,
+    running: bool,
+}
+
 /// `session/list` scope of the catalog: root sessions only, as the desktop
-/// app lists (`DEFAULT_SESSION_LIST_SCOPE`). Forks load per parent, and
-/// delegates are never listed; unscoped, they were ~3/4 of every page.
+/// app lists (`DEFAULT_SESSION_LIST_SCOPE`). Forks load per parent.
 fn root_scope(remote_nodes: &[String]) -> Value {
     let mut meta = json!({ "session_scope": "root" });
     // Mesh peers whose sessions are listed too (desktop `remoteNodeIds`).
@@ -4870,30 +5291,37 @@ async fn load_details(
             .await;
     }
 
-    let models = rpc
-        .request("_querymt/models", json!({}))
+    // Pending until hydrated: a `models/changed` meanwhile is read after it,
+    // and a later read's answer is not replaced by this one.
+    let Ok(Some(read)) = this.update(cx, |s, cx| {
+        let read = s.live(&id, generation).map(AgentRuntime::begin_models_read);
+        cx.notify();
+        read
+    }) else {
+        return;
+    };
+    let models = fetch_models(&rpc, ModelsRead::Current)
         .instrument(tracing::info_span!("agent.models"))
         .await;
-    let parsed = match &models {
-        Ok(v) => Some(parse_models(v)),
-        Err(_) => None,
-    };
+    let parsed = models.as_ref().ok().cloned();
     apply!(|rt: &mut AgentRuntime| {
         rt.models_loaded = true;
-        match (&models, parsed.clone()) {
-            (_, Some(models)) => rt.set_models(models),
-            (Err(err), None) => rt.log_warn(format!("Models unavailable: {err}")),
-            _ => {}
+        match models {
+            Ok(models) => rt.apply_models_read(read, models),
+            Err(err) => rt.log_warn(format!("Models unavailable: {err}")),
         }
     });
     // Capabilities (context window, modalities) come from a second call; apply
     // them once they arrive so the list is usable immediately.
-    if let Some(models) = parsed.filter(|m| !m.is_empty()) {
-        let models = hydrate_model_info(&rpc, models)
+    if let Some(models) = parsed.filter(|m| !m.models.is_empty()) {
+        let models = models
+            .hydrated(&rpc)
             .instrument(tracing::info_span!("agent.model_info"))
             .await;
-        apply!(|rt: &mut AgentRuntime| rt.set_models(models));
+        apply!(|rt: &mut AgentRuntime| rt.apply_models_read(read, models));
     }
+    apply!(|rt: &mut AgentRuntime| rt.end_models_read(read));
+    let _ = this.update(cx, |s, cx| s.after_models_read(&id, generation, cx));
 
     // The whole catalog, so lifecycle tab counts and search cover every session.
     let catalog_span = tracing::info_span!(
@@ -5017,6 +5445,68 @@ async fn load_details(
         );
         rt.log(summary);
     });
+}
+
+/// Which catalog [`fetch_models`] reads.
+#[derive(Clone, Copy, Debug)]
+enum ModelsRead {
+    /// The agent's current catalog (`_querymt/models`).
+    Current,
+    /// A rebuilt catalog: `_querymt/refreshModels` answers once the rebuild
+    /// completed (agents that ignore `wait_for_completion` answer at once and
+    /// announce the rebuilt catalog with `models/changed`).
+    Rebuild,
+}
+
+/// The models of a `_querymt/models` or `refreshModels` answer and the
+/// providers whose listing failed.
+#[derive(Clone, Debug, Default)]
+struct ModelsAnswer {
+    models: Vec<Model>,
+    errors: std::collections::BTreeMap<String, String>,
+}
+
+impl ModelsAnswer {
+    fn parse(v: &Value) -> Self {
+        Self {
+            models: parse_models(v),
+            errors: parse_provider_errors(v),
+        }
+    }
+
+    async fn hydrated(self, rpc: &RpcClient) -> Self {
+        if self.models.is_empty() {
+            return self;
+        }
+        Self {
+            models: hydrate_model_info(rpc, self.models).await,
+            errors: self.errors,
+        }
+    }
+}
+
+async fn fetch_models(rpc: &RpcClient, read: ModelsRead) -> Result<ModelsAnswer, String> {
+    let answer = match read {
+        ModelsRead::Current => rpc.request("_querymt/models", json!({})).await,
+        ModelsRead::Rebuild => {
+            rpc.request(
+                "_querymt/refreshModels",
+                json!({ "wait_for_completion": true }),
+            )
+            .await
+        }
+    };
+    answer.map(|v| ModelsAnswer::parse(&v))
+}
+
+/// `meta.provider_errors` of a models answer: provider -> error.
+fn parse_provider_errors(v: &Value) -> std::collections::BTreeMap<String, String> {
+    v.pointer("/meta/provider_errors")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(provider, error)| Some((provider.clone(), error.as_str()?.to_owned())))
+        .collect()
 }
 
 /// Models of a `_querymt/models` (or `refreshModels`) response.
@@ -5417,6 +5907,407 @@ async fn load_extras(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The next request the store sent, as JSON.
+    fn next_request(requests: &async_channel::Receiver<String>) -> Value {
+        serde_json::from_str(&requests.try_recv().expect("a request")).unwrap()
+    }
+
+    /// `querymt/models/changed` re-reads only the models (not capabilities
+    /// or sessions), and takes the providers whose listing failed.
+    #[gpui_kit::test]
+    fn models_changed_rereads_the_models_and_their_errors(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        const ID: &str = "test-agent";
+        let mut store = automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test(ID);
+        let store = cx.update(|cx| cx.new(|_| store));
+
+        store.update(cx, |s, cx| {
+            s.notify_for_test(
+                ID,
+                "_querymt/models/changed",
+                json!({"reason": "refresh_completed"}),
+                cx,
+            );
+            // A second announcement during the read is queued, not sent.
+            s.notify_for_test(ID, "querymt/models/changed", json!({}), cx);
+        });
+        cx.run_until_parked();
+        let read = next_request(&requests);
+        assert_eq!(read["method"], "_querymt/models");
+        assert!(requests.try_recv().is_err(), "one read at a time");
+
+        rpc.handle(
+            &json!({"id": read["id"], "result": {
+                "models": [{ "id": "anthropic/claude-x", "provider": "anthropic", "model": "claude-x" }],
+                "meta": { "provider_errors": { "openai": "401 Unauthorized" } }
+            }})
+            .to_string(),
+        );
+        cx.run_until_parked();
+        let info = next_request(&requests);
+        assert_eq!(info["method"], "_querymt/modelInfo");
+        rpc.handle(&json!({"id": info["id"], "result": {"models": {}}}).to_string());
+        cx.run_until_parked();
+        store.read_with(cx, |s, _| {
+            let rt = s.runtime(ID).unwrap();
+            assert_eq!(rt.models.len(), 1);
+            assert_eq!(rt.models[0].id, "anthropic/claude-x");
+            assert_eq!(
+                rt.model_errors.get("openai").map(String::as_str),
+                Some("401 Unauthorized")
+            );
+        });
+        // The queued announcement is read now.
+        assert_eq!(next_request(&requests)["method"], "_querymt/models");
+    }
+
+    /// The refresh button asks for the rebuilt catalog and takes its answer.
+    #[gpui_kit::test]
+    fn refresh_models_waits_for_the_rebuilt_catalog(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        const ID: &str = "test-agent";
+        let mut store = automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test(ID);
+        let store = cx.update(|cx| cx.new(|_| store));
+        store.update(cx, |s, cx| {
+            s.runtime_mut_for_test(ID)
+                .model_errors
+                .insert("anthropic".into(), "old".into());
+            s.refresh_models(ID, cx);
+        });
+        cx.run_until_parked();
+        let refresh = next_request(&requests);
+        assert_eq!(refresh["method"], "_querymt/refreshModels");
+        assert_eq!(refresh["params"]["wait_for_completion"], true);
+        rpc.handle(
+            &json!({"id": refresh["id"], "result": {
+                "models": [], "meta": { "provider_errors": {} }
+            }})
+            .to_string(),
+        );
+        cx.run_until_parked();
+        assert!(
+            requests.try_recv().is_err(),
+            "no fallback read and nothing to hydrate"
+        );
+        store.read_with(cx, |s, _| {
+            assert!(
+                s.runtime(ID).unwrap().model_errors.is_empty(),
+                "errors cleared"
+            );
+        });
+    }
+
+    /// Every request the store sent so far, as JSON.
+    fn sent_requests(requests: &async_channel::Receiver<String>) -> Vec<Value> {
+        std::iter::from_fn(|| requests.try_recv().ok())
+            .map(|r| serde_json::from_str(&r).unwrap())
+            .collect()
+    }
+
+    /// Starts `load_details` for `ID` and answers its capabilities read;
+    /// returns the first models read it sent.
+    fn start_load_details(
+        store: &gpui_kit::Entity<AgentsStore>,
+        rpc: &Rc<crate::rpc::RpcClient>,
+        requests: &async_channel::Receiver<String>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Value {
+        const ID: &str = "test-agent";
+        let details_rpc = rpc.clone();
+        store.update(cx, |s, cx| {
+            let generation = s.runtime(ID).unwrap().generation;
+            cx.spawn(async move |this, cx| {
+                load_details(this, ID.into(), generation, details_rpc, cx).await;
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+        let caps = next_request(requests);
+        assert_eq!(caps["method"], "_querymt/capabilities");
+        rpc.handle(&json!({"id": caps["id"], "result": {}}).to_string());
+        cx.run_until_parked();
+        let read = next_request(requests);
+        assert_eq!(read["method"], "_querymt/models");
+        read
+    }
+
+    /// The first models read is pending until its `modelInfo` came back: a
+    /// `models/changed` meanwhile is read after it, not alongside it.
+    #[gpui_kit::test]
+    fn models_changed_during_the_first_read_waits_for_its_model_info(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+        const ID: &str = "test-agent";
+        let mut store = automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test(ID);
+        let store = cx.update(|cx| cx.new(|_| store));
+        let read = start_load_details(&store, &rpc, &requests, cx);
+
+        store.update(cx, |s, cx| {
+            s.notify_for_test(ID, "querymt/models/changed", json!({}), cx);
+        });
+        cx.run_until_parked();
+        assert!(requests.try_recv().is_err(), "queued behind the first read");
+        rpc.handle(
+            &json!({"id": read["id"], "result": {
+                "models": [{ "id": "anthropic/claude-a", "provider": "anthropic", "model": "claude-a" }]
+            }})
+            .to_string(),
+        );
+        cx.run_until_parked();
+        let info = next_request(&requests);
+        assert_eq!(info["method"], "_querymt/modelInfo");
+        store.update(cx, |s, cx| {
+            assert!(s.runtime(ID).unwrap().pending.contains("models"));
+            // Also during the hydration: still queued, not sent.
+            s.notify_for_test(ID, "querymt/models/changed", json!({}), cx);
+        });
+        cx.run_until_parked();
+        assert!(requests.try_recv().is_err(), "queued during the modelInfo");
+
+        rpc.handle(&json!({"id": info["id"], "result": {"models": {}}}).to_string());
+        cx.run_until_parked();
+        let sent = sent_requests(&requests);
+        assert_eq!(
+            sent.iter()
+                .filter(|r| r["method"] == "_querymt/models")
+                .count(),
+            1,
+            "the queued change is read once, after the first read: {sent:?}"
+        );
+    }
+
+    /// A catalog a later read applied (here a refresh) is not replaced by
+    /// the first read's late `modelInfo` answer, nor are its errors.
+    #[gpui_kit::test]
+    fn the_first_read_does_not_replace_a_later_catalog(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        const ID: &str = "test-agent";
+        let mut store = automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test(ID);
+        let store = cx.update(|cx| cx.new(|_| store));
+        let read = start_load_details(&store, &rpc, &requests, cx);
+
+        rpc.handle(
+            &json!({"id": read["id"], "result": {
+                "models": [{ "id": "anthropic/claude-a", "provider": "anthropic", "model": "claude-a" }],
+                "meta": { "provider_errors": { "openai": "old" } }
+            }})
+            .to_string(),
+        );
+        cx.run_until_parked();
+        let first_info = next_request(&requests);
+        assert_eq!(first_info["method"], "_querymt/modelInfo");
+
+        store.update(cx, |s, cx| s.refresh_models(ID, cx));
+        cx.run_until_parked();
+        let refresh = next_request(&requests);
+        assert_eq!(refresh["method"], "_querymt/refreshModels");
+        rpc.handle(
+            &json!({"id": refresh["id"], "result": {
+                "models": [{ "id": "openai/gpt-b", "provider": "openai", "model": "gpt-b" }],
+                "meta": { "provider_errors": {} }
+            }})
+            .to_string(),
+        );
+        cx.run_until_parked();
+        let refresh_info = next_request(&requests);
+        assert_eq!(refresh_info["method"], "_querymt/modelInfo");
+        rpc.handle(&json!({"id": refresh_info["id"], "result": {"models": {}}}).to_string());
+        cx.run_until_parked();
+
+        // The first read's hydration answers last.
+        rpc.handle(&json!({"id": first_info["id"], "result": {"models": {}}}).to_string());
+        cx.run_until_parked();
+        store.read_with(cx, |s, _| {
+            let rt = s.runtime(ID).unwrap();
+            let ids: Vec<_> = rt.models.iter().map(|m| m.id.as_str()).collect();
+            assert_eq!(ids, ["openai/gpt-b"]);
+            assert!(rt.model_errors.is_empty(), "{:?}", rt.model_errors);
+            assert!(!rt.pending.contains("models"));
+        });
+    }
+
+    #[test]
+    fn provider_errors_are_read_from_the_meta() {
+        let errors = parse_provider_errors(&json!({
+            "meta": { "provider_errors": { "a": "boom", "b": 3 } }
+        }));
+        assert_eq!(errors.len(), 1, "non-text errors are ignored");
+        assert_eq!(errors["a"], "boom");
+        assert!(parse_provider_errors(&json!({ "models": [] })).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn rendered_messages_share_exact_discovery(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let agent = "test-agent";
+        let id = "01a17a64-9b92-7769-9277-2cebc12467da";
+        let other = "01a17a64-9b92-7769-9277-2cebc12467db";
+        let store = cx.new(|_| automations::schedule_ui_fixture());
+        let (rpc, requests) = cx.update(|cx| {
+            store.update(cx, |s, _| {
+                let pair = s.rpc_for_test(agent);
+                s.runtime.get_mut(agent).unwrap().capabilities =
+                    Some(json!({"methods": ["querymt/session/lookup"]}));
+                pair
+            })
+        });
+        let discover = |cx: &mut gpui_kit::TestAppContext, ids: &[&str]| {
+            cx.update(|cx| {
+                store.update(cx, |s, cx| {
+                    s.discover_delegate_references(
+                        agent,
+                        &ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+                        cx,
+                    )
+                })
+            });
+            cx.run_until_parked();
+        };
+        discover(cx, &[id]);
+        discover(cx, &[id, other]);
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+        let req: Value = serde_json::from_str(&requests.try_recv().unwrap()).unwrap();
+        assert_eq!(req["method"], "_querymt/session/lookup");
+        let ids = req["params"]["sessionIds"].as_array().unwrap();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&json!(id)) && ids.contains(&json!(other)));
+        assert!(req["params"].get("includeLastTurn").is_none());
+        discover(cx, &[other]);
+        assert!(requests.is_empty());
+        rpc.handle(&json!({"id": req["id"], "result": {"sessions": [
+            {"sessionId": id, "status": "found", "location": "local", "title": "Delegate", "cwd": "/work", "forkOrigin": "delegation"},
+            {"sessionId": other, "status": "notFound"}
+        ]}}).to_string());
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let store = store.read(cx);
+            assert_eq!(store.session_reference(agent, id).unwrap().cwd, "/work");
+            assert!(store.session_reference(agent, other).is_none());
+            assert!(store.all_sessions().is_empty());
+        });
+        discover(cx, &[id, other]);
+        assert!(requests.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_local_glance_is_reused_until_invalidated(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let agent = "test-agent";
+        let id = "01a17a64-9b92-7769-9277-2cebc12467da";
+        let store = cx.new(|_| automations::schedule_ui_fixture());
+        let (rpc, requests) = cx.update(|cx| {
+            store.update(cx, |s, _| {
+                let pair = s.rpc_for_test(agent);
+                s.runtime_mut_for_test(agent).capabilities =
+                    Some(json!({"methods": ["querymt/session/lookup"]}));
+                pair
+            })
+        });
+        let summary = SessionSummary::from_list_entry(agent, &json!({"sessionId": id}));
+        let request = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| store.update(cx, |s, cx| s.load_reference_glance(&summary, cx).unwrap()))
+        };
+        let mut first = request(cx);
+        cx.run_until_parked();
+        let req: Value = serde_json::from_str(&requests.try_recv().unwrap()).unwrap();
+        rpc.handle(&json!({"id": req["id"], "result": {"sessions": [{"sessionId": id, "status": "found", "location": "local", "title": null, "cwd": null, "lastTurn": {"completedAt": "2026-01-01T00:00:00Z", "replyExcerpt": "done"}}]}}).to_string());
+        cx.run_until_parked();
+        assert!(
+            first
+                .try_recv()
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .last_turn
+                .is_some()
+        );
+        let mut cached = request(cx);
+        assert!(
+            cached
+                .try_recv()
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .last_turn
+                .is_some()
+        );
+        assert!(requests.is_empty());
+        cx.update(|cx| {
+            store.update(cx, |s, _| {
+                s.invalidate_reference_glance(&SessionKey::new(agent, id))
+            })
+        });
+        let _fresh = request(cx);
+        cx.run_until_parked();
+        assert!(
+            requests.try_recv().is_ok(),
+            "a rewritten session must be read again"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn an_older_agent_keeps_known_references_usable(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let agent = "test-agent";
+        let known = "01a17a64-9b92-7769-9277-2cebc12467da";
+        let unknown = "01a17a64-9b92-7769-9277-2cebc12467db";
+        let store = cx.new(|_| automations::schedule_ui_fixture());
+        let (_rpc, requests) =
+            cx.update(|cx| {
+                store.update(cx, |s, cx| {
+                    let pair = s.rpc_for_test(agent);
+                    s.runtime.get_mut(agent).unwrap().sessions.push(
+                        SessionSummary::from_list_entry(agent, &json!({"sessionId": known})),
+                    );
+                    s.discover_delegate_references(agent, &[known.into(), unknown.into()], cx);
+                    pair
+                })
+            });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let s = store.read(cx);
+            assert!(s.session_reference(agent, known).is_some());
+            assert!(s.session_reference(agent, unknown).is_none());
+        });
+        assert!(requests.is_empty());
+    }
+
+    #[test]
+    fn owning_connection_wins_without_guessing_across_connections() {
+        let id = "01a17a64-9b92-7769-9277-2cebc12467da";
+        let mut store = automations::schedule_ui_fixture();
+        let listed = |agent| AgentRuntime {
+            state: ConnState::Connected,
+            sessions: vec![SessionSummary::from_list_entry(
+                agent,
+                &json!({"sessionId": id}),
+            )],
+            ..AgentRuntime::default()
+        };
+        store.runtime.insert("a".into(), listed("a"));
+        assert_eq!(
+            store.session_reference("test-agent", id).unwrap().agent_id,
+            "a"
+        );
+        store.runtime.insert("b".into(), listed("b"));
+        assert!(store.session_reference("test-agent", id).is_none());
+        assert_eq!(
+            store
+                .session_reference("b", &id.to_ascii_uppercase())
+                .unwrap()
+                .agent_id,
+            "b"
+        );
+    }
 
     #[test]
     fn mesh_models_name_their_node_like_the_mesh_page() {

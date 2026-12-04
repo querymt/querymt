@@ -758,6 +758,8 @@ mod tests {
         }
 
         async fn lookup_host(&self, _target_locator: &str) -> Result<Self::HostRef, LLMError> {
+            // A lookup that takes a poll, as a real one does.
+            tokio::task::yield_now().await;
             Ok(self.host_invalidations.load(Ordering::SeqCst))
         }
 
@@ -1238,5 +1240,87 @@ mod tests {
         };
         core.validate_contract(&0, None).await.unwrap();
         assert_eq!(transport.contract_calls.load(Ordering::SeqCst), 2);
+    }
+
+    /// Records which spans are entered, so a test can see whether one stays
+    /// entered after a poll returns.
+    #[derive(Default)]
+    struct EnteredSpans {
+        next: std::sync::atomic::AtomicU64,
+        entered: std::sync::Mutex<Vec<u64>>,
+        ever_entered: std::sync::Mutex<Vec<String>>,
+        names: std::sync::Mutex<std::collections::HashMap<u64, String>>,
+    }
+
+    struct Recorder(Arc<EnteredSpans>);
+
+    impl tracing::Subscriber for Recorder {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, attributes: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            let id = self.0.next.fetch_add(1, Ordering::SeqCst) + 1;
+            self.0
+                .names
+                .lock()
+                .unwrap()
+                .insert(id, attributes.metadata().name().to_owned());
+            tracing::span::Id::from_u64(id)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, _: &tracing::Event<'_>) {}
+        fn enter(&self, id: &tracing::span::Id) {
+            self.0.entered.lock().unwrap().push(id.into_u64());
+            let name = self.0.names.lock().unwrap()[&id.into_u64()].clone();
+            self.0.ever_entered.lock().unwrap().push(name);
+        }
+        fn exit(&self, id: &tracing::span::Id) {
+            let mut entered = self.0.entered.lock().unwrap();
+            if let Some(at) = entered
+                .iter()
+                .rposition(|entered| *entered == id.into_u64())
+            {
+                entered.remove(at);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn stream_setup_span_is_not_entered_between_polls() {
+        use querymt::chat::{ChatCall, ChatProvider};
+
+        let spans = Arc::new(EnteredSpans::default());
+        let _default = tracing::subscriber::set_default(Recorder(spans.clone()));
+        let (_, core) = core_with_contract_and_error(
+            ProviderContractInfo {
+                item_aware_chat_version: None,
+                protocol_version: Some(MESH_PROTOCOL_VERSION),
+                capabilities: Default::default(),
+                generation: Default::default(),
+                charged_peer: None,
+            },
+            None,
+        );
+        let provider = crate::remote_chat_provider::RemoteChatProvider::new(core);
+        let call = ChatCall::new(&[]);
+        let setup = provider.chat_stream(&call);
+        let mut setup = std::pin::pin!(setup);
+
+        // The first poll suspends inside the setup, at the host lookup.
+        assert!(futures_util::poll!(setup.as_mut()).is_pending());
+        assert!(
+            spans
+                .ever_entered
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|name| name == "remote.provider_client.stream.setup"),
+            "the setup span is entered while the setup runs"
+        );
+        assert!(
+            spans.entered.lock().unwrap().is_empty(),
+            "no span stays entered on the thread after the poll"
+        );
     }
 }

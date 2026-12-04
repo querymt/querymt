@@ -475,6 +475,7 @@ struct RenderCtx {
     /// Appearance setting: fade streamed reply and reasoning text in.
     stream_fade: bool,
     md: md::Kept,
+    references: Option<md::ReferenceLinks>,
     /// The agent returns complete tool content a load shortened.
     tool_content: bool,
     /// Developer mode: message metadata, `exit 0` of shell calls.
@@ -3426,13 +3427,19 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
                                                         .child(format!("/{}", command.name)),
                                                 )
                                                 .when(!text.is_empty(), |el| {
-                                                    el.child(div().min_w_0().flex_1().child(
-                                                        rc.md.markdown(
-                                                            find::user_view_id(&item.key),
-                                                            text.clone(),
-                                                            p,
+                                                    el.child(
+                                                        div().min_w_0().flex_1().child(
+                                                            rc.md
+                                                                .markdown(
+                                                                    find::user_view_id(&item.key),
+                                                                    text.clone(),
+                                                                    p,
+                                                                )
+                                                                .session_references(
+                                                                    rc.references.clone(),
+                                                                ),
                                                         ),
-                                                    ))
+                                                    )
                                                 }),
                                         )
                                     })
@@ -3440,11 +3447,15 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
                                     .when(
                                         command.is_none() && !text.is_empty(),
                                         |el| {
-                                            el.min_w_0().child(rc.md.markdown(
-                                                find::user_view_id(&item.key),
-                                                text.clone(),
-                                                p,
-                                            ))
+                                            el.min_w_0().child(
+                                                rc.md
+                                                    .markdown(
+                                                        find::user_view_id(&item.key),
+                                                        text.clone(),
+                                                        p,
+                                                    )
+                                                    .session_references(rc.references.clone()),
+                                            )
                                         },
                                     ),
                                 )
@@ -3613,6 +3624,11 @@ fn agent_message(
         .child(
             rc.md
                 .markdown(find::reply_view_id(&item.key), text.to_owned(), &rc.p)
+                .session_references(if rc.running && ix == rc.last_ix {
+                    None
+                } else {
+                    rc.references.clone()
+                })
                 .motion(md::stream_motion(rc.stream_fade)),
         )
         .when_some(actions, |el, stats| {
@@ -4769,6 +4785,8 @@ impl SessionPane {
             let dim = p.dim;
             div()
                 .id("title-workspace")
+                // Occludes the title bar's drag area (see `kit::title_chip`).
+                .occlude()
                 .relative()
                 // Shrinks with the title (down to a few letters) on narrow windows.
                 .flex_shrink(1.)
@@ -5341,6 +5359,8 @@ impl SessionPane {
             let hover = p.card;
             let trigger = h_flex()
                 .id("plan-toggle")
+                // Occludes the title bar's drag area (see `kit::title_chip`).
+                .occlude()
                 .flex_none()
                 .h(px(kit::TITLE_BTN))
                 .px_1p5()
@@ -5992,6 +6012,11 @@ impl SessionPane {
             agent_id: view.agent_id.clone(),
             stream_fade: store.prefs.stream_fade.unwrap_or(true),
             md: self.transcript.md.clone(),
+            references: Some(md::ReferenceLinks {
+                store: self.store.downgrade(),
+                pane: cx.entity().downgrade(),
+                session: skey,
+            }),
             tool_content: open.supports_tool_content(),
             developer: store.prefs.developer_mode,
             rem: window.rem_size(),
@@ -7631,6 +7656,7 @@ mod compact_tests {
             agent_id: "test-agent".into(),
             stream_fade: false,
             md: Default::default(),
+            references: None,
             tool_content: false,
             developer: false,
             rem: gpui_kit::px(16.),

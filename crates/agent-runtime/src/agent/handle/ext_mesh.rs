@@ -27,9 +27,8 @@ impl LocalAgentHandle {
     pub(super) async fn handle_ext_mesh_nodes(&self) -> Result<ExtResponse, Error> {
         let nodes = crate::control::mesh::list_nodes(self).await;
         #[cfg(feature = "remote")]
-        if let Some(mesh) = self.mesh()
-            && let Some(store) = mesh.quota_store()
-        {
+        if let Some(mesh) = self.mesh() {
+            let store = mesh.quota_store();
             let host = querymt_remote::NodeId::from_peer_id(*mesh.peer_id());
             let peers = store
                 .managed_peers(&host)
@@ -46,7 +45,7 @@ impl LocalAgentHandle {
     pub(super) fn has_mesh_access_store(&self) -> bool {
         #[cfg(feature = "remote")]
         {
-            self.mesh().is_some_and(|mesh| mesh.quota_store().is_some())
+            self.mesh().is_some()
         }
         #[cfg(not(feature = "remote"))]
         {
@@ -109,7 +108,6 @@ mod access {
         NodeId,
         peer_access::{
             GrantSource, GrantStoreError, ModelSelection, PeerGrant, PeerGrantKey, ProviderGrant,
-            SharingProtocol,
             quota::{
                 AccessEdit, QuotaEdit, QuotaError, QuotaLimit, QuotaScope, QuotaStatus, QuotaWindow,
             },
@@ -288,7 +286,6 @@ mod access {
             quotas: Vec<MeshPeerQuota>,
         },
         Denied,
-        Legacy,
         Unavailable,
         Incompatible,
     }
@@ -392,9 +389,11 @@ mod access {
                 providers
                     .iter()
                     .any(|p| p.provider_id == quota.scope.provider_id)
-                    && quota.scope.model_id.as_ref().is_none_or(|model| {
-                        grant.allows_model(SharingProtocol::V1, &quota.scope.provider_id, model)
-                    })
+                    && quota
+                        .scope
+                        .model_id
+                        .as_ref()
+                        .is_none_or(|model| grant.allows_model(&quota.scope.provider_id, model))
             }
             _ => false,
         };
@@ -483,7 +482,7 @@ mod access {
     ) {
         use crate::agent::remote::node_manager::{GetPeerSharing, PeerAccessInvalidated};
         use crate::error::AgentError;
-        use querymt_remote::mesh_ingress::{InboundAccess, InboundDelivery, PeerRequest};
+        use querymt_remote::mesh_ingress::{InboundAccess, PeerRequest};
 
         let notifications = handle.ext_notifications.clone();
         let inventory = handle.model_inventory.clone();
@@ -493,7 +492,6 @@ mod access {
         router
             .register::<crate::agent::remote::RemoteNodeManager, PeerAccessInvalidated, _, _, _, _>(
                 actor.id(),
-                InboundDelivery::V1Ask,
                 InboundAccess::PeerAccess,
                 move |peer: PeerRequest, reason: PeerAccessInvalidated| {
                     let notifications = notifications.clone();
@@ -506,7 +504,6 @@ mod access {
 
         router.register::<crate::agent::remote::RemoteNodeManager, GetPeerSharing, _, _, _, _>(
             actor.id(),
-            InboundDelivery::V1Ask,
             InboundAccess::PeerAccess,
             move |peer: PeerRequest, _| {
                 let store = store.clone();
@@ -580,7 +577,7 @@ mod access {
         use crate::agent::remote::{
             MeshRuntimeHandle, RemoteNodeManager, scope::scoped_node_manager_for_peer,
         };
-        use querymt_remote::request_timeout::ask_sharing_v1;
+        use querymt_remote::request_timeout::ask;
         tokio::spawn(async move {
             let timeout = std::time::Duration::from_secs(3);
             let _ = tokio::time::timeout(timeout, async {
@@ -592,8 +589,8 @@ mod access {
                         .await
                         && manager.id().peer_id() == Some(peer.as_peer_id())
                     {
-                        let _ = ask_sharing_v1::<_, _, (), crate::error::AgentError>(
-                            &mesh, &manager, &reason, timeout,
+                        let _ = ask::<_, _, (), crate::error::AgentError>(
+                            &mesh, &manager, &reason, timeout, timeout,
                         )
                         .await;
                         break;
@@ -609,47 +606,56 @@ mod access {
         mesh: &querymt_remote::MeshHandle,
         peer: &NodeId,
     ) -> MeshPeerIncomingAccess {
+        incoming_after_probe(agent, mesh, peer, mesh.sharing_protocol(*peer.as_peer_id())).await
+    }
+
+    /// The incoming report once `probe` answers whether the peer speaks the
+    /// sharing protocol (`MeshHandle::sharing_protocol`).
+    async fn incoming_after_probe(
+        agent: &LocalAgentHandle,
+        mesh: &querymt_remote::MeshHandle,
+        peer: &NodeId,
+        probe: impl std::future::Future<
+            Output = Result<bool, querymt_remote::mesh_ingress::SharingCallError>,
+        >,
+    ) -> MeshPeerIncomingAccess {
         use crate::agent::remote::node_manager::GetPeerSharing;
         use crate::error::AgentError;
-        use MeshPeerIncomingAccess::{Incompatible, Legacy, Unavailable};
+        use MeshPeerIncomingAccess::{Incompatible, Unavailable};
         use kameo::error::RemoteSendError;
-        use querymt_remote::request_timeout::{
-            SharingAskError, ask_sharing_v1, with_sharing_protocol,
-        };
+        use querymt_remote::request_timeout::{SharingAskError, ask};
 
         let timeout = LocalAgentHandle::remote_node_info_timeout();
-        let lookup = with_sharing_protocol(
-            mesh,
-            Some(*peer.as_peer_id()),
-            timeout,
-            async {
-                let Ok(reference) = agent.find_node_manager(&peer.to_string()).await else {
-                    return Unavailable;
-                };
-                if reference.id().peer_id() != Some(peer.as_peer_id()) {
-                    return Unavailable;
-                }
-                match ask_sharing_v1::<_, _, MeshPeerIncomingAccess, AgentError>(
-                    mesh,
-                    &reference,
-                    &GetPeerSharing,
-                    timeout,
-                )
-                .await
-                {
-                    Ok(value) => value,
-                    Err(SharingAskError::Actor(RemoteSendError::UnknownMessage { .. })) => {
-                        Incompatible
-                    }
-                    Err(_) => Unavailable,
-                }
-            },
-            async { Legacy },
-        );
-        tokio::time::timeout(timeout, lookup)
+        let report = async {
+            // A peer without the sharing protocol runs an incompatible build;
+            // any other probe failure means it cannot be reached.
+            match probe.await {
+                Ok(true) => {}
+                Ok(false) => return Incompatible,
+                Err(_) => return Unavailable,
+            }
+            let Ok(reference) = agent.find_node_manager(&peer.to_string()).await else {
+                return Unavailable;
+            };
+            if reference.id().peer_id() != Some(peer.as_peer_id()) {
+                return Unavailable;
+            }
+            match ask::<_, _, MeshPeerIncomingAccess, AgentError>(
+                mesh,
+                &reference,
+                &GetPeerSharing,
+                timeout,
+                timeout,
+            )
             .await
-            .ok()
-            .and_then(Result::ok)
+            {
+                Ok(value) => value,
+                Err(SharingAskError::Actor(RemoteSendError::UnknownMessage { .. })) => Incompatible,
+                Err(_) => Unavailable,
+            }
+        };
+        tokio::time::timeout(timeout, report)
+            .await
             .unwrap_or(Unavailable)
     }
 
@@ -673,7 +679,7 @@ mod access {
     }
 
     /// Ask `node` what it shares with this node, and whether that includes the
-    /// model. An unreachable, legacy or denying node reports no access.
+    /// model. An unreachable, incompatible or denying node reports no access.
     pub(crate) async fn model_node_reports_access(
         mesh: &querymt_remote::MeshHandle,
         node: &NodeId,
@@ -685,7 +691,7 @@ mod access {
             MeshRuntimeHandle, RemoteNodeManager, scope::scoped_node_manager_for_peer,
         };
         use crate::error::AgentError;
-        use querymt_remote::request_timeout::ask_sharing_v1;
+        use querymt_remote::request_timeout::ask;
 
         let timeout = std::time::Duration::from_secs(3);
         tokio::time::timeout(timeout, async {
@@ -697,10 +703,11 @@ mod access {
                     .await
                     && manager.id().peer_id() == Some(node.as_peer_id())
                 {
-                    return ask_sharing_v1::<_, _, MeshPeerIncomingAccess, AgentError>(
+                    return ask::<_, _, MeshPeerIncomingAccess, AgentError>(
                         mesh,
                         &manager,
                         &GetPeerSharing,
+                        timeout,
                         timeout,
                     )
                     .await
@@ -763,7 +770,6 @@ mod access {
             ));
             for report in [
                 MeshPeerIncomingAccess::Denied,
-                MeshPeerIncomingAccess::Legacy,
                 MeshPeerIncomingAccess::Unavailable,
                 MeshPeerIncomingAccess::Incompatible,
             ] {
@@ -872,7 +878,7 @@ mod access {
             )
         };
         let mesh = agent.mesh().ok_or_else(unavailable)?;
-        let store = mesh.quota_store().ok_or_else(unavailable)?;
+        let store = mesh.quota_store();
         let host = NodeId::from_peer_id(*mesh.peer_id());
         if host == peer {
             return Err(invalid());
@@ -1044,7 +1050,7 @@ mod access {
                 Some(mesh.clone()),
                 handle.scheduler_handle.clone(),
             ));
-            let router = mesh.inbound_router().unwrap();
+            let router = mesh.inbound_router();
             register_peer_access_read(router, store, &actor, &handle, mesh);
             let mut updates = handle.subscribe_ext_notifications();
 
@@ -1070,10 +1076,18 @@ mod access {
 
             fixture.set_models(&[]);
             inventory.invalidate_local().await;
-            let invalidation = tokio::time::timeout(deadline, updates.recv())
-                .await
-                .expect("catalog refresh should invalidate the owner view")
-                .unwrap();
+            // The same refresh is also announced as `querymt/models/changed`.
+            let invalidation = tokio::time::timeout(deadline, async {
+                loop {
+                    let update = updates.recv().await.unwrap();
+                    if update.method.as_ref() != crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+                    {
+                        break update;
+                    }
+                }
+            })
+            .await
+            .expect("catalog refresh should invalidate the owner view");
             assert_eq!(
                 invalidation.method.as_ref(),
                 "querymt/mesh/peerAccessChanged"
@@ -1139,7 +1153,7 @@ mod access {
                 Some(mesh.clone()),
                 handle.scheduler_handle.clone(),
             ));
-            let router = mesh.inbound_router().unwrap();
+            let router = mesh.inbound_router();
             register_peer_access_read(router, store.clone(), &actor, &handle, mesh);
             let peer = NodeId::from_peer_id(libp2p::PeerId::random());
 
@@ -1216,6 +1230,80 @@ mod access {
                 denied["outgoing"]["revision"]
             );
             mesh.shutdown().await;
+        }
+
+        /// A local agent on a runtime with an in-memory policy.
+        async fn local_node(
+            dir: &tempfile::TempDir,
+        ) -> (LocalAgentHandle, querymt_remote::MeshRuntimeHandle) {
+            let (config, _fixture, _) = CatalogFixture::config().await;
+            let handle = LocalAgentHandle::from_config(config);
+            let deadline = Duration::from_secs(5);
+            let runtime = querymt_remote::bootstrap_mesh_runtime_with_policy(
+                &MeshRuntimeConfig {
+                    enabled: true,
+                    lan: Some(LanMeshConfig {
+                        listen: Some("/ip4/127.0.0.1/tcp/0".into()),
+                        discovery: LanDiscovery::None,
+                        directory: querymt_remote::DirectoryMode::Cached,
+                    }),
+                    iroh_enabled: false,
+                    iroh_gso: false,
+                    iroh_dns: None,
+                    iroh_scopes: vec![],
+                    identity_file: Some(dir.path().join("identity.key")),
+                    request_timeout: deadline,
+                    stream_reconnect_grace: deadline,
+                    node_name: None,
+                    peers: vec![],
+                    auto_fallback: false,
+                    access: Default::default(),
+                },
+                Arc::new(querymt_remote::MeshAccessStore::new(
+                    querymt_remote::MeshStateStore::in_memory(),
+                )),
+            )
+            .await
+            .unwrap();
+            handle.set_mesh(runtime.as_mesh_handle().clone());
+            (handle, runtime)
+        }
+
+        #[tokio::test]
+        async fn peer_on_an_incompatible_build_in_the_access_report() {
+            use querymt_remote::mesh_ingress::SharingCallError;
+
+            let dir = tempfile::tempdir().unwrap();
+            let (handle, runtime) = local_node(&dir).await;
+            let mesh = runtime.as_mesh_handle();
+            let peer = NodeId::from_peer_id(libp2p::PeerId::random());
+            // `MeshHandle::sharing_protocol` answers `false` for a peer whose
+            // protocol negotiation fails (`UnsupportedProtocol`).
+            let report = incoming_after_probe(&handle, mesh, &peer, async { Ok(false) }).await;
+            assert_eq!(
+                serde_json::to_value(report).unwrap(),
+                json!({"status": "incompatible"})
+            );
+            // A failed probe is not an incompatible build.
+            let report = incoming_after_probe(&handle, mesh, &peer, async {
+                Err(SharingCallError::Unavailable)
+            })
+            .await;
+            assert_eq!(
+                serde_json::to_value(report).unwrap(),
+                json!({"status": "unavailable"})
+            );
+            runtime.shutdown().await;
+        }
+
+        #[tokio::test]
+        async fn unreachable_peer_in_the_access_report() {
+            let dir = tempfile::tempdir().unwrap();
+            let (handle, runtime) = local_node(&dir).await;
+            let peer = NodeId::from_peer_id(libp2p::PeerId::random());
+            let report = acp_access(&handle, &peer).await;
+            assert_eq!(report["incoming"], json!({"status": "unavailable"}));
+            runtime.shutdown().await;
         }
     }
 }

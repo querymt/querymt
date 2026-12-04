@@ -39,48 +39,38 @@ use crate::{
     reason = "NetworkBehaviour derive emits arms for the mdns dummy handler's Infallible events"
 )]
 mod unified_behaviour {
-    use kameo::remote;
-    use libp2p::swarm::{NetworkBehaviour, behaviour::toggle::Toggle, derive_prelude::Either};
+    use libp2p::swarm::{NetworkBehaviour, behaviour::toggle::Toggle};
 
-    use crate::mesh_ingress::{Egress, LegacyWire, SharingWire};
+    use crate::mesh_ingress::{Egress, SharingWire};
 
     #[derive(NetworkBehaviour)]
     pub(super) struct GuardedMessaging {
         pub(super) egress: Egress,
-        pub(super) ingress: LegacyWire,
         pub(super) sharing: SharingWire,
     }
 
     #[derive(NetworkBehaviour)]
     pub(super) struct UnifiedMeshBehaviour {
-        pub(super) kameo: Either<remote::Behaviour, GuardedMessaging>,
+        pub(super) kameo: GuardedMessaging,
         pub(super) mdns: Toggle<libp2p::mdns::tokio::Behaviour>,
     }
 }
-use libp2p::swarm::derive_prelude::Either;
 use unified_behaviour::{
     GuardedMessaging, GuardedMessagingEvent, UnifiedMeshBehaviour, UnifiedMeshBehaviourEvent,
 };
 
 use crate::mesh_handle::MeshPolicy;
-use crate::mesh_ingress::{
-    Egress, InboundRouter, LegacyWire, MeshIngress, SharingCallError, SharingWire,
-};
+use crate::mesh_ingress::{Egress, InboundRouter, MeshIngress, SharingWire};
 use crate::peer_access::quota::QuotaStore;
 
 fn kameo_behaviour(
     peer: PeerId,
     timeout: std::time::Duration,
-    ingress: Option<&Arc<dyn MeshIngress>>,
-) -> Either<remote::Behaviour, GuardedMessaging> {
-    let kameo = remote::Behaviour::new(peer, messaging_config(timeout));
-    match ingress {
-        None => Either::Left(kameo),
-        Some(gate) => Either::Right(GuardedMessaging {
-            egress: Egress(kameo),
-            ingress: LegacyWire::new(Arc::clone(gate), timeout),
-            sharing: SharingWire::new(Arc::clone(gate), timeout),
-        }),
+    gate: &Arc<dyn MeshIngress>,
+) -> GuardedMessaging {
+    GuardedMessaging {
+        egress: Egress(remote::Behaviour::new(peer, messaging_config(timeout))),
+        sharing: SharingWire::new(Arc::clone(gate), timeout),
     }
 }
 
@@ -89,7 +79,7 @@ pub(crate) fn guarded_test_behaviour(
     peer: PeerId,
     gate: Arc<dyn MeshIngress>,
 ) -> impl NetworkBehaviour {
-    kameo_behaviour(peer, std::time::Duration::from_secs(3), Some(&gate))
+    kameo_behaviour(peer, std::time::Duration::from_secs(3), &gate)
 }
 
 pub(crate) fn messaging_config(request_timeout: std::time::Duration) -> remote::messaging::Config {
@@ -137,11 +127,10 @@ fn present_trust_tokens(
     attempt: u32,
 ) {
     use crate::mesh_ingress::{SharingRequest, SharingResponse};
-    let Either::Right(guarded) = &mut swarm.behaviour_mut().kameo else {
-        return;
-    };
     let (tx, rx) = oneshot::channel();
-    guarded
+    swarm
+        .behaviour_mut()
+        .kameo
         .sharing
         .send(peer, SharingRequest::Trust(tokens), tx);
     tokio::spawn(async move {
@@ -221,35 +210,23 @@ async fn finish_swarm_shutdown<F, T>(
     }
 }
 
-/// Start a standalone mesh without a peer grant or quota store.
+/// Start a mesh that decides every protected request by the sender's grant.
 ///
-/// Connected peers can use providers published with [`crate::ProviderShare`],
-/// subject to the host's global model allowlist. Use
-/// [`bootstrap_mesh_runtime_with_policy`] to enforce directional grants and quotas.
+/// Grants and quotas live in the mesh state file beside the node identity,
+/// shared with mesh membership. Use [`bootstrap_mesh_runtime_with_policy`] to
+/// bring a policy store, including `MeshAccessStore::new(MeshStateStore::in_memory())`
+/// for a node whose grants live only as long as the process.
 pub async fn bootstrap_mesh_runtime(
     config: &MeshRuntimeConfig,
 ) -> Result<MeshRuntimeHandle, MeshError> {
-    let handle = bootstrap_mesh_handle(config).await?;
-    Ok(MeshRuntimeHandle::new(handle))
+    let owner = crate::mesh_bootstrap::open_mesh_state(config.identity_file.as_deref())?;
+    let store: Arc<dyn QuotaStore> = Arc::new(crate::MeshAccessStore::new(owner.clone()));
+    bootstrap_with_store(config, store, Some(owner))
+        .await
+        .map(MeshRuntimeHandle::new)
 }
 
-/// Like [`bootstrap_mesh_runtime`], but returns the underlying mesh handle.
-pub async fn bootstrap_mesh_handle(config: &MeshRuntimeConfig) -> Result<MeshHandle, MeshError> {
-    bootstrap_with_ingress(config, None, None, false).await
-}
-
-/// Start a mesh with all inbound actor RPCs routed through the authenticated
-/// ingress implementation, including legacy messages. Outbound RPCs and actor
-/// discovery still use Kameo.
-#[cfg(test)]
-pub(crate) async fn bootstrap_mesh_handle_with_ingress(
-    config: &MeshRuntimeConfig,
-    ingress: Arc<dyn MeshIngress>,
-) -> Result<MeshHandle, MeshError> {
-    bootstrap_with_ingress(config, Some(ingress), None, false).await
-}
-
-/// Bootstrap a guarded mesh with a single policy store for this host identity.
+/// Bootstrap a mesh with a single policy store for this host identity.
 /// The store must support committed policy-change subscriptions for metered sharing.
 /// The caller owns initialization and exclusive startup reconciliation of the store.
 pub async fn bootstrap_mesh_runtime_with_policy(
@@ -258,29 +235,21 @@ pub async fn bootstrap_mesh_runtime_with_policy(
 ) -> Result<MeshRuntimeHandle, MeshError> {
     if store.subscribe_changes().is_none() {
         return Err(MeshError::SwarmError(
-            "guarded mesh requires a quota store with policy change tracking (GrantStore::subscribe_changes)"
+            "mesh requires a quota store with policy change tracking (GrantStore::subscribe_changes)"
                 .into(),
         ));
     }
-    bootstrap_with_ingress(config, None, Some(store), false)
+    bootstrap_with_store(config, store, None)
         .await
         .map(MeshRuntimeHandle::new)
 }
 
-/// Bootstrap a guarded mesh with sharing and membership on the same state owner.
-pub async fn bootstrap_mesh_runtime_guarded(
+/// `state_owner` is the mesh state file opened by [`bootstrap_mesh_runtime`]: it
+/// is the handle's membership store, and the node reconciles its quotas at startup.
+async fn bootstrap_with_store(
     config: &MeshRuntimeConfig,
-) -> Result<MeshRuntimeHandle, MeshError> {
-    bootstrap_with_ingress(config, None, None, true)
-        .await
-        .map(MeshRuntimeHandle::new)
-}
-
-async fn bootstrap_with_ingress(
-    config: &MeshRuntimeConfig,
-    ingress: Option<Arc<dyn MeshIngress>>,
-    policy_store: Option<Arc<dyn QuotaStore>>,
-    use_mesh_state_policy: bool,
+    policy_store: Arc<dyn QuotaStore>,
+    state_owner: Option<Arc<parking_lot::RwLock<crate::MeshStateStore>>>,
 ) -> Result<MeshHandle, MeshError> {
     config
         .validate()
@@ -301,13 +270,6 @@ async fn bootstrap_with_ingress(
         _ => unreachable!(),
     };
 
-    let state_owner = if use_mesh_state_policy {
-        Some(crate::mesh_bootstrap::open_mesh_state(
-            config.identity_file.as_deref(),
-        )?)
-    } else {
-        None
-    };
     let ctx = prepare_runtime_bootstrap(
         config.identity_file.as_deref(),
         &config.peers,
@@ -326,25 +288,18 @@ async fn bootstrap_with_ingress(
         mesh_state_store,
     } = ctx;
 
+    let reconcile = state_owner.is_some();
     let mesh_state_store = state_owner.or(mesh_state_store);
-    let policy_store = if use_mesh_state_policy {
-        mesh_state_store
-            .as_ref()
-            .map(|owner| -> Arc<dyn QuotaStore> {
-                Arc::new(crate::MeshAccessStore::new(owner.clone()))
-            })
-    } else {
-        policy_store
-    };
-    if use_mesh_state_policy && let Some(store) = &policy_store {
+    if reconcile {
         let host = crate::NodeId::from_peer_id(keypair.public().to_peer_id());
-        store.reconcile_startup(&host).await.map_err(|error| {
-            MeshError::SwarmError(format!("failed to reconcile mesh quotas: {error}"))
-        })?;
+        policy_store
+            .reconcile_startup(&host)
+            .await
+            .map_err(|error| {
+                MeshError::SwarmError(format!("failed to reconcile mesh quotas: {error}"))
+            })?;
     }
-    let access_defaults = policy_store
-        .as_ref()
-        .and_then(|store| store.access_defaults());
+    let access_defaults = policy_store.access_defaults();
     match &access_defaults {
         Some(defaults) => defaults
             .configure(
@@ -364,18 +319,14 @@ async fn bootstrap_with_ingress(
         .as_ref()
         .map(crate::peer_access::AccessDefaults::own_tokens)
         .unwrap_or_default();
-    let policy = policy_store.map(|store| MeshPolicy {
+    let policy = MeshPolicy {
         router: Arc::new(InboundRouter::new(
             keypair.public().to_peer_id(),
-            store.clone(),
+            policy_store.clone(),
         )),
-        store,
-    });
-    let ingress = ingress.or_else(|| {
-        policy
-            .as_ref()
-            .map(|policy| -> Arc<dyn MeshIngress> { policy.router.clone() })
-    });
+        store: policy_store,
+    };
+    let ingress: Arc<dyn MeshIngress> = policy.router.clone();
     let peer_events_tx_loop = peer_events_tx.clone();
     let known_peers_loop = Arc::clone(&known_peers);
     let routes_loop = Arc::clone(&routes);
@@ -439,7 +390,7 @@ async fn bootstrap_with_ingress(
             .with_behaviour(|key| {
                 let local_peer_id = key.public().to_peer_id();
                 let kameo_behaviour =
-                    kameo_behaviour(local_peer_id, config.request_timeout, ingress.as_ref());
+                    kameo_behaviour(local_peer_id, config.request_timeout, &ingress);
                 let mdns_behaviour = if enable_mdns {
                     let mdns_config = libp2p::mdns::Config {
                         ttl: std::time::Duration::from_secs(30),
@@ -476,7 +427,7 @@ async fn bootstrap_with_ingress(
             .with_behaviour(|key| {
                 let local_peer_id = key.public().to_peer_id();
                 let kameo_behaviour =
-                    kameo_behaviour(local_peer_id, config.request_timeout, ingress.as_ref());
+                    kameo_behaviour(local_peer_id, config.request_timeout, &ingress);
                 let mdns_behaviour = if enable_mdns {
                     let mdns_config = libp2p::mdns::Config {
                         ttl: std::time::Duration::from_secs(30),
@@ -509,7 +460,7 @@ async fn bootstrap_with_ingress(
 
         let local_peer_id = iroh_transport.peer_id;
         let behaviour = UnifiedMeshBehaviour {
-            kameo: kameo_behaviour(local_peer_id, config.request_timeout, ingress.as_ref()),
+            kameo: kameo_behaviour(local_peer_id, config.request_timeout, &ingress),
             mdns: None.into(),
         };
 
@@ -524,12 +475,13 @@ async fn bootstrap_with_ingress(
         )
     };
 
-    match &swarm.behaviour().kameo {
-        Either::Left(kameo) => kameo,
-        Either::Right(guarded) => &guarded.egress.0,
-    }
-    .try_init_global()
-    .map_err(|e| MeshError::SwarmError(e.to_string()))?;
+    swarm
+        .behaviour()
+        .kameo
+        .egress
+        .0
+        .try_init_global()
+        .map_err(|e| MeshError::SwarmError(e.to_string()))?;
 
     let local_peer_id = *swarm.local_peer_id();
 
@@ -748,10 +700,7 @@ async fn bootstrap_with_ingress(
                             }
                         }
                         SwarmCommand::Sharing { peer, request, tx } => {
-                            match &mut swarm.behaviour_mut().kameo {
-                                Either::Right(guarded) => guarded.sharing.send(peer, request, tx),
-                                Either::Left(_) => { let _ = tx.send(Err(SharingCallError::Unavailable)); }
-                            }
+                            swarm.behaviour_mut().kameo.sharing.send(peer, request, tx);
                         }
                         SwarmCommand::PresentTrust { peer, session, attempt } => {
                             if trust_sessions.get(&peer) == Some(&session) && swarm.is_connected(&peer) {
@@ -781,8 +730,7 @@ async fn bootstrap_with_ingress(
                 event = next_mesh_event(&mut swarm) => {
                     match event {
                         SwarmEvent::Behaviour(UnifiedMeshBehaviourEvent::Kameo(
-                            Either::Left(remote::Event::Messaging(event))
-                            | Either::Right(GuardedMessagingEvent::Egress(remote::Event::Messaging(event))),
+                            GuardedMessagingEvent::Egress(remote::Event::Messaging(event)),
                         )) => {
                             log_kameo_messaging_event(&event);
                         }
@@ -896,7 +844,7 @@ async fn bootstrap_with_ingress(
         MeshTransportMode::Composite => format!("{}+iroh", lan_listen_addr),
     };
 
-    let mut handle = finalize_bootstrap(
+    let mut egress = finalize_bootstrap(
         local_peer_id,
         ctx,
         &listen_label,
@@ -904,11 +852,9 @@ async fn bootstrap_with_ingress(
         swarm_cmd_tx,
         config.stream_reconnect_grace,
     );
-    handle.iroh_diagnostics = diagnostics;
-    handle.policy = policy;
-    handle.sharing_enabled = ingress.is_some();
-    handle.set_config_scopes(config.active_scopes());
-    Ok(handle)
+    egress.iroh_diagnostics = diagnostics;
+    egress.set_config_scopes(config.active_scopes());
+    Ok(MeshHandle::with_policy(egress, policy))
 }
 
 #[cfg(test)]
@@ -961,7 +907,7 @@ mod tests {
         ));
         let re_register_fns = Arc::new(RwLock::new(HashMap::new()));
         let (swarm_cmd_tx, swarm_cmd_rx) = mpsc::unbounded_channel();
-        let mesh = MeshHandle::new(
+        let mesh = MeshHandle::new_for_test(
             peer_id,
             peer_events_tx,
             routes,
@@ -1158,7 +1104,7 @@ mod tests {
             let local = local_endpoint().await;
             let mut mesh = runtime.as_mesh_handle().clone();
             assert!(mesh.iroh_diagnostics().is_none());
-            mesh.iroh_diagnostics =
+            mesh.egress.iroh_diagnostics =
                 crate::iroh_diagnostics::IrohDiagnostics::new(Some(local.clone()));
             let runtime = MeshRuntimeHandle::new(mesh);
             assert!(!runtime.iroh_diagnostics().unwrap().closed);
@@ -1282,7 +1228,7 @@ mod tests {
             .unwrap()
             .join(crate::default_identity_path().unwrap());
         assert!(!identity.exists());
-        let runtime = bootstrap_mesh_runtime_guarded(&MeshRuntimeConfig {
+        let runtime = bootstrap_mesh_runtime(&MeshRuntimeConfig {
             enabled: true,
             lan: Some(crate::LanMeshConfig {
                 listen: Some("/ip4/127.0.0.1/tcp/0".into()),

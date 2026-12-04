@@ -130,12 +130,36 @@ repository root's `scripts/`; secret `QMT_UPDATE_SIGNING_KEY`; `.github/workflow
 - `install/windows.rs`: the running exe and `qmtcode.exe` are locked, so the downloaded
   NSIS setup does the replacing (`/UPDATE`: waits for the app to exit, installs silently,
   starts the new app). The offer says the app will close (`OfferAction::Install {
-  closes_app: true }`).
+  closes_app: true }`). The setup waits up to 30 s for both files; a `qmtcode.exe` of the
+  install still running 5 s after the app exited is an orphan and is stopped (again every
+  5 s; each PowerShell stop is capped at 10 s). If the files stay locked, the setup changes
+  nothing, starts the installed app again and exits. If a file cannot be written (10 tries
+  a second apart per file, `SetOverwrite try` so a silent setup never "ignores" a failed write), the
+  setup also starts the installed app again and exits. Known limitation: the replacement
+  is not transactional. `qmtcode.exe` is written first, so when only the app exe then
+  fails, the new qmtcode is left beside the old app until the update is run again. Every step goes to `%TEMP%\QueryMT-Desktop-update.log`
+  (`install::windows::LOG_FILE`).
+- Before quitting for the setup the app saves `prefs.updates.pending_install` (the offered
+  version). The next start (`review_pending_install`) clears it, and when the running
+  version is still older (`install_unfinished`) shows `Failed` naming both versions and the
+  log, held against automatic checks (`hold_failure`) until a manual check or a channel
+  switch, instead of silently offering the same update again.
 - `install/restart.rs`: frees the single-instance socket **before** starting the new
   process (else the new process hands its request to the old one and exits, leaving
   nothing running), then quits. The effects are injected so the order is tested.
 
 ## Bundled qmtcode
+
+Local agents must not outlive the app (`src/agent_lifetime.rs`): on Windows each joins a
+kill-on-close job object (with whatever it starts), on Linux it gets `PR_SET_PDEATHSIG`,
+on Unix it leads its own process group, and `on_app_quit` kills every live agent. On its
+side `qmtcode --acp` ends when stdin reaches EOF (`run_bridge_task` watches
+`incoming_closed`), with bounded teardown and telemetry flush.
+
+Known limitation (Windows): an agent joins the job right after `spawn()`, not at creation.
+A bundled `qmtcode` starts nothing before then (the app writes its stdin only afterwards),
+but a configured wrapper command that launches a descendant and exits within that window
+leaves the descendant outside the job, so it can outlive the app.
 
 `src/local_agent.rs` (design D4): a bare `qmtcode` command line runs the copy shipped with
 the app (next to the executable, or in `../lib/querymt-gpui/`) first, then the first one on

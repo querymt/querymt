@@ -15220,6 +15220,7 @@ dependencies = [
  "clap",
  "dirs 7.0.0",
  "ed25519-dalek 2.2.0",
+ "embed-resource",
  "flate2",
  "frizbee",
  "futures",
@@ -15232,6 +15233,7 @@ dependencies = [
  "js-sys",
  "keyring-core",
  "ksni",
+ "libc",
  "limu",
  "markdown",
  "minisign-verify",
@@ -15279,6 +15281,7 @@ dependencies = [
  "wayland-protocols",
  "web-sys",
  "web-time",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -15366,6 +15369,7 @@ name = "querymt-py"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "base64 0.23.1",
  "futures-util",
  "log",
@@ -15375,7 +15379,9 @@ dependencies = [
  "querymt-remote",
  "querymt-utils",
  "serde_json",
+ "tempfile",
  "tokio",
+ "uuid 1.29.3",
 ]
 
 [[package]]

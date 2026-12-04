@@ -218,7 +218,6 @@ mod node_manager_extended_tests {
 #[cfg(all(test, feature = "remote"))]
 mod remote_session_lifecycle_integration_tests {
     use crate::agent::core::AgentMode;
-    use crate::agent::messages::GetMode;
     use crate::agent::remote::SessionActorRef;
     use crate::agent::remote::node_manager::SessionHandoff;
     use crate::agent::remote::node_manager::{
@@ -278,7 +277,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("beta not in DHT");
 
         let resp = within_timeout("CreateRemoteSession on beta", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                f.mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -313,7 +313,8 @@ mod remote_session_lifecycle_integration_tests {
         );
 
         let _ = within_timeout("destroy created session", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                f.mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: resp.session_id,
@@ -343,7 +344,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("beta not found");
 
         let resp = within_timeout("create session on beta", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -374,7 +376,8 @@ mod remote_session_lifecycle_integration_tests {
         );
 
         let _ = within_timeout("destroy created session", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: resp.session_id,
@@ -405,7 +408,8 @@ mod remote_session_lifecycle_integration_tests {
 
         // Create two sessions on beta.
         let r1 = within_timeout("create 1", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -415,7 +419,8 @@ mod remote_session_lifecycle_integration_tests {
         .await
         .expect("create 1");
         let r2 = within_timeout("create 2", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -427,7 +432,8 @@ mod remote_session_lifecycle_integration_tests {
 
         // Alpha lists beta's sessions.
         let sessions: Vec<_> = within_timeout("list", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &ListRemoteSessions {
                     offset: None,
@@ -447,7 +453,8 @@ mod remote_session_lifecycle_integration_tests {
         assert!(ids.contains(&r2.session_id.as_str()));
 
         let _ = within_timeout("stop 1", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: r1.session_id,
@@ -458,7 +465,8 @@ mod remote_session_lifecycle_integration_tests {
         })
         .await;
         let _ = within_timeout("stop 2", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: r2.session_id,
@@ -486,7 +494,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("not found");
 
         let parent = within_timeout("create parent", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -520,7 +529,8 @@ mod remote_session_lifecycle_integration_tests {
             .expect("insert parent message");
 
         let child = within_timeout("fork child", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &ForkRemoteSession {
                     source_session_id: parent.session_id.clone(),
@@ -546,14 +556,21 @@ mod remote_session_lifecycle_integration_tests {
         };
         let mode = within_timeout(
             "forked child get_mode",
-            querymt_remote::ask_remote_with_timeout(&session_ref, &GetMode, STEP_TIMEOUT),
+            crate::agent::remote::test_helpers::fixtures::with_test_mesh(SessionActorRef::remote(
+                session_ref,
+                "beta".to_string(),
+                child.session_id.clone(),
+            ))
+            .await
+            .get_mode(),
         )
         .await
         .expect("forked child should be directly usable");
         assert_eq!(mode, AgentMode::Build);
 
         let sessions: Vec<_> = within_timeout("list", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &ListRemoteSessions {
                     offset: None,
@@ -569,7 +586,8 @@ mod remote_session_lifecycle_integration_tests {
         assert!(sessions.iter().any(|s| s.session_id == child.session_id));
 
         let _ = within_timeout("stop parent", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: parent.session_id,
@@ -580,7 +598,8 @@ mod remote_session_lifecycle_integration_tests {
         })
         .await;
         let _ = within_timeout("stop child", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: child.session_id,
@@ -610,7 +629,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("not found");
 
         let resp = within_timeout("create", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -621,7 +641,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("create");
 
         within_timeout("stop", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: resp.session_id.clone(),
@@ -634,7 +655,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("stop");
 
         let sessions = within_timeout("list", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &ListRemoteSessions {
                     offset: None,
@@ -676,7 +698,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("not found");
 
         let first = within_timeout("create first", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -687,7 +710,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("create first");
 
         let second = within_timeout("create second", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -698,7 +722,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("create second");
 
         within_timeout("stop first", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: first.session_id,
@@ -713,7 +738,8 @@ mod remote_session_lifecycle_integration_tests {
         assert_node_manager_lookup(mesh, &f.beta.dht_name, f.beta.actor_ref.id()).await;
 
         within_timeout("stop second", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: second.session_id,
@@ -752,7 +778,8 @@ mod remote_session_lifecycle_integration_tests {
         let mut ids = Vec::new();
         for i in 0..3 {
             let resp = within_timeout(&format!("create {i}"), async {
-                querymt_remote::ask_remote_with_timeout(
+                crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                    mesh,
                     &beta_ref,
                     &CreateRemoteSession { cwd: None },
                     STEP_TIMEOUT,
@@ -771,7 +798,8 @@ mod remote_session_lifecycle_integration_tests {
         assert_eq!(sorted.len(), 3, "all session IDs should be unique");
 
         let sessions = within_timeout("list", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &ListRemoteSessions {
                     offset: None,
@@ -801,7 +829,8 @@ mod remote_session_lifecycle_integration_tests {
             );
             let stop_id = id.clone();
             let _ = within_timeout("stop created session", async {
-                querymt_remote::ask_remote_with_timeout(
+                crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                    mesh,
                     &refreshed_beta_ref,
                     &StopRemoteSessionRuntime {
                         session_id: stop_id,
@@ -832,7 +861,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("not found");
 
         let resp = within_timeout("create remote session", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -857,19 +887,21 @@ mod remote_session_lifecycle_integration_tests {
         .expect("session lookup")
         .expect("session not in DHT");
 
-        let session_ref = SessionActorRef::Remote {
+        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
-            mesh: None,
-        };
+            mesh: Some(std::sync::Arc::new(get_test_mesh().await.clone())),
+            session_id: resp.session_id.clone(),
+        });
 
         assert!(session_ref.is_remote());
         assert_eq!(session_ref.node_label(), "beta");
 
         // Keep the shared test mesh clean to reduce cross-test interference.
         let _ = within_timeout("stop remote session", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: resp.session_id,
@@ -899,7 +931,8 @@ mod remote_session_lifecycle_integration_tests {
         .expect("not found");
 
         let resp = within_timeout("create remote session", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -923,12 +956,13 @@ mod remote_session_lifecycle_integration_tests {
         .expect("lookup")
         .expect("not found");
 
-        let session_ref = SessionActorRef::Remote {
+        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
-            mesh: None,
-        };
+            mesh: Some(std::sync::Arc::new(get_test_mesh().await.clone())),
+            session_id: resp.session_id.clone(),
+        });
 
         within_timeout("set_mode", session_ref.set_mode(AgentMode::Plan))
             .await
@@ -941,7 +975,8 @@ mod remote_session_lifecycle_integration_tests {
         assert_eq!(mode, AgentMode::Plan);
 
         let _ = within_timeout("destroy created session", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: resp.session_id,
@@ -977,7 +1012,8 @@ mod remote_session_lifecycle_integration_tests {
             .expect("lookup")
             .expect("not found");
 
-        let resp = querymt_remote::ask_remote_with_timeout(
+        let resp = crate::agent::remote::test_helpers::fixtures::ask_through_router(
+            mesh,
             &beta_ref,
             &CreateRemoteSession { cwd: None },
             STEP_TIMEOUT,
@@ -1002,12 +1038,21 @@ mod remote_session_lifecycle_integration_tests {
             None,
         );
         let relay_ref = EventRelayActor::spawn(relay);
+        // The session's node is this process: its callbacks reach the relay
+        // through the node's own router, from the session owner (itself).
+        crate::agent::remote::remote_actor_impl::register_session_relay(
+            mesh.inbound_router(),
+            &relay_ref,
+            *mesh.peer_id(),
+            &resp.session_id,
+        );
 
         let relay_dht_name = crate::agent::remote::scope::scoped_event_relay(
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
             &resp.session_id,
             mesh.peer_id(),
         );
+        let relay_actor_id = relay_ref.id().sequence_id();
         let relay_remote_ref = relay_ref.into_remote_ref().await;
 
         // Look up the remote session and subscribe using direct capability handoff.
@@ -1021,15 +1066,16 @@ mod remote_session_lifecycle_integration_tests {
             .expect("lookup")
             .expect("not found");
 
-        let session_ref = SessionActorRef::Remote {
+        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
-            mesh: None,
-        };
+            mesh: Some(std::sync::Arc::new(get_test_mesh().await.clone())),
+            session_id: resp.session_id.clone(),
+        });
 
         session_ref
-            .subscribe_events_direct(1, relay_remote_ref, relay_dht_name)
+            .subscribe_events_direct(relay_actor_id, relay_remote_ref, relay_dht_name)
             .await
             .expect("subscribe with direct relay capability");
         let mut alpha_events = alpha_fanout.subscribe();
@@ -1046,7 +1092,8 @@ mod remote_session_lifecycle_integration_tests {
         assert_eq!(envelope.session_id(), resp.session_id);
 
         let _ = within_timeout("destroy created session", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: resp.session_id,
@@ -1073,7 +1120,8 @@ mod remote_session_lifecycle_integration_tests {
             .expect("lookup")
             .expect("not found");
 
-        let resp = querymt_remote::ask_remote_with_timeout(
+        let resp = crate::agent::remote::test_helpers::fixtures::ask_through_router(
+            mesh,
             &beta_ref,
             &CreateRemoteSession { cwd: None },
             STEP_TIMEOUT,
@@ -1093,12 +1141,13 @@ mod remote_session_lifecycle_integration_tests {
             .expect("lookup")
             .expect("not found");
 
-        let session_ref = SessionActorRef::Remote {
+        let session_ref = SessionActorRef::Remote(crate::agent::remote::RemoteSession {
             actor_ref: remote_ref,
             peer_label: "beta".to_string(),
             remote_node_id: None,
-            mesh: None,
-        };
+            mesh: Some(std::sync::Arc::new(get_test_mesh().await.clone())),
+            session_id: resp.session_id.clone(),
+        });
 
         let result = session_ref.cancel().await;
         assert!(
@@ -1107,7 +1156,8 @@ mod remote_session_lifecycle_integration_tests {
         );
 
         let _ = within_timeout("destroy created session", async {
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &StopRemoteSessionRuntime {
                     session_id: resp.session_id,
@@ -1134,9 +1184,14 @@ mod remote_session_lifecycle_integration_tests {
             .expect("lookup")
             .expect("not found");
 
-        let info = querymt_remote::ask_remote_with_timeout(&beta_ref, &GetNodeInfo, STEP_TIMEOUT)
-            .await
-            .expect("GetNodeInfo");
+        let info = crate::agent::remote::test_helpers::fixtures::ask_through_router(
+            mesh,
+            &beta_ref,
+            &GetNodeInfo,
+            STEP_TIMEOUT,
+        )
+        .await
+        .expect("GetNodeInfo");
         assert!(!info.hostname.is_empty(), "hostname should not be empty");
         assert!(
             !info.capabilities.is_empty(),
@@ -1162,27 +1217,32 @@ mod remote_session_lifecycle_integration_tests {
         .expect("not found");
 
         let (r1, r2, r3, r4, r5) = tokio::join!(
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
             ),
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
             ),
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
             ),
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
             ),
-            querymt_remote::ask_remote_with_timeout(
+            crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                mesh,
                 &beta_ref,
                 &CreateRemoteSession { cwd: None },
                 STEP_TIMEOUT,
@@ -1206,7 +1266,8 @@ mod remote_session_lifecycle_integration_tests {
 
         for id in ids {
             let _ = within_timeout("stop created session", async {
-                querymt_remote::ask_remote_with_timeout(
+                crate::agent::remote::test_helpers::fixtures::ask_through_router(
+                    mesh,
                     &beta_ref,
                     &StopRemoteSessionRuntime { session_id: id },
                     STEP_TIMEOUT,

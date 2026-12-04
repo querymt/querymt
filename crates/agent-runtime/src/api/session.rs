@@ -3,6 +3,7 @@
 use super::callbacks::EventCallbacksState;
 use crate::acp::protocol::{ContentBlock, PromptRequest, TextContent};
 use crate::agent::LocalAgentHandle as AgentHandle;
+use crate::agent::handle::session_operation::SessionOperation;
 use crate::agent::utils::latest_assistant_message;
 use crate::chat_session::ChatSession;
 use crate::send_agent::SendAgent;
@@ -135,35 +136,37 @@ impl AgentSession {
     }
 
     pub async fn steer(&self, expected_run_id: &str, prompt: &str) -> Result<()> {
-        let session = self
-            .agent
-            .session_ref_for_agent_session(&self.session_id)
-            .await
-            .map_err(|error| anyhow!(error.to_string()))?;
-        session
-            .steer(
-                self.session_id.clone(),
-                expected_run_id.to_string(),
-                vec![ContentBlock::Text(TextContent::new(prompt))],
+        self.agent
+            .execute_session_operation(
+                &self.session_id,
+                SessionOperation::SubmitInput { has_key: false },
+                |session| {
+                    let session_id = self.session_id.clone();
+                    let expected_run_id = expected_run_id.to_string();
+                    let prompt = vec![ContentBlock::Text(TextContent::new(prompt))];
+                    Box::pin(
+                        async move { session.steer(session_id, expected_run_id, prompt).await },
+                    )
+                },
             )
             .await
-            .map_err(|error| anyhow!(error.to_string()))?;
+            .map_err(|error| anyhow!(error.into_acp_error().to_string()))?;
         Ok(())
     }
 
     pub async fn queue(&self, prompt: &str) -> Result<()> {
-        let session = self
-            .agent
-            .session_ref_for_agent_session(&self.session_id)
-            .await
-            .map_err(|error| anyhow!(error.to_string()))?;
-        session
-            .queue(
-                self.session_id.clone(),
-                vec![ContentBlock::Text(TextContent::new(prompt))],
+        self.agent
+            .execute_session_operation(
+                &self.session_id,
+                SessionOperation::SubmitInput { has_key: false },
+                |session| {
+                    let session_id = self.session_id.clone();
+                    let prompt = vec![ContentBlock::Text(TextContent::new(prompt))];
+                    Box::pin(async move { session.queue(session_id, prompt).await })
+                },
             )
             .await
-            .map_err(|error| anyhow!(error.to_string()))?;
+            .map_err(|error| anyhow!(error.into_acp_error().to_string()))?;
         Ok(())
     }
 

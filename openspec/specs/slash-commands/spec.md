@@ -106,7 +106,7 @@ The project root of a session SHALL be the root of the Git checkout that contain
 - **THEN** `lint` is not advertised and `/lint` is not expanded
 
 ### Requirement: Sessions that keep the agent-level commands
-A session without a working directory, an agent with command discovery off or unconfigured, and a session hosted on another mesh node SHALL keep the agent-level commands, or none.
+A session without a working directory, an agent with command discovery off or unconfigured, and a session hosted on another mesh node SHALL keep the agent-level commands, or none. A session counts as hosted on another mesh node when it is bookmarked as remote, whether or not an attachment to its owner is installed.
 
 #### Scenario: Session without a working directory keeps the agent-level commands
 - **GIVEN** an agent with startup commands
@@ -117,6 +117,11 @@ A session without a working directory, an agent with command discovery off or un
 - **GIVEN** an agent with command discovery disabled
 - **WHEN** a session opens in a folder that holds `.qmt/commands/explain.md`
 - **THEN** `explain` is not advertised and `/explain` is not expanded
+
+#### Scenario: Remote session opened while its owner was unreachable
+- **GIVEN** an agent whose own folder holds `.qmt/commands/explain.md`, and a bookmarked remote session loaded from the local copy with no attachment installed
+- **WHEN** the agent advertises the session's command catalog
+- **THEN** `explain` is not advertised, and the catalog holds the same built-in commands as for the same session while attached
 
 ### Requirement: Command files are read without a restart
 When a command file in the user's global folder (`~/.qmt/commands`) or in a live session's `<root>/.qmt/commands` is added, edited or removed, the agent SHALL use the new set for that session's next prompt. It SHALL also send the session's connected clients an `available_commands_update` with the full catalog, built-ins included, without a restart or reopen. A running turn SHALL keep the commands it started with.

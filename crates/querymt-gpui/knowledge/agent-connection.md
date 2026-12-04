@@ -28,8 +28,10 @@ models, session catalog, profiles, providers, mesh).
 - **Transport** (`src/transport.rs`): every backend returns the same `Connection { outgoing:
   Sender<String>, incoming: Receiver<Inbound>, pid }`. `Inbound` is `Message` (a JSON-RPC
   line), `Log` (agent stderr), `Note` (transport notes) or `Closed(reason)`. Closing the
-  outgoing sender tears the transport down. Local processes are native only; the browser
-  can only open WebSockets. `Target::Command { command_line, telemetry }`: a local process is
+  outgoing sender tears the transport down (a local process is then killed and reaped).
+  Local processes are native only and are tied to the app's lifetime through
+  `src/agent_lifetime.rs` (see [updates.md](updates.md)); the browser can only open
+  WebSockets. `Target::Command { command_line, telemetry }`: a local process is
   started with `QMT_NO_TELEMETRY=1` unless usage data is on (`agent_command`); the variable is
   never set to turn reporting on, and an inherited one is left alone. The runtime remembers
   what each process was started with (`AgentRuntime::started_telemetry`), see
@@ -37,7 +39,8 @@ models, session catalog, profiles, providers, mesh).
 - **RPC** (`src/rpc.rs`): `RpcClient::request` returns a future for the response;
   `handle(text)` matches responses to pending requests and returns `Incoming::{Request,
   Notification}` for everything else; `fail_all` fails pending requests when the transport
-  closes.
+  closes. Dropping a request future removes its pending entry. Incoming lookup responses
+  carrying a turn excerpt are excluded from wire recording and debug printing.
 - **`initialize` capabilities** matter for what the agent sends: `plan`, `subagents`,
   `session.compaction`, `elicitation.form` and `_meta.querymt.sessionLoadSnapshot.epoch`
   (the transcript is built from the `session/load` snapshot, so the agent skips replaying
@@ -51,8 +54,8 @@ models, session catalog, profiles, providers, mesh).
 ## Generations
 
 Each `connect`/`disconnect` bumps `AgentRuntime.generation` and clears `pending` (the action
-tags in flight belong to the old connection). Every async continuation looks the runtime up
-through `live(id, generation)` and does nothing when it no longer matches, so a late
+tags in flight belong to the old connection) and the transcript reference cache. Async
+continuations use `live(id, generation)` and do nothing when it no longer matches, so a late
 response from an old connection can never touch the new one. Closing the old `RpcClient`
 fails its pending requests, so those continuations do run, with `Err("Disconnected.")`:
 the generation check is what keeps them out. Do the same in any new async store code
@@ -80,7 +83,8 @@ any MCP server change whose answer was lost with it (`continue_mcp_agent`).
   delivered only to a live `OpenSession` (`session/update`, `stateUpdate`, `runtimeChanged`,
   `inputState`), which queues them and schedules its own flush. Updates for a session no
   surface holds change no transcript; `session/update`s arriving before a launched view
-  exists are kept as early slash commands (`src/store/early_commands.rs`).
+  exists are kept as early slash commands (`src/store/early_commands.rs`). Session changes
+  can also invalidate a cached glance even if no pane has that session open.
 - **List-level notifications** (runtime/lifecycle/update) schedule a debounced
   `session/list` refresh of the first page (1.2 s), so the sidebar phase stays current;
   pins, plans, mesh membership, MCP auth (`querymt/session/mcpAuthRequired`), tool
@@ -97,6 +101,12 @@ methods: it marks `tag` pending on the runtime (`is_pending`) and sends the requ
 answer arrives on the same generation it clears the tag, records an error in
 `action_error` and runs `then`; after a connect or disconnect it does nothing (the tag was
 already cleared, and the same action may be pending again on the new connection).
+
+Transcript references use the advertised `querymt/session/lookup` separately from action
+pending state. Unknown IDs are batched on the transcript's owning connection for metadata
+only. The hover fetch requests one target with `includeLastTurn`, checks the returned owner,
+and uses a 30-second in-memory cache for local glances; it never caches remote excerpts
+across hovers.
 
 ## Persistence
 

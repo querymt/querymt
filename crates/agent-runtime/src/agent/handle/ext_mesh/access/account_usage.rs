@@ -3,7 +3,7 @@ use super::*;
 use crate::agent::remote::RemoteNodeManager;
 use crate::auth::service::{ProviderAccountState, ProviderAccountStatus};
 use crate::error::AgentError;
-use querymt_remote::mesh_ingress::{InboundAccess, InboundDelivery, InboundRouter, PeerRequest};
+use querymt_remote::mesh_ingress::{InboundAccess, InboundRouter, PeerRequest};
 use querymt_remote::peer_access::quota::QuotaStore;
 use std::time::Duration;
 
@@ -39,19 +39,16 @@ impl GetProviderAccountUsage {
     async fn guarded_read(
         &self,
         key: &PeerGrantKey,
-        protocol: SharingProtocol,
         inventory: &crate::model_inventory::ModelInventory,
         store: &dyn QuotaStore,
         fetch: impl std::future::Future<Output = Option<ProviderAccountStatus>>,
     ) -> Option<Usage> {
         let allowed = || async {
-            protocol == SharingProtocol::V1
-                && self.listed(inventory)
-                && store.grant(key).await.is_ok_and(|state| {
-                    state
-                        .grant
-                        .allows_model(protocol, &self.provider_id, &self.model_id)
-                })
+            self.listed(inventory)
+                && store
+                    .grant(key)
+                    .await
+                    .is_ok_and(|state| state.grant.allows_model(&self.provider_id, &self.model_id))
         };
         if !allowed().await {
             return None;
@@ -112,7 +109,6 @@ pub(super) fn register(
     let inventory = agent.model_inventory.clone();
     router.register::<RemoteNodeManager, GetProviderAccountUsage, _, _, _, _>(
         actor.id(),
-        InboundDelivery::V1Ask,
         InboundAccess::PeerAccess,
         move |peer: PeerRequest, request: GetProviderAccountUsage| {
             let (accounts, store, inventory) = (accounts.clone(), store.clone(), inventory.clone());
@@ -124,19 +120,13 @@ pub(super) fn register(
                         return None;
                     }
                     request
-                        .guarded_read(
-                            peer.key(),
-                            peer.protocol(),
-                            &inventory,
-                            store.as_ref(),
-                            async {
-                                accounts
-                                    .provider_accounts(Some(&request.provider_id), false)
-                                    .await
-                                    .ok()?
-                                    .pop()
-                            },
-                        )
+                        .guarded_read(peer.key(), &inventory, store.as_ref(), async {
+                            accounts
+                                .provider_accounts(Some(&request.provider_id), false)
+                                .await
+                                .ok()?
+                                .pop()
+                        })
                         .await
                 };
                 Ok::<_, AgentError>(tokio::time::timeout(DEADLINE, read).await.ok().flatten())
@@ -162,10 +152,7 @@ pub(super) async fn read(agent: &LocalAgentHandle, req: ExtRequest) -> Result<Ex
     if provider_id.trim().is_empty() || model_id.trim().is_empty() {
         return Err(invalid());
     }
-    let mesh = agent
-        .mesh()
-        .filter(|m| m.quota_store().is_some())
-        .ok_or_else(Error::method_not_found)?;
+    let mesh = agent.mesh().ok_or_else(Error::method_not_found)?;
     if mesh.peer_id() == peer.as_peer_id() {
         return Err(invalid());
     }
@@ -178,8 +165,8 @@ pub(super) async fn read(agent: &LocalAgentHandle, req: ExtRequest) -> Result<Ex
         if manager.id().peer_id() != Some(peer.as_peer_id()) {
             return None;
         }
-        querymt_remote::request_timeout::ask_sharing_v1::<_, _, Option<Usage>, AgentError>(
-            &mesh, &manager, &request, DEADLINE,
+        querymt_remote::request_timeout::ask::<_, _, Option<Usage>, AgentError>(
+            &mesh, &manager, &request, DEADLINE, DEADLINE,
         )
         .await
         .ok()
@@ -248,28 +235,19 @@ mod tests {
             peer: id(),
         };
         assert!(
-            req.guarded_read(&denied, SharingProtocol::V1, inventory, &store, async {
+            req.guarded_read(&denied, inventory, &store, async {
                 panic!("read a denied account")
             })
             .await
             .is_none()
         );
         assert!(
-            req.guarded_read(&key, SharingProtocol::Legacy, inventory, &store, async {
-                panic!("queried on legacy")
-            })
-            .await
-            .is_none()
-        );
-        assert!(
-            req.guarded_read(&key, SharingProtocol::V1, inventory, &store, async {
-                Some(sample())
-            })
-            .await
-            .is_some()
+            req.guarded_read(&key, inventory, &store, async { Some(sample()) })
+                .await
+                .is_some()
         );
         let revoked = req
-            .guarded_read(&key, SharingProtocol::V1, inventory, &store, async {
+            .guarded_read(&key, inventory, &store, async {
                 store
                     .replace_grant(&key, state.revision, PeerGrant::None)
                     .await

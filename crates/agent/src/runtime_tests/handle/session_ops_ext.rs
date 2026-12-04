@@ -143,46 +143,53 @@ async fn querymt_session_redo_routes_profile_bound_session_to_profile_runtime() 
     );
 }
 
-#[tokio::test]
-async fn querymt_session_undo_unknown_session_returns_failure_payload() {
-    let f = HandleFixture::new().await;
+/// An unknown session is reported like every other session operation:
+/// `-32602` with error data `code` `session_not_found`.
+async fn assert_unknown_session_error(f: &HandleFixture, method: &str, params: serde_json::Value) {
+    let error = f
+        .handle
+        .ext_method(crate::acp::protocol::ExtRequest::new(
+            method,
+            raw_params(&params.to_string()),
+        ))
+        .await
+        .expect_err("an unknown session is refused");
+    assert_eq!(
+        error.code,
+        agent_client_protocol::ErrorCode::INVALID_PARAMS,
+        "{method}: {error:?}"
+    );
+    assert_eq!(
+        error
+            .data
+            .as_ref()
+            .and_then(|data| data.get("code"))
+            .and_then(serde_json::Value::as_str),
+        Some("session_not_found"),
+        "{method}: {error:?}"
+    );
+}
 
-    let result = ext_method_json(
-        &f.handle,
+#[tokio::test]
+async fn querymt_session_undo_unknown_session_is_session_not_found() {
+    let f = HandleFixture::new().await;
+    assert_unknown_session_error(
+        &f,
         "querymt/session/undo",
         serde_json::json!({ "session_id": "missing", "message_id": "msg-1" }),
     )
     .await;
-
-    assert_eq!(result["success"], false);
-    assert!(
-        result["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("Session not found")
-    );
-    assert_eq!(result["undo_stack"].as_array().map(Vec::len), Some(0));
 }
 
 #[tokio::test]
-async fn querymt_session_redo_unknown_session_returns_failure_payload() {
+async fn querymt_session_redo_unknown_session_is_session_not_found() {
     let f = HandleFixture::new().await;
-
-    let result = ext_method_json(
-        &f.handle,
+    assert_unknown_session_error(
+        &f,
         "querymt/session/redo",
         serde_json::json!({ "session_id": "missing" }),
     )
     .await;
-
-    assert_eq!(result["success"], false);
-    assert!(
-        result["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("Session not found")
-    );
-    assert_eq!(result["undo_stack"].as_array().map(Vec::len), Some(0));
 }
 
 #[tokio::test]

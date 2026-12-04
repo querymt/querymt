@@ -36,6 +36,39 @@ pub(super) fn with_skipped_list(
     meta
 }
 
+/// Agent-wide notification fan-out: the WebSocket connections through the
+/// broadcast, the stdio client through the bridge (see
+/// [`LocalAgentHandle::notify_all_clients`]). The two reach different
+/// clients, so nothing arrives twice.
+#[derive(Clone)]
+pub(crate) struct ClientNotifier {
+    ext_notifications: broadcast::Sender<ExtNotification>,
+    bridge: Arc<StdMutex<Option<ClientBridgeSender>>>,
+}
+
+impl ClientNotifier {
+    /// Sends `method` with `params` to every client. Failures are logged:
+    /// the change being announced already happened.
+    pub(crate) async fn notify(&self, method: &'static str, params: &impl serde::Serialize) {
+        let raw = match serde_json::value::to_raw_value(params) {
+            Ok(raw) => raw,
+            Err(error) => {
+                log::warn!("Failed to encode {method} notification: {error}");
+                return;
+            }
+        };
+        let notification = ExtNotification::new(method, std::sync::Arc::from(raw));
+        let _ = self.ext_notifications.send(notification.clone());
+
+        let bridge = self.bridge.lock().ok().and_then(|guard| guard.clone());
+        if let Some(bridge) = bridge
+            && let Err(error) = bridge.notify_ext(notification).await
+        {
+            log::warn!("Failed to send {method} notification: {error}");
+        }
+    }
+}
+
 impl LocalAgentHandle {
     /// Construct a `LocalAgentHandle` from a shared `AgentConfig`.
     ///
@@ -89,6 +122,21 @@ impl LocalAgentHandle {
         let session_materializer = Arc::new(SessionMaterializer::new(config.clone()));
         let model_inventory = crate::model_inventory::ModelInventory::new(config.clone());
         let (ext_notifications, _) = broadcast::channel(64);
+        let bridge = Arc::new(StdMutex::new(None));
+        // Every client hears when the model catalog was rebuilt (credential
+        // change, plugin update, mesh change), whatever its transport.
+        // Handles built outside a runtime (some tests) have no announcer.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(
+                crate::control::notifications::announce_model_catalog_updates(
+                    model_inventory.subscribe_updates(),
+                    ClientNotifier {
+                        ext_notifications: ext_notifications.clone(),
+                        bridge: Arc::clone(&bridge),
+                    },
+                ),
+            );
+        }
         let profiles: ProfileRuntimeSlot = Arc::new(ArcSwap::from_pointee(None));
         let oauth_service = crate::auth::service::OAuthService::new(
             config.clone(),
@@ -108,7 +156,7 @@ impl LocalAgentHandle {
             registry,
             session_materializer,
             client_state: Arc::new(StdMutex::new(None)),
-            bridge: Arc::new(StdMutex::new(None)),
+            bridge,
             ext_notifications,
             default_mode: StdMutex::new(default_mode),
             default_reasoning_effort: ArcSwap::from_pointee(None),
@@ -128,6 +176,8 @@ impl LocalAgentHandle {
             remote_connect_gates: Default::default(),
             #[cfg(feature = "remote")]
             remote_connect_cooldowns: Default::default(),
+            #[cfg(feature = "remote")]
+            attachment_watch_started: Default::default(),
             model_inventory,
             oauth_service,
             profiles,
@@ -161,8 +211,8 @@ impl LocalAgentHandle {
     /// - User commands come from the session's own host: the profile runtime
     ///   it is bound to, else this handle. A live session reports the registry
     ///   it expands prompts with; an idle one re-resolves from its checkout.
-    ///   A session whose profile cannot be loaded, or that lives on a mesh
-    ///   peer (whose commands are not visible here), has none.
+    ///   A session whose profile cannot be loaded, or that is bookmarked as
+    ///   living on a mesh peer (whose commands are not visible here), has none.
     /// - Built-ins come from [`Builtin`](crate::slash_commands::builtin::Builtin)
     ///   filtered by what the host can run. `/compact` is always present.
     #[doc(hidden)]
@@ -172,10 +222,9 @@ impl LocalAgentHandle {
     ) -> crate::acp::protocol::SessionNotification {
         use crate::slash_commands::builtin::{Builtin, BuiltinHost};
 
-        let remote = matches!(
-            self.session_ref_for_agent_session(session_id).await,
-            Ok(actor) if actor.is_remote()
-        );
+        // Hosted on another node whether or not an attachment is installed:
+        // a session opened while its owner was unreachable has none.
+        let remote = self.is_remote_session(session_id).await;
         let mut workspace_service = false;
         let mut update = if remote {
             crate::acp::protocol::AvailableCommandsUpdate::new(Vec::new())
@@ -345,35 +394,52 @@ impl LocalAgentHandle {
         reasoning_effort: Option<ReasoningEffort>,
     ) -> Result<Vec<SessionConfigOption>, Error> {
         if let Some(session_id) = session_id {
-            let session_ref = self.session_ref_for_agent_session(session_id).await?;
+            let session_ref = self.local_session_ref(session_id).await?;
             let state = session_ref
                 .get_session_control()
                 .await
                 .map_err(Error::from)?;
-            // Remote profiles belong to the owner, not this viewing node.
-            let mut options = if session_ref.is_remote() {
-                crate::agent::session_registry::config_options(
-                    state.active_mode,
-                    state.reasoning_effort,
-                )
-            } else {
-                self.session_profile_config_options(
-                    Some(session_id),
-                    state.active_mode,
-                    state.reasoning_effort,
-                )
-                .await?
-            };
-            let binding = state.effective_model;
-            options.push(crate::agent::session_registry::model_config_option(
-                &binding.provider,
-                &binding.model,
-                binding.provider_node_id.as_deref(),
-            ));
-            return Ok(options);
+            return self
+                .config_options_for_state(session_id, session_ref.is_remote(), &state)
+                .await;
         }
         self.session_profile_config_options(None, mode, reasoning_effort)
             .await
+    }
+
+    /// The configuration options of a session, built from its authoritative
+    /// control state (the one a setter's transition already carries), so a
+    /// change does not need a second round trip to read the state back.
+    pub(crate) async fn config_options_for_state(
+        &self,
+        session_id: &str,
+        is_remote: bool,
+        state: &crate::agent::session_control::SessionControlState,
+    ) -> Result<Vec<SessionConfigOption>, Error> {
+        // Remote profiles belong to the owner, not this viewing node.
+        if is_remote {
+            return Ok(Self::remote_config_options(state));
+        }
+        let mut options = self
+            .session_profile_config_options(
+                Some(session_id),
+                state.active_mode,
+                state.reasoning_effort,
+            )
+            .await?;
+        options.push(Self::model_option_of(state));
+        Ok(options)
+    }
+
+    fn model_option_of(
+        state: &crate::agent::session_control::SessionControlState,
+    ) -> SessionConfigOption {
+        let binding = &state.effective_model;
+        crate::agent::session_registry::model_config_option(
+            &binding.provider,
+            &binding.model,
+            binding.provider_node_id.as_deref(),
+        )
     }
 
     #[doc(hidden)]
@@ -421,45 +487,43 @@ impl LocalAgentHandle {
     }
 
     /// Configuration is read from the attached owner, never this node's profile.
+    ///
+    /// A load passes the attachment its snapshot is built through, so both
+    /// reads start from the same attachment and a replacement of a stale one is
+    /// shared (the connect coordinator reuses a newer generation). `windowed`
+    /// is the load's, so a replacement made by this read does not start a
+    /// full-history transfer under a windowed load.
     #[cfg(feature = "remote")]
     pub(crate) async fn remote_session_config_options(
         &self,
         session_id: &str,
+        connected: Option<super::remote_connect::ConnectedRemoteSession>,
+        windowed: bool,
     ) -> Result<Vec<SessionConfigOption>, Error> {
-        let session_ref = self
-            .registry
-            .lock()
+        use super::session_operation::{ReplayRule, SessionOperation, SessionOperationError};
+        let (state, _) = self
+            .with_remote_attachment(
+                session_id,
+                SessionOperation::Read,
+                ReplayRule::Always,
+                windowed,
+                connected,
+                |resolved| async move { resolved.session_ref.get_session_control().await },
+            )
             .await
-            .remote_attachment(session_id)
-            .map(|attachment| attachment.session_ref)
-            .ok_or_else(|| {
-                Error::invalid_params().data(serde_json::json!({
-                    "message": "remote session is not attached",
-                    "sessionId": session_id,
-                }))
-            })?;
-        let state = session_ref
-            .get_session_control()
-            .await
-            .map_err(Error::from)?;
-        Ok(Self::remote_config_options(state))
+            .map_err(SessionOperationError::into_acp_error)?;
+        Ok(Self::remote_config_options(&state))
     }
 
     /// Configuration options of an owner's session control state.
-    #[cfg(feature = "remote")]
     pub(crate) fn remote_config_options(
-        state: crate::agent::session_control::SessionControlState,
+        state: &crate::agent::session_control::SessionControlState,
     ) -> Vec<SessionConfigOption> {
         let mut options = crate::agent::session_registry::config_options(
             state.active_mode,
             state.reasoning_effort,
         );
-        let binding = state.effective_model;
-        options.push(crate::agent::session_registry::model_config_option(
-            &binding.provider,
-            &binding.model,
-            binding.provider_node_id.as_deref(),
-        ));
+        options.push(Self::model_option_of(state));
         options
     }
 
@@ -618,21 +682,15 @@ impl LocalAgentHandle {
         method: &'static str,
         params: &impl serde::Serialize,
     ) {
-        let raw = match serde_json::value::to_raw_value(params) {
-            Ok(raw) => raw,
-            Err(error) => {
-                log::warn!("Failed to encode {method} notification: {error}");
-                return;
-            }
-        };
-        let notification = ExtNotification::new(method, std::sync::Arc::from(raw));
-        self.broadcast_ext_notification(notification.clone());
+        self.client_notifier().notify(method, params).await;
+    }
 
-        let bridge = self.bridge.lock().ok().and_then(|guard| guard.clone());
-        if let Some(bridge) = bridge
-            && let Err(error) = bridge.notify_ext(notification).await
-        {
-            log::warn!("Failed to send {method} notification: {error}");
+    /// The [`ClientNotifier`] of this handle, for background tasks that
+    /// announce agent-wide changes without holding the handle.
+    pub(crate) fn client_notifier(&self) -> ClientNotifier {
+        ClientNotifier {
+            ext_notifications: self.ext_notifications.clone(),
+            bridge: self.bridge.clone(),
         }
     }
 
@@ -647,7 +705,10 @@ impl LocalAgentHandle {
         bridge: ClientBridgeSender,
     ) -> Result<(), Error> {
         // Fail fast for unknown sessions; the route itself holds no session ref.
-        self.session_ref_for_agent_session(session_id).await?;
+        // `local_session_ref` is right here: a bridge only exists for a
+        // session this node hosts, and a remote session's owner holds its own
+        // connection, so this must never connect an owner.
+        self.local_session_ref(session_id).await?;
         if let Ok(mut bridges) = self.config.session_bridges.lock() {
             bridges.insert(
                 session_id.to_string(),
@@ -1422,6 +1483,42 @@ mod notify_all_clients_tests {
                 assert_eq!(notification.method.as_ref(), METHOD);
                 assert_eq!(notification.params.get(), r#"{"n":1}"#);
             }
+            other => panic!("expected an extension notification, got {other:?}"),
+        }
+        assert!(matches!(broadcast.try_recv(), Err(TryRecvError::Empty)));
+        assert!(bridge.try_recv().is_err(), "the bridge got it once");
+    }
+
+    /// A completed model catalog refresh reaches the stdio client (bridge)
+    /// and the WebSocket connections (broadcast) once each.
+    #[tokio::test]
+    async fn model_catalog_refresh_is_announced_to_every_transport_once() {
+        let fixture = TestAgent::new().await;
+        let mut broadcast = fixture.handle.subscribe_ext_notifications();
+        let (tx, mut bridge) = tokio::sync::mpsc::channel(8);
+        fixture.handle.set_bridge(ClientBridgeSender::new(tx)).await;
+
+        fixture.handle.model_inventory.refresh_snapshot(true).await;
+
+        let timeout = std::time::Duration::from_secs(5);
+        let global = tokio::time::timeout(timeout, broadcast.recv())
+            .await
+            .expect("broadcast announcement")
+            .expect("broadcast open");
+        assert_eq!(
+            global.method.as_ref(),
+            crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+        );
+        assert_eq!(global.params.get(), r#"{"reason":"refresh_completed"}"#);
+        match tokio::time::timeout(timeout, bridge.recv())
+            .await
+            .expect("bridge announcement")
+            .expect("bridge open")
+        {
+            ClientBridgeMessage::ExtNotification(notification) => assert_eq!(
+                notification.method.as_ref(),
+                crate::acp::shared::QMT_NOTIFICATION_MODELS_CHANGED
+            ),
             other => panic!("expected an extension notification, got {other:?}"),
         }
         assert!(matches!(broadcast.try_recv(), Err(TryRecvError::Empty)));

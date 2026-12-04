@@ -134,7 +134,6 @@ async fn session_handler_receives_policy_watch_started_at_admission() {
     let router = InboundRouter::new(host, store.clone());
     router.register::<FixtureActor, Echo, _, (), _, _>(
         actor,
-        InboundDelivery::Ask,
         InboundAccess::Sessions,
         move |origin, _| {
             let store = store.clone();
@@ -159,93 +158,7 @@ async fn session_handler_receives_policy_watch_started_at_admission() {
 }
 
 #[tokio::test]
-async fn legacy_router_requires_transport_bound_full_grant() {
-    let host = PeerId::random();
-    let allowed = PeerId::random();
-    let other = PeerId::random();
-    let actor = ActorId::new_with_peer_id(17, host);
-    let store = Arc::new(TestStore::default());
-    let router = InboundRouter::new(host, store.clone());
-    // An actor that is not exported, such as one from before a restart, is gone.
-    assert!(matches!(
-        router.ask(allowed, request(actor, allowed)).await,
-        Err(RemoteSendError::ActorNotRunning)
-    ));
-    router.register::<FixtureActor, Echo, _, String, _, _>(
-        actor,
-        InboundDelivery::LegacyAsk,
-        InboundAccess::Full,
-        |origin, _| async move { Ok(origin.key().peer.to_string()) },
-    );
-    let allowed_key = key(host, allowed);
-    let custom = store
-        .replace_grant(
-            &allowed_key,
-            Uuid::nil(),
-            PeerGrant::Custom {
-                sessions: true,
-                filesystem: false,
-                shell: false,
-                providers: vec![],
-            },
-        )
-        .await
-        .unwrap();
-    let denied = router
-        .ask(allowed, request(actor, allowed))
-        .await
-        .unwrap_err();
-    assert!(super::super::is_legacy_access_denial(&denied));
-    let full = store
-        .replace_grant(&allowed_key, custom.revision, PeerGrant::Full)
-        .await
-        .unwrap();
-    assert!(matches!(
-        router.ask(other, request(actor, allowed)).await,
-        Err(RemoteSendError::DeserializeMessage(_))
-    ));
-    let reply = router.ask(allowed, request(actor, other)).await.unwrap();
-    assert_eq!(
-        rmp_serde::from_slice::<String>(&reply).unwrap(),
-        allowed.to_string()
-    );
-    assert!(matches!(
-        router
-            .handle_legacy(
-                allowed,
-                SwarmRequest::Link {
-                    actor_id: actor,
-                    actor_remote_id: <FixtureActor as RemoteActor>::REMOTE_ID.into(),
-                    sibling_id: ActorId::new_with_peer_id(9, allowed),
-                    sibling_remote_id: <FixtureActor as RemoteActor>::REMOTE_ID.into(),
-                }
-            )
-            .await,
-        SwarmResponse::Link(Err(RemoteSendError::BadActorType))
-    ));
-    store.unavailable.store(true, Ordering::Relaxed);
-    let unavailable = router
-        .ask(allowed, request(actor, allowed))
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        unavailable,
-        RemoteSendError::DeserializeMessage(_)
-    ));
-    assert!(!super::super::is_legacy_access_denial(&unavailable));
-    store.unavailable.store(false, Ordering::Relaxed);
-    store
-        .replace_grant(&allowed_key, full.revision, PeerGrant::None)
-        .await
-        .unwrap();
-    assert!(matches!(
-        router.ask(allowed, request(actor, allowed)).await,
-        Err(RemoteSendError::DeserializeMessage(_))
-    ));
-}
-
-#[tokio::test]
-async fn grant_aware_route_authorizes_custom_sessions_only_on_v1() {
+async fn route_authorizes_custom_sessions() {
     let host = PeerId::random();
     let peer = PeerId::random();
     let actor = ActorId::new_with_peer_id(17, host);
@@ -253,12 +166,8 @@ async fn grant_aware_route_authorizes_custom_sessions_only_on_v1() {
     let router = InboundRouter::new(host, store.clone());
     router.register::<FixtureActor, Echo, _, String, _, _>(
         actor,
-        InboundDelivery::V1Ask,
         InboundAccess::Sessions,
-        |origin, _| async move {
-            assert_eq!(origin.protocol(), SharingProtocol::V1);
-            Ok(origin.key().peer.to_string())
-        },
+        |origin, _| async move { Ok(origin.key().peer.to_string()) },
     );
     assert!(matches!(
         router.handle_v1(peer, request(actor, peer)).await,
@@ -285,10 +194,6 @@ async fn grant_aware_route_authorizes_custom_sessions_only_on_v1() {
         rmp_serde::from_slice::<String>(&reply).unwrap(),
         peer.to_string()
     );
-    assert!(matches!(
-        router.handle_legacy(peer, request(actor, peer)).await,
-        SwarmResponse::Ask(Err(RemoteSendError::UnknownMessage { .. }))
-    ));
 }
 
 #[tokio::test]
@@ -336,32 +241,6 @@ async fn provider_relay_requires_expected_host_and_active_request_without_revers
         mailbox_timeout: None,
         immediate: false,
     };
-    assert!(matches!(
-        ingress
-            .handle_legacy(PeerId::random(), relay("active", "wrong host"))
-            .await,
-        SwarmResponse::Tell(Err(_))
-    ));
-    assert!(matches!(
-        ingress
-            .handle_legacy(host, relay("missing", "wrong request"))
-            .await,
-        SwarmResponse::Tell(Err(_))
-    ));
-    assert!(matches!(
-        rx.try_recv(),
-        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
-    ));
-    assert!(matches!(
-        ingress
-            .handle_legacy(host, relay("active", "legacy data"))
-            .await,
-        SwarmResponse::Tell(Ok(()))
-    ));
-    assert!(
-        matches!(rx.try_recv(), Ok(StreamRelayMessage::Chunk(StreamChunk::Text(text))) if text == "legacy data")
-    );
-
     let ask = |request_id: &str| {
         let SwarmRequest::Tell {
             actor_id,
@@ -402,109 +281,6 @@ async fn provider_relay_requires_expected_host_and_active_request_without_revers
 }
 
 #[tokio::test]
-async fn shared_ask_uses_the_negotiated_protocol_for_access() {
-    let host = PeerId::random();
-    let peer = PeerId::random();
-    let actor = ActorId::new_with_peer_id(17, host);
-    let store = Arc::new(TestStore::default());
-    let router = InboundRouter::new(host, store.clone());
-    let peer_key = key(host, peer);
-    let custom = store
-        .replace_grant(
-            &peer_key,
-            Uuid::nil(),
-            PeerGrant::Custom {
-                sessions: true,
-                filesystem: false,
-                shell: false,
-                providers: vec![],
-            },
-        )
-        .await
-        .unwrap();
-    router.register::<FixtureActor, Echo, _, String, _, _>(
-        actor,
-        InboundDelivery::Ask,
-        InboundAccess::Sessions,
-        |origin, _| async move { Ok(origin.protocol() == SharingProtocol::V1) },
-    );
-    assert!(matches!(
-        router.handle_legacy(peer, request(actor, peer)).await,
-        SwarmResponse::Ask(Err(RemoteSendError::DeserializeMessage(_)))
-    ));
-    let Ok(SwarmResponse::Ask(Ok(reply))) = router.handle_v1(peer, request(actor, peer)).await
-    else {
-        panic!("expected v1 to honor a custom session grant");
-    };
-    assert!(rmp_serde::from_slice::<bool>(&reply).unwrap());
-
-    store
-        .replace_grant(&peer_key, custom.revision, PeerGrant::Full)
-        .await
-        .unwrap();
-    let SwarmResponse::Ask(Ok(reply)) = router.handle_legacy(peer, request(actor, peer)).await
-    else {
-        panic!("expected legacy to honor a full grant");
-    };
-    assert!(!rmp_serde::from_slice::<bool>(&reply).unwrap());
-}
-
-#[tokio::test]
-async fn legacy_only_ask_and_mixed_delivery_preserve_their_envelopes() {
-    let host = PeerId::random();
-    let peer = PeerId::random();
-    let legacy = ActorId::new_with_peer_id(17, host);
-    let mixed = ActorId::new_with_peer_id(18, host);
-    let router = InboundRouter::new(host, Arc::new(TestStore::default()));
-    router.register::<FixtureActor, Echo, _, String, _, _>(
-        legacy,
-        InboundDelivery::LegacyAsk,
-        InboundAccess::Identity,
-        |_, _| async { Ok(()) },
-    );
-    router.register::<FixtureActor, Echo, _, String, _, _>(
-        mixed,
-        InboundDelivery::LegacyTellV1Ask,
-        InboundAccess::Identity,
-        |_, _| async { Ok(()) },
-    );
-    let tell = || SwarmRequest::Tell {
-        actor_id: mixed,
-        actor_remote_id: <FixtureActor as RemoteActor>::REMOTE_ID.into(),
-        message_remote_id: <FixtureActor as RemoteMessage<Echo>>::REMOTE_ID.into(),
-        payload: rmp_serde::to_vec_named(&Echo {
-            claimed: String::new(),
-        })
-        .unwrap(),
-        mailbox_timeout: None,
-        immediate: false,
-    };
-    assert!(matches!(
-        router.handle_v1(peer, request(legacy, peer)).await,
-        Ok(SwarmResponse::Ask(Err(
-            RemoteSendError::UnknownMessage { .. }
-        )))
-    ));
-    assert!(matches!(
-        router.handle_legacy(peer, request(mixed, peer)).await,
-        SwarmResponse::Ask(Err(RemoteSendError::UnknownMessage { .. }))
-    ));
-    assert!(matches!(
-        router.handle_v1(peer, tell()).await,
-        Err(SharingRejection::UnsupportedOperation)
-    ));
-    assert!(matches!(
-        router.handle_legacy(peer, tell()).await,
-        SwarmResponse::Tell(Ok(()))
-    ));
-    let Ok(SwarmResponse::Ask(Ok(reply))) = router.handle_v1(peer, request(mixed, peer)).await
-    else {
-        panic!("expected v1 Ask to carry the callback acknowledgement");
-    };
-    rmp_serde::from_slice::<()>(&reply).unwrap();
-}
-
-#[tokio::test]
 async fn router_refuses_reply_if_admission_policy_history_is_incomplete() {
     let host = PeerId::random();
     let peer = PeerId::random();
@@ -517,7 +293,6 @@ async fn router_refuses_reply_if_admission_policy_history_is_incomplete() {
     let router = InboundRouter::new(host, store.clone());
     router.register::<FixtureActor, Echo, _, String, _, _>(
         actor,
-        InboundDelivery::V1Ask,
         InboundAccess::Full,
         move |origin, _| {
             let store = store.clone();
@@ -547,7 +322,7 @@ async fn router_refuses_reply_if_admission_policy_history_is_incomplete() {
 }
 
 #[tokio::test]
-async fn legacy_router_suppresses_reply_after_grant_changes() {
+async fn router_suppresses_reply_after_grant_changes() {
     let host = PeerId::random();
     let peer = PeerId::random();
     let actor = ActorId::new_with_peer_id(17, host);
@@ -560,26 +335,21 @@ async fn legacy_router_suppresses_reply_after_grant_changes() {
         .unwrap();
     let started = Arc::new(Notify::new());
     let finish = Arc::new(Notify::new());
-    router.register::<FixtureActor, Echo, _, String, _, _>(
-        actor,
-        InboundDelivery::LegacyAsk,
-        InboundAccess::Full,
-        {
+    router.register::<FixtureActor, Echo, _, String, _, _>(actor, InboundAccess::Full, {
+        let started = Arc::clone(&started);
+        let finish = Arc::clone(&finish);
+        move |_, _| {
             let started = Arc::clone(&started);
             let finish = Arc::clone(&finish);
-            move |_, _| {
-                let started = Arc::clone(&started);
-                let finish = Arc::clone(&finish);
-                async move {
-                    started.notify_one();
-                    finish.notified().await;
-                    Ok("protected".to_owned())
-                }
+            async move {
+                started.notify_one();
+                finish.notified().await;
+                Ok("protected".to_owned())
             }
-        },
-    );
+        }
+    });
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        let task = tokio::spawn(async move { router.ask(peer, request(actor, peer)).await });
+        let task = tokio::spawn(async move { router.handle_v1(peer, request(actor, peer)).await });
         started.notified().await;
         let revoked = store
             .replace_grant(&peer_key, full.revision, PeerGrant::None)
@@ -590,9 +360,10 @@ async fn legacy_router_suppresses_reply_after_grant_changes() {
             .await
             .unwrap();
         finish.notify_one();
-        let changed = task.await.unwrap().unwrap_err();
-        assert!(matches!(changed, RemoteSendError::SerializeReply(_)));
-        assert!(super::super::is_legacy_access_denial(&changed));
+        assert!(matches!(
+            task.await.unwrap(),
+            Err(SharingRejection::Changed)
+        ));
     })
     .await
     .unwrap();
@@ -616,7 +387,6 @@ async fn handler_route_outcome(
     let router = InboundRouter::new(host, store.clone());
     router.register::<FixtureActor, Echo, _, (), _, _>(
         actor,
-        InboundDelivery::V1Ask,
         InboundAccess::Handler,
         move |origin, _| {
             let store = store.clone();
@@ -663,4 +433,120 @@ async fn handler_route_delivers_when_the_grant_is_unchanged_during_the_read() {
         handler_route_outcome(false).await,
         Ok(SwarmResponse::Ask(Ok(_)))
     ));
+}
+
+#[derive(kameo::Actor)]
+struct OtherKindActor;
+
+impl RemoteActor for OtherKindActor {
+    const REMOTE_ID: &'static str = "fixture::OtherKind";
+}
+
+impl RemoteMessage<Echo> for OtherKindActor {
+    const REMOTE_ID: &'static str = "fixture::Echo";
+}
+
+#[derive(Serialize, Deserialize)]
+struct Unserved;
+
+impl RemoteMessage<Unserved> for FixtureActor {
+    const REMOTE_ID: &'static str = "fixture::Unserved";
+}
+
+async fn router_with_full_peer() -> (InboundRouter, PeerId, PeerId, Arc<AtomicBool>) {
+    let host = PeerId::random();
+    let peer = PeerId::random();
+    let store = Arc::new(TestStore::default());
+    store
+        .replace_grant(&key(host, peer), Uuid::nil(), PeerGrant::Full)
+        .await
+        .unwrap();
+    (
+        InboundRouter::new(host, store),
+        host,
+        peer,
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+#[tokio::test]
+async fn reference_reused_by_an_actor_of_another_kind() {
+    let (router, host, peer, ran) = router_with_full_peer().await;
+    let actor = ActorId::new_with_peer_id(3, host);
+    let ran_in_handler = ran.clone();
+    // The id now belongs to an actor of another kind, as after a restart.
+    router.register::<OtherKindActor, Echo, _, (), _, _>(
+        actor,
+        InboundAccess::Sessions,
+        move |_, _| {
+            let ran = ran_in_handler.clone();
+            async move {
+                ran.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        },
+    );
+    // A request for the previous kind of actor, with a message that the new
+    // actor also serves, is refused as not running.
+    assert!(matches!(
+        router.handle_v1(peer, request(actor, peer)).await,
+        Ok(SwarmResponse::Ask(Err(RemoteSendError::ActorNotRunning)))
+    ));
+    assert!(!ran.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn reference_unknown_after_a_restart() {
+    let (router, host, peer, ran) = router_with_full_peer().await;
+    let registered = ActorId::new_with_peer_id(1, host);
+    let ran_in_handler = ran.clone();
+    router.register::<FixtureActor, Echo, _, (), _, _>(
+        registered,
+        InboundAccess::Sessions,
+        move |_, _| {
+            let ran = ran_in_handler.clone();
+            async move {
+                ran.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        },
+    );
+    let unknown = ActorId::new_with_peer_id(2, host);
+    assert!(matches!(
+        router.handle_v1(peer, request(unknown, peer)).await,
+        Ok(SwarmResponse::Ask(Err(RemoteSendError::ActorNotRunning)))
+    ));
+    assert!(!ran.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn unknown_message_for_a_live_actor() {
+    let (router, host, peer, ran) = router_with_full_peer().await;
+    let actor = ActorId::new_with_peer_id(1, host);
+    let ran_in_handler = ran.clone();
+    router.register::<FixtureActor, Echo, _, (), _, _>(
+        actor,
+        InboundAccess::Sessions,
+        move |_, _| {
+            let ran = ran_in_handler.clone();
+            async move {
+                ran.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        },
+    );
+    let mut unserved = request(actor, peer);
+    if let SwarmRequest::Ask {
+        message_remote_id, ..
+    } = &mut unserved
+    {
+        *message_remote_id = <FixtureActor as RemoteMessage<Unserved>>::REMOTE_ID.into();
+    }
+    assert!(matches!(
+        router.handle_v1(peer, unserved).await,
+        Ok(SwarmResponse::Ask(Err(
+            RemoteSendError::UnknownMessage { .. }
+        )))
+    ));
+    assert!(!ran.load(Ordering::SeqCst));
 }

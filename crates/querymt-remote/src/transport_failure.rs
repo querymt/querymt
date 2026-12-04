@@ -190,6 +190,22 @@ impl fmt::Display for RemoteTransportFailure {
 
 impl std::error::Error for RemoteTransportFailure {}
 
+/// Whether `error` proves that the addressed actor, or the message on it, no
+/// longer exists on the destination: the actor is not running, the reference
+/// is unknown, or the destination does not serve the message. Failures that
+/// leave this open, such as a timeout or a closed connection, are not "gone".
+pub fn destination_is_gone<E>(error: &kameo::error::RemoteSendError<E>) -> bool {
+    use kameo::error::RemoteSendError;
+    matches!(
+        error,
+        RemoteSendError::ActorNotRunning
+            | RemoteSendError::ActorStopped
+            | RemoteSendError::UnknownActor { .. }
+            | RemoteSendError::UnknownMessage { .. }
+            | RemoteSendError::BadActorType
+    )
+}
+
 /// Classify a kameo remote send error.
 ///
 /// Handler errors are returned as `Err(E)`: they are *delivered* errors from

@@ -425,12 +425,7 @@ impl IsolatedSessionSpawner for WorktreeSpawner<'_> {
             return Ok(None);
         };
         // Remote-hosted sessions have no local filesystem to isolate from.
-        if let Ok(actor) = self
-            .connection
-            .session_ref_for_agent_session(session_id)
-            .await
-            && actor.is_remote()
-        {
+        if self.connection.is_remote_session(session_id).await {
             return Ok(None);
         }
         let service = self
@@ -474,9 +469,7 @@ impl HandoffRecoveryGuard {
 #[async_trait::async_trait]
 impl OwnerHost for LocalAgentHandle {
     async fn is_local(&self, session_id: &str) -> Result<bool, WorktreeOpError> {
-        if let Ok(actor) = self.session_ref_for_agent_session(session_id).await
-            && actor.is_remote()
-        {
+        if self.is_remote_session(session_id).await {
             return Ok(false);
         }
         Ok(self
@@ -1230,11 +1223,7 @@ impl LocalAgentHandle {
                     };
                     // A session without an actor has nothing else to retire
                     // its stream.
-                    if self
-                        .session_ref_for_agent_session(&session_id)
-                        .await
-                        .is_err()
-                    {
+                    if self.owned_session_ref(&session_id).await.is_none() {
                         config.event_sink.retire_session_stream(&session_id).await;
                     }
                     tip

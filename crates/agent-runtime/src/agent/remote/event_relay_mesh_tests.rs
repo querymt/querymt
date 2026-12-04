@@ -93,6 +93,9 @@ mod event_relay_mesh_tests {
             remote_relay,
             "test-source-f1".to_string(),
             "s-f1".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         // Publish a durable event to the source fanout
@@ -141,6 +144,9 @@ mod event_relay_mesh_tests {
             remote_relay,
             "test-source-f1-dead".to_string(),
             "s-f1-dead".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         relay_ref.kill();
@@ -192,6 +198,9 @@ mod event_relay_mesh_tests {
             remote_relay,
             "source-f2".to_string(),
             "s-f2".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         for i in 1i64..=5 {
@@ -282,6 +291,9 @@ mod event_relay_mesh_tests {
             remote_relay,
             "source-f2-1000".to_string(),
             "s-f2-1000".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         for i in 0..COUNT {
@@ -389,6 +401,7 @@ mod event_relay_mesh_tests {
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
+        session_ref_local.wait_for_startup().await;
         let session_ref = SessionActorRef::Local(session_ref_local);
 
         let relay_dht_name =
@@ -472,6 +485,7 @@ mod event_relay_mesh_tests {
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
+        session_ref_local.wait_for_startup().await;
         let session_ref = SessionActorRef::Local(session_ref_local);
 
         // Intentionally do NOT register the relay in the DHT.
@@ -523,6 +537,7 @@ mod event_relay_mesh_tests {
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
+        session_ref_local.wait_for_startup().await;
         let session_ref = SessionActorRef::Local(session_ref_local);
 
         // Register relay expected by SubscribeEvents.
@@ -609,6 +624,9 @@ mod event_relay_mesh_tests {
             remote_relay,
             "test-source-f5b".to_string(),
             "target-session".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         // Publish event for a DIFFERENT session — must be dropped by forwarder
@@ -705,18 +723,27 @@ mod event_relay_mesh_tests {
             remote_a,
             "fwd-a".to_string(),
             "session-a".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
         let _h_b = EventForwarder::start(
             source_fanout.clone(),
             remote_b,
             "fwd-b".to_string(),
             "session-b".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
         let _h_c = EventForwarder::start(
             source_fanout.clone(),
             remote_c,
             "fwd-c".to_string(),
             "session-c".to_string(),
+            crate::agent::remote::test_helpers::fixtures::get_test_mesh()
+                .await
+                .sharing_egress(),
         );
 
         // Publish event for session-a only
@@ -773,6 +800,7 @@ mod event_relay_mesh_tests {
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
+        session_ref_local.wait_for_startup().await;
         let session_ref = SessionActorRef::Local(session_ref_local);
 
         // Register a relay so subscribe actually starts a forwarder.
@@ -830,6 +858,7 @@ mod event_relay_mesh_tests {
         )
         .with_mesh(Some(mesh.clone()));
         let local_ref = SessionActor::spawn(actor);
+        local_ref.wait_for_startup().await;
         let session_dht = crate::agent::remote::scope::scoped_session(
             &crate::agent::remote::scope::MeshScopeId::lan_default(),
             &session_id,
@@ -899,6 +928,80 @@ mod event_relay_mesh_tests {
         crate::agent::session_registry::cleanup_installed_remote_attachment(current, true).await;
     }
 
+    /// An owner connection that ends after a candidate's health check, while
+    /// nothing is installed yet to mark, must not leave the candidate verified:
+    /// the next use checks it with the owner.
+    #[tokio::test]
+    async fn candidate_whose_connection_was_lost_before_install_is_unverified() {
+        let mesh = get_test_mesh().await;
+        let fixture = AgentConfigFixture::new().await;
+        let session_id = format!("s-outage-{}", Uuid::now_v7());
+        let local_ref = SessionActor::spawn(
+            SessionActor::new(
+                fixture.config.clone(),
+                session_id.clone(),
+                SessionRuntime::new(
+                    None,
+                    HashMap::new(),
+                    crate::agent::core::McpToolState::empty(),
+                ),
+            )
+            .with_mesh(Some(mesh.clone())),
+        );
+        local_ref.wait_for_startup().await;
+        let session_dht = crate::agent::remote::scope::scoped_session(
+            &crate::agent::remote::scope::MeshScopeId::lan_default(),
+            &session_id,
+        );
+        mesh.register_actor(local_ref.clone(), session_dht.clone())
+            .await;
+        let remote_ref = mesh
+            .lookup_actor::<SessionActor>(&session_dht)
+            .await
+            .expect("DHT lookup")
+            .expect("remote session");
+
+        let mut registry = crate::agent::session_registry::SessionRegistry::new(fixture.config);
+        let prepare = |registry: &crate::agent::session_registry::SessionRegistry| {
+            crate::agent::session_registry::prepare_remote_attachment(
+                registry.remote_attachment_prepare_context(),
+                session_id.clone(),
+                remote_ref.clone(),
+                "peer".to_string(),
+                Some(mesh.clone()),
+                None,
+                None,
+            )
+        };
+
+        // The connection is lost after the epoch was read, with nothing installed.
+        let mut lost = prepare(&registry).await.expect("prepare lost candidate");
+        lost.observe_outages(registry.outage_epoch());
+        assert_eq!(registry.mark_remote_attachments_unverified(None), 0);
+        let lost_id = lost.attachment_id();
+        assert!(registry.install_remote_attachment(lost, None).is_ok());
+        let installed = registry.remote_attachment(&session_id).unwrap();
+        assert_eq!(installed.attachment_id, lost_id);
+        assert!(installed.unverified, "the loss must keep the mark");
+        assert_eq!(installed.outages, 1);
+
+        // A loss recorded before preparation began does not mark the next one.
+        let mut calm = prepare(&registry).await.expect("prepare calm candidate");
+        calm.observe_outages(registry.outage_epoch());
+        let calm_id = calm.attachment_id();
+        let old = registry
+            .install_remote_attachment(calm, Some(lost_id))
+            .ok()
+            .flatten()
+            .expect("old attachment returned");
+        assert!(!registry.remote_attachment(&session_id).unwrap().unverified);
+        assert_eq!(registry.remote_attachment_id(&session_id), Some(calm_id));
+
+        crate::agent::session_registry::cleanup_installed_remote_attachment(old, true).await;
+        let current = registry.take_remote_attachment(&session_id).unwrap();
+        crate::agent::session_registry::cleanup_installed_remote_attachment(current, true).await;
+    }
+
     // ── F.7 — Detach lifecycle (unsubscribe on remove) ───────────────────────
 
     /// When a remote session is detached via `SessionRegistry::detach_remote_session`,
@@ -922,6 +1025,7 @@ mod event_relay_mesh_tests {
         let actor = SessionActor::new(f.config.clone(), session_id.clone(), runtime)
             .with_mesh(Some(mesh.clone()));
         let session_ref_local = SessionActor::spawn(actor);
+        session_ref_local.wait_for_startup().await;
 
         // Register session in DHT so attach can find it
         let session_dht = crate::agent::remote::scope::scoped_session(

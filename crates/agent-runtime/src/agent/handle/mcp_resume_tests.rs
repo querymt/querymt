@@ -1667,6 +1667,7 @@ mod remote_hosted {
             .with_profiles_slot(owner.handle.profiles.clone())
             .with_node_name("owner".to_string()),
         );
+        crate::agent::remote::test_helpers::fixtures::route_node_manager(mesh, &manager);
         mesh.register_actor(
             manager.clone(),
             scoped_node_manager_for_peer(&MeshScopeId::lan_default(), &peer_id),

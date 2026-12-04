@@ -105,6 +105,9 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: publish-querymt-agent-${{ matrix.target }}
+          # Tag-triggered: a cache saved for a tag ref can only be restored by
+          # that same tag, so it is never reused. Do not store it.
+          save-if: false
 
       - name: Build Linux wheel
         if: runner.os == 'Linux'
@@ -150,6 +153,9 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: publish-querymt-agent-sdist
+          # Tag-triggered: a cache saved for a tag ref can only be restored by
+          # that same tag, so it is never reused. Do not store it.
+          save-if: false
 
       - name: Install maturin
         run: python -m pip install --upgrade pip maturin

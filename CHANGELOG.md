@@ -35,6 +35,10 @@
   and to list the tools not to call. New: `template::KNOWN_TEMPLATE_FUNCTIONS`;
   `validate_template` accepts these function names.
 
+- **`querymt/session/lookup`** resolves exact session UUIDs without loading a
+  session. An opt-in request can return a short, read-only excerpt of the latest
+  completed turn, with access checked at the owner for remote sessions.
+
 - **`[agent.workspace] after_accept` retires a merged delegate worktree.**
   `"keep"` (default, unchanged), `"archive"` or `"remove"`. After
   `accept_delegation_result` integrated a result (or found it already
@@ -369,6 +373,26 @@
   `AgentConfigBuilder::with_strict_mcp_tools` set it from code.
 
 ### Changed
+
+- **BREAKING (Rust API, `#[doc(hidden)]`): `LocalAgentHandle::session_ref_for_agent_session`
+  is now `local_session_ref`.** The name states what it does: a lookup of the
+  actors registered on this agent that never consults bookmarks and never
+  connects a remote owner. Operations that must reach a remote session use the
+  session-operation path (`execute_session_operation`).
+
+- **BREAKING: unknown-session errors without the `remote` feature.** Session
+  operations are routed the same way in every build. An operation on a session
+  that is neither stored nor bookmarked fails with `-32602` and error data
+  `code: "session_not_found"` (it used to carry `{"message": "unknown
+  session"}` without `remote`); match the code, not the message. A stored local
+  session that is not loaded stays `-32602` "unknown session" with `remote`
+  too (it was `-32603 session_resolution_failed`), and cancelling it succeeds
+  without effect. A remote session in a build without `remote` fails with
+  `-32602` `code: "remote_unsupported"`. `_querymt/session/undo` and
+  `_querymt/session/redo` for an unknown session (or a stored one that is not
+  loaded) now fail with the same `-32602` error in every build instead of
+  answering `success: false` with "Session not found"; the owner's own
+  refusals (nothing to redo, no snapshot backend) are still `success: false`.
 
 - **QueryMT Desktop keeps one model per agent mode (**BREAKING**, behavior, app
   only).** Per agent and mode the app remembers the model last picked while
@@ -922,7 +946,7 @@
   `single`, not `quorum`.
 - **BREAKING (mesh sharing):** Agent mesh runtimes start with no sharing grants.
   Joining a scope does not grant access in either direction. Use ACP to grant
-  access explicitly; pre-upgrade clients require Full access on an upgraded host.
+  access explicitly. All mesh nodes must be upgraded together.
 - **Mesh default access:** peers without a saved grant get the union of host
   defaults. `[mesh] lan_access` (CLI `--mesh-lan-access`, env
   `QMT_MESH_LAN_ACCESS`, Python `MeshRuntime.lan(lan_access=...)`) applies to
@@ -1199,6 +1223,94 @@
 
 
 ### Breaking
+
+- **BREAKING (mesh): one mesh protocol and one mode. Upgrade every mesh node
+  together.** A node serves protected requests only in the sharing protocol and
+  always enforces peer access, however it is started: by the agent, through the
+  Rust library or through the Python binding. The legacy kameo-format wire, the
+  mode that served requests without a grant, the choice of protocol per peer and
+  the fallback between them are gone. A node never serves a request in the
+  legacy format, whatever the sender's grant, and never repeats a refused request
+  in another format. A node on an older build can no longer use or serve
+  anything on the mesh: its requests fail with an error saying its node must run
+  a compatible build, and the peer access report shows it as `incompatible`.
+  `kameo` keeps actor discovery; its inbound message dispatch is not used, so
+  the `linkme` registrations of remotely reachable messages, `link_remote` and
+  link-death notices of session attachments are removed (attachment liveness is
+  verified on next use). A saved `mesh_state.json` and stored schedules are read
+  unchanged; a stored `"protocol"` key of a peer schedule origin is ignored.
+  Roll back by reverting every node together.
+
+- **BREAKING (`querymt-remote` API).** Removed:
+  `bootstrap_mesh_runtime_guarded` and `bootstrap_mesh_handle`; the `ingress`
+  and `use_mesh_state_policy` parameters of the bootstrap with ingress;
+  `MeshHandle::sharing_enabled`, `select_sharing_protocol` and `known_sharing`;
+  `SharingProtocol` and its parameter of `InboundAccess::permits`, the
+  `PeerGrant::allows_*` methods, `PeerRequest::protocol`, quota reservations and
+  `Owner::Peer`; `InboundDelivery` and the `delivery` parameter of
+  `InboundRouter::register`; `LegacyWire`, `Legacy` and `MeshIngress::handle_legacy`;
+  `ask_remote_with_timeout`, `ask_with_sharing`, `ask_with_sharing_timeouts` and
+  `with_sharing_protocol` (one `request_timeout::ask` remains);
+  the legacy size preflight of `provider_transport` and the `ProviderChatRequest`
+  host route (chat uses `MeteredChat`). Changed: `bootstrap_mesh_runtime` opens
+  the mesh state file beside the identity; `MeshStateStore::in_memory()` is new
+  and `bootstrap_mesh_runtime_with_policy` takes a store (also an in-memory one);
+  `MeshHandle::policy` is not optional, `inbound_router()` and `quota_store()`
+  return references, and `MeshHandle` derefs to the new `MeshEgress`, which
+  `sharing_egress()` returns; `MeshHandle::sharing_protocol` is a boolean probe.
+
+- **BREAKING (`querymt-agent-runtime` API).** Removed: the `registry_exchange`
+  module (`RegistryExchangeActor`, `GetRegistrations`, `NotifyRegistration`,
+  `RegistrationEntry`) and the cache prewarm of `CachedMeshTransport` that used
+  it (the lookup cache fills on a miss and is evicted on peer expiry as before);
+  the protocol in node info, admission, account usage and session
+  subscriptions; `SessionRegistry::link_remote` and `unlink_remote`.
+  `querymt-agent-core`: `ScheduleOrigin::Peer` has no `protocol` and
+  `SchedulePeerProtocol` is removed.
+
+- **BREAKING (ACP): `querymt/mesh/getPeerAccess` never reports `legacy`.** The
+  `incoming` status is one of `granted`, `denied`, `unavailable` or
+  `incompatible`; a peer that does not support the sharing protocol is
+  `incompatible`. Desktop no longer shows a "Legacy sharing" state.
+
+- **BREAKING (Python): `querymt.MeshRuntime.lan()` always enforces peer
+  access, and shares nothing by default.** Without `peer_access_store`, grants
+  are kept in memory and start empty; `lan_access` (`"none"` default, or
+  `"full"`) is accepted with or without a store, and any other value raises
+  `ValueError`. A script that shared a provider with `MeshRuntime.lan()` alone,
+  relying on the former mode without grants, now refuses every request with an
+  access error, and hides the provider from the peer's catalog (a Python
+  client's `find_provider` reports it not found): pass `lan_access="full"` on a
+  trusted network, or a `peer_access_store` with grants. `share_provider` logs
+  a warning and issues a Python `UserWarning` when the runtime has no saved
+  grant and `lan_access` is `"none"`. A client needs no
+  grants of its own to use what a host shares.
+
+- **BREAKING (mesh): session requests carry a session id, and sessions are
+  served only over the sharing protocol. Upgrade every mesh node together.**
+  A reference to an actor on another node is a peer id plus a sequence number,
+  and the sequence restarts at 0 in each process, so after a restart of the
+  owner a reference held by a peer can denote another actor. Every request to a
+  session on another node over the sharing protocol now names the session it is
+  for, and the owner refuses a request for any other session as "actor not
+  running, not delivered". The ingress also refuses a request whose actor kind
+  differs from that of the actor now exported under the id, instead of
+  answering "unknown message". Session requests are accepted only over the
+  sharing protocol: a session request in the legacy wire format has no session
+  id and is refused whatever the sender's grant, and no node sends one
+  (`RemoteSession::ask` always names the session). A node on an older build
+  fails session requests with `RemoteNodeUpgradeRequired` ("must be upgraded:
+  it runs an incompatible build"); a protocol mismatch is never retried and
+  never selects a fallback.
+  `SessionActorRef::Remote` is now `SessionActorRef::Remote(RemoteSession)` and
+  `SessionActorRef::remote` takes the session id.
+  Chunked transfer is now the only history transfer between nodes: the paged
+  history requests (`GetEventStream`, `GetEventStreamSince`) are no longer
+  served on the mesh, the fallback to paging for owners without chunk support
+  and the per-process memory of which owners support chunks are removed, and
+  `SessionActorRef::get_event_stream_since` and
+  `SessionActorRef::owner_supports_chunks` are gone. The gap repair of the live
+  relay and the history access check use chunk requests.
 
 - **BREAKING (llama.cpp): the model is fitted to free device memory by default,
   as `llama-server` does, with or without `n_ctx`.** Unless `fit = false`, the
@@ -1549,6 +1661,46 @@
   way.
 
 ### Fixed
+
+- **Operations on a remote session opened while its owner was unreachable now
+  connect the owner.** A remote session loaded from the local copy has no
+  attachment; changing its model, mode, reasoning effort or LLM parameters,
+  undo, redo, and `AgentSession::steer` / `queue` used to fail with
+  "unknown session" (`-32602`). They now connect the owner first, within the
+  operation-recovery budget, like prompts and cancellation. An owner that stays
+  unreachable fails the request with the retryable remote-connect error and the
+  local copy is left unchanged. `session/set_config_option` answers with the
+  options of the owner's state change, without reading the state back. The
+  mesh directory lookup of a connect now uses at most a third of the budget, so
+  a slow lookup leaves time to resume through the owner's node, and a load
+  served from the local copy logs a warning naming the session, node and error.
+
+- **The slash-command catalog of an unattached remote session is the remote
+  catalog.** A session bookmarked as hosted on another node no longer advertises
+  this node's commands while no attachment is installed. Worktree location
+  checks use the same bookmark test.
+
+- **A provider stream relay ends at once when the consuming node no longer has
+  its receiver.** When the receiving node answers a relay message with "actor
+  not running" (it restarted, or its session stopped), the host stops relaying,
+  cancels the provider request and releases the stream, instead of retrying for
+  the whole reconnect grace and logging a warning per message on the other
+  node. Timeouts and closed connections keep the retry until the grace expires.
+  `querymt_remote::destination_is_gone` is the shared predicate.
+- **Stream receivers are released when their session stops.** A node created a
+  receiver for each session and provider host and never removed it, nor its
+  relay route. A stopping session now calls the new
+  `querymt_remote::release_session_stream_receivers(mesh, session_id)` from
+  `SessionActor::on_stop`: the receivers are withdrawn from the ingress and
+  stopped, and a later stream gets a new one. Receivers of other sessions and
+  of provider calls outside a session are kept. `chat_stream` of the remote
+  provider no longer leaves its setup span entered on the thread between polls.
+- **Stale session attachments are recovered through one path, and verified
+  after an outage.** Loads, reads, config options and operations on a remote
+  session replace an attachment whose owner restarted, with a single retry
+  rule. After a lost mesh connection to the owner, an attachment is verified
+  once on its next use (`VerifyAttachment`); a session nobody uses shows no
+  live events until then.
 
 - **Provider-locked profiles check every provider they use before the runtime
   starts.** A `locked` profile in the `[agent]` shape could name an undeclared

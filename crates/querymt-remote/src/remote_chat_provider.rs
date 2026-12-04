@@ -10,6 +10,7 @@ use querymt::error::LLMError;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use tracing::Instrument;
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -129,7 +130,10 @@ where
             tool_count = call.tools.map(|t| t.len()).unwrap_or(0),
             first_chunk_ms = tracing::field::Empty,
         );
-        let _setup_guard = setup_span.enter();
+        // The span is entered only while the setup is polled. A guard held
+        // across the awaits would leave it entered on the thread between polls.
+        let instrumented = setup_span.clone();
+        async move {
 
         tracing::info!(
             target: "querymt_remote::provider::stream",
@@ -438,7 +442,10 @@ where
             },
         );
 
-        Ok(Box::pin(stream))
+        Ok::<ChatStream, LLMError>(Box::pin(stream))
+        }
+        .instrument(instrumented)
+        .await
     }
 }
 

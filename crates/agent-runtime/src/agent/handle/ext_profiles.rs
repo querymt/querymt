@@ -432,12 +432,7 @@ impl LocalAgentHandle {
                     })));
                 }
 
-                let mut models = profile_handle.model_inventory.get_all_models().await;
-                if models.is_empty() {
-                    let refresh = profile_handle.model_inventory.trigger_refresh().await;
-                    refresh.wait().await;
-                    models = profile_handle.model_inventory.get_all_models().await;
-                }
+                let mut models = profile_handle.model_inventory.models_or_refresh().await;
                 if models.is_empty() {
                     models =
                         crate::model_registry::enumerate_local_models(&profile_handle.config).await;

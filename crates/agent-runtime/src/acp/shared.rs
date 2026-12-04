@@ -843,16 +843,6 @@ pub fn mesh_peer_expired_notification(peer_id: &str) -> serde_json::Value {
     )
 }
 
-pub fn models_changed_notification(reason: &str) -> serde_json::Value {
-    ext_notification(
-        QMT_NOTIFICATION_MODELS_CHANGED,
-        serde_json::to_value(crate::control::notifications::ModelsChangedNotification {
-            reason: reason.to_string(),
-        })
-        .expect("serialize models changed notification"),
-    )
-}
-
 pub fn schedules_changed_notification(
     payload: crate::control::notifications::SchedulesChangedNotification,
 ) -> serde_json::Value {
@@ -5362,16 +5352,6 @@ mod tests {
         assert_eq!(
             peer_expired["params"]["peer_id"],
             serde_json::json!("peer-2")
-        );
-
-        let models_changed = models_changed_notification("manual_refresh");
-        assert_eq!(
-            models_changed["method"],
-            serde_json::json!(QMT_NOTIFICATION_MODELS_CHANGED)
-        );
-        assert_eq!(
-            models_changed["params"]["reason"],
-            serde_json::json!("manual_refresh")
         );
 
         let schedules_changed = schedules_changed_notification(

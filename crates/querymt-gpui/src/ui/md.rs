@@ -9,6 +9,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants as _;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -22,6 +23,8 @@ use gpui_kit::*;
 
 use super::kit::ButtonExt as _;
 use super::{find, kit, mermaid};
+use crate::session::open::SessionKey;
+use crate::store::{AgentsStore, SessionSummary};
 use crate::theme::Palette;
 
 /// Name of the custom markdown block that wraps tables (adds a copy button).
@@ -144,9 +147,596 @@ pub(crate) fn view_style_scaled(p: &Palette, mono_scale: f32) -> TextViewStyle {
 /// The text menu a view's links open (see `text_menu`): the view's id and
 /// state. Nested views (tables) open the same menu as their message. Weak:
 /// the state stores the link handlers and renderers that hold this.
-type LinkMenu = (SharedString, WeakEntity<TextViewState>);
+const SESSION_LINK: &str = "qmt-transcript-session:";
+
+fn uuid_ranges(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> + Clone + '_ {
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
+    text.match_indices('-').filter_map(move |(hyphen, _)| {
+        let start = hyphen.checked_sub(8)?;
+        let end = start + 36;
+        let id = text.get(start..end)?;
+        let valid = id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        });
+        (valid && !text[..start].ends_with(word) && !text[end..].starts_with(word))
+            .then_some(start..end)
+    })
+}
+
+#[derive(Clone)]
+pub(super) struct ReferenceLinks {
+    pub store: WeakEntity<AgentsStore>,
+    pub pane: WeakEntity<super::session_pane::SessionPane>,
+    pub session: SessionKey,
+}
+
+impl ReferenceLinks {
+    fn open(&self, id: &str, cx: &mut App) {
+        let _ = self.pane.update(cx, |pane, cx| {
+            if pane.key(cx).as_ref() == Some(&self.session) {
+                pane.open_reference(id, cx);
+            }
+        });
+    }
+
+    fn summary<'a>(&self, id: &str, cx: &'a App) -> Option<&'a SessionSummary> {
+        self.store
+            .upgrade()?
+            .read(cx)
+            .session_reference(self.session.agent.as_str(), id)
+    }
+
+    fn discover(&self, ids: Arc<[String]>, cx: &mut App) {
+        let Some(store) = self.store.upgrade() else {
+            return;
+        };
+        if !store
+            .read(cx)
+            .wants_delegate_references(self.session.agent.as_str(), &ids)
+        {
+            return;
+        }
+        let links = self.clone();
+        cx.defer(move |cx| {
+            if links
+                .pane
+                .upgrade()
+                .is_some_and(|pane| pane.read(cx).key(cx).as_ref() == Some(&links.session))
+            {
+                store.update(cx, |store, cx| {
+                    store.discover_delegate_references(links.session.agent.as_str(), &ids, cx)
+                });
+            }
+        });
+    }
+}
+
+#[derive(Clone)]
+struct LinkMenu {
+    id: SharedString,
+    state: WeakEntity<TextViewState>,
+    references: Option<ReferenceLinks>,
+    prepared: Option<Arc<PreparedReferences>>,
+}
+
+impl LinkMenu {
+    fn configure(self, view: TextView, p: Palette) -> TextView {
+        use super::text_menu::{self, MenuLink};
+        let references = self.references.clone();
+        let view = view.on_link_click(move |url, event, window, cx| {
+            if let Some(id) = url.strip_prefix(SESSION_LINK) {
+                let Some(references) = self.references.as_ref() else {
+                    return;
+                };
+                let Some(target) = references.summary(id, cx) else {
+                    return;
+                };
+                match event {
+                    ClickEvent::Mouse(click) if click.up.button == MouseButton::Right => {
+                        if let Some(state) = self.state.upgrade() {
+                            let agent = target.agent_id.clone();
+                            let owner = target.remote.as_ref().map(|r| r.node_id.clone());
+                            let (references, id) =
+                                (references.clone(), SharedString::from(id.to_owned()));
+                            let open_id = id.clone();
+                            text_menu::open(
+                                self.id.clone(),
+                                state,
+                                click.up.position,
+                                Some(MenuLink::Session {
+                                    id,
+                                    open: Box::new(move |cx| {
+                                        if references.summary(&open_id, cx).is_some_and(|target| {
+                                            target.agent_id == agent
+                                                && target
+                                                    .remote
+                                                    .as_ref()
+                                                    .map(|r| r.node_id.as_str())
+                                                    == owner.as_deref()
+                                        }) {
+                                            references.open(&open_id, cx);
+                                        }
+                                    }),
+                                }),
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    ClickEvent::Mouse(click)
+                        if !matches!(click.up.button, MouseButton::Left | MouseButton::Middle) => {}
+                    ClickEvent::Touch(touch) if touch.long_press => {}
+                    _ => references.open(id, cx),
+                }
+            } else {
+                text_menu::link_click(&self.id, &self.state, url, event, window, cx);
+            }
+        });
+        let Some(references) = references else {
+            return view;
+        };
+        let lookup = references.clone();
+        view.link(move |link, cx| match link.url.strip_prefix(SESSION_LINK) {
+            Some(id) => lookup.summary(id, cx).map(|_| link.clone()),
+            None => Some(link.clone()),
+        })
+        .link_tooltip(move |url, window, cx| {
+            let Some(id) = url.strip_prefix(SESSION_LINK) else {
+                return kit::wrap_tip(url.clone()).build(window, cx);
+            };
+            cx.new(|_| ReferenceGlance {
+                links: references.clone(),
+                id: id.into(),
+                palette: p,
+                visible: Rc::default(),
+            })
+            .into()
+        })
+    }
+}
+
+use querymt_agent_session_core::reference::{GlanceTasks, SessionGlance};
+
+struct ReferenceGlance {
+    links: ReferenceLinks,
+    id: SharedString,
+    palette: Palette,
+    visible: Rc<RefCell<Option<WeakEntity<GlanceHover>>>>,
+}
+
+struct GlanceHover {
+    stamp: Option<(u64, u64)>,
+    data: Option<SessionGlance>,
+    _task: Task<()>,
+}
+
+impl ReferenceGlance {
+    fn current<'a>(&self, cx: &'a App) -> Option<(&'a SessionSummary, Entity<AgentsStore>)> {
+        if self.links.pane.upgrade()?.read(cx).key(cx).as_ref() != Some(&self.links.session) {
+            return None;
+        }
+        Some((
+            self.links.summary(&self.id, cx)?,
+            self.links.store.upgrade()?,
+        ))
+    }
+}
+
+impl Render for ReferenceGlance {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let Some((summary, store)) = self.current(cx) else {
+            return div();
+        };
+        let store_read = store.read(cx);
+        let stamp = store_read.reference_glance_stamp(summary);
+        let data = self
+            .visible
+            .borrow()
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .and_then(|hover| {
+                let hover = hover.read(cx);
+                (hover.stamp == stamp)
+                    .then_some(hover.data.as_ref())
+                    .flatten()
+            });
+        let lifecycle = data
+            .and_then(|data| data.status.lifecycle)
+            .map(|state| (state.archived, state.resolved))
+            .or_else(|| {
+                summary
+                    .lifecycle_known
+                    .then_some((summary.archived, summary.resolved))
+            });
+        let tasks = data.and_then(|data| data.status.tasks).or_else(|| {
+            store_read.plan_digest(summary, cx).map(|plan| GlanceTasks {
+                done: u32::try_from(plan.done).unwrap_or(u32::MAX),
+                total: u32::try_from(plan.total).unwrap_or(u32::MAX),
+                active: u32::try_from(
+                    plan.entries
+                        .iter()
+                        .filter(|e| e.status == "in_progress")
+                        .count(),
+                )
+                .unwrap_or(u32::MAX),
+            })
+        });
+        let pinned = data
+            .and_then(|data| data.status.pinned)
+            .or_else(|| store_read.known_reference_pin(summary));
+        let title = summary.display_title();
+        let mut card = v_flex()
+            .debug_selector(|| "session-glance".into())
+            .w(px(340.).min((window.viewport_size().width - px(16.)).max(px(0.))))
+            .gap_1p5()
+            .rounded_md()
+            .border_1()
+            .border_color(p.border)
+            .bg(p.bg)
+            .p_2()
+            .text_xs()
+            .text_color(p.text)
+            .child(
+                div()
+                    .debug_selector(|| "session-glance-title".into())
+                    .min_w_0()
+                    .line_clamp(2)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(glance_status_row(summary, lifecycle, pinned, tasks, p));
+        if let Some(turn) = data.and_then(|data| data.last_turn.as_ref()) {
+            let mut section = v_flex()
+                .debug_selector(|| "session-glance-turn".into())
+                .gap_1()
+                .pt_2()
+                .border_t_1()
+                .border_color(p.border)
+                .child(div().text_color(p.muted).child("Last completed turn"));
+            for (label, selector, color, excerpt) in [
+                ("You", "session-glance-you", p.accent, &turn.prompt_excerpt),
+                (
+                    "Agent",
+                    "session-glance-agent",
+                    p.success,
+                    &turn.reply_excerpt,
+                ),
+            ] {
+                if let Some(excerpt) = excerpt {
+                    section = section.child(
+                        div()
+                            .debug_selector(move || selector.into())
+                            .min_w_0()
+                            .whitespace_normal()
+                            .border_l_2()
+                            .border_color(color.opacity(0.45))
+                            .pl_2()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color)
+                                    .child(label),
+                            )
+                            .child(div().child(excerpt.clone())),
+                    );
+                }
+            }
+            card = card.child(section);
+        }
+        let card_view = cx.entity().downgrade();
+        let lease_id = cx.entity_id();
+        let visible = self.visible.clone();
+        // TextView caches the tooltip entity. State touched only in a visible
+        // prepaint expires on exit, even if the cached tooltip survives.
+        div().child(
+            card.child(
+                canvas(
+                    move |_, window, cx| {
+                        let hover = window.use_keyed_state::<GlanceHover>(
+                            ElementId::View(lease_id),
+                            cx,
+                            |_, cx| {
+                                let task = cx.spawn(async move |hover, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(350))
+                                        .await;
+                                    if hover.upgrade().is_none() {
+                                        return;
+                                    }
+                                    let receiver = cx.update(|cx| {
+                                        let view = card_view.upgrade()?;
+                                        let (summary, store) = view.read(cx).current(cx)?;
+                                        let summary = summary.clone();
+                                        if store.read(cx).reference_glance_stamp(&summary) != stamp
+                                        {
+                                            return None;
+                                        }
+                                        store.update(cx, |store, cx| {
+                                            store.load_reference_glance(&summary, cx)
+                                        })
+                                    });
+                                    let Some(receiver) = receiver else { return };
+                                    let Ok(Some(data)) = receiver.await else {
+                                        return;
+                                    };
+                                    if hover.update(cx, |hover, _| hover.data = Some(data)).is_ok()
+                                    {
+                                        let _ = card_view.update(cx, |_, cx| cx.notify());
+                                    }
+                                });
+                                GlanceHover {
+                                    stamp,
+                                    data: None,
+                                    _task: task,
+                                }
+                            },
+                        );
+                        *visible.borrow_mut() = Some(hover.downgrade());
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_0(),
+            ),
+        )
+    }
+}
+
+fn glance_status_row(
+    summary: &SessionSummary,
+    lifecycle: Option<(bool, bool)>,
+    pinned: Option<bool>,
+    tasks: Option<GlanceTasks>,
+    p: Palette,
+) -> Div {
+    let (location_icon, location) = match &summary.remote {
+        Some(owner) => (
+            IconName::Network,
+            format!(
+                "Remote: {}",
+                owner.label.as_deref().unwrap_or(&owner.node_id)
+            ),
+        ),
+        None => (IconName::Monitor, "Local".to_owned()),
+    };
+    let task_status = match tasks {
+        None => div().truncate().child("Tasks unknown"),
+        Some(tasks) if tasks.total == 0 => div().truncate().child("No tasks"),
+        Some(tasks) => {
+            let done = tasks.done.min(tasks.total);
+            let active = tasks.active.min(tasks.total - done);
+            let mut bar = h_flex()
+                .debug_selector(|| "session-glance-tasks".into())
+                .gap(px(2.))
+                .w(px(48.))
+                .flex_shrink_0()
+                .h(px(4.));
+            if tasks.total <= 12 {
+                for i in 0..tasks.total {
+                    let color = if i < done {
+                        p.accent
+                    } else if i < done + active {
+                        p.accent.opacity(0.55)
+                    } else {
+                        p.accent.opacity(0.22)
+                    };
+                    bar = bar.child(div().flex_1().h_full().rounded_sm().bg(color));
+                }
+            } else {
+                bar = bar.rounded_full().bg(p.accent.opacity(0.22)).child(
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .bg(p.accent)
+                        .w(relative(done as f32 / tasks.total as f32)),
+                );
+            }
+            h_flex().min_w_0().gap_1p5().child(bar).child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(format!("{done}/{} tasks", tasks.total)),
+            )
+        }
+    };
+    let (archived, resolved) = lifecycle.unzip();
+    let mut flags = h_flex()
+        .debug_selector(|| "session-glance-flags".into())
+        .gap_1p5()
+        .flex_shrink_0();
+    if let Some(resolved) = resolved {
+        flags = flags.child(kit::icon(
+            if resolved {
+                IconName::CircleCheck
+            } else {
+                IconName::Circle
+            },
+            12.,
+            if resolved { p.success } else { p.dim },
+        ));
+    }
+    if let Some(archived) = archived {
+        flags = flags.child(kit::icon(
+            IconName::Archive,
+            12.,
+            if archived { p.muted } else { p.dim },
+        ));
+    }
+    if let Some(pinned) = pinned {
+        flags = flags.child(kit::icon(
+            if pinned {
+                IconName::Pin
+            } else {
+                IconName::PinOff
+            },
+            12.,
+            if pinned { p.accent } else { p.dim },
+        ));
+    }
+    h_flex()
+        .debug_selector(|| "session-glance-status".into())
+        .min_w_0()
+        .w_full()
+        .gap_2()
+        .text_color(p.muted)
+        .child(
+            h_flex()
+                .debug_selector(|| "session-glance-location".into())
+                .min_w_0()
+                .flex_1()
+                .gap_1()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(kit::icon(location_icon, 12., p.muted)),
+                )
+                .child(div().min_w_0().truncate().child(location)),
+        )
+        .child(div().min_w_0().max_w(px(144.)).child(task_status))
+        .child(flags)
+}
+
+/// Render-only Markdown, with source offsets for copying the original table.
+struct PreparedReferences {
+    original: SharedString,
+    markdown: SharedString,
+    ids: Arc<[String]>,
+    offsets: Vec<(usize, usize)>,
+}
+
+impl PreparedReferences {
+    fn new(original: SharedString) -> Self {
+        let mut edits = Vec::new();
+        let mut ids = Vec::new();
+        if uuid_ranges(&original).next().is_some() {
+            let mut options = markdown::ParseOptions::gfm();
+            options.constructs.math_text = true;
+            options.constructs.math_flow = true;
+            if let Ok(ast) = markdown::to_mdast(&original, &options) {
+                Self::collect(&ast, &original, &mut edits, &mut ids);
+            }
+        }
+        let mut offsets = Vec::with_capacity(edits.len());
+        let markdown = if edits.is_empty() {
+            original.clone()
+        } else {
+            let mut markdown = String::with_capacity(original.len());
+            let mut end = 0;
+            for (range, replacement) in edits {
+                markdown.push_str(&original[end..range.start]);
+                markdown.push_str(&replacement);
+                end = range.end;
+                offsets.push((markdown.len(), end));
+            }
+            markdown.push_str(&original[end..]);
+            markdown.into()
+        };
+        ids.sort_unstable();
+        ids.dedup();
+        Self {
+            original,
+            markdown,
+            ids: ids.into(),
+            offsets,
+        }
+    }
+
+    fn original_source(&self, range: std::ops::Range<usize>) -> Option<&str> {
+        let original = |at| {
+            let i = self.offsets.partition_point(|(end, _)| *end <= at);
+            i.checked_sub(1).map_or(at, |i| {
+                let (end, raw) = self.offsets[i];
+                raw + (at - end)
+            })
+        };
+        self.original
+            .get(original(range.start)..original(range.end))
+    }
+
+    fn collect(
+        node: &markdown_ast::Node,
+        source: &str,
+        edits: &mut Vec<(std::ops::Range<usize>, String)>,
+        ids: &mut Vec<String>,
+    ) {
+        use markdown_ast::Node;
+        let range = node.position().map(|pos| pos.start.offset..pos.end.offset);
+        match (node, range) {
+            (Node::Text(_), Some(range)) => {
+                for candidate in uuid_ranges(&source[range.clone()]) {
+                    let candidate = candidate.start + range.start..candidate.end + range.start;
+                    // A backslash escapes the inserted bracket; `!` makes it an image.
+                    if source[..candidate.start].ends_with(['\\', '!']) {
+                        continue;
+                    }
+                    let label = &source[candidate.clone()];
+                    let id = label.to_ascii_lowercase();
+                    edits.push((candidate, format!("[{label}]({SESSION_LINK}{id})")));
+                    ids.push(id);
+                }
+            }
+            (Node::InlineCode(code), Some(range)) => {
+                let candidates = uuid_ranges(&code.value);
+                let raw = &source[range.clone()];
+                if candidates.clone().next() == Some(0..code.value.len()) {
+                    let id = code.value.to_ascii_lowercase();
+                    edits.push((range, format!("[{raw}]({SESSION_LINK}{id})")));
+                    ids.push(id);
+                } else if !code.value.contains('|') {
+                    // Split a mixed span at the UUIDs, retaining its code styling.
+                    let fence = &raw[..raw.bytes().take_while(|b| *b == b'`').count()];
+                    let mut replacement = String::new();
+                    let mut end = 0;
+                    for candidate in candidates {
+                        push_code(&mut replacement, fence, &code.value[end..candidate.start]);
+                        let label = &code.value[candidate.clone()];
+                        let id = label.to_ascii_lowercase();
+                        let _ = write!(replacement, "[`{label}`]({SESSION_LINK}{id})");
+                        ids.push(id);
+                        end = candidate.end;
+                    }
+                    if end != 0 {
+                        push_code(&mut replacement, fence, &code.value[end..]);
+                        edits.push((range, replacement));
+                    }
+                }
+            }
+            (
+                Node::Link(_)
+                | Node::LinkReference(_)
+                | Node::Image(_)
+                | Node::ImageReference(_)
+                | Node::Code(_),
+                _,
+            ) => {}
+            _ => {
+                if let Some(children) = node.children() {
+                    for child in children {
+                        Self::collect(child, source, edits, ids);
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// Transcript styling and extensions; `id` prefixes the table ids.
+fn push_code(out: &mut String, fence: &str, text: &str) {
+    if !text.is_empty() {
+        let pad = if text.bytes().all(|b| b == b' ') {
+            ""
+        } else {
+            " "
+        };
+        let _ = write!(out, "{fence}{pad}{text}{pad}{fence}");
+    }
+}
+
 fn styled(
     view: TextView,
     id: SharedString,
@@ -226,9 +816,15 @@ fn styled(
             let Some(source) = node.data::<String>() else {
                 return div().into_any_element();
             };
-            let start = node.source_range().map_or(0, |r| r.start);
+            let range = node.source_range();
+            let start = range.as_ref().map_or(0, |r| r.start);
             let id = format!("{table_prefix}-table-{start}");
-            table_card(&id, source, p, links.clone()).into_any_element()
+            let copy = links
+                .as_ref()
+                .and_then(|links| links.prepared.as_ref())
+                .and_then(|prepared| prepared.original_source(range?))
+                .unwrap_or(source);
+            table_card(&id, source, copy, p, links.clone()).into_any_element()
         })
 }
 
@@ -286,6 +882,7 @@ pub struct Kept(Rc<RefCell<KeptInner>>);
 #[derive(Default)]
 struct KeptInner {
     views: HashMap<String, KeptView>,
+    references: HashMap<SharedString, Arc<PreparedReferences>>,
     /// Transcript row key → ids of the views it built when last rendered.
     rows: HashMap<String, Vec<String>>,
     /// Row being rendered, which views built now belong to.
@@ -420,6 +1017,7 @@ impl Kept {
             p: *p,
             motion: None,
             sources: self.0.borrow().sources.clone(),
+            references: None,
         }
     }
 
@@ -634,6 +1232,7 @@ pub struct KeptMarkdown {
     p: Palette,
     motion: Option<TextViewMotion>,
     sources: SourceShown,
+    references: Option<ReferenceLinks>,
 }
 
 impl KeptMarkdown {
@@ -647,27 +1246,58 @@ impl KeptMarkdown {
         self.motion = Some(motion);
         self
     }
+
+    pub(super) fn session_references(mut self, references: Option<ReferenceLinks>) -> Self {
+        self.references = references;
+        self
+    }
 }
 
 impl RenderOnce for KeptMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = self.kept.state(&self.id, &self.text, cx);
+        let prepared = if let Some(references) = &self.references {
+            let prepared = {
+                let mut inner = self.kept.0.borrow_mut();
+                let entry = inner
+                    .references
+                    .entry(self.id.clone())
+                    .or_insert_with(|| Arc::new(PreparedReferences::new(self.text.clone())));
+                if entry.original != self.text {
+                    *entry = Arc::new(PreparedReferences::new(self.text.clone()));
+                }
+                entry.clone()
+            };
+            if !prepared.ids.is_empty() {
+                references.discover(prepared.ids.clone(), cx);
+            }
+            Some(prepared)
+        } else {
+            None
+        };
+        let text = prepared
+            .as_ref()
+            .map_or(&self.text, |prepared| &prepared.markdown);
+        let state = self.kept.state(&self.id, text, cx);
         let menu = super::text_menu::menu_for(&self.id, window, cx);
         // The state stores the link handler: it holds the state weakly.
-        let (id, link_id, link_state) = (self.id.clone(), self.id.clone(), state.downgrade());
-        let links = Some((self.id.clone(), state.downgrade()));
-        let view = styled(
-            TextView::new(&state),
-            self.id,
-            &self.p,
-            self.sources,
-            links,
-            kit::mono_scale(cx),
-        )
-        // The right button on a link opens the text menu with it.
-        .on_link_click(move |url, event, window, cx| {
-            super::text_menu::link_click(&link_id, &link_state, url, event, window, cx)
-        });
+        let id = self.id.clone();
+        let links = LinkMenu {
+            id: id.clone(),
+            state: state.downgrade(),
+            references: self.references,
+            prepared,
+        };
+        let view = links.clone().configure(
+            styled(
+                TextView::new(&state),
+                self.id,
+                &self.p,
+                self.sources,
+                Some(links),
+                kit::mono_scale(cx),
+            ),
+            self.p,
+        );
         let view = match self.motion {
             Some(motion) => view.motion(motion),
             None => view,
@@ -782,10 +1412,17 @@ fn inline_code_style(p: &Palette) -> StyleRefinement {
 /// this module's block hooks so it is not wrapped again) with a copy button
 /// in its corner, like the transcript's message copy buttons. Copies the
 /// table's markdown.
-fn table_card(id: &str, source: &str, p: Palette, links: Option<LinkMenu>) -> impl IntoElement {
+fn table_card(
+    id: &str,
+    source: &str,
+    copy: &str,
+    p: Palette,
+    links: Option<LinkMenu>,
+) -> impl IntoElement {
     TableCard {
         id: SharedString::from(id.to_string()),
         source: source.to_string().into(),
+        copy: copy.to_string().into(),
         p,
         links,
     }
@@ -815,6 +1452,7 @@ impl TableChrome {
 struct TableCard {
     id: SharedString,
     source: SharedString,
+    copy: SharedString,
     p: Palette,
     /// The message's text menu, for the table's links.
     links: Option<LinkMenu>,
@@ -841,12 +1479,10 @@ impl RenderOnce for TableCard {
             .inline_code_style(inline_code_style(&p));
         // Its links open the message's text menu on the right button.
         let table = match self.links {
-            Some((view, state)) => table.on_link_click(move |url, event, window, cx| {
-                super::text_menu::link_click(&view, &state, url, event, window, cx)
-            }),
+            Some(links) => links.configure(table, p),
             None => table,
         };
-        let (hover, click, value) = (chrome.clone(), chrome, self.source);
+        let (hover, click, value) = (chrome.clone(), chrome, self.copy);
         let button = kit::icon_button(
             SharedString::from(format!("{}-copy", self.id)),
             if copied {
@@ -1237,6 +1873,46 @@ mod tests {
     }
 
     #[test]
+    fn transcript_session_references_respect_markdown_boundaries() {
+        use super::{PreparedReferences, SESSION_LINK};
+        let id = "01a17a64-9b92-7769-9277-2cebc12467da";
+        let upper = id.to_ascii_uppercase();
+        let original = format!(
+            "A **{upper}**, `{id}`, `id: {id}`; prefix-{id}, {id}_suffix.\n\n[{id}](https://example.com/{id})\n\n```text\n{id}\n```"
+        );
+        let prepared = PreparedReferences::new(original.clone().into());
+        assert_eq!(&*prepared.ids, &[id]);
+        assert_eq!(prepared.markdown.matches(SESSION_LINK).count(), 3);
+        assert_eq!(plain_text(&prepared.markdown), plain_text(&original));
+        assert!(
+            prepared
+                .markdown
+                .contains(&format!("[{id}](https://example.com/{id})"))
+        );
+    }
+
+    #[test]
+    fn transcript_session_reference_after_exclamation_stays_text() {
+        use super::PreparedReferences;
+        let original = "See !01a17a64-9b92-7769-9277-2cebc12467da.";
+        let prepared = PreparedReferences::new(original.into());
+        assert_eq!(prepared.markdown.as_ref(), original);
+        assert!(prepared.ids.is_empty());
+    }
+
+    #[test]
+    fn transcript_session_reference_table_copies_original_source() {
+        use super::{PreparedReferences, SESSION_LINK};
+        let id = "01a17a64-9b92-7769-9277-2cebc12467da";
+        let table = format!("| Session |\n| --- |\n| `{id}` |");
+        let prepared = PreparedReferences::new(format!("See {id}.\n\n{table}\n\nEnd.").into());
+        let start = prepared.markdown.find("| Session |").unwrap();
+        let end = prepared.markdown.find("\n\nEnd.").unwrap();
+        assert!(prepared.markdown[start..end].contains(SESSION_LINK));
+        assert_eq!(prepared.original_source(start..end), Some(table.as_str()));
+    }
+
+    #[test]
     fn closing_fence_decides_whether_a_fence_is_finished() {
         use super::fence_closed;
         assert!(fence_closed("```mermaid\nflowchart LR; a --> b\n```"));
@@ -1344,6 +2020,7 @@ mod tests {
         kept: super::Kept,
         text: gpui_kit::SharedString,
         shown: bool,
+        references: Option<super::ReferenceLinks>,
         /// Something to hold the focus while a menu is open over it.
         focus: gpui_kit::FocusHandle,
     }
@@ -1361,7 +2038,11 @@ mod tests {
             let column = div().w(px(600.)).track_focus(&self.focus);
             if self.shown {
                 column
-                    .child(self.kept.markdown("m", self.text.clone(), &p))
+                    .child(
+                        self.kept
+                            .markdown("m", self.text.clone(), &p)
+                            .session_references(self.references.clone()),
+                    )
                     .into_any_element()
             } else {
                 column.into_any_element()
@@ -1387,6 +2068,7 @@ mod tests {
                     kept: super::Kept::default(),
                     text,
                     shown: true,
+                    references: None,
                     focus: cx.focus_handle(),
                 })
             })
@@ -1538,6 +2220,174 @@ mod tests {
                 }
             }
             assert!(found, "no Copy link on the table's link");
+        }
+
+        #[gpui_kit::test]
+        fn transcript_session_glance_forgets_a_remote_turn_on_exit(cx: &mut TestAppContext) {
+            use super::super::{ReferenceLinks, SessionKey, SessionSummary};
+            use crate::session::SessionView;
+            use crate::ui::session_pane::open_pane_for_test;
+            use serde_json::{Value, json};
+            let agent = "test-agent";
+            let id = "01a17a64-9b92-7769-9277-2cebc12467da";
+            let (handle, doc) = open_doc(cx, &format!("`{id}`"));
+            let (_, pane) = open_pane_for_test(
+                cx,
+                crate::store::automations::schedule_ui_fixture(),
+                SessionView::new(agent, "parent", "/w", "Parent"),
+            );
+            let store = pane.read_with(cx, |pane, _| pane.store.clone());
+            let (rpc, requests) = store.update(cx, |store, _| {
+                let pair = store.rpc_for_test(agent);
+                let rt = store.runtime_mut_for_test(agent);
+                rt.capabilities = Some(json!({"methods": ["querymt/session/lookup"]}));
+                rt.sessions.push(SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "title": "Remote target", "cwd": "/other", "_meta": {"location": "remote", "nodeId": "owner", "nodeLabel": format!("{}.example.test", "very-long-hostname-".repeat(16))}})));
+                pair
+            });
+            doc.update(cx, |doc, cx| {
+                doc.references = Some(ReferenceLinks {
+                    store: store.downgrade(),
+                    pane: pane.downgrade(),
+                    session: SessionKey::new(agent, "parent"),
+                });
+                cx.notify();
+            });
+            frames(cx, handle);
+            let mouse = |cx: &mut TestAppContext, x, y| {
+                VisualTestContext::from_window(handle, cx).simulate_mouse_move(
+                    point(px(x), px(y)),
+                    None,
+                    Modifiers::none(),
+                );
+                frames(cx, handle);
+            };
+            let has = |cx: &mut TestAppContext, selector: &'static str| {
+                VisualTestContext::from_window(handle, cx)
+                    .debug_bounds(selector)
+                    .is_some()
+            };
+            let advance = |cx: &mut TestAppContext| {
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(350));
+                frames(cx, handle);
+            };
+            let read = || {
+                serde_json::from_str::<Value>(&requests.try_recv().expect("preview request"))
+                    .unwrap()
+            };
+            mouse(cx, 30., 10.);
+            assert!(has(cx, "session-glance"));
+            assert!(requests.is_empty());
+            mouse(cx, 4., 180.);
+            advance(cx);
+            assert!(requests.is_empty(), "a short hover performs no read");
+            mouse(cx, 30., 10.);
+            advance(cx);
+            let first = read();
+            assert_eq!(first["params"]["includeLastTurn"], true);
+            rpc.handle(&json!({"id": first["id"], "result": {"sessions": [{"sessionId": id, "status": "found", "location": "remote", "owner": {"nodeId": "owner"}, "title": "Remote target", "cwd": "/other", "lastTurn": {"completedAt": "2026-01-01T00:00:00Z", "promptExcerpt": "opening prompt", "replyExcerpt": "first hover"}, "glanceStatus": {"lifecycle": {"archived": true, "resolved": false}, "pinned": true, "tasks": {"done": 2, "active": 0, "total": 2}}}]}}).to_string());
+            frames(cx, handle);
+            let bounds = |cx: &mut TestAppContext, selector: &'static str| {
+                VisualTestContext::from_window(handle, cx)
+                    .debug_bounds(selector)
+                    .unwrap()
+            };
+            let title = bounds(cx, "session-glance-title");
+            let status = bounds(cx, "session-glance-status");
+            let location = bounds(cx, "session-glance-location");
+            let tasks = bounds(cx, "session-glance-tasks");
+            let flags = bounds(cx, "session-glance-flags");
+            assert!(title.bottom() <= status.top());
+            assert!(location.right() <= tasks.left() && tasks.right() <= flags.left());
+            for group in [location, tasks, flags] {
+                assert!(group.top() >= status.top() && group.bottom() <= status.bottom());
+            }
+            assert!(
+                flags.right() <= status.right(),
+                "long host cannot displace the icons"
+            );
+            let you = bounds(cx, "session-glance-you");
+            let agent = bounds(cx, "session-glance-agent");
+            assert!(status.bottom() <= you.top() && you.bottom() <= agent.top());
+            mouse(cx, 4., 180.);
+            assert!(!has(cx, "session-glance-turn"));
+            mouse(cx, 30., 10.);
+            assert!(has(cx, "session-glance"));
+            assert!(
+                !has(cx, "session-glance-turn"),
+                "previous remote excerpt must not reopen"
+            );
+            advance(cx);
+            let second = read();
+            assert_ne!(first["id"], second["id"]);
+            mouse(cx, 4., 180.);
+            rpc.handle(&json!({"id": second["id"], "result": {"sessions": [{"sessionId": id, "status": "found", "location": "remote", "owner": {"nodeId": "owner"}, "title": "Remote target", "cwd": "/other", "lastTurn": {"completedAt": "2026-01-01T00:00:00Z", "replyExcerpt": "late reply"}}]}}).to_string());
+            frames(cx, handle);
+            assert!(!has(cx, "session-glance-turn"));
+            mouse(cx, 30., 10.);
+            assert!(!has(cx, "session-glance-turn"));
+        }
+
+        #[gpui_kit::test]
+        fn transcript_session_reference_becomes_clickable_when_listed(cx: &mut TestAppContext) {
+            use super::super::{ReferenceLinks, SessionKey, SessionSummary};
+            use crate::session::SessionView;
+            use crate::ui::session_pane::open_pane_for_test;
+            use serde_json::json;
+            let agent = "test-agent";
+            let id = "01a17a64-9b92-7769-9277-2cebc12467da";
+            let (handle, doc) = open_doc(cx, &format!("`{id}`"));
+            let (_, pane) = open_pane_for_test(
+                cx,
+                crate::store::automations::schedule_ui_fixture(),
+                SessionView::new(agent, "parent", "/w", "Parent"),
+            );
+            let store = pane.read_with(cx, |pane, _| pane.store.clone());
+            doc.update(cx, |doc, cx| {
+                doc.references = Some(ReferenceLinks {
+                    store: store.downgrade(),
+                    pane: pane.downgrade(),
+                    session: SessionKey::new(agent, "parent"),
+                });
+                cx.notify();
+            });
+            frames(cx, handle);
+            let shown = |cx: &mut TestAppContext| {
+                pane.read_with(cx, |pane, cx| pane.key(cx).unwrap().session.to_string())
+            };
+            let click = |cx: &mut TestAppContext| {
+                VisualTestContext::from_window(handle, cx)
+                    .simulate_click(point(px(30.), px(10.)), Modifiers::none());
+                frames(cx, handle);
+            };
+            click(cx);
+            assert_eq!(shown(cx), "parent", "unverified UUID must be inert");
+            store.update(cx, |store, cx| {
+                store.runtime_mut_for_test(agent).sessions.push(SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "title": "Target", "cwd": "/other", "_meta": {"parentSessionId": "parent"}})));
+                cx.notify();
+            });
+            frames(cx, handle);
+            right_click(cx, handle, 30., 10.);
+            pick(cx, handle, 2);
+            assert_eq!(clipboard(cx).as_deref(), Some(id));
+            right_click(cx, handle, 30., 10.);
+            let original_target = store.update(cx, |store, cx| {
+                let target = &mut store.runtime_mut_for_test(agent).sessions[0];
+                let remote = SessionSummary::from_list_entry(agent, &json!({"sessionId": id, "_meta": {"location": "remote", "nodeId": "other-owner"}}));
+                let original = std::mem::replace(target, remote);
+                cx.notify();
+                original
+            });
+            pick(cx, handle, 1);
+            assert_eq!(shown(cx), "parent", "the open menu must not retarget");
+            store.update(cx, |store, cx| {
+                store.runtime_mut_for_test(agent).sessions[0] = original_target;
+                cx.notify();
+            });
+            click(cx);
+            assert_eq!(shown(cx), id);
+            pane.update(cx, |pane, cx| pane.go_back(cx));
+            assert_eq!(shown(cx), "parent");
         }
 
         /// Escape closes the menu and gives the focus back.

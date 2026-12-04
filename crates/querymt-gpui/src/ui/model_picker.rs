@@ -99,6 +99,21 @@ const LIST_PAD_BOTTOM: f32 = 8.;
 #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
 const SHEET_MODEL_ROWS: usize = 5;
 
+/// Longest provider error shown in the picker; the agent log has it whole.
+const LISTING_ERROR_CHARS: usize = 140;
+
+/// "Could not list `provider` models: …", on one line and shortened.
+fn listing_error_line(provider: &str, error: &str) -> String {
+    let first = error.lines().next().unwrap_or_default().trim();
+    let shown: String = first.chars().take(LISTING_ERROR_CHARS).collect();
+    let ellipsis = if shown.len() < first.len() || error.lines().nth(1).is_some() {
+        "…"
+    } else {
+        ""
+    };
+    format!("Could not list {provider} models: {shown}{ellipsis}")
+}
+
 /// Presentation snapshot of the reasoning-effort control.
 struct ReasoningControl {
     /// Session config option to update; `None` edits the launch preference.
@@ -1308,6 +1323,28 @@ impl ModelPicker {
             })
     }
 
+    /// Providers whose models the agent could not list, under the search
+    /// field: without it a rejected credential is just a missing provider.
+    fn listing_errors(&self, agent: &str, p: &Palette, cx: &App) -> Option<Div> {
+        let rt = self.store.read(cx).runtime(agent)?;
+        if rt.model_errors.is_empty() {
+            return None;
+        }
+        Some(
+            v_flex()
+                .debug_selector(|| "model-listing-errors".into())
+                .px_4()
+                .pt_2()
+                .gap_0p5()
+                .children(rt.model_errors.iter().map(|(provider, error)| {
+                    div()
+                        .text_xs()
+                        .text_color(p.warn)
+                        .child(listing_error_line(provider, error))
+                })),
+        )
+    }
+
     /// The reasoning-effort control of the target, if it has one.
     fn reasoning(&self, cx: &App) -> Option<ReasoningControl> {
         match self.target.as_ref()? {
@@ -1419,6 +1456,7 @@ impl ModelPicker {
         let in_session = matches!(self.target, Some(Target::Session(_)));
         let rows = self.rows(cx);
         let search = self.search(&agent, &p, cx);
+        let listing_errors = self.listing_errors(&agent, &p, cx);
         let smooth_scroll = self.smooth_scroll.clone();
         // A sheet is the search field and the list and nothing else (design
         // D20): no title, reasoning footer, close button or Done. The model
@@ -1490,6 +1528,7 @@ impl ModelPicker {
                 })
                 // The sheet's search row takes the title row's top padding.
                 .child(div().px_4().when(!is_card, |el| el.pt_4()).child(search))
+                .children(listing_errors)
                 .child(
                     // The rows are the box's direct children: the keyboard
                     // cursor scrolls to them by index.
@@ -1739,6 +1778,42 @@ mod tests {
 
     fn is_open(cx: &mut TestAppContext, rig: &Rig) -> bool {
         picker(cx, rig).read_with(cx, |picker, _| picker.is_open())
+    }
+
+    /// A provider whose models the agent could not list is named under the
+    /// search field; without errors nothing is shown.
+    #[gpui_kit::test]
+    fn listing_errors_are_shown_under_the_search(cx: &mut TestAppContext) {
+        let shown = |cx: &mut TestAppContext, rig: &Rig| {
+            VisualTestContext::from_window(rig.handle, cx)
+                .debug_bounds("model-listing-errors")
+                .is_some()
+        };
+        let clean = rig(cx, 0, Page::Start, |_| {});
+        assert!(!shown(cx, &clean));
+
+        let failing = rig(cx, 0, Page::Start, |s| {
+            s.runtime_mut_for_test("test-agent")
+                .model_errors
+                .insert("anthropic".into(), "401 Unauthorized".into());
+        });
+        assert!(shown(cx, &failing));
+    }
+
+    #[test]
+    fn listing_error_lines_are_short_and_single_line() {
+        assert_eq!(
+            super::listing_error_line("anthropic", "401 Unauthorized"),
+            "Could not list anthropic models: 401 Unauthorized"
+        );
+        let long = "x".repeat(500);
+        let line = super::listing_error_line("p", &long);
+        assert!(line.ends_with('…'));
+        assert!(line.chars().count() < 200);
+        assert_eq!(
+            super::listing_error_line("p", "first\nsecond"),
+            "Could not list p models: first…"
+        );
     }
 
     #[gpui_kit::test]

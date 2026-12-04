@@ -33,6 +33,29 @@ pub enum SessionLocation {
     NotFound,
 }
 
+/// Durable reference metadata, with the same conflict rules as `SessionLocation`.
+#[derive(Debug)]
+pub enum SessionReference {
+    Local {
+        title: Option<String>,
+        cwd: Option<String>,
+        fork_origin: Option<String>,
+    },
+    Remote(RemoteSessionBookmark),
+    Conflict,
+}
+
+impl SessionReference {
+    /// Resolve metadata and ownership together. Neither input means no match.
+    pub fn classify(local: Option<Self>, bookmark: Option<RemoteSessionBookmark>) -> Option<Self> {
+        match (local, bookmark) {
+            (Some(_), Some(_)) => Some(Self::Conflict),
+            (None, Some(bookmark)) => Some(Self::Remote(bookmark)),
+            (local, None) => local,
+        }
+    }
+}
+
 /// Result of resolving a session's authoritative location.
 pub type SessionLocationResult = Result<SessionLocation, SessionError>;
 

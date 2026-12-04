@@ -51,9 +51,9 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
 
 `SessionPane` (`src/ui/session_pane.rs`) shows one session and owns everything a surface
 remembers about it: the strong `Entity<OpenSession>` handle that keeps it open, the back
-stack of delegated sessions (`Vec<SessionRef>`), the transcript list, expanded rows, the
-composer, attachments and the request-card drafts. Two panes showing the same session share
-the `OpenSession` and nothing else.
+stack for delegated sessions and verified transcript references (`Vec<SessionRef>`), the
+transcript list, expanded rows, the composer, attachments and the request-card drafts.
+Two panes showing the same session share the `OpenSession` and nothing else.
 
 - `Density::Comfortable` is the main window; `Density::Compact` is the quick panel
   (collapsed tool/reasoning rows, smaller output caps, hover actions, a one-line composer,
@@ -68,7 +68,8 @@ the `OpenSession` and nothing else.
 - What belongs to the app leaves as a `SessionPaneEvent` (`Leave`, `Fork`, `OpenImage`,
   `ConfirmUndo`, `Worktree`, `DebugEvents`, `Delegates`, `ModelPicker`, `NewSessionIn`,
   `ConnectorSettings`, `OpenInMain`), handled by `QmtApp` or `QuickPanel`. Opening a
-  delegated child session is the pane's own (its back stack), not an event.
+  delegated child session or a verified transcript reference is handled by the pane and
+  adds the source to its back stack; it does not emit an app event.
 
 ## Composer `+` menu and MCP chips
 
@@ -96,6 +97,15 @@ list is virtualized; row signatures are built from `Item.key`, `Item.rev` and th
 invariant when touching the projection (see [sessions.md](sessions.md)). Markdown is
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
 turn diffs `src/ui/turn_diff.rs`, slash commands `src/ui/slash.rs`.
+
+User and assistant Markdown rows discover session UUIDs as they render, not by scanning
+history. Verified links open in the current pane with Back to the source; unresolved IDs
+remain text. The hover card shows the title, then location, task progress, and known
+resolution, archive, and pin states. A sustained hover requests compact status and the
+last completed turn via `querymt/session/lookup`. `You` and `Agent` use distinct theme
+accents. The tooltip's visible prepaint owns the hover lifetime, so remote excerpts do
+not survive it. Brief hovers, unresolved IDs, and agents without lookup support never
+request a turn preview.
 
 ## Mermaid diagrams
 
@@ -435,8 +445,8 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
-| `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density. |
-| `../src/ui/session_view.rs` | Session page, transcript row renderers, composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, `Density`. |
+| `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back. |
+| `../src/ui/session_view.rs` | Session page, transcript row renderers (including reference wiring for user and assistant Markdown), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, `Density`. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline). |
@@ -449,7 +459,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/ui/connectors.rs` | Settings → Connectors: saved MCP servers and the agent's OAuth connectors. |
 | `../src/ui/nav.rs` | `Route` and its URL paths, `initial_route` (URL, or `QMT_SESSION` / `--page` / `QMT_PAGE`), back/forward `History`, browser history, F5 refresh; `Nav::shown` (sessions shown, latest first). |
 | `../src/ui/kit.rs` | Small shared presentational helpers. |
-| `../src/ui/md.rs` | Transcript Markdown: styling, code and table cards, the Mermaid card, `Kept` (and its find highlights). |
+| `../src/ui/md.rs` | Transcript Markdown: styling, code/table/Mermaid cards, verified session links and glances, `Kept` (and its find highlights). |
 | `../src/ui/find.rs` | Find in session: matcher, searchable text, `FindIndex`, and the find bar on `SessionPane`. |
 | `../src/ui/mermaid.rs` | Mermaid layout cache, `DiagramElement` (fit, zoom, pan), viewport maths, palette look; `mermaid/paint.rs` and `svg.rs` paint limu scenes with GPUI. |
 

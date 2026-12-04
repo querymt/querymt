@@ -169,7 +169,8 @@ pub enum MeshStatus {
 }
 
 pub struct MeshStateStore {
-    path: PathBuf,
+    /// `None` for a store that lives only in memory.
+    path: Option<PathBuf>,
     state: MeshState,
     quota_runtime: QuotaRuntime,
     changes: broadcast::Sender<PolicyChange>,
@@ -178,6 +179,23 @@ pub struct MeshStateStore {
 }
 
 impl MeshStateStore {
+    /// A store without a file. It starts empty, is not entered in the process-wide
+    /// owner map (each call is its own owner), and saving does nothing.
+    pub fn in_memory() -> SharedMeshState {
+        Arc::new(RwLock::new(Self::new_with(MeshState::default(), None)))
+    }
+
+    fn new_with(state: MeshState, path: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            state,
+            quota_runtime: QuotaRuntime::default(),
+            changes: broadcast::channel(64).0,
+            peer_changes: Mutex::default(),
+            usage_changes: broadcast::channel(64).0,
+        }
+    }
+
     /// Open the process-wide owner shared by membership and access writers.
     pub fn shared(path: &Path) -> Result<SharedMeshState, InviteError> {
         let result = (|| {
@@ -233,14 +251,7 @@ impl MeshStateStore {
             state.version = STATE_VERSION;
             state.peer_access = PeerAccessState::default();
         }
-        let store = Self {
-            path: path.to_path_buf(),
-            state,
-            quota_runtime: QuotaRuntime::default(),
-            changes: broadcast::channel(64).0,
-            peer_changes: Mutex::default(),
-            usage_changes: broadcast::channel(64).0,
-        };
+        let store = Self::new_with(state, Some(path.to_path_buf()));
         if initialize {
             store.save()?;
         }
@@ -469,18 +480,20 @@ impl MeshStateStore {
     }
 
     fn save(&self) -> Result<(), InviteError> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
         let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            let parent = state_parent(&self.path);
+            let parent = state_parent(path);
             std::fs::create_dir_all(parent)?;
             let mut temp = tempfile::NamedTempFile::new_in(parent)?;
             serde_json::to_writer_pretty(&mut temp, &self.state)?;
             temp.as_file().sync_all()?;
-            temp.persist(&self.path)?;
+            temp.persist(path)?;
             Ok(())
         })();
-        result.map_err(|e| {
-            InviteError::StoreError(format!("failed to save {}: {e}", self.path.display()))
-        })
+        result
+            .map_err(|e| InviteError::StoreError(format!("failed to save {}: {e}", path.display())))
     }
 
     fn publish_policy_change(&self, change: PolicyChange) {
@@ -853,6 +866,52 @@ mod tests {
             host: NodeId::parse("12D3KooWJ5MP5JUR1c8pF37dNHGGrVhCGHEHwrCYyowX6dPJtV6t").unwrap(),
             peer: NodeId::parse("12D3KooWQKkiEPk7f8Sp2LXj7S2BJMAMePSz23RQPYGVBCGiyhJE").unwrap(),
         }
+    }
+
+    #[tokio::test]
+    // The lock only serializes the working directory under libtest; the test is
+    // meant for nextest, which runs each test in its own process.
+    #[allow(clippy::await_holding_lock)]
+    async fn in_memory_grants_do_not_survive_a_restart() {
+        use crate::peer_access::quota::QuotaStore;
+        use std::sync::Mutex as StdMutex;
+        static CWD: StdMutex<()> = StdMutex::new(());
+        let _guard = CWD.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempdir().unwrap();
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        let key = grant_key();
+        let first = MeshStateStore::in_memory();
+        let access = MeshAccessStore::new(first.clone());
+        let (state, _) = access
+            .edit_access(
+                &key,
+                Uuid::nil(),
+                crate::peer_access::quota::AccessEdit::Grant(PeerGrant::Full),
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        assert_eq!(state.grant, PeerGrant::Full);
+        assert_eq!(access.grant(&key).await.unwrap().grant, PeerGrant::Full);
+        // Each in-memory store is its own owner and is never entered in OWNERS.
+        assert!(!Arc::ptr_eq(&first, &MeshStateStore::in_memory()));
+        assert!(OWNERS.lock().values().all(|owner| {
+            owner
+                .upgrade()
+                .is_none_or(|owner| !Arc::ptr_eq(&owner, &first))
+        }));
+        drop(access);
+        drop(first);
+        // "Restart": a new store holds no grants.
+        let restarted = MeshAccessStore::new(MeshStateStore::in_memory());
+        assert_eq!(
+            restarted.grant(&key).await.unwrap(),
+            PeerGrantState::default()
+        );
+        let entries = std::fs::read_dir(dir.path()).unwrap().count();
+        std::env::set_current_dir(previous).unwrap();
+        assert_eq!(entries, 0, "in-memory state must not write any file");
     }
 
     #[tokio::test]

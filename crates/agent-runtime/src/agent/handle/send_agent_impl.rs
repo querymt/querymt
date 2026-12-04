@@ -28,20 +28,13 @@ impl SendAgent for LocalAgentHandle {
         self.session_materializer
             .ensure_writable(&session_id)
             .await?;
-        #[cfg(feature = "remote")]
-        return self
-            .execute_session_operation(
-                &session_id,
-                session_operation::SessionOperation::LegacyPrompt,
-                |session_ref| Box::pin(session_ref.prompt_agent(req.clone())),
-            )
-            .await
-            .map_err(session_operation::SessionOperationError::into_acp_error);
-        #[cfg(not(feature = "remote"))]
-        self.session_ref_for_agent_session(&session_id)
-            .await?
-            .prompt(req)
-            .await
+        self.execute_session_operation(
+            &session_id,
+            session_operation::SessionOperation::LegacyPrompt,
+            |session_ref| Box::pin(session_ref.prompt_agent(req.clone())),
+        )
+        .await
+        .map_err(session_operation::SessionOperationError::into_acp_error)
     }
 
     async fn cancel(&self, notif: CancelNotification) -> Result<(), Error> {
@@ -79,36 +72,29 @@ impl SendAgent for LocalAgentHandle {
         ) {
             return Ok(());
         }
-        #[cfg(feature = "remote")]
+        match self
+            .execute_session_operation(
+                &session_id,
+                session_operation::SessionOperation::Cancel,
+                |session_ref| Box::pin(session_ref.cancel()),
+            )
+            .await
         {
-            match self
-                .execute_session_operation(
-                    &session_id,
-                    session_operation::SessionOperation::Cancel,
-                    |session_ref| Box::pin(session_ref.cancel()),
-                )
-                .await
+            Ok(()) => Ok(()),
+            // A session that is unknown, or stored but not loaded, has no run
+            // to cancel. A binding that cannot be resolved is still reported.
+            Err(error) if error.is_unknown_session() => Ok(()),
+            // Cancel is best-effort: a transient connection failure means
+            // the run is currently unreachable, not that the cancel was
+            // rejected. Structural errors (e.g. SessionNotFoundOnHost)
+            // still surface through into_acp_error.
+            #[cfg(feature = "remote")]
+            Err(session_operation::SessionOperationError::Connect(connect_error))
+                if connect_error.is_retriable() =>
             {
-                Ok(()) => Ok(()),
-                Err(session_operation::SessionOperationError::NotFound { .. }) => Ok(()),
-                // Cancel is best-effort: a transient connection failure means
-                // the run is currently unreachable, not that the cancel was
-                // rejected. Structural errors (e.g. SessionNotFoundOnHost)
-                // still surface through into_acp_error.
-                Err(session_operation::SessionOperationError::Connect(connect_error))
-                    if connect_error.is_retriable() =>
-                {
-                    Ok(())
-                }
-                Err(error) => Err(error.into_acp_error()),
+                Ok(())
             }
-        }
-        #[cfg(not(feature = "remote"))]
-        {
-            let Ok(session_ref) = self.session_ref_for_agent_session(&session_id).await else {
-                return Ok(());
-            };
-            session_ref.cancel().await.map_err(Error::from)
+            Err(error) => Err(error.into_acp_error()),
         }
     }
 

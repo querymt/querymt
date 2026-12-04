@@ -11,6 +11,7 @@ on:
       - 'crates/querymt-utils/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - '.github/actions/rust-setup/**'
       - '.github/workflows/test-python-packages.yml'
   pull_request:
     paths:
@@ -21,6 +22,7 @@ on:
       - 'crates/querymt-utils/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - '.github/actions/rust-setup/**'
       - '.github/workflows/test-python-packages.yml'
 
 concurrency:
@@ -60,13 +62,15 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: swatinem/rust-cache@v2
+      # One shared cache for both packages: querymt-agent-py builds everything
+      # querymt-py does, so only that job saves it (the other restores it)
+      # instead of two 2-2.5 GB entries. The setup action also adds sccache and
+      # only lets the default branch write.
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
         with:
-          key: python-packages-${{ matrix.cargo_package }}
+          cache-key: python-packages
+          save-cache: ${{ matrix.cargo_package == 'querymt-agent-py' }}
 
       - name: Setup Python environment
         shell: bash
