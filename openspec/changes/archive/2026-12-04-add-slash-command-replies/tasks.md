@@ -31,17 +31,17 @@ Tasks 1.1, 1.4, 2.1 and 2.2 were `add-slash-command-records` tasks 3.4, 3.5, 4.3
 - [x] 3.3 Draw `ItemKind::Command`: the row, its three states and the output block with the density's line cap and Copy on hover (design D6). Verify: session view tests that the row has no prompt-bubble fill (by `debug_selector`), that a `Failed` row shows the alert mark and its message, that a `Running` row shows the spinner, and that long output is clipped with "more".
 - [x] 3.4 Consumers (design D7): `src/quick/activity.rs` `observe` ends the scan at a command row; `activity`, `sig` and `ScrollProbe::row_built` in `src/ui/session_view.rs`; `Row::Command` in `src/session/golden.rs`, then regenerate the golden files with `UPDATE_GOLDEN=1`. Verify: test `error_before_a_command_row_is_not_current`; a `Running` command row gives "Running /worktree…"; the golden diff only changes cases with command replies.
 - [x] 3.5 Package checks: `cargo nextest run --package querymt-gpui --bins --locked`, `cargo clippy --package querymt-gpui --all-targets --locked -- -D warnings`, `cargo fmt -p querymt-gpui -- --check`, `RUSTC_BOOTSTRAP=1 cargo build --locked -p querymt-gpui --bin querymt-gpui --target wasm32-unknown-unknown`.
-- [ ] 3.6 By hand on macOS, light and dark themes, both densities:
-  - `/worktree list` shows as a command row with indented output and is gone after a reload;
-  - `/worktree publish` is still a command row after a reload;
-  - `/compact keep X` shows one compaction row and no prompt bubble;
-  - `/compact` in an empty session shows a command row with the reply;
-  - an agent without records shows prompts and replies as before.
+- [x] 3.6 By hand on macOS, light and dark themes, both densities:
+  - `/worktree list` shows as a command row with indented output and is gone after a reload; **pass**
+  - `/worktree publish` is still a command row after a reload; **pass**
+  - `/compact keep X` shows one compaction row and no prompt bubble; **pass**
+  - `/compact` in an empty session shows a command row with the reply; **pass**
+  - an agent without records shows prompts and replies as before. **pass**
   Verify: each item noted here as pass or fail.
 
 ## 4. Integration
 
-- [ ] 4.1 Run `openspec validate add-slash-command-replies --type change --strict --no-interactive`. Verify: it passes.
+- [x] 4.1 Run `openspec validate add-slash-command-replies --type change --strict --no-interactive`. Verify: it passes. **pass**
 
 ## Workflow follow-up
 
