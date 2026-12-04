@@ -4,7 +4,7 @@ title: Session storage and history
 description: Session persistence traits, the SQLite backend, the three compaction layers, run leases and session location.
 tags: sessions, storage, sqlite, compaction, pruning, leases
 knowledge_paths: ["crates/agent-core/src/session/**", "crates/agent-runtime/src/session/**", "crates/agent-services/src/session/**", "crates/agent-sqlite/src/session/**"]
-knowledge_sources: ["crates/agent-services/src/session/run_lease.rs", "crates/agent-core/src/session/storage_backend.rs", "crates/agent-services/src/session/pruning.rs", "crates/agent-core/src/session/location.rs", "crates/agent-runtime/src/session/provider.rs"]
+knowledge_sources: ["crates/agent-services/src/session/run_lease.rs", "crates/agent-core/src/session/storage_backend.rs", "crates/agent-services/src/session/pruning.rs", "crates/agent-core/src/session/location.rs", "crates/agent-runtime/src/session/provider.rs", "crates/agent-sqlite/src/session/sqlite_storage/session_store.rs"]
 ---
 
 # Session storage and history
@@ -41,6 +41,13 @@ against that revision, and the automatic claim and write leave conversation acti
 Migration `0043_session_titles` claims existing sessions so they are not automatically backfilled.
 Local ACP loads and replay read the current title from storage, not from historical title patches.
 The runtime publishes committed title and activity changes through `session_info_update`.
+`SessionStore::recent_session_title_text` is a separate bounded projection for title input.
+SQLite applies the latest successful undo frontier even before a rewind deletes the hidden
+messages. It reads a capped recent window, stops at compaction, and extracts direct prompt
+text and final assistant text for up to three turns without materializing the full history,
+attachments, tool results, or reasoning. Plain user text counts as a prompt only in sessions
+that predate prompt parts; newer sessions store injected run input (delegation wait results)
+that way.
 
 ## Three compaction layers
 

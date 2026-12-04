@@ -137,8 +137,13 @@ regeneration only. Removing the table disables future title model calls without
 removing saved titles or disabling manual edits.
 
 The selected provider receives a bounded excerpt of visible conversation text.
-This may send sensitive text to a cloud endpoint even when the chat model runs
-locally. Choose a provider whose data handling is appropriate for the session.
+QueryMT supplies an internal output-token cap (there is no user-facing
+`max_tokens` key for titles), but Codex does not send `max_output_tokens` on the
+wire. For Codex and providers whose config schema drops `max_tokens` without
+applying a request-level cap, generation is bounded only by the 15-second
+deadline and title validation. Using a cloud provider for titles may send
+sensitive text to that endpoint even when the chat model runs locally. Choose a
+provider whose data handling is appropriate for the session.
 
 ### Execution Policy
 

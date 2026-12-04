@@ -168,6 +168,15 @@ pub trait SessionStore: Send + Sync {
         Err(super::repository::session_titles_unsupported())
     }
 
+    /// Bounded direct user and final assistant text from recent visible turns, in
+    /// chronological order. Implementations must not fall back to loading full history.
+    async fn recent_session_title_text(
+        &self,
+        _session_id: &str,
+    ) -> SessionResult<Vec<(querymt::chat::ChatRole, String)>> {
+        Err(super::repository::session_titles_unsupported())
+    }
+
     /// Sets or clears the manual override, advancing the revision even for a no-op reset.
     async fn set_manual_session_title(
         &self,
