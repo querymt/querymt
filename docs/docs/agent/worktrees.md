@@ -628,7 +628,7 @@ capture, admin lock during provisioning).
 | Span | Parent | Fields |
 |---|---|---|
 | `delegation.claim` | `delegation.orchestrator.handle_event` | `attempts`: claim attempts |
-| `delegation.queue_wait` | `delegation.orchestrator.handle_event` | — (the duration is the wait for a `max_parallel` slot) |
+| `delegation.queue_wait` | `delegation.orchestrator.handle_event` | — (the duration is the wait for one of the parent session's `max_parallel` slots) |
 | `delegation.admission` | `delegation.execute` | `authority`: `local`, or `peer` for a delegation admitted for a remote peer (the `remote` feature) |
 | `delegation.resolve_parent` | `delegation.execute` | `bound`; only present for a fresh isolated delegation |
 | `delegation.allocate_workspace` | `delegation.execute` | `workspace_id`, `handoff` (`true` when the delegate takes over an existing workspace) |

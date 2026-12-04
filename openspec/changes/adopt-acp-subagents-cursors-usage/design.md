@@ -102,7 +102,7 @@ sequenceDiagram
 Child events reach the parent's connection through the same forwarder. When the translator sees the first event of a session that is a known delegation child of a session the connection owns, and that child has not been announced yet, it emits the `subagent_update` first. The fork event normally announces it already, so this is a guard for ordering races, such as remote children whose first events arrive before the fork event is relayed.
 
 ### D6. Session references are attached when the child is announced
-The `tool_call_update` with `ToolCallContent::Session` is emitted right after the announcing `subagent_update`, keyed by the delegation's `tool_call_id`. When there is no `tool_call_id` (older events), no reference is sent.
+The `tool_call_update` with `ToolCallContent::Session` is emitted right after the announcing `subagent_update`, keyed by the delegation's `tool_call_id`. When the announcing event has no `tool_call_id`, the reference is sent, once per connection, right after the `subagent_update` of the first later event that supplies it; a delegation that never gets a `tool_call_id` (older events) gets no reference. The reference never precedes the announcement. (Amended by `delegation-slots-per-session` design D4, which archives first; see its requirement "The child reference reaches a delegate tool call whose id is known late".)
 
 ### D7. Client cancel of a child maps to delegation cancel
 In `send_agent_impl.rs` `cancel`, if the target session is the child of a running delegation, the handler emits `DelegationCancelRequested { delegation_id }` on the parent. That reuses the existing cancel path, and the actor-level cancel still happens through it. Otherwise behaviour is unchanged.

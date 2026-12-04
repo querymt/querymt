@@ -234,8 +234,10 @@ impl DelegationUpdateProjector {
         }
     }
 
+    /// Replace a delegation's state with an observation, unless the state
+    /// held is newer. Returns whether the observation was taken.
     #[doc(hidden)]
-    pub fn restore_observation(&mut self, update: DelegationUpdateNotification) {
+    pub fn restore_observation(&mut self, update: DelegationUpdateNotification) -> bool {
         if self
             .snapshots
             .get(&update.delegation_id)
@@ -243,7 +245,7 @@ impl DelegationUpdateProjector {
                 current.session_seq.unwrap_or(0) > update.session_seq.unwrap_or(0)
             })
         {
-            return;
+            return false;
         }
         if let (Some(epoch), Some(seq)) = (&update.source_epoch, update.session_seq) {
             self.stage_order
@@ -251,6 +253,7 @@ impl DelegationUpdateProjector {
         }
         self.snapshots.insert(update.delegation_id.clone(), update);
         self.prune_snapshots();
+        true
     }
 
     /// The delegation whose child session is `child_session_id`, once the

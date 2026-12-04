@@ -118,7 +118,8 @@ pub struct QuorumSettings {
     #[serde(default = "default_delegation_cancel_grace_secs")]
     pub delegation_cancel_grace_secs: u64,
 
-    /// Maximum number of delegates that can run in parallel. Default: `5`.
+    /// Delegations one parent session may run at once
+    /// (`[agent.delegation] max_parallel`). Default: `5`.
     #[serde(default = "default_max_parallel_delegations")]
     pub max_parallel_delegations: usize,
 

@@ -27,6 +27,18 @@ pub struct SessionCore {
     /// or a state update's `atMs`). A start taken from the client's clock is
     /// never paired with a host time, nor the reverse.
     pub(crate) active_start_is_host: bool,
+    /// Child links and pending delegation stages, from a snapshot or live
+    /// updates, for delegate tool calls the view does not hold, by tool call
+    /// id. Applied when the tool call enters the view (an older history page,
+    /// or a later `tool_call`).
+    pub(crate) pending_links: std::collections::BTreeMap<String, PendingLink>,
+}
+
+/// What is known about a delegate tool call outside the view.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct PendingLink {
+    pub child: Option<String>,
+    pub stage: Option<String>,
 }
 
 // A client may hydrate on a background thread and move the view to its UI
@@ -51,6 +63,7 @@ impl SessionCore {
             seqs: std::collections::BTreeSet::new(),
             state_updates_seen: false,
             active_start_is_host: false,
+            pending_links: std::collections::BTreeMap::new(),
         }
     }
 

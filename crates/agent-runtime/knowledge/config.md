@@ -115,7 +115,8 @@ whose server is connected but exposes no such tool (typos).
 `remote_agents`, `dotagents` and `delegates` (`[[delegates]]`, the member agents the root can
 delegate to). `AgentSettings::delegation` (`[agent.delegation]`) is a `DelegationSettings`
 (`delegates.rs`): `wait_policy` (default `any`), `wait_timeout_secs` (600, the longest a running delegate may stay silent; 0 = off),
-`cancel_grace_secs` (5), `max_parallel` (5, non-zero), `verification` (false) and an optional
+`cancel_grace_secs` (5), `max_parallel` (5, non-zero; delegations one parent session may run
+at once, per session and not per runtime), `verification` (false) and an optional
 `summary`. `[agent] snapshot_policy` covers the root and its delegates. How these settings are
 used at runtime is in the delegation note.
 
@@ -130,7 +131,7 @@ shapes.
 `remote_agents` and `dotagents`. `QuorumSettings` keeps the old keys and defaults:
 `delegation = true`, `verification = false`, `delegation_wait_policy = any`,
 `delegation_wait_timeout_secs = 600`, `delegation_cancel_grace_secs = 5`,
-`max_parallel_delegations = 5`, plus `cwd`, `snapshot_policy` and `delegation_summary`;
+`max_parallel_delegations = 5` (per parent session, like `max_parallel`), plus `cwd`, `snapshot_policy` and `delegation_summary`;
 `workspace` and `repository_knowledge` are disabled unless enabled. When the agent is built
 (`crates/agent/src/api/agent.rs`) they are lowered into the same `DelegationSettings`, and
 `max_parallel_delegations = 0` is refused there. The planner carries `provider`, `model`,

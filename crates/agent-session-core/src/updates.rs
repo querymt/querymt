@@ -2,8 +2,8 @@
 
 use crate::core::SessionCore;
 use crate::entry::{
-    AssistantMessage, CommandReply, CompactionEntry, CompactionState, EntryKind, PromptStatus,
-    ReasoningPart, ToolCallEntry, UserMessage,
+    AssistantMessage, CommandReply, CompactionEntry, CompactionState, DelegationStageUpdate,
+    EntryKind, PromptStatus, ReasoningPart, ToolCallEntry, UserMessage,
 };
 use crate::store::TurnHint;
 use crate::view::{CommandSubmission, PlanView, SlashCommandView, SlashSubcommandView};
@@ -14,8 +14,9 @@ use querymt_agent_protocol_types::protocol::{
     PlanUpdateContent, SessionUpdate, ToolCall, ToolCallContent, ToolCallUpdate,
 };
 use querymt_agent_protocol_types::replay::{
-    ACCOUNTING_META_KEY, CONTEXT_INVALIDATED_META_KEY, MODEL_META_KEY, QUERYMT_META_NAMESPACE,
-    RUN_ID_META_KEY, SLASH_COMMAND_ERROR_META_KEY, SLASH_COMMAND_META_KEY,
+    ACCOUNTING_META_KEY, CONTEXT_INVALIDATED_META_KEY, DELEGATION_META_KEY,
+    DELEGATION_STAGE_META_KEY, MODEL_META_KEY, QUERYMT_META_NAMESPACE, RUN_ID_META_KEY,
+    SLASH_COMMAND_ERROR_META_KEY, SLASH_COMMAND_META_KEY,
 };
 use querymt_agent_protocol_types::session::history::SummaryProvider;
 use serde::Serialize;
@@ -47,6 +48,40 @@ fn merge_meta(
             }
         }
     }
+}
+
+/// The delegation stage a tool call update carries in
+/// `_meta.querymt.delegation.stage`: a stage, `null` (ended without a
+/// child), or `None` when the update says nothing about it.
+pub(crate) fn delegation_stage_of(update: &ToolCallUpdate) -> Option<DelegationStageUpdate> {
+    let stage = update
+        .meta
+        .as_ref()?
+        .get(QUERYMT_META_NAMESPACE)?
+        .get(DELEGATION_META_KEY)?
+        .get(DELEGATION_STAGE_META_KEY)?;
+    match stage {
+        serde_json::Value::Null => Some(DelegationStageUpdate::Clear),
+        serde_json::Value::String(stage) => Some(DelegationStageUpdate::Set(stage.clone())),
+        _ => None,
+    }
+}
+
+/// Whether a tool call update says nothing but its delegation's stage and/or
+/// the child sessions it references (other `_meta` keys, such as the run
+/// id, do not count).
+fn is_delegation_only(update: &ToolCallUpdate) -> bool {
+    let mut rest = update.fields.clone();
+    let content = rest.content.take();
+    let session_content = content.as_ref().is_some_and(|content| {
+        !content.is_empty()
+            && content
+                .iter()
+                .all(|item| matches!(item, ToolCallContent::Session(_)))
+    });
+    let says_something = session_content || delegation_stage_of(update).is_some();
+    let only_sessions = content.is_none() || session_content;
+    says_something && only_sessions && rest == Default::default()
 }
 
 fn content_values(content: &[ToolCallContent]) -> Vec<serde_json::Value> {
@@ -299,6 +334,19 @@ impl SessionCore {
                 self.tool_call(&call);
                 self.link_session_content(&call.tool_call_id.0, &call.content);
             }
+            SessionUpdate::ToolCallUpdate(update)
+                if !self
+                    .store
+                    .idx
+                    .tool
+                    .contains_key(update.tool_call_id.0.as_ref())
+                    && is_delegation_only(&update) =>
+            {
+                // A delegate tool call outside the view: keep what the update
+                // says until the call enters the view, instead of adding an
+                // empty tool call that would hide it.
+                self.keep_pending_link(&update);
+            }
             SessionUpdate::ToolCallUpdate(update) => {
                 self.tool_call_update(&update);
                 if let Some(content) = &update.fields.content {
@@ -325,13 +373,17 @@ impl SessionCore {
             result_full_bytes: None,
             arguments_full_bytes: None,
             child_session_id: None,
+            delegation_stage: None,
         };
         if let Some(key) = self.store.idx.tool.get(&id).copied() {
             self.store.modify(key, |kind| match kind {
                 EntryKind::ToolCall(existing) => {
                     let child = existing.child_session_id.take();
+                    let stage = existing.delegation_stage.take();
                     let mut next = entry;
                     next.child_session_id = child;
+                    // A failed call has no delegation stage.
+                    next.delegation_stage = stage.filter(|_| !next.is_failed());
                     let changed = *existing != next;
                     *existing = next;
                     changed
@@ -345,7 +397,8 @@ impl SessionCore {
             EntryKind::ToolCall(entry),
             TurnHint::Live,
         );
-        self.store.idx.tool.insert(id, key);
+        self.store.idx.tool.insert(id.clone(), key);
+        self.apply_pending_link(&id);
     }
 
     /// `tool_call_update` patches the fields it carries; an unknown id creates
@@ -369,24 +422,35 @@ impl SessionCore {
                     result_full_bytes: None,
                     arguments_full_bytes: None,
                     child_session_id: None,
+                    delegation_stage: None,
                 }),
                 TurnHint::Live,
             );
             self.store.idx.tool.insert(id.clone(), key);
+            // What was kept for this call is older than this update.
+            self.apply_pending_link(&id);
         }
         let Some(key) = self.store.idx.tool.get(&id).copied() else {
             return;
         };
+        let stage = delegation_stage_of(update);
         self.store.modify(key, |kind| {
             let EntryKind::ToolCall(call) = kind else {
                 return false;
             };
             let before = call.clone();
-            if let Some(value) = &fields.kind {
-                call.kind = wire_str(value);
-            }
+            // Status first: a stage is not applied to a call that is failed.
             if let Some(value) = &fields.status {
                 call.status = wire_str(value);
+                if call.is_failed() {
+                    call.delegation_stage = None;
+                }
+            }
+            if let Some(stage) = &stage {
+                call.apply_delegation_stage(stage);
+            }
+            if let Some(value) = &fields.kind {
+                call.kind = wire_str(value);
             }
             if let Some(value) = &fields.title {
                 call.title.clone_from(value);

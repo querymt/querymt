@@ -79,6 +79,11 @@ GPUI panics on re-entrant entity updates, so:
   `Arc<ToolCall>` pointers (the row cache in `src/ui/session_view.rs` compares them).
   `Item.key` is the core entry id; consecutive reasoning and tool entries group into one
   `ItemKind::Work` keyed by its first entry.
+- A delegate tool call's `ToolCall.delegation_stage` is copied from the core's
+  `ToolCallEntry.delegation_stage` (`build_tool_call`). The core sets it from a
+  `tool_call_update` with `_meta.querymt.delegation.stage` (`queued` while the delegation
+  waits for a slot, `executing` once it holds one) and clears it on `stage: null` or when the
+  child session is linked. Agents that do not send it leave it `None`.
 - Slash-command records (`UserMessage.slash_command`, `CompactionEntry.slash_command`,
   `CommandReply.slash_command`) are what the projection reads to tell a command from a
   prompt; it never inspects the text of a confirmed message. (The one exception is a prompt

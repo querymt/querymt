@@ -794,6 +794,7 @@ fn build_tool_call(entry: &ToolCallEntry) -> ToolCall {
         truncated_result: entry.result_full_bytes,
         truncated_args: entry.arguments_full_bytes,
         child_session: entry.child_session_id.clone(),
+        delegation_stage: entry.delegation_stage.clone(),
         ..ToolCall::new(&entry.tool_call_id)
     };
     // The agent's raw output is the result; the core also writes the full
@@ -1333,6 +1334,46 @@ mod tests {
             )),
         ]);
         assert_eq!(tool_of(&p, "t2").child_session.as_deref(), Some("child-2"));
+    }
+
+    #[test]
+    fn projects_the_delegation_stage() {
+        let mut p = Projection::new("s1");
+        p.feed(&[
+            user("u1", Some("r1")),
+            live(with_run(
+                json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "delegate" }),
+                Some("r1"),
+            )),
+            // No run id: `with_run` would replace this `_meta`.
+            live(
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                    "_meta": { "querymt": { "delegation": {
+                        "delegationId": "d1", "stage": "queued" } } } }),
+            ),
+        ]);
+        let call = tool_of(&p, "t1");
+        assert_eq!(call.delegation_stage.as_deref(), Some("queued"));
+        assert_eq!(call.child_session, None);
+
+        // The stage moves on, and linking the child clears it.
+        p.feed(&[live(
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                    "_meta": { "querymt": { "delegation": {
+                        "delegationId": "d1", "stage": "executing" } } } }),
+        )]);
+        assert_eq!(
+            tool_of(&p, "t1").delegation_stage.as_deref(),
+            Some("executing")
+        );
+        p.feed(&[live(with_run(
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                    "content": [{ "type": "session", "sessionId": "child-1" }] }),
+            Some("r1"),
+        ))]);
+        let call = tool_of(&p, "t1");
+        assert_eq!(call.child_session.as_deref(), Some("child-1"));
+        assert_eq!(call.delegation_stage, None);
     }
 
     fn compaction_of(p: &Projection) -> Compaction {

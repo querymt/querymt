@@ -194,6 +194,72 @@ impl DelegationOrchestratorConfig {
     }
 }
 
+/// Delegation slots, one semaphore per parent session.
+///
+/// At most `max` delegations requested by one parent session run at once;
+/// sessions never wait for each other. Entries are created on demand and
+/// removed again when idle (see [`DelegationSlots::release_if_idle`]). No
+/// semaphore is ever closed, so acquiring a permit cannot fail.
+#[derive(Debug)]
+pub(crate) struct DelegationSlots {
+    /// Non-zero: a zero-permit semaphore would hang every delegation.
+    max: NonZeroUsize,
+    sessions: parking_lot::Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
+}
+
+impl DelegationSlots {
+    pub(crate) fn new(max: NonZeroUsize) -> Self {
+        Self {
+            max,
+            sessions: parking_lot::Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The semaphore of `parent_session_id`, created with `max` permits when
+    /// the session has none yet.
+    pub(crate) fn for_session(&self, parent_session_id: &str) -> Arc<tokio::sync::Semaphore> {
+        self.sessions
+            .lock()
+            .entry(parent_session_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(self.max.get())))
+            .clone()
+    }
+
+    /// Drop the session's semaphore when nothing uses it: only the map holds
+    /// it and every permit is back. Both checks run under the map lock, so a
+    /// concurrent `for_session` either holds a clone (which keeps the entry)
+    /// or creates a fresh one.
+    pub(crate) fn release_if_idle(&self, parent_session_id: &str) {
+        let mut sessions = self.sessions.lock();
+        let idle = sessions.get(parent_session_id).is_some_and(|semaphore| {
+            Arc::strong_count(semaphore) == 1 && semaphore.available_permits() == self.max.get()
+        });
+        if idle {
+            sessions.remove(parent_session_id);
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.sessions.lock().len()
+    }
+}
+
+/// Calls [`DelegationSlots::release_if_idle`] when dropped. Declared before the
+/// permit in the delegation task, so the permit is back first, on every exit
+/// path (finished, aborted, panicked).
+#[derive(Debug)]
+struct SlotRelease {
+    slots: Arc<DelegationSlots>,
+    parent_session_id: String,
+}
+
+impl Drop for SlotRelease {
+    fn drop(&mut self) {
+        self.slots.release_if_idle(&self.parent_session_id);
+    }
+}
+
 pub struct DelegationOrchestrator {
     /// The root that owns this service. Weak: the root owns the service.
     root: std::sync::Weak<crate::agent::LocalAgentHandle>,
@@ -203,7 +269,8 @@ pub struct DelegationOrchestrator {
     pub(crate) tool_registry: Arc<ToolRegistry>,
     hooks: Hooks,
     config: DelegationOrchestratorConfig,
-    max_parallel: Arc<tokio::sync::Semaphore>,
+    /// Parallel delegation slots, per parent session.
+    slots: Arc<DelegationSlots>,
     /// Maps delegation_id -> (parent_session_id, cancellation_token, join_handle)
     active_delegations: ActiveDelegations,
     shutting_down: AtomicBool,
@@ -234,6 +301,10 @@ impl DelegationOrchestrator {
         cwd: Option<PathBuf>,
     ) -> Self {
         let config = &root.config;
+        let orchestrator_config = DelegationOrchestratorConfig::new(cwd, settings);
+        let slots = Arc::new(DelegationSlots::new(
+            orchestrator_config.max_parallel_delegations,
+        ));
         Self {
             root: Arc::downgrade(root),
             event_sink: config.event_sink.clone(),
@@ -241,8 +312,8 @@ impl DelegationOrchestrator {
             roster,
             tool_registry: config.tool_registry_arc(),
             hooks: config.hooks.clone(),
-            config: DelegationOrchestratorConfig::new(cwd, settings),
-            max_parallel: Arc::new(tokio::sync::Semaphore::new(settings.max_parallel.get())),
+            config: orchestrator_config,
+            slots,
             active_delegations: Arc::new(Mutex::new(HashMap::new())),
             shutting_down: AtomicBool::new(false),
             delegation_summarizer: None,
@@ -652,7 +723,7 @@ impl DelegationOrchestrator {
                 let store = self.store.clone();
                 let tool_registry = self.tool_registry.clone();
                 let config = self.config.clone();
-                let max_parallel = self.max_parallel.clone();
+                let slots = self.slots.clone();
                 let delegation_summarizer = self.delegation_summarizer.clone();
                 let delegate_model_overrides = self.delegate_model_overrides.clone();
                 let routing_snapshot = self.routing_snapshot.clone();
@@ -687,6 +758,11 @@ impl DelegationOrchestrator {
                 let handle = tokio::spawn(
                     async move {
                         let delegator = delegator_for_task;
+                        // Declared before the permit so it drops after it.
+                        let _release = SlotRelease {
+                            slots: slots.clone(),
+                            parent_session_id: parent_session_id.clone(),
+                        };
                         // Sibling of `delegation.execute` under the handler span:
                         // the permit is taken before execution starts. Opened here
                         // so the hand-off from `handle_envelope` is covered too.
@@ -694,37 +770,18 @@ impl DelegationOrchestrator {
                             if start_rx.await.is_err() {
                                 return None;
                             }
-                            Some(max_parallel.acquire_owned().await)
+                            Some(
+                                slots
+                                    .for_session(&parent_session_id)
+                                    .acquire_owned()
+                                    .await
+                                    .expect("delegation slot semaphores are never closed"),
+                            )
                         }
                         .instrument(tracing::info_span!("delegation.queue_wait"))
                         .await;
-                        let Some(permit) = permit else {
+                        let Some(_permit) = permit else {
                             return;
-                        };
-                        let _permit = match permit {
-                            Ok(permit) => permit,
-                            Err(_) => {
-                                fail_delegation(
-                                    DelegationFailureContext {
-                                        delegator: &delegator,
-                                        store: &store,
-                                        hooks: Some(&hooks),
-                                        parent_session_id: &parent_session_id,
-                                        delegation_id: &delegation.public_id,
-                                        target_agent_id: Some(&delegation.target_agent_id),
-                                        objective: Some(&delegation.objective),
-                                        child_session: None,
-                                        execution_cwd: None,
-                                    },
-                                    "Delegation queue closed before execution could start",
-                                )
-                                .await;
-                                active_delegations_for_spawn
-                                    .lock()
-                                    .await
-                                    .remove(&delegation.public_id);
-                                return;
-                            }
                         };
 
                         activity.stage(Some(
@@ -3740,8 +3797,8 @@ mod tests {
             event_sink,
         ));
         let held_permit = orchestrator
-            .max_parallel
-            .clone()
+            .slots
+            .for_session(&session.public_id)
             .acquire_owned()
             .await
             .expect("held permit");
@@ -4396,5 +4453,57 @@ mod tests {
         assert!(summary.contains("Tool calls: 2"), "{summary}");
         assert!(!summary.contains("long-command"), "{summary}");
         assert!(summary.contains("Done: 1.1"), "{summary}");
+    }
+
+    #[tokio::test]
+    async fn slots_are_created_per_session() {
+        let slots = DelegationSlots::new(NonZeroUsize::new(1).expect("non-zero"));
+        let a = slots.for_session("a");
+        let b = slots.for_session("b");
+        assert!(Arc::ptr_eq(&a, &slots.for_session("a")));
+        assert!(!Arc::ptr_eq(&a, &b));
+
+        let _held = a.clone().acquire_owned().await.expect("a permit");
+        // A full session does not use up another session's slots.
+        assert!(b.try_acquire().is_ok());
+        assert!(a.try_acquire().is_err());
+    }
+
+    #[tokio::test]
+    async fn idle_slots_are_released() {
+        let slots = DelegationSlots::new(NonZeroUsize::new(2).expect("non-zero"));
+        let semaphore = slots.for_session("a");
+        let permit = semaphore.clone().acquire_owned().await.expect("permit");
+        drop(permit);
+        drop(semaphore);
+        assert_eq!(slots.len(), 1);
+
+        slots.release_if_idle("a");
+
+        assert_eq!(slots.len(), 0);
+        // A later request gets a full, fresh semaphore.
+        assert_eq!(slots.for_session("a").available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn slots_in_use_are_kept() {
+        let slots = DelegationSlots::new(NonZeroUsize::new(2).expect("non-zero"));
+        let semaphore = slots.for_session("a");
+        let permit = semaphore.clone().acquire_owned().await.expect("permit");
+
+        // A permit is out.
+        drop(semaphore);
+        slots.release_if_idle("a");
+        assert_eq!(slots.len(), 1);
+
+        // All permits are back, but a waiter still holds the semaphore.
+        drop(permit);
+        let waiter = slots.for_session("a");
+        slots.release_if_idle("a");
+        assert_eq!(slots.len(), 1);
+
+        drop(waiter);
+        slots.release_if_idle("a");
+        assert_eq!(slots.len(), 0);
     }
 }

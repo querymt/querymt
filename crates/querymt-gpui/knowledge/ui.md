@@ -109,6 +109,15 @@ keyed by `more_key(item.key)` (part of the row signature), and a hover-only copy
 that copies the shown (indented) output. While the last row is a running command the
 activity line reads "Running /name…".
 
+**Delegate pill.** A delegate tool row carries a pill naming the target agent
+(`delegate-pill-{call id}`). `PillState::of` picks its look: `Linked` (a child session is
+known; the pill opens it) and `Inert` (no child and no stage) show an `ArrowUpRight` and the
+target; `Queued` (`delegation_stage = "queued"`) shows a `Clock` and "target · queued" with a
+tooltip (`QUEUED_PILL_TIP`) naming `[agent.delegation] max_parallel`; `Starting`
+(`"executing"`, no child yet) shows an `Hourglass` and "target · starting". A pill without a
+child stops mouse-down and click propagation, so clicking it neither toggles the tool card
+nor changes the shown session; the rest of the header row still toggles the card.
+
 **One fill per card.** An attached tool card's frame (`tool_card_frame` in
 `session_view.rs`) is the only part of the card that paints `p.bg`; the blocks inside it
 (`FadingScroll`, `flat_frame`, `flat_note`, `card_heading`, the flat code card of
