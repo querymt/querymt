@@ -26,3 +26,12 @@
 - Contradicts a requirement or design decision: no
 - Status: resolved
 - Ruling: Resolved by the reviewer. With the parent's runtime sources and the new test, `effective_title_patch_agrees_with_subsequent_reads` failed (`Elapsed` at `stdio.rs:2358`: the reset published null, not the fallback title); with this change it passes. Recorded in tasks.md 1.2.
+
+## DEV-4: Verify provider independence at the owner boundary first
+- Ref: task 2.1; session-titles / Configured provider and model are independent of chat
+- Planned: Verify that an eligible turn with `automatic = false` does not dispatch, then that explicit regeneration uses the configured title provider and model without changing chat.
+- Implemented: The task 2.1 test parses omitted, default and manual-only settings and checks the owner-local resolver and factory directly. It does not complete a real turn or invoke regeneration; cover the manual-only turn followed by regeneration once those paths exist.
+- Why: Task 2.1 only introduces the configuration and provider selection seams. Automatic dispatch and explicit regeneration are implemented in later tasks.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: Accepted. The owner-boundary test is the right scope for 2.1: it checks the parsed omitted/default/manual-only settings, that the resolver receives only the configured provider, that the factory gets no chat system prompt, temperature, effort or API key, that `remote` builds with mesh fallback enabled still do not fall back to the mesh, and that the chat config is unchanged. The end-to-end half of the scenario is now an explicit obligation of task 3.2 (the first point where both automatic dispatch from 2.3 and explicit regeneration exist): test `manual_only_title_service_regenerates_with_the_configured_pair`, which is in 3.2's Verify filter. The scenario is complete only when 3.2 is ticked, so no entry stays open.

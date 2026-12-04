@@ -122,6 +122,127 @@ fn parse_agent(toml: &str) -> AgentSettings {
         .agent
 }
 
+#[tokio::test]
+async fn invalid_service_configuration_is_rejected() {
+    for (field, table) in [
+        ("provider", "model = 'title'"),
+        ("model", "provider = 'titles'"),
+        ("provider", "provider = '  '\nmodel = 'title'"),
+        ("model", "provider = 'titles'\nmodel = '  '"),
+        ("provider", "provider = 0\nmodel = 'title'"),
+        ("model", "provider = 'titles'\nmodel = 0"),
+        (
+            "automatic",
+            "provider = 'titles'\nmodel = 'title'\nautomatic = 'false'",
+        ),
+        (
+            "reasoning_effort",
+            "provider = 'titles'\nmodel = 'title'\nreasoning_effort = 'extra'",
+        ),
+        (
+            "reasoning_effort",
+            "provider = 'titles'\nmodel = 'title'\nreasoning_effort = true",
+        ),
+        (
+            "api_key",
+            "provider = 'titles'\nmodel = 'title'\napi_key = 'unexpected'",
+        ),
+    ] {
+        let source =
+            format!("[agent]\nprovider = 'chat'\nmodel = 'chat'\n[agent.session_title]\n{table}");
+        let Err(error) = load_config(ConfigSource::Toml(source)).await else {
+            panic!("loaded an invalid title configuration: {table}");
+        };
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("agent.session_title") && message.contains(field),
+            "expected agent.session_title.{field} in: {message}"
+        );
+    }
+
+    let schema = serde_json::to_value(schemars::schema_for!(SingleAgentConfig)).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let mut minimal = serde_json::json!({"agent": {"provider": "chat", "model": "chat"}});
+    assert!(validator.is_valid(&minimal));
+    // `None` marks a valid table; otherwise the schema error must name the field.
+    for (title, field) in [
+        (serde_json::json!(null), Some("session_title")),
+        (serde_json::json!({"provider": "titles"}), Some("model")),
+        (serde_json::json!({"model": "title"}), Some("provider")),
+        (
+            serde_json::json!({"provider": " ", "model": "title"}),
+            Some("provider"),
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "\u{2003}"}),
+            Some("model"),
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": 0}),
+            Some("model"),
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "title", "automatic": "false"}),
+            Some("automatic"),
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "title", "reasoning_effort": null}),
+            Some("reasoning_effort"),
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "title", "reasoning_effort": "extra"}),
+            Some("reasoning_effort"),
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "title", "api_key": "unexpected"}),
+            Some("api_key"),
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "title"}),
+            None,
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "title", "automatic": false}),
+            None,
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "title", "reasoning_effort": "low"}),
+            None,
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "title", "reasoning_effort": "medium"}),
+            None,
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "title", "reasoning_effort": "high"}),
+            None,
+        ),
+        (
+            serde_json::json!({"provider": "titles", "model": "title", "reasoning_effort": "max"}),
+            None,
+        ),
+    ] {
+        minimal["agent"]["session_title"] = title;
+        let valid = field.is_none();
+        assert_eq!(validator.is_valid(&minimal), valid, "{minimal}");
+        assert_eq!(
+            serde_json::from_value::<SingleAgentConfig>(minimal.clone()).is_ok(),
+            valid,
+            "{minimal}"
+        );
+        if let Some(field) = field {
+            let errors: Vec<String> = validator
+                .iter_errors(&minimal)
+                .map(|error| format!("{} {error}", error.instance_path()))
+                .collect();
+            assert!(
+                errors.iter().any(|error| error.contains(field)),
+                "expected {field} in schema errors for {minimal}: {errors:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn strict_tools_defaults_to_off_and_parses() {
     assert!(!parse_agent("tools = [\"shell\"]").strict_tools);

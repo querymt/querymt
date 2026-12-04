@@ -9,7 +9,7 @@
     },
     "row:crates/agent-runtime/knowledge/config.md": {
       "dependencies": {
-        "crates/agent-runtime/knowledge/config.md": "sha256-v1:c70c262f7a26f5addb3f4e51260b746f90b3cc9f8eb4de292b1ac15a6cc82637"
+        "crates/agent-runtime/knowledge/config.md": "sha256-v1:f9f5ce7e4eeabd0f7633b53ecfc2e74069deb961e2508f564bc8276e7bb6b6e5"
       },
       "text": "sha256-v1:af0fb259d26a912f92825cf9a72a13f4bfcd3587e3b590f64546ea10182a46f4"
     },
