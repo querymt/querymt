@@ -545,6 +545,28 @@ pub enum ItemKind {
     },
     /// Context-compaction boundary (desktop `SessionCompactionDivider`).
     Compaction(Box<Compaction>),
+    /// A slash command the agent runs itself: the reply of a command, or a
+    /// prompt that names one and has no answer yet.
+    Command {
+        /// Command name without the slash.
+        name: String,
+        /// The trimmed text after the name; empty when there is none.
+        arguments: String,
+        /// The reply text (a JSON object or array indented) or the sending
+        /// error; empty while `Running`.
+        output: String,
+        state: CommandState,
+    },
+}
+
+/// Progress of a command row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandState {
+    /// Sent; the agent has not answered yet.
+    Running,
+    Done,
+    /// The agent refused or failed it (an error code), or sending failed.
+    Failed,
 }
 
 /// The slash command behind a user message: what the model received instead

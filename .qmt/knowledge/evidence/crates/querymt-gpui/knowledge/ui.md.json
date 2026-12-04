@@ -51,9 +51,9 @@
     },
     "row:crates/querymt-gpui/src/ui/kit.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/kit.rs": "sha256-v1:baa479148eb95b54bc30bf8565a1f71e7d4f3090a3234c6b5f8f23ca40cb3b7e"
+        "crates/querymt-gpui/src/ui/kit.rs": "sha256-v1:f9a4f643ec0bf3157ad3d26a19ea470cc5972006a1b82973c471505ca12fa5f1"
       },
-      "text": "sha256-v1:b9b3f87ab388b994e910d4f4365dcc9a3e3a483129bb8d3b1f7399a07c464205"
+      "text": "sha256-v1:71b8e20f949e4b5ee3918c8c9fc2473c4d4e93f529c292ff6db669fd5b1c8bdc"
     },
     "row:crates/querymt-gpui/src/ui/mcp_composer.rs": {
       "dependencies": {
@@ -117,9 +117,9 @@
     },
     "row:crates/querymt-gpui/src/ui/session_view.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/ui/session_view.rs": "sha256-v1:90b3c65dda9bdd110c234db033abdfee7ffdf1609c41433023422439fd3f1523"
+        "crates/querymt-gpui/src/ui/session_view.rs": "sha256-v1:94196a15b63b6fa54c265742650a088e6026960cd16e0a56879fd341520b8f9a"
       },
-      "text": "sha256-v1:61cba9f61d204be50c94e34976bb7ec37df7594c56529d6ce01cf74b2fb08313"
+      "text": "sha256-v1:ffedb2dc62bcf9d3892f5afcc4d1cafa7f608afc9af2cddd62debf889452afb0"
     },
     "row:crates/querymt-gpui/src/ui/sidebar.rs": {
       "dependencies": {
@@ -161,7 +161,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:08928e481956071459e35e07bb28650182accfdf89095f35094ed2a6a363c9f1",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
       },
-      "text": "sha256-v1:2064bd0030dbe4c40d32d15e06e5d0fd8d952a95bb02802b03788bffc31dce48"
+      "text": "sha256-v1:1e0e276eebb2c7b6d240415ec493c1177ef0eba1dd4e07e11d62eeb6be716f1d"
     },
     "section:[\"UI shell, pages and the session pane\",\"Find in session\"]": {
       "dependencies": {
@@ -257,7 +257,7 @@
         "crates/querymt-gpui/src/ui/session_pane.rs": "sha256-v1:08928e481956071459e35e07bb28650182accfdf89095f35094ed2a6a363c9f1",
         "crates/querymt-gpui/src/ui/text_settings.rs": "sha256-v1:66fde0a5df58097d84f637f95a71faccceded39a8e74ec88d004fa3b42282901"
       },
-      "text": "sha256-v1:c7b8f68b8e70ba7de47d91a252da247472b56dc2bdc09044fe939af688de8ea6"
+      "text": "sha256-v1:802089cad351374f89eafb9ed3e27efa520ad3b4924cccad0603dfdf50e3aedb"
     },
     "section:[\"UI shell, pages and the session pane\",\"Typography\"]": {
       "dependencies": {

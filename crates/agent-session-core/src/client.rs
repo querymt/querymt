@@ -414,11 +414,22 @@ impl SessionCore {
     }
 
     /// Mark the still-pending prompt `client_prompt_id` as sent. Returns
-    /// whether it was pending, i.e. the agent never echoed it.
+    /// whether the agent answered it without a run: it was still pending
+    /// (never echoed), or a command reply or compaction that is not in a
+    /// run's turn stands for it.
     fn settle_unechoed_prompt(&mut self, client_prompt_id: &str) -> bool {
         let Some(key) = self.store.idx.prompt.get(client_prompt_id).copied() else {
             return false;
         };
+        if matches!(
+            self.store.kind(key),
+            Some(EntryKind::CommandReply(_) | EntryKind::Compaction(_))
+        ) {
+            return !self
+                .store
+                .turn_of(key)
+                .is_some_and(|turn| turn.starts_with("run-"));
+        }
         let pending = matches!(
             self.store.kind(key),
             Some(EntryKind::UserMessage(user)) if user.status == PromptStatus::Pending

@@ -34,8 +34,8 @@ use super::start::{mode_tone, toolbar_button};
 use crate::session::commands::{CommandTraits, recognise};
 use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
 use crate::session::{
-    COMPACTING_LABEL, Compaction, CompactionStatus, Diff, Item, ItemKind, SelectOption,
-    SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
+    COMPACTING_LABEL, CommandState, Compaction, CompactionStatus, Diff, Item, ItemKind,
+    SelectOption, SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
 };
 use crate::store::worktree::WorktreeAction;
 use crate::theme::Palette;
@@ -309,6 +309,7 @@ impl ScrollProbe {
             (_, ItemKind::Agent { .. }) => ("reply", 0),
             (_, ItemKind::Notice { .. }) => ("notice", 0),
             (_, ItemKind::Compaction(_)) => ("compaction", 0),
+            (_, ItemKind::Command { .. }) => ("command", 0),
         };
         crate::telemetry::record_row(ms, kind, entries);
         self.frame_started.get_or_insert(started);
@@ -493,6 +494,8 @@ struct RenderCtx {
     /// with the rem), so a change re-measures every row. Size monospace text
     /// with [`Self::mono_px`].
     mono_scale: f32,
+    /// The theme's corner radius ([`kit::radius`]), resolved once per frame.
+    radius: Pixels,
 }
 
 impl RenderCtx {
@@ -538,6 +541,8 @@ impl RenderCtx {
                     .contains(&expansion_key(&item.key))
                     .hash(&mut h);
             }
+            // The output's "more" toggle is keyed off the row's own key.
+            ItemKind::Command { .. } => self.expanded.contains(&more_key(&item.key)).hash(&mut h),
             _ => self.expanded.contains(&item.key).hash(&mut h),
         }
         self.hash_turn(ix, item, &mut h);
@@ -3611,6 +3616,12 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
             .child(text.clone())
             .into_any_element(),
         ItemKind::Compaction(c) => render_compaction(item, c, rc),
+        ItemKind::Command {
+            name,
+            arguments,
+            output,
+            state,
+        } => render_command(item, name, arguments, output, *state, rc),
     };
     row_frame(ix, body, (true, true), rc)
 }
@@ -3799,6 +3810,147 @@ fn turn_actions_of(ix: usize, rc: &RenderCtx) -> Option<(usize, usize, usize)> {
         .get(&ix)
         .copied()
         .filter(|&(adds, dels, _)| !rc.live_turn(ix) || adds > 0 || dels > 0)
+}
+
+/// A slash command the agent runs itself: a record of an action, not a
+/// message. A command icon, `/name` and its arguments in the code face, the
+/// state at the end; no fill, a 1 px outline. The reply text follows in the
+/// tool-output block.
+fn render_command(
+    item: &Item,
+    name: &str,
+    arguments: &str,
+    output: &str,
+    state: CommandState,
+    rc: &RenderCtx,
+) -> AnyElement {
+    let p = &rc.p;
+    let key = item.key.clone();
+    let typed = if arguments.is_empty() {
+        format!("/{name}")
+    } else {
+        format!("/{name} {arguments}")
+    };
+    let group = SharedString::from(format!("cmdg-{key}"));
+    let copied = rc.copied.as_deref() == Some(item.key.as_str());
+    let tip = typed.clone();
+    let header = h_flex()
+        .id(SharedString::from(format!("cmd-{key}")))
+        .debug_selector(|| "command-row".into())
+        .w_full()
+        .gap_2()
+        .px_1p5()
+        .min_h(px(26.))
+        .items_center()
+        .rounded(rc.radius)
+        .border_1()
+        .border_color(p.border)
+        .text_xs()
+        .tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
+        .child(
+            div()
+                .debug_selector(|| "command-icon".into())
+                .flex_none()
+                .child(kit::icon(IconName::SquareSlash, 14., p.muted)),
+        )
+        .child(
+            h_flex()
+                .min_w_0()
+                .flex_1()
+                .gap_x_1p5()
+                .overflow_hidden()
+                .font_family(rc.mono.clone())
+                .text_size(kit::mono_px_at(rc.mono_scale, 12.))
+                .child(
+                    div()
+                        .debug_selector(|| "command-name".into())
+                        .flex_none()
+                        .text_color(p.text)
+                        .child(format!("/{name}")),
+                )
+                .when(!arguments.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "command-arguments".into())
+                            .min_w_0()
+                            .truncate()
+                            .text_color(p.muted)
+                            .child(arguments.replace('\n', " ")),
+                    )
+                }),
+        )
+        .child(match state {
+            CommandState::Running => div()
+                .debug_selector(|| "command-running".into())
+                .flex_none()
+                .child(kit::spinner(
+                    SharedString::from(format!("cmdspin-{key}")),
+                    13.,
+                    p.accent,
+                ))
+                .into_any_element(),
+            CommandState::Done => div().into_any_element(),
+            CommandState::Failed => div()
+                .debug_selector(|| "command-failed".into())
+                .flex_none()
+                .child(kit::icon(IconName::CircleAlert, 13., p.danger))
+                .into_any_element(),
+        });
+    let has_output = !output.trim().is_empty();
+    let cap = rc.density.output_lines();
+    let shown = output.to_owned();
+    let (text, more) = clipped_with_more(&item.key, output, cap, rc);
+    let (weak, copy_key) = (rc.weak.clone(), item.key.clone());
+    v_flex()
+        .group(group.clone())
+        .w_full()
+        .gap_1()
+        .child(header)
+        .when(has_output, |el| {
+            el.child(
+                v_flex()
+                    .w_full()
+                    .child(
+                        code_block(text, p, &rc.mono, rc.mono_scale)
+                            .debug_selector(|| "command-output".into())
+                            .text_color(if state == CommandState::Failed {
+                                p.danger
+                            } else {
+                                p.muted
+                            }),
+                    )
+                    .children(
+                        more.map(|more| div().debug_selector(|| "command-more".into()).child(more)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .h(px(26.))
+                    .pr_1()
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .when(copied, |el| el.visible())
+                    .child(
+                        kit::icon_button(
+                            SharedString::from(format!("cmdcopy-{key}")),
+                            if copied {
+                                IconName::Check
+                            } else {
+                                IconName::Copy
+                            },
+                            if copied { "Copied" } else { "Copy output" },
+                        )
+                        .xsmall()
+                        .debug_selector(|| "command-copy".into())
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(shown.clone()));
+                            let key = copy_key.clone();
+                            let _ = weak.update(cx, |this, cx| this.flash_copied(key, cx));
+                        }),
+                    ),
+            )
+        })
+        .into_any_element()
 }
 
 /// Context-compaction divider (desktop `SessionCompactionDivider`): a rule
@@ -3995,6 +4147,11 @@ fn activity(view: &SessionView) -> (String, Option<String>) {
         },
         Some(ItemKind::Agent { .. }) => ("Responding…".into(), None),
         Some(ItemKind::User { local: true, .. }) => ("Sending prompt…".into(), None),
+        Some(ItemKind::Command {
+            name,
+            state: CommandState::Running,
+            ..
+        }) => (format!("Running /{name}…"), None),
         _ => ("Working…".into(), None),
     }
 }
@@ -6094,6 +6251,7 @@ impl SessionPane {
             sans: kit::sans_family(cx),
             mono: kit::mono_family(cx),
             mono_scale: kit::mono_scale(cx),
+            radius: kit::radius(cx),
         });
         self.transcript.sync(&key, &view.items, &rc);
         if !self.transcript.scroll_hooked {
@@ -7867,6 +8025,7 @@ mod compact_tests {
             sans: super::kit::sans_family(cx),
             mono: super::kit::mono_family(cx),
             mono_scale: super::kit::mono_scale(cx),
+            radius: super::kit::radius(cx),
         });
         (item, rc)
     }
@@ -8489,6 +8648,115 @@ mod command_tests {
         assert!(vcx.debug_bounds("compaction-command").is_none());
         assert!(vcx.debug_bounds("compaction-request").is_none());
         assert!(vcx.debug_bounds("compaction-instructions").is_none());
+    }
+
+    const WORKTREE_ACTION: &str = r#"{ "sessionUpdate": "available_commands_update",
+        "availableCommands": [{ "name": "worktree", "description": "",
+            "_meta": { "querymt": { "source": "builtin", "effect": "action" } } }] }"#;
+
+    fn worktree_reply(text: &str, code: Option<&str>) -> serde_json::Value {
+        let mut querymt = json!({ "slashCommand": {
+            "name": "worktree", "arguments": "list", "source": "builtin", "effect": "action" } });
+        if let Some(code) = code {
+            querymt["slashCommandError"] = json!(code);
+        }
+        json!({ "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": text },
+            "_meta": { "querymt": querymt } })
+    }
+
+    fn replying(text: &str, code: Option<&str>) -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        view.apply(&worktree_reply(text, code));
+        view
+    }
+
+    fn sending() -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        view.apply(&serde_json::from_str(WORKTREE_ACTION).unwrap());
+        view.prompt_optimistic("c1", &[json!({ "type": "text", "text": "/worktree list" })]);
+        view
+    }
+
+    #[gpui_kit::test]
+    fn command_row_is_not_a_prompt_bubble(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, replying("[]", None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-row").is_some());
+        assert!(vcx.debug_bounds("command-icon").is_some());
+        assert!(vcx.debug_bounds("command-name").is_some());
+        assert!(vcx.debug_bounds("command-arguments").is_some());
+        // None of the prompt bubble's parts, and no state mark when done.
+        assert!(vcx.debug_bounds("user-command-name").is_none());
+        assert!(vcx.debug_bounds("user-copy").is_none());
+        assert!(vcx.debug_bounds("command-running").is_none());
+        assert!(vcx.debug_bounds("command-failed").is_none());
+        // The reply is output under the row, not an assistant reply.
+        assert!(vcx.debug_bounds("command-output").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn failed_command_shows_the_alert_and_its_message(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, replying("The owner is busy.", Some("owner_active")));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-failed").is_some());
+        assert!(vcx.debug_bounds("command-running").is_none());
+        assert!(vcx.debug_bounds("command-output").is_some());
+        drop(vcx);
+        let output = cx.update(|cx| match &pane.read(cx).view(cx).unwrap().items[0].kind {
+            crate::session::ItemKind::Command { output, .. } => output.clone(),
+            _ => panic!("a command row"),
+        });
+        assert_eq!(output, "The owner is busy.");
+    }
+
+    #[gpui_kit::test]
+    fn running_command_shows_the_spinner_and_no_output(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, sending());
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-running").is_some());
+        assert!(vcx.debug_bounds("command-failed").is_none());
+        assert!(vcx.debug_bounds("command-output").is_none(), "no block");
+        assert!(vcx.debug_bounds("user-copy").is_none(), "no prompt bubble");
+    }
+
+    #[gpui_kit::test]
+    fn long_output_is_clipped_with_more(cx: &mut gpui_kit::TestAppContext) {
+        let long = (1..=120)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (handle, _pane) = open(cx, replying(&long, None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-more").is_some());
+        drop(vcx);
+        let (handle, _pane) = open(cx, replying("one\ntwo", None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-more").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn copy_copies_the_shown_output(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, replying(r#"{"a":1}"#, None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let name = vcx.debug_bounds("command-name").expect("the row");
+        vcx.simulate_mouse_move(name.center(), None, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        let copy = vcx
+            .debug_bounds("command-copy")
+            .expect("the copy button shows on hover");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("{\n  \"a\": 1\n}"));
+    }
+
+    #[test]
+    fn a_running_command_row_reads_running_the_command() {
+        assert_eq!(super::activity(&sending()).0, "Running /worktree…");
+        assert_ne!(
+            super::activity(&replying("[]", None)).0,
+            "Running /worktree…"
+        );
     }
 
     #[test]

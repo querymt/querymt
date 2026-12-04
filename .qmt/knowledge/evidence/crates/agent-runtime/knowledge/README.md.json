@@ -15,7 +15,7 @@
     },
     "row:crates/agent-runtime/knowledge/delegation.md": {
       "dependencies": {
-        "crates/agent-runtime/knowledge/delegation.md": "sha256-v1:4755b7c3d96ec0e7f148d7af9263914d5af162c01b9eedb99b870bfe29d7e7b5"
+        "crates/agent-runtime/knowledge/delegation.md": "sha256-v1:9d3261f41159f426e9ef028d9993b8305f87aa36f7a0edc046f08a4d84724e2b"
       },
       "text": "sha256-v1:3a538f998fcfce0526dd3045b848b7289227144bc450ccf903074ef762e3ce6a"
     },

@@ -12,10 +12,30 @@ use crate::worktree::{
     BaselineMode, BaselineSource, ResultProvenance, ResultVerificationStatus, WorkspaceId,
     WorkspaceLifecycle, WorkspaceRecord, WorkspaceService, WorktreeError,
 };
-use querymt_agent_core::events::{ArchiveMerge, ArchiveRemoval};
+use querymt_agent_core::events::{ArchiveMerge, ArchiveRemoval, SlashCommandRecord};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// The session that issued a native command, and the record of the command
+/// it typed. The record rides on the owner-stream announcement only when the
+/// announcement is the issuer's own reply (see
+/// [`WorktreeOps::archive_announced`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Issuer<'a> {
+    pub session_id: &'a str,
+    pub slash_command: Option<&'a SlashCommandRecord>,
+}
+
+impl<'a> Issuer<'a> {
+    /// An issuer whose command has no record to carry.
+    pub fn unrecorded(session_id: &'a str) -> Self {
+        Self {
+            session_id,
+            slash_command: None,
+        }
+    }
+}
 
 // ── Errors ───────────────────────────────────────────────────────────────────
 
@@ -618,11 +638,15 @@ pub trait OwnerHost: Send + Sync {
     /// `removal` is the outcome of the removal attempted with the archive
     /// (`remove --archive`); `None` for a plain archive. `merged` is the
     /// merge into the source checkout that preceded it (`merge --archive`).
+    ///
+    /// `slash_command` is the record of the command the announcement answers;
+    /// the caller passes it only when `owner` issued the command.
     async fn announce_archived(
         &self,
         owner: &str,
         workspace_id: &str,
         by_session_id: Option<&str>,
+        slash_command: Option<&SlashCommandRecord>,
         removal: Option<ArchiveRemoval>,
         merged: Option<ArchiveMerge>,
     ) -> Option<i64>;
@@ -677,12 +701,16 @@ pub trait HandoffHost: OwnerHost {
     /// Best effort: a failure is logged by the host and never fails the
     /// handoff, which is already committed. Returns the announcement's
     /// `session_seq` so a prompt response can wait for its delivery.
+    ///
+    /// `slash_command` is the record of the command the announcement answers:
+    /// the previous owner is always the session that issued it.
     async fn announce_handoff(
         &self,
         previous: &str,
         workspace_id: &str,
         successor: &str,
         summary_seeded: bool,
+        slash_command: Option<&SlashCommandRecord>,
     ) -> Option<i64>;
 
     /// Delete a successor that never became the owner.
@@ -1103,7 +1131,7 @@ impl WorktreeOps {
         target: &WorkspaceTarget,
         options: HandoffOptions,
     ) -> Result<WorktreeHandoffResponse, WorktreeOpError> {
-        self.handoff_announced(host, target, options)
+        self.handoff_announced(host, target, options, None)
             .await
             .map(|(response, _tip)| response)
     }
@@ -1111,7 +1139,8 @@ impl WorktreeOps {
     /// [`Self::handoff`], additionally returning the `session_seq` of the
     /// durable announcement (`None` when it could not be recorded). The
     /// native command uses it as the response's event tip; it is deliberately
-    /// not part of [`WorktreeHandoffResponse`].
+    /// not part of [`WorktreeHandoffResponse`]. `slash_command` is the record
+    /// of the command that issued the handoff; the announcement carries it.
     ///
     /// # Errors
     /// Same as [`Self::handoff`].
@@ -1120,6 +1149,7 @@ impl WorktreeOps {
         host: &dyn HandoffHost,
         target: &WorkspaceTarget,
         options: HandoffOptions,
+        slash_command: Option<&SlashCommandRecord>,
     ) -> Result<(WorktreeHandoffResponse, Option<i64>), WorktreeOpError> {
         let HandoffOptions { name, summary } = options;
         let pending = self.begin_handoff(host, target).await?;
@@ -1168,7 +1198,13 @@ impl WorktreeOps {
 
         let summary_seeded = summary.is_some();
         let tip = host
-            .announce_handoff(&previous, moved.id.as_str(), &successor, summary_seeded)
+            .announce_handoff(
+                &previous,
+                moved.id.as_str(),
+                &successor,
+                summary_seeded,
+                slash_command,
+            )
             .await;
 
         let response = WorktreeHandoffResponse {
@@ -1349,8 +1385,8 @@ impl WorktreeOps {
     }
 
     /// [`Self::archive`], additionally returning the owner-stream announcement
-    /// (`by_session` names the session that issued the command). Used by the
-    /// native command to hold its response for the update.
+    /// (`issuer` is the session that issued the command and its record). Used
+    /// by the native command to hold its response for the update.
     ///
     /// # Errors
     /// Same as [`Self::archive`].
@@ -1358,10 +1394,9 @@ impl WorktreeOps {
         &self,
         host: &dyn OwnerHost,
         target: &WorkspaceTarget,
-        by_session: Option<&str>,
+        issuer: Option<Issuer<'_>>,
     ) -> Result<ArchiveOutcome, WorktreeOpError> {
-        self.archive_after_merge(host, target, by_session, None)
-            .await
+        self.archive_after_merge(host, target, issuer, None).await
     }
 
     /// [`Self::archive_announced`] whose announcement also states the merge
@@ -1370,7 +1405,7 @@ impl WorktreeOps {
         &self,
         host: &dyn OwnerHost,
         target: &WorkspaceTarget,
-        by_session: Option<&str>,
+        issuer: Option<Issuer<'_>>,
         merged: Option<ArchiveMerge>,
     ) -> Result<ArchiveOutcome, WorktreeOpError> {
         let record = self.resolve(target).await?;
@@ -1388,7 +1423,7 @@ impl WorktreeOps {
         let archived = self.service.manager().archive_held(&record, &lease).await?;
         drop(lease);
         let announcement = self
-            .announce_archive(host, &archived, by_session, None, merged)
+            .announce_archive(host, &archived, issuer, None, merged)
             .await;
         Ok(ArchiveOutcome {
             summary: WorktreeSummary::from(&archived),
@@ -1396,17 +1431,32 @@ impl WorktreeOps {
         })
     }
 
+    /// Announce an archive on the owner's stream. The record is passed on
+    /// only when the owner is the issuing session: then the announcement is
+    /// the command's reply. When the owner is another session its
+    /// announcement states the archive without the record, and the issuer is
+    /// answered separately.
     async fn announce_archive(
         &self,
         host: &dyn OwnerHost,
         archived: &WorkspaceRecord,
-        by_session: Option<&str>,
+        issuer: Option<Issuer<'_>>,
         removal: Option<ArchiveRemoval>,
         merged: Option<ArchiveMerge>,
     ) -> Option<Announcement> {
         let owner = archived.ownership.owner_session_id.as_deref()?;
+        let slash_command = issuer
+            .filter(|issuer| issuer.session_id == owner)
+            .and_then(|issuer| issuer.slash_command);
         let seq = host
-            .announce_archived(owner, archived.id.as_str(), by_session, removal, merged)
+            .announce_archived(
+                owner,
+                archived.id.as_str(),
+                issuer.map(|issuer| issuer.session_id),
+                slash_command,
+                removal,
+                merged,
+            )
             .await?;
         Some(Announcement {
             session_id: owner.to_owned(),
@@ -1445,8 +1495,8 @@ impl WorktreeOps {
     }
 
     /// [`Self::merge`], additionally returning the owner-stream announcement
-    /// made when the follow-up archived the workspace (`by_session` names the
-    /// session that issued the command).
+    /// made when the follow-up archived the workspace (`issuer` is the session
+    /// that issued the command and its record).
     ///
     /// # Errors
     /// Same as [`Self::merge`].
@@ -1455,7 +1505,7 @@ impl WorktreeOps {
         host: &dyn OwnerHost,
         target: &WorkspaceTarget,
         options: MergeOptions,
-        by_session: Option<&str>,
+        issuer: Option<Issuer<'_>>,
     ) -> Result<MergeOutcome, WorktreeOpError> {
         use crate::worktree::IntegrationOutcome;
 
@@ -1580,7 +1630,7 @@ impl WorktreeOps {
                     branch: branch.clone(),
                 };
                 let (done, announced) = self
-                    .run_follow_up(host, &record, step, by_session, merged)
+                    .run_follow_up(host, &record, step, issuer, merged)
                     .await;
                 announcement = announced;
                 Some(done)
@@ -1755,8 +1805,10 @@ impl WorktreeOps {
             commit: Some(commit.to_owned()),
             branch: None,
         };
+        // An acceptance is not a command the session typed: no record.
+        let issuer = by_session.map(Issuer::unrecorded);
         let (done, _announcement) = self
-            .run_follow_up(host, &record, step, by_session, merged)
+            .run_follow_up(host, &record, step, issuer, merged)
             .await;
         match (done.error, done.removal) {
             (Some(error), _) => RetireOutcome::Refused {
@@ -1774,7 +1826,7 @@ impl WorktreeOps {
         host: &dyn OwnerHost,
         record: &WorkspaceRecord,
         step: FollowUp,
-        by_session: Option<&str>,
+        issuer: Option<Issuer<'_>>,
         merged: ArchiveMerge,
     ) -> (FollowUpOutcome, Option<Announcement>) {
         let target = WorkspaceTarget::Workspace(record.id.to_string());
@@ -1789,7 +1841,7 @@ impl WorktreeOps {
         };
         match step {
             FollowUp::Archive => match self
-                .archive_after_merge(host, &target, by_session, Some(merged))
+                .archive_after_merge(host, &target, issuer, Some(merged))
                 .await
             {
                 Ok(done) => (
@@ -1813,7 +1865,7 @@ impl WorktreeOps {
             },
             FollowUp::Remove => {
                 let outcome = self
-                    .remove_after_merge(host, &target, true, by_session, Some(merged))
+                    .remove_after_merge(host, &target, true, issuer, Some(merged))
                     .await;
                 let done = match outcome.result {
                     Ok(removal) => FollowUpOutcome {
@@ -1875,9 +1927,9 @@ impl WorktreeOps {
         host: &dyn OwnerHost,
         target: &WorkspaceTarget,
         archive: bool,
-        by_session: Option<&str>,
+        issuer: Option<Issuer<'_>>,
     ) -> RemoveOutcome {
-        self.remove_after_merge(host, target, archive, by_session, None)
+        self.remove_after_merge(host, target, archive, issuer, None)
             .await
     }
 
@@ -1888,12 +1940,12 @@ impl WorktreeOps {
         host: &dyn OwnerHost,
         target: &WorkspaceTarget,
         archive: bool,
-        by_session: Option<&str>,
+        issuer: Option<Issuer<'_>>,
         merged: Option<ArchiveMerge>,
     ) -> RemoveOutcome {
         let mut announcement = None;
         let result = self
-            .remove_inner(host, target, archive, by_session, merged, &mut announcement)
+            .remove_inner(host, target, archive, issuer, merged, &mut announcement)
             .await;
         RemoveOutcome {
             result,
@@ -1906,7 +1958,7 @@ impl WorktreeOps {
         host: &dyn OwnerHost,
         target: &WorkspaceTarget,
         archive: bool,
-        by_session: Option<&str>,
+        issuer: Option<Issuer<'_>>,
         merged: Option<ArchiveMerge>,
         announcement_out: &mut Option<Announcement>,
     ) -> Result<WorktreeRemoveResponse, WorktreeOpError> {
@@ -1969,7 +2021,7 @@ impl WorktreeOps {
                 },
             };
             *announcement_out = self
-                .announce_archive(host, &current, by_session, Some(removal), merged)
+                .announce_archive(host, &current, issuer, Some(removal), merged)
                 .await;
         }
         result

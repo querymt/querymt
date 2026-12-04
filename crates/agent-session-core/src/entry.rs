@@ -48,6 +48,21 @@ pub struct AssistantMessage {
     pub text: String,
 }
 
+/// The reply of a slash command: an agent message that carries the command's
+/// record (`_meta.querymt.slashCommand`). It is never part of an assistant
+/// message.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandReply {
+    pub message_id: Option<String>,
+    pub slash_command: SlashCommandRecord,
+    pub text: String,
+    /// The stable error code (`_meta.querymt.slashCommandError`) when the
+    /// command was refused or failed. An open wire value, so a string.
+    pub code: Option<String>,
+}
+
 /// One reasoning part of an assistant message.
 #[typeshare]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -138,6 +153,7 @@ pub enum EntryKind {
     Reasoning(ReasoningPart),
     ToolCall(ToolCallEntry),
     Compaction(CompactionEntry),
+    CommandReply(CommandReply),
 }
 
 /// One renderable item of a turn. `id` never changes; `revision` grows

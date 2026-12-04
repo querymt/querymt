@@ -451,6 +451,21 @@ pub fn worktree_archived_chunk(
         )]))
 }
 
+/// The code of the command that an archived announcement answers, when it
+/// failed. A refused removal with no merge before it is `remove --archive`: the
+/// command failed with the refusal's code. After a merge (`merge --remove`) the
+/// command succeeded and its follow-up is stated in the text, so there is no
+/// code. Stamped only on an announcement that carries a record.
+fn archived_error_code<'a>(
+    removal: Option<&'a ArchiveRemoval>,
+    merged: Option<&ArchiveMerge>,
+) -> Option<&'a str> {
+    match (removal, merged) {
+        (Some(ArchiveRemoval::Refused { code, .. }), None) => Some(code.as_str()),
+        _ => None,
+    }
+}
+
 /// How a merge outcome reads inside the archived update.
 fn merge_outcome_text(merge: &ArchiveMerge) -> String {
     let branch = merge
@@ -677,7 +692,7 @@ pub fn replayable_updates(kind: &AgentEventKind) -> Vec<SessionUpdate> {
                 merged.as_ref(),
             ),
             slash_command.as_ref(),
-            None,
+            archived_error_code(removal.as_ref(), merged.as_ref()),
         ),
         _ => Vec::new(),
     }
@@ -1611,6 +1626,74 @@ mod tests {
         let value =
             serde_json::to_value(chunk_of(&archived(Some(ArchiveRemoval::Removed)))).unwrap();
         assert_eq!(value["messageId"], "worktree-archived-w1");
+    }
+
+    fn archived_with_record(
+        record: Option<SlashCommandRecord>,
+        removal: Option<ArchiveRemoval>,
+        merged: Option<ArchiveMerge>,
+    ) -> serde_json::Value {
+        let kind = AgentEventKind::WorktreeArchived {
+            slash_command: record,
+            workspace_id: "w1".into(),
+            by_session_id: Some("s1".into()),
+            removal,
+            merged,
+        };
+        serde_json::to_value(chunk_of(&kind)).unwrap()
+    }
+
+    fn remove_command() -> SlashCommandRecord {
+        SlashCommandRecord {
+            name: "worktree".into(),
+            arguments: "remove --archive".into(),
+            source: crate::events::SlashCommandSource::Builtin,
+            effect: crate::events::SlashCommandEffect::Action,
+            client_prompt_id: None,
+        }
+    }
+
+    fn refused_removal() -> ArchiveRemoval {
+        ArchiveRemoval::Refused {
+            code: "unpreserved_content".into(),
+            message: "3 uncommitted".into(),
+        }
+    }
+
+    fn merged_into_source() -> ArchiveMerge {
+        ArchiveMerge {
+            outcome: "merged".into(),
+            commit: Some("abc123".into()),
+            branch: None,
+        }
+    }
+
+    #[test]
+    fn archived_announcement_with_a_refused_removal_carries_its_error_code() {
+        let value = archived_with_record(Some(remove_command()), Some(refused_removal()), None);
+        let querymt = &value["_meta"][QUERYMT_META_NAMESPACE];
+        assert_eq!(querymt["slashCommand"]["arguments"], "remove --archive");
+        assert_eq!(querymt["slashCommandError"], "unpreserved_content");
+    }
+
+    #[test]
+    fn archived_announcement_after_a_merge_carries_no_error_code() {
+        let value = archived_with_record(
+            Some(remove_command()),
+            Some(refused_removal()),
+            Some(merged_into_source()),
+        );
+        let querymt = &value["_meta"][QUERYMT_META_NAMESPACE];
+        assert!(querymt["slashCommand"].is_object(), "{querymt}");
+        assert!(querymt.get("slashCommandError").is_none(), "{querymt}");
+    }
+
+    #[test]
+    fn archived_announcement_without_a_record_carries_no_error_code() {
+        let value = archived_with_record(None, Some(refused_removal()), None);
+        let querymt = &value["_meta"][QUERYMT_META_NAMESPACE];
+        assert!(querymt.get("slashCommand").is_none(), "{querymt}");
+        assert!(querymt.get("slashCommandError").is_none(), "{querymt}");
     }
 
     #[test]

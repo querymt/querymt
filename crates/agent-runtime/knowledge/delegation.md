@@ -79,6 +79,9 @@ In order:
 6. **Child session** is created through the roster member (`MemberAgent::create_isolated_delegation_session`
    or `create_delegation_session`; a remote member opens it through the owning root). If that fails, an allocated workspace is marked failed and
    retained, not left Ready. The child inherits the parent's UI bridge route when local.
+   When the child takes over an existing owner's checkout (a handoff), the ownership transfer
+   is announced on the previous owner's stream afterwards (best effort) with no slash-command
+   record: a delegation is not a command the session typed, unlike `/worktree handoff`.
 7. With a `profile_id`, the child's runtime binding is persisted; a failure tears down the
    child session and fails the delegation.
 8. **Routing and model.** A routing-table policy with a resolved peer sets the child's provider

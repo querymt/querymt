@@ -1811,6 +1811,8 @@ async fn execute_delegation_inner_unboxed(
                     binding.record.id.as_str(),
                     &child_session_id,
                     handoff_summary_seeded,
+                    // A delegation is not a command the session typed.
+                    None,
                 )
                 .await;
             Some(match ctx.workspace_service.as_ref() {

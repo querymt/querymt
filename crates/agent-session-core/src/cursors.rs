@@ -83,7 +83,14 @@ impl SessionCore {
         // id it was created with even when it later learns its message id.
         let key = match text("type")? {
             "user_message" => idx.user.get(text("messageId")?).copied(),
-            "agent_message" => idx.assistant.get(text("messageId")?).copied(),
+            // On the wire a command reply is an agent message too.
+            "agent_message" => {
+                let id = text("messageId")?;
+                idx.assistant
+                    .get(id)
+                    .or_else(|| idx.command_reply.get(id))
+                    .copied()
+            }
             "agent_thought" => {
                 let id = text("messageId")?;
                 let mut parts = idx

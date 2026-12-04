@@ -55,6 +55,23 @@ fn cursor_is_placed_at_its_anchor() {
 }
 
 #[test]
+fn cursor_after_a_command_reply_is_placed_at_it() {
+    let mut core = SessionCore::new("s1");
+    core.apply(&[
+        live(json!({
+            "sessionUpdate": "agent_message_chunk", "messageId": "w1",
+            "content": { "type": "text", "text": "published" },
+            "_meta": { "querymt": { "slashCommand": {
+                "name": "worktree", "arguments": "publish",
+                "source": "builtin", "effect": "action" } } }
+        })),
+        cursor("cur-1", json!({ "anchor": after_agent_message("w1") })),
+    ]);
+    let placement = core.header().cursors[0].placement.as_ref().expect("placed");
+    assert_eq!(placement.entry_id, "command-reply-w1");
+}
+
+#[test]
 fn capabilities_are_patched_and_the_anchor_is_kept() {
     let mut core = SessionCore::new("s1");
     core.apply(&[
