@@ -46,10 +46,11 @@ Scenario names below refer to `specs/hf-gguf-model-resolution/spec.md` unless th
 ## 5. Integration
 
 - [x] 5.1 Build the downstream packages from `cargo tree -i querymt-provider-common --workspace --depth 1`. Verify: `cargo t-agent --no-run` and `cargo check -p querymt-cli` pass.
-- [ ] 5.2 End-to-end check of Tag resolves to a file in a subfolder and Resolved split model fetches every part with a real load, which no automated test performs because it downloads about 42 GB. Verify: build the provider library and run the command from the report, `RUST_LOG=qmt_llama_cpp=info ./target/debug/qmt -p llama_cpp --model unsloth/Qwen4-35B-A3B-GGUF:UD-Q5_K_M -o text_only=true …`; the log shows the resolved path with two parts and the model answers a prompt. Then disconnect the network and run it again to confirm Remembered tag loads without network. Record both outcomes under this task. This needs the user's go-ahead for the download.
-  - Not run: it downloads about 42 GB. Pending a manual run by the user, who will record both outcomes here.
+- [x] 5.2 End-to-end check of Tag resolves to a file in a subfolder and Resolved split model fetches every part with a real load, which no automated test performs because it downloads about 42 GB. Verify: build the provider library and run the command from the report, `RUST_LOG=qmt_llama_cpp=info ./target/debug/qmt -p llama_cpp --model unsloth/Qwen4-35B-A3B-GGUF:UD-Q5_K_M -o text_only=true …`; the log shows the resolved path with two parts and the model answers a prompt. Then disconnect the network and run it again to confirm Remembered tag loads without network. Record both outcomes under this task. This needs the user's go-ahead for the download.
 - [x] 5.3 Verify: `openspec validate resolve-hf-gguf-tags --strict` passes.
 
+
+  Results (group 5): 5.2 end-to-end, run manually by the user: `./target/debug/qmt -p llama_cpp --model unsloth/Qwen4-35B-A3B-GGUF:UD-Q5_K_M -o text_only=true -o flash_attention=enabled -o kv_cache_type_k=q8_0 -o kv_cache_type_v=q8_0` loaded the split model and worked as expected. The offline re-run was not recorded. 5.1 and 5.3 results were not recorded at the time; 5.3 re-run at archive: `openspec validate resolve-hf-gguf-tags --strict` passes.
 
 ## Workflow follow-up
 

@@ -729,11 +729,13 @@ impl SessionProvider {
         let HintedConfig {
             config: pruned_config_str,
             provider: prebuilt,
-        } = self.with_default_cache_hints(
-            factory.as_ref(),
-            resolved_cfg.pruned_config_str,
-            self.cache_ttl_secs.load(Ordering::Relaxed),
-        )?;
+        } = self
+            .with_default_cache_hints(
+                Arc::clone(&factory),
+                resolved_cfg.pruned_config_str,
+                self.cache_ttl_secs.load(Ordering::Relaxed),
+            )
+            .await?;
         #[cfg(feature = "remote")]
         let system_tokens = querymt_remote::provider_backend::configured_system_tokens(
             serde_json::from_str(&pruned_config_str).ok().as_ref(),
@@ -784,7 +786,7 @@ impl SessionProvider {
             let mut prebuilt = prebuilt;
             let mut provider = match prebuilt.take() {
                 Some(provider) => provider,
-                None => factory.from_config(&pruned_config_str)?,
+                None => open_provider(&factory, pruned_config_str.clone()).await?,
             };
             provider.set_key_resolver(resolver.clone());
 
@@ -846,7 +848,7 @@ impl SessionProvider {
 
         let provider = match prebuilt {
             Some(provider) => provider,
-            None => factory.from_config(&pruned_config_str)?,
+            None => open_provider(&factory, pruned_config_str).await?,
         };
         Ok(ProviderSnapshot {
             provider: Arc::from(provider),
@@ -866,6 +868,28 @@ struct HintedConfig {
     provider: Option<Box<dyn LLMProvider>>,
 }
 
+/// Opens a provider from `config` on a blocking thread.
+///
+/// `from_config` is synchronous and can take minutes: a native plugin loads its
+/// model there, and may download files first. On the async executor it would
+/// hold a worker thread, and the run building the provider could not see its
+/// cancellation until the open returned. Dropping the returned future leaves the
+/// open running on its own thread; the provider it builds is then dropped.
+async fn open_provider(
+    factory: &Arc<dyn LLMProviderFactory>,
+    config: String,
+) -> Result<Box<dyn LLMProvider>, LLMError> {
+    let factory = Arc::clone(factory);
+    let span = tracing::Span::current();
+    match spawn_blocking_in_span(span, move || factory.from_config(&config)).await {
+        Ok(opened) => opened,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(error) => Err(LLMError::PluginError(format!(
+            "provider open task failed: {error}"
+        ))),
+    }
+}
+
 impl SessionProvider {
     /// Adds default cache hints to the system prompt when the provider
     /// declares explicit breakpoints.
@@ -875,9 +899,9 @@ impl SessionProvider {
     /// so a provider that declares nothing (every local-model provider) is
     /// built once. A known configuration skips the probe and is built once
     /// with its hints.
-    fn with_default_cache_hints(
+    async fn with_default_cache_hints(
         &self,
-        factory: &dyn LLMProviderFactory,
+        factory: Arc<dyn LLMProviderFactory>,
         config: String,
         ttl_secs: u32,
     ) -> SessionResult<HintedConfig> {
@@ -906,7 +930,7 @@ impl SessionProvider {
         let (declaration, probe) = match known {
             Some(declaration) => (declaration, None),
             None => {
-                let probe = factory.from_config(&config)?;
+                let probe = open_provider(&factory, config.clone()).await?;
                 let declaration = probe.capabilities().prompt_cache;
                 if let Ok(mut known) = self.declarations.lock() {
                     known.insert(key, declaration);
@@ -2618,13 +2642,15 @@ pub mod tests {
 
     #[tokio::test]
     async fn declaring_provider_gets_hints_on_first_and_last_section_only() {
-        let factory =
-            DeclaringFactory::new(PromptCacheCapabilities::BREAKPOINTS.with_max_ttl_secs(3600));
+        let factory = Arc::new(DeclaringFactory::new(
+            PromptCacheCapabilities::BREAKPOINTS.with_max_ttl_secs(3600),
+        ));
         let config = r#"{"model":"m","system":["one","two","three","four"]}"#.to_string();
 
         let hinted = session_provider()
             .await
-            .with_default_cache_hints(&factory, config, 0)
+            .with_default_cache_hints(factory.clone(), config, 0)
+            .await
             .unwrap();
 
         assert_eq!(hinted_sections(&hinted.config), [true, false, false, true]);
@@ -2635,12 +2661,13 @@ pub mod tests {
 
     #[tokio::test]
     async fn single_section_gets_one_hint() {
-        let factory = DeclaringFactory::new(PromptCacheCapabilities::BREAKPOINTS);
+        let factory = Arc::new(DeclaringFactory::new(PromptCacheCapabilities::BREAKPOINTS));
         let config = r#"{"model":"m","system":"only"}"#.to_string();
 
         let hinted = session_provider()
             .await
-            .with_default_cache_hints(&factory, config, 0)
+            .with_default_cache_hints(factory.clone(), config, 0)
+            .await
             .unwrap();
 
         assert_eq!(hinted_sections(&hinted.config), [true]);
@@ -2650,12 +2677,13 @@ pub mod tests {
     async fn provider_without_a_declaration_is_untouched_and_built_once() {
         // A plugin built before the declaration existed, or a local-model
         // provider: capabilities carry no `prompt_cache`.
-        let factory = DeclaringFactory::new(PromptCacheCapabilities::NONE);
+        let factory = Arc::new(DeclaringFactory::new(PromptCacheCapabilities::NONE));
         let config = r#"{"model":"m","system":["one","two","three"]}"#.to_string();
 
         let hinted = session_provider()
             .await
-            .with_default_cache_hints(&factory, config.clone(), 3600)
+            .with_default_cache_hints(factory.clone(), config.clone(), 3600)
+            .await
             .unwrap();
 
         assert_eq!(hinted.config, config);
@@ -2666,12 +2694,13 @@ pub mod tests {
 
     #[tokio::test]
     async fn configuration_without_a_system_prompt_is_not_probed() {
-        let factory = DeclaringFactory::new(PromptCacheCapabilities::BREAKPOINTS);
+        let factory = Arc::new(DeclaringFactory::new(PromptCacheCapabilities::BREAKPOINTS));
         let config = r#"{"model":"m"}"#.to_string();
 
         let hinted = session_provider()
             .await
-            .with_default_cache_hints(&factory, config.clone(), 0)
+            .with_default_cache_hints(factory.clone(), config.clone(), 0)
+            .await
             .unwrap();
 
         assert_eq!(hinted.config, config);
@@ -2681,13 +2710,15 @@ pub mod tests {
 
     #[tokio::test]
     async fn configured_lifetime_is_requested_up_to_the_declared_maximum() {
-        let factory =
-            DeclaringFactory::new(PromptCacheCapabilities::BREAKPOINTS.with_max_ttl_secs(1800));
+        let factory = Arc::new(DeclaringFactory::new(
+            PromptCacheCapabilities::BREAKPOINTS.with_max_ttl_secs(1800),
+        ));
         let config = r#"{"model":"m","system":["one","two"]}"#.to_string();
 
         let hinted = session_provider()
             .await
-            .with_default_cache_hints(&factory, config, 3600)
+            .with_default_cache_hints(factory.clone(), config, 3600)
+            .await
             .unwrap();
 
         let value: serde_json::Value = serde_json::from_str(&hinted.config).unwrap();
@@ -2701,15 +2732,17 @@ pub mod tests {
 
     #[tokio::test]
     async fn known_configuration_skips_the_probe() {
-        let factory = DeclaringFactory::new(PromptCacheCapabilities::BREAKPOINTS);
+        let factory = Arc::new(DeclaringFactory::new(PromptCacheCapabilities::BREAKPOINTS));
         let provider = session_provider().await;
         let config = r#"{"model":"m","system":["one","two"]}"#.to_string();
 
         let first = provider
-            .with_default_cache_hints(&factory, config.clone(), 0)
+            .with_default_cache_hints(factory.clone(), config.clone(), 0)
+            .await
             .unwrap();
         let second = provider
-            .with_default_cache_hints(&factory, config, 0)
+            .with_default_cache_hints(factory.clone(), config, 0)
+            .await
             .unwrap();
 
         // Only the first call probed; both yield the same hinted configuration.
@@ -2723,16 +2756,19 @@ pub mod tests {
         // Pruning leaves only the keys a schema lists, so two providers can
         // read the same text. The declaration of the first must not decide
         // what the second gets.
-        let declaring = DeclaringFactory::new(PromptCacheCapabilities::BREAKPOINTS).named("alpha");
-        let silent = DeclaringFactory::new(PromptCacheCapabilities::NONE).named("beta");
+        let declaring =
+            Arc::new(DeclaringFactory::new(PromptCacheCapabilities::BREAKPOINTS).named("alpha"));
+        let silent = Arc::new(DeclaringFactory::new(PromptCacheCapabilities::NONE).named("beta"));
         let provider = session_provider().await;
         let config = r#"{"model":"m","system":["one","two"]}"#.to_string();
 
         let first = provider
-            .with_default_cache_hints(&declaring, config.clone(), 0)
+            .with_default_cache_hints(declaring.clone(), config.clone(), 0)
+            .await
             .unwrap();
         let second = provider
-            .with_default_cache_hints(&silent, config.clone(), 0)
+            .with_default_cache_hints(silent.clone(), config.clone(), 0)
+            .await
             .unwrap();
 
         assert_eq!(hinted_sections(&first.config), [true, true]);

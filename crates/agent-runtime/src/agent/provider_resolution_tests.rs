@@ -418,6 +418,97 @@ async fn run_cancelled_while_its_provider_is_resolved() {
     assert_eq!(counters.attempts(), 1, "the wait was cut short");
 }
 
+/// A factory named `mock` whose `from_config` blocks its thread until it is
+/// released, as a native plugin does while it loads (or downloads) a model.
+struct BlockingFactory {
+    provider: CountingProvider,
+    /// Told when `from_config` has started.
+    entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// `from_config` returns once this is sent to (or after a bound, so a
+    /// failing test ends instead of hanging).
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+    /// Set when `from_config` has returned.
+    opened: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl LLMProviderFactory for BlockingFactory {
+    fn name(&self) -> &str {
+        "mock"
+    }
+
+    fn config_schema(&self) -> String {
+        "{}".to_string()
+    }
+
+    fn from_config(&self, _cfg: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
+        if let Some(entered) = self.entered.lock().unwrap().take() {
+            let _ = entered.send(());
+        }
+        let _ = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5));
+        self.opened.store(true, Ordering::SeqCst);
+        Ok(Box::new(self.provider.clone()))
+    }
+
+    fn list_models<'a>(&'a self, _cfg: &str) -> Fut<'a, Result<Vec<String>, LLMError>> {
+        Box::pin(async { Ok(vec!["mock-model".to_string()]) })
+    }
+}
+
+/// A run is cancelled while its provider is being opened, and the open blocks
+/// its thread (a native plugin loading its model). The cancellation ends the
+/// run at once: the open does not hold the executor the cancellation needs.
+/// (The test runtime has one thread, so an open on it would hold everything.)
+#[tokio::test]
+async fn run_cancelled_while_its_provider_is_opened() {
+    let chats = Arc::new(AtomicUsize::new(0));
+    let opened = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let factory = Arc::new(BlockingFactory {
+        provider: CountingProvider {
+            chats: chats.clone(),
+            capabilities: ChatCapabilities::NONE,
+        },
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(release_rx),
+        opened: opened.clone(),
+    });
+    let fixture = UndoTestFixture::with_factory(factory, None, vec![])
+        .await
+        .expect("fixture");
+    let session = session_on(&fixture).await;
+    let mut events = fixture.handle.config.subscribe_events();
+
+    let cancel = async {
+        entered_rx.await.expect("the provider open starts");
+        SendAgent::cancel(&fixture.handle, CancelNotification::new(session.clone()))
+            .await
+            .expect("cancel");
+    };
+    let (response, ()) = tokio::join!(prompt(&fixture, &session, "hello"), cancel);
+    let still_opening = !opened.load(Ordering::SeqCst);
+    let run_ended = events_until_run_completed(&mut events, &session)
+        .await
+        .into_iter()
+        .any(|kind| matches!(kind, AgentEventKind::RunCompleted { .. }));
+    // Let the open finish, so its thread does not outlive the test.
+    let _ = release_tx.send(());
+
+    assert_eq!(
+        response
+            .expect("a cancelled run is not an error")
+            .stop_reason,
+        StopReason::Cancelled
+    );
+    assert!(still_opening, "the run ended before the open returned");
+    assert!(run_ended, "the cancelled run records its end");
+    assert_eq!(chats.load(Ordering::SeqCst), 0, "no model request is sent");
+}
+
 /// Scenario "Provider is built once for a run with several requests": the end
 /// of the run is continued twice, so the run sends three requests.
 #[tokio::test]
