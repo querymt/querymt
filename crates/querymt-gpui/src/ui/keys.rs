@@ -25,6 +25,7 @@ use gpui_kit::component::{Icon, IndexPath, h_flex, v_flex};
 use gpui_kit::*;
 use serde::Deserialize;
 
+use super::kit;
 use super::session_pane::Blocked;
 use super::{Page, QmtApp, ToggleSidebar};
 use crate::session::commands::CommandTraits;
@@ -219,6 +220,9 @@ struct PaletteEntry {
     description: Option<SharedString>,
     /// A small word at the end of the first line (`Prompt`).
     mark: Option<SharedString>,
+    /// The session id of a row whose session is running: the sidebar's
+    /// spinner is drawn at the end of the first line.
+    busy: Option<SharedString>,
     /// Drawn dimmed: the row does nothing now. Not a kit-disabled item, which
     /// would move the highlight to another row (design D4).
     dim: bool,
@@ -235,6 +239,7 @@ impl PaletteEntry {
             icon,
             description: None,
             mark: None,
+            busy: None,
             dim: false,
             keywords: Vec::new(),
             checked: false,
@@ -244,6 +249,12 @@ impl PaletteEntry {
 
     fn mark(mut self, mark: impl Into<SharedString>) -> Self {
         self.mark = Some(mark.into());
+        self
+    }
+
+    /// Show the running spinner, keyed by the session `id`.
+    fn busy(mut self, id: impl Into<SharedString>) -> Self {
+        self.busy = Some(id.into());
         self
     }
 
@@ -983,11 +994,11 @@ impl QmtApp {
                     // The kit draws icon and label only; a description, a
                     // mark or a dimmed row needs a row of our own (the
                     // label and keywords still search).
-                    if e.description.is_none() && e.mark.is_none() && !e.dim {
+                    if e.description.is_none() && e.mark.is_none() && e.busy.is_none() && !e.dim {
                         return item;
                     }
-                    let (label, icon, description, mark, dim) =
-                        (e.label, e.icon, e.description, e.mark, e.dim);
+                    let (label, icon, description, mark, busy, dim) =
+                        (e.label, e.icon, e.description, e.mark, e.busy, e.dim);
                     let (name_color, icon_color) = if dim {
                         (p.dim, p.dim)
                     } else {
@@ -1024,6 +1035,14 @@ impl QmtApp {
                                                     .text_xs()
                                                     .text_color(p.muted)
                                                     .child(mark)
+                                            }))
+                                            // The sidebar's running spinner.
+                                            .children(busy.clone().map(|id| {
+                                                div().flex_none().child(kit::spinner(
+                                                    kit::keyed("palette-spin", id),
+                                                    13.,
+                                                    p.success,
+                                                ))
                                             })),
                                     )
                                     .children(description.clone().map(|description| {
@@ -1402,6 +1421,9 @@ impl QmtApp {
                 .keywords([workspace, agent]);
                 if let Some(mark) = mark {
                     entry = entry.mark(mark);
+                }
+                if s.running() {
+                    entry = entry.busy(s.id.clone());
                 }
                 entry
             })
@@ -3700,6 +3722,26 @@ mod tests {
         assert_eq!(mark("Old spike").as_deref(), Some("Archived"));
         assert_eq!(mark("Done spike").as_deref(), Some("Resolved"));
         assert!(groups[0].entries.iter().all(|e| !e.dim), "rows open");
+    }
+
+    #[gpui_kit::test]
+    fn a_running_session_shows_the_sidebars_spinner(cx: &mut TestAppContext) {
+        let mut busy = summary("a", "Busy spike", "w", "2026-01-02");
+        busy.phase = "running".into();
+        let idle = summary("b", "Idle spike", "w", "2026-01-01");
+        let rig = rig_with(cx, Page::Start, None, vec![busy, idle]);
+        press_shortcut(cx, &rig, false);
+        type_text(cx, &rig, "spike");
+        let groups = shown_groups(cx, &rig);
+        let busy_of = |title: &str| {
+            groups[0]
+                .entries
+                .iter()
+                .find(|e| e.label.as_ref() == title)
+                .map(|e| e.busy.is_some())
+        };
+        assert_eq!(busy_of("Busy spike"), Some(true));
+        assert_eq!(busy_of("Idle spike"), Some(false));
     }
 
     #[gpui_kit::test]

@@ -32,6 +32,7 @@ const MODEL_LIST_MIN_H: f32 = 160.;
 pub(super) enum Step {
     #[default]
     Welcome,
+    UsageData,
     Appearance,
     Agent,
     Providers,
@@ -43,6 +44,7 @@ impl Step {
     fn label(self) -> &'static str {
         match self {
             Self::Welcome => "Welcome",
+            Self::UsageData => "Usage data",
             Self::Appearance => "Appearance",
             Self::Agent => "Agent",
             Self::Providers => "Providers",
@@ -67,6 +69,10 @@ pub(super) struct SetupState {
     /// step left the list; a change resets `card_scroll`.
     shown: Option<Step>,
     first_run_task: Option<Task<()>>,
+    /// The usage data switch of its page is off. Off only when the user turned
+    /// it off: the page starts with sharing on (opt-out). Held here until the
+    /// user moves on; nothing is shared before that.
+    pub(super) usage_data_off: bool,
 }
 
 /// Ready / skipped / missing, for the Done summary.
@@ -85,6 +91,7 @@ impl QmtApp {
         let embedded = !store.configs.is_empty() && store.configs.iter().all(|c| c.host_managed);
         [
             Step::Welcome,
+            Step::UsageData,
             Step::Appearance,
             Step::Agent,
             Step::Providers,
@@ -93,6 +100,8 @@ impl QmtApp {
         ]
         .into_iter()
         .filter(|s| !(embedded && *s == Step::Agent))
+        // The browser build has no updater, local agents or exporter.
+        .filter(|s| !(cfg!(target_family = "wasm") && *s == Step::UsageData))
         .collect()
     }
 
@@ -139,6 +148,11 @@ impl QmtApp {
         if skip {
             self.setup.skipped.push(step);
         }
+        // Moving on from the page records its choice (Skip keeps what it
+        // shows, the default).
+        if step == Step::UsageData {
+            self.commit_usage_choice(cx);
+        }
         let next = steps.into_iter().find(|s| *s > step).unwrap_or(Step::Done);
         self.setup_go_to(next, window, cx);
     }
@@ -153,7 +167,11 @@ impl QmtApp {
 
     /// Leave setup for Start; `skipped` records that it was not finished.
     fn leave_setup(&mut self, skipped: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.store.update(cx, |s, _| s.finish_onboarding(skipped));
+        // A switch the user turned off on the page is honoured even when
+        // setup is left from there; otherwise the default (on) applies.
+        self.commit_usage_choice(cx);
+        self.store
+            .update(cx, |s, cx| s.finish_onboarding(skipped, cx));
         self.go(Page::Start, cx);
         if !skipped {
             self.prompt.update(cx, |s, cx| s.focus(window, cx));
@@ -183,8 +201,16 @@ impl QmtApp {
                 if !this.store.read(cx).first_run {
                     return;
                 }
+                let undecided = this.store.read(cx).telemetry_undecided();
                 if this.store.read(cx).readiness().complete() {
-                    this.store.update(cx, |s, _| s.finish_onboarding(false));
+                    if !undecided {
+                        this.store
+                            .update(cx, |s, cx| s.finish_onboarding(false, cx));
+                    } else if this.page == Page::Start {
+                        // Ready already, but the usage data choice is still
+                        // to be made: ask on its own page.
+                        this.open_setup(Some(Step::UsageData), cx);
+                    }
                 } else if this.page == Page::Start {
                     this.open_setup(None, cx);
                 }
@@ -361,10 +387,21 @@ impl QmtApp {
                     ))
                     .child(self.appearance_controls(&p, cx)),
             ),
+            Step::UsageData => whole(
+                v_flex()
+                    .gap_4()
+                    .child(header(
+                        "Usage data",
+                        "Choose whether QueryMT may share usage data. It is on by default and \
+                         nothing is shared until you continue.",
+                        &p,
+                    ))
+                    .child(self.usage_data_controls(true, &p, cx)),
+            ),
             Step::Agent => whole(self.setup_agent(&readiness, &p, cx)),
             Step::Providers => whole(self.setup_providers(&readiness, &p, cx)),
             Step::Model => self.setup_model(&readiness, &p, cx),
-            Step::Done => whole(self.setup_done(&readiness, &p)),
+            Step::Done => whole(self.setup_done(&readiness, &p, cx)),
         };
 
         let can_continue = setup_can_continue(step, &readiness);
@@ -784,8 +821,16 @@ impl QmtApp {
         }
     }
 
-    fn setup_done(&self, readiness: &Readiness, p: &Palette) -> Div {
+    fn setup_done(&self, readiness: &Readiness, p: &Palette, cx: &App) -> Div {
         let complete = readiness.complete();
+        let sharing = (!cfg!(target_family = "wasm")).then(|| {
+            let store = self.store.read(cx);
+            if store.telemetry_enabled() {
+                "Shared"
+            } else {
+                "Not shared"
+            }
+        });
         let rows = [
             (CheckId::Agent, "Agent"),
             (CheckId::Providers, "Providers"),
@@ -828,6 +873,17 @@ impl QmtApp {
                 p,
             ))
             .child(v_flex().children(rows))
+            .children(sharing.map(|state| {
+                h_flex()
+                    .justify_between()
+                    .gap_4()
+                    .py(px(9.))
+                    .text_sm()
+                    .border_t_1()
+                    .border_color(kit::subtle(p).0)
+                    .child(div().font_medium().child("Usage data"))
+                    .child(div().text_color(p.muted).child(state))
+            }))
     }
 }
 
@@ -945,6 +1001,8 @@ mod tests {
             window.render_frame(cx);
             app.update(cx, |app, cx| {
                 assert_eq!(app.setup_step(cx), Step::Welcome);
+                app.setup_next(false, window, cx);
+                assert_eq!(app.setup_step(cx), Step::UsageData);
                 app.setup_next(false, window, cx);
                 assert_eq!(app.setup_step(cx), Step::Appearance);
                 app.setup_next(true, window, cx);
@@ -1284,5 +1342,194 @@ mod tests {
         use gpui_kit::test::TestWindowExt as _;
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
+    }
+
+    // ---- the usage data page ----
+
+    /// A first run, open on the usage data page.
+    fn usage_page(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<QmtApp>) {
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.first_run = true;
+        let (handle, app) = open(cx, 900., store);
+        cx.update(|cx| app.update(cx, |app, cx| app.open_setup(Some(Step::UsageData), cx)));
+        render(cx, handle);
+        (handle, app)
+    }
+
+    fn choice(cx: &mut gpui_kit::TestAppContext, app: &gpui_kit::Entity<QmtApp>) -> Option<bool> {
+        cx.update(|cx| app.read(cx).store.read(cx).prefs.telemetry)
+    }
+
+    #[gpui_kit::test]
+    fn the_usage_data_page_comes_right_after_welcome(cx: &mut gpui_kit::TestAppContext) {
+        let (_, app) = usage_page(cx);
+        cx.update(|cx| {
+            let steps = app.read(cx).setup_steps(cx);
+            assert_eq!(steps[..2], [Step::Welcome, Step::UsageData]);
+            assert_eq!(Step::UsageData.label(), "Usage data");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_page_shows_the_switch_on_and_shares_nothing_until_continue(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        if crate::usage_data::env_forbids() {
+            return;
+        }
+        let (handle, app) = usage_page(cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("usage-data-switch").is_some());
+        // Preset on, but not recorded: nothing is shared yet.
+        assert_eq!(choice(cx, &app), None);
+        cx.update(|cx| {
+            let app = app.read(cx);
+            assert!(!app.setup.usage_data_off);
+            assert!(!app.store.read(cx).telemetry_enabled());
+        });
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.setup_next(false, window, cx));
+        })
+        .unwrap();
+        assert_eq!(choice(cx, &app), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn turning_it_off_on_the_page_is_recorded_on_continue(cx: &mut gpui_kit::TestAppContext) {
+        if crate::usage_data::env_forbids() {
+            return;
+        }
+        let (handle, app) = usage_page(cx);
+        cx.update(|cx| app.update(cx, |app, cx| app.set_usage_data(false, true, cx)));
+        assert_eq!(choice(cx, &app), None, "held until the user moves on");
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.setup_next(false, window, cx));
+        })
+        .unwrap();
+        assert_eq!(choice(cx, &app), Some(false));
+    }
+
+    #[gpui_kit::test]
+    fn skipping_the_page_keeps_the_default(cx: &mut gpui_kit::TestAppContext) {
+        if crate::usage_data::env_forbids() {
+            return;
+        }
+        let (handle, app) = usage_page(cx);
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.setup_next(true, window, cx));
+        })
+        .unwrap();
+        assert_eq!(choice(cx, &app), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn leaving_setup_from_the_page_honours_a_switch_turned_off(cx: &mut gpui_kit::TestAppContext) {
+        if crate::usage_data::env_forbids() {
+            return;
+        }
+        let (handle, app) = usage_page(cx);
+        cx.update(|cx| app.update(cx, |app, cx| app.set_usage_data(false, true, cx)));
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.leave_setup(true, window, cx));
+        })
+        .unwrap();
+        assert_eq!(choice(cx, &app), Some(false));
+    }
+
+    #[gpui_kit::test]
+    fn skipping_setup_before_the_page_takes_the_default(cx: &mut gpui_kit::TestAppContext) {
+        if crate::usage_data::env_forbids() {
+            return;
+        }
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.first_run = true;
+        let (handle, app) = open(cx, 900., store);
+        cx.update(|cx| app.update(cx, |app, cx| app.open_setup(None, cx)));
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.leave_setup(true, window, cx));
+        })
+        .unwrap();
+        assert_eq!(choice(cx, &app), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn the_choice_changed_later_applies_at_once(cx: &mut gpui_kit::TestAppContext) {
+        if crate::usage_data::env_forbids() {
+            return;
+        }
+        let (_, app) = usage_page(cx);
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.set_usage_data(true, true, cx);
+                app.commit_usage_choice(cx);
+            })
+        });
+        assert_eq!(choice(cx, &app), Some(true));
+        // Back on the page after the choice was made: flipping records it.
+        cx.update(|cx| app.update(cx, |app, cx| app.set_usage_data(false, true, cx)));
+        assert_eq!(choice(cx, &app), Some(false));
+    }
+
+    #[gpui_kit::test]
+    fn settings_hides_the_details_behind_the_info_icon(cx: &mut gpui_kit::TestAppContext) {
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.prefs.telemetry = Some(true);
+        let (handle, app) = open(cx, 2400., store);
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.go(Page::Settings, cx);
+                app.settings_tab = super::super::settings::SettingsTab::General;
+            })
+        });
+        render(cx, handle);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("usage-data-info").is_some());
+        assert!(vcx.debug_bounds("usage-data-details").is_none());
+        let info = vcx.debug_bounds("usage-data-info").unwrap();
+        vcx.simulate_click(info.center(), gpui_kit::Modifiers::none());
+        assert!(vcx.debug_bounds("usage-data-details").is_some());
+        let info = vcx.debug_bounds("usage-data-info").unwrap();
+        vcx.simulate_click(info.center(), gpui_kit::Modifiers::none());
+        assert!(vcx.debug_bounds("usage-data-details").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn the_setup_page_shows_the_details(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _app) = usage_page(cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("usage-data-details").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn settings_has_the_switch_and_offers_a_restart_for_agents_on_the_old_value(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        if crate::usage_data::env_forbids() {
+            return;
+        }
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        store.prefs.telemetry = Some(false);
+        store.use_local_agent_for_test(false);
+        let (handle, app) = open(cx, 2400., store);
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.go(Page::Settings, cx);
+                app.settings_tab = super::super::settings::SettingsTab::General;
+            })
+        });
+        render(cx, handle);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("usage-data-switch").is_some());
+        assert!(vcx.debug_bounds("usage-data-restart-row").is_none());
+        drop(vcx);
+        // Turned on in Settings: it records at once, and the agent started
+        // under the old value is offered a restart.
+        cx.update(|cx| app.update(cx, |app, cx| app.set_usage_data(true, false, cx)));
+        assert_eq!(choice(cx, &app), Some(true));
+        render(cx, handle);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("usage-data-restart").is_some());
     }
 }

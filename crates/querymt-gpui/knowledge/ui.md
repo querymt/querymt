@@ -353,7 +353,8 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
   (`SESSION_ROWS`), a search ranks all sessions (`rank_tiered`: title, then workspace and
   agent as keywords) before the cut. A row's description is the workspace, plus `· agent`
   when more than one agent is connected; archived rows are marked "Archived", resolved ones
-  "Resolved". With an empty search `sync_session_highlight` (on opening and on every query
+  "Resolved". A row whose session is running (`SessionSummary::running`) ends its first line
+  with the sidebar's spinner (`PaletteEntry::busy`, keyed by session id). With an empty search `sync_session_highlight` (on opening and on every query
   change) puts the highlight on the second row when the first is the session the main
   window shows and there is another, else on the first; it sets `palette_highlight`, which
   the next `render_palette` applies after the frame, as the theme list's is. Any other

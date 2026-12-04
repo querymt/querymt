@@ -70,6 +70,11 @@ include = [
   "crates/querymt-gpui/src/store/updates.rs",
   "crates/querymt-gpui/src/ui/updates.rs",
   "crates/querymt-gpui/src/local_agent.rs",
+  # Usage data (the choice, its switch and the app's own export), also in the
+  # self-update note. The store side is selected through src/store/*.rs.
+  "crates/querymt-gpui/src/usage_data.rs",
+  "crates/querymt-gpui/src/ui/usage_data.rs",
+  "crates/querymt-gpui/src/telemetry.rs",
   # MCP servers (the MCP servers note): the composer's `+` menu and chips, the
   # add/edit dialog and saved list, the tools sheet and Settings → Connectors.
   # The store side is already selected through src/store/*.rs.

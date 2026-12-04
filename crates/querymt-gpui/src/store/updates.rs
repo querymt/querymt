@@ -27,7 +27,7 @@ use crate::update::{
 
 /// How long the local agents get to stop before an install gives up (and the
 /// installed version stays as it is).
-const STOP_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const STOP_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The updater's state, kept by the store.
 pub struct Updates {
@@ -38,6 +38,9 @@ pub struct Updates {
     /// Added to the time since start; tests move the clock with it.
     skew: Duration,
     feed: Feed,
+    /// The QueryMT site that counts checks and downloads while usage data is
+    /// on (tests point it at a local server).
+    tracked_base: String,
     public_key: String,
     build: BuildChannel,
     running: String,
@@ -68,6 +71,7 @@ impl Default for Updates {
             started: Instant::now(),
             skew: Duration::ZERO,
             feed: Feed::default(),
+            tracked_base: fetch::TRACKED_URL.to_owned(),
             public_key: verify::EMBEDDED_PUBLIC_KEY.to_owned(),
             build: build_channel(),
             running: crate::util::APP_VERSION.to_owned(),
@@ -144,6 +148,21 @@ impl AgentsStore {
 
     pub fn running_version(&self) -> &str {
         &self.updates.running
+    }
+
+    /// The feed for a request made now: through the QueryMT site while usage
+    /// data is on, straight to the GitHub release otherwise (and before the
+    /// choice is made). Decided per request, so a change applies at once.
+    fn request_feed(&self) -> Feed {
+        if self.telemetry_enabled() {
+            self.updates.feed.tracked(
+                &self.updates.tracked_base,
+                &self.updates.running,
+                platform_key(),
+            )
+        } else {
+            self.updates.feed.clone()
+        }
     }
 
     /// How this install replaces itself, read once from the system.
@@ -256,7 +275,7 @@ impl AgentsStore {
         if manual {
             self.updates.hold_failure = false;
         }
-        let feed = self.updates.feed.clone();
+        let feed = self.request_feed();
         let key = self.updates.public_key.clone();
         let running = self.updates.running.clone();
         let skipped = self.prefs.updates.skipped_version.clone();
@@ -383,8 +402,7 @@ impl AgentsStore {
             return;
         };
         self.updates.stopped.clear();
-        let feed = self.updates.feed.clone();
-        let url = feed.asset_url(offer.channel, &offer.version, &asset.file);
+        let feed = self.request_feed();
         self.updates.state = check::UpdateState::Downloading(Progress {
             received: 0,
             total: asset.size,
@@ -410,7 +428,23 @@ impl AgentsStore {
         .detach();
 
         cx.spawn(async move |this, cx| {
-            let outcome = run_install(&this, cx, kind, &offer, asset, feed, url, progress_tx).await;
+            // Where to download from: the QueryMT site when it answers, else
+            // the GitHub release (one short request, off the UI thread). A
+            // download from the site that fails falls back to GitHub.
+            let (url, fallback) = {
+                let (feed, channel) = (feed.clone(), offer.channel);
+                let (version, file) = (offer.version.clone(), asset.file.clone());
+                cx.background_executor()
+                    .spawn(async move {
+                        let url = feed.resolve_asset_url(channel, &version, &file);
+                        let fallback = feed.asset_fallback(&url, channel, &version, &file);
+                        (url, fallback)
+                    })
+                    .await
+            };
+            let source = AssetSource { url, fallback };
+            let outcome =
+                run_install(&this, cx, kind, &offer, asset, feed, source, progress_tx).await;
             let _ = this.update(cx, |s, cx| s.finish_install(&offer, outcome, cx));
         })
         .detach();
@@ -441,7 +475,7 @@ impl AgentsStore {
     }
 
     /// Connect the agents an install stopped.
-    fn reconnect_stopped(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reconnect_stopped(&mut self, cx: &mut Context<Self>) {
         for id in std::mem::take(&mut self.updates.stopped) {
             self.connect(&id, cx);
         }
@@ -533,17 +567,23 @@ enum Installed {
     Relaunching,
 }
 
-/// Download `url` to `dest` on its own thread, checking size and SHA-256.
+/// Where an installer is downloaded from, and where to go when that fails.
+struct AssetSource {
+    url: String,
+    fallback: Option<String>,
+}
+
+/// Download `source` to `dest` on its own thread, checking size and SHA-256.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 async fn download_to(
     cx: &AsyncApp,
     feed: Feed,
-    url: String,
+    source: AssetSource,
     asset: verify::DesktopAsset,
     dest: PathBuf,
     progress: Sender<Progress>,
 ) -> Result<(), String> {
-    let handle = fetch::spawn_download(feed, url, asset, dest, progress);
+    let handle = fetch::spawn_download(feed, source.url, source.fallback, asset, dest, progress);
     match cx
         .background_executor()
         .spawn(async move { handle.join() })
@@ -587,7 +627,7 @@ async fn run_install(
     offer: &check::Offer,
     asset: verify::DesktopAsset,
     feed: Feed,
-    url: String,
+    source: AssetSource,
     progress: Sender<Progress>,
 ) -> Result<Installed, String> {
     match kind {
@@ -597,7 +637,7 @@ async fn run_install(
             use install::appimage;
             let target = PathBuf::from(path);
             let staged = appimage::staging_path(&target, std::process::id());
-            download_to(cx, feed, url, asset, staged.clone(), progress).await?;
+            download_to(cx, feed, source, asset, staged.clone(), progress).await?;
             // Checked and executable; deleted again if it is not installed.
             let prepared = appimage::prepare(&target, &staged).map_err(|e| e.0)?;
             stop_agents(this, cx).await?;
@@ -629,8 +669,16 @@ async fn run_install(
             std::thread::Builder::new()
                 .name("update-install".into())
                 .spawn(move || {
-                    let result =
-                        macos::install(&bundle, &version, &url, &asset, timeout, progress, steps);
+                    let result = macos::install(
+                        &bundle,
+                        &version,
+                        &source.url,
+                        source.fallback.as_deref(),
+                        &asset,
+                        timeout,
+                        progress,
+                        steps,
+                    );
                     let _ = done.send_blocking(result);
                 })
                 .map_err(|err| format!("Could not start the install: {err}"))?;
@@ -651,7 +699,7 @@ async fn run_install(
         InstallKind::Nsis { dir } => {
             use install::windows;
             let setup = windows::setup_path(&std::env::temp_dir(), &offer.version);
-            download_to(cx, feed, url, asset, setup.clone(), progress).await?;
+            download_to(cx, feed, source, asset, setup.clone(), progress).await?;
             windows::check_setup(&setup).map_err(|e| e.0)?;
             if let Err(why) = stop_agents(this, cx).await {
                 let _ = std::fs::remove_file(&setup);
@@ -729,6 +777,14 @@ mod tests {
     /// A signed stable manifest whose every platform names `file` (`body`'s
     /// size and SHA-256), with `body` served as that file.
     fn publish_stable_with(stub: &Stub, key: &TestKey, version: &str, file: &str, body: &[u8]) {
+        let (manifest, signature) = signed_stable(key, version, file, body);
+        stub.set("/latest/download/release.json", manifest);
+        stub.set("/latest/download/release.json.minisig", signature);
+        stub.set(&format!("/download/v{version}/{file}"), body.to_vec());
+    }
+
+    /// A stable manifest and its signature.
+    fn signed_stable(key: &TestKey, version: &str, file: &str, body: &[u8]) -> (Vec<u8>, String) {
         let asset = serde_json::json!({
             "file": file,
             "size": body.len(),
@@ -749,9 +805,7 @@ mod tests {
         .to_string()
         .into_bytes();
         let signature = key.sign(&manifest, &format!("version:{version} channel:stable"));
-        stub.set("/latest/download/release.json", manifest);
-        stub.set("/latest/download/release.json.minisig", signature);
-        stub.set(&format!("/download/v{version}/{file}"), body.to_vec());
+        (manifest, signature)
     }
 
     /// A store for a build of `build`, with its feed and key replaced.
@@ -819,6 +873,145 @@ mod tests {
             ]
         );
         assert!(!stub.hits().iter().any(|p| p.contains(ASSET_FILE)));
+    }
+
+    // ---- usage data routing ----
+
+    /// The stable manifest and its signature where the QueryMT site serves
+    /// them for this app (running version and platform in the query).
+    fn publish_on_site(site: &Stub, key: &TestKey) {
+        let (manifest, signature) = signed_stable(key, NEWER, ASSET_FILE, b"hello");
+        let feed = Feed::new("http://unused").tracked(
+            &site.base(),
+            RUNNING,
+            crate::update::platform_key(),
+        );
+        let path = |url: Option<String>| url.unwrap().trim_start_matches(&site.base()).to_owned();
+        site.set(&path(feed.tracked_manifest_url(Channel::Stable)), manifest);
+        site.set(
+            &path(feed.tracked_signature_url(Channel::Stable)),
+            signature,
+        );
+    }
+
+    /// A store following `github`, reporting through `site`, with the usage
+    /// data choice `choice`.
+    fn store_reporting(
+        cx: &mut gpui_kit::TestAppContext,
+        github: &Stub,
+        site: &Stub,
+        key: &TestKey,
+        choice: Option<bool>,
+    ) -> Entity<AgentsStore> {
+        let store = store_for(cx, BuildChannel::Stable, github, key);
+        let base = site.base();
+        cx.update(|cx| {
+            store.update(cx, |s, _| {
+                s.updates.tracked_base = base;
+                s.prefs.telemetry = choice;
+            })
+        });
+        store
+    }
+
+    fn check_now(cx: &mut gpui_kit::TestAppContext, store: &Entity<AgentsStore>) {
+        cx.update(|cx| assert!(store.update(cx, |s, cx| s.check_updates(true, cx))));
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn checks_go_through_the_site_while_usage_data_is_on(cx: &mut gpui_kit::TestAppContext) {
+        if crate::usage_data::env_forbids() {
+            return; // QMT_NO_TELEMETRY is set in this environment
+        }
+        let (github, site, key) = (Stub::start(), Stub::start(), TestKey::new(7));
+        publish_stable(&github, &key, NEWER);
+        publish_on_site(&site, &key);
+        let store = store_reporting(cx, &github, &site, &key, Some(true));
+        check_now(cx, &store);
+        cx.update(|cx| {
+            assert!(matches!(
+                store.read(cx).updates.state,
+                UpdateState::Available(_)
+            ));
+        });
+        assert_eq!(site.hit_count(), 2, "{:?}", site.hits());
+        assert!(site.hits()[0].starts_with("/updates/desktop/stable/release.json?v=0.6.0"));
+        assert_eq!(github.hit_count(), 0, "{:?}", github.hits());
+    }
+
+    #[gpui_kit::test]
+    fn checks_go_straight_to_github_when_off_or_not_asked(cx: &mut gpui_kit::TestAppContext) {
+        for choice in [Some(false), None] {
+            let (github, site, key) = (Stub::start(), Stub::start(), TestKey::new(7));
+            publish_stable(&github, &key, NEWER);
+            publish_on_site(&site, &key);
+            let store = store_reporting(cx, &github, &site, &key, choice);
+            check_now(cx, &store);
+            cx.update(|cx| {
+                assert!(matches!(
+                    store.read(cx).updates.state,
+                    UpdateState::Available(_)
+                ));
+            });
+            assert_eq!(site.hit_count(), 0, "{choice:?}: {:?}", site.hits());
+            assert_eq!(github.hit_count(), 2, "{choice:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_site_that_fails_does_not_stop_updates(cx: &mut gpui_kit::TestAppContext) {
+        if crate::usage_data::env_forbids() {
+            return;
+        }
+        let (github, site, key) = (Stub::start(), Stub::start(), TestKey::new(7));
+        publish_stable(&github, &key, NEWER);
+        // Nothing published on the site: it answers 404.
+        let store = store_reporting(cx, &github, &site, &key, Some(true));
+        check_now(cx, &store);
+        cx.update(|cx| {
+            assert!(matches!(
+                store.read(cx).updates.state,
+                UpdateState::Available(_)
+            ));
+        });
+        assert_eq!(github.hit_count(), 2, "{:?}", github.hits());
+    }
+
+    #[gpui_kit::test]
+    fn turning_usage_data_off_applies_to_the_next_check(cx: &mut gpui_kit::TestAppContext) {
+        if crate::usage_data::env_forbids() {
+            return;
+        }
+        let (github, site, key) = (Stub::start(), Stub::start(), TestKey::new(7));
+        publish_stable(&github, &key, NEWER);
+        publish_on_site(&site, &key);
+        let store = store_reporting(cx, &github, &site, &key, Some(true));
+        check_now(cx, &store);
+        assert_eq!((site.hit_count(), github.hit_count()), (2, 0));
+        cx.update(|cx| store.update(cx, |s, cx| s.set_telemetry(false, cx)));
+        check_now(cx, &store);
+        assert_eq!(
+            (site.hit_count(), github.hit_count()),
+            (2, 2),
+            "the site hears nothing after the switch is turned off"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_site_never_sees_a_check_of_a_development_build(cx: &mut gpui_kit::TestAppContext) {
+        let (github, site, key) = (Stub::start(), Stub::start(), TestKey::new(7));
+        publish_on_site(&site, &key);
+        let store = store_for(cx, BuildChannel::Dev, &github, &key);
+        let base = site.base();
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.updates.tracked_base = base;
+                s.prefs.telemetry = Some(true);
+                assert!(!s.check_updates(true, cx));
+            })
+        });
+        assert_eq!((site.hit_count(), github.hit_count()), (0, 0));
     }
 
     #[gpui_kit::test]

@@ -93,7 +93,49 @@ impl ReleaseSource for Offered {
 /// Download `url` (the asset `asset` of `version`), check it and replace the
 /// installed `bundle` with what it carries. On any error the installed bundle
 /// is as it was and nothing is left next to it.
+///
+/// When `url` cannot be downloaded (unreachable, an error status) and there
+/// is a `fallback` (the GitHub release for an installer through the QueryMT
+/// site), `fallback` is installed instead, with the same checks. A download
+/// that fails its checks is not retried.
+#[allow(clippy::too_many_arguments)]
 pub fn install(
+    bundle: &Path,
+    version: &str,
+    url: &str,
+    fallback: Option<&str>,
+    asset: &DesktopAsset,
+    timeout: std::time::Duration,
+    progress: Sender<Progress>,
+    steps: Steps,
+) -> Result<(), InstallError> {
+    let attempt = |url: &str| {
+        install_from(
+            bundle,
+            version,
+            url,
+            asset,
+            timeout,
+            progress.clone(),
+            steps.clone(),
+        )
+    };
+    match (attempt(url), fallback) {
+        (Err(err), Some(fallback)) if is_unanswered(&err) => {
+            tracing::info!(target: "update", "download from {url} failed ({err}); trying {fallback}");
+            attempt(fallback).map_err(explain)
+        }
+        (result, _) => result.map_err(explain),
+    }
+}
+
+/// The download itself failed: no connection, or an error status. Nothing
+/// was checked or installed, so another source is worth asking.
+fn is_unanswered(err: &self_update::Error) -> bool {
+    matches!(err, self_update::Error::Transport(_)) || err.http_status().is_some()
+}
+
+fn install_from(
     bundle: &Path,
     version: &str,
     url: &str,
@@ -101,7 +143,7 @@ pub fn install(
     timeout: std::time::Duration,
     progress: Sender<Progress>,
     steps: Steps,
-) -> Result<(), InstallError> {
+) -> self_update::Result<()> {
     let last_sent = Arc::new(AtomicU64::new(0));
     let expected = asset.clone();
     let for_archive = asset.clone();
@@ -158,7 +200,6 @@ pub fn install(
         .build()
         .and_then(|update| update.update())
         .map(|_| ())
-        .map_err(explain)
 }
 
 /// Words for the Updates card; the crate's own messages name its internals.
@@ -427,6 +468,7 @@ mod tests {
             bundle,
             "0.6.1-nightly.1",
             &url,
+            None,
             claimed,
             Duration::from_secs(30),
             tx,
@@ -536,6 +578,65 @@ mod tests {
             !*stopped.lock().unwrap(),
             "agents were stopped for a bad bundle"
         );
+    }
+
+    /// Install from a site that serves `on_site` (or answers 502), with the
+    /// GitHub stub serving a good archive as the fallback.
+    fn run_with_fallback(
+        bundle: &Path,
+        on_site: Option<&[u8]>,
+        good: &[u8],
+    ) -> (Result<(), InstallError>, usize) {
+        const SITE: &str =
+            "/download/desktop/release/nightly/QueryMT-Desktop-nightly-macos-aarch64.app.tar.gz";
+        let (site, github) = (Stub::start(), Stub::start());
+        match on_site {
+            Some(bytes) => site.set(SITE, bytes.to_vec()),
+            None => site.set_status(SITE, 502, b"bad gateway".to_vec()),
+        }
+        github.set(PATH, good.to_vec());
+        let (tx, _rx) = async_channel::unbounded();
+        let result = install(
+            bundle,
+            "0.6.1-nightly.1",
+            &format!("{}{SITE}", site.base()),
+            Some(&format!("{}{PATH}", github.base())),
+            &asset_of(FILE, good),
+            Duration::from_secs(30),
+            tx,
+            ok_steps(),
+        );
+        (result, github.hit_count())
+    }
+
+    #[test]
+    fn a_failed_tracked_download_installs_from_github() {
+        let good = bundle_archive("new", &[]);
+
+        // The site fails the download: GitHub's is installed.
+        let (_root, bundle) = installed();
+        let (result, github_hits) = run_with_fallback(&bundle, None, &good);
+        result.unwrap();
+        assert_eq!(version(&bundle), "new");
+        assert_eq!(github_hits, 1);
+
+        // The site serves it: GitHub is not asked.
+        let (_root, bundle) = installed();
+        let (result, github_hits) = run_with_fallback(&bundle, Some(&good), &good);
+        result.unwrap();
+        assert_eq!(version(&bundle), "new");
+        assert_eq!(github_hits, 0);
+
+        // The site serves a bad archive: refused, not retried.
+        let (root, bundle) = installed();
+        let mut bad = good.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 0xff;
+        let (result, github_hits) = run_with_fallback(&bundle, Some(&bad), &good);
+        assert!(result.is_err());
+        assert_eq!(version(&bundle), "old");
+        assert_eq!(names(&root.path().join("Applications")), [BUNDLE]);
+        assert_eq!(github_hits, 0);
     }
 
     #[test]

@@ -31,7 +31,11 @@ models, session catalog, profiles, providers, mesh).
   outgoing sender tears the transport down (a local process is then killed and reaped).
   Local processes are native only and are tied to the app's lifetime through
   `src/agent_lifetime.rs` (see [updates.md](updates.md)); the browser can only open
-  WebSockets.
+  WebSockets. `Target::Command { command_line, telemetry }`: a local process is
+  started with `QMT_NO_TELEMETRY=1` unless usage data is on (`agent_command`); the variable is
+  never set to turn reporting on, and an inherited one is left alone. The runtime remembers
+  what each process was started with (`AgentRuntime::started_telemetry`), see
+  [updates.md](updates.md#usage-data).
 - **RPC** (`src/rpc.rs`): `RpcClient::request` returns a future for the response;
   `handle(text)` matches responses to pending requests and returns `Incoming::{Request,
   Notification}` for everything else; `fail_all` fails pending requests when the transport
@@ -113,7 +117,10 @@ files still load (tests: `old_prefs_load_with_quick_defaults`). `mcp_servers` ho
 servers without any secret value, and `session_mcp` the server ids attached to each session;
 secrets are in the OS credential store ([mcp-servers.md](mcp-servers.md)).
 `reset_app_data` ("Reset app data" in Settings) also deletes the saved servers and their
-secrets (`forget_mcp_servers`).
+secrets (`forget_mcp_servers`) and sets the usage data choice back to not asked.
+`Prefs::telemetry` is the one field whose missing value is not its serde default: on load
+(`startup_state`), a saved state without it becomes `Some(true)` while a fresh install stays
+`None` (`usage_data::after_load`; [updates.md](updates.md#usage-data)).
 First-run seeds (`seed_configs`): `--agent host:port` / `QMT_AGENT` adds a WebSocket agent;
 `qmtcode` on `PATH` adds "Local qmtcode" (`qmtcode --acp`); on the web, the serving origin's
 `/acp/ws` or `?agent=`.
@@ -138,7 +145,7 @@ First-run seeds (`seed_configs`): `--agent host:port` / `QMT_AGENT` adds a WebSo
 | `../src/store/mcp_session.rs` | Attaching MCP servers to an open session through `session/resume`: the pending / held / sending / reconciling machine, the inventory gate and the composer chips. |
 | `../src/store/mcp_tools.rs` | A session's tool inventory (`querymt/session/tools`) and the `toolsChanged` hint; a read's answer resumes a waiting change. |
 | `../src/store/plugins.rs` | Provider plugin update progress. |
-| `../src/store/setup.rs` | First-run readiness and onboarding state. |
+| `../src/store/setup.rs` | First-run readiness and onboarding state; `finish_onboarding` gives an unmade usage data choice the default (on). |
 | `../src/store/agent_log.rs` | Per-agent log: app notes plus parsed agent stderr. |
 | `../src/store/devtools.rs` | Developer mode toggle and wire recording. |
 

@@ -2,6 +2,7 @@
 //! `domain/readiness.ts`) and whether setup was finished or skipped
 //! (desktop `domain/onboarding.ts`).
 
+use gpui_kit::Context;
 use serde::{Deserialize, Serialize};
 
 use super::{AgentsStore, ConnState, ProviderAuth, find_model};
@@ -277,15 +278,31 @@ impl AgentsStore {
         })
     }
 
-    pub fn finish_onboarding(&mut self, skipped: bool) {
+    /// Record setup as finished or skipped. A usage data choice that was not
+    /// made (setup skipped before the page) takes the default, on.
+    pub fn finish_onboarding(&mut self, skipped: bool, cx: &mut Context<Self>) {
         let now = rfc3339_now();
         self.prefs.onboarding = Onboarding {
             version: ONBOARDING_VERSION,
             completed_at: (!skipped).then(|| now.clone()),
             skipped_at: skipped.then_some(now),
         };
+        let in_setup = self.first_run;
         self.first_run = false;
+        let decided_now = self.prefs.telemetry.is_none();
+        if decided_now {
+            self.prefs.telemetry = Some(true);
+        }
         self.save();
+        if decided_now {
+            self.apply_telemetry(in_setup, cx);
+        }
+    }
+
+    /// Whether the usage data page still has to be shown: not asked yet, and
+    /// the environment does not already decide.
+    pub fn telemetry_undecided(&self) -> bool {
+        self.prefs.telemetry.is_none() && !self.telemetry_locked()
     }
 }
 
@@ -438,13 +455,35 @@ mod tests {
         );
     }
 
-    #[test]
-    fn onboarding_is_done_once_finished_or_skipped() {
+    #[gpui_kit::test]
+    fn onboarding_is_done_once_finished_or_skipped(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
         assert!(!Onboarding::default().done());
-        let mut s = store(ConnState::Idle, AgentRuntime::default());
-        s.first_run = true;
-        s.finish_onboarding(true);
-        assert!(s.prefs.onboarding.done() && s.prefs.onboarding.skipped_at.is_some());
-        assert!(!s.first_run);
+        let entity = cx.new(|_| {
+            let mut s = store(ConnState::Idle, AgentRuntime::default());
+            s.first_run = true;
+            s
+        });
+        cx.update(|cx| entity.update(cx, |s, cx| s.finish_onboarding(true, cx)));
+        cx.update(|cx| {
+            let s = entity.read(cx);
+            assert!(s.prefs.onboarding.done() && s.prefs.onboarding.skipped_at.is_some());
+            assert!(!s.first_run);
+            // Skipping before the usage data page takes the default: on.
+            assert_eq!(s.prefs.telemetry, Some(true));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn finishing_setup_keeps_a_choice_made_on_the_page(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let entity = cx.new(|_| {
+            let mut s = store(ConnState::Idle, AgentRuntime::default());
+            s.first_run = true;
+            s.prefs.telemetry = Some(false);
+            s
+        });
+        cx.update(|cx| entity.update(cx, |s, cx| s.finish_onboarding(false, cx)));
+        cx.update(|cx| assert_eq!(entity.read(cx).prefs.telemetry, Some(false)));
     }
 }

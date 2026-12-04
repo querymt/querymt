@@ -65,7 +65,8 @@ harness (`src/film/`, test-only), are in [development.md](development.md).
 | `../src/film/mod.rs` | Test-only offscreen film harness for demo clips. |
 | `../src/highlight.rs` | Standalone syntect highlighting for tool output and Markdown fences. |
 | `../src/usage.rs` | Token, cost and active-time model for the session usage popover. |
-| `../src/telemetry.rs` | Opt-in OpenTelemetry export (only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set). |
+| `../src/telemetry.rs` | OpenTelemetry export: to `otel.query.mt` while usage data is on, to the user's own collector when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, nowhere with `QMT_NO_TELEMETRY` (native only). |
+| `../src/usage_data.rs` | The Usage data choice: pure rules (upgrade default, effective value, environment override). See [updates.md](updates.md). |
 | `../src/profile_templates.rs` | Curated agent profiles copied into `~/.qmt/profiles` on request. |
 | `../src/util.rs` | Clock, timestamps, labels. |
 | `../build.rs` | Downloads, verifies and caches the pinned IBM Plex fonts for embedding; sets the build version (`QMT_BUILD_VERSION`, plus `QMT_CLI_VERSION` with the source revision via `querymt-utils/build_support/version.rs`) and the update channel; for Windows targets it embeds the exe icon and version information (`packaging/icons/icon.ico`; required when `CI` is set, otherwise a missing resource compiler only warns). |

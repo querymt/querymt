@@ -27,6 +27,7 @@ pub(crate) mod setup;
 pub(crate) mod sidebar;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod updates;
+pub(crate) mod usage_data;
 pub(crate) mod worktree;
 
 #[cfg(test)]
@@ -97,9 +98,14 @@ impl AgentConfig {
         }
     }
 
-    fn target(&self) -> Target {
+    /// What to connect to. `telemetry`: whether a local agent process may
+    /// report to QueryMT (it is started with `QMT_NO_TELEMETRY=1` when not).
+    fn target(&self, telemetry: bool) -> Target {
         match &self.endpoint {
-            Endpoint::Process { command } => Target::Command(command.clone()),
+            Endpoint::Process { command } => Target::Command {
+                command_line: command.clone(),
+                telemetry,
+            },
             Endpoint::WebSocket { address, secure } => Target::WebSocket(format!(
                 "{}://{address}/acp/ws",
                 if *secure { "wss" } else { "ws" }
@@ -1287,6 +1293,9 @@ pub struct AgentRuntime {
     /// JSON-RPC traffic across reconnects (debug events, Developer mode).
     pub wire: Rc<crate::rpc_log::WireLog>,
     pub pid: Option<u32>,
+    /// Whether the local agent process was started allowed to report to
+    /// QueryMT; a change of the choice reaches it on its next start.
+    pub started_telemetry: bool,
     /// Set when the local agent process has exited; what an install waits on.
     exit: Option<transport::Exit>,
     pub connected_at: Option<f64>,
@@ -1617,6 +1626,11 @@ pub struct Prefs {
     /// Update channel, automatic checks and the skipped version.
     #[serde(default)]
     pub updates: crate::update::UpdatePrefs,
+    /// Usage data: whether update checks, local agents and this app may
+    /// report to QueryMT (see `usage_data`). `None`: not asked yet, which
+    /// behaves as off until the setup page (or skipping setup) decides.
+    #[serde(default)]
+    pub telemetry: Option<bool>,
     /// Seeded agents the user deleted (only `local-qmtcode`); they are not
     /// added again on later starts. Reset app data clears the list.
     #[serde(default)]
@@ -1918,6 +1932,15 @@ pub fn persisted_quick_prefs() -> QuickPrefs {
     load_persisted().map(|p| p.prefs.quick).unwrap_or_default()
 }
 
+/// The usage data choice as saved, after the upgrade rule, read before the
+/// app starts (the exporter is built before the store exists).
+#[cfg(not(target_family = "wasm"))]
+pub fn persisted_telemetry() -> Option<bool> {
+    let loaded = load_persisted();
+    let existed = loaded.is_some();
+    crate::usage_data::after_load(existed, loaded.and_then(|p| p.prefs.telemetry))
+}
+
 fn save_persisted(state: &Persisted) {
     // Tests must never overwrite the user's state.
     if cfg!(test) {
@@ -2062,6 +2085,10 @@ fn startup_state(
             skipped_at: None,
         };
     }
+    // A state saved before the usage data choice existed is an existing user:
+    // on, as the default says. A fresh install stays undecided.
+    persisted.prefs.telemetry =
+        crate::usage_data::after_load(!first_run, persisted.prefs.telemetry);
     // Before themes existed `orange` was what the Accent row saved while it
     // showed the default selected, not a choice: it is the theme's accent now.
     if persisted.prefs.appearance_version < AppearanceVersion::CURRENT {
@@ -2784,6 +2811,9 @@ impl AgentsStore {
         self.open_sessions = OpenSessions::default();
         self.launch = LaunchState::default();
         self.prefs = Prefs::default();
+        // Back to not asked yet: nothing is reported until the setup page.
+        #[cfg(not(target_family = "wasm"))]
+        crate::telemetry::set_user_choice(false);
         // The channel is back to the build's: an offer found (or a check
         // started) under the old one no longer applies.
         #[cfg(not(target_family = "wasm"))]
@@ -3140,6 +3170,8 @@ impl AgentsStore {
         };
         let config_id = config.id.clone();
         let developer = self.prefs.developer_mode;
+        let telemetry = self.telemetry_enabled();
+        let target = config.target(telemetry);
         // A new connection generation: what the old one advertised is stale.
         self.early_commands.clear_agent(id);
         let rt = self.runtime.entry(id.to_string()).or_default();
@@ -3162,6 +3194,7 @@ impl AgentsStore {
         rt.state = ConnState::Connecting;
         rt.pid = None;
         rt.exit = None;
+        rt.started_telemetry = telemetry;
         rt.log(format!("Connecting to {}…", config.endpoint_label()));
         cx.notify();
 
@@ -3173,7 +3206,7 @@ impl AgentsStore {
             agent.endpoint = %config.endpoint_label(),
         );
         let task = cx.spawn(async move |this, cx| { async move {
-            let conn = match transport::connect(config.target())
+            let conn = match transport::connect(target)
                 .instrument(tracing::info_span!("transport.connect"))
                 .await
             {
@@ -7192,6 +7225,32 @@ mod seed_tests {
     }
 
     #[test]
+    fn a_fresh_install_has_not_chosen_usage_data_yet() {
+        let (_, prefs, first_run) = startup_state(None, Vec::new());
+        assert!(first_run);
+        assert_eq!(prefs.telemetry, None, "nothing is shared before the page");
+    }
+
+    #[test]
+    fn state_from_before_the_usage_data_choice_is_on() {
+        let saved = load(r#"{"configs":[],"prefs":{}}"#);
+        let (_, prefs, first_run) = startup_state(Some(saved), Vec::new());
+        assert!(!first_run);
+        assert_eq!(prefs.telemetry, Some(true));
+    }
+
+    #[test]
+    fn a_saved_usage_data_choice_is_kept() {
+        for choice in [true, false] {
+            let saved = load(&format!(
+                r#"{{"configs":[],"prefs":{{"telemetry":{choice}}}}}"#
+            ));
+            let (_, prefs, _) = startup_state(Some(saved), Vec::new());
+            assert_eq!(prefs.telemetry, Some(choice));
+        }
+    }
+
+    #[test]
     fn fresh_install_is_current() {
         let (_, prefs, first_run) = startup_state(None, Vec::new());
         assert!(first_run);
@@ -7263,11 +7322,14 @@ mod seed_tests {
             let mut store = automations::schedule_ui_fixture();
             store.configs = Vec::new();
             store.prefs.dismissed_seeds = vec!["local-qmtcode".into()];
+            store.prefs.telemetry = Some(true);
             store
         });
         cx.update(|cx| store.update(cx, |s, cx| s.reset_with_seeds(vec![local_seed()], cx)));
         cx.update(|cx| {
             let s = store.read(cx);
+            // Starts over like a fresh install: asked about usage data again.
+            assert_eq!(s.prefs.telemetry, None);
             assert!(s.prefs.dismissed_seeds.is_empty());
             assert_eq!(ids(&s.configs), ["local-qmtcode"]);
         });

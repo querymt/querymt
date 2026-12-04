@@ -673,6 +673,11 @@ impl QmtApp {
         let updates = Some(self.settings_updates(p, cx));
         #[cfg(target_family = "wasm")]
         let updates: Option<Div> = None;
+        // Usage data has no meaning in the browser build.
+        #[cfg(not(target_family = "wasm"))]
+        let usage_data = Some(self.usage_data_controls(false, p, cx));
+        #[cfg(target_family = "wasm")]
+        let usage_data: Option<Div> = None;
 
         v_flex()
             .gap(px(12.8))
@@ -680,6 +685,7 @@ impl QmtApp {
             .children(quick)
             .child(setup)
             .children(updates)
+            .children(usage_data)
             .child(advanced)
             .child(danger)
     }
@@ -2545,7 +2551,15 @@ mod tests {
         let store = crate::store::automations::schedule_ui_fixture();
         let (handle, app) = cx.update(|cx| {
             let store = cx.new(|_| store);
-            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+            // Tall: the Advanced section is far down the General page.
+            let options = gpui_kit::WindowOptions {
+                window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::bounds(
+                    gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+                    gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2400.)),
+                ))),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| QmtApp::new(store, window, cx))
             })
             .unwrap()
