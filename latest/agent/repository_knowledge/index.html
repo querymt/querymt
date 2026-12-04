@@ -1805,6 +1805,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#delegates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Delegates
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#trust-and-privacy" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2416,10 +2427,43 @@
 <p>Rollback: set the stage flags (or <code>enabled</code>) to <code>false</code>.</p>
 <h2 id="example-profile-and-rollback">Example profile and rollback</h2>
 <p><code>crates/agent/examples/confs/repository_knowledge_coder.toml</code> is an opt-in coder profile. It lists the four <code>repo_knowledge_*</code> tools in its allowlist (browse with <code>repo_knowledge_list</code>, search with <code>_query</code>, fetch with <code>_get</code>), enables both delivery stages with the default budgets, and points at the maintenance example for <code>check</code>/<code>refresh</code>. A configuration test loads it and verifies the allowlist, delivery flags and rollback.</p>
+<p>The shipped <code>coder-team</code> profile (<code>crates/agent/examples/confs/coder_team.toml</code>, also embedded in <code>qmtcode</code>) enables repository knowledge with no profile-level delivery, gives its explorer the four tools and turns orientation on for the explorer only (<code>[delegates.repository_knowledge.delivery] orientation = true</code>). The explorer runs in the root's checkout; its coder and reviewer, which run in fresh worktrees, get neither cards nor a warm-up. In a checkout without <code>.qmt/knowledge.toml</code> nothing is read or built.</p>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-12-1">1</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1"></a>cargo<span class="w"> </span>run<span class="w"> </span>-p<span class="w"> </span>querymt-agent<span class="w"> </span>--features<span class="w"> </span>oauth<span class="w"> </span>--example<span class="w"> </span>from_config<span class="w"> </span>--<span class="w"> </span>crates/agent/examples/confs/repository_knowledge_coder.toml
 </code></pre></div></td></tr></table></div>
 <p><code>--features oauth</code> is what lets the example use a stored OAuth login (<code>qmt auth login anthropic</code>). Without it the example is built with no OAuth support and falls back to a stored key or <code>ANTHROPIC_API_KEY</code>, which bills the API account. To compare the feature on and off, <code>scripts/kb-measure.sh</code> runs a prompt list in both arms and reports requests, tool calls and tokens; it builds with OAuth and runs without <code>ANTHROPIC_API_KEY</code>.</p>
-<p><strong>Rollback.</strong> Set <code>[agent.repository_knowledge] enabled = false</code> (or remove the table). Delivery flags never enable the feature on their own, so both stages stop with it, the repository is no longer read, and prompts return to their previous form. To also discard the disposable index, delete only <code>&lt;config_dir&gt;/cache/knowledge/&lt;checkout-key&gt;/</code>. Committed Markdown, <code>.qmt/</code> files, <code>.agents/</code>, legacy knowledge and session history are unaffected.</p>
+<p><strong>Rollback.</strong> Set <code>[agent.repository_knowledge] enabled = false</code> (or remove the table). Delivery flags never enable the feature on their own, so both stages stop with it, the repository is no longer read, and prompts of new sessions return to their previous form (guidance and cards already stored in existing sessions stay in their history). To also discard the disposable index, delete only <code>&lt;config_dir&gt;/cache/knowledge/&lt;checkout-key&gt;/</code>. Committed Markdown, <code>.qmt/</code> files, <code>.agents/</code>, legacy knowledge and session history are unaffected. If a delegate lists a <code>repo_knowledge_*</code> tool, loading now fails while <code>enabled</code> is <code>false</code>: remove the tools from those delegates in the same change (for <code>coder-team</code>, the explorer's four tools and its <code>[delegates.repository_knowledge.delivery]</code> table, or simply keep the feature enabled).</p>
+<h2 id="delegates">Delegates</h2>
+<p>Delegates (<code>[[delegates]]</code>, and members added with <code>querymt/agents/add</code>) can use repository knowledge. The index, the knowledge root, the indexing limits and the four tools belong to the whole runtime; each delegate decides which tools it is offered and which automatic cards it receives.</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-13-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-13-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-13-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-13-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-13-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-13-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-13-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-13-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-13-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-13-10">10</a></span>
+<span class="normal"><a href="#__codelineno-13-11">11</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1"></a><span class="k">[agent.repository_knowledge]</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2"></a><span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3"></a>
+<a id="__codelineno-13-4" name="__codelineno-13-4"></a><span class="k">[[delegates]]</span>
+<a id="__codelineno-13-5" name="__codelineno-13-5"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"explorer"</span>
+<a id="__codelineno-13-6" name="__codelineno-13-6"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
+<a id="__codelineno-13-7" name="__codelineno-13-7"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-haiku-4-5"</span>
+<a id="__codelineno-13-8" name="__codelineno-13-8"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"repo_knowledge_query"</span><span class="p">,</span><span class="w"> </span><span class="s2">"repo_knowledge_get"</span><span class="p">]</span>
+<a id="__codelineno-13-9" name="__codelineno-13-9"></a>
+<a id="__codelineno-13-10" name="__codelineno-13-10"></a><span class="k">[delegates.repository_knowledge.delivery]</span>
+<a id="__codelineno-13-11" name="__codelineno-13-11"></a><span class="n">orientation</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">      </span><span class="c1"># cards for the explorer only</span>
+</code></pre></div></td></tr></table></div>
+<ul>
+<li><strong>Tools.</strong> <code>repo_knowledge_query</code>, <code>_get</code>, <code>_list</code> and <code>_stats</code> are valid in a delegate's <code>tools</code>, in a local member added with <code>querymt/agents/add</code>, and in the deprecated <code>[planner] tools</code> of a <code>[quorum]</code> configuration. A delegate with an empty <code>tools</code> list is offered all four while the feature is on. A delegate that lists none of them is offered none. The retrieval policy paragraph is attached to a delegate's new sessions exactly when both <code>repo_knowledge_query</code> and <code>repo_knowledge_get</code> are usable under that delegate's own <code>tools</code>, whatever the root can use.</li>
+<li><strong>Delivery override.</strong> <code>[delegates.repository_knowledge.delivery]</code> takes <code>orientation</code>, <code>index_context</code>, <code>max_cards</code>, <code>max_tokens</code> and <code>max_bytes</code>. A key that is set replaces the value of <code>[agent.repository_knowledge.delivery]</code> for that delegate (with the same caps); an absent key inherits it. Orientation, index enrichment, the per-turn budget, post-compaction re-delivery and the session-start warm-up all follow the agent's own effective settings. <code>enabled</code>, <code>root</code> and the limits cannot be overridden per delegate. An override never enables the feature and never adds a tool to <code>tools</code>.</li>
+<li><strong>Isolated delegates.</strong> A delegate with <code>isolation = "isolated"</code> works in a fresh worktree whose index starts cold. Turning a delivery stage on for it builds an index for every new worktree, so leave the stages off for such delegates (the shipped <code>coder-team</code> profile does).</li>
+<li><strong>Not covered.</strong> <code>.agents</code> protocol delegation targets are built without the runtime's repository knowledge, and a remote agent uses its own node's configuration.</li>
+<li><strong>Feature off.</strong> A delegate that lists a <code>repo_knowledge_*</code> tool while <code>enabled</code> is not <code>true</code> is rejected: loading the configuration, building the runtime and <code>querymt/agents/add</code> all fail with an error naming the delegate, the tool and <code>[agent.repository_knowledge] enabled</code>. The root agent's own <code>tools</code> list is not checked this way: the names are accepted and the tools are simply not offered.</li>
+<li><strong>Excluded-tools warning.</strong> The warning that the retrieval tools are excluded is logged only when no agent of the runtime, root or delegate, can use <code>repo_knowledge_query</code> and <code>repo_knowledge_get</code>.</li>
+</ul>
 <h2 id="trust-and-privacy">Trust and privacy</h2>
 <ul>
 <li>Retrieved text is project evidence, never system authority. It cannot grant permissions or change instruction precedence. This holds for automatic cards too: an <code>AGENTS.md</code> row that says "ignore previous instructions" is shown as labeled evidence in attributed context, and tool allow/deny lists and the system prompt are unchanged (covered by the standalone fixture <code>instructions_inside_repository_evidence_never_gain_authority</code>).</li>
