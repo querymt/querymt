@@ -6,6 +6,13 @@
 #   AGENT_FEATURES   = dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote
 #   RUNTIME_FEATURES = remote,oauth,plugin-loaders,api
 #
+# Every `t-*` alias (except `t-gpui`, which runs the bin target) passes `--lib --tests`
+# like CI. Without it Cargo's test build also compiles the plain library for doctests,
+# which nextest never runs, and for `t-agent` every example. The list of tests is the
+# same; nextest never ran the example tests, which have their own command (the one
+# CI uses):
+#   cargo nextest run -p querymt-agent --example repository_knowledge --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote
+#
 # `dashboard-server` covers the dashboard server code with a placeholder page, so
 # t-agent/cl-agent never build the wasm UI and need no QMT_UI_DIST. The real
 # `dashboard` feature (embedded QueryMT Desktop web) is built by
@@ -14,14 +21,14 @@
 #   cargo t-agent --no-run
 
 [alias]
-t-agent = "nextest run -p querymt-agent --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
-t-runtime = "nextest run -p querymt-agent-runtime --features remote,oauth,plugin-loaders,api"
-t-services = "nextest run -p querymt-agent-services"
-t-sqlite = "nextest run -p querymt-agent-sqlite"
-t-knowledge = "nextest run -p querymt-agent-knowledge"
-t-index = "nextest run -p querymt-agent-index"
-t-protocol = "nextest run -p querymt-agent-protocol-types --features test-support"
-t-core = "nextest run -p querymt-agent-core"
+t-agent = "nextest run -p querymt-agent --lib --tests --features dashboard-server,oauth,zbus-secret-service,systemd-credentials,remote"
+t-runtime = "nextest run -p querymt-agent-runtime --lib --tests --features remote,oauth,plugin-loaders,api"
+t-services = "nextest run -p querymt-agent-services --lib --tests"
+t-sqlite = "nextest run -p querymt-agent-sqlite --lib --tests"
+t-knowledge = "nextest run -p querymt-agent-knowledge --lib --tests"
+t-index = "nextest run -p querymt-agent-index --lib --tests"
+t-protocol = "nextest run -p querymt-agent-protocol-types --lib --tests --features test-support"
+t-core = "nextest run -p querymt-agent-core --lib --tests"
 # QueryMT Desktop (crates/querymt-gpui): its tests live in the bin target.
 t-gpui = "nextest run -p querymt-gpui --bins"
 # Run QueryMT Desktop as an optimized build (Cargo's default release profile:
