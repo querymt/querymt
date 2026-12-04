@@ -134,7 +134,9 @@ The state of a run is split by mutability in `crates/agent-runtime/src/agent/exe
   `Turn::new` and nothing run-scoped is reachable from another session or a later run.
 - The model is not run state: it never changes. It is `TurnEnv::model`, resolved by
   `execution::resolve_model` (`stage.rs`) under the `provider_init` retry, cancellable while
-  it waits; `Run` holds only the middleware stack and the event receiver. Capabilities are
+  it waits and while the provider opens (the synchronous `from_config` runs on a blocking
+  thread, see `open_provider` in `session/provider.rs`, so a cancel is seen without waiting
+  for a model load); `Run` holds only the middleware stack and the event receiver. Capabilities are
   read from `env.model.profile` at every place in the run loop, never from the provider.
 - `SessionRuntime` keeps only session-scoped caches and grants (session grants, MCP tool
   state, accounting, cache prefix) behind short synchronous locks.
