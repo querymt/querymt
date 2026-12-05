@@ -84,7 +84,10 @@ const PICKER_CHROME: f32 = HEADER_HEIGHT + 52. + 24.;
 const PICKER_ROW: f32 = 46.;
 /// Corners of a row or card of the list: the panel's, less the inset the
 /// list keeps from its edge, so the corners stay concentric.
-const ROW_RADIUS: f32 = chrome::RADIUS - 8.;
+const ROW_RADIUS: f32 = Density::HUD_SURFACE_RADIUS;
+/// Corners of a control or chip: the buttons of the header, the labels of the
+/// bar. Every surface and control of the panel takes one of these two.
+const CONTROL_RADIUS: f32 = Density::HUD_CONTROL_RADIUS;
 /// Height of a live session's bar.
 const BAR: f32 = 4.;
 /// Width of the bar at the end of a list row.
@@ -1828,7 +1831,7 @@ impl QuickPanel {
             .flex_none()
             .size(px(30.))
             .justify_center()
-            .rounded(px(8.))
+            .rounded(px(CONTROL_RADIUS))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .tooltip(move |window, cx| match &key {
@@ -1896,7 +1899,7 @@ impl QuickPanel {
                     .h(px(30.))
                     .px_2()
                     .gap_1p5()
-                    .rounded(px(8.))
+                    .rounded(px(CONTROL_RADIUS))
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.card_hover))
                     .child(
@@ -1983,7 +1986,7 @@ impl QuickPanel {
                 .h(kit::rpx(LABEL_HEIGHT))
                 .px(px(LABEL_PAD))
                 .items_center()
-                .rounded(px(6.))
+                .rounded(px(CONTROL_RADIUS))
                 .text_xs()
                 .text_color(p.muted)
                 .when(pending, |el| el.opacity(0.6))
@@ -2613,7 +2616,7 @@ impl QuickPanel {
                 .gap_1()
                 .px(px(LABEL_PAD))
                 .items_center()
-                .rounded(px(6.))
+                .rounded(px(CONTROL_RADIUS))
                 .text_color(p.muted)
                 .cursor_pointer()
                 .hover(move |s| s.bg(chip_fill).text_color(hover_text))
@@ -3081,12 +3084,18 @@ impl Render for QuickPanel {
         let p = self.hud(cx);
         let s = self.chrome.surfaces(&p);
         let session = self.pane.read(cx).session().is_some();
+        let bar_lines = bar_max_lines(
+            self.display_height(window, cx),
+            kit::rem_scale(cx),
+            self.error.is_some(),
+        );
         self.pane.update(cx, |pane, cx| {
             // The user's accent can change while the panel is open; this only
             // notifies the pane when the colours differ.
             pane.set_palette(Some(p), cx);
-            // Alone, the input is a bar of one line.
-            pane.set_composer_bar(!session, cx);
+            // Alone, the input is a bar of one line that grows with what is
+            // typed, as far as the window can.
+            pane.set_composer_bar(!session, bar_lines, cx);
         });
         // The panel's own area: the window less the frame drawn around it.
         let (viewport, frame) = (window.viewport_size(), chrome::frame(window));
@@ -3312,6 +3321,23 @@ pub(super) fn open_scale(t: f32) -> f32 {
         // Zero at both ends: quick off the arrival, slow into rest.
         1. - OPEN_BUMP * BUMP_NORM * (std::f32::consts::PI * v).sin() * (1. - v)
     }
+}
+
+/// Room an error above the bar may take, in design px: a wrapped line or two.
+const ERROR_ROOM: f32 = 44.;
+
+/// How many lines the bar of a new quick chat may grow to on a display
+/// `display` px tall: as many as fit under the same cap the window is held to
+/// ([`fitted_height`]), less the root's border and an error shown above the
+/// bar. Past it the input scrolls instead of the text running out of the
+/// window. At least one line.
+pub(super) fn bar_max_lines(display: f32, scale: f32, error: bool) -> usize {
+    // The root's border, top and bottom.
+    const BORDER: f32 = 2.;
+    let cap = (display * DISPLAY_SHARE).clamp(MIN_HEIGHT, MAX_HEIGHT);
+    let error = if error { ERROR_ROOM * scale } else { 0. };
+    let room = cap - BORDER - BAR_HEIGHT * scale - error;
+    1 + (room / (BAR_LINE * scale)).floor().max(0.) as usize
 }
 
 /// The window height for a transcript `overflow` px taller than its

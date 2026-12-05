@@ -71,6 +71,8 @@ pub(crate) struct SessionPane {
     pub(super) palette: Option<Palette>,
     /// Lines the empty composer is tall (see `set_composer_bar`).
     rest_lines: usize,
+    /// Lines the composer grows to before it scrolls (see `set_composer_bar`).
+    max_lines: usize,
     /// The session shown. The strong handle is what keeps it open.
     pub(super) session: Option<Entity<OpenSession>>,
     /// Delegated sessions left to return to, nearest last.
@@ -201,6 +203,7 @@ impl SessionPane {
             glass: false,
             palette: None,
             rest_lines: min_lines,
+            max_lines,
             session: None,
             back: Vec::new(),
             prompt,
@@ -328,20 +331,34 @@ impl SessionPane {
     }
 
     /// A host that shows the composer's input alone, as a bar, asks for one
-    /// line at rest (`bar`); otherwise it rests at the density's lines. Either
-    /// way it grows to the density's limit.
+    /// line at rest (`bar`); otherwise it rests at the density's lines. A bar
+    /// grows to `bar_max_lines`, which the host sizes to the room it has (a
+    /// long prompt must not stop at the density's limit while the window
+    /// could still grow); otherwise the composer grows to the density's limit.
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // used by the desktop-only quick panel
-    pub(crate) fn set_composer_bar(&mut self, bar: bool, cx: &mut Context<Self>) {
-        let lines = if bar {
-            1
+    pub(crate) fn set_composer_bar(
+        &mut self,
+        bar: bool,
+        bar_max_lines: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let (rest, max) = if bar {
+            (1, bar_max_lines.max(1))
         } else {
-            self.density.composer_lines().0
+            self.density.composer_lines()
         };
-        if std::mem::replace(&mut self.rest_lines, lines) != lines {
-            let max = self.density.composer_lines().1;
+        if (self.rest_lines, self.max_lines) != (rest, max) {
+            self.rest_lines = rest;
+            self.max_lines = max;
             self.prompt
-                .update(cx, |input, cx| input.set_auto_grow(lines, max, cx));
+                .update(cx, |input, cx| input.set_auto_grow(rest, max, cx));
         }
+    }
+
+    /// Lines the composer grows to before it scrolls.
+    #[cfg(test)]
+    pub(crate) fn max_lines_for_test(&self) -> usize {
+        self.max_lines
     }
 
     /// The colours the pane paints with: its own, else the app's.

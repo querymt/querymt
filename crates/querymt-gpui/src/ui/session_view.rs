@@ -250,6 +250,39 @@ impl Density {
             Self::Compact => (1, 6),
         }
     }
+
+    /// Corner radius of a surface that sits straight on the quick panel: its
+    /// session rows and cards, the composer, a message bubble. The panel's
+    /// 20 px less the 8 px its list rows are inset by, so the corners stay
+    /// concentric with the panel's.
+    pub(crate) const HUD_SURFACE_RADIUS: f32 = 12.;
+    /// Corner radius of a control or chip on the quick panel: its buttons,
+    /// labels, mode name and tool chips.
+    pub(crate) const HUD_CONTROL_RADIUS: f32 = 8.;
+
+    /// Corner radius of the composer's box.
+    fn composer_radius(self) -> f32 {
+        match self {
+            Self::Comfortable => 18.,
+            Self::Compact => Self::HUD_SURFACE_RADIUS,
+        }
+    }
+
+    /// Corner radius of the user's message bubble.
+    fn bubble_radius(self) -> f32 {
+        match self {
+            Self::Comfortable => 14.,
+            Self::Compact => Self::HUD_SURFACE_RADIUS,
+        }
+    }
+
+    /// Corner radius of a tool call's row, and of a chip.
+    fn chip_radius(self) -> f32 {
+        match self {
+            Self::Comfortable => 8.,
+            Self::Compact => Self::HUD_CONTROL_RADIUS,
+        }
+    }
 }
 /// Hover group of a tool row (status ↔ chevron swap).
 const TOOL_ROW_GROUP: &str = "tool-row";
@@ -2561,9 +2594,7 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
         .gap_2()
         .px_1p5()
         .min_h(px(if rc.density.is_compact() { 26. } else { 29. }))
-        .when(!attached, |el| {
-            el.rounded(px(if rc.density.is_compact() { 10. } else { 8. }))
-        })
+        .when(!attached, |el| el.rounded(px(rc.density.chip_radius())))
         .when(chip, |el| el.bg(p.chip).max_w_full())
         // Open + attached: the row becomes the card's header strip.
         .when(attached, |el| {
@@ -3480,11 +3511,7 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
                                             .min_w_0()
                                             .px_3p5()
                                             .py(px(if rc.density.is_compact() { 6. } else { 8. }))
-                                            .rounded(px(if rc.density.is_compact() {
-                                                18.
-                                            } else {
-                                                14.
-                                            }))
+                                            .rounded(px(rc.density.bubble_radius()))
                                             .bg(p.accent_dim),
                                         rc.density,
                                     )
@@ -4987,7 +5014,7 @@ impl SessionPane {
             .h(px(24.))
             .px_2()
             .items_center()
-            .rounded(px(6.))
+            .rounded(px(Density::HUD_CONTROL_RADIUS))
             .text_xs()
             .text_color(p.muted)
             .cursor_pointer()
@@ -6024,7 +6051,7 @@ impl SessionPane {
             .when(!compact, |el| el.pt_1().pb_2())
             .px_2()
             .gap_1p5()
-            .rounded(px(if compact { 22. } else { 18. }))
+            .rounded(px(self.density.composer_radius()))
             .bg(if compact && self.glass {
                 p.chip
             } else {

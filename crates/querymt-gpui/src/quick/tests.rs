@@ -584,7 +584,9 @@ fn a_session_view_can_be_shown_without_the_main_window(cx: &mut TestAppContext) 
 // ---- motion, glow and height (design D13, D14) ------------------------------
 
 use super::edge::{EdgeColours, EdgeError, EdgeLight, EdgeState, MOTION, Show};
-use super::panel::{BAR_HEIGHT, MIN_HEIGHT, fitted_height, open_opacity, open_scale};
+use super::panel::{
+    BAR_HEIGHT, MIN_HEIGHT, bar_max_lines, fitted_height, open_opacity, open_scale,
+};
 
 /// Render the panel's window until its layout and resizes settle.
 fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
@@ -693,6 +695,46 @@ fn a_conversation_shown_in_the_bar_gets_room_for_a_turn() {
     // The bar grows with what it shows (more lines, an error), exactly: it
     // sits on the bottom edge, so spare height would be a gap above it.
     assert_eq!(fitted_height(BAR_HEIGHT, 0., 91., 1000., false, 1.), 91.);
+}
+
+// quick-panel / Long prompt in the bar: the lines the bar may grow to follow
+// the room the window has, not the conversation composer's limit.
+#[test]
+fn the_bar_grows_to_the_room_the_display_gives_it() {
+    // 70 % of a 1000 px display is 700: the bar's 64 less the border leaves
+    // room for 24 more 26 px lines.
+    assert_eq!(bar_max_lines(1000., 1., false), 25);
+    // More than the conversation composer's six.
+    assert!(bar_max_lines(1000., 1., false) > 6);
+    // An error above the bar takes some of it.
+    assert!(bar_max_lines(1000., 1., true) < bar_max_lines(1000., 1., false));
+    // The window's own cap holds on a big display.
+    assert_eq!(
+        bar_max_lines(4000., 1., false),
+        bar_max_lines(2000., 1., false)
+    );
+    // A small display still has the compact height: the cap is never below it.
+    assert_eq!(
+        bar_max_lines(100., 1., false),
+        bar_max_lines(300., 1., false)
+    );
+    // At least one line, whatever the scale.
+    assert!(bar_max_lines(0., 8., true) >= 1);
+    // The room is counted in the same px the lines are drawn in.
+    assert!(bar_max_lines(1000., 2., false) < bar_max_lines(1000., 1., false));
+}
+
+// quick-panel / Looks like a HUD: one radius for surfaces and one for controls,
+// both concentric with the panel's.
+#[test]
+fn surfaces_and_controls_take_one_radius_each() {
+    use crate::ui::Density;
+    // A surface on the panel is the panel's corner less the inset of its rows.
+    assert_eq!(Density::HUD_SURFACE_RADIUS, super::chrome::RADIUS - 8.);
+    const {
+        assert!(Density::HUD_CONTROL_RADIUS < Density::HUD_SURFACE_RADIUS);
+        assert!(Density::HUD_SURFACE_RADIUS < super::chrome::RADIUS);
+    }
 }
 
 // quick-panel / Opens with motion
@@ -2877,6 +2919,41 @@ fn the_bars_labels_lie_on_one_line_under_the_input(cx: &mut TestAppContext) {
     let picker = bounds_of(cx, window, "quick-picker-toggle").expect("picker button");
     assert!(picker.left() >= labels[3].right());
     assert!((centre_y(picker) - centre_y(labels[0])).abs() <= 1.);
+}
+
+// quick-panel / Long prompt in the bar: a prompt of many lines grows the
+// bar, and the window with it, well past the composer's six lines.
+#[gpui_kit::test]
+fn a_long_prompt_grows_the_bar_past_six_lines(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let (window, panel) = rig.open_panel(cx);
+    finish_opening(cx, window);
+    panel.update(cx, |p, _| p.set_display_height_for_test(1000.));
+    settle(cx, window);
+    let bar_at_rest = bounds_of(cx, window, "quick-bar").expect("the bar");
+
+    let lines = (1..=12)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    type_draft(cx, window, &panel, &lines);
+    settle(cx, window);
+    settle(cx, window);
+    let max = panel.read_with(cx, |p, cx| p.pane_for_test().read(cx).max_lines_for_test());
+    assert!(max > 12, "the bar may grow to the room, got {max}");
+    // Twelve lines of 26 px, not six: the bar is far taller than the six
+    // lines the conversation's composer stops at.
+    let bar = bounds_of(cx, window, "quick-bar").expect("the bar");
+    let six = f32::from(bar_at_rest.size.height) + 5. * 26.;
+    assert!(
+        f32::from(bar.size.height) > six + 26.,
+        "the bar grew past six lines, got {:?}",
+        bar.size.height
+    );
+    // And the window followed it, within its cap.
+    let height = panel_height(cx, &panel);
+    assert!(height >= f32::from(bar.size.height), "room for the bar");
+    assert!(height <= 700., "within the cap, got {height}");
 }
 
 // quick-panel / Long prompt in the bar: a long draft keeps the input's full
