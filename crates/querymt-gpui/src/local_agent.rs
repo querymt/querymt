@@ -67,13 +67,116 @@ pub(crate) fn available_with_suffix(
             .is_some()
 }
 
+/// Whether a `qmtcode` is bundled with the app. Only that copy is known to
+/// be built with mesh support, so only it gets the Mesh page's switch.
+pub(crate) fn bundled_available() -> bool {
+    let exe = std::env::current_exe().ok();
+    bundled_available_with_suffix(exe.as_deref(), std::env::consts::EXE_SUFFIX)
+}
+
+fn bundled_available_with_suffix(exe: Option<&Path>, suffix: &str) -> bool {
+    exe.and_then(|exe| bundled_with_suffix(exe, suffix))
+        .is_some()
+}
+
+/// The mesh argument of the bundled agent (`--mesh`).
+const MESH_ARG: &str = "--mesh";
+
+/// Whether the Mesh page may turn mesh on or off for this command line, and
+/// whether it is on now.
+///
+/// Only the plain form the app itself writes is handled: a bare `qmtcode`
+/// (the bundled copy, resolved by [`resolve_program`]) started with `--acp`,
+/// with no quoting and at most a plain `--mesh`. Anything else (`--mesh=addr`,
+/// `--mesh-join`, `--mesh-peer`, `--acp-ws`, a quoted word) is the user's own
+/// command line: the page says so instead of rewriting it.
+pub fn mesh_state(command: &str) -> Option<bool> {
+    mesh_state_with_suffix(command, std::env::consts::EXE_SUFFIX)
+}
+
+fn mesh_state_with_suffix(command: &str, suffix: &str) -> Option<bool> {
+    // Quoting would make the textual rewrite in `with_mesh` ambiguous.
+    if command.contains(['"', '\'', '\\']) {
+        return None;
+    }
+    let mut words = command.split_whitespace();
+    let program = words.next()?;
+    if program != PROGRAM && program != file_name(suffix) {
+        return None;
+    }
+    let args: Vec<&str> = words.collect();
+    // After a bare `--` every word is positional: `--mesh` appended there
+    // would not be an option.
+    if args.contains(&"--") {
+        return None;
+    }
+    // ACP over stdio, and nothing else that starts a mode of its own.
+    if !args.contains(&"--acp") {
+        return None;
+    }
+    if args
+        .iter()
+        .any(|arg| *arg != "--acp" && arg.starts_with("--acp"))
+    {
+        return None;
+    }
+    // Mesh is either off or on through a plain `--mesh`.
+    if args
+        .iter()
+        .any(|arg| *arg != MESH_ARG && arg.starts_with(MESH_ARG))
+    {
+        return None;
+    }
+    // `--mesh` takes an optional address: `--mesh /ip4/..` is the user's own
+    // address, and removing the flag would leave the address behind.
+    if let Some(at) = args.iter().position(|arg| *arg == MESH_ARG)
+        && args.get(at + 1).is_some_and(|next| !next.starts_with('-'))
+    {
+        return None;
+    }
+    match args.iter().filter(|arg| **arg == MESH_ARG).count() {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// `command` with mesh turned on or off. Only call it where [`mesh_state`]
+/// said yes; every other word is left as it was written.
+pub fn with_mesh(command: &str, on: bool) -> String {
+    let mut words: Vec<&str> = command
+        .split_whitespace()
+        .filter(|word| *word != MESH_ARG)
+        .collect();
+    if on {
+        words.push(MESH_ARG);
+    }
+    words.join(" ")
+}
+
 /// Resolve the program of a process agent's command line.
 pub fn resolve_program(
     program: &str,
     exe: Option<&Path>,
     path_var: Option<&OsStr>,
 ) -> Result<Resolved, String> {
+    #[cfg(test)]
+    if HIDE_QMTCODE.with(std::cell::Cell::get) && program == PROGRAM {
+        return Err("qmtcode was not found (hidden by the test).".into());
+    }
     resolve_with_suffix(program, exe, path_var, std::env::consts::EXE_SUFFIX)
+}
+
+#[cfg(test)]
+thread_local! {
+    static HIDE_QMTCODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make a bare `qmtcode` unresolvable on this thread, so a store test that
+/// restarts the agent does not depend on what the machine has installed.
+#[cfg(test)]
+pub(crate) fn hide_qmtcode_for_test() {
+    HIDE_QMTCODE.with(|hide| hide.set(true));
 }
 
 fn resolve_with_suffix(
@@ -247,6 +350,91 @@ mod tests {
             resolve(&l, "qmtcode", &["onpath"]).unwrap().source,
             Source::Bundled
         );
+    }
+
+    #[test]
+    fn the_bundled_copy_is_what_the_mesh_switch_needs() {
+        let l = Layout::new();
+        assert!(!bundled_available_with_suffix(Some(&l.exe()), SUFFIX));
+        // A copy on PATH is not enough: it may be built without mesh.
+        l.touch(&format!("onpath/qmtcode{SUFFIX}"));
+        assert!(!bundled_available_with_suffix(Some(&l.exe()), SUFFIX));
+        l.touch(&format!("usr/bin/qmtcode{SUFFIX}"));
+        assert!(bundled_available_with_suffix(Some(&l.exe()), SUFFIX));
+        assert!(!bundled_available_with_suffix(None, SUFFIX));
+    }
+
+    fn mesh_state(command: &str) -> Option<bool> {
+        mesh_state_with_suffix(command, SUFFIX)
+    }
+
+    #[test]
+    fn a_plain_acp_command_can_be_switched() {
+        assert_eq!(mesh_state("qmtcode --acp"), Some(false));
+        assert_eq!(mesh_state("qmtcode --acp --mesh"), Some(true));
+        assert_eq!(mesh_state("  qmtcode   --acp  "), Some(false));
+        assert_eq!(
+            mesh_state(&format!("qmtcode{SUFFIX} --acp --mesh")),
+            Some(true)
+        );
+        assert_eq!(mesh_state("qmtcode --acp --profile=work"), Some(false));
+        // A flag after `--mesh` is not its value.
+        assert_eq!(
+            mesh_state("qmtcode --acp --mesh --profile=work"),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn anything_but_the_plain_form_is_left_to_the_user() {
+        for command in [
+            "",
+            "other-agent --acp",
+            "/opt/qmt/qmtcode --acp",
+            "qmtcode --acp-ws",
+            "qmtcode --acp-ws=0.0.0.0:42069 --mesh",
+            "qmtcode --mesh",
+            "qmtcode --acp --mesh=/ip4/0.0.0.0/tcp/9001",
+            "qmtcode --acp --mesh-join=qmt://mesh/join/TOKEN",
+            "qmtcode --acp --mesh --mesh-peer=/ip4/127.0.0.1/tcp/9001/p2p/A",
+            "qmtcode --acp --mesh --mesh-no-lan",
+            "qmtcode --acp --mesh --mesh",
+            "qmtcode --acp --mesh /ip4/0.0.0.0/tcp/9001",
+            "qmtcode --acp --",
+            "qmtcode --acp -- --mesh",
+            "qmtcode --acp --profile=\"my profile\"",
+        ] {
+            assert_eq!(mesh_state(command), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn the_switch_only_adds_or_removes_the_mesh_word() {
+        assert_eq!(with_mesh("qmtcode --acp", true), "qmtcode --acp --mesh");
+        assert_eq!(
+            with_mesh("qmtcode --acp --mesh", false),
+            "qmtcode --acp".to_string()
+        );
+        // Already in that state: nothing changes.
+        assert_eq!(
+            with_mesh("qmtcode --acp --mesh", true),
+            "qmtcode --acp --mesh"
+        );
+        assert_eq!(with_mesh("qmtcode --acp", false), "qmtcode --acp");
+        // Other arguments stay, in their order.
+        assert_eq!(
+            with_mesh("qmtcode --acp --mesh --profile=work", false),
+            "qmtcode --acp --profile=work"
+        );
+        assert_eq!(
+            with_mesh("qmtcode --profile=work --acp", true),
+            "qmtcode --profile=work --acp --mesh"
+        );
+        // What it writes is what it reads back.
+        for on in [true, false] {
+            let command = with_mesh("qmtcode --acp", on);
+            assert_eq!(mesh_state(&command), Some(on));
+        }
     }
 
     #[test]

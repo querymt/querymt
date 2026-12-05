@@ -76,6 +76,19 @@ const SIDEBAR_W: f32 = 252.;
 /// Width of the collapsed sidebar rail.
 const RAIL_W: f32 = 56.;
 
+/// `row` as the film harness finds it by element id (the sidebar's Mesh
+/// entry, which a clip clicks).
+#[cfg(test)]
+fn findable(row: Stateful<Div>) -> impl IntoElement {
+    use gpui_kit::test::TestSupportExt as _;
+    row.test_support()
+}
+
+#[cfg(not(test))]
+fn findable(row: Stateful<Div>) -> Stateful<Div> {
+    row
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Start,
@@ -287,6 +300,10 @@ pub struct QmtApp {
     invite_uses: Entity<InputState>,
     /// Mesh page: peer sharing editor (open peer, drafts, limit editor).
     sharing: mesh_sharing::SharingPage,
+    /// Mesh page: a mesh switch of the bundled agent waiting for the user to
+    /// confirm the restart (native only: the browser starts no processes).
+    #[cfg(not(target_family = "wasm"))]
+    confirm_mesh: Option<mesh::MeshConfirm>,
     settings_tab: SettingsTab,
     /// Settings is recording the quick panel's shortcut: the next key
     /// combination becomes it.
@@ -595,6 +612,8 @@ impl QmtApp {
             invite_ttl: "24h",
             invite_uses,
             sharing,
+            #[cfg(not(target_family = "wasm"))]
+            confirm_mesh: None,
             settings_tab,
             #[cfg(not(target_family = "wasm"))]
             quick_recording: false,
@@ -688,6 +707,12 @@ impl QmtApp {
         self.go(Page::Session, cx);
         self.pane
             .update(cx, |pane, cx| pane.focus_composer(window, cx));
+    }
+
+    /// `page` as the sidebar opens it (the film harness).
+    #[cfg(test)]
+    pub(crate) fn show_page_for_test(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.go(page, cx);
     }
 
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -795,6 +820,7 @@ impl QmtApp {
             || self.confirm_session_delete.take().is_some()
             || self.dialog.take().is_some()
             || std::mem::take(&mut self.invite_form)
+            || self.close_mesh_confirm()
             || self.details.take().is_some()
             || self.close_workspace_overlay()
             || (self.page == Page::Mesh && self.sharing.close_editor())
@@ -1223,7 +1249,7 @@ impl QmtApp {
                         &p,
                         cx,
                     ))
-                    .child(self.nav_item(
+                    .child(findable(self.nav_item(
                         Page::Mesh,
                         IconName::Network,
                         "Mesh",
@@ -1236,7 +1262,7 @@ impl QmtApp {
                         }),
                         &p,
                         cx,
-                    ))
+                    )))
                     .child(self.nav_item(
                         Page::Automations,
                         IconName::CalendarClock,

@@ -19,6 +19,8 @@ pub(crate) mod mcp_session;
 pub(crate) mod mcp_tools;
 pub(crate) mod mesh_access;
 mod mesh_live;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod mesh_toggle;
 mod pins;
 mod plans;
 pub(crate) mod plugins;
@@ -2067,6 +2069,17 @@ fn local_qmtcode_seed(
     })
 }
 
+/// Whether two endpoints mean the same agent. A local command line is
+/// compared without the mesh argument the app adds itself
+/// ([`mesh_toggle`]), so turning mesh on never seeds a second local agent.
+fn same_endpoint(a: &Endpoint, b: &Endpoint) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    if let (Endpoint::Process { command: a }, Endpoint::Process { command: b }) = (a, b) {
+        return crate::local_agent::with_mesh(a, false) == crate::local_agent::with_mesh(b, false);
+    }
+    a == b
+}
+
 /// The agents, preferences and first-run flag a start begins with: the saved
 /// state (if any) plus the seeds that are neither already present nor
 /// dismissed.
@@ -2104,7 +2117,7 @@ fn startup_state(
         }
         if !configs
             .iter()
-            .any(|c| c.id == seed.id || c.endpoint == seed.endpoint)
+            .any(|c| c.id == seed.id || same_endpoint(&c.endpoint, &seed.endpoint))
         {
             configs.insert(0, seed);
         }
@@ -2183,6 +2196,15 @@ pub struct AgentsStore {
     /// Self-update: what the last check found and the schedule (native only).
     #[cfg(not(target_family = "wasm"))]
     pub(crate) updates: updates::Updates,
+    /// Mesh switch of the bundled agent: whether there is one, and the
+    /// restart a switch is waiting on (native only).
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) mesh_switch: mesh_toggle::MeshSwitch,
+    /// Local agent processes that were disconnected and may still be running:
+    /// kept here, not with the connection, until each has exited, so a start
+    /// or an install can wait for them (native only).
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) exiting: Vec<(String, transport::Exit)>,
 }
 
 impl AgentsStore {
@@ -2205,6 +2227,10 @@ impl AgentsStore {
             early_commands: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             updates: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            mesh_switch: mesh_toggle::MeshSwitch::new(crate::local_agent::bundled_available()),
+            #[cfg(not(target_family = "wasm"))]
+            exiting: Vec::new(),
             first_run,
         };
         this.save();
@@ -2829,7 +2855,16 @@ impl AgentsStore {
             .filter(|c| c.auto_start)
             .map(|c| c.id.clone())
             .collect();
+        #[cfg(not(target_family = "wasm"))]
+        self.forget_install_marks();
         for id in auto {
+            // The process of the agent before the reset may still be exiting:
+            // the new one starts when it is gone.
+            #[cfg(not(target_family = "wasm"))]
+            if self.still_exiting(&id) {
+                self.connect_after_exit(&id, cx);
+                continue;
+            }
             self.connect(&id, cx);
         }
         cx.notify();
@@ -3169,6 +3204,33 @@ impl AgentsStore {
             return;
         };
         let config_id = config.id.clone();
+        // The old process of this agent holds its mesh identity until it has
+        // exited: no second one is started beside it. Files being replaced by
+        // an install must not be started either. A WebSocket agent has no
+        // process of ours to wait for.
+        #[cfg(not(target_family = "wasm"))]
+        if matches!(config.endpoint, Endpoint::Process { .. }) {
+            let refusal = if self.installing() {
+                Some((
+                    "An update is being installed; the agent starts again when it is done.",
+                    "Not starting: an update is being installed.",
+                ))
+            } else if self.still_exiting(id) {
+                Some((
+                    "The previous process has not exited yet; try again in a moment.",
+                    "Not starting: the previous process has not exited yet.",
+                ))
+            } else {
+                None
+            };
+            if let Some((shown, logged)) = refusal {
+                let rt = self.runtime.entry(id.to_string()).or_default();
+                rt.action_error = Some(shown.into());
+                rt.log_warn(logged);
+                cx.notify();
+                return;
+            }
+        }
         let developer = self.prefs.developer_mode;
         let telemetry = self.telemetry_enabled();
         let target = config.target(telemetry);
@@ -3320,12 +3382,22 @@ impl AgentsStore {
                     .is_some_and(|d| !d.is_null() && d.as_bool() != Some(false));
                 rt.state = ConnState::Connected;
                 rt.connected_at = Some(now_ms());
-                let reconnected = std::mem::take(&mut rt.reconnect_attempt) > 0;
+                #[cfg_attr(target_family = "wasm", allow(unused_mut))]
+                let mut reconnected = std::mem::take(&mut rt.reconnect_attempt) > 0;
                 rt.log(format!(
                     "Initialized {} {}",
                     rt.agent_title.as_deref().unwrap_or("agent"),
                     rt.agent_version.as_deref().unwrap_or("")
                 ));
+                // A mesh switch that restarted this agent is over; the open
+                // sessions were cut off by it like by a dropped connection.
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    reconnected |= s.mesh_restart_done(&id);
+                    // So is an install that stopped the agent: it carries no
+                    // restart record, but cut the sessions off just the same.
+                    reconnected |= s.take_install_reload(&id);
+                }
                 // The live updates of the open sessions were lost with the
                 // old connection: load them again on the new one.
                 s.rebind_sessions(&id, reconnected, cx);
@@ -3336,6 +3408,71 @@ impl AgentsStore {
         if let Some(rt) = self.runtime.get_mut(&config_id) {
             rt.tasks.push(task);
         }
+    }
+
+    /// Disconnect a local agent and keep what tells when its process has
+    /// exited in [`Self::exiting`], so a caller that starts it again (or
+    /// replaces its files) can wait for the old one to go first. Nothing is
+    /// kept when there is no process of ours to wait for.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn stop_process(&mut self, id: &str, cx: &mut Context<Self>) {
+        // Take the signal first: `disconnect` forgets it.
+        if let Some(exit) = self.runtime.get_mut(id).and_then(|rt| rt.exit.take()) {
+            self.exiting.push((id.to_string(), exit));
+        }
+        self.disconnect(id, cx);
+    }
+
+    /// Start agent `id` once the process it had has exited: the old one holds
+    /// the agent's mesh identity, so `connect` would refuse now. The agent
+    /// shows as connecting meanwhile. Any connect or disconnect of the agent in
+    /// between makes this moot (its generation moves on), and a process that
+    /// does not exit in time fails the agent instead.
+    #[cfg(not(target_family = "wasm"))]
+    fn connect_after_exit(&mut self, id: &str, cx: &mut Context<Self>) {
+        let waits: Vec<_> = self
+            .exiting
+            .iter()
+            .filter(|(agent, _)| agent == id)
+            .cloned()
+            .collect();
+        let rt = self.runtime.entry(id.to_string()).or_default();
+        rt.generation += 1;
+        rt.state = ConnState::Connecting;
+        rt.log("Waiting for the previous process to exit…");
+        let generation = rt.generation;
+        let wait = cx
+            .background_executor()
+            .spawn(updates::wait_exits(waits, updates::STOP_TIMEOUT));
+        let id = id.to_string();
+        cx.spawn(async move |this, cx| {
+            let still_running = wait.await;
+            let _ = this.update(cx, |s, cx| {
+                if s.live(&id, generation).is_none() {
+                    return;
+                }
+                if still_running.is_empty() {
+                    s.connect(&id, cx);
+                } else {
+                    s.fail(
+                        &id,
+                        generation,
+                        "The previous process did not exit in time.".into(),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Whether a process of agent `id` that was stopped is still running.
+    /// Forgets the ones that have exited.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn still_exiting(&mut self, id: &str) -> bool {
+        self.exiting.retain(|(_, exit)| !exit.has_exited());
+        self.exiting.iter().any(|(agent, _)| agent == id)
     }
 
     pub fn disconnect(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -3356,6 +3493,11 @@ impl AgentsStore {
             rt.pid = None;
             rt.exit = None;
             rt.log("Disconnected.");
+            // Whatever a mesh switch was waiting for, it is not this agent
+            // coming back (`set_mesh_enabled` records its restart after the
+            // stop).
+            #[cfg(not(target_family = "wasm"))]
+            self.mesh_restart_done(id);
             self.retire_requests(id);
             self.rebind_sessions(id, false, cx);
             cx.notify();
@@ -7059,6 +7201,27 @@ mod seed_tests {
         assert!(seed.auto_start);
         let (configs, ..) = startup_state(None, vec![seed]);
         assert_eq!(ids(&configs), ["local-qmtcode"]);
+    }
+
+    /// Mesh is a word in the local agent's command line: the same agent with
+    /// mesh on must not be seeded a second time, whatever its id.
+    #[test]
+    fn the_local_agent_with_mesh_on_is_not_seeded_again() {
+        let saved = |id: &str| Persisted {
+            configs: vec![AgentConfig {
+                id: id.into(),
+                endpoint: Endpoint::Process {
+                    command: "qmtcode --acp --mesh".into(),
+                },
+                ..local_seed()
+            }],
+            ..Default::default()
+        };
+        let (configs, ..) = startup_state(Some(saved("qmtcode-1700000000000")), vec![local_seed()]);
+        assert_eq!(ids(&configs), ["qmtcode-1700000000000"]);
+        // The seeded agent itself keeps its id when mesh is turned on.
+        let (configs, ..) = startup_state(Some(saved(LOCAL_QMTCODE_ID)), vec![local_seed()]);
+        assert_eq!(ids(&configs), [LOCAL_QMTCODE_ID]);
     }
 
     #[test]

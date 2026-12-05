@@ -3,13 +3,13 @@
   "entries": {
     "row:crates/querymt-gpui/src/local_agent.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/local_agent.rs": "sha256-v1:954843bf0fc5217130791437e7058c72b2e1897850f8e93041254991759957b4"
+        "crates/querymt-gpui/src/local_agent.rs": "sha256-v1:7ed6eeb47d32eb2ca3f79a488e261a6ea577b3191269a91cf46aea04fd8c1d0a"
       },
       "text": "sha256-v1:bf2b793a5cf5f116d2cdcbbad8bb3a170095cb7f939e68ea93cbbc9e3abab826"
     },
     "row:crates/querymt-gpui/src/store/updates.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/updates.rs": "sha256-v1:fc00826547c3a1ca20f55bc903ac261245251485f38ff29eb2a7914e36da2383"
+        "crates/querymt-gpui/src/store/updates.rs": "sha256-v1:5a7c26d99e18970fa025a4e817bbbb05f539b038beee138c2327292b57a9398b"
       },
       "text": "sha256-v1:5769733c3c8bdd407163e5d34cb7a4048259ede7022230b79159e31b32138636"
     },
@@ -161,7 +161,7 @@
         "crates/querymt-gpui/src/update/verify.rs": "sha256-v1:2cb87db7ca14b12c7963db53fd7b8eee401099e4e2b837ca5f5d45aff1632cdd",
         "crates/querymt-gpui/src/usage_data.rs": "sha256-v1:b9f581c7f5f8098d86b47a6143a6794a2aad06399f3942fd319dd4a51a15f829"
       },
-      "text": "sha256-v1:c98ce69949c6b9a07066c15dd577fe9394599c85095f3caeacccedf49f035327"
+      "text": "sha256-v1:c380844449c109603a303da4ba5f0cb79dfbe02c0240aca552862e25af616309"
     },
     "section:[\"Self-update and the bundled qmtcode\",\"Layers\"]": {
       "dependencies": {

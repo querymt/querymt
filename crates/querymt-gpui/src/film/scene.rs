@@ -112,9 +112,75 @@ pub(super) struct OpenSessionCfg {
     pub title: String,
 }
 
+/// A peer of the mesh the restarted bundled agent reports.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MeshNodeCfg {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub active_sessions: u64,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default = "default_node_transport")]
+    pub transport: String,
+}
+
+fn default_node_transport() -> String {
+    "iroh".into()
+}
+
+/// What the bundled agent reports once it runs with `--mesh`: its own mesh
+/// identity and the peers it found.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MeshCfg {
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(default)]
+    pub peer_id: Option<String>,
+    #[serde(default = "default_node_transport")]
+    pub transport: String,
+    #[serde(default)]
+    pub relays: Vec<String>,
+    #[serde(default)]
+    pub nodes: Vec<MeshNodeCfg>,
+    /// Seconds the restarted process takes to answer `initialize`: how long
+    /// the page shows "Turning mesh on…".
+    #[serde(default = "default_restart_delay")]
+    pub restart_delay: f64,
+}
+
+fn default_restart_delay() -> f64 {
+    1.5
+}
+
+/// The page the window opens on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum PageName {
+    Start,
+    Sessions,
+    Agents,
+    Mesh,
+    Settings,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WorldCfg {
+    /// The page the window shows first; with `session`, the session is
+    /// still open (a restart then asks first), just not shown. Omitted: the
+    /// session when there is one, else Start.
+    pub page: Option<PageName>,
+    /// Fixture only: the agent is the bundled local `qmtcode`, started with
+    /// this command line (`qmtcode --acp`). Turning mesh on from the Mesh
+    /// page rewrites it and restarts the agent, which reconnects to a
+    /// scripted one instead of a process.
+    pub process: Option<String>,
+    /// What the agent reports after a restart with `--mesh`; needs `process`.
+    pub mesh: Option<MeshCfg>,
     #[serde(default)]
     pub kind: WorldKind,
     /// `kind = "agent"` only; `$QMT_FILM_AGENT` overrides.
@@ -204,6 +270,9 @@ pub(super) struct RawStep {
     pub after: Option<f64>,
     pub caption: Option<String>,
     pub window: Option<WindowName>,
+    /// `false` on a `click`: the cursor goes there and clicks, but the
+    /// composition does not zoom to it (a click that only navigates).
+    pub zoom: Option<bool>,
 
     pub wait: Option<f64>,
     #[serde(rename = "type")]
@@ -327,6 +396,8 @@ pub(super) struct Step {
     pub action: Action,
     pub window: WindowName,
     pub caption: Option<String>,
+    /// Whether a click is zoomed to (`true` unless the step says `zoom = false`).
+    pub zoom: bool,
     /// Seconds from the start.
     pub start: f64,
     /// Seconds from the start, when a `wait`, `type` or `stream` ends.
@@ -525,6 +596,17 @@ fn resolve(scene: Scene, agent_env: Option<&str>) -> Result<Resolved, String> {
         ),
         WorldKind::Fixture => None,
     };
+    if scene.world.mesh.is_some() && scene.world.process.is_none() {
+        return Err("world: `mesh` needs `process` (the agent that restarts)".into());
+    }
+    if scene.world.process.is_some() && scene.world.kind == WorldKind::Agent {
+        return Err("world: `process` only goes with `kind = \"fixture\"`".into());
+    }
+    if let Some(mesh) = &scene.world.mesh
+        && (!mesh.restart_delay.is_finite() || mesh.restart_delay < 0.0)
+    {
+        return Err("world: `mesh.restart_delay` must be 0 or more seconds".into());
+    }
     if scene.step.is_empty() {
         return Err("scene file: there are no `[[step]]`; an `end` step is required".into());
     }
@@ -568,6 +650,9 @@ fn resolve(scene: Scene, agent_env: Option<&str>) -> Result<Resolved, String> {
                 step_err(index, "end", "`end` must be the last step")
             });
         }
+        if raw.zoom.is_some() && !matches!(action, Action::Click(_)) {
+            return Err(step_err(index, "zoom", "only goes with `click`"));
+        }
         let window = raw.window.unwrap_or_default();
         match action {
             Action::QuickOpen => panel_open = true,
@@ -606,6 +691,7 @@ fn resolve(scene: Scene, agent_env: Option<&str>) -> Result<Resolved, String> {
             action,
             window,
             caption: raw.caption.clone(),
+            zoom: raw.zoom.unwrap_or(true),
             start,
             end,
             frame: to_frame(start, scene.fps),
@@ -932,6 +1018,59 @@ end = true
         assert_eq!(n.params["n"], 3);
         assert!(matches!(&r.steps[2].action, Action::Mark(m) if m.name == "reply"));
         assert!(matches!(&r.steps[3].action, Action::Scroll(s) if s.dy == -200.0));
+    }
+
+    #[test]
+    fn a_bundled_agent_world_is_checked() {
+        let end = "[[step]]\nat = 1.0\nend = true";
+        // The mesh data belongs to the agent that restarts.
+        let e = err(&with_steps(&format!(
+            "[world]\nmesh = {{ hostname = \"h\" }}\n{end}"
+        )));
+        assert!(e.contains("`mesh` needs `process`"), "{e}");
+        let e = err(&with_steps(&format!(
+            "[world]\nkind = \"agent\"\naddress = \"h:1\"\nprocess = \"qmtcode --acp\"\n{end}"
+        )));
+        assert!(e.contains("`process`"), "{e}");
+        let e = err(&with_steps(&format!(
+            "[world]\nprocess = \"qmtcode --acp\"\n[world.mesh]\nrestart_delay = -1\n{end}"
+        )));
+        assert!(e.contains("restart_delay"), "{e}");
+        let e = err(&with_steps(&format!("[world]\npage = \"nowhere\"\n{end}")));
+        assert!(e.contains("nowhere"), "{e}");
+        let r = parse(
+            &with_steps(&format!(
+                "[world]\npage = \"mesh\"\nprocess = \"qmtcode --acp\"\n[world.mesh]\nnodes = [{{ id = \"a\", label = \"thor\" }}]\n{end}"
+            )),
+            None,
+        )
+        .unwrap();
+        assert_eq!(r.scene.world.page, Some(PageName::Mesh));
+        let mesh = r.scene.world.mesh.expect("mesh");
+        assert_eq!(mesh.restart_delay, 1.5);
+        assert_eq!(mesh.nodes[0].transport, "iroh");
+    }
+
+    #[test]
+    fn a_click_can_opt_out_of_the_zoom() {
+        let steps = |first: &str| {
+            with_steps(&format!(
+                "[[step]]\nat = 1.0\n{first}\n[[step]]\nat = 2.0\nend = true"
+            ))
+        };
+        let r = parse(&steps("click = \"a\"\nzoom = false"), None).unwrap();
+        assert!(!r.steps[0].zoom);
+        let r = parse(&steps("click = \"a\""), None).unwrap();
+        assert!(r.steps[0].zoom, "zoom is on unless a click says otherwise");
+        let e = err(&steps("hover = \"a\"\nzoom = false"));
+        assert!(e.contains("zoom") && e.contains("click"), "{e}");
+    }
+
+    #[test]
+    fn the_demo_clip_scenes_parse() {
+        let text = include_str!("../../../../demos/clips/mesh-enable/scene.toml");
+        let r = parse(text, None).unwrap_or_else(|e| panic!("mesh-enable: {e}"));
+        assert_eq!(r.scene.name, "mesh-enable");
     }
 
     fn scene(extra: &str) -> Scene {

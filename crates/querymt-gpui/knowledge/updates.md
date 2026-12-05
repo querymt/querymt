@@ -118,10 +118,20 @@ repository root's `scripts/`; secret `QMT_UPDATE_SIGNING_KEY`; `.github/workflow
 - **No download without consent**: nothing is downloaded before `install_update`. Any
   failure ends in `UpdateState::Failed` with the installed version untouched.
 - Local process agents are stopped first (`AgentsStore::stop_local_agents` waits for each
-  child, off the UI thread, `STOP_TIMEOUT` 20 s): a running `qmtcode` holds its executable
-  open. An agent still running after the timeout stops the install. The stopped agents are
+  child, off the UI thread, `STOP_TIMEOUT` 20 s, through `wait_exits` on one shared
+  deadline): a running `qmtcode` holds its executable open. It also waits on processes an
+  earlier stop left in `AgentsStore::exiting` (for example a Mesh page switch still waiting
+  for its old process), and an agent whose mesh switch was mid-restart counts as having been
+  up, so it is started again with the others. An agent still running after the timeout stops
+  the install. While the state is `Installing` (`AgentsStore::installing`) no local process
+  agent is started (`connect` refuses) and the Mesh page's switch does not restart anything.
+  The stopped agents are
   reconnected when the install fails and when it ends in `ReadyToRestart` (the user keeps
   working until they restart); `restart_to_update` stops them again before relaunching.
+  `reconnect_stopped` also marks each of them in `Updates::reload`: the sessions open on it
+  lost their live updates with the stop, so the first `initialize` after the reconnect
+  reloads them (`take_install_reload`, consumed once; a disconnect does not clear it, and
+  `reset_app_data` does, `forget_install_marks`).
 - `install/macos.rs`: the `self_update` crate swaps the `.app` bundle (stash, rename,
   roll back); our hooks check size/SHA-256 and refuse archives that write outside the
   bundle, then check the staged bundle is complete and signed. `install/appimage.rs`:

@@ -9,7 +9,7 @@
     },
     "row:crates/querymt-gpui/src/store/automations.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/automations.rs": "sha256-v1:f3c3cb967001ba79cff13fc476098ffb972a453b5b4745e51e753b41f33115e0"
+        "crates/querymt-gpui/src/store/automations.rs": "sha256-v1:0a69524731b05c3f27c282ba24d06a5c4a495d79d76d7884b8ad545ceb718766"
       },
       "text": "sha256-v1:31a01176e94e47a705f3284240388c356e6fd2627e5e5c2c6e022f3e36baf308"
     },
@@ -39,7 +39,7 @@
     },
     "row:crates/querymt-gpui/src/store/launch.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:31c157bc179d9e3581919417949b64c760252072674a9f3b460d191a1ed873bc"
+        "crates/querymt-gpui/src/store/launch.rs": "sha256-v1:f7073e65576d0d893fc21e75da0eaf22bd9ae01be1cf8433e98faf03a7c430eb"
       },
       "text": "sha256-v1:e35df6dd6512ffe89eb69bea9e115564473b9a179d862d2a5aae6f473eaa41c8"
     },
@@ -79,6 +79,12 @@
       },
       "text": "sha256-v1:c6c25f6f9601425c8f5589b322c81ebe21deb91abc9339ce1a6a24a508cb4065"
     },
+    "row:crates/querymt-gpui/src/store/mesh_toggle.rs": {
+      "dependencies": {
+        "crates/querymt-gpui/src/store/mesh_toggle.rs": "sha256-v1:a58bcb9a6730d340ddfef1e836e420f74c582c297fdf8b2154447ddb720b56ec"
+      },
+      "text": "sha256-v1:be6600a630eb9e96d138efdbfcd2a6acab80d2659643ac836f39993c68322b6b"
+    },
     "row:crates/querymt-gpui/src/store/pins.rs": {
       "dependencies": {
         "crates/querymt-gpui/src/store/pins.rs": "sha256-v1:aadba2fb5d1e04a36e3d5f2e0ff5750de8007395834853e85a323e4c4ec66310"
@@ -99,7 +105,7 @@
     },
     "row:crates/querymt-gpui/src/store/setup.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store/setup.rs": "sha256-v1:46b769d767349b27034619df47ee0a7264cd7bb6de79aa87e95ad371c8f06c65"
+        "crates/querymt-gpui/src/store/setup.rs": "sha256-v1:29914d02ed38d29a8ce7961c6457baedd0becff9ae98abc1a8c7f39490a90217"
       },
       "text": "sha256-v1:e9f570ade470733cecb37bddda9c55b5c9a220bfeb47680695d2a525545c6423"
     },
@@ -118,80 +124,90 @@
     "section:[\"Agent connections, RPC routing and the store\",\"Connecting\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:061d599fb9f9f508516c6461b232c8cac0fda76df37a5c2a7b267dff357e1ad3",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:ff98a8fb7065cdb9",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:65210f25ef512f95",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
         "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:76622af1d44b05b0",
-        "crates/querymt-gpui/src/transport.rs": "sha256-v1:f66ed7748fe7461c8ea3e30ec1c2729468f843cc65c6054c898a545b9ffe950f"
+        "crates/querymt-gpui/src/transport.rs": "sha256-v1:8fc54b789ef958d582e2009ba64f23496f316a9fa721597c97fb349dd86afb91"
       },
-      "text": "sha256-v1:333439e73923bbeef71ba06e51a1b2b95d38240b6cac58b082d7be19f7b4dc3f"
+      "text": "sha256-v1:7af608cdf47fc102eab3948c50388fd5f167c50559624881894f6bca168f3dab"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Extension calls\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:061d599fb9f9f508516c6461b232c8cac0fda76df37a5c2a7b267dff357e1ad3",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:ff98a8fb7065cdb9",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:65210f25ef512f95",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
         "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:76622af1d44b05b0",
-        "crates/querymt-gpui/src/transport.rs": "sha256-v1:f66ed7748fe7461c8ea3e30ec1c2729468f843cc65c6054c898a545b9ffe950f"
+        "crates/querymt-gpui/src/transport.rs": "sha256-v1:8fc54b789ef958d582e2009ba64f23496f316a9fa721597c97fb349dd86afb91"
       },
       "text": "sha256-v1:56a91dd24e175edee91e5bfe1ff85f15c3bf084ce1982329ae23dcba7ea51916"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Failure and reconnect\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:061d599fb9f9f508516c6461b232c8cac0fda76df37a5c2a7b267dff357e1ad3",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:ff98a8fb7065cdb9",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:65210f25ef512f95",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
         "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:76622af1d44b05b0",
-        "crates/querymt-gpui/src/transport.rs": "sha256-v1:f66ed7748fe7461c8ea3e30ec1c2729468f843cc65c6054c898a545b9ffe950f"
+        "crates/querymt-gpui/src/transport.rs": "sha256-v1:8fc54b789ef958d582e2009ba64f23496f316a9fa721597c97fb349dd86afb91"
       },
-      "text": "sha256-v1:84690beb40ad9eb5e8968d3428b3faf4acf1defdf21a7d37d29b0989e890c61d"
+      "text": "sha256-v1:bdbdef760f391896eb4e3e045af543f7bfb30163f92933ea16ca60855b7bbfdc"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Files\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:061d599fb9f9f508516c6461b232c8cac0fda76df37a5c2a7b267dff357e1ad3",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:ff98a8fb7065cdb9",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:65210f25ef512f95",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
         "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:76622af1d44b05b0",
-        "crates/querymt-gpui/src/transport.rs": "sha256-v1:f66ed7748fe7461c8ea3e30ec1c2729468f843cc65c6054c898a545b9ffe950f"
+        "crates/querymt-gpui/src/transport.rs": "sha256-v1:8fc54b789ef958d582e2009ba64f23496f316a9fa721597c97fb349dd86afb91"
       },
-      "text": "sha256-v1:d3220c06fabe335866db38d35799e9075e53b91528c992711736cb202cfd5bdd"
+      "text": "sha256-v1:9ed18e7834f8bbd299cf286309f2fb00a70a985f2b999dac91765fd0abd16398"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Generations\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:061d599fb9f9f508516c6461b232c8cac0fda76df37a5c2a7b267dff357e1ad3",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:ff98a8fb7065cdb9",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:65210f25ef512f95",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
         "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:76622af1d44b05b0",
-        "crates/querymt-gpui/src/transport.rs": "sha256-v1:f66ed7748fe7461c8ea3e30ec1c2729468f843cc65c6054c898a545b9ffe950f"
+        "crates/querymt-gpui/src/transport.rs": "sha256-v1:8fc54b789ef958d582e2009ba64f23496f316a9fa721597c97fb349dd86afb91"
       },
       "text": "sha256-v1:fdce8a9100ebb813faf56e2665ef774fb4d62a8fadae6792609c7396fdcec492"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Inbound routing (`on_incoming`)\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:061d599fb9f9f508516c6461b232c8cac0fda76df37a5c2a7b267dff357e1ad3",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:ff98a8fb7065cdb9",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:65210f25ef512f95",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
         "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:76622af1d44b05b0",
-        "crates/querymt-gpui/src/transport.rs": "sha256-v1:f66ed7748fe7461c8ea3e30ec1c2729468f843cc65c6054c898a545b9ffe950f"
+        "crates/querymt-gpui/src/transport.rs": "sha256-v1:8fc54b789ef958d582e2009ba64f23496f316a9fa721597c97fb349dd86afb91"
       },
       "text": "sha256-v1:3ff8049c8855c5688b26623014014093da4081c7580629c449de75640f03dd32"
     },
     "section:[\"Agent connections, RPC routing and the store\",\"Persistence\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:061d599fb9f9f508516c6461b232c8cac0fda76df37a5c2a7b267dff357e1ad3",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:ff98a8fb7065cdb9",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:65210f25ef512f95",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
         "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:76622af1d44b05b0",
-        "crates/querymt-gpui/src/transport.rs": "sha256-v1:f66ed7748fe7461c8ea3e30ec1c2729468f843cc65c6054c898a545b9ffe950f"
+        "crates/querymt-gpui/src/transport.rs": "sha256-v1:8fc54b789ef958d582e2009ba64f23496f316a9fa721597c97fb349dd86afb91"
       },
-      "text": "sha256-v1:c20c31ed07dcf5dce458473e05424328faae2d135577d5b0c98f6afbacbe9642"
+      "text": "sha256-v1:bb2e21c0d8a822d40b403450f13fff21291bb58304fb4c5cfb375e58c9f436fd"
+    },
+    "section:[\"Agent connections, RPC routing and the store\",\"The mesh switch of the bundled agent\"]": {
+      "dependencies": {
+        "crates/querymt-gpui/src/rpc.rs": "sha256-v1:061d599fb9f9f508516c6461b232c8cac0fda76df37a5c2a7b267dff357e1ad3",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:65210f25ef512f95",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:76622af1d44b05b0",
+        "crates/querymt-gpui/src/transport.rs": "sha256-v1:8fc54b789ef958d582e2009ba64f23496f316a9fa721597c97fb349dd86afb91"
+      },
+      "text": "sha256-v1:3ed21ad073945982946ab40151fe006bd2ea23035f5f7673706a16c848e69cd8"
     },
     "section:[\"Agent connections, RPC routing and the store\"]": {
       "dependencies": {
         "crates/querymt-gpui/src/rpc.rs": "sha256-v1:061d599fb9f9f508516c6461b232c8cac0fda76df37a5c2a7b267dff357e1ad3",
-        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:ff98a8fb7065cdb9",
+        "crates/querymt-gpui/src/store.rs#AgentsStore::connect": "symbol-v1:65210f25ef512f95",
         "crates/querymt-gpui/src/store.rs#AgentsStore::fail": "symbol-v1:a96b846eb15f215a",
         "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming": "symbol-v1:76622af1d44b05b0",
-        "crates/querymt-gpui/src/transport.rs": "sha256-v1:f66ed7748fe7461c8ea3e30ec1c2729468f843cc65c6054c898a545b9ffe950f"
+        "crates/querymt-gpui/src/transport.rs": "sha256-v1:8fc54b789ef958d582e2009ba64f23496f316a9fa721597c97fb349dd86afb91"
       },
       "text": "sha256-v1:d3eb82c26a6d1135f772224e8b7a563c14e81d0adcac711a8acb0e190e6c0f42"
     }

@@ -815,6 +815,63 @@ impl QmtApp {
             return Some(self.centered(scrim("scrim-delete"), card, cx));
         }
 
+        // Turning mesh on or off restarts the agent: its open sessions lose
+        // their live connection, so they are named before it happens.
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(confirm) = &self.confirm_mesh {
+            let (agent, on, sessions) = (confirm.agent.clone(), confirm.on, confirm.sessions);
+            let name = self
+                .store
+                .read(cx)
+                .config(&agent)
+                .map_or_else(|| "the agent".to_string(), |c| c.name.clone());
+            let card = self
+                .modal_card(&p)
+                .w(px(440.))
+                .child(div().text_lg().font_semibold().child(format!(
+                    "Turn mesh {} and restart {name}?",
+                    if on { "on" } else { "off" }
+                )))
+                .child(div().text_sm().text_color(p.muted).child(format!(
+                    "{sessions} open session{} reconnect{} when the agent is back. A turn \
+                     running now is interrupted.",
+                    if sessions == 1 { "" } else { "s" },
+                    if sessions == 1 { "s" } else { "" },
+                )))
+                .child({
+                    let ok = kit::button("mesh-confirm-ok")
+                        .primary()
+                        .label(if on { "Turn mesh on" } else { "Turn mesh off" })
+                        .debug_selector(|| "mesh-confirm-ok".into())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_mesh_confirm();
+                            this.store
+                                .update(cx, |s, cx| s.set_mesh_enabled(&agent, on, cx));
+                        }));
+                    // A kit button is not found by id; the film harness
+                    // clicks it through this wrapper.
+                    #[cfg(test)]
+                    let ok = {
+                        use gpui_kit::test::TestSupportExt as _;
+                        div().id("mesh-confirm-ok-target").test_support().child(ok)
+                    };
+                    h_flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            kit::button("mesh-confirm-cancel")
+                                .label("Cancel")
+                                .debug_selector(|| "mesh-confirm-cancel".into())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.close_mesh_confirm();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(ok)
+                });
+            return Some(self.centered(scrim("scrim-mesh-switch"), card, cx));
+        }
+
         // New mesh invite: a dialog like Add agent, not an inline form.
         if self.invite_form
             && let Some(agent) = self.store.read(cx).primary_agent()

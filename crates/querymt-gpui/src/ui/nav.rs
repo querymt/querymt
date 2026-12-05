@@ -658,6 +658,7 @@ impl QmtApp {
             || self.worktree.is_some()
             || self.confirm_delete.is_some()
             || self.confirm_session_delete.is_some()
+            || self.mesh_confirm_open()
             || self.dialog.is_some()
             || self.invite_form
             || self.details.is_some()

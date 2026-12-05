@@ -62,6 +62,9 @@ pub(super) struct Event {
     /// When a `type`, `stream` or `wait` ends, in seconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<f64>,
+    /// A click the composition does not zoom to.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_zoom: bool,
 }
 
 impl Event {
@@ -77,6 +80,7 @@ impl Event {
             text: None,
             key: None,
             until: None,
+            no_zoom: false,
         }
     }
 

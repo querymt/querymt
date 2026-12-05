@@ -4,7 +4,73 @@
 
 use serde_json::{Value, json};
 
-use super::scene::{NotifySpec, ToolCall};
+use super::scene::{MeshCfg, NotifySpec, SessionCfg, ToolCall};
+
+/// What a scripted `qmtcode --acp [--mesh]` process answers to `request`
+/// (the bundled agent the app restarts when mesh is switched). It reports
+/// the mesh feature only when its command line has `--mesh`, as the real
+/// agent does, and then the identity and peers of the scene's `mesh`. It
+/// lists the world's sessions, so they survive the restart.
+///
+/// `None` for a request the process does not answer by itself (a prompt, a
+/// new session): those go to the scene's [`FakeAgent`], so a turn after the
+/// restart is scripted by the same `stream` and `end_turn` steps.
+pub(super) fn process_answer(
+    command_line: &str,
+    mesh: Option<&MeshCfg>,
+    sessions: &[SessionCfg],
+    request: &Value,
+) -> Option<Value> {
+    let on = command_line.split_whitespace().any(|word| word == "--mesh");
+    let mesh = mesh.filter(|_| on);
+    Some(match request["method"].as_str().unwrap_or_default() {
+        "initialize" => json!({
+            "protocolVersion": 1,
+            "agentInfo": { "name": "qmtcode", "title": "qmtcode", "version": "0.1.0" },
+            "agentCapabilities": {},
+        }),
+        "_querymt/capabilities" => json!({
+            "methods": [],
+            "features": { "mesh": on },
+        }),
+        "_querymt/mesh/status" => {
+            let m = mesh.cloned();
+            json!({
+                "enabled": on,
+                "peer_id": m.as_ref().and_then(|m| m.peer_id.clone()),
+                "hostname": m.as_ref().and_then(|m| m.hostname.clone()),
+                "known_peer_count": m.as_ref().map_or(0, |m| m.nodes.len()),
+                "transport": m.as_ref().map(|m| m.transport.clone()),
+                "iroh": { "relays": m.iter().flat_map(|m| m.relays.iter())
+                    .map(|url| json!({ "url": url, "connected": true }))
+                    .collect::<Vec<_>>() },
+            })
+        }
+        "_querymt/mesh/nodes" => json!({
+            "nodes": mesh.into_iter().flat_map(|m| m.nodes.iter()).map(|n| json!({
+                "id": n.id,
+                "label": n.label,
+                "active_sessions": n.active_sessions,
+                "capabilities": n.capabilities,
+                "transport": n.transport,
+            })).collect::<Vec<_>>(),
+        }),
+        "_querymt/mesh/listInvites" => json!({ "invites": [] }),
+        "session/list" => json!({
+            "sessions": sessions.iter().map(|s| json!({
+                "sessionId": s.id,
+                "cwd": s.cwd,
+                "title": s.title,
+                "updatedAt": s.updated,
+                "_meta": { "querymt": {
+                    "lifecycle": { "resolved": false, "archived": false },
+                    "runtimeStatus": { "phase": s.phase },
+                } },
+            })).collect::<Vec<_>>(),
+        }),
+        _ => return None,
+    })
+}
 
 /// The run id every scripted notification carries (`_meta.querymt.runId`).
 const RUN: &str = "r1";
@@ -216,6 +282,67 @@ mod tests {
             panic!("session/new is answered");
         };
         assert_eq!(result, &json!({ "sessionId": "q1" }));
+    }
+
+    #[test]
+    fn a_process_reports_mesh_only_with_the_flag() {
+        let mesh: MeshCfg = serde_json::from_value(json!({
+            "hostname": "studio",
+            "peer_id": "p1",
+            "relays": ["https://r/"],
+            "nodes": [{ "id": "n1", "label": "thor", "active_sessions": 2 }],
+        }))
+        .unwrap();
+        let sessions = [SessionCfg {
+            id: "s-1".into(),
+            title: "One".into(),
+            cwd: "/w".into(),
+            updated: String::new(),
+            phase: "idle".into(),
+        }];
+        let ask = |command: &str, method: &str| {
+            process_answer(
+                command,
+                Some(&mesh),
+                &sessions,
+                &request(1, method, json!({})),
+            )
+            .expect("the process answers it")
+        };
+        let caps =
+            |command: &str| ask(command, "_querymt/capabilities")["features"]["mesh"].clone();
+        assert_eq!(caps("qmtcode --acp"), json!(false));
+        assert_eq!(caps("qmtcode --acp --mesh"), json!(true));
+        // Without the flag the agent knows no peers.
+        assert!(
+            ask("qmtcode --acp", "_querymt/mesh/nodes")["nodes"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let nodes = ask("qmtcode --acp --mesh", "_querymt/mesh/nodes");
+        assert_eq!(nodes["nodes"][0]["label"], "thor");
+        assert_eq!(nodes["nodes"][0]["active_sessions"], 2);
+        let status = ask("qmtcode --acp --mesh", "_querymt/mesh/status");
+        assert_eq!(status["enabled"], true);
+        assert_eq!(status["known_peer_count"], 1);
+        assert_eq!(status["iroh"]["relays"][0]["connected"], true);
+        // The sessions are listed as open, so a restart keeps them.
+        let listed = ask("qmtcode --acp --mesh", "session/list");
+        assert_eq!(listed["sessions"][0]["sessionId"], "s-1");
+        assert_eq!(
+            listed["sessions"][0]["_meta"]["querymt"]["lifecycle"]["archived"],
+            false
+        );
+        // A prompt or a new session is the fake agent's, not the process's.
+        for method in ["session/prompt", "session/new", "x/y"] {
+            let asked = request(1, method, json!({}));
+            assert_eq!(
+                process_answer("qmtcode --acp", Some(&mesh), &sessions, &asked),
+                None,
+                "{method}"
+            );
+        }
     }
 
     #[test]

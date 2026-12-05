@@ -173,6 +173,19 @@ test("zoomPlan: no triggers, no zoom", () => {
   assert.deepEqual(zoomPlan([]), []);
 });
 
+test("zoomTriggers: a click marked no_zoom does not zoom", () => {
+  const film = {
+    fps: 30,
+    canvas: { width: 1280, height: 800 },
+    tracks: [{ window: "main", file: "main.mp4", size: [1280, 800] }],
+    events: [
+      { t: 1, kind: "click", window: "main", pct: [10, 20, 10, 10], no_zoom: true },
+      { t: 3, kind: "click", window: "main", pct: [50, 20, 10, 10] },
+    ],
+  };
+  assert.deepEqual(zoomTriggers(film).map((x) => x.t), [3]);
+});
+
 test("zoomTriggers: marks, clicks and typing count; the rest do not", () => {
   const film = {
     fps: 30,

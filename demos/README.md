@@ -46,6 +46,18 @@ Per clip, `film.sh`:
 
 The scene's `name` must equal the clip's folder name.
 
+## The clips
+
+| Clip | Shows |
+|---|---|
+| `prompt-and-reply` | a prompt, and a Markdown reply streaming in |
+| `quick-chat` | the quick panel over a session, sent into the main window |
+| `mesh-enable` | a chat, then Mesh from the sidebar (wide), a zoom in on "Turn mesh on" and its restart confirmation, a zoom out while the agent restarts with `--mesh`, then this machine's mesh identity and its peers |
+
+`mesh-enable` clicks through the app's real mesh switch. Only the restarted `qmtcode` is scripted
+(`world.process` and `[world.mesh]` in its scene), so no process starts and the peers are the same on
+every run; see "The bundled agent and the Mesh page" in `crates/querymt-gpui/knowledge/development.md`.
+
 ## Where things go
 
 | Path | What |
@@ -69,6 +81,7 @@ Everything generated is under `target/`; nothing is committed except the sources
 
 For a click that gets a cursor, a click ring and a zoom, give the step a target (`click = "composer-input"`).
 Typing, hovering and scrolling get a cursor move; only clicks, typing with a known field and `mark` steps zoom.
+A click that only navigates can say `zoom = false` to keep the view wide.
 Typing in the quick panel has no known position yet, so it moves no cursor.
 
 ## Composition variables
