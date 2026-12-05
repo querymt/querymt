@@ -78,7 +78,10 @@ impl AgentsStore {
         let (generation, id) = (rt.generation, id.to_string());
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PINS_DEBOUNCE).await;
-            let listed = fetch_session_pages(&rpc, &id, Some(pinned_scope()), CATALOG_PAGES).await;
+            let listed = super::titles::read_catalog(&this, &id, generation, cx, || {
+                fetch_session_pages(&rpc, &id, Some(pinned_scope()), CATALOG_PAGES)
+            })
+            .await;
             let _ = this.update(cx, |s, cx| {
                 let Some(rt) = s.live(&id, generation) else {
                     return;

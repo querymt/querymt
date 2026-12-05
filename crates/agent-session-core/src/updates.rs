@@ -294,8 +294,14 @@ impl SessionCore {
             SessionUpdate::SessionInfoUpdate(update) => {
                 match update.title {
                     MaybeUndefined::Undefined => {}
-                    MaybeUndefined::Null => self.header.title = None,
-                    MaybeUndefined::Value(title) => self.header.title = Some(title),
+                    MaybeUndefined::Null => {
+                        self.title_observed = true;
+                        self.header.title = None;
+                    }
+                    MaybeUndefined::Value(title) => {
+                        self.title_observed = true;
+                        self.header.title = Some(title);
+                    }
                 }
                 let querymt = update
                     .meta
