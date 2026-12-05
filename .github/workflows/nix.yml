@@ -61,13 +61,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      # No Magic Nix Cache: the GitHub Actions cache throttled it in every job
+      # (hundreds of rate-limit errors per build), so it saved next to nothing,
+      # and the repository's 10 GB cache quota is taken by the Rust test caches.
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
-
-      - name: Enable Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@main
-        with:
-          use-flakehub: false
 
       - name: Check flake
         run: nix flake check
@@ -86,11 +84,6 @@ jobs:
 
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
-
-      - name: Enable Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@main
-        with:
-          use-flakehub: false
 
       - name: Build and smoke-test app
         env:
