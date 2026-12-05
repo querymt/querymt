@@ -124,7 +124,8 @@ impl LocalAgentHandle {
         if store.supports_session_titles() {
             return Ok(self
                 .set_manual_session_title(session_id, title)
-                .await?
+                .await
+                .map_err(AgentError::from)?
                 .updated_at);
         }
         let updated_at = store
@@ -145,14 +146,13 @@ impl LocalAgentHandle {
         &self,
         session_id: &str,
         title: Option<String>,
-    ) -> Result<crate::session::store::SessionTitleState, Error> {
+    ) -> crate::session::error::SessionResult<crate::session::store::SessionTitleState> {
         let mutation = self
             .config
             .provider
             .history_store()
             .set_manual_session_title(session_id, title)
-            .await
-            .map_err(AgentError::from)?;
+            .await?;
         self.config
             .publish_session_title_mutation(session_id, &mutation);
         Ok(mutation.state)

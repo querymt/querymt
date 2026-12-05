@@ -30,6 +30,51 @@ async fn stdio_serves_underscore_prefixed_querymt_methods() {
 }
 
 #[tokio::test]
+async fn invalid_title_mutation_does_not_change_state() {
+    use agent_client_protocol::ErrorCode;
+    use serde_json::json;
+
+    let f = crate::test_utils::TestAgent::new().await;
+    let id = f.create_session().await;
+    let store = f.config.provider.history_store();
+    let previous = store
+        .set_manual_session_title(&id, Some("Original title".into()))
+        .await
+        .unwrap()
+        .state;
+    let mut events = f.handle.subscribe_events();
+    for params in [
+        json!({"sessionId": id}),
+        json!({"sessionId": id, "title": "   "}),
+        json!({"sessionId": id, "title": "two\nlines"}),
+        json!({"sessionId": id, "title": "a".repeat(81)}),
+    ] {
+        let err = call_ext_method(
+            f.handle.as_ref(),
+            wire_request("_querymt/session/setTitle", params),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::INVALID_PARAMS, "{err:?}");
+    }
+    let err = call_ext_method(
+        f.handle.as_ref(),
+        wire_request(
+            "_querymt/session/setTitle",
+            json!({"sessionId": "missing", "title": "Valid title"}),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(i32::from(err.code), -32002, "{err:?}");
+    assert_eq!(
+        store.get_session_title_state(&id).await.unwrap(),
+        Some(previous)
+    );
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn stdio_still_serves_bare_querymt_methods() {
     let f = HandleFixture::new().await;
 

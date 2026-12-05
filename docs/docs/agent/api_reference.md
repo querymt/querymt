@@ -872,6 +872,49 @@ sequenceDiagram
 - **Falling behind.** A connection that falls behind the agent's event stream catches up from the stored plans, which also covers the rewind announcement (a live hint that is not journaled). For each session where it holds a plan (the sessions it was told about, or that it has active), it is sent what changed meanwhile, as `plansChanged` and, where the session is active, as the patch and `plan_update` or `plan_removed`. A session the connection was never told about is not covered: `session/list` reports its plans, and its next `todowrite` is announced. With a store that cannot report plans, the connection forgets what it announced, so the next change is announced again.
 - **Rejected calls.** Plans are projected when the `todowrite` call starts, like `plan_update`, so a call the tool later rejects still changes the listed plan.
 
+### Session titles
+
+On stores that support title mutations, `_querymt/capabilities` lists
+`querymt/session/setTitle` and `querymt/session/regenerateTitle` in `methods`.
+The ACP wire methods have the leading `_`. Both operate on a stored session
+owned by the connected agent, including unloaded sessions. For remote sessions,
+connect directly to the owner; a bookmark does not grant mutation access.
+
+| Wire method | Params | Effect |
+| --- | --- | --- |
+| `_querymt/session/setTitle` | `{"sessionId":"…","title":"A short title"}` or `{"sessionId":"…","title":null}` | Save a manual title or clear the manual override to reveal the generated title or initial-prompt fallback. `title` is required. No model is called. |
+| `_querymt/session/regenerateTitle` | `{"sessionId":"…"}` | Ask the owner's configured title model to replace the effective title. A successful replacement also clears the manual override; failure leaves the title unchanged. |
+
+Titles must be plain single-line text of 1–80 Unicode scalar values after trimming.
+Both methods return `{"title":string|null,"updatedAt":string}`, using the
+effective title and RFC 3339 activity timestamp from the commit. Attached clients
+receive the standard `session_info_update` for committed metadata changes.
+
+Capability advertisement means the store supports the operations, not that a
+title model is configured. Without `[agent.session_title]` on the owning profile,
+manual edits and resets still work; regeneration returns `title_generation_disabled`.
+`automatic = false` disables background generation only.
+
+Invalid params (including missing `title`) use JSON-RPC `-32602`; unknown
+sessions use the existing `-32002` resource-not-found error. A store without
+title support returns `-32601` (method not found). Title-action failures use
+`{"code":-32603,"message":"<actionable explanation>","data":{"code":"<reason>"}}`:
+
+| `error.data.code` | Meaning |
+| --- | --- |
+| `title_remote_session` | The session is a remote bookmark; connect to its owner. |
+| `title_location_conflict` | The session ID is both a local row and a remote bookmark. |
+| `title_generation_disabled` | Configure `[agent.session_title]` on the owner. |
+| `title_no_context` | No eligible visible conversation text was available. |
+| `title_timeout` | Generation exceeded its 15-second deadline. |
+| `title_invalid_result` | The model did not return a valid finished title. |
+| `title_busy` | A job is already running for the session or the title job pool is full. |
+| `title_conflict` | The session was changed or removed before the result could commit. |
+| `title_provider_unavailable` | The configured title model could not be used. |
+| `title_effort_unsupported` | The title provider cannot apply an explicit `reasoning_effort`. |
+| `title_effort_rejected` | The title model rejected the request with the configured effort. |
+| `title_storage_error` | The agent could not read or write the session title state. |
+
 ### Session tool inventory
 
 `querymt/session/tools` tells a client which tools a running session offers the model, where each comes from, which tools are left out and why, and the state of the session's MCP servers. `querymt/session/toolsChanged` tells it when to ask again. Both are listed in `querymt/capabilities` (`methods` and `notifications`).

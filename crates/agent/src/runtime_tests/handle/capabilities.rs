@@ -128,6 +128,8 @@ async fn test_querymt_capabilities_lists_control_surface() {
         "querymt/session/getLifecycle",
         "querymt/session/setLifecycle",
         "querymt/session/setPinned",
+        "querymt/session/setTitle",
+        "querymt/session/regenerateTitle",
         "querymt/auth/status",
         "querymt/auth/start",
         "querymt/auth/complete",
@@ -294,13 +296,36 @@ async fn capabilities_report_session_pins_unsupported_for_default_store() {
     let result = ext_method_json(&handle, "querymt/capabilities", serde_json::json!({})).await;
 
     assert_eq!(result["features"]["session_pins"], false);
-    assert!(
-        !result["methods"]
-            .as_array()
-            .expect("methods array")
-            .iter()
-            .any(|method| method == "querymt/session/setPinned")
-    );
+    let methods = result["methods"].as_array().expect("methods array");
+    for unavailable in [
+        "querymt/session/setPinned",
+        "querymt/session/setTitle",
+        "querymt/session/regenerateTitle",
+    ] {
+        assert!(
+            !methods.iter().any(|method| method == unavailable),
+            "unexpected capability method {unavailable}"
+        );
+    }
+    for (method, params) in [
+        (
+            "querymt/session/setTitle",
+            serde_json::json!({"sessionId": "s", "title": "A title"}),
+        ),
+        (
+            "querymt/session/regenerateTitle",
+            serde_json::json!({"sessionId": "s"}),
+        ),
+    ] {
+        let err = handle
+            .ext_method(crate::acp::protocol::ExtRequest::new(
+                method,
+                raw_params(&params.to_string()),
+            ))
+            .await
+            .expect_err(method);
+        assert_eq!(i32::from(err.code), -32601, "{method}: {err:?}");
+    }
     assert!(
         !result["notifications"]
             .as_array()

@@ -9,7 +9,7 @@ use querymt::chat::{
 use querymt::error::{LLMError, ProviderErrorKind, TransportErrorKind};
 use querymt_agent_core::model::{AgentMessage, MessagePart};
 use querymt_agent_core::protocol::ContentBlock;
-use querymt_agent_core::session::store::GeneratedTitleMode;
+use querymt_agent_core::session::store::{GeneratedTitleMode, SessionTitleState};
 use querymt_agent_services::accounting::{
     AttemptOperation, AttemptPurpose, AttemptRecorder, CycleAccounting, resolve_billing_basis,
     run_attempt,
@@ -42,6 +42,8 @@ pub(crate) enum TitleError {
     InvalidResult,
     #[error("Title generation is busy; try again later")]
     Busy,
+    #[error("The session was renamed or removed while generating its title; refresh and try again")]
+    Conflict,
     #[error(
         "Cannot use the title model; check [agent.session_title] and its provider configuration"
     )]
@@ -54,7 +56,7 @@ pub(crate) enum TitleError {
         "The title model rejected the request with reasoning_effort; check the supported levels for [agent.session_title]"
     )]
     EffortRejected,
-    #[error("Could not read the session or its title accounting state")]
+    #[error("Could not read or write the session title or its accounting state")]
     Storage,
 }
 
@@ -267,8 +269,37 @@ impl TitleJob {
         Ok(())
     }
 
+    pub(crate) async fn replace_from_recent_history(
+        &self,
+        config: &AgentConfig,
+    ) -> Result<SessionTitleState, TitleError> {
+        let store = config.provider.history_store();
+        let previous = timeout_at(
+            self.deadline,
+            store.get_session_title_state(&self.session_id),
+        )
+        .await
+        .map_err(|_| TitleError::Timeout)?
+        .map_err(|_| TitleError::Storage)?
+        .ok_or(TitleError::Conflict)?;
+        let title = self.generate_from_recent_history(config).await?;
+        // Keep the slot through the commit. Do not time out an in-progress write:
+        // it must return whether it committed, so the caller can publish that result.
+        let mutation = store
+            .commit_generated_session_title(
+                &self.session_id,
+                previous.revision,
+                title,
+                GeneratedTitleMode::Replace,
+            )
+            .await
+            .map_err(|_| TitleError::Storage)?
+            .ok_or(TitleError::Conflict)?;
+        config.publish_session_title_mutation(&self.session_id, &mutation);
+        Ok(mutation.state)
+    }
+
     /// Use the owning session's maintenance cycle and stored conversation without loading an actor.
-    #[allow(dead_code, reason = "ACP caller is added in task 3.2")]
     pub(crate) async fn generate_from_recent_history(
         &self,
         config: &AgentConfig,

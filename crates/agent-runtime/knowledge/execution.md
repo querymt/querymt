@@ -97,10 +97,16 @@ local interactive root turn and its original accounting cycle, not the next turn
 query. The job claims the one-shot in storage before inference and commits only at the claimed
 revision; the automatic commit does not change activity time. If no title slot is free when
 the turn finishes, it still spends the claim and dispatches nothing, so a later turn never
-generates instead. The recent-history path uses a
-maintenance accounting cycle. A `session_title` attempt settles before title validation and
-never produces a main-response step or contributes to context occupancy. The title service does
-not add messages or invoke turn hooks or middleware.
+generates instead.
+
+The shared ACP title handlers in `crates/agent-runtime/src/agent/handle/ext_session_ops.rs`
+reject remote bookmarks and location conflicts before selecting the owning profile.
+Manual edits use no model. Regeneration starts a maintenance accounting cycle from bounded
+recent history without loading a session actor. It holds the title job slot until the
+revision-checked replacement commits; only that commit clears the manual override and can
+publish a metadata patch. A `session_title` attempt settles before title validation and never
+produces a main-response step or contributes to context occupancy. The title service does not
+add messages or invoke turn hooks or middleware.
 
 ## Run slot
 

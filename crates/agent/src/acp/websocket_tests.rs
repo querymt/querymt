@@ -3776,6 +3776,190 @@ async fn embedded_concurrent_closes_restore_third_connection_bridge() {
     survivor.close().await;
 }
 
+async fn title_rpc(
+    connection: &super::websocket::EmbeddedAcpConnection,
+    rx: &mut mpsc::Receiver<String>,
+    method: &str,
+    params: serde_json::Value,
+) -> serde_json::Value {
+    connection
+        .receive_json(
+            &serde_json::json!({"jsonrpc": "2.0", "id": method, "method": method, "params": params})
+                .to_string(),
+        )
+        .await
+        .unwrap();
+    embedded_messages_until(rx, |message| message["id"] == method)
+        .await
+        .pop()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn unloaded_local_session_can_be_edited_over_acp() {
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{Value, json};
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    use tokio_util::task::AbortOnDropHandle;
+
+    let fixture = crate::test_utils::TestAgent::new().await;
+    // Created directly in storage: no actor, model, or loaded transcript.
+    let id = fixture.create_session().await;
+    let store = fixture.config.provider.history_store();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/acp/ws", listener.local_addr().unwrap());
+    let app = router(fixture.handle.clone());
+    let _server = AbortOnDropHandle::new(tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    }));
+    let (mut socket, _) = timeout(Duration::from_secs(5), connect_async(&url))
+        .await
+        .unwrap()
+        .unwrap();
+    for (input, title) in [
+        (json!("  A manual title  "), json!("A manual title")),
+        (json!(null), json!(null)),
+    ] {
+        socket
+            .send(Message::Text(
+                json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "_querymt/session/setTitle",
+                    "params": {"sessionId": id, "title": input}
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        let response = timeout(Duration::from_secs(5), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    let message: Value = serde_json::from_str(&text).unwrap();
+                    if message["id"] == 1 {
+                        break message;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let saved = store.get_session_title_state(&id).await.unwrap().unwrap();
+        OffsetDateTime::parse(&saved.updated_at, &Rfc3339).unwrap();
+        assert_eq!(
+            response["result"],
+            json!({"title": title, "updatedAt": saved.updated_at}),
+            "{response}"
+        );
+        assert_eq!(json!(saved.title), title);
+    }
+    assert!(fixture.handle.registry.lock().await.get(&id).is_none());
+}
+
+#[tokio::test]
+async fn remote_replicas_cannot_be_renamed_or_regenerated_locally() {
+    use crate::session::store::RemoteSessionBookmark;
+    use serde_json::json;
+
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let local_id = fixture.create_session().await;
+    let store = fixture.config.provider.history_store();
+    let before = store.get_session_title_state(&local_id).await.unwrap();
+    let mut events = fixture.handle.subscribe_events();
+    let (connection, mut rx) =
+        super::websocket::EmbeddedAcpConnection::open(fixture.handle.clone(), None).await;
+    for (id, code) in [
+        ("remote-only", "title_remote_session"),
+        (&local_id, "title_location_conflict"),
+    ] {
+        let bookmark = RemoteSessionBookmark {
+            session_id: id.to_owned(),
+            node_id: "owner".into(),
+            peer_label: "Owner".into(),
+            cwd: None,
+            created_at: 1,
+            title: Some("Owner title".into()),
+            fork_origin: None,
+        };
+        store.save_remote_session_bookmark(&bookmark).await.unwrap();
+        for (method, params) in [
+            (
+                "_querymt/session/setTitle",
+                json!({"sessionId": id, "title": "Wrong owner"}),
+            ),
+            ("_querymt/session/regenerateTitle", json!({"sessionId": id})),
+        ] {
+            let response = title_rpc(&connection, &mut rx, method, params).await;
+            assert_eq!(response["error"]["data"]["code"], code, "{response}");
+        }
+        assert_eq!(
+            store
+                .get_remote_session_bookmark(id)
+                .await
+                .unwrap()
+                .unwrap()
+                .title,
+            bookmark.title
+        );
+    }
+    assert_eq!(
+        store.get_session_title_state(&local_id).await.unwrap(),
+        before
+    );
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn omitted_service_leaves_manual_titles_available() {
+    use serde_json::json;
+
+    let (fixture, id) = prompt_fixture().await;
+    let (connection, mut rx) =
+        super::websocket::EmbeddedAcpConnection::open(fixture.handle.clone(), None).await;
+    let caps = title_rpc(&connection, &mut rx, "_querymt/capabilities", json!({})).await;
+    let methods = caps["result"]["methods"].as_array().unwrap();
+    assert!(methods.contains(&json!("querymt/session/setTitle")));
+    assert!(methods.contains(&json!("querymt/session/regenerateTitle")));
+    let prompt = title_rpc(
+        &connection,
+        &mut rx,
+        "session/prompt",
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "A visible prompt"}]}),
+    )
+    .await;
+    assert!(prompt["error"].is_null(), "{prompt}");
+    let response = title_rpc(
+        &connection,
+        &mut rx,
+        "_querymt/session/regenerateTitle",
+        json!({"sessionId": id}),
+    )
+    .await;
+    assert_eq!(
+        response["error"]["data"]["code"], "title_generation_disabled",
+        "{response}"
+    );
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("[agent.session_title]")
+    );
+    let saved = title_rpc(
+        &connection,
+        &mut rx,
+        "_querymt/session/setTitle",
+        json!({"sessionId": id, "title": "Manual works"}),
+    )
+    .await;
+    assert_eq!(saved["result"]["title"], "Manual works", "{saved}");
+}
+
 #[tokio::test]
 async fn embedded_connection_dispatches_sessions_and_streams_before_prompt_response() {
     let (fixture, _) = prompt_fixture().await;

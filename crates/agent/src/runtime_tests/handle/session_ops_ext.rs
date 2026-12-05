@@ -143,6 +143,82 @@ async fn querymt_session_redo_routes_profile_bound_session_to_profile_runtime() 
     );
 }
 
+#[tokio::test]
+async fn title_actions_route_profile_bound_session_to_profile_runtime() {
+    const TITLED_ALPHA_PROFILE_TOML: &str = r#"
+[agent]
+provider = "test"
+model = "test-model"
+system = "alpha"
+
+[agent.session_title]
+provider = "test"
+model = "title-model"
+automatic = false
+"#;
+    let profile_dir = tempfile::tempdir().expect("profile dir");
+    write_profile(profile_dir.path(), "alpha.toml", TITLED_ALPHA_PROFILE_TOML);
+    let f = HandleFixture::new().await;
+    // Profile runtimes share the front runtime's storage, as `AgentInfra` does in production.
+    let storage = f.handle.config.storage.clone();
+    let f = f
+        .with_profile_storage("alpha", profile_dir.path(), storage)
+        .await;
+    let store = f.handle.config.provider.history_store();
+    let bound = store
+        .create_session(None, None, None, None)
+        .await
+        .expect("create bound session")
+        .public_id;
+    let unbound = store
+        .create_session(None, None, None, None)
+        .await
+        .expect("create unbound session")
+        .public_id;
+    bind_test_profile(&f, &bound, "alpha").await;
+
+    let regenerate = |id: String| {
+        let handle = &f.handle;
+        async move {
+            handle
+                .ext_method(crate::acp::protocol::ExtRequest::new(
+                    "querymt/session/regenerateTitle",
+                    raw_params(&serde_json::json!({ "sessionId": id }).to_string()),
+                ))
+                .await
+                .expect_err("a session without conversation text cannot be titled")
+        }
+    };
+    // The front runtime has no title service; the bound profile has one, so its
+    // session reaches title generation (and finds no conversation text).
+    assert_eq!(
+        regenerate(unbound).await.data.unwrap()["code"],
+        "title_generation_disabled"
+    );
+    assert_eq!(
+        regenerate(bound.clone()).await.data.unwrap()["code"],
+        "title_no_context"
+    );
+
+    let saved = ext_method_json(
+        &f.handle,
+        "querymt/session/setTitle",
+        serde_json::json!({ "sessionId": bound, "title": "Profile title" }),
+    )
+    .await;
+    assert_eq!(saved["title"], "Profile title");
+    assert_eq!(
+        store
+            .get_session_title_state(&bound)
+            .await
+            .unwrap()
+            .unwrap()
+            .title
+            .as_deref(),
+        Some("Profile title")
+    );
+}
+
 /// An unknown session is reported like every other session operation:
 /// `-32602` with error data `code` `session_not_found`.
 async fn assert_unknown_session_error(f: &HandleFixture, method: &str, params: serde_json::Value) {
