@@ -98,3 +98,12 @@
 - Contradicts a requirement or design decision: no
 - Status: resolved
 - Ruling: Resolved by the reviewer. With the parent's runtime sources (`handle/ext.rs`, `handle/ext_session_ops.rs`, `handle/send_agent_config.rs`, `session_title.rs`, `control/capabilities.rs`) and the new tests, all three 3.2 tests failed (`0 passed, 3 failed`) and the 3.1 tests failed (`1 passed, 6 failed`; the passing one is the unsupported-store negative case added in review, which must hold before and after). With this change all pass. The review also added the missing profile-routing and unsupported-store advertising tests. Recorded in tasks.md 3.1 and 3.2.
+
+## DEV-12: Combine desktop title actions
+- Ref: task 4.1; design D4; session-titles / Desktop menus combine title actions in one entry
+- Planned: Offer separate Edit title and Regenerate title menu entries with separate dialogs.
+- Implemented: Offer one Edit title row with a trailing Regenerate title icon button. The button immediately regenerates without a dialog, stays visible but disabled when unsupported, and is disabled while pending. The title surfaces show a spinner until the owner responds; failures use a notification and preserve the title.
+- Why: The owner chose one menu entry and direct regeneration; the existing editor and its reset behavior remain unchanged.
+- Contradicts a requirement or design decision: no (the spec and D4 were updated by owner decision)
+- Status: accepted
+- Ruling: owner decision, 2026-12-07.

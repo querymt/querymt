@@ -1670,12 +1670,28 @@ impl QmtApp {
                     .min_w_0()
                     .gap_0p5()
                     .child(
-                        div()
+                        h_flex()
                             .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .font_semibold()
-                            .child(s.display_title()),
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .child(s.display_title()),
+                            )
+                            .when(
+                                self.store.read(cx).title_regenerating(
+                                    &crate::session::open::SessionKey::new(&s.agent_id, &s.id),
+                                ),
+                                |el| {
+                                    el.child(super::session_titles::regeneration_spinner(
+                                        "catalog-title-regenerating",
+                                        p.dim,
+                                    ))
+                                },
+                            ),
                     )
                     .child(meta),
             )
@@ -1843,89 +1859,98 @@ impl QmtApp {
             && s.remote.as_ref().is_none_or(|r| r.connected);
         let can_delete = info.can_delete && local;
         let (store, app, s) = (self.store.clone(), cx.entity().downgrade(), s.clone());
-        trigger
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                let (agent, sid) = (s.agent_id.clone(), s.id.clone());
-                let (pinned, resolved, archived) = (s.pinned, s.resolved, s.archived);
-                menu.when(can_pin, |m| {
-                    let (store, agent, sid) = (store.clone(), agent.clone(), sid.clone());
-                    m.item(
-                        PopupMenuItem::new(if pinned {
-                            "Unpin session"
-                        } else {
-                            "Pin session"
-                        })
-                        .icon(Icon::new(if pinned {
-                            IconName::PinOff
-                        } else {
-                            IconName::Pin
-                        }))
-                        .on_click(move |_, _, cx| {
-                            store.update(cx, |st, cx| st.set_pinned(&agent, &sid, !pinned, cx))
-                        }),
+        let selector = format!("catalog-session-menu-{}", s.id);
+        div()
+            .debug_selector(move || selector.clone())
+            .child(
+                trigger.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                    let (agent, sid) = (s.agent_id.clone(), s.id.clone());
+                    let key = crate::session::open::SessionKey::new(&agent, &sid);
+                    let (pinned, resolved, archived) = (s.pinned, s.resolved, s.archived);
+                    menu.when_some(
+                        super::session_titles::TitleMenuRow::new(&store, key, local, cx),
+                        |m, row| m.item(row.popup(cx)),
                     )
-                })
-                .map(|m| {
-                    if !can_lifecycle {
-                        return m.label(if s.lifecycle_known {
-                            "Lifecycle controls unavailable"
-                        } else {
-                            "Lifecycle state is unknown"
-                        });
-                    }
-                    let (st1, a1, s1) = (store.clone(), agent.clone(), sid.clone());
-                    let (st2, a2, s2) = (store.clone(), agent.clone(), sid.clone());
-                    m.item(
-                        PopupMenuItem::new(if resolved { "Reopen" } else { "Mark resolved" })
-                            .icon(Icon::new(if resolved {
-                                IconName::RotateCcw
+                    .when(can_pin, |m| {
+                        let (store, agent, sid) = (store.clone(), agent.clone(), sid.clone());
+                        m.item(
+                            PopupMenuItem::new(if pinned {
+                                "Unpin session"
                             } else {
-                                IconName::CircleCheck
+                                "Pin session"
+                            })
+                            .icon(Icon::new(if pinned {
+                                IconName::PinOff
+                            } else {
+                                IconName::Pin
                             }))
                             .on_click(move |_, _, cx| {
-                                st1.update(cx, |st, cx| {
-                                    st.set_lifecycle(&a1, &s1, Some(!resolved), None, cx)
-                                })
+                                store.update(cx, |st, cx| st.set_pinned(&agent, &sid, !pinned, cx))
                             }),
-                    )
+                        )
+                    })
+                    .map(|m| {
+                        if !can_lifecycle {
+                            return m.label(if s.lifecycle_known {
+                                "Lifecycle controls unavailable"
+                            } else {
+                                "Lifecycle state is unknown"
+                            });
+                        }
+                        let (st1, a1, s1) = (store.clone(), agent.clone(), sid.clone());
+                        let (st2, a2, s2) = (store.clone(), agent.clone(), sid.clone());
+                        m.item(
+                            PopupMenuItem::new(if resolved { "Reopen" } else { "Mark resolved" })
+                                .icon(Icon::new(if resolved {
+                                    IconName::RotateCcw
+                                } else {
+                                    IconName::CircleCheck
+                                }))
+                                .on_click(move |_, _, cx| {
+                                    st1.update(cx, |st, cx| {
+                                        st.set_lifecycle(&a1, &s1, Some(!resolved), None, cx)
+                                    })
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(if archived { "Restore" } else { "Archive" })
+                                .icon(Icon::new(if archived {
+                                    IconName::ArchiveRestore
+                                } else {
+                                    IconName::Archive
+                                }))
+                                .on_click(move |_, _, cx| {
+                                    st2.update(cx, |st, cx| {
+                                        st.set_lifecycle(&a2, &s2, None, Some(!archived), cx)
+                                    })
+                                }),
+                        )
+                    })
+                    .separator()
                     .item(
-                        PopupMenuItem::new(if archived { "Restore" } else { "Archive" })
-                            .icon(Icon::new(if archived {
-                                IconName::ArchiveRestore
-                            } else {
-                                IconName::Archive
-                            }))
+                        PopupMenuItem::new("Copy session ID")
+                            .icon(Icon::new(IconName::Copy))
                             .on_click(move |_, _, cx| {
-                                st2.update(cx, |st, cx| {
-                                    st.set_lifecycle(&a2, &s2, None, Some(!archived), cx)
-                                })
+                                cx.write_to_clipboard(ClipboardItem::new_string(sid.clone()))
                             }),
                     )
-                })
-                .separator()
-                .item(
-                    PopupMenuItem::new("Copy session ID")
-                        .icon(Icon::new(IconName::Copy))
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(sid.clone()))
-                        }),
-                )
-                .when(can_delete, |m| {
-                    let (app, s) = (app.clone(), s.clone());
-                    m.separator().item(
-                        PopupMenuItem::new("Delete session…")
-                            .icon(Icon::new(IconName::Trash))
-                            .danger()
-                            .on_click(move |_, _, cx| {
-                                let s = s.clone();
-                                let _ = app.update(cx, |this, cx| {
-                                    this.confirm_session_delete = Some(s);
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                })
-            })
+                    .when(can_delete, |m| {
+                        let (app, s) = (app.clone(), s.clone());
+                        m.separator().item(
+                            PopupMenuItem::new("Delete session…")
+                                .icon(Icon::new(IconName::Trash))
+                                .danger()
+                                .on_click(move |_, _, cx| {
+                                    let s = s.clone();
+                                    let _ = app.update(cx, |this, cx| {
+                                        this.confirm_session_delete = Some(s);
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                    })
+                }),
+            )
             .into_any_element()
     }
 }

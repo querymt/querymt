@@ -55,6 +55,15 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   sidebar does, through `go`), and `findable`, which makes the sidebar's Mesh entry
   findable by its element id (`Mesh`) in test builds and is a no-op otherwise.
 
+The sidebar, Sessions list and open-session header use `TitleMenuRow` (`src/ui/session_titles.rs`).
+Click **Edit title** to open the centred editor without animation; it shows the effective title,
+supports Enter and Escape, and offers **Use automatic title** to reset the override. The trailing
+icon button (tooltip **Regenerate title**) closes the menu and immediately requests a replacement;
+it never opens a dialog or changes the title optimistically. The title shows a spinner until the
+request settles. On failure a window notification reports why. The row requires a local session
+and `setTitle` support; the regenerate button stays visible but disabled with an explanatory tooltip
+if `regenerateTitle` is unsupported or a title change is pending.
+
 ## SessionPane: one session surface, two densities
 
 `SessionPane` (`src/ui/session_pane.rs`) shows one session and owns everything a surface

@@ -4798,6 +4798,8 @@ impl SessionPane {
         // yet; take the list's once it refreshes.
         let title = if !view.title.trim().is_empty() {
             view.title.clone()
+        } else if self.view(cx)?.effective_title() == Some(None) {
+            "Untitled session".to_string()
         } else {
             summary.map_or_else(|| "Untitled session".to_string(), |s| s.display_title())
         };
@@ -4812,6 +4814,7 @@ impl SessionPane {
         };
         let usage = self.context_usage(cx);
         let (agent_id, session_id) = (view.agent_id.clone(), view.session_id.clone());
+        let title_key = SessionKey::new(&agent_id, &session_id);
 
         let back = kit::title_icon_button(
             "session-back",
@@ -4919,6 +4922,12 @@ impl SessionPane {
                     .truncate()
                     .child(title),
             )
+            .when(self.store.read(cx).title_regenerating(&title_key), |el| {
+                el.child(super::session_titles::regeneration_spinner(
+                    "header-title-regenerating",
+                    p.dim,
+                ))
+            })
             .child(id_button)
             .into_any_element();
 
@@ -5213,6 +5222,7 @@ impl SessionPane {
             "Session actions",
             p,
         )
+        .debug_selector(|| "header-session-menu".into())
         .when(self.menu_open, |el| el.bg(p.card))
         .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
             if this.dismissed.closed_by("session-menu", ev) {
@@ -5267,6 +5277,11 @@ impl SessionPane {
                     this.menu_open = false;
                     cx.notify();
                 }))
+                .children({
+                    let local = !view.loading && view.error.is_none() && view.remote_link.is_none();
+                    super::session_titles::TitleMenuRow::new(&self.store, title_key, local, cx)
+                        .map(|row| row.panel(|app| app.menu_open = false, cx))
+                })
                 .child(
                     item(
                         "m-pin",

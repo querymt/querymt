@@ -40,6 +40,26 @@ fn tool_update(id: &str, status: &str, output: &str) -> SessionInput {
 }
 
 #[test]
+fn title_metadata_distinguishes_omission_from_null() {
+    let mut core = SessionCore::new("s1");
+    let omitted = live(json!({"sessionUpdate": "session_info_update"}));
+    assert!(!core.apply(std::slice::from_ref(&omitted)).header_changed);
+    assert_eq!(core.effective_title(), None);
+
+    let clear = live(json!({"sessionUpdate": "session_info_update", "title": null}));
+    assert!(core.apply(&[clear]).header_changed);
+    assert_eq!(core.effective_title(), Some(None));
+
+    core.apply(&[
+        SessionInput::SnapshotLoaded {
+            response: json!({"_meta": {"title": "Persisted title"}}),
+        },
+        omitted,
+    ]);
+    assert_eq!(core.effective_title(), Some(Some("Persisted title")));
+}
+
+#[test]
 fn streamed_chunks_merge_into_one_assistant_message() {
     let mut core = SessionCore::new("s1");
     let batch: Vec<_> = ["a", "b", "c", "d", "e"]

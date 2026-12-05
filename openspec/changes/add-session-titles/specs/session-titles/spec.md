@@ -114,17 +114,19 @@ QueryMT SHALL advertise `querymt/session/setTitle` and `querymt/session/regenera
 - **WHEN** a title mutation targets a session bookmarked as hosted by another node
 - **THEN** the connected agent rejects it as unavailable for that owner and does not change the local copy or dispatch a model request
 
-### Requirement: Desktop menus expose separate title actions
-QueryMT Desktop SHALL offer **Edit title** and **Regenerate title** from the sidebar, Sessions list and open-session header for supported local sessions. The editor SHALL show the effective title, support save, cancel and resetting the manual override. Regeneration SHALL indicate pending state without changing the displayed title optimistically. Failed operations SHALL keep the prior title and report why.
+### Requirement: Desktop menus combine title actions in one entry
+For a local session whose agent advertises `querymt/session/setTitle`, QueryMT Desktop SHALL offer one **Edit title** entry in the sidebar, Sessions list and open-session header menus. The row opens the editor, and a trailing icon button with a **Regenerate title** tooltip regenerates immediately. Title surfaces SHALL show a spinner next to the unchanged title while regenerating and report failure as a notification.
 
 #### Scenario: Supported desktop menus edit the same session
-- **WHEN** the user opens a supported title menu from the sidebar, Sessions list or session header and saves an edit
-- **THEN** the correct agent and session receive the request, and the visible rows, header and session picker agree without reopening the session
+- **WHEN** the user invokes either part of the combined **Edit title** entry from the sidebar, Sessions list or session header
+- **THEN** the row body opens an editor showing the effective title, with save, cancel and reset; saving an edit or clicking the inline regenerate button targets the same agent and session; a committed result updates the visible rows, header and session picker without reopening the session
 
 #### Scenario: Desktop cancel and failed regeneration preserve the title
-- **WHEN** the user cancels the editor or regeneration is rejected after going pending
-- **THEN** cancelling sends no request, failure clears the pending state and explains the error, and neither changes the displayed title
+- **WHEN** the user cancels the editor or clicks the inline regenerate button and the agent rejects the request
+- **THEN** cancelling sends no request; clicking the button closes the menu and starts regeneration without a dialog; while pending the button is disabled if the menu is reopened; failure clears the spinner and displays a notification with the reason; neither changes the displayed title
 
 #### Scenario: Unsupported desktop session does not offer title mutations
-- **WHEN** the session is a remote replica or the connected agent does not advertise title mutations
-- **THEN** the menus do not offer unsupported title actions
+- **WHEN** the session is a remote replica, or its agent advertises neither title method
+- **THEN** the menus omit the title entry
+- **WHEN** a local session's agent advertises only `querymt/session/setTitle`
+- **THEN** the menus offer the editor but disable the inline regenerate button with a tooltip explaining why

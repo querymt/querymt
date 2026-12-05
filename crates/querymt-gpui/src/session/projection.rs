@@ -59,7 +59,6 @@ pub struct HeaderFields {
     /// Host time (ms since the epoch) the active run started, if one is
     /// active; the UI adds `now - active_since_ms` while it runs.
     pub active_since_ms: Option<f64>,
-    pub title: Option<String>,
     pub mode: Option<String>,
     pub options: Vec<Value>,
     /// The agent's latest `available_commands_update`, names without `/`.
@@ -1053,7 +1052,6 @@ fn map_header(header: &SessionHeader) -> HeaderFields {
             .as_ref()
             .and_then(|t| t.active_since_ms)
             .map(|t| t as f64),
-        title: header.title.clone(),
         mode: header.current_mode.clone(),
         options: header.config_options.clone(),
         slash_commands: header.available_commands.clone(),

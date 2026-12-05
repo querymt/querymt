@@ -816,6 +816,21 @@ fn model_changed(v: &mut SessionView, limit: u64) {
 }
 
 #[test]
+fn title_metadata_distinguishes_omission_from_null() {
+    let mut v = SessionView::new("agent", "s1", "/tmp", "Listed title");
+    model_changed(&mut v, 1_000_000);
+    assert_eq!(v.title, "Listed title");
+    v.session_update(&json!({"sessionId": "s1", "update": {
+        "sessionUpdate": "session_info_update", "title": null
+    }}));
+    assert_eq!(v.title, "");
+    v.load(json!({"_meta": {"title": "Persisted title"}}));
+    assert_eq!(v.title, "Persisted title");
+    v.load(json!({"_meta": {"title": null}}));
+    assert_eq!(v.title, "");
+}
+
+#[test]
 fn model_switch_keeps_the_last_usage() {
     let mut v = view();
     usage_update(&mut v, 12_000, 200_000);
