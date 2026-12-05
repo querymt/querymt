@@ -109,8 +109,8 @@ struct KillProcessGroup(Option<u32>);
 impl Drop for KillProcessGroup {
     fn drop(&mut self) {
         if let Some(pid) = self.0 {
-            // SAFETY: `setsid` made the child the leader of this process group.
-            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+            // `setsid` made the child the leader of this process group.
+            crate::process::kill_process_group(pid);
         }
     }
 }
@@ -204,7 +204,9 @@ impl ToolTrait for ShellTool {
             cmd
         } else if cfg!(target_os = "windows") {
             let mut cmd = Command::new("cmd");
-            cmd.args(["/C", command]);
+            cmd.arg("/C");
+            // `cmd` does not parse the quoting `arg` would add.
+            crate::process::push_command_line(&mut cmd, command);
             cmd
         } else {
             let mut cmd = Command::new("sh");

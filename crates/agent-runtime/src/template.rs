@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::VarSource;
 use querymt::LLMParams;
+use querymt_agent_services::process::{ProcessTree, kill_process_group};
 
 /// All template variable names that are allowed in system prompts.
 ///
@@ -199,6 +200,10 @@ pub const MAX_VAR_VALUE_BYTES: usize = 65_536;
 
 /// Upper bound for opening and reading one `file` var.
 const VAR_FILE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a `command` var waits for its output to end after the command has
+/// exited: a background process it left behind can hold the pipe open.
+const VAR_OUTPUT_GRACE: Duration = Duration::from_millis(500);
 
 /// The user-declared template variables of one agent (`[agent.vars]`, merged
 /// with the delegate's own for a delegate) and the folder of the config file
@@ -395,18 +400,29 @@ fn finish_var_value(bytes: Vec<u8>) -> Result<String, String> {
 
 /// Reads at most `MAX_VAR_VALUE_BYTES + 1` bytes of a regular file within
 /// [`VAR_FILE_TIMEOUT`].
+///
+/// On Unix the file is opened non-blocking and its type is checked on the open
+/// handle: a plain `open` of a FIFO with no writer blocks a thread of the
+/// blocking pool for good, and a check before the open could be raced.
+/// Symlinks to regular files are followed; the flag has no effect on them.
 async fn read_var_file(path: &Path) -> Result<Vec<u8>, String> {
     use tokio::io::AsyncReadExt;
     let read = async {
-        let metadata = tokio::fs::metadata(path)
+        let mut options = tokio::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        options.custom_flags(libc::O_NONBLOCK);
+        let file = options
+            .open(path)
+            .await
+            .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let metadata = file
+            .metadata()
             .await
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         if !metadata.is_file() {
             return Err(format!("{} is not a regular file", path.display()));
         }
-        let file = tokio::fs::File::open(path)
-            .await
-            .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let mut buf = Vec::new();
         file.take(MAX_VAR_VALUE_BYTES as u64 + 1)
             .read_to_end(&mut buf)
@@ -428,10 +444,11 @@ async fn read_var_file(path: &Path) -> Result<Vec<u8>, String> {
 /// Runs `command` through the platform shell and returns its standard output.
 ///
 /// stdin and stderr are null. One timeout covers the read and the wait. On a
-/// timeout or more than [`MAX_VAR_VALUE_BYTES`] of output the command is
-/// killed before it is reaped: on Unix its whole process group (it leads its
-/// own), on Windows the shell process only. A command that exits zero is not
-/// killed, so what it left in the background keeps running.
+/// timeout, a read error, more than [`MAX_VAR_VALUE_BYTES`] of output, or the
+/// call being dropped, the command's whole process tree is killed before the
+/// shell is reaped (see [`ProcessTree`]). A command that exits is not killed,
+/// so what it left in the background keeps running; once it has exited, output
+/// still held open by such a process is waited for at most [`VAR_OUTPUT_GRACE`].
 async fn run_var_command(
     command: &str,
     timeout: Duration,
@@ -439,6 +456,7 @@ async fn run_var_command(
     profile_dir: Option<&Path>,
 ) -> Result<Vec<u8>, String> {
     use tokio::io::AsyncReadExt;
+    use tokio::time::Instant as TokioInstant;
 
     let mut cmd = crate::hooks::runner::shell_command(command);
     cmd.stdin(Stdio::null())
@@ -461,9 +479,11 @@ async fn run_var_command(
         let _ = child.start_kill();
         return Err("cannot capture the command's output".to_string());
     };
-    // The child is only reaped by `wait`, after any kill: the unreaped shell
-    // keeps its pid, the process group id, reserved.
-    let pid = child.id();
+    // Declared after `child` so it drops first: dropping this future kills the
+    // whole process group, not just the shell `kill_on_drop` reaches. The child
+    // is only reaped by `wait`, after any kill: the unreaped shell keeps its
+    // pid, the process group id, reserved. Disarmed once `wait` has reaped it.
+    let mut tree = ProcessTree::new(child.id());
 
     enum Stopped {
         TooLarge,
@@ -471,18 +491,50 @@ async fn run_var_command(
     }
     let run = async {
         let mut buf = Vec::new();
-        (&mut stdout)
-            .take(MAX_VAR_VALUE_BYTES as u64 + 1)
-            .read_to_end(&mut buf)
-            .await
-            .map_err(|e| Stopped::Failed(format!("cannot read the command's output: {e}")))?;
-        if buf.len() > MAX_VAR_VALUE_BYTES {
-            return Err(Stopped::TooLarge);
+        let mut chunk = [0u8; 8192];
+        let mut status = None;
+        // Armed when the command exits: how long output that a leftover
+        // background process keeps open is still waited for.
+        let grace = tokio::time::sleep(timeout);
+        tokio::pin!(grace);
+        loop {
+            tokio::select! {
+                read = stdout.read(&mut chunk) => match read {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.len() > MAX_VAR_VALUE_BYTES {
+                            return Err(Stopped::TooLarge);
+                        }
+                    }
+                    Err(e) => {
+                        return Err(Stopped::Failed(format!(
+                            "cannot read the command's output: {e}"
+                        )));
+                    }
+                },
+                waited = child.wait(), if status.is_none() => {
+                    // Reaped: the process group id is no longer reserved.
+                    tree.disarm();
+                    status = Some(waited.map_err(|e| {
+                        Stopped::Failed(format!("cannot wait for the command: {e}"))
+                    })?);
+                    grace.as_mut().reset(TokioInstant::now() + VAR_OUTPUT_GRACE);
+                }
+                () = &mut grace, if status.is_some() => break,
+            }
         }
-        let status = child
-            .wait()
-            .await
-            .map_err(|e| Stopped::Failed(format!("cannot wait for the command: {e}")))?;
+        let status = match status {
+            Some(status) => status,
+            None => {
+                let status = child
+                    .wait()
+                    .await
+                    .map_err(|e| Stopped::Failed(format!("cannot wait for the command: {e}")))?;
+                tree.disarm();
+                status
+            }
+        };
         if status.success() {
             Ok(buf)
         } else {
@@ -492,18 +544,15 @@ async fn run_var_command(
     let outcome = tokio::time::timeout(timeout, run).await;
     let failure = match outcome {
         Ok(Ok(buf)) => return Ok(buf),
-        Ok(Err(Stopped::Failed(message))) => {
-            // Exited (or could not be waited for): nothing left to kill.
-            return Err(message);
-        }
+        Ok(Err(Stopped::Failed(message))) => message,
         Ok(Err(Stopped::TooLarge)) => {
             format!("the command printed more than {MAX_VAR_VALUE_BYTES} bytes")
         }
         Err(_) => format!("the command did not finish within {} s", timeout.as_secs()),
     };
-    if let Some(pid) = pid {
-        kill_process_group(pid);
-    }
+    // A no-op when the shell was already reaped; otherwise (timeout, oversize
+    // output, a read error) the command and what it started must stop.
+    tree.kill();
     let _ = child.start_kill();
     drop(stdout);
     let _ = child.wait().await;
@@ -1272,23 +1321,6 @@ fn kill_probe(child: &mut std::process::Child) {
     kill_process_group(child.id());
     let _ = child.kill();
     let _ = child.wait();
-}
-
-/// SIGKILL every process in the probe's process group.
-///
-/// Must be called before the group leader is reaped: the unreaped leader keeps
-/// `pgid` reserved, so the signal cannot reach an unrelated process group that
-/// reused the id.
-fn kill_process_group(pgid: u32) {
-    #[cfg(unix)]
-    if let Ok(pgid) = libc::pid_t::try_from(pgid) {
-        // SAFETY: plain syscall with no memory arguments.
-        unsafe {
-            libc::killpg(pgid, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = pgid;
 }
 
 /// Non-blocking reader for a probe's stdout, drained from the polling loop so
@@ -2366,9 +2398,11 @@ mod vars_tests {
 
     #[tokio::test]
     async fn env_var_is_read_when_resolved() {
-        unsafe { std::env::set_var("QMT_TEST_VARS_SET", "ALPHA") };
-        let vars = declare(vec![("jira", env("QMT_TEST_VARS_SET", Some("PLAT")))]);
-        assert_eq!(render(&vars, &["{{ vars.jira }}"], None).await, "ALPHA");
+        // A variable every process has, so the test never mutates the shared
+        // process environment (`set_var` races with concurrent readers).
+        let present = std::env::var("PATH").expect("PATH is set");
+        let vars = declare(vec![("jira", env("PATH", Some("PLAT")))]);
+        assert_eq!(render(&vars, &["{{ vars.jira }}"], None).await, present);
     }
 
     // -- files --------------------------------------------------------------------
@@ -2404,6 +2438,43 @@ mod vars_tests {
         .await;
         assert_eq!(out, "none");
         assert!(warnings.warned_about_var("conventions"));
+    }
+
+    /// A FIFO with no writer: a blocking `open` would never return.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fifo_leaves_the_var_undefined_without_blocking() {
+        let dir = TempDir::new().unwrap();
+        let fifo = dir.path().join("pipe");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .expect("mkfifo must run")
+                .success()
+        );
+        let vars = declare(vec![("conventions", file(&fifo))]);
+        let started = Instant::now();
+        let out = render(
+            &vars,
+            &[r#"{{ vars.conventions | default("none") }}"#],
+            None,
+        )
+        .await;
+        // Undefined (so the default applies), and well before the 5 s file
+        // timeout: the open itself must not block.
+        assert_eq!(out, "none");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn symlink_to_a_regular_file_is_read() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("real.md"), "linked\n").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("real.md"), dir.path().join("link.md")).unwrap();
+        let vars = declare(vec![("c", file(&dir.path().join("link.md")))]);
+        assert_eq!(render(&vars, &["{{ vars.c }}"], None).await, "linked");
     }
 
     #[tokio::test]
@@ -2496,7 +2567,11 @@ mod vars_tests {
         let vars = declare(vec![("branch", command("echo partial; exit 3", None))]);
         let out = render(&vars, &[r#"{{ vars.branch | default("none") }}"#], None).await;
         assert_eq!(out, "none");
-        assert!(warnings.warned_about_var("branch"));
+        assert!(
+            warnings.warned_about_var("branch"),
+            "{:?}",
+            warnings.events()
+        );
     }
 
     #[cfg(unix)]
@@ -2681,16 +2756,20 @@ mod vars_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn timed_out_commands_processes_are_killed() {
+        // Run inside the temp dir with fixed relative names, so no path is
+        // spliced into the shell text.
         let dir = TempDir::new().unwrap();
         let (a, b) = (dir.path().join("sleep.pid"), dir.path().join("cat.pid"));
-        let line = format!(
-            "sh -c 'echo $$ > \"$0\"; exec sleep 30' {} | sh -c 'echo $$ > \"$0\"; exec cat' {}",
-            a.display(),
-            b.display()
-        );
-        let vars = declare(vec![("slow", command(&line, Some(1)))]);
+        let line =
+            "sh -c 'echo $$ > sleep.pid; exec sleep 30' | sh -c 'echo $$ > cat.pid; exec cat'";
+        let vars = declare(vec![("slow", command(line, Some(1)))]);
         let started = Instant::now();
-        let out = render(&vars, &[r#"{{ vars.slow | default("none") }}"#], None).await;
+        let out = render(
+            &vars,
+            &[r#"{{ vars.slow | default("none") }}"#],
+            Some(dir.path()),
+        )
+        .await;
         assert_eq!(out, "none");
         assert!(started.elapsed() < Duration::from_secs(5));
         let (sleep_pid, cat_pid) = (read_pid(&a).await, read_pid(&b).await);
@@ -2703,10 +2782,17 @@ mod vars_tests {
     async fn endless_output_stops_the_command() {
         let dir = TempDir::new().unwrap();
         let pid_file = dir.path().join("yes.pid");
-        let line = format!("echo $$ > {}; exec yes", pid_file.display());
-        let vars = declare(vec![("noisy", command(&line, Some(30)))]);
+        let vars = declare(vec![(
+            "noisy",
+            command("echo $$ > yes.pid; exec yes", Some(30)),
+        )]);
         let started = Instant::now();
-        let out = render(&vars, &[r#"{{ vars.noisy | default("none") }}"#], None).await;
+        let out = render(
+            &vars,
+            &[r#"{{ vars.noisy | default("none") }}"#],
+            Some(dir.path()),
+        )
+        .await;
         assert_eq!(out, "none");
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_pid_gone(read_pid(&pid_file).await);
@@ -2717,12 +2803,12 @@ mod vars_tests {
     async fn a_command_that_exits_zero_is_not_killed() {
         let dir = TempDir::new().unwrap();
         let pid_file = dir.path().join("bg.pid");
-        let line = format!(
-            "sleep 3 >/dev/null 2>&1 & echo $! > {}; echo done",
-            pid_file.display()
+        let line = "sleep 3 >/dev/null 2>&1 & echo $! > bg.pid; echo done";
+        let vars = declare(vec![("x", command(line, None))]);
+        assert_eq!(
+            render(&vars, &["{{ vars.x }}"], Some(dir.path())).await,
+            "done"
         );
-        let vars = declare(vec![("x", command(&line, None))]);
-        assert_eq!(render(&vars, &["{{ vars.x }}"], None).await, "done");
         let pid = read_pid(&pid_file).await;
         // SAFETY: signal 0 only checks for existence; then clean up.
         assert_eq!(
@@ -2731,5 +2817,55 @@ mod vars_tests {
             "background process was killed"
         );
         unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_the_call_kills_the_whole_process_group() {
+        let dir = TempDir::new().unwrap();
+        let line =
+            "sh -c 'echo $$ > sleep.pid; exec sleep 30' | sh -c 'echo $$ > cat.pid; exec cat'";
+        // The future is dropped by the outer timeout, as when session creation
+        // is cancelled; `kill_on_drop` alone would reach the shell only.
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(700),
+            run_var_command(line, Duration::from_secs(30), Some(dir.path()), None),
+        )
+        .await;
+        assert!(dropped.is_err(), "the command should still be running");
+        assert_pid_gone(read_pid(&dir.path().join("sleep.pid")).await);
+        assert_pid_gone(read_pid(&dir.path().join("cat.pid")).await);
+    }
+
+    /// A zero-exit command whose background job still holds stdout must not
+    /// stall until the timeout: output ends a short grace after the exit.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn background_job_holding_stdout_does_not_stall_a_finished_command() {
+        let dir = TempDir::new().unwrap();
+        let line = "sleep 5 & echo $! > bg.pid; echo done";
+        let vars = declare(vec![("x", command(line, Some(30)))]);
+        let started = Instant::now();
+        let out = render(&vars, &["{{ vars.x }}"], Some(dir.path())).await;
+        assert_eq!(out, "done");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let pid = read_pid(&dir.path().join("bg.pid")).await;
+        // SAFETY: clean up the job the command left running.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+
+    /// `cmd` must get the line verbatim: with MSVC-style quoting the quoted
+    /// path would arrive mangled and the script would not be found.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_command_with_a_quoted_path_resolves() {
+        let dir = TempDir::new().unwrap();
+        let spaced = dir.path().join("with space");
+        std::fs::create_dir(&spaced).unwrap();
+        let script = spaced.join("say.cmd");
+        std::fs::write(&script, "@echo off\r\necho %1\r\n").unwrap();
+        let line = format!("\"{}\" hello", script.display());
+        let vars = declare(vec![("x", command(&line, None))]);
+        assert_eq!(render(&vars, &["{{ vars.x }}"], None).await, "hello");
     }
 }

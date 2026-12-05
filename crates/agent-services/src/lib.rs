@@ -21,6 +21,7 @@ pub mod event_sink;
 pub mod export;
 pub mod model_heuristics;
 pub mod model_info;
+pub mod process;
 pub mod session;
 pub mod session_event_stream;
 pub mod snapshot;
