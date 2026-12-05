@@ -9,17 +9,26 @@
 
 use gpui_kit::*;
 
-use super::updates::STOP_TIMEOUT;
+use std::time::Duration;
+
+use super::updates::{STOP_TIMEOUT, wait_exits};
 use super::{AgentsStore, ConnState, Endpoint};
 
 /// What the app knows about the mesh switch: whether a bundled `qmtcode`
 /// exists at all, and the restart a switch is waiting on.
-#[derive(Default)]
 pub(crate) struct MeshSwitch {
     /// A `qmtcode` is bundled with the app, read once at start.
     pub(crate) bundled: bool,
     /// The agent being restarted by a switch, until it is connected again.
     restart: Option<MeshRestart>,
+    /// How long the old process gets to exit before the switch gives up.
+    stop_timeout: Duration,
+}
+
+impl Default for MeshSwitch {
+    fn default() -> Self {
+        Self::new(false)
+    }
 }
 
 impl MeshSwitch {
@@ -28,6 +37,7 @@ impl MeshSwitch {
         Self {
             bundled,
             restart: None,
+            stop_timeout: STOP_TIMEOUT,
         }
     }
 }
@@ -38,6 +48,11 @@ pub struct MeshRestart {
     pub agent: String,
     /// Mesh is on after the restart.
     pub on: bool,
+    /// The old process has not been seen to exit yet.
+    stopping: bool,
+    /// The agent's connection generation once it was stopped: a later
+    /// disconnect, connect or reset of the agent makes this switch stale.
+    generation: u64,
 }
 
 impl AgentsStore {
@@ -71,6 +86,9 @@ impl AgentsStore {
     /// or when it was disconnected by hand in between.
     pub fn mesh_restart(&self) -> Option<(MeshRestart, Option<String>)> {
         let restart = self.mesh_switch.restart.clone()?;
+        if restart.stopping {
+            return Some((restart, None));
+        }
         match self.runtime.get(&restart.agent).map(|rt| &rt.state) {
             Some(ConnState::Connecting) => Some((restart, None)),
             Some(ConnState::Failed(reason)) => {
@@ -99,38 +117,88 @@ impl AgentsStore {
         if self.mesh_switch_state(id) != Some(!on) {
             return;
         }
-        let id = id.to_string();
-        if let Some(rt) = self.runtime.get_mut(&id) {
-            rt.action_error = None;
+        // One switch at a time; one that failed may be replaced.
+        if self
+            .mesh_restart()
+            .is_some_and(|(_, failure)| failure.is_none())
+        {
+            return;
         }
+        let id = id.to_string();
+        self.runtime.entry(id.clone()).or_default().action_error = None;
+        self.stop_process(&id, cx);
+        let generation = self.runtime.get(&id).map_or(0, |rt| rt.generation);
         // The record comes after the stop: disconnecting forgets a switch,
         // and this one is only starting.
-        let exit = self.stop_process(&id, cx);
         self.mesh_switch.restart = Some(MeshRestart {
             agent: id.clone(),
             on,
+            stopping: true,
+            generation,
         });
-        let wait = cx.background_executor().spawn(async move {
-            if let Some(exit) = exit {
-                exit.wait(STOP_TIMEOUT);
-            }
-        });
+        let waits = self
+            .exiting
+            .iter()
+            .filter(|(agent, _)| *agent == id)
+            .cloned()
+            .collect();
+        let wait = cx
+            .background_executor()
+            .spawn(wait_exits(waits, self.mesh_switch.stop_timeout));
         cx.spawn(async move |this, cx| {
-            wait.await;
+            let still_running = wait.await;
             let _ = this.update(cx, |s, cx| {
-                // The command line may have been edited while stopping.
-                if s.mesh_switch_state(&id) == Some(!on) {
-                    if let Some(config) = s.configs.iter_mut().find(|c| c.id == id)
-                        && let Endpoint::Process { command } = &mut config.endpoint
-                    {
-                        *command = crate::local_agent::with_mesh(command, on);
-                    }
-                    s.save();
-                }
-                s.connect(&id, cx);
+                s.continue_mesh_switch(&id, on, generation, still_running.is_empty(), cx)
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// The old process has exited (`stopped`) or did not in time: rewrite the
+    /// command line, and start the agent again only in the first case. A
+    /// switch that something else ended or replaced meanwhile (a disconnect,
+    /// a reset, a newer switch) does neither.
+    fn continue_mesh_switch(
+        &mut self,
+        id: &str,
+        on: bool,
+        generation: u64,
+        stopped: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.mesh_switch.restart.as_ref().is_some_and(|restart| {
+            restart.agent == id && restart.generation == generation && restart.stopping
+        }) && self
+            .runtime
+            .get(id)
+            .is_some_and(|rt| rt.generation == generation);
+        if !current {
+            return;
+        }
+        if let Some(restart) = &mut self.mesh_switch.restart {
+            restart.stopping = false;
+        }
+        // The command line may have been edited while stopping.
+        if self.mesh_switch_state(id) == Some(!on) {
+            if let Some(config) = self.configs.iter_mut().find(|c| c.id == id)
+                && let Endpoint::Process { command } = &mut config.endpoint
+            {
+                *command = crate::local_agent::with_mesh(command, on);
+            }
+            self.save();
+        }
+        if stopped {
+            self.connect(id, cx);
+            return;
+        }
+        // The old process still owns the agent's mesh identity: nothing is
+        // started beside it. "Try again" starts the agent once it has gone.
+        if let Some(rt) = self.runtime.get_mut(id) {
+            let reason = "The previous process did not exit in time.".to_string();
+            rt.log_error(reason.clone());
+            rt.state = ConnState::Failed(reason);
+        }
         cx.notify();
     }
 
@@ -141,20 +209,24 @@ impl AgentsStore {
         self.mesh_switch.restart = Some(MeshRestart {
             agent: agent.to_owned(),
             on,
+            stopping: false,
+            generation: 0,
         });
     }
 
     /// The agent is up again, or was disconnected by hand: the switch is
-    /// over, and the page goes back to what the agent reports.
-    pub(super) fn mesh_restart_done(&mut self, id: &str) {
-        if self
+    /// over, and the page goes back to what the agent reports. Whether there
+    /// was a switch of this agent to end.
+    pub(super) fn mesh_restart_done(&mut self, id: &str) -> bool {
+        let ours = self
             .mesh_switch
             .restart
             .as_ref()
-            .is_some_and(|r| r.agent == id)
-        {
+            .is_some_and(|r| r.agent == id);
+        if ours {
             self.mesh_switch.restart = None;
         }
+        ours
     }
 
     /// Dismiss a failed switch (the page keeps showing the agent's own
@@ -175,6 +247,9 @@ mod tests {
     /// bundled qmtcode next to the app.
     fn store(cx: &mut TestAppContext, command: &str) -> Entity<AgentsStore> {
         let command = command.to_owned();
+        // A restart ends in the same failure on every machine, whatever
+        // `qmtcode` it has installed.
+        crate::local_agent::hide_qmtcode_for_test();
         cx.new(move |_| {
             let mut store = automations::schedule_ui_fixture();
             store.mesh_switch = MeshSwitch::new(true);
@@ -253,18 +328,20 @@ mod tests {
     fn turning_mesh_on_rewrites_the_command_and_restarts(cx: &mut TestAppContext) {
         let store = store(cx, "qmtcode --acp");
         cx.update(|cx| store.update(cx, |s, cx| s.set_mesh_enabled("test-agent", true, cx)));
-        // The switch is in flight: the page says the agent is restarting.
+        // The switch is in flight: the page says the agent is restarting,
+        // also while the old process is still going away.
         cx.update(|cx| {
-            let restart = store.read(cx).mesh_restart();
-            assert!(restart.is_none(), "the agent has not been stopped yet");
+            let (restart, failure) = store.read(cx).mesh_restart().expect("stopping");
+            assert_eq!(restart.agent, "test-agent");
+            assert!(failure.is_none());
         });
         cx.run_until_parked();
         assert_eq!(command_of(cx, &store), "qmtcode --acp --mesh");
         cx.update(|cx| {
             let s = store.read(cx);
             assert_eq!(s.mesh_switch_state("test-agent"), Some(true));
-            // `qmtcode` is not on this machine's PATH during tests, so the
-            // restart ends in a failure the page can show.
+            // `qmtcode` is hidden from the resolver, so the restart ends in
+            // a failure the page can show.
             let (restart, failure) = s.mesh_restart().expect("a switch in flight");
             assert_eq!(restart.agent, "test-agent");
             assert!(restart.on);
@@ -297,6 +374,94 @@ mod tests {
             store.update(cx, |s, cx| s.disconnect("test-agent", cx));
         });
         cx.update(|cx| assert!(store.read(cx).mesh_restart().is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn a_second_switch_waits_for_the_first(cx: &mut TestAppContext) {
+        let store = store(cx, "qmtcode --acp");
+        let generation = |cx: &mut TestAppContext| {
+            cx.update(|cx| store.read(cx).runtime["test-agent"].generation)
+        };
+        cx.update(|cx| store.update(cx, |s, cx| s.set_mesh_enabled("test-agent", true, cx)));
+        let first = generation(cx);
+        cx.update(|cx| store.update(cx, |s, cx| s.set_mesh_enabled("test-agent", true, cx)));
+        assert_eq!(generation(cx), first, "the agent was stopped again");
+    }
+
+    #[gpui_kit::test]
+    fn a_switch_that_was_ended_meanwhile_changes_nothing(cx: &mut TestAppContext) {
+        let store = store(cx, "qmtcode --acp");
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.set_mesh_enabled("test-agent", true, cx);
+                // Disconnected by hand while the old process goes away.
+                s.disconnect("test-agent", cx);
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(command_of(cx, &store), "qmtcode --acp");
+        cx.update(|cx| {
+            let s = store.read(cx);
+            assert_eq!(s.runtime["test-agent"].state, ConnState::Idle);
+            assert!(s.mesh_restart().is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_process_that_does_not_exit_blocks_the_new_one(cx: &mut TestAppContext) {
+        let store = store(cx, "qmtcode --acp");
+        // A signal nothing sets yet: an agent that ignores its teardown.
+        let exit = crate::transport::Exit::default();
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.mesh_switch.stop_timeout = std::time::Duration::from_millis(20);
+                s.runtime.get_mut("test-agent").unwrap().exit = Some(exit.clone());
+                s.set_mesh_enabled("test-agent", true, cx);
+            })
+        });
+        cx.run_until_parked();
+        // The command line is rewritten, but nothing was started beside the
+        // old process: the switch failed and the handle is still kept.
+        assert_eq!(command_of(cx, &store), "qmtcode --acp --mesh");
+        cx.update(|cx| {
+            let s = store.read(cx);
+            let (_, failure) = s.mesh_restart().expect("a failed switch");
+            assert!(failure.unwrap().contains("did not exit"));
+            assert_eq!(s.exiting.len(), 1);
+        });
+        // "Try again" and an install both see the process.
+        cx.update(|cx| store.update(cx, |s, cx| s.connect("test-agent", cx)));
+        cx.update(|cx| {
+            let s = store.read(cx);
+            assert!(matches!(
+                s.runtime["test-agent"].state,
+                ConnState::Failed(_)
+            ));
+            assert!(s.runtime["test-agent"].action_error.is_some());
+        });
+        let still_running = std::rc::Rc::new(std::cell::RefCell::new(None));
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                let stop = s.stop_local_agents(std::time::Duration::from_millis(20), cx);
+                let slot = still_running.clone();
+                cx.spawn(async move |_, _| *slot.borrow_mut() = Some(stop.await))
+                    .detach();
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            still_running.borrow().clone().expect("the stop finished"),
+            ["test-agent"]
+        );
+        // Once it has exited, the agent starts again (and, with no qmtcode
+        // here, fails for that reason instead).
+        exit.mark();
+        cx.update(|cx| store.update(cx, |s, cx| s.connect("test-agent", cx)));
+        cx.update(|cx| {
+            let s = store.read(cx);
+            assert!(s.exiting.is_empty());
+            assert_eq!(s.runtime["test-agent"].state, ConnState::Connecting);
+        });
     }
 
     #[gpui_kit::test]

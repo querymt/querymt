@@ -2200,6 +2200,11 @@ pub struct AgentsStore {
     /// restart a switch is waiting on (native only).
     #[cfg(not(target_family = "wasm"))]
     pub(crate) mesh_switch: mesh_toggle::MeshSwitch,
+    /// Local agent processes that were disconnected and may still be running:
+    /// kept here, not with the connection, until each has exited, so a start
+    /// or an install can wait for them (native only).
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) exiting: Vec<(String, transport::Exit)>,
 }
 
 impl AgentsStore {
@@ -2224,6 +2229,8 @@ impl AgentsStore {
             updates: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             mesh_switch: mesh_toggle::MeshSwitch::new(crate::local_agent::bundled_available()),
+            #[cfg(not(target_family = "wasm"))]
+            exiting: Vec::new(),
             first_run,
         };
         this.save();
@@ -3188,6 +3195,18 @@ impl AgentsStore {
             return;
         };
         let config_id = config.id.clone();
+        // The old process of this agent holds its mesh identity until it has
+        // exited: no second one is started beside it.
+        #[cfg(not(target_family = "wasm"))]
+        if self.still_exiting(id) {
+            if let Some(rt) = self.runtime.get_mut(id) {
+                rt.action_error =
+                    Some("The previous process has not exited yet; try again in a moment.".into());
+                rt.log_warn("Not starting: the previous process has not exited yet.");
+            }
+            cx.notify();
+            return;
+        }
         let developer = self.prefs.developer_mode;
         let telemetry = self.telemetry_enabled();
         let target = config.target(telemetry);
@@ -3339,15 +3358,19 @@ impl AgentsStore {
                     .is_some_and(|d| !d.is_null() && d.as_bool() != Some(false));
                 rt.state = ConnState::Connected;
                 rt.connected_at = Some(now_ms());
-                let reconnected = std::mem::take(&mut rt.reconnect_attempt) > 0;
+                #[cfg_attr(target_family = "wasm", allow(unused_mut))]
+                let mut reconnected = std::mem::take(&mut rt.reconnect_attempt) > 0;
                 rt.log(format!(
                     "Initialized {} {}",
                     rt.agent_title.as_deref().unwrap_or("agent"),
                     rt.agent_version.as_deref().unwrap_or("")
                 ));
-                // A mesh switch that restarted this agent is over.
+                // A mesh switch that restarted this agent is over; the open
+                // sessions were cut off by it like by a dropped connection.
                 #[cfg(not(target_family = "wasm"))]
-                s.mesh_restart_done(&id);
+                {
+                    reconnected |= s.mesh_restart_done(&id);
+                }
                 // The live updates of the open sessions were lost with the
                 // old connection: load them again on the new one.
                 s.rebind_sessions(&id, reconnected, cx);
@@ -3360,19 +3383,25 @@ impl AgentsStore {
         }
     }
 
-    /// Disconnect a local agent and return what tells when its process has
-    /// exited, so a caller that starts it again can wait for the old one to
-    /// go first. `None`: there is no process of ours to wait for.
+    /// Disconnect a local agent and keep what tells when its process has
+    /// exited in [`Self::exiting`], so a caller that starts it again (or
+    /// replaces its files) can wait for the old one to go first. Nothing is
+    /// kept when there is no process of ours to wait for.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn stop_process(
-        &mut self,
-        id: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<transport::Exit> {
+    pub(crate) fn stop_process(&mut self, id: &str, cx: &mut Context<Self>) {
         // Take the signal first: `disconnect` forgets it.
-        let exit = self.runtime.get_mut(id).and_then(|rt| rt.exit.take());
+        if let Some(exit) = self.runtime.get_mut(id).and_then(|rt| rt.exit.take()) {
+            self.exiting.push((id.to_string(), exit));
+        }
         self.disconnect(id, cx);
-        exit
+    }
+
+    /// Whether a process of agent `id` that was stopped is still running.
+    /// Forgets the ones that have exited.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn still_exiting(&mut self, id: &str) -> bool {
+        self.exiting.retain(|(_, exit)| !exit.has_exited());
+        self.exiting.iter().any(|(agent, _)| agent == id)
     }
 
     pub fn disconnect(&mut self, id: &str, cx: &mut Context<Self>) {

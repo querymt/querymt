@@ -57,7 +57,7 @@ impl Exit {
         wake.notify_all();
     }
 
-    #[cfg(test)]
+    /// Whether the process has exited, without waiting.
     pub fn has_exited(&self) -> bool {
         *self
             .0

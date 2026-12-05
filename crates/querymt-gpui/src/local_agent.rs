@@ -105,6 +105,11 @@ fn mesh_state_with_suffix(command: &str, suffix: &str) -> Option<bool> {
         return None;
     }
     let args: Vec<&str> = words.collect();
+    // After a bare `--` every word is positional: `--mesh` appended there
+    // would not be an option.
+    if args.contains(&"--") {
+        return None;
+    }
     // ACP over stdio, and nothing else that starts a mode of its own.
     if !args.contains(&"--acp") {
         return None;
@@ -119,6 +124,13 @@ fn mesh_state_with_suffix(command: &str, suffix: &str) -> Option<bool> {
     if args
         .iter()
         .any(|arg| *arg != MESH_ARG && arg.starts_with(MESH_ARG))
+    {
+        return None;
+    }
+    // `--mesh` takes an optional address: `--mesh /ip4/..` is the user's own
+    // address, and removing the flag would leave the address behind.
+    if let Some(at) = args.iter().position(|arg| *arg == MESH_ARG)
+        && args.get(at + 1).is_some_and(|next| !next.starts_with('-'))
     {
         return None;
     }
@@ -148,7 +160,23 @@ pub fn resolve_program(
     exe: Option<&Path>,
     path_var: Option<&OsStr>,
 ) -> Result<Resolved, String> {
+    #[cfg(test)]
+    if HIDE_QMTCODE.with(std::cell::Cell::get) && program == PROGRAM {
+        return Err("qmtcode was not found (hidden by the test).".into());
+    }
     resolve_with_suffix(program, exe, path_var, std::env::consts::EXE_SUFFIX)
+}
+
+#[cfg(test)]
+thread_local! {
+    static HIDE_QMTCODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make a bare `qmtcode` unresolvable on this thread, so a store test that
+/// restarts the agent does not depend on what the machine has installed.
+#[cfg(test)]
+pub(crate) fn hide_qmtcode_for_test() {
+    HIDE_QMTCODE.with(|hide| hide.set(true));
 }
 
 fn resolve_with_suffix(
@@ -350,6 +378,11 @@ mod tests {
             Some(true)
         );
         assert_eq!(mesh_state("qmtcode --acp --profile=work"), Some(false));
+        // A flag after `--mesh` is not its value.
+        assert_eq!(
+            mesh_state("qmtcode --acp --mesh --profile=work"),
+            Some(true)
+        );
     }
 
     #[test]
@@ -366,6 +399,9 @@ mod tests {
             "qmtcode --acp --mesh --mesh-peer=/ip4/127.0.0.1/tcp/9001/p2p/A",
             "qmtcode --acp --mesh --mesh-no-lan",
             "qmtcode --acp --mesh --mesh",
+            "qmtcode --acp --mesh /ip4/0.0.0.0/tcp/9001",
+            "qmtcode --acp --",
+            "qmtcode --acp -- --mesh",
             "qmtcode --acp --profile=\"my profile\"",
         ] {
             assert_eq!(mesh_state(command), None, "{command}");

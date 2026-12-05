@@ -576,6 +576,8 @@ pub(crate) fn websocket_fixture(address: &str) -> AgentsStore {
         updates: Default::default(),
         #[cfg(not(target_family = "wasm"))]
         mesh_switch: Default::default(),
+        #[cfg(not(target_family = "wasm"))]
+        exiting: Default::default(),
         first_run: false,
     }
 }

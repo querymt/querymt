@@ -532,28 +532,44 @@ impl AgentsStore {
             .filter(|config| matches!(config.endpoint, super::Endpoint::Process { .. }))
             .map(|config| config.id.clone())
             .collect();
-        let mut waits = Vec::new();
         for id in ids {
-            let was_up = self
-                .runtime
-                .get(&id)
-                .is_some_and(|rt| matches!(rt.state, ConnState::Connected | ConnState::Connecting));
+            // A mesh switch in the middle of its restart is cancelled by the
+            // stop below: the agent is started again with the others.
+            let restarting = self
+                .mesh_restart()
+                .is_some_and(|(restart, failure)| restart.agent == id && failure.is_none());
+            let was_up = restarting
+                || self.runtime.get(&id).is_some_and(|rt| {
+                    matches!(rt.state, ConnState::Connected | ConnState::Connecting)
+                });
             if was_up && !self.updates.stopped.contains(&id) {
                 self.updates.stopped.push(id.clone());
             }
-            if let Some(exit) = self.stop_process(&id, cx) {
-                waits.push((id, exit));
-            }
+            self.stop_process(&id, cx);
         }
-        cx.background_executor().spawn(async move {
-            let deadline = Instant::now() + timeout;
-            waits
-                .into_iter()
-                .filter(|(_, exit)| !exit.wait(deadline.saturating_duration_since(Instant::now())))
-                .map(|(id, _)| id)
-                .collect()
-        })
+        // Also the processes an earlier stop (a mesh switch) is still waiting
+        // on: their files are in use just the same.
+        self.exiting.retain(|(_, exit)| !exit.has_exited());
+        let waits = self.exiting.clone();
+        cx.background_executor().spawn(wait_exits(waits, timeout))
     }
+}
+
+/// Wait until `timeout` for each process to exit, on the calling thread: keep
+/// it off the UI thread. The ids of the agents still running afterwards.
+pub(super) async fn wait_exits(
+    waits: Vec<(String, crate::transport::Exit)>,
+    timeout: Duration,
+) -> Vec<String> {
+    let deadline = Instant::now() + timeout;
+    let mut running: Vec<String> = Vec::new();
+    for (id, exit) in waits {
+        if !exit.wait(deadline.saturating_duration_since(Instant::now())) && !running.contains(&id)
+        {
+            running.push(id);
+        }
+    }
+    running
 }
 
 /// How an install ended when it did not fail.
