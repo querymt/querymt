@@ -31,7 +31,6 @@ use std::collections::HashMap;
 
 use super::SqliteStorage;
 
-/// Truncate a session title / intent summary to at most 80 bytes (UTF-8-safe).
 fn parse_rfc3339_option(raw: Option<String>) -> Option<OffsetDateTime> {
     raw.and_then(|value| {
         time::OffsetDateTime::parse(&value, &time::format_description::well_known::Rfc3339).ok()
@@ -602,7 +601,7 @@ impl ViewStore for SqliteStorage {
                         s.fork_origin,
                         s.session_kind,
                         st.title,
-                            st.is_fallback,
+                        st.is_fallback,
                         EXISTS(
                             SELECT 1 FROM tasks t
                             WHERE t.session_id = s.id AND t.kind = 'recurring'

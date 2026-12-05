@@ -298,13 +298,14 @@ Cost is a supported token-cost estimate computed from recorded provider usage an
 
 #### Auxiliary generation
 
-Besides the main response, two components make paid provider requests. Both are recorded in the same ledger, with their own `purpose`, and neither changes the main conversation's context size or step counters:
+Besides the main response, three components make paid provider requests. All are recorded in the same ledger, with their own `purpose`, and none changes the main conversation's context size or step counters:
 
 | Purpose | Dispatched by | Charged to |
 | --- | --- | --- |
 | `main_response` | the execution loop | the executing cycle |
 | `compaction` | AI context compaction | the cycle that triggered it (a dedicated `maintenance-…` cycle when compaction runs outside a prompt) |
 | `delegation_summary` | the delegation planning summary | the parent cycle that requested the delegation |
+| `session_title` | the `[agent.session_title]` title model | automatic generation: the cycle of the turn that triggered it, even after a later turn starts; explicit regeneration: a dedicated `maintenance-…` cycle of the owning session |
 
 Compaction lowers the effective context while increasing spend. A summary refused or rejected by validation (empty, truncated, or with tool calls) still incurs and records its usage, and each retry is a separate attempt.
 
