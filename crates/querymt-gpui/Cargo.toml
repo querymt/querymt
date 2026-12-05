@@ -86,7 +86,7 @@ opentelemetry-semantic-conventions = "0.33"
 # the tray icon, and the local socket a second instance forwards `--quick` over.
 global-hotkey = "0.10"
 # Linux tray through StatusNotifierItem (ksni): no GTK3 or libappindicator.
-tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 interprocess = "2"
 # Decodes the app icon for the tray.
 png = "0.17"
