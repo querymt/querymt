@@ -2486,20 +2486,69 @@ tools are installed in the shell the agent will use:</p>
 <li>Variables are checked when the config loads: an unknown name (including one
   passed to a filter, such as <code>default(fallback)</code>) is an error.</li>
 </ul>
+<h5 id="your-own-variables-varsname">Your own variables: <code>{{ vars.&lt;name&gt; }}</code></h5>
+<p>Declare values in <code>[agent.vars]</code> and read them as <code>{{ vars.&lt;name&gt; }}</code>. A value is
+a literal, an environment variable, a file or a command's output; see
+<a href="../configuration/#template-variables-agentvars">Template variables</a> for every
+rule (size cap, timeouts, trust model).</p>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-25-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-25-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-25-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-25-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-25-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-25-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-25-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-25-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-25-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-25-10">10</a></span>
+<span class="normal"><a href="#__codelineno-25-11">11</a></span>
+<span class="normal"><a href="#__codelineno-25-12">12</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1"></a><span class="k">[agent]</span>
+<a id="__codelineno-25-2" name="__codelineno-25-2"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-25-3" name="__codelineno-25-3"></a><span class="w">  </span><span class="s2">"Team: {{ vars.team }}. Jira project: {{ vars.jira }}."</span><span class="p">,</span>
+<a id="__codelineno-25-4" name="__codelineno-25-4"></a><span class="w">  </span><span class="s2">"House rules:</span><span class="se">\n</span><span class="s2">{{ vars.conventions | default('(none)') }}"</span><span class="p">,</span>
+<a id="__codelineno-25-5" name="__codelineno-25-5"></a><span class="w">  </span><span class="s2">"Current branch: {{ vars.branch | default('unknown') }}"</span><span class="p">,</span>
+<a id="__codelineno-25-6" name="__codelineno-25-6"></a><span class="p">]</span>
+<a id="__codelineno-25-7" name="__codelineno-25-7"></a>
+<a id="__codelineno-25-8" name="__codelineno-25-8"></a><span class="k">[agent.vars]</span>
+<a id="__codelineno-25-9" name="__codelineno-25-9"></a><span class="n">team</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"platform"</span><span class="w">                                              </span><span class="c1"># literal</span>
+<a id="__codelineno-25-10" name="__codelineno-25-10"></a><span class="n">jira</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">env</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"JIRA_PROJECT"</span><span class="p">,</span><span class="w"> </span><span class="n">default</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"PLAT"</span><span class="w"> </span><span class="p">}</span><span class="w">              </span><span class="c1"># environment variable</span>
+<a id="__codelineno-25-11" name="__codelineno-25-11"></a><span class="n">conventions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">file</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"prompts/conventions.md"</span><span class="w"> </span><span class="p">}</span><span class="w">              </span><span class="c1"># file, next to this config</span>
+<a id="__codelineno-25-12" name="__codelineno-25-12"></a><span class="n">branch</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">command</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"git branch --show-current"</span><span class="p">,</span><span class="w"> </span><span class="n">timeout_sec</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="p">}</span><span class="w">  </span><span class="c1"># command, run in the session's directory</span>
+</code></pre></div></td></tr></table></div>
+<ul>
+<li>Values are read when a session is created, only for the names the prompts
+  use, and stay fixed for the session.</li>
+<li>A source that fails (unset variable without <code>default</code>, missing file, command
+  that fails or times out) leaves the variable undefined and logs a warning. An
+  undefined variable prints as empty text; give it a fallback with
+  <code>{{ vars.x | default("...") }}</code>.</li>
+<li>Write <code>vars.&lt;name&gt;</code>. A subscript such as <code>vars["team"]</code> is rejected when the
+  config loads, and so is a name you did not declare (<code>vars.teem</code>). <code>{% for k, v
+  in vars | items %}</code> is accepted and uses every declared var. One gap remains:
+  an alias (<code>{% set v = vars %}{{ v["teem"] }}</code>) is accepted and not checked for
+  typos.</li>
+<li>Values are plain text: <code>{{ ... }}</code> inside a value is not evaluated.</li>
+<li><code>[[delegates]]</code> entries inherit the agent's vars and may add their own (their
+  own win on a clash). Only <code>[[delegates]]</code> entries of the loaded config inherit:
+  <code>.agents</code> profiles and agents added at runtime through <code>querymt/agents/add</code>
+  see no vars, so <code>{{ vars.x }}</code> renders empty there. The same holds for the
+  <code>.agents/system-prompt.md</code> and <code>agents.md</code> bodies appended to an agent's
+  prompt: they are repository content and neither read nor trigger a var.</li>
+</ul>
 <h2 id="profile-features">Profile Features</h2>
 <h3 id="session-binding">Session Binding</h3>
 <p>Sessions are automatically bound to the profile that created them:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-25-1">1</a></span>
-<span class="normal"><a href="#__codelineno-25-2">2</a></span>
-<span class="normal"><a href="#__codelineno-25-3">3</a></span>
-<span class="normal"><a href="#__codelineno-25-4">4</a></span>
-<span class="normal"><a href="#__codelineno-25-5">5</a></span>
-<span class="normal"><a href="#__codelineno-25-6">6</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1"></a><span class="c1">// Session inherits profile from creation context</span>
-<a id="__codelineno-25-2" name="__codelineno-25-2"></a><span class="kd">let</span><span class="w"> </span><span class="n">session</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">agent</span><span class="p">.</span><span class="n">create_session</span><span class="p">().</span><span class="k">await</span><span class="o">?</span><span class="p">;</span>
-<a id="__codelineno-25-3" name="__codelineno-25-3"></a>
-<a id="__codelineno-25-4" name="__codelineno-25-4"></a><span class="c1">// Session metadata includes profile binding</span>
-<a id="__codelineno-25-5" name="__codelineno-25-5"></a><span class="kd">let</span><span class="w"> </span><span class="n">metadata</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">session</span><span class="p">.</span><span class="n">metadata</span><span class="p">();</span>
-<a id="__codelineno-25-6" name="__codelineno-25-6"></a><span class="fm">println!</span><span class="p">(</span><span class="s">"Profile: {:?}"</span><span class="p">,</span><span class="w"> </span><span class="n">metadata</span><span class="p">.</span><span class="n">profile_id</span><span class="p">);</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-26-1">1</a></span>
+<span class="normal"><a href="#__codelineno-26-2">2</a></span>
+<span class="normal"><a href="#__codelineno-26-3">3</a></span>
+<span class="normal"><a href="#__codelineno-26-4">4</a></span>
+<span class="normal"><a href="#__codelineno-26-5">5</a></span>
+<span class="normal"><a href="#__codelineno-26-6">6</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1"></a><span class="c1">// Session inherits profile from creation context</span>
+<a id="__codelineno-26-2" name="__codelineno-26-2"></a><span class="kd">let</span><span class="w"> </span><span class="n">session</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">agent</span><span class="p">.</span><span class="n">create_session</span><span class="p">().</span><span class="k">await</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-26-3" name="__codelineno-26-3"></a>
+<a id="__codelineno-26-4" name="__codelineno-26-4"></a><span class="c1">// Session metadata includes profile binding</span>
+<a id="__codelineno-26-5" name="__codelineno-26-5"></a><span class="kd">let</span><span class="w"> </span><span class="n">metadata</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">session</span><span class="p">.</span><span class="n">metadata</span><span class="p">();</span>
+<a id="__codelineno-26-6" name="__codelineno-26-6"></a><span class="fm">println!</span><span class="p">(</span><span class="s">"Profile: {:?}"</span><span class="p">,</span><span class="w"> </span><span class="n">metadata</span><span class="p">.</span><span class="n">profile_id</span><span class="p">);</span>
 </code></pre></div></td></tr></table></div>
 <p><strong>Binding behavior:</strong>
 - New sessions use current profile
@@ -2508,9 +2557,9 @@ tools are installed in the shell the agent will use:</p>
 - Fallback to active profile if original unavailable</p>
 <h3 id="profile-fingerprinting">Profile Fingerprinting</h3>
 <p>Each profile configuration is fingerprinted for change detection:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-26-1">1</a></span>
-<span class="normal"><a href="#__codelineno-26-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">catalog</span><span class="p">.</span><span class="n">load_profile</span><span class="p">(</span><span class="s">"coder"</span><span class="p">).</span><span class="k">await</span><span class="o">?</span><span class="p">;</span>
-<a id="__codelineno-26-2" name="__codelineno-26-2"></a><span class="fm">println!</span><span class="p">(</span><span class="s">"Fingerprint: {:?}"</span><span class="p">,</span><span class="w"> </span><span class="n">profile</span><span class="p">.</span><span class="n">metadata</span><span class="p">.</span><span class="n">fingerprint</span><span class="p">);</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-27-1">1</a></span>
+<span class="normal"><a href="#__codelineno-27-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">catalog</span><span class="p">.</span><span class="n">load_profile</span><span class="p">(</span><span class="s">"coder"</span><span class="p">).</span><span class="k">await</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-27-2" name="__codelineno-27-2"></a><span class="fm">println!</span><span class="p">(</span><span class="s">"Fingerprint: {:?}"</span><span class="p">,</span><span class="w"> </span><span class="n">profile</span><span class="p">.</span><span class="n">metadata</span><span class="p">.</span><span class="n">fingerprint</span><span class="p">);</span>
 </code></pre></div></td></tr></table></div>
 <p><strong>Use cases:</strong>
 - Detect profile changes between sessions
@@ -2518,9 +2567,9 @@ tools are installed in the shell the agent will use:</p>
 - Track profile versions</p>
 <h3 id="profile-tags">Profile Tags</h3>
 <p>Tags enable filtering and organization:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-27-1">1</a></span>
-<span class="normal"><a href="#__codelineno-27-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1"></a><span class="k">[profile]</span>
-<a id="__codelineno-27-2" name="__codelineno-27-2"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"coding"</span><span class="p">,</span><span class="w"> </span><span class="s2">"review"</span><span class="p">,</span><span class="w"> </span><span class="s2">"production"</span><span class="p">,</span><span class="w"> </span><span class="s2">"team-a"</span><span class="p">]</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-28-1">1</a></span>
+<span class="normal"><a href="#__codelineno-28-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1"></a><span class="k">[profile]</span>
+<a id="__codelineno-28-2" name="__codelineno-28-2"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"coding"</span><span class="p">,</span><span class="w"> </span><span class="s2">"review"</span><span class="p">,</span><span class="w"> </span><span class="s2">"production"</span><span class="p">,</span><span class="w"> </span><span class="s2">"team-a"</span><span class="p">]</span>
 </code></pre></div></td></tr></table></div>
 <p><strong>Tag usage:</strong>
 - Filter profiles by tags in listings
@@ -2528,45 +2577,24 @@ tools are installed in the shell the agent will use:</p>
 - Search profiles programmatically</p>
 <h3 id="profile-inheritance-future">Profile Inheritance (Future)</h3>
 <p>Profile inheritance is planned but not yet implemented:</p>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-28-1">1</a></span>
-<span class="normal"><a href="#__codelineno-28-2">2</a></span>
-<span class="normal"><a href="#__codelineno-28-3">3</a></span>
-<span class="normal"><a href="#__codelineno-28-4">4</a></span>
-<span class="normal"><a href="#__codelineno-28-5">5</a></span>
-<span class="normal"><a href="#__codelineno-28-6">6</a></span>
-<span class="normal"><a href="#__codelineno-28-7">7</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1"></a><span class="c1"># Future feature</span>
-<a id="__codelineno-28-2" name="__codelineno-28-2"></a><span class="k">[profile]</span>
-<a id="__codelineno-28-3" name="__codelineno-28-3"></a><span class="n">inherits</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"base-coder"</span><span class="w">  </span><span class="c1"># Inherit from base profile</span>
-<a id="__codelineno-28-4" name="__codelineno-28-4"></a>
-<a id="__codelineno-28-5" name="__codelineno-28-5"></a><span class="c1"># Override specific settings</span>
-<a id="__codelineno-28-6" name="__codelineno-28-6"></a><span class="k">[agent]</span>
-<a id="__codelineno-28-7" name="__codelineno-28-7"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-opus-4-20250914"</span><span class="w">  </span><span class="c1"># Use different model</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-29-1">1</a></span>
+<span class="normal"><a href="#__codelineno-29-2">2</a></span>
+<span class="normal"><a href="#__codelineno-29-3">3</a></span>
+<span class="normal"><a href="#__codelineno-29-4">4</a></span>
+<span class="normal"><a href="#__codelineno-29-5">5</a></span>
+<span class="normal"><a href="#__codelineno-29-6">6</a></span>
+<span class="normal"><a href="#__codelineno-29-7">7</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1"></a><span class="c1"># Future feature</span>
+<a id="__codelineno-29-2" name="__codelineno-29-2"></a><span class="k">[profile]</span>
+<a id="__codelineno-29-3" name="__codelineno-29-3"></a><span class="n">inherits</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"base-coder"</span><span class="w">  </span><span class="c1"># Inherit from base profile</span>
+<a id="__codelineno-29-4" name="__codelineno-29-4"></a>
+<a id="__codelineno-29-5" name="__codelineno-29-5"></a><span class="c1"># Override specific settings</span>
+<a id="__codelineno-29-6" name="__codelineno-29-6"></a><span class="k">[agent]</span>
+<a id="__codelineno-29-7" name="__codelineno-29-7"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-opus-4-20250914"</span><span class="w">  </span><span class="c1"># Use different model</span>
 </code></pre></div></td></tr></table></div>
 <h2 id="examples">Examples</h2>
 <h3 id="example-1-development-workflow">Example 1: Development Workflow</h3>
 <p>Create profiles for different development stages:</p>
 <p><strong><code>~/.qmt/profiles/planner.toml</code>:</strong>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-29-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-29-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-29-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-29-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-29-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-29-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-29-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-29-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-29-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-29-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1"></a><span class="k">[profile]</span>
-<a id="__codelineno-29-2" name="__codelineno-29-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"planner"</span>
-<a id="__codelineno-29-3" name="__codelineno-29-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Planner"</span>
-<a id="__codelineno-29-4" name="__codelineno-29-4"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"planning"</span><span class="p">,</span><span class="w"> </span><span class="s2">"read-only"</span><span class="p">]</span>
-<a id="__codelineno-29-5" name="__codelineno-29-5"></a>
-<a id="__codelineno-29-6" name="__codelineno-29-6"></a><span class="k">[agent]</span>
-<a id="__codelineno-29-7" name="__codelineno-29-7"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
-<a id="__codelineno-29-8" name="__codelineno-29-8"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-4-5-20250929"</span>
-<a id="__codelineno-29-9" name="__codelineno-29-9"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">,</span><span class="w"> </span><span class="s2">"create_task"</span><span class="p">,</span><span class="w"> </span><span class="s2">"todowrite"</span><span class="p">]</span>
-<a id="__codelineno-29-10" name="__codelineno-29-10"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"You are a planning agent. Analyze tasks and create implementation plans."</span>
-</code></pre></div></td></tr></table></div></p>
-<p><strong><code>~/.qmt/profiles/coder.toml</code>:</strong>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-30-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-30-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-30-3"> 3</a></span>
@@ -2577,17 +2605,17 @@ tools are installed in the shell the agent will use:</p>
 <span class="normal"><a href="#__codelineno-30-8"> 8</a></span>
 <span class="normal"><a href="#__codelineno-30-9"> 9</a></span>
 <span class="normal"><a href="#__codelineno-30-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1"></a><span class="k">[profile]</span>
-<a id="__codelineno-30-2" name="__codelineno-30-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"coder"</span>
-<a id="__codelineno-30-3" name="__codelineno-30-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Coder"</span>
-<a id="__codelineno-30-4" name="__codelineno-30-4"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"coding"</span><span class="p">,</span><span class="w"> </span><span class="s2">"implementation"</span><span class="p">]</span>
+<a id="__codelineno-30-2" name="__codelineno-30-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"planner"</span>
+<a id="__codelineno-30-3" name="__codelineno-30-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Planner"</span>
+<a id="__codelineno-30-4" name="__codelineno-30-4"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"planning"</span><span class="p">,</span><span class="w"> </span><span class="s2">"read-only"</span><span class="p">]</span>
 <a id="__codelineno-30-5" name="__codelineno-30-5"></a>
 <a id="__codelineno-30-6" name="__codelineno-30-6"></a><span class="k">[agent]</span>
 <a id="__codelineno-30-7" name="__codelineno-30-7"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
 <a id="__codelineno-30-8" name="__codelineno-30-8"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-4-5-20250929"</span>
-<a id="__codelineno-30-9" name="__codelineno-30-9"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"edit"</span><span class="p">,</span><span class="w"> </span><span class="s2">"write_file"</span><span class="p">,</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span><span class="w"> </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">]</span>
-<a id="__codelineno-30-10" name="__codelineno-30-10"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"You are a coding agent. Implement features based on plans."</span>
+<a id="__codelineno-30-9" name="__codelineno-30-9"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">,</span><span class="w"> </span><span class="s2">"create_task"</span><span class="p">,</span><span class="w"> </span><span class="s2">"todowrite"</span><span class="p">]</span>
+<a id="__codelineno-30-10" name="__codelineno-30-10"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"You are a planning agent. Analyze tasks and create implementation plans."</span>
 </code></pre></div></td></tr></table></div></p>
-<p><strong><code>~/.qmt/profiles/reviewer.toml</code>:</strong>
+<p><strong><code>~/.qmt/profiles/coder.toml</code>:</strong>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-31-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-31-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-31-3"> 3</a></span>
@@ -2598,120 +2626,98 @@ tools are installed in the shell the agent will use:</p>
 <span class="normal"><a href="#__codelineno-31-8"> 8</a></span>
 <span class="normal"><a href="#__codelineno-31-9"> 9</a></span>
 <span class="normal"><a href="#__codelineno-31-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1"></a><span class="k">[profile]</span>
-<a id="__codelineno-31-2" name="__codelineno-31-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"reviewer"</span>
-<a id="__codelineno-31-3" name="__codelineno-31-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Reviewer"</span>
-<a id="__codelineno-31-4" name="__codelineno-31-4"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"review"</span><span class="p">,</span><span class="w"> </span><span class="s2">"quality"</span><span class="p">]</span>
+<a id="__codelineno-31-2" name="__codelineno-31-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"coder"</span>
+<a id="__codelineno-31-3" name="__codelineno-31-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Coder"</span>
+<a id="__codelineno-31-4" name="__codelineno-31-4"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"coding"</span><span class="p">,</span><span class="w"> </span><span class="s2">"implementation"</span><span class="p">]</span>
 <a id="__codelineno-31-5" name="__codelineno-31-5"></a>
 <a id="__codelineno-31-6" name="__codelineno-31-6"></a><span class="k">[agent]</span>
 <a id="__codelineno-31-7" name="__codelineno-31-7"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
 <a id="__codelineno-31-8" name="__codelineno-31-8"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-4-5-20250929"</span>
-<a id="__codelineno-31-9" name="__codelineno-31-9"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">,</span><span class="w"> </span><span class="s2">"question"</span><span class="p">]</span>
-<a id="__codelineno-31-10" name="__codelineno-31-10"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"You are a code reviewer. Analyze code quality and suggest improvements."</span>
+<a id="__codelineno-31-9" name="__codelineno-31-9"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"edit"</span><span class="p">,</span><span class="w"> </span><span class="s2">"write_file"</span><span class="p">,</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span><span class="w"> </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">]</span>
+<a id="__codelineno-31-10" name="__codelineno-31-10"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"You are a coding agent. Implement features based on plans."</span>
+</code></pre></div></td></tr></table></div></p>
+<p><strong><code>~/.qmt/profiles/reviewer.toml</code>:</strong>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-32-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-32-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-32-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-32-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-32-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-32-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-32-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-32-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-32-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-32-10">10</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1"></a><span class="k">[profile]</span>
+<a id="__codelineno-32-2" name="__codelineno-32-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"reviewer"</span>
+<a id="__codelineno-32-3" name="__codelineno-32-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Reviewer"</span>
+<a id="__codelineno-32-4" name="__codelineno-32-4"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"review"</span><span class="p">,</span><span class="w"> </span><span class="s2">"quality"</span><span class="p">]</span>
+<a id="__codelineno-32-5" name="__codelineno-32-5"></a>
+<a id="__codelineno-32-6" name="__codelineno-32-6"></a><span class="k">[agent]</span>
+<a id="__codelineno-32-7" name="__codelineno-32-7"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
+<a id="__codelineno-32-8" name="__codelineno-32-8"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-4-5-20250929"</span>
+<a id="__codelineno-32-9" name="__codelineno-32-9"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">,</span><span class="w"> </span><span class="s2">"question"</span><span class="p">]</span>
+<a id="__codelineno-32-10" name="__codelineno-32-10"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"You are a code reviewer. Analyze code quality and suggest improvements."</span>
 </code></pre></div></td></tr></table></div></p>
 <p><strong>Workflow:</strong>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-32-1">1</a></span>
-<span class="normal"><a href="#__codelineno-32-2">2</a></span>
-<span class="normal"><a href="#__codelineno-32-3">3</a></span>
-<span class="normal"><a href="#__codelineno-32-4">4</a></span>
-<span class="normal"><a href="#__codelineno-32-5">5</a></span>
-<span class="normal"><a href="#__codelineno-32-6">6</a></span>
-<span class="normal"><a href="#__codelineno-32-7">7</a></span>
-<span class="normal"><a href="#__codelineno-32-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1"></a><span class="c1"># Plan the work</span>
-<a id="__codelineno-32-2" name="__codelineno-32-2"></a>cargo<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>qmtcode<span class="w"> </span>--profile<span class="w"> </span>planner
-<a id="__codelineno-32-3" name="__codelineno-32-3"></a>
-<a id="__codelineno-32-4" name="__codelineno-32-4"></a><span class="c1"># Implement the feature</span>
-<a id="__codelineno-32-5" name="__codelineno-32-5"></a>cargo<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>qmtcode<span class="w"> </span>--profile<span class="w"> </span>coder
-<a id="__codelineno-32-6" name="__codelineno-32-6"></a>
-<a id="__codelineno-32-7" name="__codelineno-32-7"></a><span class="c1"># Review the code</span>
-<a id="__codelineno-32-8" name="__codelineno-32-8"></a>cargo<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>qmtcode<span class="w"> </span>--profile<span class="w"> </span>reviewer
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-33-1">1</a></span>
+<span class="normal"><a href="#__codelineno-33-2">2</a></span>
+<span class="normal"><a href="#__codelineno-33-3">3</a></span>
+<span class="normal"><a href="#__codelineno-33-4">4</a></span>
+<span class="normal"><a href="#__codelineno-33-5">5</a></span>
+<span class="normal"><a href="#__codelineno-33-6">6</a></span>
+<span class="normal"><a href="#__codelineno-33-7">7</a></span>
+<span class="normal"><a href="#__codelineno-33-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1"></a><span class="c1"># Plan the work</span>
+<a id="__codelineno-33-2" name="__codelineno-33-2"></a>cargo<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>qmtcode<span class="w"> </span>--profile<span class="w"> </span>planner
+<a id="__codelineno-33-3" name="__codelineno-33-3"></a>
+<a id="__codelineno-33-4" name="__codelineno-33-4"></a><span class="c1"># Implement the feature</span>
+<a id="__codelineno-33-5" name="__codelineno-33-5"></a>cargo<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>qmtcode<span class="w"> </span>--profile<span class="w"> </span>coder
+<a id="__codelineno-33-6" name="__codelineno-33-6"></a>
+<a id="__codelineno-33-7" name="__codelineno-33-7"></a><span class="c1"># Review the code</span>
+<a id="__codelineno-33-8" name="__codelineno-33-8"></a>cargo<span class="w"> </span>run<span class="w"> </span>--example<span class="w"> </span>qmtcode<span class="w"> </span>--profile<span class="w"> </span>reviewer
 </code></pre></div></td></tr></table></div></p>
 <h3 id="example-2-team-profiles">Example 2: Team Profiles</h3>
 <p>Share profiles via version control:</p>
 <p><strong><code>.qmt/profiles/team-coder.toml</code>:</strong>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-33-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-33-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-33-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-33-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-33-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-33-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-33-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-33-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-33-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-33-10">10</a></span>
-<span class="normal"><a href="#__codelineno-33-11">11</a></span>
-<span class="normal"><a href="#__codelineno-33-12">12</a></span>
-<span class="normal"><a href="#__codelineno-33-13">13</a></span>
-<span class="normal"><a href="#__codelineno-33-14">14</a></span>
-<span class="normal"><a href="#__codelineno-33-15">15</a></span>
-<span class="normal"><a href="#__codelineno-33-16">16</a></span>
-<span class="normal"><a href="#__codelineno-33-17">17</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1"></a><span class="k">[profile]</span>
-<a id="__codelineno-33-2" name="__codelineno-33-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"team-coder"</span>
-<a id="__codelineno-33-3" name="__codelineno-33-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Team Coder"</span>
-<a id="__codelineno-33-4" name="__codelineno-33-4"></a><span class="n">description</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Standard team coding profile"</span>
-<a id="__codelineno-33-5" name="__codelineno-33-5"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"team"</span><span class="p">,</span><span class="w"> </span><span class="s2">"standard"</span><span class="p">]</span>
-<a id="__codelineno-33-6" name="__codelineno-33-6"></a>
-<a id="__codelineno-33-7" name="__codelineno-33-7"></a><span class="k">[agent]</span>
-<a id="__codelineno-33-8" name="__codelineno-33-8"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
-<a id="__codelineno-33-9" name="__codelineno-33-9"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-4-5-20250929"</span>
-<a id="__codelineno-33-10" name="__codelineno-33-10"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-33-11" name="__codelineno-33-11"></a><span class="w">    </span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"edit"</span><span class="p">,</span><span class="w"> </span><span class="s2">"write_file"</span><span class="p">,</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span>
-<a id="__codelineno-33-12" name="__codelineno-33-12"></a><span class="w">    </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">,</span><span class="w"> </span><span class="s2">"index"</span><span class="p">,</span><span class="w"> </span><span class="s2">"get_symbol"</span>
-<a id="__codelineno-33-13" name="__codelineno-33-13"></a><span class="p">]</span>
-<a id="__codelineno-33-14" name="__codelineno-33-14"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-33-15" name="__codelineno-33-15"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="n">file</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">".qmt/prompts/team_system.txt"</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-33-16" name="__codelineno-33-16"></a><span class="w">    </span><span class="s2">"Follow team coding standards and conventions."</span>
-<a id="__codelineno-33-17" name="__codelineno-33-17"></a><span class="p">]</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-34-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-34-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-34-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-34-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-34-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-34-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-34-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-34-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-34-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-34-10">10</a></span>
+<span class="normal"><a href="#__codelineno-34-11">11</a></span>
+<span class="normal"><a href="#__codelineno-34-12">12</a></span>
+<span class="normal"><a href="#__codelineno-34-13">13</a></span>
+<span class="normal"><a href="#__codelineno-34-14">14</a></span>
+<span class="normal"><a href="#__codelineno-34-15">15</a></span>
+<span class="normal"><a href="#__codelineno-34-16">16</a></span>
+<span class="normal"><a href="#__codelineno-34-17">17</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1"></a><span class="k">[profile]</span>
+<a id="__codelineno-34-2" name="__codelineno-34-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"team-coder"</span>
+<a id="__codelineno-34-3" name="__codelineno-34-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Team Coder"</span>
+<a id="__codelineno-34-4" name="__codelineno-34-4"></a><span class="n">description</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Standard team coding profile"</span>
+<a id="__codelineno-34-5" name="__codelineno-34-5"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"team"</span><span class="p">,</span><span class="w"> </span><span class="s2">"standard"</span><span class="p">]</span>
+<a id="__codelineno-34-6" name="__codelineno-34-6"></a>
+<a id="__codelineno-34-7" name="__codelineno-34-7"></a><span class="k">[agent]</span>
+<a id="__codelineno-34-8" name="__codelineno-34-8"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
+<a id="__codelineno-34-9" name="__codelineno-34-9"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-4-5-20250929"</span>
+<a id="__codelineno-34-10" name="__codelineno-34-10"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-34-11" name="__codelineno-34-11"></a><span class="w">    </span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"edit"</span><span class="p">,</span><span class="w"> </span><span class="s2">"write_file"</span><span class="p">,</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span>
+<a id="__codelineno-34-12" name="__codelineno-34-12"></a><span class="w">    </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">,</span><span class="w"> </span><span class="s2">"index"</span><span class="p">,</span><span class="w"> </span><span class="s2">"get_symbol"</span>
+<a id="__codelineno-34-13" name="__codelineno-34-13"></a><span class="p">]</span>
+<a id="__codelineno-34-14" name="__codelineno-34-14"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-34-15" name="__codelineno-34-15"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="n">file</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">".qmt/prompts/team_system.txt"</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-34-16" name="__codelineno-34-16"></a><span class="w">    </span><span class="s2">"Follow team coding standards and conventions."</span>
+<a id="__codelineno-34-17" name="__codelineno-34-17"></a><span class="p">]</span>
 </code></pre></div></td></tr></table></div></p>
 <p><strong>Commit to repository:</strong>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-34-1">1</a></span>
-<span class="normal"><a href="#__codelineno-34-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1"></a>git<span class="w"> </span>add<span class="w"> </span>.qmt/profiles/
-<a id="__codelineno-34-2" name="__codelineno-34-2"></a>git<span class="w"> </span>commit<span class="w"> </span>-m<span class="w"> </span><span class="s2">"Add team coding profiles"</span>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-35-1">1</a></span>
+<span class="normal"><a href="#__codelineno-35-2">2</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1"></a>git<span class="w"> </span>add<span class="w"> </span>.qmt/profiles/
+<a id="__codelineno-35-2" name="__codelineno-35-2"></a>git<span class="w"> </span>commit<span class="w"> </span>-m<span class="w"> </span><span class="s2">"Add team coding profiles"</span>
 </code></pre></div></td></tr></table></div></p>
 <h3 id="example-3-language-specific-profiles">Example 3: Language-Specific Profiles</h3>
 <p><strong><code>~/.qmt/profiles/rust-coder.toml</code>:</strong>
-<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-35-1"> 1</a></span>
-<span class="normal"><a href="#__codelineno-35-2"> 2</a></span>
-<span class="normal"><a href="#__codelineno-35-3"> 3</a></span>
-<span class="normal"><a href="#__codelineno-35-4"> 4</a></span>
-<span class="normal"><a href="#__codelineno-35-5"> 5</a></span>
-<span class="normal"><a href="#__codelineno-35-6"> 6</a></span>
-<span class="normal"><a href="#__codelineno-35-7"> 7</a></span>
-<span class="normal"><a href="#__codelineno-35-8"> 8</a></span>
-<span class="normal"><a href="#__codelineno-35-9"> 9</a></span>
-<span class="normal"><a href="#__codelineno-35-10">10</a></span>
-<span class="normal"><a href="#__codelineno-35-11">11</a></span>
-<span class="normal"><a href="#__codelineno-35-12">12</a></span>
-<span class="normal"><a href="#__codelineno-35-13">13</a></span>
-<span class="normal"><a href="#__codelineno-35-14">14</a></span>
-<span class="normal"><a href="#__codelineno-35-15">15</a></span>
-<span class="normal"><a href="#__codelineno-35-16">16</a></span>
-<span class="normal"><a href="#__codelineno-35-17">17</a></span>
-<span class="normal"><a href="#__codelineno-35-18">18</a></span>
-<span class="normal"><a href="#__codelineno-35-19">19</a></span>
-<span class="normal"><a href="#__codelineno-35-20">20</a></span>
-<span class="normal"><a href="#__codelineno-35-21">21</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1"></a><span class="k">[profile]</span>
-<a id="__codelineno-35-2" name="__codelineno-35-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"rust-coder"</span>
-<a id="__codelineno-35-3" name="__codelineno-35-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Rust Coder"</span>
-<a id="__codelineno-35-4" name="__codelineno-35-4"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"rust"</span><span class="p">,</span><span class="w"> </span><span class="s2">"systems"</span><span class="p">]</span>
-<a id="__codelineno-35-5" name="__codelineno-35-5"></a>
-<a id="__codelineno-35-6" name="__codelineno-35-6"></a><span class="k">[agent]</span>
-<a id="__codelineno-35-7" name="__codelineno-35-7"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
-<a id="__codelineno-35-8" name="__codelineno-35-8"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-4-5-20250929"</span>
-<a id="__codelineno-35-9" name="__codelineno-35-9"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-35-10" name="__codelineno-35-10"></a><span class="w">    </span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"edit"</span><span class="p">,</span><span class="w"> </span><span class="s2">"write_file"</span><span class="p">,</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span>
-<a id="__codelineno-35-11" name="__codelineno-35-11"></a><span class="w">    </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">,</span><span class="w"> </span><span class="s2">"index"</span><span class="p">,</span><span class="w"> </span><span class="s2">"get_symbol"</span><span class="p">,</span><span class="w"> </span><span class="s2">"get_function"</span>
-<a id="__codelineno-35-12" name="__codelineno-35-12"></a><span class="p">]</span>
-<a id="__codelineno-35-13" name="__codelineno-35-13"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"""You are a Rust systems programmer.</span>
-<a id="__codelineno-35-14" name="__codelineno-35-14"></a>
-<a id="__codelineno-35-15" name="__codelineno-35-15"></a><span class="s2">Focus on:</span>
-<a id="__codelineno-35-16" name="__codelineno-35-16"></a><span class="s2">- Memory safety and ownership</span>
-<a id="__codelineno-35-17" name="__codelineno-35-17"></a><span class="s2">- Performance optimization</span>
-<a id="__codelineno-35-18" name="__codelineno-35-18"></a><span class="s2">- Idiomatic Rust patterns</span>
-<a id="__codelineno-35-19" name="__codelineno-35-19"></a><span class="s2">- Proper error handling with Result/Option</span>
-<a id="__codelineno-35-20" name="__codelineno-35-20"></a><span class="s2">- Documentation with doc comments</span>
-<a id="__codelineno-35-21" name="__codelineno-35-21"></a><span class="s2">"""</span>
-</code></pre></div></td></tr></table></div></p>
-<p><strong><code>~/.qmt/profiles/python-coder.toml</code>:</strong>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-36-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-36-2"> 2</a></span>
 <span class="normal"><a href="#__codelineno-36-3"> 3</a></span>
@@ -2729,24 +2735,67 @@ tools are installed in the shell the agent will use:</p>
 <span class="normal"><a href="#__codelineno-36-15">15</a></span>
 <span class="normal"><a href="#__codelineno-36-16">16</a></span>
 <span class="normal"><a href="#__codelineno-36-17">17</a></span>
-<span class="normal"><a href="#__codelineno-36-18">18</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1"></a><span class="k">[profile]</span>
-<a id="__codelineno-36-2" name="__codelineno-36-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python-coder"</span>
-<a id="__codelineno-36-3" name="__codelineno-36-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Python Coder"</span>
-<a id="__codelineno-36-4" name="__codelineno-36-4"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"python"</span><span class="p">,</span><span class="w"> </span><span class="s2">"data-science"</span><span class="p">]</span>
+<span class="normal"><a href="#__codelineno-36-18">18</a></span>
+<span class="normal"><a href="#__codelineno-36-19">19</a></span>
+<span class="normal"><a href="#__codelineno-36-20">20</a></span>
+<span class="normal"><a href="#__codelineno-36-21">21</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1"></a><span class="k">[profile]</span>
+<a id="__codelineno-36-2" name="__codelineno-36-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"rust-coder"</span>
+<a id="__codelineno-36-3" name="__codelineno-36-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Rust Coder"</span>
+<a id="__codelineno-36-4" name="__codelineno-36-4"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"rust"</span><span class="p">,</span><span class="w"> </span><span class="s2">"systems"</span><span class="p">]</span>
 <a id="__codelineno-36-5" name="__codelineno-36-5"></a>
 <a id="__codelineno-36-6" name="__codelineno-36-6"></a><span class="k">[agent]</span>
 <a id="__codelineno-36-7" name="__codelineno-36-7"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
 <a id="__codelineno-36-8" name="__codelineno-36-8"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-4-5-20250929"</span>
-<a id="__codelineno-36-9" name="__codelineno-36-9"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"edit"</span><span class="p">,</span><span class="w"> </span><span class="s2">"write_file"</span><span class="p">,</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span><span class="w"> </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">]</span>
-<a id="__codelineno-36-10" name="__codelineno-36-10"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"""You are a Python developer.</span>
-<a id="__codelineno-36-11" name="__codelineno-36-11"></a>
-<a id="__codelineno-36-12" name="__codelineno-36-12"></a><span class="s2">Focus on:</span>
-<a id="__codelineno-36-13" name="__codelineno-36-13"></a><span class="s2">- Clean, readable code</span>
-<a id="__codelineno-36-14" name="__codelineno-36-14"></a><span class="s2">- Type hints (PEP 484)</span>
-<a id="__codelineno-36-15" name="__codelineno-36-15"></a><span class="s2">- Docstrings (Google or NumPy style)</span>
-<a id="__codelineno-36-16" name="__codelineno-36-16"></a><span class="s2">- Virtual environments and packaging</span>
-<a id="__codelineno-36-17" name="__codelineno-36-17"></a><span class="s2">- Testing with pytest</span>
-<a id="__codelineno-36-18" name="__codelineno-36-18"></a><span class="s2">"""</span>
+<a id="__codelineno-36-9" name="__codelineno-36-9"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-36-10" name="__codelineno-36-10"></a><span class="w">    </span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"edit"</span><span class="p">,</span><span class="w"> </span><span class="s2">"write_file"</span><span class="p">,</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span>
+<a id="__codelineno-36-11" name="__codelineno-36-11"></a><span class="w">    </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">,</span><span class="w"> </span><span class="s2">"index"</span><span class="p">,</span><span class="w"> </span><span class="s2">"get_symbol"</span><span class="p">,</span><span class="w"> </span><span class="s2">"get_function"</span>
+<a id="__codelineno-36-12" name="__codelineno-36-12"></a><span class="p">]</span>
+<a id="__codelineno-36-13" name="__codelineno-36-13"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"""You are a Rust systems programmer.</span>
+<a id="__codelineno-36-14" name="__codelineno-36-14"></a>
+<a id="__codelineno-36-15" name="__codelineno-36-15"></a><span class="s2">Focus on:</span>
+<a id="__codelineno-36-16" name="__codelineno-36-16"></a><span class="s2">- Memory safety and ownership</span>
+<a id="__codelineno-36-17" name="__codelineno-36-17"></a><span class="s2">- Performance optimization</span>
+<a id="__codelineno-36-18" name="__codelineno-36-18"></a><span class="s2">- Idiomatic Rust patterns</span>
+<a id="__codelineno-36-19" name="__codelineno-36-19"></a><span class="s2">- Proper error handling with Result/Option</span>
+<a id="__codelineno-36-20" name="__codelineno-36-20"></a><span class="s2">- Documentation with doc comments</span>
+<a id="__codelineno-36-21" name="__codelineno-36-21"></a><span class="s2">"""</span>
+</code></pre></div></td></tr></table></div></p>
+<p><strong><code>~/.qmt/profiles/python-coder.toml</code>:</strong>
+<div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-37-1"> 1</a></span>
+<span class="normal"><a href="#__codelineno-37-2"> 2</a></span>
+<span class="normal"><a href="#__codelineno-37-3"> 3</a></span>
+<span class="normal"><a href="#__codelineno-37-4"> 4</a></span>
+<span class="normal"><a href="#__codelineno-37-5"> 5</a></span>
+<span class="normal"><a href="#__codelineno-37-6"> 6</a></span>
+<span class="normal"><a href="#__codelineno-37-7"> 7</a></span>
+<span class="normal"><a href="#__codelineno-37-8"> 8</a></span>
+<span class="normal"><a href="#__codelineno-37-9"> 9</a></span>
+<span class="normal"><a href="#__codelineno-37-10">10</a></span>
+<span class="normal"><a href="#__codelineno-37-11">11</a></span>
+<span class="normal"><a href="#__codelineno-37-12">12</a></span>
+<span class="normal"><a href="#__codelineno-37-13">13</a></span>
+<span class="normal"><a href="#__codelineno-37-14">14</a></span>
+<span class="normal"><a href="#__codelineno-37-15">15</a></span>
+<span class="normal"><a href="#__codelineno-37-16">16</a></span>
+<span class="normal"><a href="#__codelineno-37-17">17</a></span>
+<span class="normal"><a href="#__codelineno-37-18">18</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1"></a><span class="k">[profile]</span>
+<a id="__codelineno-37-2" name="__codelineno-37-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python-coder"</span>
+<a id="__codelineno-37-3" name="__codelineno-37-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Python Coder"</span>
+<a id="__codelineno-37-4" name="__codelineno-37-4"></a><span class="n">tags</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"python"</span><span class="p">,</span><span class="w"> </span><span class="s2">"data-science"</span><span class="p">]</span>
+<a id="__codelineno-37-5" name="__codelineno-37-5"></a>
+<a id="__codelineno-37-6" name="__codelineno-37-6"></a><span class="k">[agent]</span>
+<a id="__codelineno-37-7" name="__codelineno-37-7"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"anthropic"</span>
+<a id="__codelineno-37-8" name="__codelineno-37-8"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-4-5-20250929"</span>
+<a id="__codelineno-37-9" name="__codelineno-37-9"></a><span class="n">tools</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"read_tool"</span><span class="p">,</span><span class="w"> </span><span class="s2">"edit"</span><span class="p">,</span><span class="w"> </span><span class="s2">"write_file"</span><span class="p">,</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span><span class="w"> </span><span class="s2">"glob"</span><span class="p">,</span><span class="w"> </span><span class="s2">"search_text"</span><span class="p">]</span>
+<a id="__codelineno-37-10" name="__codelineno-37-10"></a><span class="n">system</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"""You are a Python developer.</span>
+<a id="__codelineno-37-11" name="__codelineno-37-11"></a>
+<a id="__codelineno-37-12" name="__codelineno-37-12"></a><span class="s2">Focus on:</span>
+<a id="__codelineno-37-13" name="__codelineno-37-13"></a><span class="s2">- Clean, readable code</span>
+<a id="__codelineno-37-14" name="__codelineno-37-14"></a><span class="s2">- Type hints (PEP 484)</span>
+<a id="__codelineno-37-15" name="__codelineno-37-15"></a><span class="s2">- Docstrings (Google or NumPy style)</span>
+<a id="__codelineno-37-16" name="__codelineno-37-16"></a><span class="s2">- Virtual environments and packaging</span>
+<a id="__codelineno-37-17" name="__codelineno-37-17"></a><span class="s2">- Testing with pytest</span>
+<a id="__codelineno-37-18" name="__codelineno-37-18"></a><span class="s2">"""</span>
 </code></pre></div></td></tr></table></div></p>
 <h2 id="best-practices">Best Practices</h2>
 <h3 id="profile-organization">Profile Organization</h3>
