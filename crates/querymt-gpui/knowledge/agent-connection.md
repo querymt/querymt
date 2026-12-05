@@ -23,12 +23,28 @@ open sessions; see [mcp-servers.md](mcp-servers.md)).
 
 `AgentsStore::connect` is one async task: `transport::connect(target)` →
 `RpcClient::new(outgoing)` → a reader task → `initialize` → `load_details` (capabilities,
-models, session catalog, profiles, providers, mesh).
+models, session catalog, profiles, providers, mesh). A local process agent (not a WebSocket
+one, which has no process of ours) is not started in two cases, and `connect` then sets
+`action_error` and a warning in the agent's log and returns: while an update is being
+installed (`installing()`: "An update is being installed; the agent starts again when it is
+done.", because the install replaces the agent's files), and while its previous process was
+stopped (`stop_process`) but has not exited yet (`AgentsStore::exiting`, `still_exiting`:
+"The previous process has not exited yet; try again in a moment."), so two processes never
+share one agent's mesh identity. Where the caller knows the old process is on its way out
+(`reset_with_seeds` for the `auto_start` agents), `connect_after_exit` is used instead: the
+agent shows as connecting, waits for the exits (`updates::wait_exits`, `STOP_TIMEOUT`), then
+calls `connect`, or `fail`s with "The previous process did not exit in time.". It bumps the
+generation, so any connect or disconnect in between makes it moot.
 
 - **Transport** (`src/transport.rs`): every backend returns the same `Connection { outgoing:
-  Sender<String>, incoming: Receiver<Inbound>, pid }`. `Inbound` is `Message` (a JSON-RPC
-  line), `Log` (agent stderr), `Note` (transport notes) or `Closed(reason)`. Closing the
-  outgoing sender tears the transport down (a local process is then killed and reaped).
+  Sender<String>, incoming: Receiver<Inbound>, pid, exit }`. `Inbound` is `Message` (a JSON-RPC
+  line), `Log` (agent stderr), `Note` (transport notes) or `Closed(reason)`. `exit`
+  (`Exit`, `None` for a WebSocket) is marked once a local process has exited and been reaped;
+  `has_exited` and `wait(timeout)` read it. Closing the outgoing sender tears the transport
+  down (a local process is then killed and reaped). In test builds `transport::connect` asks
+  `transport::fake` first: a connector installed on the thread (`fake::install`, used by the
+  film harness) can hand back a scripted `Connection` instead of starting a process; `None`
+  falls through to the real transport.
   Local processes are native only and are tied to the app's lifetime through
   `src/agent_lifetime.rs` (see [updates.md](updates.md)); the browser can only open
   WebSockets. `Target::Command { command_line, telemetry }`: a local process is
@@ -68,7 +84,12 @@ sessions to the dead link and calls `schedule_reconnect`. Only WebSocket agents 
 `auto_start` reconnect, backing off 250 ms doubling to 8 s (`reconnect_delay`, like the web
 client). After a successful reconnect, `rebind_sessions(id, reload = true)` reloads every
 open session, because their live updates were lost with the old connection, and continues
-any MCP server change whose answer was lost with it (`continue_mcp_agent`).
+any MCP server change whose answer was lost with it (`continue_mcp_agent`). The first
+`initialize` after a mesh switch restart counts as a reconnect too (`mesh_restart_done`
+returns whether there was a switch), so the sessions cut off by the restart are reloaded.
+So does the first `initialize` after an install stopped the agent (`take_install_reload`,
+see [updates.md](updates.md)): it carries no restart record, so the store keeps its own
+mark, which a disconnect does not clear.
 
 ## Inbound routing (`on_incoming`)
 
@@ -132,11 +153,23 @@ mesh on never seeds a second local agent.
 `qmtcode` only reports `features.mesh` while it runs with `--mesh`, so the Mesh page's
 "Turn mesh on" / "Turn mesh off" is the command line: `store/mesh_toggle.rs` rewrites it
 and restarts the agent (`stop_process`, wait for the child to exit so the new one takes
-over its mesh identity and `~/.qmt/mesh_state.json`, then `connect`). It is offered for
+over its mesh identity and `~/.qmt/mesh_state.json`, then `connect`). `stop_process` keeps
+the child's exit handle in the store (`AgentsStore::exiting`) until it has exited: `connect`
+refuses to start the agent while its old process runs, and `stop_local_agents` (updates)
+waits on those handles too. If the old process does not exit within `STOP_TIMEOUT` the
+command line is still rewritten, nothing is started, and the page shows the failure with
+"Try again". While an update is being installed no switch starts at all (`action_error`:
+"An update is being installed; mesh can be switched when it is done."). The continuation
+after the wait only runs while the agent's connection generation and the recorded switch are
+still the ones it started with (a disconnect, reset, newer switch or a plain `connect`
+cancels it); a cancelled switch drops its own restart record (one with the same agent,
+generation and `stopping`; a newer switch's record is left alone) so no spinner is left
+behind; only one switch runs at a time. The restarted agent reloads
+its open sessions like after a dropped connection. It is offered for
 the **bundled** copy only (`local_agent::bundled_available`: the copy shipped with the app
 is the one known to be built with the `remote` feature) and only for the plain form the
-app itself writes, `qmtcode --acp [--mesh]` with no quoting
-(`local_agent::mesh_state`). A command line of the user's own (`--mesh=addr`,
+app itself writes, `qmtcode --acp [--mesh]` with no quoting, no `--` and no value after
+`--mesh` (`local_agent::mesh_state`). A command line of the user's own (`--mesh=addr`,
 `--mesh-join`, `--mesh-peer`, `--acp-ws`, a WebSocket agent) is never rewritten; the page
 says to change it on the Agents page. While the agent is restarting, the page belongs to
 the switch (`AgentsStore::mesh_restart`): a spinner, then, if the agent cannot start

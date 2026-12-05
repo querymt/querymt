@@ -17,6 +17,14 @@
       },
       "text": "sha256-v1:9e05e3db1791e941d97ec448512f6c1c1c2df46769d6568b0d2d98881ef1cc39"
     },
+    "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Clicks that do not zoom\"]": {
+      "dependencies": {
+        ".github/workflows/test-gpui.yml": "sha256-v1:725da8c1193b4a61098cd7dad577f668376e23a4fc194c122fcef768a0e7f252",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:03de6174e43e990dbde06de72cbce10e2f92cb9f1f8ec1ba28f52927daa386ae",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:3f7700e5b3223b96c6cf2e5b1f6aee4933e6e24b6e7ef8328f9084a2ae4f69d5"
+      },
+      "text": "sha256-v1:fc51edd2a23f20002c3d49d2a313ebc337d5675c99dff774fa837c01a405a972"
+    },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"Demo videos\"]": {
       "dependencies": {
         ".github/workflows/test-gpui.yml": "sha256-v1:725da8c1193b4a61098cd7dad577f668376e23a4fc194c122fcef768a0e7f252",
@@ -48,6 +56,14 @@
         "crates/querymt-gpui/web/build.sh": "sha256-v1:3f7700e5b3223b96c6cf2e5b1f6aee4933e6e24b6e7ef8328f9084a2ae4f69d5"
       },
       "text": "sha256-v1:db314cad3d2b75e20ac036902c90e2be5c4badbb0ae1d4911f3efae3bb42ab9a"
+    },
+    "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"The bundled agent and the Mesh page\"]": {
+      "dependencies": {
+        ".github/workflows/test-gpui.yml": "sha256-v1:725da8c1193b4a61098cd7dad577f668376e23a4fc194c122fcef768a0e7f252",
+        "crates/querymt-gpui/Cargo.toml": "sha256-v1:03de6174e43e990dbde06de72cbce10e2f92cb9f1f8ec1ba28f52927daa386ae",
+        "crates/querymt-gpui/web/build.sh": "sha256-v1:3f7700e5b3223b96c6cf2e5b1f6aee4933e6e24b6e7ef8328f9084a2ae4f69d5"
+      },
+      "text": "sha256-v1:b84be303bdefcddeb6f59e45efc3522451246a8191a7d6392bbd2cf81b511b5f"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"The fake agent\"]": {
       "dependencies": {

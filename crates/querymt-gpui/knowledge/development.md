@@ -315,8 +315,11 @@ capabilities say `features.mesh = false`. No process is started: in test builds
 hands the restarted agent a channel pair instead (`film::Spawned`). `agent::process_answer`
 answers it like `qmtcode --acp [--mesh]`: `features.mesh` only with `--mesh` in the command
 line, then `_querymt/mesh/status`, `nodes` and `listInvites` from `[world.mesh]`, and
-`session/list` with the world's sessions. It answers once `restart_delay` has passed since it
-was started. Targets for the clicks: `mesh-enable`, `mesh-disable`, `mesh-confirm-ok-target`
+`session/list` with the world's sessions (it returns `None` for anything else). It answers
+once `restart_delay` has passed since it was started. A prompt or a new session on the
+restarted agent is answered by the scene's fixture agent, so the same `stream` and `end_turn`
+steps script a turn after the restart: `Film::process_turn` remembers the open prompt's id and
+the process's channel, and the `end_turn` reply goes there. Targets for the clicks: `mesh-enable`, `mesh-disable`, `mesh-confirm-ok-target`
 (a test-only wrapper, a kit button is not found by id); the restart confirmation appears only
 when the world has an open `session`. See `demos/clips/mesh-enable/`.
 

@@ -50,6 +50,10 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   the button rewrites its command line and restarts it, confirming first when sessions of
   that agent are open. Only the bundled copy and only the plain command line the app
   writes itself; see [agent-connection.md](agent-connection.md#the-mesh-switch-of-the-bundled-agent).
+- Test-only hooks for the film harness ([development.md](development.md)):
+  `QmtApp::show_session_for_test` and `show_page_for_test` (opens a `Page` the way the
+  sidebar does, through `go`), and `findable`, which makes the sidebar's Mesh entry
+  findable by its element id (`Mesh`) in test builds and is a no-op otherwise.
 
 ## SessionPane: one session surface, two densities
 
@@ -502,7 +506,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 
 | File | Purpose |
 |------|---------|
-| `../src/ui/mod.rs` | `QmtApp` root view, `Page`, modals, palette state, `open_main_window`. |
+| `../src/ui/mod.rs` | `QmtApp` root view, `Page`, modals, palette state, `open_main_window`; test-only hooks for the film harness (`show_page_for_test`, the findable Mesh entry). |
 | `../src/ui/text_settings.rs` | Settings > Appearance > Text: font pickers, size inputs, presets. |
 | `../src/theme/mod.rs` | Design tokens on the kit theme, the `Palette` global, `apply`/`apply_with`. |
 | `../src/theme/catalogue.rs` | `ThemeId`: built-in and bundled themes, each resolved to palette, syntax and fonts. |
