@@ -5,7 +5,7 @@ use crate::config::{
 use crate::memory::{
     MemoryEstimate, kv_cache_bytes_per_element, parse_kv_cache_type, query_gpu_memory,
 };
-use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::params::{LlamaContextParams, LlamaContextType};
 use llama_cpp_2::model::LlamaModel;
 use querymt::error::LLMError;
 use std::sync::Arc;
@@ -38,6 +38,11 @@ pub(crate) struct ContextSettings {
     kv_cache_type_k: Option<String>,
     kv_cache_type_v: Option<String>,
     swa_full: Option<bool>,
+    /// GPU cache for MoE experts kept in host memory, in MiB. Target contexts only.
+    moe_cache_mib: Option<u32>,
+    /// Share of MoE cache misses computed on the CPU, as `f32` bits: a validated finite
+    /// number, and bits keep this struct `Eq` for the cache key.
+    moe_cache_cpu_share_bits: Option<u32>,
 }
 
 impl ContextSettings {
@@ -50,7 +55,59 @@ impl ContextSettings {
             kv_cache_type_k: cfg.kv_cache_type_k.clone(),
             kv_cache_type_v: cfg.kv_cache_type_v.clone(),
             swa_full: cfg.swa_full,
+            moe_cache_mib: cfg.moe_cache_mib,
+            moe_cache_cpu_share_bits: cfg.moe_cache_cpu_share.map(f32::to_bits),
         }
+    }
+
+    /// The MoE cache size in bytes; `0` (disabled) when unset.
+    fn moe_cache_bytes(&self) -> usize {
+        self.moe_cache_mib.map_or(0, |mib| {
+            usize::try_from(u64::from(mib) << 20).unwrap_or(usize::MAX)
+        })
+    }
+
+    /// Context parameters of the MTP draft context, which runs on the target model's weights.
+    ///
+    /// The single place that builds it: the memory fit measures this context next to the
+    /// target's, and generation creates it, so both must agree. It does not inherit the target's
+    /// KV quantization, flash attention, recurrent snapshots or MoE expert cache.
+    pub(crate) fn mtp_draft_params(
+        &self,
+        n_ctx: Option<std::num::NonZeroU32>,
+        n_batch: u32,
+    ) -> LlamaContextParams {
+        LlamaContextParams::default()
+            .with_n_ctx(n_ctx)
+            .with_n_batch(n_batch)
+            .with_n_ubatch(self.n_ubatch(n_batch, false))
+            .with_n_rs_seq(0)
+            .with_swa_full(false)
+            .with_context_type(LlamaContextType::Mtp)
+            .with_no_perf(false)
+            .with_moe_cache_size(0)
+    }
+
+    /// Context parameters of the MTP target context for a context of `n_ctx` tokens and
+    /// `n_max` draft tokens per step, before thread settings.
+    ///
+    /// The single place that builds it: generation creates the target context from it, and the
+    /// memory fit measures [`mtp_target_params`] of its own params, so both must agree.
+    pub(crate) fn mtp_target_params(
+        &self,
+        n_ctx: std::num::NonZeroU32,
+        n_max: u32,
+    ) -> Result<LlamaContextParams, LLMError> {
+        let n_batch = self.n_batch(n_ctx.get());
+        self.apply(
+            mtp_target_params(
+                LlamaContextParams::default()
+                    .with_n_ctx(Some(n_ctx))
+                    .with_n_batch(n_batch),
+                n_max,
+            )
+            .with_n_ubatch(self.n_ubatch(n_batch, false)),
+        )
     }
 
     /// The effective `n_batch` for a context of `n_ctx` tokens.
@@ -139,6 +196,14 @@ impl ContextSettings {
             ctx_params = ctx_params.with_type_v(parse_kv_cache_type(type_v)?);
         }
 
+        // MoE expert cache: target contexts only, the draft builder never calls `apply`.
+        if self.moe_cache_mib.is_some() {
+            ctx_params = ctx_params.with_moe_cache_size(self.moe_cache_bytes());
+        }
+        if let Some(bits) = self.moe_cache_cpu_share_bits {
+            ctx_params = ctx_params.with_moe_cache_cpu_share(f32::from_bits(bits));
+        }
+
         // llama.cpp's own default is a full-size SWA cache; its tools
         // (llama-cli, llama-server) turn that off. Keep the tools' default: the
         // full-size cache can exhaust GPU memory on sliding-window models at
@@ -180,6 +245,14 @@ impl ContextSettings {
                 .with_n_ubatch(self.n_ubatch(n_batch, false)),
         )
     }
+}
+
+/// `params` for the MTP target context: a batch that holds `n_max` draft tokens plus one, and
+/// recurrent-state snapshots for each draft token. Applied to the params the memory fit
+/// measures and to the target context generation creates, so that both match.
+pub(crate) fn mtp_target_params(params: LlamaContextParams, n_max: u32) -> LlamaContextParams {
+    let n_batch = params.n_batch().max(n_max.saturating_add(1));
+    params.with_n_batch(n_batch).with_n_rs_seq(n_max)
 }
 
 /// Convert a failed `llama_decode` into a provider error.
@@ -409,7 +482,53 @@ mod tests {
         cfg.kv_cache_type_k = Some("q8_0".into());
         cfg.kv_cache_type_v = Some("q4_0".into());
         cfg.swa_full = Some(true);
+        cfg.moe_cache_mib = Some(4096);
+        cfg.moe_cache_cpu_share = Some(0.5);
         cfg
+    }
+
+    #[test]
+    fn moe_cache_unset_is_disabled() {
+        let default = LlamaContextParams::default();
+        let params = ContextSettings::from_config(&cfg())
+            .apply(LlamaContextParams::default())
+            .unwrap();
+        assert_eq!(params.moe_cache_size(), 0);
+        assert_eq!(params.moe_cache_size(), default.moe_cache_size());
+        assert_eq!(params.moe_cache_cpu_share(), default.moe_cache_cpu_share());
+    }
+
+    #[test]
+    fn moe_cache_size_is_applied_in_bytes() {
+        let mut cfg = cfg();
+        cfg.moe_cache_mib = Some(4096);
+        cfg.moe_cache_cpu_share = Some(0.25);
+        let params = ContextSettings::from_config(&cfg)
+            .apply(LlamaContextParams::default())
+            .unwrap();
+        assert_eq!(params.moe_cache_size(), 4_294_967_296);
+        assert_eq!(params.moe_cache_cpu_share(), 0.25);
+        // The fit measures the same cache the generation context gets.
+        let fit = ContextSettings::from_config(&cfg).fit_params().unwrap();
+        assert_eq!(fit.moe_cache_size(), 4_294_967_296);
+    }
+
+    #[test]
+    fn mtp_draft_context_has_no_moe_cache() {
+        let mut cfg = cfg();
+        cfg.moe_cache_mib = Some(2048);
+        let settings = ContextSettings::from_config(&cfg);
+        let target = settings.apply(LlamaContextParams::default()).unwrap();
+        assert_eq!(target.moe_cache_size(), 2048 << 20);
+
+        let n_ctx = std::num::NonZeroU32::new(8192);
+        let draft = settings.mtp_draft_params(n_ctx, 1024);
+        assert_eq!(draft.moe_cache_size(), 0);
+        assert_eq!(draft.context_type(), LlamaContextType::Mtp);
+        assert_eq!(draft.n_rs_seq(), 0);
+        assert_eq!(draft.n_ctx(), n_ctx);
+        assert_eq!(draft.n_batch(), 1024);
+        assert!(!draft.swa_full());
     }
 
     #[test]
@@ -453,7 +572,7 @@ mod tests {
     fn every_context_setting_distinguishes_the_settings() {
         // These are part of the model cache key: a change must reload the model.
         let base = ContextSettings::from_config(&tuned_cfg());
-        let changed: [fn(&mut LlamaCppConfig); 7] = [
+        let changed: [fn(&mut LlamaCppConfig); 9] = [
             |c| c.n_ctx = Some(8192),
             |c| c.n_batch = Some(512),
             |c| c.n_ubatch = Some(128),
@@ -461,6 +580,8 @@ mod tests {
             |c| c.kv_cache_type_k = Some("f16".into()),
             |c| c.kv_cache_type_v = Some("f16".into()),
             |c| c.swa_full = Some(false),
+            |c| c.moe_cache_mib = Some(2048),
+            |c| c.moe_cache_cpu_share = Some(0.25),
         ];
         for (i, edit) in changed.into_iter().enumerate() {
             let mut cfg = tuned_cfg();

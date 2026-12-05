@@ -1,5 +1,8 @@
 use crate::backend::{install_abort_callback, llama_backend};
-use crate::config::{DEFAULT_MAX_TOKENS, LlamaCppConfig, LlamaCppLogMode, SpeculativeConfig};
+use crate::config::{
+    DEFAULT_MAX_TOKENS, LazyMode, LlamaCppConfig, LlamaCppLogMode, LoadMode, SpeculativeConfig,
+    parse_override_tensor,
+};
 use crate::context::{ContextSettings, estimate_context_memory};
 use crate::generation::{
     build_prompt, build_prompt_with, build_raw_prompt, generate, generate_streaming_with_thinking,
@@ -24,19 +27,91 @@ use querymt::completion::{CompletionProvider, CompletionRequest, CompletionRespo
 use querymt::embedding::EmbeddingProvider;
 use querymt::error::LLMError;
 use querymt_provider_common::{
-    HfModelRef, HfSelector, ModelRef, ModelRefError, download_hf_model_sync, parse_model_ref,
-    resolve_hf_model, terminal_progress, validate_hf_tag,
+    FileRef, HfFileRef, HfModelRef, HfSelector, ModelRef, ModelRefError, download_hf_file_sync,
+    download_hf_first_part_sync, download_hf_model_sync, parse_file_ref, parse_model_ref,
+    resolve_hf_model, split_parts, terminal_progress, validate_hf_tag,
 };
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 
-/// Cache key for model loading — only params that affect `LlamaModel::load_from_file`.
+/// How the target's weights are read and where its tensors are placed, beyond device
+/// placement. Part of a loaded model's identity: a change reloads the model.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct LoadOptions {
+    /// `None` keeps llama.cpp's default (`auto`).
+    pub load_mode: Option<LoadMode>,
+    /// `None` keeps llama.cpp's default (`auto`).
+    pub lazy_mode: Option<LazyMode>,
+    /// Parsed `override_tensor` entries `(pattern, buffer type)`, in configured order.
+    pub override_tensor: Box<[(String, String)]>,
+}
+
+impl LoadOptions {
+    pub(crate) fn from_config(cfg: &LlamaCppConfig) -> Self {
+        // A parse error is reported when the config is parsed and by `validate_load_options`,
+        // which every constructor runs before this.
+        let override_tensor = parse_override_tensor(&cfg.override_tensor);
+        debug_assert!(
+            override_tensor.is_ok(),
+            "override_tensor is validated before a load: {override_tensor:?}"
+        );
+        Self {
+            load_mode: cfg.load_mode,
+            lazy_mode: cfg.lazy_mode,
+            override_tensor: override_tensor.unwrap_or_default().into(),
+        }
+    }
+
+    /// Apply load mode, lazy mode and the buffer type overrides to `params`.
+    ///
+    /// Buffer type names are checked against what the devices offer, so the backend must be
+    /// initialized. A bad buffer type fails here, before any model is loaded. So does an invalid
+    /// pattern, but only with the `common` feature: without it llama.cpp rejects the pattern
+    /// when the model loads.
+    fn apply(&self, mut params: LlamaModelParams) -> Result<LlamaModelParams, LLMError> {
+        if let Some(mode) = self.load_mode {
+            params = params.with_load_mode(mode.into());
+        }
+        if let Some(mode) = self.lazy_mode {
+            params = params.with_lazy_mode(mode.into());
+        }
+        if self.override_tensor.is_empty() {
+            return Ok(params);
+        }
+        let buffer_types = llama_cpp_2::buffer_types();
+        for (index, (pattern, buffer)) in self.override_tensor.iter().enumerate() {
+            let Some((_, buft)) = buffer_types
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(buffer))
+            else {
+                let available: Vec<&str> = buffer_types.iter().map(|(n, _)| n.as_str()).collect();
+                return Err(LLMError::InvalidRequest(format!(
+                    "override_tensor[{index}]: unknown buffer type `{buffer}`; available buffer \
+                     types: {}",
+                    available.join(", ")
+                )));
+            };
+            params.add_buft_override(pattern, *buft).map_err(|err| {
+                LLMError::InvalidRequest(format!(
+                    "override_tensor[{index}] `{pattern}`: not a valid regular expression: {err}"
+                ))
+            })?;
+        }
+        Ok(params)
+    }
+}
+
+/// Cache key for model loading — only params that affect how the model is loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModelCacheKey {
-    /// Resolved absolute path to the GGUF file.
+    /// Resolved absolute path to the GGUF file (the first part of a split model).
     pub model_path: PathBuf,
+    /// Load mode, lazy mode and tensor overrides.
+    pub load: LoadOptions,
+    /// Resolved `shards` paths in configured order. They are loaded after `model_path`.
+    pub shard_paths: Box<[PathBuf]>,
     /// How the target's GPU offload is chosen (affects Metal/CUDA offloading).
     pub offload: Offload,
     /// Device selection, tensor split, split mode and main GPU. The sidecar's
@@ -53,6 +128,27 @@ pub(crate) struct ModelCacheKey {
     pub lora_paths: Box<[PathBuf]>,
 }
 
+/// Load params for the target model, and what a fit decided.
+pub(crate) struct TargetParams {
+    pub params: std::pin::Pin<Box<LlamaModelParams>>,
+    /// The context size a fit chose when `n_ctx` is not configured.
+    pub fitted_n_ctx: Option<u32>,
+    /// Whether a fit ran and set `params`: not when none was configured, it was skipped, or it
+    /// found no allocation.
+    pub fit_applied: bool,
+}
+
+impl TargetParams {
+    /// Params no fit has touched.
+    fn unfitted(params: std::pin::Pin<Box<LlamaModelParams>>) -> Self {
+        Self {
+            params,
+            fitted_n_ctx: None,
+            fit_applied: false,
+        }
+    }
+}
+
 impl ModelCacheKey {
     /// Whether the target is fitted to free device memory at load time.
     fn is_fitted(&self) -> bool {
@@ -61,23 +157,43 @@ impl ModelCacheKey {
 
     /// Load params for the target model, and the context size a fit chose
     /// when `n_ctx` is not configured.
-    fn target_params(
-        &self,
-    ) -> Result<(std::pin::Pin<Box<LlamaModelParams>>, Option<u32>), LLMError> {
+    fn target_params(&self) -> Result<TargetParams, LLMError> {
         match &self.offload {
-            Offload::Fixed(n_gpu_layers) => Ok((
-                Box::pin(target_model_params(
-                    &self.placement,
-                    *n_gpu_layers,
-                    self.load_mtp,
-                )?),
-                None,
-            )),
-            Offload::Fit(fit) => {
-                fit_target_params(&self.model_path, fit, &self.placement, self.load_mtp)
-            }
+            Offload::Fixed(n_gpu_layers) => Ok(TargetParams::unfitted(Box::pin(
+                target_model_params(&self.placement, *n_gpu_layers, self.load_mtp, &self.load)?,
+            ))),
+            Offload::Fit(fit) => fit_target_params(
+                &self.model_path,
+                &self.shard_paths,
+                fit,
+                &self.placement,
+                self.load_mtp,
+                &self.load,
+            ),
         }
     }
+
+    /// The files the target model is loaded from, in order.
+    fn load_files(&self) -> LoadFiles<'_> {
+        if self.shard_paths.is_empty() {
+            LoadFiles::File(&self.model_path)
+        } else {
+            LoadFiles::Splits(
+                std::iter::once(self.model_path.as_path())
+                    .chain(self.shard_paths.iter().map(PathBuf::as_path))
+                    .collect(),
+            )
+        }
+    }
+}
+
+/// How the target model is read from disk.
+#[derive(Debug, PartialEq, Eq)]
+enum LoadFiles<'a> {
+    /// One file, from which llama.cpp finds the other parts of a split model by name.
+    File(&'a Path),
+    /// The first part of the model followed by exactly the configured shards.
+    Splits(Vec<&'a Path>),
 }
 
 /// Lets one generation at a time create contexts on a model that was fitted
@@ -118,14 +234,15 @@ fn bundled_mtp_requested(cfg: &LlamaCppConfig) -> bool {
         .is_some_and(SpeculativeConfig::uses_bundled_mtp)
 }
 
-/// Model-load params for the target model: GPU offload, device placement, and
+/// Model-load params for the target model: GPU offload, device placement, load options and
 /// opt-in loading of bundled MTP tensors.
 fn target_model_params(
     placement: &ResolvedPlacement,
     n_gpu_layers: Option<u32>,
     load_mtp: bool,
+    load: &LoadOptions,
 ) -> Result<LlamaModelParams, LLMError> {
-    let mut params = LlamaModelParams::default();
+    let mut params = load.apply(LlamaModelParams::default())?;
     if let Some(n) = n_gpu_layers {
         params = params.with_n_gpu_layers(n);
     }
@@ -136,12 +253,17 @@ fn target_model_params(
 }
 
 /// Model-load params for an MTP sidecar: always a single device (see
-/// [`ResolvedPlacement::for_sidecar`]).
+/// [`ResolvedPlacement::for_sidecar`]). Of the load options only `load_mode` applies: lazy
+/// mode, tensor overrides and shards describe the target's files.
 fn sidecar_model_params(
     placement: &ResolvedPlacement,
     n_gpu_layers: Option<u32>,
+    load_mode: Option<LoadMode>,
 ) -> Result<LlamaModelParams, LLMError> {
     let mut params = LlamaModelParams::default();
+    if let Some(mode) = load_mode {
+        params = params.with_load_mode(mode.into());
+    }
     if let Some(n) = n_gpu_layers {
         params = params.with_n_gpu_layers(n);
     }
@@ -172,6 +294,9 @@ pub(crate) struct FitSettings {
     margin_bytes: usize,
     /// What the fit measures against.
     context: ContextSettings,
+    /// Draft tokens per step (`speculative.n_max`) when bundled MTP is configured. They size
+    /// the target context generation creates, which the fit measures and so depends on.
+    mtp_n_max: Option<u32>,
 }
 
 /// The offload to use for `cfg`.
@@ -188,8 +313,8 @@ fn offload(cfg: &LlamaCppConfig, placement: &ResolvedPlacement) -> Offload {
 /// Why no fit can run for `cfg`, or `None` when nothing prevents one.
 ///
 /// llama.cpp only changes parameters that still hold their defaults, so a
-/// configured `n_gpu_layers` or placement leaves nothing to fit, and the MTP
-/// sidecar and bundled MTP tensors are not measured. A build without the
+/// configured `n_gpu_layers` or placement leaves nothing to fit, and an MTP
+/// sidecar model is not measured (bundled MTP tensors are). A build without the
 /// `common` feature has no fit; a configured `fit = true` is then reported
 /// where the fit would run, so the reason is given only for a defaulted fit.
 /// This does not look at `fit = false`.
@@ -198,8 +323,14 @@ fn fit_skip_reason(cfg: &LlamaCppConfig, placement: &ResolvedPlacement) -> Optio
         Some("n_gpu_layers is set")
     } else if !placement.is_default() {
         Some("device placement is configured")
-    } else if cfg.speculative.is_some() {
-        Some("speculative decoding is configured")
+    } else if cfg
+        .speculative
+        .as_ref()
+        .is_some_and(|speculative| speculative.model.is_some())
+    {
+        // Bundled MTP is measured with the target; a sidecar is a second model with its own
+        // files and placement, which the fit does not handle.
+        Some("a speculative sidecar model is configured")
     } else if !cfg!(feature = "common") && cfg.fit.is_none() {
         Some("this build has no `common` feature")
     } else {
@@ -226,59 +357,112 @@ fn fit_settings(cfg: &LlamaCppConfig, placement: &ResolvedPlacement) -> Option<F
         n_ctx_min: cfg.fit_min_ctx.unwrap_or(DEFAULT_FIT_MIN_CTX),
         margin_bytes: (cfg.fit_margin_mib.unwrap_or(DEFAULT_FIT_MARGIN_MIB) as usize) << 20,
         context: ContextSettings::from_config(cfg),
+        mtp_n_max: cfg
+            .speculative
+            .as_ref()
+            .filter(|speculative| speculative.uses_bundled_mtp())
+            // An invalid value is rejected where the provider is built.
+            .and_then(|speculative| speculative.params().ok())
+            .and_then(|params| u32::try_from(params.n_max).ok()),
     })
 }
 
-/// Model-load params for the target, fitted to free device memory.
-///
-/// Also returns the context size the fit chose, when `n_ctx` is not
-/// configured. When no allocation fits, the unfitted params are used and the
-/// load is left to succeed or fail on its own, as `llama-cli` does.
+/// What a fit measures besides the target model's first file.
 #[cfg(feature = "common")]
-fn fit_target_params(
+struct FitInputs {
+    /// Every file of the model, in load order: the first part, then the shards.
+    paths: Vec<std::ffi::CString>,
+    /// The MTP draft context measured with the target when bundled MTP is configured: its
+    /// model params and context params. It runs on the target's weights.
+    mtp: Option<(
+        LlamaModelParams,
+        llama_cpp_2::context::params::LlamaContextParams,
+    )>,
+}
+
+/// The files and the MTP extra model a fit measures. `None` when a path cannot be handed to
+/// llama.cpp (not UTF-8, or a NUL byte).
+#[cfg(feature = "common")]
+fn fit_inputs(
     model_path: &Path,
+    shard_paths: &[PathBuf],
     settings: &FitSettings,
-    placement: &ResolvedPlacement,
-    load_mtp: bool,
-) -> Result<(std::pin::Pin<Box<LlamaModelParams>>, Option<u32>), LLMError> {
+    bundled_mtp: bool,
+    cparams: &llama_cpp_2::context::params::LlamaContextParams,
+) -> Option<FitInputs> {
+    let paths = std::iter::once(model_path)
+        .chain(shard_paths.iter().map(PathBuf::as_path))
+        .map(|p| p.to_str().and_then(|p| std::ffi::CString::new(p).ok()))
+        .collect::<Option<Vec<_>>>()?;
+    // The draft context follows the target's and is built like generation builds it.
+    let mtp = bundled_mtp.then(|| {
+        (
+            LlamaModelParams::default().with_load_mtp(true),
+            settings
+                .context
+                .mtp_draft_params(cparams.n_ctx(), cparams.n_batch()),
+        )
+    });
+    Some(FitInputs { paths, mtp })
+}
+
+/// The warning for a fit that found no allocation. With tensor overrides configured they are
+/// the likely reason: the fit keeps them and would have to move layers.
+#[cfg(feature = "common")]
+fn fit_failure_warning(n_ctx_min: u32, has_overrides: bool) -> String {
+    if has_overrides {
+        format!(
+            "No allocation fits the free device memory (fit_min_ctx={n_ctx_min}) with the \
+             configured tensor overrides (override_tensor): the fit keeps them and would have \
+             to move layers. Loading with the configured overrides and the default offload"
+        )
+    } else {
+        format!(
+            "No allocation fits the free device memory (fit_min_ctx={n_ctx_min}); \
+             loading with the default parameters"
+        )
+    }
+}
+
+/// Turn the outcome of a fit into the params to load with. A failed fit loads the unfitted
+/// params, which carry the configured overrides.
+#[cfg(feature = "common")]
+fn settle_fit(
+    fitted: Result<llama_cpp_2::model::params::FitResult, llama_cpp_2::model::params::FitError>,
+    params: std::pin::Pin<Box<LlamaModelParams>>,
+    unfitted: &dyn Fn() -> Result<std::pin::Pin<Box<LlamaModelParams>>, LLMError>,
+    settings: &FitSettings,
+    load: &LoadOptions,
+    model_path: &Path,
+    shard_paths: &[PathBuf],
+) -> Result<TargetParams, LLMError> {
     use llama_cpp_2::model::params::FitError;
 
-    let unfitted = || target_model_params(placement, None, load_mtp).map(Box::pin);
-    let Some(path) = model_path
-        .to_str()
-        .and_then(|p| std::ffi::CString::new(p).ok())
-    else {
-        log::warn!("fit skipped: model path is not valid UTF-8 without NUL bytes");
-        return Ok((unfitted()?, None));
-    };
-    let mut params = unfitted()?;
-    let mut cparams = settings.context.fit_params()?;
-    let mut margins = vec![settings.margin_bytes; llama_cpp_2::max_devices()];
-    // 4 is GGML_LOG_LEVEL_ERROR: fit output below it goes to llama.cpp's debug log.
-    let fitted =
-        params
-            .as_mut()
-            .fit_params(&path, &mut cparams, &mut margins, settings.n_ctx_min, 4);
     match fitted {
         Ok(result) => {
             log::info!(
-                "Fitted model to device memory: n_gpu_layers={}, n_ctx={}, cpu expert overrides={}",
+                "Fitted model to device memory: n_gpu_layers={}, n_ctx={}, tensor overrides={}",
                 params.n_gpu_layers(),
                 result.n_ctx,
                 params.tensor_buft_override_patterns().len(),
             );
-            Ok((
+            Ok(TargetParams {
                 params,
-                settings.context.n_ctx.is_none().then_some(result.n_ctx),
-            ))
+                fitted_n_ctx: settings.context.n_ctx.is_none().then_some(result.n_ctx),
+                fit_applied: true,
+            })
         }
         Err(FitError::Failure) => {
             log::warn!(
-                "No allocation fits the free device memory (fit_min_ctx={}); \
-                 loading with the default parameters",
-                settings.n_ctx_min
+                "{}",
+                fit_failure_warning(settings.n_ctx_min, !load.override_tensor.is_empty())
             );
-            Ok((unfitted()?, None))
+            Ok(TargetParams::unfitted(unfitted()?))
+        }
+        // A hard error is typically a file llama.cpp cannot read as part of the model. With
+        // shards the likely cause is a set of files that do not belong together.
+        Err(err @ FitError::Error) if !shard_paths.is_empty() => {
+            Err(shard_files_error("fit", &err, model_path, shard_paths))
         }
         Err(FitError::Error) => Err(LLMError::ProviderError(format!(
             "Failed to fit {} to device memory",
@@ -287,18 +471,85 @@ fn fit_target_params(
     }
 }
 
+/// The target context a fit measures: that of a text request, and with bundled MTP the one
+/// MTP generation creates (see [`ContextSettings::mtp_target_params`]).
+#[cfg(feature = "common")]
+fn fit_context_params(
+    settings: &FitSettings,
+) -> Result<llama_cpp_2::context::params::LlamaContextParams, LLMError> {
+    let params = settings.context.fit_params()?;
+    Ok(match settings.mtp_n_max {
+        Some(n_max) => crate::context::mtp_target_params(params, n_max),
+        None => params,
+    })
+}
+
+/// Model-load params for the target, fitted to free device memory.
+///
+/// Measures the model as configured: every file (first part and shards), the load options and
+/// the configured tensor overrides, which the fit keeps, and the MTP draft context when
+/// bundled MTP is configured. Also returns the context size the fit chose, when `n_ctx` is not
+/// configured. When no allocation fits, the unfitted params (with the overrides) are used and
+/// the load is left to succeed or fail on its own, as `llama-cli` does.
+#[cfg(feature = "common")]
+fn fit_target_params(
+    model_path: &Path,
+    shard_paths: &[PathBuf],
+    settings: &FitSettings,
+    placement: &ResolvedPlacement,
+    load_mtp: bool,
+    load: &LoadOptions,
+) -> Result<TargetParams, LLMError> {
+    let unfitted = || target_model_params(placement, None, load_mtp, load).map(Box::pin);
+    let mut cparams = fit_context_params(settings)?;
+    let Some(inputs) = fit_inputs(model_path, shard_paths, settings, load_mtp, &cparams) else {
+        log::warn!("fit skipped: a model path is not valid UTF-8 without NUL bytes");
+        return Ok(TargetParams::unfitted(unfitted()?));
+    };
+    let mut params = unfitted()?;
+    let mut margins = vec![settings.margin_bytes; llama_cpp_2::max_devices()];
+    let paths: Vec<&std::ffi::CStr> = inputs.paths.iter().map(|p| p.as_c_str()).collect();
+    let extra = inputs.mtp.as_ref().map(|(model_params, context_params)| {
+        llama_cpp_2::model::params::FitExtraModel {
+            paths: &paths,
+            shares_model: true,
+            model_params,
+            context_params,
+        }
+    });
+    // 4 is GGML_LOG_LEVEL_ERROR: fit output below it goes to llama.cpp's debug log.
+    let fitted = params.as_mut().fit_params(
+        &paths,
+        extra,
+        &mut cparams,
+        &mut margins,
+        settings.n_ctx_min,
+        4,
+    );
+    settle_fit(
+        fitted,
+        params,
+        &unfitted,
+        settings,
+        load,
+        model_path,
+        shard_paths,
+    )
+}
+
 #[cfg(not(feature = "common"))]
 fn fit_target_params(
     _model_path: &Path,
+    _shard_paths: &[PathBuf],
     _settings: &FitSettings,
     placement: &ResolvedPlacement,
     load_mtp: bool,
-) -> Result<(std::pin::Pin<Box<LlamaModelParams>>, Option<u32>), LLMError> {
+    load: &LoadOptions,
+) -> Result<TargetParams, LLMError> {
     log::warn!("fit = true needs the `common` feature and is ignored");
-    Ok((
-        Box::pin(target_model_params(placement, None, load_mtp)?),
-        None,
-    ))
+    Ok(TargetParams::unfitted(Box::pin(target_model_params(
+        placement, None, load_mtp, load,
+    )?)))
 }
 
 /// The warning for a load that ends with no context size, or `None` when
@@ -357,10 +608,13 @@ fn cache_key(
     model_path: &Path,
     mtp_model_path: Option<&Path>,
     lora_paths: &[PathBuf],
+    shard_paths: &[PathBuf],
     placement: ResolvedPlacement,
 ) -> ModelCacheKey {
     ModelCacheKey {
         model_path: model_path.to_path_buf(),
+        load: LoadOptions::from_config(cfg),
+        shard_paths: shard_paths.into(),
         offload: offload(cfg, &placement),
         placement,
         load_mtp: bundled_mtp_requested(cfg),
@@ -391,6 +645,43 @@ struct LoadedModels {
     loras: Arc<LoraSet>,
     /// Context size the fit chose when `n_ctx` was not configured.
     fitted_n_ctx: Option<u32>,
+    /// Whether a fit ran and set the target's params; see [`TargetParams::fit_applied`].
+    fit_applied: bool,
+}
+
+/// The error for a target model that llama.cpp rejected (`action` is "load" or "fit") while
+/// `shards` are configured: the files may not belong together, so the error names `model` and
+/// `shards`.
+fn shard_files_error(
+    action: &str,
+    err: &dyn std::fmt::Display,
+    model_path: &Path,
+    shard_paths: &[PathBuf],
+) -> LLMError {
+    let shards: Vec<String> = shard_paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    LLMError::InvalidRequest(format!(
+        "llama.cpp could not {action} `model` {} together with `shards` [{}]: {err}. The first \
+         part of `model` and the shards must make up one consistent model; list every file that \
+         belongs to it, in order",
+        model_path.display(),
+        shards.join(", ")
+    ))
+}
+
+/// The error for a target model that llama.cpp could not load. With shards the files may not
+/// belong together, so the error names `model` and `shards`.
+fn target_load_error(
+    err: &llama_cpp_2::LlamaModelLoadError,
+    model_path: &Path,
+    shard_paths: &[PathBuf],
+) -> LLMError {
+    if shard_paths.is_empty() {
+        return LLMError::ProviderError(err.to_string());
+    }
+    shard_files_error("load", err, model_path, shard_paths)
 }
 
 /// Load the target model, its LoRA adapters and, when configured, the MTP sidecar,
@@ -402,9 +693,16 @@ fn load_models(
     backend: &llama_cpp_2::llama_backend::LlamaBackend,
     key: &ModelCacheKey,
 ) -> Result<LoadedModels, LLMError> {
-    let (params, fitted_n_ctx) = key.target_params()?;
-    let target = LlamaModel::load_from_file(backend, &key.model_path, &params)
-        .map_err(|e| LLMError::ProviderError(e.to_string()))?;
+    let TargetParams {
+        params,
+        fitted_n_ctx,
+        fit_applied,
+    } = key.target_params()?;
+    let target = match key.load_files() {
+        LoadFiles::File(path) => LlamaModel::load_from_file(backend, path, &params),
+        LoadFiles::Splits(paths) => LlamaModel::load_from_splits(backend, &paths, &params),
+    }
+    .map_err(|e| target_load_error(&e, &key.model_path, &key.shard_paths))?;
     let (model, loras) = LoraSet::load(target, &key.lora_paths)?;
     let loras = Arc::new(loras);
     let mtp_model = match key.mtp_model_path.as_deref() {
@@ -412,7 +710,7 @@ fn load_models(
             LlamaModel::load_from_file(
                 backend,
                 path,
-                &sidecar_model_params(&key.placement, key.mtp_n_gpu_layers)?,
+                &sidecar_model_params(&key.placement, key.mtp_n_gpu_layers, key.load.load_mode)?,
             )
             .map_err(|e| LLMError::ProviderError(format!("Failed to load MTP sidecar: {e}")))?,
         )),
@@ -423,6 +721,7 @@ fn load_models(
         mtp_model,
         loras,
         fitted_n_ctx,
+        fit_applied,
     })
 }
 
@@ -448,10 +747,88 @@ impl LlamaCppProvider {
     }
 
     /// Resolve and download a Hugging Face model: Hugging Face names the file of a quantization
-    /// tag, a split model is fetched whole. Returns the path of the first part.
-    fn fetch_hf_model(model: &HfModelRef) -> Result<PathBuf, ModelRefError> {
-        let files = resolve_hf_model(model)?;
-        download_hf_model_sync(&files, |label| terminal_progress(label))
+    /// tag, a split model is fetched whole, unless `first_part_only` (the model's other files are
+    /// the configured `shards`). Returns the path of the first part.
+    fn fetch_hf_model(model: &HfModelRef, first_part_only: bool) -> Result<PathBuf, ModelRefError> {
+        let files = resolve_hf_model(model, first_part_only)?;
+        if first_part_only {
+            download_hf_first_part_sync(&files, |label| terminal_progress(label))
+        } else {
+            download_hf_model_sync(&files, |label| terminal_progress(label))
+        }
+    }
+
+    /// Fetch one shard from Hugging Face. A shard is a single file, not split-expanded.
+    fn fetch_hf_file(file: &HfFileRef) -> Result<PathBuf, ModelRefError> {
+        download_hf_file_sync(file, terminal_progress(&file.file))
+    }
+
+    /// The first part of the model at `path` when it is a later part of a split model. With
+    /// `shards` the model is loaded from its first part followed by the shards only.
+    fn first_part_path(path: PathBuf) -> PathBuf {
+        let Some(name) = path.to_str() else {
+            return path;
+        };
+        match split_parts(name).into_iter().next() {
+            Some(first) if first != name => PathBuf::from(first),
+            _ => path,
+        }
+    }
+
+    /// Resolve `model`, as [`Self::resolve_model_path`], for a load with or without `shards`.
+    fn resolve_target_path(
+        cfg: &LlamaCppConfig,
+        fetch_hf: &impl Fn(&HfModelRef, bool) -> Result<PathBuf, ModelRefError>,
+    ) -> Result<PathBuf, LLMError> {
+        let with_shards = !cfg.shards.is_empty();
+        let path = Self::resolve_model_path(&cfg.model, &|model| fetch_hf(model, with_shards))?;
+        Ok(if with_shards {
+            Self::first_part_path(path)
+        } else {
+            path
+        })
+    }
+
+    /// Validate every `shards` entry without the network (reference syntax, local files exist),
+    /// then fetch the Hugging Face ones with `fetch`. Returns one local path per entry, in order.
+    /// Runs before `model` is resolved, so a bad shard fails before the model is downloaded.
+    fn resolve_shard_paths(
+        cfg: &LlamaCppConfig,
+        fetch: &impl Fn(&HfFileRef) -> Result<PathBuf, ModelRefError>,
+    ) -> Result<Box<[PathBuf]>, LLMError> {
+        let located = cfg
+            .shards
+            .iter()
+            .enumerate()
+            .map(|(index, raw)| {
+                let invalid = |reason: String| {
+                    LLMError::InvalidRequest(format!("shards[{index}] `{raw}`: {reason}"))
+                };
+                match parse_file_ref(raw).map_err(|err| invalid(err.to_string()))? {
+                    FileRef::Local(path) if !path.exists() => {
+                        Err(invalid(format!("file does not exist: {}", path.display())))
+                    }
+                    file => Ok(file),
+                }
+            })
+            .collect::<Result<Vec<_>, LLMError>>()?;
+        located
+            .into_iter()
+            .enumerate()
+            .map(|(index, shard)| match shard {
+                FileRef::Local(path) => Ok(path),
+                FileRef::Hf(file) => fetch(&file).map_err(|err| match err {
+                    ModelRefError::Invalid(msg) => LLMError::InvalidRequest(format!(
+                        "shards[{index}] `{}`: {msg}",
+                        cfg.shards[index]
+                    )),
+                    ModelRefError::Download(msg) => LLMError::ProviderError(format!(
+                        "shards[{index}] `{}`: {msg}",
+                        cfg.shards[index]
+                    )),
+                }),
+            })
+            .collect()
     }
 
     /// Resolve a model path, potentially downloading from Hugging Face Hub with `fetch_hf`.
@@ -499,6 +876,7 @@ impl LlamaCppProvider {
     /// download the adapters. A bad `lora` or `model` value fails before any
     /// download starts, and adapters (small) are fetched before the base model.
     fn resolve_lora_paths(cfg: &LlamaCppConfig) -> Result<Box<[PathBuf]>, LLMError> {
+        cfg.validate_load_options()?;
         let located = locate_lora_adapters(&cfg.lora)?;
         Self::check_model_ref(&cfg.model)?;
         if let Some(sidecar) = cfg.speculative.as_ref().and_then(|m| m.model.as_deref()) {
@@ -514,62 +892,9 @@ impl LlamaCppProvider {
         }
     }
 
+    /// Build a provider that shares its model with no other provider.
     pub(crate) fn new(cfg: LlamaCppConfig) -> Result<Self, LLMError> {
-        // Validate adapters before anything is resolved, downloaded or loaded.
-        let lora_paths = Self::resolve_lora_paths(&cfg)?;
-        install_abort_callback();
-
-        let mut backend = llama_backend()?;
-        let log_mode = cfg.log.unwrap_or(LlamaCppLogMode::Off);
-        match log_mode {
-            LlamaCppLogMode::Stderr => {}
-            LlamaCppLogMode::Tracing => send_logs_to_tracing(LogOptions::default()),
-            LlamaCppLogMode::Off => backend.void_logs(),
-        }
-        if let Some(speculative) = &cfg.speculative {
-            speculative.params().map_err(LLMError::InvalidRequest)?;
-        }
-        let model_path = Self::resolve_model_path(&cfg.model, &Self::fetch_hf_model)?;
-        if !model_path.exists() {
-            return Err(LLMError::InvalidRequest(format!(
-                "Model path does not exist: {}",
-                model_path.display()
-            )));
-        }
-
-        let sidecar_path = Self::resolve_sidecar_path(&cfg, &Self::fetch_hf_model)?;
-        let key = cache_key(
-            &cfg,
-            &model_path,
-            sidecar_path.as_deref(),
-            &lora_paths,
-            resolve_placement(&cfg)?,
-        );
-        let LoadedModels {
-            model,
-            mtp_model,
-            loras,
-            fitted_n_ctx,
-        } = load_models(&backend, &key)?;
-        let cfg = with_fitted_n_ctx(cfg, fitted_n_ctx);
-
-        let model_hf_repo = match parse_model_ref(&cfg.model) {
-            Ok(ModelRef::Hf(hf_ref)) => Some(hf_ref.repo),
-            _ => None,
-        };
-        let multimodal =
-            MultimodalContext::new(&model, &cfg, model_hf_repo.as_deref())?.map(Arc::new);
-
-        let provider = Self {
-            model,
-            cfg,
-            multimodal,
-            mtp_model,
-            loras,
-            generation_gate: key.is_fitted().then(GenerationGate::default),
-        };
-        Self::log_memory_advisory(&provider, key.is_fitted(), &key.placement);
-        Ok(provider)
+        Self::new_with_cache(cfg, &std::sync::Mutex::new(None))
     }
 
     /// Build a provider, reusing a cached model if the cache key matches.
@@ -584,6 +909,7 @@ impl LlamaCppProvider {
     ) -> Result<Self, LLMError> {
         // Validate adapters before anything is resolved, downloaded or loaded.
         let lora_paths = Self::resolve_lora_paths(&cfg)?;
+        let shard_paths = Self::resolve_shard_paths(&cfg, &Self::fetch_hf_file)?;
         install_abort_callback();
 
         let mut backend = llama_backend()?;
@@ -592,17 +918,15 @@ impl LlamaCppProvider {
             LlamaCppLogMode::Tracing => send_logs_to_tracing(LogOptions::default()),
             LlamaCppLogMode::Off => backend.void_logs(),
         }
-        if let Some(speculative) = &cfg.speculative {
-            speculative.params().map_err(LLMError::InvalidRequest)?;
-        }
-
-        let model_path = Self::resolve_model_path(&cfg.model, &Self::fetch_hf_model)?;
-        let mtp_model_path = Self::resolve_sidecar_path(&cfg, &Self::fetch_hf_model)?;
+        let model_path = Self::resolve_target_path(&cfg, &Self::fetch_hf_model)?;
+        let mtp_model_path =
+            Self::resolve_sidecar_path(&cfg, &|model| Self::fetch_hf_model(model, false))?;
         let key = cache_key(
             &cfg,
             &model_path,
             mtp_model_path.as_deref(),
             &lora_paths,
+            &shard_paths,
             resolve_placement(&cfg)?,
         );
 
@@ -633,10 +957,10 @@ impl LlamaCppProvider {
             mtp_model,
             loras,
             fitted_n_ctx,
+            fit_applied,
         } = load_models(&backend, &key)?;
         let cfg = with_fitted_n_ctx(cfg, fitted_n_ctx);
 
-        let fitted = key.is_fitted();
         let model_hf_repo = match parse_model_ref(&cfg.model) {
             Ok(ModelRef::Hf(hf_ref)) => Some(hf_ref.repo),
             _ => None,
@@ -645,7 +969,9 @@ impl LlamaCppProvider {
             MultimodalContext::new(&model, &cfg, model_hf_repo.as_deref())?.map(Arc::new);
 
         let placement = key.placement.clone();
-        let generation_gate = fitted.then(GenerationGate::default);
+        // A model configured for a fit is gated even when the fit found nothing: it is loaded
+        // with default offload, and concurrent contexts would each claim the free memory.
+        let generation_gate = key.is_fitted().then(GenerationGate::default);
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(CachedModel {
             key,
@@ -665,16 +991,17 @@ impl LlamaCppProvider {
             loras,
             generation_gate,
         };
-        Self::log_memory_advisory(&provider, fitted, &placement);
+        Self::log_memory_advisory(&provider, fit_applied, &placement);
         Ok(provider)
     }
 
     /// Log advisory memory warnings at startup.
     ///
-    /// `fitted` means llama.cpp already fitted the model to free memory. The
-    /// estimate here assumes a full-size KV cache on every layer, which is
-    /// pessimistic for sliding-window models, so it only informs then.
-    fn log_memory_advisory(provider: &Self, fitted: bool, placement: &ResolvedPlacement) {
+    /// `fit_applied` means a fit ran and set the load params (not merely that one was
+    /// configured): llama.cpp then fitted the model to free memory. The estimate here assumes a
+    /// full-size KV cache on every layer, which is pessimistic for sliding-window models, so it
+    /// only informs then.
+    fn log_memory_advisory(provider: &Self, fit_applied: bool, placement: &ResolvedPlacement) {
         if let Some(warning) = missing_context_size_warning(&provider.cfg, placement) {
             log::warn!("{warning}");
         }
@@ -691,7 +1018,7 @@ impl LlamaCppProvider {
                 },
                 est.summary(),
             );
-            if !fitted && est.gpu_memory_bytes > 0 && est.total_bytes > est.gpu_memory_bytes {
+            if !fit_applied && est.gpu_memory_bytes > 0 && est.total_bytes > est.gpu_memory_bytes {
                 let suggestions = MemoryEstimate::suggestions(
                     n_ctx,
                     provider.cfg.kv_cache_type_k.is_some()
@@ -1050,7 +1377,7 @@ impl LLMProvider for LlamaCppProvider {}
 #[cfg(test)]
 mod tests {
     use super::{
-        GenerationGate, ModelCacheKey, Offload, bundled_mtp_requested, cache_key,
+        GenerationGate, LoadOptions, ModelCacheKey, Offload, bundled_mtp_requested, cache_key,
         chat_capabilities, fit_settings, hold_generation, missing_context_size_warning, offload,
         sidecar_model_params, target_model_params, with_fitted_n_ctx,
     };
@@ -1117,15 +1444,19 @@ mod tests {
     fn target_params_enable_mtp_only_when_requested() {
         let p = ResolvedPlacement::default();
         assert!(
-            !target_model_params(&p, None, false).unwrap().load_mtp(),
+            !target_model_params(&p, None, false, &LoadOptions::default())
+                .unwrap()
+                .load_mtp(),
             "load_mtp stays off by default"
         );
         assert!(
-            target_model_params(&p, Some(33), true).unwrap().load_mtp(),
+            target_model_params(&p, Some(33), true, &LoadOptions::default())
+                .unwrap()
+                .load_mtp(),
             "load_mtp enabled when requested"
         );
         assert_eq!(
-            target_model_params(&p, Some(33), false)
+            target_model_params(&p, Some(33), false, &LoadOptions::default())
                 .unwrap()
                 .n_gpu_layers(),
             33,
@@ -1149,14 +1480,14 @@ mod tests {
     #[test]
     fn target_params_carry_tensor_split() {
         let p = placement_for(r#""tensor_split":[3,1]"#);
-        let params = target_model_params(&p, None, false).unwrap();
+        let params = target_model_params(&p, None, false, &LoadOptions::default()).unwrap();
         assert_eq!(&params.tensor_split()[..2], &[3.0, 1.0]);
     }
 
     #[test]
     fn sidecar_params_never_split() {
         let p = placement_for(r#""tensor_split":[3,1],"split_mode":"layer""#);
-        let params = sidecar_model_params(&p, Some(7)).unwrap();
+        let params = sidecar_model_params(&p, Some(7), None).unwrap();
         assert!(params.tensor_split().is_empty(), "sidecar is not split");
         assert_eq!(params.n_gpu_layers(), 7);
     }
@@ -1171,6 +1502,8 @@ mod tests {
             mtp_model_path: None,
             mtp_n_gpu_layers: None,
             lora_paths: Box::default(),
+            load: LoadOptions::default(),
+            shard_paths: Box::default(),
         };
         let mut other = base.clone();
         other.placement = placement_for(r#""tensor_split":[1,1]"#);
@@ -1184,6 +1517,7 @@ mod tests {
             Path::new("/path/to/model.gguf"),
             None,
             &paths,
+            &[],
             ResolvedPlacement::default(),
         )
     }
@@ -1258,6 +1592,8 @@ mod tests {
             mtp_model_path: None,
             mtp_n_gpu_layers: None,
             lora_paths: Box::default(),
+            load: LoadOptions::default(),
+            shard_paths: Box::default(),
         };
         let mut with_mtp = base.clone();
         with_mtp.load_mtp = true;
@@ -1427,8 +1763,8 @@ mod tests {
         assert_eq!(fit_settings(&cfg, &default), None, "n_gpu_layers is set");
 
         let mut cfg = fit_config();
-        cfg.speculative = speculative(None);
-        assert_eq!(fit_settings(&cfg, &default), None, "speculative decoding");
+        cfg.speculative = speculative(Some("/models/draft.gguf"));
+        assert_eq!(fit_settings(&cfg, &default), None, "speculative sidecar");
 
         let split = placement_for(r#""tensor_split":[3,1]"#);
         assert_eq!(fit_settings(&fit_config(), &split), None, "placement set");
@@ -1475,9 +1811,10 @@ mod tests {
         cfg.n_gpu_layers = Some(99);
         let key = key_for(&cfg, &[]);
         assert!(!key.is_fitted());
-        let (params, fitted_n_ctx) = key.target_params().unwrap();
-        assert_eq!(params.n_gpu_layers(), 99);
-        assert_eq!(fitted_n_ctx, None);
+        let target = key.target_params().unwrap();
+        assert_eq!(target.params.n_gpu_layers(), 99);
+        assert_eq!(target.fitted_n_ctx, None);
+        assert!(!target.fit_applied);
     }
 
     #[test]
@@ -1490,6 +1827,7 @@ mod tests {
             &cfg,
             Path::new("/path/to/model.gguf"),
             Some(Path::new("/models/draft.gguf")),
+            &[],
             &[],
             ResolvedPlacement::default(),
         );
@@ -1507,6 +1845,7 @@ mod tests {
             &cfg,
             Path::new("/path/to/model.gguf"),
             Some(Path::new("/models/draft.gguf")),
+            &[],
             &[],
             ResolvedPlacement::default(),
         );
@@ -1530,6 +1869,7 @@ mod tests {
             path,
             None,
             &[],
+            &[],
             ResolvedPlacement::default(),
         );
         assert_eq!(key.model_path, path, "a lossy conversion would change it");
@@ -1538,6 +1878,7 @@ mod tests {
             &base_config(),
             other,
             None,
+            &[],
             &[],
             ResolvedPlacement::default(),
         );
@@ -1616,6 +1957,864 @@ mod tests {
         assert_eq!(
             super::LlamaCppProvider::resolve_sidecar_path(&cfg, &fetch).unwrap(),
             None
+        );
+    }
+
+    // ---- load options, shards, MoE cache and the MTP fit ----
+
+    fn mmap_lazy() -> LoadOptions {
+        LoadOptions {
+            load_mode: Some(crate::config::LoadMode::Mmap),
+            lazy_mode: Some(crate::config::LazyMode::On),
+            override_tensor: Box::default(),
+        }
+    }
+
+    fn overrides(entries: &[(&str, &str)]) -> LoadOptions {
+        LoadOptions {
+            override_tensor: entries
+                .iter()
+                .map(|(p, b)| ((*p).to_owned(), (*b).to_owned()))
+                .collect(),
+            ..LoadOptions::default()
+        }
+    }
+
+    fn params_with(
+        load: &LoadOptions,
+    ) -> Result<llama_cpp_2::model::params::LlamaModelParams, querymt::error::LLMError> {
+        target_model_params(&ResolvedPlacement::default(), None, false, load)
+    }
+
+    #[test]
+    fn load_mode_mmap_is_applied() {
+        use llama_cpp_2::model::params::LlamaLoadMode;
+        let params = params_with(&mmap_lazy()).unwrap();
+        assert_eq!(params.load_mode(), LlamaLoadMode::Mmap);
+    }
+
+    #[test]
+    fn lazy_mode_on_is_applied() {
+        use llama_cpp_2::model::params::LlamaLazyMode;
+        let params = params_with(&mmap_lazy()).unwrap();
+        assert_eq!(params.lazy_mode(), LlamaLazyMode::On);
+    }
+
+    #[test]
+    fn unset_load_and_lazy_mode_keep_the_llama_cpp_default() {
+        use llama_cpp_2::model::params::{LlamaLazyMode, LlamaLoadMode};
+        let defaults = llama_cpp_2::model::params::LlamaModelParams::default();
+        let params = params_with(&LoadOptions::default()).unwrap();
+        assert_eq!(params.load_mode(), defaults.load_mode());
+        assert_eq!(params.load_mode(), LlamaLoadMode::Auto);
+        assert_eq!(params.lazy_mode(), defaults.lazy_mode());
+        assert_eq!(params.lazy_mode(), LlamaLazyMode::Auto);
+        assert!(params.tensor_buft_override_patterns().is_empty());
+    }
+
+    #[test]
+    fn override_places_matching_tensors_in_the_cpu_buffer() {
+        let params = params_with(&overrides(&[("per_layer_token_embd", "CPU")])).unwrap();
+        assert_eq!(
+            params.tensor_buft_override_patterns(),
+            vec!["per_layer_token_embd".to_owned()]
+        );
+    }
+
+    #[test]
+    fn first_matching_override_wins_keeps_the_configured_order() {
+        // llama.cpp applies the first override whose pattern matches; the params keep the
+        // configured order so that is the user's first entry.
+        let params = params_with(&overrides(&[
+            ("ffn_.*_exps", "CPU"),
+            ("blk\\.0\\..*", "CPU"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            params.tensor_buft_override_patterns(),
+            vec!["ffn_.*_exps".to_owned(), "blk\\.0\\..*".to_owned()]
+        );
+    }
+
+    #[test]
+    fn unknown_buffer_type_rejected_with_available_names() {
+        use querymt::error::LLMError;
+        let Err(LLMError::InvalidRequest(message)) =
+            params_with(&overrides(&[("token_embd", "GPU7")]))
+        else {
+            panic!("expected an InvalidRequest error");
+        };
+        for expected in ["override_tensor[0]", "GPU7", "CPU"] {
+            assert!(
+                message.contains(expected),
+                "missing {expected:?} in {message}"
+            );
+        }
+    }
+
+    // llama-cpp-2 checks the pattern only with `common`; without it a bad one fails at load.
+    #[cfg(feature = "common")]
+    #[test]
+    fn invalid_override_pattern_rejected_before_loading() {
+        use querymt::error::LLMError;
+        let Err(LLMError::InvalidRequest(message)) =
+            params_with(&overrides(&[("a=CPU-ok", "CPU"), ("blk.(0", "CPU")]))
+        else {
+            panic!("expected an InvalidRequest error");
+        };
+        assert!(message.contains("override_tensor[1]"), "{message}");
+        assert!(
+            message.contains("not a valid regular expression"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn sidecar_takes_only_the_load_mode() {
+        use llama_cpp_2::model::params::{LlamaLazyMode, LlamaLoadMode};
+        let params = sidecar_model_params(
+            &ResolvedPlacement::default(),
+            None,
+            Some(crate::config::LoadMode::Mlock),
+        )
+        .unwrap();
+        assert_eq!(params.load_mode(), LlamaLoadMode::Mlock);
+        assert_eq!(params.lazy_mode(), LlamaLazyMode::Auto);
+        assert!(params.tensor_buft_override_patterns().is_empty());
+    }
+
+    // -- cache identity
+
+    fn key_with(edit: impl FnOnce(&mut LlamaCppConfig), shards: &[&str]) -> ModelCacheKey {
+        let mut cfg = base_config();
+        edit(&mut cfg);
+        let shards: Vec<PathBuf> = shards.iter().map(PathBuf::from).collect();
+        cache_key(
+            &cfg,
+            Path::new("/path/to/model.gguf"),
+            None,
+            &[],
+            &shards,
+            ResolvedPlacement::default(),
+        )
+    }
+
+    #[test]
+    fn different_override_list_reloads_the_model() {
+        let none = key_with(|_| {}, &[]);
+        let cpu = key_with(
+            |c| c.override_tensor = vec!["per_layer_token_embd=CPU".into()],
+            &[],
+        );
+        let other_order = key_with(
+            |c| c.override_tensor = vec!["a=CPU".into(), "b=CPU".into()],
+            &[],
+        );
+        let reordered = key_with(
+            |c| c.override_tensor = vec!["b=CPU".into(), "a=CPU".into()],
+            &[],
+        );
+        assert_ne!(none, cpu);
+        assert_ne!(other_order, reordered, "order is part of the identity");
+        let mmap = key_with(|c| c.load_mode = Some(crate::config::LoadMode::Mmap), &[]);
+        let lazy = key_with(|c| c.lazy_mode = Some(crate::config::LazyMode::On), &[]);
+        assert_ne!(none, mmap, "load_mode");
+        assert_ne!(none, lazy, "lazy_mode");
+    }
+
+    #[test]
+    fn same_load_options_reuse_the_loaded_model() {
+        let edit = |c: &mut LlamaCppConfig| {
+            c.load_mode = Some(crate::config::LoadMode::Mmap);
+            c.lazy_mode = Some(crate::config::LazyMode::On);
+            c.override_tensor = vec!["per_layer_token_embd=CPU".into()];
+        };
+        assert_eq!(
+            key_with(edit, &["/models/engram.gguf_file"]),
+            key_with(edit, &["/models/engram.gguf_file"])
+        );
+    }
+
+    #[test]
+    fn different_shard_reloads_the_model() {
+        let q8 = key_with(|_| {}, &["/models/engram-Q8_0.gguf_file"]);
+        let q4 = key_with(|_| {}, &["/models/engram-Q4_0.gguf_file"]);
+        assert_ne!(q8, q4);
+        assert_ne!(q8, key_with(|_| {}, &[]));
+    }
+
+    // -- shards
+
+    fn shard_cfg(shards: &[&str]) -> LlamaCppConfig {
+        let mut cfg = base_config();
+        cfg.model = "owner/never-fetched-GGUF:UD-Q4_K_XL".to_owned();
+        cfg.shards = shards.iter().map(|s| (*s).to_owned()).collect();
+        cfg
+    }
+
+    #[test]
+    fn engram_shard_from_hugging_face_is_accepted() {
+        use querymt_provider_common::HfFileRef;
+        use std::cell::RefCell;
+
+        let requested = RefCell::new(Vec::new());
+        let fetch = |file: &HfFileRef| {
+            requested.borrow_mut().push(file.clone());
+            Ok(PathBuf::from("/cache").join(&file.file))
+        };
+        let cfg = shard_cfg(&[
+            "hf:unsloth/Qwen4-35B-A3B-GGUF:engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file",
+        ]);
+        let paths = super::LlamaCppProvider::resolve_shard_paths(&cfg, &fetch).unwrap();
+        assert_eq!(
+            &*paths,
+            [PathBuf::from(
+                "/cache/engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
+            )]
+        );
+        // Exactly one single-file request, with the path as given: no tag request.
+        assert_eq!(
+            requested.borrow().clone(),
+            vec![HfFileRef::new(
+                "unsloth/Qwen4-35B-A3B-GGUF",
+                "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
+            )]
+        );
+    }
+
+    #[test]
+    fn missing_local_shard_rejected_before_download() {
+        use querymt::error::LLMError;
+        use querymt_provider_common::HfFileRef;
+
+        let fetch = |_: &HfFileRef| -> Result<PathBuf, _> { panic!("nothing is downloaded") };
+        let cfg = shard_cfg(&["/missing/engram.gguf_file"]);
+        let Err(LLMError::InvalidRequest(message)) =
+            super::LlamaCppProvider::resolve_shard_paths(&cfg, &fetch)
+        else {
+            panic!("expected an InvalidRequest error");
+        };
+        assert!(message.contains("shards[0]"), "{message}");
+        assert!(message.contains("/missing/engram.gguf_file"), "{message}");
+
+        // The provider entry points stop there too, before `model` is resolved: its
+        // Hugging Face tag would otherwise be requested over the network.
+        let cache = std::sync::Mutex::new(None);
+        let Some(LLMError::InvalidRequest(message)) =
+            super::LlamaCppProvider::new_with_cache(cfg, &cache).err()
+        else {
+            panic!("expected an InvalidRequest error");
+        };
+        assert!(message.contains("shards[0]"), "{message}");
+    }
+
+    #[test]
+    fn shard_repo_without_path_rejected() {
+        use querymt::error::LLMError;
+        use querymt_provider_common::HfFileRef;
+
+        let fetch = |_: &HfFileRef| -> Result<PathBuf, _> { panic!("nothing is downloaded") };
+        let cfg = shard_cfg(&["ok-local-skipped", "unsloth/Qwen4-35B-A3B-GGUF"]);
+        // The first entry is not an existing path either; check the repo case alone.
+        let cfg = LlamaCppConfig {
+            shards: vec![cfg.shards[1].clone()],
+            ..cfg
+        };
+        let Err(LLMError::InvalidRequest(message)) =
+            super::LlamaCppProvider::resolve_shard_paths(&cfg, &fetch)
+        else {
+            panic!("expected an InvalidRequest error");
+        };
+        assert!(
+            message.contains("shards[0]") && message.contains(":<path>"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_later_part_maps_to_the_first_part_with_shards() {
+        use querymt_provider_common::HfModelRef;
+
+        let fetch = |_: &HfModelRef, first_only: bool| {
+            assert!(first_only, "shards limit the fetch to the first part");
+            Ok(PathBuf::from("/cache/m-00002-of-00003.gguf"))
+        };
+        let cfg = shard_cfg(&["/x"]);
+        let path = super::LlamaCppProvider::resolve_target_path(&cfg, &fetch).unwrap();
+        assert_eq!(path, PathBuf::from("/cache/m-00001-of-00003.gguf"));
+
+        // Without shards the whole split model is fetched and the path is untouched.
+        let fetch = |_: &HfModelRef, first_only: bool| {
+            assert!(!first_only);
+            Ok(PathBuf::from("/cache/m-00001-of-00003.gguf"))
+        };
+        let mut cfg = shard_cfg(&[]);
+        cfg.shards.clear();
+        let path = super::LlamaCppProvider::resolve_target_path(&cfg, &fetch).unwrap();
+        assert_eq!(path, PathBuf::from("/cache/m-00001-of-00003.gguf"));
+    }
+
+    // -- how the target is loaded
+
+    #[test]
+    fn engram_shard_replaces_the_last_split_part() {
+        use super::LoadFiles;
+        let key = key_for_files(
+            "/cache/UD-Q4_K_XL/Qwen4-UD-Q4_K_XL-00001-of-00002.gguf",
+            &["/cache/engram/Qwen4-engram-Q8_0.gguf_file"],
+        );
+        assert_eq!(
+            key.load_files(),
+            LoadFiles::Splits(vec![
+                Path::new("/cache/UD-Q4_K_XL/Qwen4-UD-Q4_K_XL-00001-of-00002.gguf"),
+                Path::new("/cache/engram/Qwen4-engram-Q8_0.gguf_file"),
+            ]),
+            "the second split part is not in the list"
+        );
+    }
+
+    #[test]
+    fn empty_shards_load_as_before() {
+        use super::LoadFiles;
+        let key = key_for_files("/cache/m-00001-of-00002.gguf", &[]);
+        assert_eq!(
+            key.load_files(),
+            LoadFiles::File(Path::new("/cache/m-00001-of-00002.gguf"))
+        );
+    }
+
+    fn key_for_files(model: &str, shards: &[&str]) -> ModelCacheKey {
+        let shards: Vec<PathBuf> = shards.iter().map(PathBuf::from).collect();
+        cache_key(
+            &base_config(),
+            Path::new(model),
+            None,
+            &[],
+            &shards,
+            ResolvedPlacement::default(),
+        )
+    }
+
+    #[test]
+    fn mismatched_shards_fail_the_load() {
+        use querymt::error::LLMError;
+        let err = super::target_load_error(
+            &llama_cpp_2::LlamaModelLoadError::NullResult,
+            Path::new("/cache/m-00001-of-00002.gguf"),
+            &[PathBuf::from("/cache/unrelated.gguf")],
+        );
+        let LLMError::InvalidRequest(message) = err else {
+            panic!("expected an InvalidRequest error");
+        };
+        for expected in [
+            "`model`",
+            "`shards`",
+            "m-00001-of-00002.gguf",
+            "unrelated.gguf",
+        ] {
+            assert!(
+                message.contains(expected),
+                "missing {expected:?} in {message}"
+            );
+        }
+        // Without shards the error is the plain load error.
+        let plain = super::target_load_error(
+            &llama_cpp_2::LlamaModelLoadError::NullResult,
+            Path::new("/cache/m.gguf"),
+            &[],
+        );
+        assert!(!plain.to_string().contains("shards"), "{plain}");
+    }
+
+    // -- semantic checks run before any download
+
+    fn cache_err(cfg: LlamaCppConfig) -> querymt::error::LLMError {
+        let cache = std::sync::Mutex::new(None);
+        super::LlamaCppProvider::new_with_cache(cfg, &cache)
+            .err()
+            .expect("the configuration is rejected")
+    }
+
+    /// A Hugging Face model that does not exist: a request for it would fail differently
+    /// (or hang), so a passing test also shows nothing was downloaded.
+    fn missing_hf_model() -> LlamaCppConfig {
+        LlamaCppConfig {
+            model: "nonexistent-owner/nonexistent-repo-GGUF:Q4_K_M".to_owned(),
+            ..LlamaCppConfig::default()
+        }
+    }
+
+    #[test]
+    fn lazy_mode_on_without_mmap_rejected() {
+        let cfg = LlamaCppConfig {
+            load_mode: Some(crate::config::LoadMode::None),
+            lazy_mode: Some(crate::config::LazyMode::On),
+            ..missing_hf_model()
+        };
+        let message = cache_err(cfg).to_string();
+        assert!(
+            message.contains("lazy_mode") && message.contains("load_mode"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn lazy_mode_on_with_default_load_mode_accepted() {
+        let cfg = LlamaCppConfig {
+            lazy_mode: Some(crate::config::LazyMode::On),
+            ..missing_hf_model()
+        };
+        assert!(cfg.validate_load_options().is_ok());
+    }
+
+    #[test]
+    fn moe_cache_cpu_share_out_of_range_rejected() {
+        let cfg = LlamaCppConfig {
+            moe_cache_cpu_share: Some(1.5),
+            ..missing_hf_model()
+        };
+        let message = cache_err(cfg).to_string();
+        assert!(message.contains("moe_cache_cpu_share"), "{message}");
+    }
+
+    #[test]
+    fn shards_and_ple_together_rejected() {
+        let factory = crate::create_factory();
+        let json = r#"{"model": "nonexistent-owner/nonexistent-repo-GGUF:Q4_K_M",
+                       "shards": ["/a"], "ple": ["/b"]}"#;
+        let message = factory
+            .from_config(json)
+            .err()
+            .expect("rejected")
+            .to_string();
+        assert!(
+            message.contains("shards") && message.contains("ple"),
+            "{message}"
+        );
+    }
+
+    // -- the fit
+
+    // Without the `common` feature there is no fit (`no_default_fit_without_common`).
+    #[cfg(feature = "common")]
+    #[test]
+    fn bundled_mtp_model_is_fitted() {
+        let mut cfg = base_config();
+        cfg.speculative = speculative(None);
+        assert_eq!((cfg.fit, cfg.n_ctx), (None, None));
+        let Offload::Fit(settings) = offload(&cfg, &ResolvedPlacement::default()) else {
+            panic!("bundled MTP is fitted");
+        };
+        assert_eq!(
+            settings.context.n_ctx, None,
+            "the fit picks the context size"
+        );
+        assert!(
+            super::fit_skip_reason(&cfg, &ResolvedPlacement::default()).is_none(),
+            "bundled MTP gives no reason to skip"
+        );
+    }
+
+    #[test]
+    fn sidecar_mtp_model_skips_the_fit() {
+        let mut cfg = base_config();
+        cfg.speculative = speculative(Some("/models/draft.gguf"));
+        assert_eq!(
+            super::fit_skip_reason(&cfg, &ResolvedPlacement::default()),
+            Some("a speculative sidecar model is configured")
+        );
+        assert!(matches!(
+            offload(&cfg, &ResolvedPlacement::default()),
+            Offload::Fixed(None)
+        ));
+        let warning =
+            missing_context_size_warning(&cfg, &ResolvedPlacement::default()).expect("a warning");
+        assert!(
+            warning.contains("a speculative sidecar model is configured"),
+            "{warning}"
+        );
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    fn fit_measures_configured_shards() {
+        let cfg = fit_config();
+        let settings = fit_settings(&cfg, &ResolvedPlacement::default()).unwrap();
+        let cparams = settings.context.fit_params().unwrap();
+        let inputs = super::fit_inputs(
+            Path::new("/cache/m-00001-of-00002.gguf"),
+            &[PathBuf::from("/cache/engram.gguf_file")],
+            &settings,
+            false,
+            &cparams,
+        )
+        .unwrap();
+        let paths: Vec<_> = inputs
+            .paths
+            .iter()
+            .map(|p| p.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            paths,
+            ["/cache/m-00001-of-00002.gguf", "/cache/engram.gguf_file"],
+            "the first part and the shards, not the replaced part"
+        );
+        assert!(inputs.mtp.is_none(), "no MTP extra without speculative");
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    fn fitted_context_leaves_room_for_the_mtp_context() {
+        use llama_cpp_2::context::params::LlamaContextType;
+        let mut cfg = fit_config();
+        cfg.speculative = speculative(None);
+        cfg.moe_cache_mib = Some(2048);
+        let settings = fit_settings(&cfg, &ResolvedPlacement::default()).unwrap();
+        let cparams = settings.context.fit_params().unwrap();
+        assert_eq!(cparams.moe_cache_size(), 2048 << 20);
+        let inputs =
+            super::fit_inputs(Path::new("/cache/m.gguf"), &[], &settings, true, &cparams).unwrap();
+        let (model, draft) = inputs
+            .mtp
+            .expect("the MTP context is measured with the target");
+        assert!(model.load_mtp());
+        assert_eq!(draft.context_type(), LlamaContextType::Mtp);
+        assert_eq!(
+            draft.moe_cache_size(),
+            0,
+            "the draft context has no MoE cache"
+        );
+        assert_eq!(draft.n_batch(), cparams.n_batch());
+        assert_eq!(draft.n_ctx(), cparams.n_ctx());
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    fn fit_measures_the_target_context_mtp_generation_creates() {
+        let mut cfg = fit_config();
+        cfg.n_ctx = Some(16_384);
+        cfg.speculative = speculative(None);
+        for n_max in [None, Some(3), Some(8192)] {
+            cfg.speculative.as_mut().unwrap().n_max = n_max;
+            let settings = fit_settings(&cfg, &ResolvedPlacement::default()).unwrap();
+            let n_max = n_max.unwrap_or(3);
+            assert_eq!(settings.mtp_n_max, Some(n_max));
+            let fit = super::fit_context_params(&settings).unwrap();
+            let run = crate::context::ContextSettings::from_config(&cfg)
+                .mtp_target_params(std::num::NonZeroU32::new(16_384).unwrap(), n_max)
+                .unwrap();
+            assert_eq!(fit.n_ctx(), run.n_ctx(), "n_max {n_max}");
+            assert_eq!(fit.n_batch(), run.n_batch(), "n_max {n_max}");
+            assert_eq!(fit.n_ubatch(), run.n_ubatch(), "n_max {n_max}");
+            assert_eq!(fit.n_rs_seq(), run.n_rs_seq(), "n_max {n_max}");
+            assert_eq!(fit.n_rs_seq(), n_max);
+            assert!(fit.n_batch() > n_max, "the batch holds n_max + 1 tokens");
+        }
+        // Without bundled MTP the fit measures the plain text context.
+        let plain = fit_settings(&fit_config(), &ResolvedPlacement::default()).unwrap();
+        assert_eq!(plain.mtp_n_max, None);
+        assert_eq!(super::fit_context_params(&plain).unwrap().n_rs_seq(), 0);
+    }
+
+    #[test]
+    fn speculative_n_max_is_part_of_the_cache_key() {
+        let key = |n_max: Option<u32>| {
+            let mut cfg = fit_config();
+            cfg.speculative = speculative(None);
+            cfg.speculative.as_mut().unwrap().n_max = n_max;
+            cache_key(
+                &cfg,
+                Path::new("/cache/m.gguf"),
+                None,
+                &[],
+                &[],
+                ResolvedPlacement::default(),
+            )
+        };
+        assert_eq!(key(Some(2)), key(Some(2)));
+        assert_ne!(
+            key(Some(2)),
+            key(Some(8192)),
+            "fits of different n_max differ"
+        );
+        assert_eq!(key(None), key(Some(3)), "3 is the default n_max");
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    fn fit_with_an_override_picks_a_context_size() {
+        use llama_cpp_2::model::params::FitResult;
+        let cfg = fit_config();
+        let settings = fit_settings(&cfg, &ResolvedPlacement::default()).unwrap();
+        let load = overrides(&[("per_layer_token_embd", "CPU")]);
+        // The fit starts from params that carry the override, and keeps them.
+        let params = Box::pin(params_with(&load).unwrap());
+        let unfitted = || Ok(Box::pin(params_with(&load).unwrap()));
+        let target = super::settle_fit(
+            Ok(FitResult { n_ctx: 24_576 }),
+            params,
+            &unfitted,
+            &settings,
+            &load,
+            Path::new("/cache/m.gguf"),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(target.fitted_n_ctx, Some(24_576));
+        assert!(target.fit_applied);
+        assert_eq!(
+            target.params.tensor_buft_override_patterns(),
+            vec!["per_layer_token_embd".to_owned()]
+        );
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    fn rejected_file_set_names_model_and_shards() {
+        use llama_cpp_2::model::params::FitError;
+        let cfg = fit_config();
+        let settings = fit_settings(&cfg, &ResolvedPlacement::default()).unwrap();
+        let load = LoadOptions::default();
+        let settle = |shards: &[PathBuf]| {
+            let unfitted = || Ok(Box::pin(params_with(&load).unwrap()));
+            super::settle_fit(
+                Err(FitError::Error),
+                Box::pin(params_with(&load).unwrap()),
+                &unfitted,
+                &settings,
+                &load,
+                Path::new("/cache/m-00001-of-00002.gguf"),
+                shards,
+            )
+            .map(|_| ())
+            .unwrap_err()
+        };
+        let err = settle(&[PathBuf::from("/cache/engram.gguf_file")]);
+        assert!(
+            matches!(err, querymt::error::LLMError::InvalidRequest(_)),
+            "{err:?}"
+        );
+        let message = err.to_string();
+        for expected in [
+            "`model`",
+            "`shards`",
+            "/cache/m-00001-of-00002.gguf",
+            "/cache/engram.gguf_file",
+        ] {
+            assert!(message.contains(expected), "{expected}: {message}");
+        }
+        // Without shards the error stays the plain fit failure.
+        let err = settle(&[]);
+        assert!(
+            matches!(err, querymt::error::LLMError::ProviderError(_)),
+            "{err:?}"
+        );
+        assert!(!err.to_string().contains("shards"), "{err}");
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    fn fit_that_would_move_layers_keeps_the_overrides() {
+        use llama_cpp_2::model::params::FitError;
+        let cfg = fit_config();
+        let settings = fit_settings(&cfg, &ResolvedPlacement::default()).unwrap();
+        let load = overrides(&[("per_layer_token_embd", "CPU")]);
+        let params = Box::pin(params_with(&load).unwrap());
+        let unfitted = || Ok(Box::pin(params_with(&load).unwrap()));
+        let target = super::settle_fit(
+            Err(FitError::Failure),
+            params,
+            &unfitted,
+            &settings,
+            &load,
+            Path::new("/cache/m.gguf"),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            target.fitted_n_ctx, None,
+            "no context size from a failed fit"
+        );
+        assert!(!target.fit_applied, "a failed fit is not an applied fit");
+        assert_eq!(
+            target.params.tensor_buft_override_patterns(),
+            vec!["per_layer_token_embd".to_owned()],
+            "the model loads with the configured overrides"
+        );
+        let warning = super::fit_failure_warning(settings.n_ctx_min, true);
+        assert!(warning.contains("override_tensor"), "{warning}");
+        assert!(warning.contains("tensor overrides"), "{warning}");
+        let plain = super::fit_failure_warning(settings.n_ctx_min, false);
+        assert!(!plain.contains("override"), "{plain}");
+    }
+}
+
+/// Live checks that load real GGUF files. They are `#[ignore]` and skip unless
+/// `QMT_RUN_LIVE_LLAMA_LOAD=1` and the variable they need names a local file:
+/// `QMT_LLAMA_TEST_MODEL` (a small model), `QMT_LLAMA_TEST_SPLIT_MODEL` and
+/// `QMT_LLAMA_TEST_SPLIT_MODEL_PART2` (parts 1 and 2 of a split model) and
+/// `QMT_LLAMA_TEST_MTP_MODEL` (a model with bundled MTP tensors).
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    /// The file named by `var`, or `None` (with a `SKIPPED` note) unless the live check is
+    /// enabled and the variable points at an existing file.
+    fn live_file(var: &str) -> Option<String> {
+        if std::env::var("QMT_RUN_LIVE_LLAMA_LOAD").as_deref() != Ok("1") {
+            eprintln!("SKIPPED: set QMT_RUN_LIVE_LLAMA_LOAD=1 to run the live load checks");
+            return None;
+        }
+        match std::env::var(var) {
+            Ok(path) if Path::new(&path).is_file() => Some(path),
+            _ => {
+                eprintln!("SKIPPED: {var} does not name a local file");
+                None
+            }
+        }
+    }
+
+    fn cfg_for(model: &str) -> LlamaCppConfig {
+        LlamaCppConfig {
+            model: model.to_owned(),
+            n_ctx: Some(512),
+            n_gpu_layers: Some(0),
+            fit: Some(false),
+            max_tokens: Some(8),
+            ..LlamaCppConfig::default()
+        }
+    }
+
+    #[test]
+    #[ignore = "live: set QMT_RUN_LIVE_LLAMA_LOAD=1 and QMT_LLAMA_TEST_MODEL"]
+    fn override_tensor_token_embd_to_cpu_loads_live() {
+        let Some(model) = live_file("QMT_LLAMA_TEST_MODEL") else {
+            return;
+        };
+        let cfg = LlamaCppConfig {
+            override_tensor: vec!["token_embd=CPU".into()],
+            ..cfg_for(&model)
+        };
+        LlamaCppProvider::new(cfg).expect("a model loads with a CPU tensor override");
+    }
+
+    #[test]
+    #[ignore = "live: set QMT_RUN_LIVE_LLAMA_LOAD=1, QMT_LLAMA_TEST_SPLIT_MODEL and _PART2"]
+    fn split_parts_given_as_shards_load_live() {
+        let (Some(part1), Some(part2)) = (
+            live_file("QMT_LLAMA_TEST_SPLIT_MODEL"),
+            live_file("QMT_LLAMA_TEST_SPLIT_MODEL_PART2"),
+        ) else {
+            return;
+        };
+        let cfg = LlamaCppConfig {
+            load_mode: Some(LoadMode::Mmap),
+            shards: vec![part2],
+            ..cfg_for(&part1)
+        };
+        LlamaCppProvider::new(cfg).expect("part 1 and part 2 as shards load as one model");
+    }
+
+    #[test]
+    #[ignore = "live: set QMT_RUN_LIVE_LLAMA_LOAD=1, QMT_LLAMA_TEST_SPLIT_MODEL and QMT_LLAMA_TEST_MODEL"]
+    fn unrelated_shard_fails_the_load_and_the_process_keeps_running_live() {
+        let (Some(part1), Some(unrelated)) = (
+            live_file("QMT_LLAMA_TEST_SPLIT_MODEL"),
+            live_file("QMT_LLAMA_TEST_MODEL"),
+        ) else {
+            return;
+        };
+        let cfg = LlamaCppConfig {
+            load_mode: Some(LoadMode::Mmap),
+            shards: vec![unrelated],
+            ..cfg_for(&part1)
+        };
+        let message = LlamaCppProvider::new(cfg)
+            .err()
+            .expect("the files are not one model")
+            .to_string();
+        assert!(
+            message.contains("`model`") && message.contains("`shards`"),
+            "{message}"
+        );
+        // The process is still alive and can load a model afterwards.
+        let small = live_file("QMT_LLAMA_TEST_MODEL").unwrap();
+        LlamaCppProvider::new(cfg_for(&small)).expect("a later load works");
+    }
+
+    /// The context size a fit picks for `cfg` on `model`, and the params it loads with.
+    #[cfg(feature = "common")]
+    fn fit(cfg: &LlamaCppConfig) -> (std::pin::Pin<Box<LlamaModelParams>>, Option<u32>) {
+        let _backend = llama_backend().expect("backend");
+        let key = cache_key(
+            cfg,
+            Path::new(&cfg.model),
+            None,
+            &[],
+            &[],
+            ResolvedPlacement::default(),
+        );
+        assert!(key.is_fitted(), "the config is fitted");
+        let target = key.target_params().expect("the fit runs");
+        (target.params, target.fitted_n_ctx)
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    #[ignore = "live: set QMT_RUN_LIVE_LLAMA_LOAD=1 and QMT_LLAMA_TEST_MTP_MODEL"]
+    fn fitted_context_leaves_room_for_the_mtp_context_live() {
+        let Some(model) = live_file("QMT_LLAMA_TEST_MTP_MODEL") else {
+            return;
+        };
+        let base = LlamaCppConfig {
+            model,
+            fit: None,
+            n_gpu_layers: None,
+            n_ctx: None,
+            ..LlamaCppConfig::default()
+        };
+        let (_, without) = fit(&base);
+        let (_, with) = fit(&LlamaCppConfig {
+            speculative: Some(SpeculativeConfig {
+                kind: crate::config::SpeculativeType::Mtp,
+                model: None,
+                n_max: None,
+                n_min: None,
+                p_min: None,
+                n_gpu_layers: None,
+                main_gpu: None,
+            }),
+            ..base
+        });
+        let (without, with) = (
+            without.expect("a fitted size"),
+            with.expect("a fitted size"),
+        );
+        assert!(with <= without, "n_ctx with MTP {with} > without {without}");
+    }
+
+    #[cfg(feature = "common")]
+    #[test]
+    #[ignore = "live: set QMT_RUN_LIVE_LLAMA_LOAD=1 and QMT_LLAMA_TEST_MODEL"]
+    fn fit_keeps_the_token_embd_override_live() {
+        let Some(model) = live_file("QMT_LLAMA_TEST_MODEL") else {
+            return;
+        };
+        let cfg = LlamaCppConfig {
+            model,
+            fit: None,
+            override_tensor: vec!["token_embd=CPU".into()],
+            ..LlamaCppConfig::default()
+        };
+        let (params, n_ctx) = fit(&cfg);
+        assert!(n_ctx.is_some(), "the fit picks a context size");
+        assert!(
+            params
+                .tensor_buft_override_patterns()
+                .iter()
+                .any(|p| p == "token_embd"),
+            "{:?}",
+            params.tensor_buft_override_patterns()
         );
     }
 }

@@ -129,6 +129,10 @@ fn resolve_token(get: &dyn Fn(&str) -> Option<String>, hf_home: &Path) -> Option
 struct Record {
     files: Vec<String>,
     revision: Option<String>,
+    /// Written by a `first_part_only` resolution of a split model: only the first part was
+    /// checked and the parts need not share a commit, so a full-model request must not reuse it.
+    #[serde(default)]
+    partial: bool,
 }
 
 fn record_path(dir: &Path, repo: &str, tag: &str) -> PathBuf {
@@ -211,20 +215,28 @@ fn request_manifest(
 /// or one without a commit, is an error unless `remembered` supplies the commit an earlier
 /// resolution pinned. Every part must exist in the repository. A single file is pinned only when
 /// `pin_single` is set, and best effort: without a commit it stays unpinned.
+///
+/// With `first_part_only` only the first part is loaded (the model's other files are replaced by
+/// the configured shards), so only that part must exist and the parts need no common commit.
 fn expand_and_pin(
     repo: &str,
     file: &str,
     lookup: &dyn RepoLookup,
     pin_single: bool,
     remembered: Option<&str>,
+    first_part_only: bool,
 ) -> Result<HfModelFiles, ModelRefError> {
     let files = split_parts(file);
     let split = files.len() > 1;
+    let loaded = if first_part_only { 1 } else { files.len() };
     let mut revision = None;
     if split || pin_single {
         match lookup.lookup(repo) {
             Ok(listing) => {
-                if split && let Some(missing) = files.iter().find(|f| !listing.files.contains(f)) {
+                if split
+                    && let Some(missing) =
+                        files[..loaded].iter().find(|f| !listing.files.contains(f))
+                {
                     return Err(ModelRefError::Download(format!(
                         "part '{missing}' of the split model '{file}' is not in {repo}"
                     )));
@@ -241,7 +253,7 @@ fn expand_and_pin(
         if revision.is_none() {
             revision = remembered.map(str::to_string);
         }
-        if split && revision.is_none() {
+        if loaded > 1 && revision.is_none() {
             return Err(ModelRefError::Download(format!(
                 "could not pin the parts of the split model '{file}' of {repo} to one commit; \
                  try again when Hugging Face can be reached"
@@ -308,10 +320,13 @@ fn resolve_core(
     token: Option<&str>,
     records: Option<&Path>,
     lookup: &dyn RepoLookup,
+    first_part_only: bool,
 ) -> Result<HfModelFiles, ModelRefError> {
     let repo = model.repo.as_str();
     let tag = match &model.selector {
-        HfSelector::File(file) => return expand_and_pin(repo, file, lookup, false, None),
+        HfSelector::File(file) => {
+            return expand_and_pin(repo, file, lookup, false, None, first_part_only);
+        }
         HfSelector::Tag(tag) => tag.as_str(),
     };
     validate_hf_tag(tag)?;
@@ -320,7 +335,9 @@ fn resolve_core(
     let (status, body) = match request_manifest(endpoint, token, repo, tag) {
         Ok(answer) => answer,
         Err(err) => {
-            return match read_record(records, repo, tag) {
+            return match read_record(records, repo, tag)
+                .filter(|record| first_part_only || !record.partial)
+            {
                 Some(record) => {
                     info!(
                         "Hugging Face could not be reached ({err}); using the remembered answer for {repo}:{tag}"
@@ -370,14 +387,33 @@ fn resolve_core(
     };
 
     // The commit an earlier resolution pinned the same files to, for when the lookup fails.
-    let remembered = read_record(records, repo, tag)
+    let previous = read_record(records, repo, tag);
+    let remembered = previous
+        .as_ref()
+        .filter(|record| first_part_only || !record.partial)
         .filter(|record| record.files == split_parts(&rfilename))
-        .and_then(|record| record.revision);
-    let resolved = expand_and_pin(repo, &rfilename, lookup, true, remembered.as_deref())?;
+        .and_then(|record| record.revision.clone());
+    let resolved = expand_and_pin(
+        repo,
+        &rfilename,
+        lookup,
+        true,
+        remembered.as_deref(),
+        first_part_only,
+    )?;
     if let Some(dir) = records {
+        // A full record for the same files at the same commit stays full: that earlier
+        // resolution already checked every part at this commit.
+        let keeps_full = previous.as_ref().is_some_and(|prev| {
+            !prev.partial
+                && prev.files == resolved.files
+                && prev.revision.is_some()
+                && prev.revision == resolved.revision
+        });
         let record = Record {
             files: resolved.files.clone(),
             revision: resolved.revision.clone(),
+            partial: first_part_only && resolved.files.len() > 1 && !keeps_full,
         };
         if let Err(err) = write_record(dir, repo, tag, &record) {
             warn!("could not remember the resolution of {repo}:{tag}: {err}");
@@ -397,7 +433,13 @@ fn resolve_core(
 /// `GET <HF_ENDPOINT>/v2/<repo>/manifests/<tag>` and the answer's `ggufFile.rfilename` is used
 /// unchanged. When that request gets no HTTP response, the answer remembered from an earlier
 /// resolution is used.
-pub fn resolve_hf_model(model: &HfModelRef) -> Result<HfModelFiles, ModelRefError> {
+///
+/// With `first_part_only` only the first part of a split model is validated (it must exist), as
+/// the caller loads just that part; see [`HfModelFiles::first_part_only`].
+pub fn resolve_hf_model(
+    model: &HfModelRef,
+    first_part_only: bool,
+) -> Result<HfModelFiles, ModelRefError> {
     let endpoint = std::env::var("HF_ENDPOINT")
         .ok()
         .filter(|e| !e.is_empty())
@@ -410,6 +452,7 @@ pub fn resolve_hf_model(model: &HfModelRef) -> Result<HfModelFiles, ModelRefErro
         token.as_deref(),
         records.as_deref(),
         &HubLookup,
+        first_part_only,
     )
 }
 
@@ -450,6 +493,28 @@ pub fn download_hf_model_sync(
         download_hf_file_sync(file_ref, progress(&format!("{name} ({done}/{total})")))
     })?;
     Ok(path)
+}
+
+impl HfModelFiles {
+    /// Only the first part of the model: `files[0]`, at the same repository and pinned revision.
+    ///
+    /// Used when extra files (llama.cpp `--shard`) replace the later parts of a split model.
+    pub fn first_part_only(&self) -> HfModelFiles {
+        HfModelFiles {
+            repo: self.repo.clone(),
+            revision: self.revision.clone(),
+            files: self.files.iter().take(1).cloned().collect(),
+        }
+    }
+}
+
+/// Download only the first part of a resolved model, at its pinned revision, and return its path.
+/// The other parts are not fetched. `progress` is as for [`download_hf_model_sync`].
+pub fn download_hf_first_part_sync(
+    files: &HfModelFiles,
+    progress: impl Fn(&str) -> ProgressCallback,
+) -> Result<PathBuf, ModelRefError> {
+    download_hf_model_sync(&files.first_part_only(), progress)
 }
 
 #[cfg(test)]
@@ -605,7 +670,7 @@ mod tests {
         lookup: &dyn RepoLookup,
         tag: &str,
     ) -> Result<HfModelFiles, ModelRefError> {
-        resolve_core(&tag_ref(REPO, tag), endpoint, None, records, lookup)
+        resolve_core(&tag_ref(REPO, tag), endpoint, None, records, lookup, false)
     }
 
     fn error_text(result: Result<HfModelFiles, ModelRefError>) -> String {
@@ -719,7 +784,7 @@ mod tests {
         let hf = MockHf::start(Vec::new());
         let lookup = FakeLookup::failing();
         let model = file_ref(REPO, "Q8_0/Qwen4-35B-A3B-Q8_0.gguf");
-        let files = resolve_core(&model, &hf.endpoint, None, None, &lookup).unwrap();
+        let files = resolve_core(&model, &hf.endpoint, None, None, &lookup, false).unwrap();
         assert_eq!(files.files, vec!["Q8_0/Qwen4-35B-A3B-Q8_0.gguf"]);
         assert_eq!(files.revision, None);
         assert!(hf.finish().is_empty(), "no tag request must be sent");
@@ -893,6 +958,7 @@ mod tests {
             None,
             None,
             &FakeLookup::failing(),
+            false,
         )
         .unwrap_err()
         .to_string();
@@ -941,6 +1007,7 @@ mod tests {
                         let record = Record {
                             files: vec![format!("model-{i}.gguf")],
                             revision: None,
+                            partial: false,
                         };
                         write_record(dir, REPO, "Q4_K_M", &record).unwrap();
                     }
@@ -988,7 +1055,8 @@ mod tests {
         let listing: Vec<&str> = parts.iter().map(String::as_str).collect();
         let lookup = FakeLookup::with("abc123", &listing);
         let model = file_ref("owner/repo-GGUF", "Q8_0/model-Q8_0-00002-of-00003.gguf");
-        let files = resolve_core(&model, &unreachable_endpoint(), None, None, &lookup).unwrap();
+        let files =
+            resolve_core(&model, &unreachable_endpoint(), None, None, &lookup, false).unwrap();
         assert_eq!(files.files, parts);
         assert_eq!(files.revision.as_deref(), Some("abc123"));
         let path =
@@ -997,6 +1065,261 @@ mod tests {
             path,
             PathBuf::from("/snap/Q8_0/model-Q8_0-00001-of-00003.gguf")
         );
+    }
+
+    /// Run `download_core` on the first part of `files` with a fake fetch; returns the requested
+    /// `(file, revision)` pairs and the returned path.
+    fn fetch_first_part(files: &HfModelFiles) -> (Vec<(String, Option<String>)>, PathBuf) {
+        let requested = RefCell::new(Vec::new());
+        let path = download_core(&files.first_part_only(), &mut |f| {
+            requested
+                .borrow_mut()
+                .push((f.file.clone(), f.revision.clone()));
+            Ok(PathBuf::from("/snap").join(&f.file))
+        })
+        .unwrap();
+        (requested.into_inner(), path)
+    }
+
+    #[test]
+    fn shards_replace_the_later_split_parts() {
+        // A tag that resolves to a split model; the engram shard is fetched separately by the
+        // caller, so the model itself only needs its first part.
+        let hf = MockHf::answering_file(PART1);
+        let lookup = FakeLookup::with("abc123", LISTING);
+        let files = resolve_core(
+            &tag_ref(REPO, "UD-Q5_K_M"),
+            &hf.endpoint,
+            None,
+            None,
+            &lookup,
+            false,
+        )
+        .unwrap();
+        hf.finish();
+        assert_eq!(files.files, vec![PART1.to_string(), PART2.to_string()]);
+
+        let (requested, path) = fetch_first_part(&files);
+        assert_eq!(
+            requested,
+            vec![(PART1.to_string(), Some("abc123".to_string()))],
+            "only the first part is fetched, at the pinned commit"
+        );
+        assert!(!requested.iter().any(|(file, _)| file == PART2));
+        assert_eq!(path, PathBuf::from("/snap").join(PART1));
+        // The full set is still fetched without shards.
+        let all = RefCell::new(Vec::new());
+        download_core(&files, &mut |f| {
+            all.borrow_mut().push(f.file.clone());
+            Ok(PathBuf::from("x"))
+        })
+        .unwrap();
+        assert_eq!(all.into_inner(), vec![PART1.to_string(), PART2.to_string()]);
+    }
+
+    #[test]
+    fn shards_with_a_reference_to_a_later_part_fetch_the_first_part() {
+        let parts: Vec<String> = (1..=3)
+            .map(|i| format!("Q8_0/model-Q8_0-{i:05}-of-00003.gguf"))
+            .collect();
+        let listing: Vec<&str> = parts.iter().map(String::as_str).collect();
+        let lookup = FakeLookup::with("abc123", &listing);
+        let model = file_ref("owner/repo-GGUF", "Q8_0/model-Q8_0-00002-of-00003.gguf");
+        let files =
+            resolve_core(&model, &unreachable_endpoint(), None, None, &lookup, true).unwrap();
+
+        let (requested, path) = fetch_first_part(&files);
+        assert_eq!(
+            requested,
+            vec![(parts[0].clone(), Some("abc123".to_string()))]
+        );
+        assert_eq!(path, PathBuf::from("/snap").join(&parts[0]));
+    }
+
+    #[test]
+    fn first_part_only_needs_only_the_first_part_in_the_repository() {
+        // The repository ships the first part only: the later parts are replaced by shards.
+        let lookup = FakeLookup::with("abc123", &[PART1]);
+        let model = file_ref(REPO, PART1);
+        let err = error_text(resolve_core(
+            &model,
+            &unreachable_endpoint(),
+            None,
+            None,
+            &lookup,
+            false,
+        ));
+        assert!(err.contains(PART2) && err.contains("is not in"), "{err}");
+
+        let files =
+            resolve_core(&model, &unreachable_endpoint(), None, None, &lookup, true).unwrap();
+        assert_eq!(files.first_part_only().files, vec![PART1.to_string()]);
+        assert_eq!(files.revision.as_deref(), Some("abc123"));
+
+        // The first part itself must still exist.
+        let lookup = FakeLookup::with("abc123", &[PART2]);
+        let err = error_text(resolve_core(
+            &model,
+            &unreachable_endpoint(),
+            None,
+            None,
+            &lookup,
+            true,
+        ));
+        assert!(err.contains(PART1) && err.contains("is not in"), "{err}");
+    }
+
+    #[test]
+    fn first_part_only_needs_no_common_commit() {
+        let model = file_ref(REPO, PART1);
+        let err = error_text(resolve_core(
+            &model,
+            &unreachable_endpoint(),
+            None,
+            None,
+            &FakeLookup::failing(),
+            false,
+        ));
+        assert!(err.contains("could not pin"), "{err}");
+        let files = resolve_core(
+            &model,
+            &unreachable_endpoint(),
+            None,
+            None,
+            &FakeLookup::failing(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(files.revision, None);
+    }
+
+    #[test]
+    fn first_part_only_record_is_not_replayed_for_the_full_model() {
+        let records = tempfile::tempdir().unwrap();
+        let hf = MockHf::answering_file(PART1);
+        let partial = resolve_core(
+            &tag_ref(REPO, "UD-Q5_K_M"),
+            &hf.endpoint,
+            None,
+            Some(records.path()),
+            &FakeLookup::failing(),
+            true,
+        )
+        .unwrap();
+        hf.finish();
+        assert_eq!(partial.files.len(), 2);
+        assert_eq!(partial.revision, None);
+
+        // The same partial record still serves another first-part-only request offline.
+        let again = resolve_core(
+            &tag_ref(REPO, "UD-Q5_K_M"),
+            &unreachable_endpoint(),
+            None,
+            Some(records.path()),
+            &FakeLookup::failing(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(again, partial);
+
+        // A full-model request must not load parts that share no commit.
+        let err = error_text(resolve_tag(
+            &unreachable_endpoint(),
+            Some(records.path()),
+            &FakeLookup::failing(),
+            "UD-Q5_K_M",
+        ));
+        assert!(err.contains("has not been resolved before"), "{err}");
+    }
+
+    #[test]
+    fn first_part_only_resolution_keeps_a_full_record_at_the_same_commit() {
+        let records = tempfile::tempdir().unwrap();
+        let lookup = FakeLookup::with("abc123", &[PART1, PART2]);
+
+        let hf = MockHf::answering_file(PART1);
+        let full = resolve_core(
+            &tag_ref(REPO, "UD-Q5_K_M"),
+            &hf.endpoint,
+            None,
+            Some(records.path()),
+            &lookup,
+            false,
+        )
+        .unwrap();
+        hf.finish();
+        assert_eq!(full.files.len(), 2);
+
+        // A first-part-only resolution of the same files at the same commit.
+        let hf = MockHf::answering_file(PART1);
+        resolve_core(
+            &tag_ref(REPO, "UD-Q5_K_M"),
+            &hf.endpoint,
+            None,
+            Some(records.path()),
+            &lookup,
+            true,
+        )
+        .unwrap();
+        hf.finish();
+
+        // The full record is still usable for a full-model request offline.
+        let offline = resolve_tag(
+            &unreachable_endpoint(),
+            Some(records.path()),
+            &FakeLookup::failing(),
+            "UD-Q5_K_M",
+        )
+        .unwrap();
+        assert_eq!(offline, full);
+    }
+
+    #[test]
+    fn first_part_only_resolution_at_a_new_commit_replaces_a_full_record() {
+        let records = tempfile::tempdir().unwrap();
+
+        let hf = MockHf::answering_file(PART1);
+        resolve_core(
+            &tag_ref(REPO, "UD-Q5_K_M"),
+            &hf.endpoint,
+            None,
+            Some(records.path()),
+            &FakeLookup::with("abc123", &[PART1, PART2]),
+            false,
+        )
+        .unwrap();
+        hf.finish();
+
+        let hf = MockHf::answering_file(PART1);
+        resolve_core(
+            &tag_ref(REPO, "UD-Q5_K_M"),
+            &hf.endpoint,
+            None,
+            Some(records.path()),
+            &FakeLookup::with("def456", &[PART1, PART2]),
+            true,
+        )
+        .unwrap();
+        hf.finish();
+
+        // The parts at the new commit were not all checked, so no full replay.
+        let err = error_text(resolve_tag(
+            &unreachable_endpoint(),
+            Some(records.path()),
+            &FakeLookup::failing(),
+            "UD-Q5_K_M",
+        ));
+        assert!(err.contains("has not been resolved before"), "{err}");
+    }
+
+    #[test]
+    fn first_part_only_keeps_a_single_file_unchanged() {
+        let files = HfModelFiles {
+            repo: REPO.to_string(),
+            revision: None,
+            files: vec!["Q8_0/Qwen4-35B-A3B-Q8_0.gguf".to_string()],
+        };
+        assert_eq!(files.first_part_only(), files);
     }
 
     #[test]
@@ -1074,6 +1397,7 @@ mod tests {
                 None,
                 None,
                 &FakeLookup::failing(),
+                false,
             ));
             hf.finish();
             assert!(err.contains("does not exist or needs access"), "{err}");
@@ -1270,7 +1594,7 @@ mod tests {
             eprintln!("QMT_RUN_LIVE_HF_GGUF=1 is not set; skipping");
             return;
         }
-        let files = resolve_hf_model(&tag_ref("unsloth/Qwen4-35B-A3B-GGUF", "UD-Q5_K_M"))
+        let files = resolve_hf_model(&tag_ref("unsloth/Qwen4-35B-A3B-GGUF", "UD-Q5_K_M"), false)
             .expect("live resolution");
         assert_eq!(files.files.len(), 2, "{files:?}");
         assert!(

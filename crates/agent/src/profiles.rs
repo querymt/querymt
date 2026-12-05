@@ -2338,11 +2338,14 @@ features = ["cuda12.9"]
             .expect("coder-team keeps the summary section for opting back in");
         assert!(!summary.enabled);
 
-        // Every merge asks the user.
-        let always_ask = format!("{:?}", config.agent.permissions.always_ask);
+        // Merges ask the user (once per session; "Allow for this session" is
+        // offered), not on every call.
+        let ask = format!("{:?}", config.agent.permissions.ask);
+        assert!(ask.contains("accept_delegation_result"), "{ask}");
         assert!(
-            always_ask.contains("accept_delegation_result"),
-            "{always_ask}"
+            config.agent.permissions.always_ask.is_empty(),
+            "{:?}",
+            config.agent.permissions.always_ask
         );
 
         // The orchestrator can delegate and merge but never edits or runs commands.

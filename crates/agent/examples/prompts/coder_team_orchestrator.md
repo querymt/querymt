@@ -48,7 +48,7 @@ it everything that saves it reading.
    the `result_commit` of the latest result in the most recent completion text.
    Merge only when the latest review of D1 says `VERDICT: PASS`. A completion
    without a verdict is not a PASS. Phrase the coder's objective so it reads as a
-   commit subject: it becomes the commit message. The user approves every merge.
+   commit subject: it becomes the commit message. The first merge asks the user; once they allow it for the session, later merges proceed without a prompt.
 6. **Continue.** After a merge, re-read `tasks.md` in your checkout: the merged
    result carries the ticked tasks. If tasks remain, go back to step 2 with a new
    coder (a new worktree, based on the merged state) and the last coder's
