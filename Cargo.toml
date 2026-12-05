@@ -138,7 +138,7 @@ keyring-core = "1.1.0"
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
 windows-native-keyring-store = "1.1.0"
 linux-keyutils-keyring-store = "1.0.0"
-secret-service = { version = "5.2.0", features = ["crypto-rust"] }
+secret-service = { version = "6.0.0", features = ["crypto-rust"] }
 
 [profile.dev]
 debug = "line-tables-only"
