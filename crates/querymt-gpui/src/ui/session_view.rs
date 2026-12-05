@@ -6011,10 +6011,13 @@ impl SessionPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        // A message the agent did not take goes back into the composer.
+        // A message the agent did not take goes back into the composer, of
+        // the active window only: another window showing this session (the
+        // quick panel) leaves it alone.
         if let Some(draft) = self
             .session
             .as_ref()
+            .filter(|_| window.is_window_active())
             .and_then(|s| s.update(cx, |o, _| o.take_unsent()))
         {
             cx.defer_in(window, move |this, window, cx| {
@@ -7405,6 +7408,7 @@ mod compact_tests {
     fn an_unsent_message_returns_to_the_composer(cx: &mut gpui_kit::TestAppContext) {
         let (handle, pane) = pane(cx, 1, Density::Comfortable);
         cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
             pane.update(cx, |pane, cx| {
                 pane.prompt
                     .update(cx, |s, cx| s.set_value("typed since", window, cx));
@@ -7423,6 +7427,41 @@ mod compact_tests {
         cx.run_until_parked();
         let text = cx.update(|cx| pane.read(cx).prompt.read(cx).value().to_string());
         assert_eq!(text, "lost\n\ntyped since");
+    }
+
+    // Only the active window takes the message back; an inactive one leaves
+    // it waiting until it becomes active.
+    #[gpui_kit::test]
+    fn an_inactive_window_leaves_the_unsent_message(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = pane(cx, 1, Density::Comfortable);
+        let (other, _) = self::pane(cx, 1, Density::Comfortable);
+        cx.update_window(other, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            let session = pane.read(cx).session.clone().expect("a session");
+            session.update(cx, |o, _| {
+                o.return_unsent(crate::session::open::UnsentDraft {
+                    text: "lost".into(),
+                    attachments: Vec::new(),
+                })
+            });
+            pane.update(cx, |_, cx| cx.notify());
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let text = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| pane.read(cx).prompt.read(cx).value().to_string())
+        };
+        assert_eq!(text(cx), "", "an inactive window does not take it");
+
+        cx.update_window(handle, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(text(cx), "lost", "taken once the window is active");
     }
 
     // A message not sent shows as a card in the transcript.

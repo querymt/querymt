@@ -1001,10 +1001,7 @@ impl OpenSession {
         };
         let content = prompt_content(&text, &attachments, image_mode);
         if !(self.view.running() && control) {
-            if let Some(prompt_id) = self.start_prompt(&content, cx) {
-                self.prompt_drafts
-                    .insert(prompt_id, UnsentDraft { text, attachments });
-            }
+            self.start_prompt(&content, Some(UnsentDraft { text, attachments }), cx);
             cx.notify();
             return;
         }
@@ -1139,18 +1136,25 @@ impl OpenSession {
     /// send `session/prompt` with a `client_prompt_id`, so the agent's echo
     /// replaces the optimistic row. The turn completes in a background task
     /// that ends in [`Self::finish_prompt`]. The one place a turn is started,
-    /// for a first prompt (launch) and later ones (send).
-    /// Returns the client prompt id, `None` when nothing was sent.
+    /// for a first prompt (launch) and later ones (send). `draft` is what the
+    /// user typed, given back to the composer if the turn fails.
     pub(crate) fn start_prompt(
         &mut self,
         content: &[Value],
+        draft: Option<UnsentDraft>,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
+    ) {
         let Some(rpc) = self.link.rpc.clone() else {
             self.view.push_notice("The agent is not connected.", true);
-            return None;
+            if let Some(draft) = draft {
+                self.return_unsent(draft);
+            }
+            return;
         };
         let prompt_id = super::next_client_id();
+        if let Some(draft) = draft {
+            self.prompt_drafts.insert(prompt_id.clone(), draft);
+        }
         self.view.prompt_optimistic(&prompt_id, content);
         self.view.prompting = true;
         self.view.sync_inputs();
@@ -1163,13 +1167,11 @@ impl OpenSession {
                 "_meta": { "querymt": { "client_prompt_id": prompt_id } },
             }),
         );
-        let id = prompt_id.clone();
         cx.spawn(async move |this, cx| {
             let result = turn.await;
             let _ = this.update(cx, |o, cx| o.finish_prompt(&prompt_id, result, cx));
         })
         .detach();
-        Some(id)
     }
 
     /// The turn of prompt `client_prompt_id` ended.
@@ -1222,12 +1224,10 @@ impl OpenSession {
         }
         view.sync_inputs();
         match &result {
-            // The store adds the card that explains it.
-            Err(_) if limits.is_some() => {}
-            Err(err) if returned => {
-                view.push_failure_card("Prompt failed", vec![err.clone(), UNSENT_HINT.into()])
-            }
-            Err(err) => view.push_notice(format!("Prompt failed: {err}"), true),
+            // The failed prompt carries the error card; the store adds the
+            // one that explains a used-up limit.
+            Err(_) if returned => view.push_notice(UNSENT_HINT, false),
+            Err(_) => {}
             Ok(v) => match v.get("stopReason").and_then(Value::as_str) {
                 Some("cancelled") => view.push_notice("Stopped.", false),
                 Some("max_tokens") => {

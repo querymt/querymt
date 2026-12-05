@@ -635,18 +635,21 @@ fn project_turn(
                         command,
                     },
                 });
+                // The error of a failed prompt, as a card under it.
                 if message.status == PromptStatus::Failed {
                     rows.push(Item {
                         key: format!("notice-{}", entry.id),
                         rev: entry.revision,
                         kind: ItemKind::Notice {
-                            text: message
-                                .error
-                                .clone()
-                                .unwrap_or_else(|| "Failed to send the prompt.".into()),
+                            text: "Prompt failed".into(),
                             error: true,
-                            detail: Vec::new(),
-                            failure: false,
+                            detail: vec![
+                                message
+                                    .error
+                                    .clone()
+                                    .unwrap_or_else(|| "Failed to send the prompt.".into()),
+                            ],
+                            failure: true,
                         },
                     });
                 }
