@@ -105,7 +105,8 @@ mark, which a disconnect does not clear.
   `inputState`), which queues them and schedules its own flush. Updates for a session no
   surface holds change no transcript; `session/update`s arriving before a launched view
   exists are kept as early slash commands (`src/store/early_commands.rs`). Session changes
-  can also invalidate a cached glance even if no pane has that session open.
+  can also invalidate a cached glance even if no pane has that session open. Title patches
+  update known catalog rows without opening a transcript.
 - **List-level notifications** (runtime/lifecycle/update) schedule a debounced
   `session/list` refresh of the first page (1.2 s), so the sidebar phase stays current;
   pins, plans, mesh membership, MCP auth (`querymt/session/mcpAuthRequired`), tool
@@ -122,6 +123,15 @@ methods: it marks `tag` pending on the runtime (`is_pending`) and sends the requ
 answer arrives on the same generation it clears the tag, records an error in
 `action_error` and runs `then`; after a connect or disconnect it does nothing (the tag was
 already cleared, and the same action may be pending again on the new connection).
+
+Title actions use the pair of advertised methods `querymt/session/setTitle` and
+`querymt/session/regenerateTitle` on local sessions only. The store sends the underscored
+wire methods by `(agent, session)`, with explicit null for resetting the manual override.
+A commit applies effective title metadata to known catalog rows (including unloaded sessions)
+and feeds the ordinary `session_info_update` projection for open sessions. The sidebar, pins,
+Sessions search and Quick Open read the same catalog rows. Connection-local ordering stamps
+contain no title values: an overlapping stale list read is retried and a mutation reply that
+raced a live patch cannot overwrite that patch.
 
 Transcript references use the advertised `querymt/session/lookup` separately from action
 pending state. Unknown IDs are batched on the transcript's owning connection for metadata

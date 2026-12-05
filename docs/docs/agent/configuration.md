@@ -111,6 +111,36 @@ ask = ["edit", "write_file", "shell"]
 For reusable system-prefix annotations, TTL behavior, and provider limitations,
 see [Prompt Cache Hints](../core/providers.md#prompt-cache-hints).
 
+### Session titles
+
+Session title generation is opt-in. Configure a provider and model on the agent
+that owns the session (or in its profile):
+
+```toml
+[agent.session_title]
+provider = "anthropic"
+model = "claude-sonnet-4-6"
+reasoning_effort = "low" # Optional: low, medium, high, or max.
+automatic = true        # Default when the table is present.
+```
+
+Both `provider` and `model` are required and must be non-blank. The title model
+uses the owning agent's provider configuration and credentials, not the session's
+chat model, chat options, or API-key override. It never falls back to a mesh
+provider. If `reasoning_effort` is omitted, the title provider/model's default
+applies. If it is set but unsupported, generation fails and the title stays
+unchanged.
+
+With `automatic = true`, new unnamed local interactive sessions can receive a
+title after their first eligible turn. Set `automatic = false` to allow explicit
+regeneration only. Removing the table disables future title model calls without
+removing saved titles or disabling manual edits.
+
+The selected provider receives a bounded excerpt of visible conversation text,
+and the title request's output is capped internally (there is no `max_tokens`
+key for it). This may send sensitive text to a cloud endpoint even when the chat model runs
+locally. Choose a provider whose data handling is appropriate for the session.
+
 ### Execution Policy
 
 ```toml

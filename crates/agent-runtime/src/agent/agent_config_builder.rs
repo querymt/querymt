@@ -41,6 +41,7 @@ use tokio::sync::Mutex;
 pub struct AgentConfigBuilder {
     storage: Arc<dyn StorageBackend>,
     provider: Arc<SessionProvider>,
+    session_title: Option<crate::config::SessionTitleConfig>,
     event_journal: Arc<dyn EventJournal>,
     event_fanout: Arc<EventFanout>,
     default_mode: Arc<StdMutex<AgentMode>>,
@@ -102,6 +103,7 @@ impl AgentConfigBuilder {
         Self {
             storage,
             provider,
+            session_title: None,
             event_journal,
             event_fanout: Arc::new(EventFanout::new()),
             default_mode: Arc::new(StdMutex::new(AgentMode::Build)),
@@ -159,6 +161,7 @@ impl AgentConfigBuilder {
         Self {
             storage,
             provider,
+            session_title: None,
             event_journal,
             event_fanout: Arc::new(EventFanout::new()),
             default_mode: Arc::new(StdMutex::new(AgentMode::Build)),
@@ -237,6 +240,7 @@ impl AgentConfigBuilder {
         });
         let mut config = AgentConfig {
             provider: self.provider,
+            session_title: self.session_title,
             storage: self.storage,
             event_sink,
             roster: self.roster,
@@ -510,6 +514,12 @@ impl AgentConfigBuilder {
     /// Set the hooks runtime.
     pub fn with_hooks(mut self, hooks: Hooks) -> Self {
         self.hooks = hooks;
+        self
+    }
+
+    /// Set the owner-local title model without resolving or opening it yet.
+    pub fn with_session_title(mut self, config: Option<crate::config::SessionTitleConfig>) -> Self {
+        self.session_title = config;
         self
     }
 
@@ -798,6 +808,114 @@ mod tests {
         let llm = LLMParams::new().provider("mock").model("mock-model");
         let builder = AgentConfigBuilder::new(Arc::new(registry), storage, llm);
         (builder, temp_dir)
+    }
+
+    #[tokio::test]
+    async fn configured_provider_and_model_are_independent_of_chat() {
+        use crate::config::{Config, ConfigSource, load_config};
+        use crate::session::provider::tests::MockProvider;
+        use querymt::LLMProvider;
+        use querymt::chat::ReasoningEffort;
+        use querymt::error::LLMError;
+        use querymt::plugin::host::{ProviderBinding, ProviderResolver};
+        use querymt::plugin::{Fut, LLMProviderFactory};
+
+        struct TitleResolver;
+        #[async_trait::async_trait]
+        impl ProviderResolver for TitleResolver {
+            async fn resolve(&self, logical_name: &str) -> Result<ProviderBinding, LLMError> {
+                assert_eq!(logical_name, "title-provider");
+                Ok(ProviderBinding {
+                    logical_name: logical_name.into(),
+                    factory: Arc::new(TitleFactory),
+                    static_config: serde_json::json!({"api_key": "title-provider-key"}),
+                    implementation_id: None,
+                })
+            }
+        }
+
+        struct TitleFactory;
+        impl LLMProviderFactory for TitleFactory {
+            fn name(&self) -> &str {
+                "title-provider"
+            }
+
+            fn config_schema(&self) -> String {
+                r#"{"type":"object","properties":{"model":{},"api_key":{},"system":{},"temperature":{},"reasoning_effort":{}}}"#.into()
+            }
+
+            fn from_config(&self, config: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
+                let config: serde_json::Value = serde_json::from_str(config)?;
+                assert_eq!(config["model"], "title-model");
+                assert_eq!(config["api_key"], "title-provider-key");
+                for key in ["system", "temperature", "reasoning_effort"] {
+                    assert!(config.get(key).is_none(), "chat leaked {key}");
+                }
+                Ok(Box::new(MockProvider::new()))
+            }
+
+            fn list_models<'a>(&'a self, _: &str) -> Fut<'a, Result<Vec<String>, LLMError>> {
+                unreachable!("title resolution must not list models")
+            }
+        }
+
+        const CHAT: &str = "[agent]\nprovider = 'chat-provider'\nmodel = 'chat-model'\n";
+        const TITLE: &str =
+            "[agent.session_title]\nprovider = 'title-provider'\nmodel = 'title-model'\n";
+        let manual = format!("{TITLE}automatic = false\nreasoning_effort = 'low'\n");
+        for (settings, automatic) in [("", None), (TITLE, Some(true)), (&manual, Some(false))] {
+            let Config::Single(parsed) =
+                load_config(ConfigSource::Toml(format!("{CHAT}{settings}")))
+                    .await
+                    .unwrap()
+            else {
+                panic!("expected a single agent config");
+            };
+            let chat = LLMParams::new()
+                .provider(parsed.agent.provider)
+                .model(parsed.agent.model)
+                .api_key("chat-key")
+                .system("chat-only instructions")
+                .temperature(0.7)
+                .reasoning_effort(ReasoningEffort::High);
+            let storage: Arc<dyn StorageBackend> =
+                Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+            let provider = SessionProvider::new(
+                Arc::new(PluginRegistry::empty()),
+                storage.session_store(),
+                chat.clone(),
+            )
+            .with_provider_resolver(Arc::new(TitleResolver));
+            #[cfg(feature = "remote")]
+            let provider = provider.with_mesh_fallback(true);
+            let owner = AgentConfigBuilder::from_provider(
+                storage.clone(),
+                Arc::new(provider),
+                storage.event_journal(),
+            )
+            .with_session_title(parsed.agent.session_title)
+            .build();
+            assert_eq!(
+                owner.session_title.as_ref().map(|title| title.automatic),
+                automatic
+            );
+            assert_eq!(
+                owner
+                    .session_title
+                    .as_ref()
+                    .and_then(|title| title.reasoning_effort),
+                (automatic == Some(false)).then_some(ReasoningEffort::Low)
+            );
+            assert_eq!(
+                owner
+                    .build_session_title_provider("test-session")
+                    .await
+                    .unwrap()
+                    .is_some(),
+                automatic.is_some()
+            );
+            assert_eq!(owner.provider.initial_config(), &chat);
+        }
     }
 
     // ── Defaults ────────────────────────────────────────────────────────────

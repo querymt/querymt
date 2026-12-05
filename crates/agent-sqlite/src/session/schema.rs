@@ -40,6 +40,9 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             fork_instructions TEXT,
             provider_node_id TEXT,
             peer_origin_json TEXT,
+            generated_title TEXT,
+            title_revision INTEGER NOT NULL DEFAULT 0,
+            automatic_title_claimed INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY(parent_session_id) REFERENCES sessions(id) ON DELETE SET NULL,
             FOREIGN KEY(llm_config_id) REFERENCES llm_configs(id) ON DELETE SET NULL,
             FOREIGN KEY(current_intent_snapshot_id) REFERENCES intent_snapshots(id) ON DELETE SET NULL,
@@ -70,44 +73,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             updated_at TEXT NOT NULL,
             FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
         );
-
-        -- Full-text session search index (all sessions, not just loaded pages).
-        -- The 'title' column is populated from intent_snapshots.summary so that
-        -- session titles are searchable even though the title is derived data.
-        -- Standalone FTS5 table — contentless, so delete/rebuild commands work
-        -- without requiring a content table with matching columns.
-        CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
-            public_id,
-            name,
-            cwd,
-            title,
-            content='',
-            tokenize='porter unicode61'
-        );
-
-        CREATE TRIGGER IF NOT EXISTS sessions_ai AFTER INSERT ON sessions BEGIN
-            INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
-            VALUES (
-                new.id,
-                new.public_id,
-                COALESCE(new.name, ''),
-                COALESCE(new.cwd, ''),
-                COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
-            );
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS sessions_au AFTER UPDATE ON sessions BEGIN
-            INSERT INTO sessions_fts(sessions_fts, rowid) VALUES ('delete', old.id);
-            INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
-            VALUES (
-                new.id, new.public_id, COALESCE(new.name, ''), COALESCE(new.cwd, ''),
-                COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
-            );
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS sessions_ad AFTER DELETE ON sessions BEGIN
-            INSERT INTO sessions_fts(sessions_fts, rowid) VALUES ('delete', old.id);
-        END;
 
         -- Tasks - referenced externally in UIs/APIs
         CREATE TABLE IF NOT EXISTS tasks (
@@ -627,11 +592,60 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         "#,
     )?;
 
+    conn.execute_batch(SESSION_TITLE_SEARCH_DDL)?;
     conn.execute_batch(WORKSPACE_TABLES_DDL)?;
     ensure_workspace_provisioning_columns(conn)?;
     ensure_workspace_source_cwd(conn)?;
     ensure_workspace_handoff(conn)?;
 
+    Ok(())
+}
+
+/// Title precedence is shared by list, search and point reads. `is_fallback`
+/// lets Rust apply the existing UTF-8 byte limit only to the display fallback.
+/// Search retains the full initial intent while it is the effective title.
+/// FROZEN: migration 0043 also uses this definition; replace it in a new
+/// migration rather than editing it in place once 0043 is released.
+pub(crate) const SESSION_TITLE_SEARCH_DDL: &str = r#"
+    CREATE VIEW IF NOT EXISTS session_titles AS
+        SELECT s.id,
+               COALESCE(s.name, s.generated_title, (
+                   SELECT i.summary FROM intent_snapshots i WHERE i.session_id = s.id
+                   ORDER BY i.id LIMIT 1
+               )) AS title,
+               (s.name IS NULL AND s.generated_title IS NULL) AS is_fallback
+        FROM sessions s;
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
+        public_id, cwd, title, content='', contentless_delete=1,
+        tokenize='porter unicode61'
+    );
+
+    CREATE TRIGGER IF NOT EXISTS sessions_ai AFTER INSERT ON sessions BEGIN
+        INSERT INTO sessions_fts(rowid, public_id, cwd, title)
+        SELECT new.id, new.public_id, new.cwd, t.title FROM session_titles t WHERE t.id = new.id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS sessions_au AFTER UPDATE OF public_id, cwd, name, generated_title
+        ON sessions BEGIN
+        DELETE FROM sessions_fts WHERE rowid = old.id;
+        INSERT INTO sessions_fts(rowid, public_id, cwd, title)
+        SELECT new.id, new.public_id, new.cwd, t.title FROM session_titles t WHERE t.id = new.id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS sessions_ad AFTER DELETE ON sessions BEGIN
+        DELETE FROM sessions_fts WHERE rowid = old.id;
+    END;
+"#;
+
+pub(crate) fn refresh_session_fts(conn: &Connection, session_id: i64) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM sessions_fts WHERE rowid = ?", [session_id])?;
+    conn.execute(
+        "INSERT INTO sessions_fts(rowid, public_id, cwd, title)
+         SELECT s.id, s.public_id, s.cwd, t.title
+         FROM sessions s JOIN session_titles t ON t.id = s.id WHERE s.id = ?",
+        [session_id],
+    )?;
     Ok(())
 }
 

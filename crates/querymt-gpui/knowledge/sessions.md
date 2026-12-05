@@ -129,6 +129,16 @@ GPUI panics on re-entrant entity updates, so:
   inventory and, when the session has attached servers, re-sends them once that read
   answers (`after_load_mcp`; see [mcp-servers.md](mcp-servers.md), the inventory gate).
 
+## Effective session title
+
+`SessionCore::effective_title` distinguishes omitted metadata from an explicit null.
+`SessionView::refresh_header` keeps its catalog seed on omission and clears it on null;
+`session/load` supplies the persisted title in `_meta.title`. Journal replay and history pages
+cannot replace an already observed title. `OpenSession::load` skips response title metadata
+when a newer live patch arrived while the request was in flight; hydration still queues live
+updates behind the load. The store projects title action results through the same
+`session_info_update` input as live updates (see [agent-connection.md](agent-connection.md)).
+
 ## Sending
 
 - `Delivery::{Prompt, Steer, Queue}` maps to `session/prompt`, `_querymt/session/steer`,

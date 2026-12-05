@@ -131,6 +131,31 @@ pub struct Session {
     pub fork_instructions: Option<String>,
 }
 
+/// Authoritative title projection and the version used by generated-title writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTitleState {
+    pub title: Option<String>,
+    /// Persisted RFC 3339 activity time.
+    pub updated_at: String,
+    pub revision: u64,
+}
+
+/// The committed projection, compared to its predecessor inside the write transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTitleMutation {
+    pub state: SessionTitleState,
+    pub title_changed: bool,
+    pub activity_changed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeneratedTitleMode {
+    /// Keep activity time and never overwrite a manual name.
+    Automatic,
+    /// Replace the generated title and clear the manual name atomically.
+    Replace,
+}
+
 /// Stored LLM configuration (internal only, no public_id needed)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LLMConfig {

@@ -155,6 +155,55 @@ pub trait SessionStore: Send + Sync {
         ))
     }
 
+    /// Whether this backend supports the title projection and atomic title writes.
+    fn supports_session_titles(&self) -> bool {
+        false
+    }
+
+    /// Returns `None` when the session does not exist.
+    async fn get_session_title_state(
+        &self,
+        _session_id: &str,
+    ) -> SessionResult<Option<SessionTitleState>> {
+        Err(super::repository::session_titles_unsupported())
+    }
+
+    /// Bounded direct user and final assistant text from recent visible turns, in
+    /// chronological order. Implementations must not fall back to loading full history.
+    async fn recent_session_title_text(
+        &self,
+        _session_id: &str,
+    ) -> SessionResult<Vec<(querymt::chat::ChatRole, String)>> {
+        Err(super::repository::session_titles_unsupported())
+    }
+
+    /// Sets or clears the manual override, advancing the revision even for a no-op reset.
+    async fn set_manual_session_title(
+        &self,
+        _session_id: &str,
+        _name: Option<String>,
+    ) -> SessionResult<SessionTitleMutation> {
+        Err(super::repository::session_titles_unsupported())
+    }
+
+    /// Claims the one-shot attempt without updating activity. Returns the revision to commit
+    /// against, or `None` for an already claimed, titled, or deleted session.
+    async fn claim_automatic_session_title(&self, _session_id: &str) -> SessionResult<Option<u64>> {
+        Err(super::repository::session_titles_unsupported())
+    }
+
+    /// Commits a validated title if the revision still matches. Returns `None` on a
+    /// stale or deleted session, without writing or recreating a row.
+    async fn commit_generated_session_title(
+        &self,
+        _session_id: &str,
+        _expected_revision: u64,
+        _title: String,
+        _mode: GeneratedTitleMode,
+    ) -> SessionResult<Option<SessionTitleMutation>> {
+        Err(super::repository::session_titles_unsupported())
+    }
+
     /// Overwrite a session's durable working directory. Used when a session's
     /// execution workspace changes durably — e.g. an isolated fork binding its
     /// own checkout so the session row, workspace association, listing, load,

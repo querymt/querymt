@@ -5064,6 +5064,8 @@ impl SessionPane {
         // yet; take the list's once it refreshes.
         let title = if !view.title.trim().is_empty() {
             view.title.clone()
+        } else if self.view(cx)?.effective_title() == Some(None) {
+            "Untitled session".to_string()
         } else {
             summary.map_or_else(|| "Untitled session".to_string(), |s| s.display_title())
         };
@@ -5479,6 +5481,7 @@ impl SessionPane {
             "Session actions",
             p,
         )
+        .debug_selector(|| "header-session-menu".into())
         .when(self.menu_open, |el| el.bg(p.card))
         .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
             if this.dismissed.closed_by("session-menu", ev) {
@@ -5533,6 +5536,32 @@ impl SessionPane {
                     this.menu_open = false;
                     cx.notify();
                 }))
+                .children({
+                    use super::session_titles::TitleAction;
+                    let key = SessionKey::new(&agent_id, &session_id);
+                    let store = self.store.read(cx);
+                    let offered = !view.loading
+                        && view.error.is_none()
+                        && store.offers_title_actions(&key, cx);
+                    let busy = store.title_pending(&key);
+                    TitleAction::ALL
+                        .into_iter()
+                        .filter(|_| offered)
+                        .map(|action| {
+                            let key = key.clone();
+                            item(action.id(), action.icon(), action.label().into())
+                                .debug_selector(move || action.id().into())
+                                .when(busy, |el| el.opacity(0.5))
+                                .when(!busy, |el| {
+                                    el.on_click(cx.listener(move |this, _, window, cx| {
+                                        this.menu_open = false;
+                                        action.open(this.store.clone(), key.clone(), window, cx);
+                                        cx.notify();
+                                    }))
+                                })
+                        })
+                        .collect::<Vec<_>>()
+                })
                 .child(
                     item(
                         "m-pin",

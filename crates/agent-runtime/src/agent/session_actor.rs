@@ -1116,13 +1116,19 @@ impl SessionActor {
         };
         tokio::spawn(
             async move {
-                let run =
+                let mut run =
                     execute_prompt_guarded(exec, &authority, &config, &session_id, run_id).await;
                 let disposition = run_disposition(cancel_token.is_cancelled(), &run);
+                let automatic_title = if disposition == RunCompletionDisposition::Completed {
+                    run.as_mut().ok().and_then(|run| run.automatic_title.take())
+                } else {
+                    None
+                };
                 let finished = PromptFinished {
                     generation,
                     run_id,
                     disposition,
+                    automatic_title,
                 };
                 let Completion { reply, .. } = completion;
                 match origin {
@@ -1342,7 +1348,7 @@ impl Message<PromptFinished> for SessionActor {
         // The run lease is released only after the completion is recorded, so
         // a reconciler never sees a free lease with an unmatched run_started
         // that this process is still about to close.
-        if let Err(error) = self
+        let completion = self
             .config
             .emit_event_persisted(
                 &self.session_id,
@@ -1353,8 +1359,11 @@ impl Message<PromptFinished> for SessionActor {
                     reason,
                 },
             )
-            .await
-        {
+            .await;
+        let automatic_title = msg
+            .automatic_title
+            .filter(|_| completion.is_ok() && !self.run.cancel_requested());
+        if let Err(error) = completion {
             warn!(
                 "Session {}: failed to persist run completion: {}",
                 self.session_id, error
@@ -1406,6 +1415,10 @@ impl Message<PromptFinished> for SessionActor {
                 let _ = queued.reply.send(Err(error));
                 continue;
             }
+            if let Some(title) = automatic_title {
+                // The next prompt inherits the lease; the title task never owns it.
+                title.spawn(&self.config, &self.session_id);
+            }
             self.start_run(
                 ExecutionOrigin::Interactive,
                 queued.req,
@@ -1421,6 +1434,9 @@ impl Message<PromptFinished> for SessionActor {
         }
         self.run_lease = None;
         self.publish_runtime().await;
+        if let Some(title) = automatic_title {
+            title.spawn(&self.config, &self.session_id);
+        }
     }
 }
 
@@ -3977,6 +3993,7 @@ struct PromptRun {
     /// Id of the user message the prompt inserted; `None` when the run did
     /// not insert one (a slash command).
     message_id: Option<String>,
+    automatic_title: Option<crate::agent::session_title::AutomaticTitle>,
 }
 
 impl PromptRun {
@@ -3985,6 +4002,7 @@ impl PromptRun {
             response,
             stop: None,
             message_id: None,
+            automatic_title: None,
         }
     }
 
@@ -4549,6 +4567,7 @@ async fn execute_prompt_inner_unboxed(
                     )),
                     stop: Some((querymt_agent_core::events::StopType::PriceLimit, message)),
                     message_id: None,
+                    automatic_title: None,
                 }
                 .with_usage(turn_usage(&usage_cycle)))
             }
@@ -5008,11 +5027,40 @@ async fn execute_prompt_inner_unboxed(
     let result = caught.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
     let usage = turn_usage(&usage_cycle);
     match result {
-        Ok(CycleOutcome::Completed) => Ok(PromptRun::finished(PromptResponse::new(
-            StopReason::EndTurn,
-        ))
-        .with_message_id(&message_id)
-        .with_usage(usage)),
+        Ok(CycleOutcome::Completed) => {
+            let mut run = PromptRun::finished(PromptResponse::new(StopReason::EndTurn))
+                .with_message_id(&message_id)
+                .with_usage(usage);
+            if config
+                .session_title
+                .as_ref()
+                .is_some_and(|settings| settings.automatic)
+                && history_store.supports_session_titles()
+                && matches!(authority, TurnAuthority::Local)
+                && matches!(execution_origin, ExecutionOrigin::Interactive)
+                && session_handle.session().parent_session_id.is_none()
+                && session_handle.session().session_kind.as_deref() != Some("recurring")
+                && builtin.is_none()
+                && slash_record.is_none()
+                && !cancel_token.is_cancelled()
+            {
+                let final_reply = turn
+                    .history
+                    .as_slice()
+                    .iter()
+                    .rev()
+                    .take_while(|message| message.id != message_id)
+                    .find(|message| {
+                        message.role == ChatRole::Assistant && message.source_provider.is_some()
+                    });
+                run.automatic_title = crate::agent::session_title::AutomaticTitle::capture(
+                    &req.prompt,
+                    final_reply,
+                    usage_cycle,
+                );
+            }
+            Ok(run)
+        }
         Ok(CycleOutcome::Cancelled) => Ok(PromptRun::finished(PromptResponse::new(
             StopReason::Cancelled,
         ))
@@ -5026,6 +5074,7 @@ async fn execute_prompt_inner_unboxed(
             response: PromptResponse::new(stop_reason),
             stop: Some((stop_type, reason)),
             message_id: Some(message_id.clone()),
+            automatic_title: None,
         }
         .with_usage(usage)),
         Err(e) => {
@@ -6307,6 +6356,7 @@ mod tests {
                 generation: 1,
                 run_id: querymt_agent_core::model::TurnId::from_stored(&run_id),
                 disposition: RunCompletionDisposition::Completed,
+                automatic_title: None,
             })
             .await
             .unwrap();
@@ -6351,6 +6401,7 @@ mod tests {
                 generation: 1,
                 run_id: querymt_agent_core::model::TurnId::from_stored(&first),
                 disposition: RunCompletionDisposition::Completed,
+                automatic_title: None,
             })
             .await
             .unwrap();
@@ -6380,6 +6431,7 @@ mod tests {
                 generation: 1,
                 run_id: querymt_agent_core::model::TurnId::from_stored(&first),
                 disposition: RunCompletionDisposition::Completed,
+                automatic_title: None,
             })
             .await
             .unwrap();
@@ -6421,6 +6473,7 @@ mod tests {
                 generation: 2,
                 run_id: querymt_agent_core::model::TurnId::from_stored(&second),
                 disposition: RunCompletionDisposition::Completed,
+                automatic_title: None,
             })
             .await
             .unwrap();
@@ -7823,6 +7876,7 @@ mod tests {
                 generation: 0,
                 run_id: querymt_agent_core::model::TurnId::new(),
                 disposition: RunCompletionDisposition::Completed,
+                automatic_title: None,
             })
             .await
             .expect("tell PromptFinished");
@@ -8488,6 +8542,7 @@ mod tests {
                 generation: 0,
                 run_id: querymt_agent_core::model::TurnId::new(),
                 disposition: RunCompletionDisposition::Completed,
+                automatic_title: None,
             })
             .await
             .expect("tell PromptFinished");
@@ -8514,6 +8569,7 @@ mod tests {
                 "cut off".into(),
             )),
             message_id: None,
+            automatic_title: None,
         });
         assert_eq!(
             run_disposition(false, &stopped),
@@ -8569,6 +8625,7 @@ mod tests {
                     stop_type: querymt_agent_core::events::StopType::ModelTokenLimit,
                     reason: "output limit".to_string(),
                 },
+                automatic_title: None,
             })
             .await
             .expect("tell PromptFinished");
@@ -8994,6 +9051,7 @@ mod tests {
                 generation: 3,
                 run_id,
                 disposition: RunCompletionDisposition::Completed,
+                automatic_title: None,
             })
             .await
             .expect("tell PromptFinished");
