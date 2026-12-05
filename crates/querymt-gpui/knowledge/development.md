@@ -61,9 +61,12 @@ credential store and hides the MCP items. Tests never touch the real store: they
 
 ## Web build
 
-`web/build.sh` builds with `RUSTC_BOOTSTRAP=1` (the `wasm_thread` dependency uses a nightly
-feature gate; the app still runs single-threaded), then `wasm-bindgen` and, for release
-(`--profile release-gpui-web`), `wasm-opt`. The `wasm-bindgen` CLI in the root `flake.nix`
+`web/build.sh` builds on stable Rust, then runs `wasm-bindgen` and, for release
+(`--profile release-gpui-web`), `wasm-opt`. The app runs single-threaded, so `Cargo.toml` lists
+gpui-kit's default features without `web-threads`; with it, `gpui-pre-web` would pull in
+`wasm_thread`, which needs a nightly feature gate (`RUSTC_BOOTSTRAP=1`). Keep
+`default-features = false` on both `gpui-kit` entries (dependency and dev-dependency), or the
+default turns the feature back on. The `wasm-bindgen` CLI in the root `flake.nix`
 and in the CI workflows must match the `wasm-bindgen` version pinned in the workspace
 `Cargo.lock`. Icons used on the web must be listed in `icon_assets!` in `src/main.rs`.
 
@@ -78,7 +81,7 @@ the `subsecond` runtime) builds each patch and sends it to the app. Default, CI,
 wasm builds do not include any of it.
 
 Install the Dioxus CLI, exactly version 0.7.10 (the version of `subsecond` that `gpui-pre`
-0.3.14 uses):
+0.3.15 uses):
 
 ```bash
 cargo binstall dioxus-cli@0.7.10        # or: cargo install dioxus-cli@0.7.10 --locked
@@ -139,8 +142,8 @@ USER=hpqp crates/querymt-gpui/scripts/hot-patch.sh
 USER=hpqp target/dx/querymt-gpui/debug/macos/QuerymtGpui.app/Contents/MacOS/querymt-gpui --quick
 ```
 
-Keeping it working: `gpui-pre = "=0.3.14"` in `Cargo.toml` must equal the version
-gpui-kit builds, and the Dioxus CLI version in `scripts/hot-patch.sh` must equal that
+Keeping it working: `gpui-pre = "=0.3.15"` in `Cargo.toml` (and the macOS dev-dependency
+`gpui-pre-apple`) must equal the version gpui-kit builds, and the Dioxus CLI version in `scripts/hot-patch.sh` must equal that
 `gpui-pre`'s `subsecond`. When gpui-kit is bumped, run
 `cargo check -p querymt-gpui --features hot-patch`; a version conflict means both pins move.
 CI does not build with this feature. If gpui-kit gains its own `hot-reload` feature, use it

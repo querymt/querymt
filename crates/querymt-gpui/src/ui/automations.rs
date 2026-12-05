@@ -619,6 +619,7 @@ impl QmtApp {
                 .item(
                     PopupMenuItem::new("Delete automation…")
                         .icon(Icon::new(IconName::Trash))
+                        .danger()
                         .disabled(!can_delete || busy)
                         .on_click(move |_, _, cx| {
                             let _ = a2.update(cx, |this, cx| {

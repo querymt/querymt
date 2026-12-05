@@ -2787,7 +2787,7 @@ impl QuickPanel {
                     // padding is what the 64 px is counted from (design D19).
                     .xsmall()
                     // The kit's input paints in the app theme's foreground
-                    // (gpui-kit 0.11), which is dark in a light app theme.
+                    // (gpui-kit 0.12), which is dark in a light app theme.
                     .text_color(p.text)
                     .text_size(kit::rpx(BAR_TEXT))
                     .line_height(kit::rpx(BAR_LINE)),

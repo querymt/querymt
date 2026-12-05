@@ -290,8 +290,6 @@
           nativeBuildInputs = [wasmBindgenCli pkgs.binaryen];
 
           preBuild = gpuiFontSetup;
-          # gpui-pre-web pulls `wasm_thread`, which uses a nightly-only feature gate.
-          RUSTC_BOOTSTRAP = "1";
           buildPhase = ''
             runHook preBuild
             cargo build --offline --locked -p querymt-gpui --bin querymt-gpui \

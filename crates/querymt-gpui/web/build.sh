@@ -16,10 +16,10 @@ if [[ "${1:-}" == "--release" ]]; then
   dir=release-gpui-web
 fi
 
-# gpui-pre-web pulls `wasm_thread`, which uses a nightly-only feature gate.
-# RUSTC_BOOTSTRAP lets the stable toolchain accept it. We still run the app
-# single-threaded (see src/main.rs), so no special server headers are needed.
-RUSTC_BOOTSTRAP=1 cargo build --locked -p querymt-gpui --bin querymt-gpui --target wasm32-unknown-unknown --profile "$profile"
+# Stable Rust: Cargo.toml leaves out gpui-kit's `web-threads` feature, so
+# gpui-pre-web does not pull in `wasm_thread` (a nightly-only feature gate). The
+# app runs single-threaded (see src/main.rs), so no special server headers are needed.
+cargo build --locked -p querymt-gpui --bin querymt-gpui --target wasm32-unknown-unknown --profile "$profile"
 
 rm -rf dist
 mkdir -p dist

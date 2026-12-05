@@ -3952,7 +3952,7 @@ fn on_a_short_display_the_rows_scroll_under_the_search_row(cx: &mut TestAppConte
     );
 }
 
-// ---- typed text in the panel's colours (gpui-kit 0.11) -----------------------
+// ---- typed text in the panel's colours (gpui-kit 0.12) -----------------------
 
 /// The colour typed text is painted in, in the field `state`: mark `text` as
 /// IME composition, whose underline is drawn in the typed-text colour, and
