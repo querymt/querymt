@@ -1,5 +1,10 @@
 use super::utils::{ext_json_response, format_prefixed_error_chain};
 use super::*;
+use crate::agent::session_title::{TitleError, TitleJob, plain_title};
+use crate::error::AgentError;
+use crate::session::error::SessionError;
+use crate::session::location::{SessionLocation, resolve_session_location};
+use crate::session::store::SessionTitleState;
 use serde::Deserialize;
 use typeshare::typeshare;
 
@@ -34,6 +39,21 @@ struct SetSessionLifecycleRequest {
 struct SetSessionPinnedRequest {
     session_id: String,
     pinned: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RegenerateTitleRequest {
+    session_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetTitleRequest {
+    session_id: String,
+    // With no default, Serde requires the key even though its value may be null.
+    #[serde(deserialize_with = "Option::deserialize")]
+    title: Option<String>,
 }
 
 fn deserialize_patch_bool<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
@@ -152,6 +172,89 @@ impl LocalAgentHandle {
             .await;
         }
         ext_json_response(&pin)
+    }
+
+    pub(super) async fn handle_ext_session_set_title(
+        &self,
+        req: ExtRequest,
+    ) -> Result<ExtResponse, Error> {
+        let SetTitleRequest { session_id, title } = parse_session_op_request(&req)?;
+        let title = title
+            .as_deref()
+            .map(|title| {
+                plain_title(title).map(str::to_owned).ok_or_else(|| {
+                    Error::new(
+                        -32602,
+                        "Title must be plain single-line text of 1-80 characters",
+                    )
+                })
+            })
+            .transpose()?;
+        let owner = self.session_title_owner(&session_id).await?;
+        let state = owner
+            .as_deref()
+            .unwrap_or(self)
+            .set_manual_session_title(&session_id, title)
+            .await
+            .map_err(title_storage_error)?;
+        title_response(&state)
+    }
+
+    pub(super) async fn handle_ext_session_regenerate_title(
+        &self,
+        req: ExtRequest,
+    ) -> Result<ExtResponse, Error> {
+        let RegenerateTitleRequest { session_id } = parse_session_op_request(&req)?;
+        let owner = self.session_title_owner(&session_id).await?;
+        let config = &owner.as_deref().unwrap_or(self).config;
+        let job = TitleJob::try_start(config, &session_id)?;
+        let state = job.replace_from_recent_history(config).await?;
+        title_response(&state)
+    }
+
+    async fn session_title_owner(&self, session_id: &str) -> Result<Option<Arc<Self>>, Error> {
+        if session_id.trim().is_empty() {
+            return Err(Error::new(-32602, "sessionId must not be blank"));
+        }
+        let store = self.config.provider.history_store();
+        if !store.supports_session_titles() {
+            return Err(Error::method_not_found());
+        }
+        match resolve_session_location(store.as_ref(), session_id)
+            .await
+            .map_err(title_storage_error)?
+        {
+            SessionLocation::Local => {}
+            SessionLocation::NotFound => {
+                return Err(AgentError::SessionNotFound {
+                    session_id: session_id.to_owned(),
+                }
+                .into());
+            }
+            SessionLocation::Remote { .. } => {
+                return Err(title_action_error(
+                    "title_remote_session",
+                    "Connect to the session owner to change its title",
+                ));
+            }
+            SessionLocation::Conflict { .. } => {
+                return Err(title_action_error(
+                    "title_location_conflict",
+                    "This session ID exists both locally and as a remote bookmark",
+                ));
+            }
+        }
+        let owner = self.profile_session_op_handle(session_id).await?;
+        if owner.as_ref().is_some_and(|handle| {
+            !handle
+                .config
+                .provider
+                .history_store()
+                .supports_session_titles()
+        }) {
+            return Err(Error::method_not_found());
+        }
+        Ok(owner)
     }
 
     pub(super) async fn handle_ext_session_submit_input(
@@ -402,6 +505,41 @@ impl LocalAgentHandle {
                 restore_failed: frame.restore_failed,
             })
             .collect()
+    }
+}
+
+fn title_response(state: &SessionTitleState) -> Result<ExtResponse, Error> {
+    ext_json_response(&serde_json::json!({"title": state.title, "updatedAt": state.updated_at}))
+}
+
+fn title_action_error(code: &str, message: impl Into<String>) -> Error {
+    Error::new(-32603, message.into()).data(serde_json::json!({ "code": code }))
+}
+
+fn title_storage_error(error: SessionError) -> Error {
+    match error {
+        SessionError::SessionNotFound(session_id) => {
+            AgentError::SessionNotFound { session_id }.into()
+        }
+        _ => TitleError::Storage.into(),
+    }
+}
+
+impl From<TitleError> for Error {
+    fn from(error: TitleError) -> Self {
+        let code = match error {
+            TitleError::Disabled => "title_generation_disabled",
+            TitleError::NoContext => "title_no_context",
+            TitleError::Timeout => "title_timeout",
+            TitleError::InvalidResult => "title_invalid_result",
+            TitleError::Busy => "title_busy",
+            TitleError::Conflict => "title_conflict",
+            TitleError::Provider => "title_provider_unavailable",
+            TitleError::EffortUnsupported => "title_effort_unsupported",
+            TitleError::EffortRejected => "title_effort_rejected",
+            TitleError::Storage => "title_storage_error",
+        };
+        title_action_error(code, error.to_string())
     }
 }
 

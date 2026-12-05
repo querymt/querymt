@@ -12,6 +12,10 @@
   at a time. A `speculative.model` sidecar still skips the fit. Set
   `fit = false` to restore the previous behaviour.
 
+- **BREAKING (DB downgrade / closed accounting enums):** Session title storage
+  uses a forward-only session database migration. Opted-in title model requests
+  record auxiliary usage with the new `session_title` accounting purpose.
+
 - **BREAKING (ACP behavior): `/compact` on an empty conversation, or blocked by
   a `pre_compaction` hook, answers with an agent message update, not a
   `notice`.** The update carries `_meta.querymt.slashCommand` (and
@@ -86,6 +90,12 @@
   `session` reference of a delegate
   tool call is also no longer lost when the child was announced before its
   tool call id was known.
+
+- **Session titles.** Opt in to model-generated titles with
+  `[agent.session_title]` and a dedicated provider and model. The ACP extensions
+  `_querymt/session/setTitle` and `_querymt/session/regenerateTitle` edit, reset,
+  or replace the title of a locally owned session. Manual titles remain
+  available without configuring a model.
 
 - **qmacp connects to agents other than QueryMT.** `--agent`/`-a` accepts a URL,
   the shorthand, `stdio:PROGRAM ARGS` (a spawned agent) or `@NAME` from the new

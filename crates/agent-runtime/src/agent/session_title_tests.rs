@@ -1,21 +1,24 @@
 use super::*;
-use crate::acp::protocol::{PromptRequest, PromptResponse, StopReason};
-use crate::agent::AgentConfigBuilder;
+use crate::acp::protocol::{ExtRequest, PromptRequest, PromptResponse, StopReason};
+use crate::acp::stdio::call_ext_method;
 use crate::agent::core::{McpToolState, SessionRuntime};
 use crate::agent::messages::{
     Cancel, GetReasoningEffort, Prompt, ScheduledPrompt, SetReasoningEffort,
 };
 use crate::agent::session_actor::SessionActor;
+use crate::agent::{AgentConfigBuilder, LocalAgentHandle};
 use crate::config::SessionTitleConfig;
+use crate::session::backend::StorageBackend;
+use crate::session::provider::SessionProvider;
 use crate::session::sqlite_storage::SqliteStorage;
 use crate::session::store::{SessionExecutionConfig, SessionStore};
-use crate::test_utils::helpers::mock_plugin_registry_for;
 use async_trait::async_trait;
 use kameo::actor::{ActorRef, Spawn};
 use querymt::chat::ReasoningEffort;
 use querymt::chat::{ChatCapabilities, ChatProvider, GenerationOptionSupport, ToolResultPart};
 use querymt::completion::{CompletionProvider, CompletionRequest, CompletionResponse};
 use querymt::embedding::EmbeddingProvider;
+use querymt::plugin::host::{PluginRegistry, ProviderBinding, ProviderResolver};
 use querymt::plugin::{Fut, LLMProviderFactory};
 use querymt::{LLMParams, LLMProvider, Usage};
 use querymt_agent_core::events::AgentEventKind;
@@ -23,6 +26,7 @@ use querymt_agent_core::model::{AgentMessage, MessagePart, NoticeSource};
 use querymt_agent_core::protocol::{ContentBlock, ImageContent, TextContent};
 use querymt_agent_core::session::domain::{IntentSnapshot, RevertState};
 use querymt_agent_services::accounting::ScopeTotals;
+use serde_json::{Value, json};
 use tokio::sync::{Barrier, Notify};
 
 #[derive(Default)]
@@ -115,9 +119,37 @@ impl EmbeddingProvider for FakeTitleModel {
 
 impl LLMProvider for FakeTitleModel {}
 
+struct FakeProviderResolver(FakeTitleModel);
+
+#[async_trait]
+impl ProviderResolver for FakeProviderResolver {
+    async fn resolve(&self, logical_name: &str) -> Result<ProviderBinding, LLMError> {
+        let mut factory = self.0.clone();
+        factory.is_chat = match logical_name {
+            "mock" => true,
+            "title-provider" => false,
+            _ => {
+                return Err(LLMError::InvalidRequest(format!(
+                    "Unknown provider: {logical_name}"
+                )));
+            }
+        };
+        Ok(ProviderBinding {
+            logical_name: logical_name.into(),
+            factory: Arc::new(factory),
+            static_config: json!({}),
+            implementation_id: None,
+        })
+    }
+}
+
 impl LLMProviderFactory for FakeTitleModel {
     fn name(&self) -> &str {
-        "mock"
+        if self.is_chat {
+            "mock"
+        } else {
+            "title-provider"
+        }
     }
     fn config_schema(&self) -> String {
         r#"{"type":"object","properties":{"model":{"type":"string"},"max_tokens":{"type":"integer"},"reasoning_effort":{"type":"string"}}}"#.into()
@@ -125,11 +157,12 @@ impl LLMProviderFactory for FakeTitleModel {
     fn from_config(&self, config: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
         let config: serde_json::Value = serde_json::from_str(config)?;
         let mut model = self.clone();
-        if config["model"] == "chat-model" {
-            model.is_chat = true;
+        if model.is_chat {
+            assert_eq!(config["model"], "chat-model");
             model.configured_effort = serde_json::from_value(config["reasoning_effort"].clone())?;
             return Ok(Box::new(model));
         }
+        assert_eq!(config["model"], "title-model");
         self.configured_caps
             .lock()
             .unwrap()
@@ -179,35 +212,39 @@ impl Fixture {
         let started = Arc::new(Notify::new());
         let configured_caps = Arc::default();
         let effort = Arc::default();
-        let registry = mock_plugin_registry_for(
-            dir.path(),
-            Arc::new(FakeTitleModel {
-                calls: Arc::clone(&calls),
-                reply,
-                per_request_cap,
-                configured_caps: Arc::clone(&configured_caps),
-                is_chat: false,
-                configured_effort: None,
-                title_gate,
-                started: started.clone(),
-                effort: Arc::clone(&effort),
-            }),
-        )
-        .unwrap();
+        let resolver = FakeProviderResolver(FakeTitleModel {
+            calls: Arc::clone(&calls),
+            reply,
+            per_request_cap,
+            configured_caps: Arc::clone(&configured_caps),
+            is_chat: false,
+            configured_effort: None,
+            title_gate,
+            started: started.clone(),
+            effort: Arc::clone(&effort),
+        });
         let storage = Arc::new(
             SqliteStorage::connect(dir.path().join("sessions.db"))
                 .await
                 .unwrap()
                 .with_run_lease_root(dir.path().join("leases")),
         );
-        let config = AgentConfigBuilder::new(
-            Arc::new(registry),
-            storage,
+        let provider = SessionProvider::new(
+            Arc::new(PluginRegistry::empty()),
+            storage.session_store(),
             LLMParams::new().provider("mock").model("chat-model"),
         )
+        .with_provider_resolver(Arc::new(resolver));
+        let config = AgentConfigBuilder::from_provider(
+            storage.clone(),
+            Arc::new(provider),
+            storage.event_journal(),
+        )
         .with_session_title(Some(
-            toml::from_str::<SessionTitleConfig>("provider = 'mock'\nmodel = 'title-model'")
-                .unwrap(),
+            toml::from_str::<SessionTitleConfig>(
+                "provider = 'title-provider'\nmodel = 'title-model'",
+            )
+            .unwrap(),
         ))
         .build();
         let id = if let Some(id) = id {
@@ -934,7 +971,7 @@ async fn unusable_or_unavailable_generation_leaves_the_title_intact() {
     f.prompt("Name this session").await;
     f.config.session_title.as_mut().unwrap().provider = "missing-provider".into();
     assert_eq!(f.generate().await, Err(TitleError::Provider));
-    f.config.session_title.as_mut().unwrap().provider = "mock".into();
+    f.config.session_title.as_mut().unwrap().provider = "title-provider".into();
     let calls = f.calls.clone();
     let request = tokio::spawn(async move {
         let result = f.generate().await;
@@ -972,6 +1009,220 @@ async fn unusable_or_unavailable_generation_leaves_the_title_intact() {
             .iter()
             .any(|e| matches!(&e.kind, AgentEventKind::SessionMetadataUpdated { .. }))
     );
+}
+
+async fn title_action(
+    handle: &LocalAgentHandle,
+    method: &str,
+    params: Value,
+) -> Result<Value, agent_client_protocol::Error> {
+    call_ext_method(
+        handle,
+        ExtRequest::new(
+            method,
+            Arc::from(serde_json::value::to_raw_value(&params).unwrap()),
+        ),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn explicit_regeneration_replaces_the_title_only_on_success() {
+    for (reply, expected) in [
+        ("Invalid\nresult", None),
+        ("Valid replacement", Some("Valid replacement")),
+    ] {
+        let f = Fixture::new(Some(answer(reply))).await;
+        let handle = LocalAgentHandle::from_config(Arc::new(f.config.clone()));
+        f.prompt("Conversation to name").await;
+        let original = f
+            .store
+            .set_manual_session_title(&f.id, Some("Manual override".into()))
+            .await
+            .unwrap()
+            .state;
+        let mut events = handle.subscribe_events();
+        let response = title_action(
+            &handle,
+            "_querymt/session/regenerateTitle",
+            json!({"sessionId": f.id}),
+        )
+        .await;
+        let persisted = f
+            .store
+            .get_session_title_state(&f.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let session = f.store.get_session(&f.id).await.unwrap().unwrap();
+        if let Some(title) = expected {
+            assert_eq!(persisted.title.as_deref(), Some(title));
+            assert_eq!(session.name, None);
+            assert_eq!(
+                response.unwrap(),
+                json!({"title": title, "updatedAt": persisted.updated_at})
+            );
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let AgentEventKind::SessionMetadataUpdated { title: patch, .. } =
+                        events.recv().await.unwrap().kind()
+                    {
+                        assert_eq!(
+                            patch.as_ref().and_then(|title| title.as_deref()),
+                            Some(title)
+                        );
+                        break;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+        } else {
+            assert_eq!(
+                response.unwrap_err().data.unwrap()["code"],
+                "title_invalid_result"
+            );
+            assert_eq!(persisted, original);
+            assert_eq!(session.name.as_deref(), Some("Manual override"));
+        }
+        assert!(handle.registry.lock().await.get(&f.id).is_none());
+    }
+}
+
+#[tokio::test]
+async fn manual_edit_wins_against_an_in_flight_generation() {
+    for (manual, expected) in [
+        (json!("New manual title"), "New manual title"),
+        (Value::Null, "Previous generated title"),
+    ] {
+        let gate = Arc::new(Barrier::new(2));
+        let f = Fixture::open(
+            tempfile::tempdir().unwrap(),
+            None,
+            Some(answer("Too late")),
+            true,
+            Some(gate.clone()),
+        )
+        .await;
+        let handle = Arc::new(LocalAgentHandle::from_config(Arc::new(f.config.clone())));
+        f.prompt("Conversation to name").await;
+        let initial = f
+            .store
+            .get_session_title_state(&f.id)
+            .await
+            .unwrap()
+            .unwrap();
+        f.store
+            .commit_generated_session_title(
+                &f.id,
+                initial.revision,
+                "Previous generated title".into(),
+                GeneratedTitleMode::Replace,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        f.store
+            .set_manual_session_title(&f.id, Some("Old override".into()))
+            .await
+            .unwrap();
+        let mut events = handle.subscribe_events();
+        let id = f.id.clone();
+        let regenerate = tokio::spawn({
+            let handle = handle.clone();
+            async move {
+                title_action(
+                    &handle,
+                    "_querymt/session/regenerateTitle",
+                    json!({"sessionId": id}),
+                )
+                .await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(5), f.started.notified())
+            .await
+            .unwrap();
+        let saved = title_action(
+            &handle,
+            "_querymt/session/setTitle",
+            json!({"sessionId": f.id, "title": manual}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved["title"], expected);
+        gate.wait().await;
+        let err = regenerate.await.unwrap().unwrap_err();
+        assert_eq!(err.data.unwrap()["code"], "title_conflict");
+        assert_eq!(f.title(&f.id).await.as_deref(), Some(expected));
+
+        // Fence the session stream so a mispublished stale patch cannot race the assertion.
+        f.config
+            .emit_event_persisted(
+                &f.id,
+                AgentEventKind::SessionMetadataUpdated {
+                    title: None,
+                    updated_at: None,
+                },
+            )
+            .await
+            .unwrap();
+        let mut titles = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let AgentEventKind::SessionMetadataUpdated {
+                title: Some(title), ..
+            } = event.kind()
+            {
+                titles.push(title.clone());
+            }
+        }
+        assert_eq!(titles, [Some(expected.to_owned())]);
+    }
+}
+
+#[tokio::test]
+async fn manual_only_title_service_regenerates_with_the_configured_pair() {
+    let mut f = Fixture::new(Some(answer("Title from configured model"))).await;
+    f.config.session_title.as_mut().unwrap().automatic = false;
+    let (actor, _) = f.actor(&f.id);
+    assert_eq!(
+        run_prompt(&actor, text_prompt(&f.id, "Eligible conversation"))
+            .await
+            .stop_reason,
+        StopReason::EndTurn
+    );
+    wait_idle(&actor).await;
+    assert_eq!(
+        f.title(&f.id).await.as_deref(),
+        Some("Eligible conversation")
+    );
+    assert!(f.calls.lock().unwrap().is_empty());
+    let before = f
+        .store
+        .get_session_llm_config(&f.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let handle = LocalAgentHandle::from_config(Arc::new(f.config.clone()));
+    let response = title_action(
+        &handle,
+        "_querymt/session/regenerateTitle",
+        json!({"sessionId": f.id}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response["title"], "Title from configured model");
+    assert_eq!(f.effort.lock().unwrap().title.len(), 1);
+    let after = f
+        .store
+        .get_session_llm_config(&f.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (after.provider.as_str(), after.model.as_str()),
+        ("mock", "chat-model")
+    );
+    assert_eq!(after.id, before.id);
 }
 
 #[tokio::test]

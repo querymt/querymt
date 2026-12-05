@@ -89,3 +89,12 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: Accepted. D1 puts the override on the shared request path, and both `commit_automatic` and `generate_from_recent_history` reach the one `TitleJob::generate`, which sets `GenerationOptions` and checks the capability before dispatch; the tests check the captured effort, the unchanged chat effort, the missing capability (no request) and a model rejection (one request, no retry, title unchanged, no patch). Regeneration's ACP method and commit belong to 3.1 and 3.2. tasks.md 3.2 now requires regeneration to call `TitleJob::generate_from_recent_history`, so the verified seam is the one it uses.
+
+## DEV-11: Verify the ACP regressions after implementation
+- Ref: tasks 3.1 and 3.2; AGENTS.md focused red/green test policy
+- Planned: Run the new ACP regressions against the previous runtime before verifying the implementation where feasible.
+- Implemented: Ran the exact focused suites with the ACP dispatch and revision-checked replacement in place. Did not run a pre-implementation negative control.
+- Why: This worktree had a cold target directory, and the remaining session budget went to completing the required facade and runtime verification rather than rebuilding the pre-change runtime.
+- Contradicts a requirement or design decision: no
+- Status: resolved
+- Ruling: Resolved by the reviewer. With the parent's runtime sources (`handle/ext.rs`, `handle/ext_session_ops.rs`, `handle/send_agent_config.rs`, `session_title.rs`, `control/capabilities.rs`) and the new tests, all three 3.2 tests failed (`0 passed, 3 failed`) and the 3.1 tests failed (`1 passed, 6 failed`; the passing one is the unsupported-store negative case added in review, which must hold before and after). With this change all pass. The review also added the missing profile-routing and unsupported-store advertising tests. Recorded in tasks.md 3.1 and 3.2.
