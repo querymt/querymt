@@ -118,7 +118,18 @@ You can also pass your own config path before the mode flag.
 
 ### Nix
 
-The flake provides `qmt`, `qmtcode`, `qmacp`, `qmcp`, and `querymt-gpui` packages (`nix run github:querymt/querymt#qmtcode -- --help`). It also provides `nixosModules.qmtcode` and `homeManagerModules.qmtcode`, which run `qmtcode` as a systemd user service:
+The flake provides `qmt`, `qmtcode`, `qmacp`, `qmcp`, and `querymt-gpui` packages (`nix run github:querymt/querymt#qmtcode -- --help`).
+
+CI builds these packages for the nightly and stable releases (x86_64-linux, aarch64-linux, aarch64-darwin) and pushes them to the `querymt` Cachix cache. To download them instead of compiling, add the cache once with `cachix use querymt`, or add `https://querymt.cachix.org` and its public key (shown on <https://app.cachix.org/cache/querymt>) to `extra-substituters` and `extra-trusted-public-keys` in `nix.conf`, then install from a release tag:
+
+```sh
+nix profile install github:querymt/querymt/nightly#qmtcode   # latest nightly
+nix profile install github:querymt/querymt/v0.6.0#qmtcode    # a stable release
+```
+
+Other refs, including plain `github:querymt/querymt` (`main`), are built locally. A new release is cached once the Nix Cache workflow finishes.
+
+The flake also provides `nixosModules.qmtcode` and `homeManagerModules.qmtcode`, which run `qmtcode` as a systemd user service:
 
 ```nix
 {

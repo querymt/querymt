@@ -5,6 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     rust-overlay.url = "github:oxalica/rust-overlay";
     flake-parts.url = "github:hercules-ci/flake-parts";
+    crane.url = "github:ipetkov/crane";
   };
 
   outputs = inputs @ {
@@ -12,6 +13,7 @@
     nixpkgs,
     rust-overlay,
     flake-parts,
+    crane,
     ...
   }:
     flake-parts.lib.mkFlake {inherit inputs;} {
@@ -66,8 +68,92 @@
         };
 
         workspaceCargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
+        version = workspaceCargoToml.workspace.package.version;
         # Git metadata is absent in the build sandbox; use the flake source revision.
         sourceRevision = self.shortRev or self.dirtyShortRev or "unknown";
+
+        # ─── Release packages (crane) ──────────────────────────────────────
+        # Each app builds in two derivations:
+        #   <app>-deps  compiles only the third-party dependencies, from a dummy
+        #               workspace (the Cargo.toml files and Cargo.lock, every
+        #               source file replaced by an empty stub);
+        #   <app>       starts from that target directory and compiles the
+        #               workspace crates.
+        # The deps derivation changes only with Cargo.toml/Cargo.lock, the
+        # toolchain and the arguments below, so a source-only change reuses it
+        # from a binary cache. Keep anything that changes per commit (the
+        # commit SHA, the embedded dashboard) in `appArgs`, never `depsArgs`.
+        # qmt, qmtcode, qmacp and qmcp use nixpkgs' Rust; QueryMT Desktop uses
+        # rust-toolchain.toml (its web build needs the wasm32 target).
+        craneLib = crane.mkLib pkgs;
+        craneLibToolchain = craneLib.overrideToolchain (_: rustToolchain);
+
+        # One hash per Git source in Cargo.lock, keyed by its `source` with
+        # %-escapes decoded. When a revision changes, set its entry to
+        # pkgs.lib.fakeHash and build to get the new hash.
+        cargoGitHashes = {
+          "git+https://github.com/huggingface/candle.git?rev=66a8cf184a5a519671454066b1b9efd446ec9f5c#66a8cf184a5a519671454066b1b9efd446ec9f5c" = "sha256-mjBixkm4Yj/2ydvfOHHxBR/0IB8URlZjIyqiLI1/r2A=";
+          "git+https://github.com/agentem-ai/izwi?tag=v0.1.0-beta-12#ef039d1051f929dea4e8fa34405415a295b510e9" = "sha256-8O5EuxWuX8ydtTW09any1ufKTaQ//wND3Tmh+usA5Es=";
+          "git+https://github.com/querymt/kimi-auth?tag=v0.1.0#6efe8f2712835fe903acb39f2888e2e645533e64" = "sha256-3qDWu5dpBzc94iHYw2EMY8mfi5Oqna0tGncmVJVntfc=";
+          "git+https://github.com/querymt/libp2p-iroh.git?branch=iroh_v1#e8fa6c2f0448a1acb40c8a63bafe48c0422053fb" = "sha256-CBhdFcdJOdoY5plDJnlgf0OHUd6Waun+fFPjcONcMJw=";
+          "git+https://github.com/querymt/llama-cpp-rs?branch=feat/load-options#f523318c5a9a3a3e2043657638b78cf84d42ef59" = "sha256-uC11cSdYF/EG2lXMGmWxE4jeD+RyruBObwPEod7Y9yU=";
+          "git+https://github.com/EricLBuehler/mistral.rs.git?tag=v0.9.5#465191d0b0a7e2432d327b0de06204ab3f94d3a2" = "sha256-3NZGfKyznzb80diu3Va2GwvQKQeQxypJ5JoGyzeA9ak=";
+          "git+https://github.com/querymt/similarity.git?branch=tree_sitter_update#3449f8ed7b0fb0da330940f0eb34afad75585b64" = "sha256-xRNa5qpX7DzgKhf0og4QcDFFflHnXKUpg1Ddv5w4v0k=";
+          "git+https://github.com/fwcd/tree-sitter-kotlin?rev=d6af96d2e23ef0a8ff5ab512864378cf08fba311#d6af96d2e23ef0a8ff5ab512864378cf08fba311" = "sha256-2tTfYl++2YheRTF5LP8vNKM2WSoW++q1GS+zBjX4tIw=";
+          "git+https://github.com/Julian/tree-sitter-lean?rev=f35fa9b1ad3edd22c2b07b61f569a6d9c8e07d6e#f35fa9b1ad3edd22c2b07b61f569a6d9c8e07d6e" = "sha256-jGf+Fb/etKZMISudpKG+a0AS+q8meX29Q6KlRIHZnQY=";
+        };
+
+        # Builds one app in the two steps above.
+        #   cargoArgs: package, target and feature selection (both steps)
+        #   profile:   Cargo profile (both steps)
+        #   depsArgs:  derivation attributes both steps need (inputs, RUSTFLAGS)
+        #   appArgs:   attributes only the app build gets (per-commit inputs,
+        #              install); a key here replaces the same key in depsArgs
+        #   extraDummyScript: adds stubs for targets crane does not stub itself
+        mkCraneApp = {
+          craneLib,
+          pname,
+          cargoArgs,
+          profile ? "release",
+          depsArgs ? {},
+          appArgs ? {},
+          extraDummyScript ? "",
+        }: let
+          common =
+            {
+              inherit pname version;
+              strictDeps = true;
+              cargoVendorDir = craneLib.vendorCargoDeps {
+                cargoLock = ./Cargo.lock;
+                outputHashes = cargoGitHashes;
+              };
+              cargoExtraArgs = "--locked ${cargoArgs}";
+              CARGO_PROFILE = profile;
+              # Tests run in the test-* workflows; crane would run `cargo test`.
+              doCheck = false;
+            }
+            # The `dev` builds below only check that the apps build and start:
+            # skip debug info, which makes compiling, linking and storing the
+            # target directory slower.
+            // pkgs.lib.optionalAttrs (profile == "dev") {CARGO_PROFILE_DEV_DEBUG = "0";}
+            // depsArgs;
+          cargoArtifacts = craneLib.buildDepsOnly (common
+            // {
+              dummySrc = craneLib.mkDummySrc {
+                src = ./.;
+                inherit extraDummyScript;
+              };
+              # Build only: crane's default also runs `cargo check`, whose
+              # artifacts the app build never uses.
+              buildPhaseCargoCommand = "cargoWithProfile build ${common.cargoExtraArgs}";
+            });
+        in
+          craneLib.buildPackage (common
+            // {
+              src = ./.;
+              inherit cargoArtifacts;
+            }
+            // appArgs);
 
         # typeshare 1.13.4 labels non-compilable sample output as a Rust doctest.
         # Keep its tests enabled and mark only that output example as text.
@@ -81,6 +167,9 @@
             '';
         });
 
+        # Dev shells only. The packages below list just what their builds use,
+        # so CI does not download or compile shell tools (typeshare above is
+        # patched, so nothing caches it) for every package build.
         commonInputs = with pkgs; [
           rustToolchain
           openssl
@@ -99,41 +188,10 @@
           gdb
         ];
 
-        # Standalone ACP/MCP client binaries (crates/qmacp, crates/qmcp). They do
-        # not use the agent stack, so they need no dashboard or bindgen setup.
-        mkAcpClient = {
-          name,
-          shaVar,
-        }:
-          pkgs.rustPlatform.buildRustPackage {
-            pname = name;
-            version = workspaceCargoToml.workspace.package.version;
-            src = ./.;
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              allowBuiltinFetchGit = true;
-            };
-            cargoBuildFlags = [
-              "-p"
-              name
-              "--bin"
-              name
-            ];
-            nativeBuildInputs = [
-              pkgs.pkg-config
-              pkgs.cmake
-            ];
-            # rustPlatform sets AWS_LC_SYS_USE_SYSTEM=1; qmcp reaches aws-lc-sys
-            # through reqwest's rustls.
-            buildInputs = [pkgs.aws-lc];
-            env.${shaVar} = sourceRevision;
-            # See qmt below: cargo-auditable fails on this workspace's `dep:` features.
-            auditable = false;
-            # Tested by .github/workflows/test-qmacp.yml; workspace-level cargo
-            # test in Nix is not scoped yet (see qmt below).
-            doCheck = false;
-            meta.mainProgram = name;
-          };
+        # Native build tools of the CLI apps: the bundled C libraries (aws-lc,
+        # zstd, sqlite) build with cc/cmake. No -sys crate in their graphs uses
+        # bindgen, OpenSSL or libdbus (zbus is pure Rust).
+        cliDepsArgs.nativeBuildInputs = [pkgs.pkg-config pkgs.cmake];
 
         # wasm-bindgen CLI for the wasm builds (crates/querymt-gpui/web/build.sh).
         # Must match the `wasm-bindgen` crate version in Cargo.lock exactly
@@ -214,200 +272,174 @@
           export CARGO_NET_OFFLINE=true
         '';
 
-        # The toolchain from rust-toolchain.toml (includes wasm32-unknown-unknown).
-        # nixpkgs' rustc has no wasm32-unknown-unknown standard library.
-        toolchainRustPlatform = pkgs.makeRustPlatform {
-          cargo = rustToolchain;
-          rustc = rustToolchain;
-        };
+        # The five apps and the dashboard they embed, in one of two modes:
+        #   mkApps false  release builds (`packages`): what users install and
+        #                 nix-cache.yml pushes to Cachix
+        #   mkApps true   unoptimized builds (`legacyPackages.dev`, run as
+        #                 `nix run .#dev.qmtcode`): the same derivations with
+        #                 Cargo's `dev` profile. .github/workflows/nix.yml uses
+        #                 them to check that every app builds and starts, which
+        #                 is what can break in Nix (Git hashes, native libraries
+        #                 in the sandbox, linking), in a fraction of the time.
+        mkApps = dev: let
+          # Profile for each build, and its directory under target/.
+          profileFor = release:
+            if dev
+            then "dev"
+            else release;
+          profileDir = release:
+            if dev
+            then "debug"
+            else release;
 
-        querymtGpui = toolchainRustPlatform.buildRustPackage {
-          pname = "querymt-gpui";
-          version = workspaceCargoToml.workspace.package.version;
-          src = ./.;
-          cargoLock = {
-            lockFile = ./Cargo.lock;
-            allowBuiltinFetchGit = true;
-          };
-          cargoBuildFlags = ["-p" "querymt-gpui" "--bin" "querymt-gpui"];
+          # Standalone ACP/MCP client binaries (crates/qmacp, crates/qmcp). They
+          # do not use the agent stack, so they need no dashboard setup.
+          # Tested by .github/workflows/test-qmacp.yml.
+          mkAcpClient = {
+            name,
+            shaVar,
+          }:
+            mkCraneApp {
+              inherit craneLib;
+              pname = name;
+              cargoArgs = "-p ${name} --bin ${name}";
+              profile = profileFor "release";
+              depsArgs = cliDepsArgs;
+              appArgs = {
+                env.${shaVar} = sourceRevision;
+                meta.mainProgram = name;
+              };
+            };
 
-          nativeBuildInputs = with pkgs; [pkg-config makeWrapper copyDesktopItems];
-          buildInputs = gpuiBuildLibs;
-          desktopItems = [gpuiDesktopItem];
-          env.QMT_GIT_SHA = sourceRevision;
-
-          # buildRustPackage always builds `--release`; give it the settings of
-          # the workspace's `release-gpui` profile (size over speed).
-          CARGO_PROFILE_RELEASE_OPT_LEVEL = "z";
-          CARGO_PROFILE_RELEASE_LTO = "fat";
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1";
-          CARGO_PROFILE_RELEASE_PANIC = "abort";
-          CARGO_PROFILE_RELEASE_STRIP = "symbols";
-
-          preBuild = gpuiFontSetup;
-
-          # See qmt below: cargo-auditable fails on this workspace's `dep:` features.
-          auditable = false;
+          # Built with craneLibToolchain (rust-toolchain.toml), which includes
+          # wasm32-unknown-unknown; nixpkgs' rustc has no wasm32 standard library.
           # Tested by .github/workflows/test-gpui.yml (GPUI tests need a display
           # stack the sandbox does not have).
-          doCheck = false;
-          buildPhase = "cargoBuildHook";
-          installPhase = ''
-            runHook preInstall
-            install -Dm755 target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/$cargoBuildType/querymt-gpui $out/bin/querymt-gpui
-            install -Dm644 crates/querymt-gpui/assets/brand/querymt-stencil.svg \
-              $out/share/icons/hicolor/scalable/apps/querymt-gpui.svg
-            runHook postInstall
-          '';
+          querymtGpui = mkCraneApp {
+            craneLib = craneLibToolchain;
+            pname = "querymt-gpui";
+            cargoArgs = "-p querymt-gpui --bin querymt-gpui";
+            # The workspace profile for the desktop app (size over speed), as in
+            # .github/workflows/build.yml.
+            profile = profileFor "release-gpui";
+            depsArgs = {
+              nativeBuildInputs = [pkgs.pkg-config];
+              buildInputs = gpuiBuildLibs;
+              # rustToolchain carries rust-src, so rustc records real std source
+              # paths (`${rustToolchain}/lib/rustlib/src/...`) in panic locations
+              # instead of `/rustc/<hash>/...`. Those strings made the whole
+              # toolchain (~2.3G with rust-docs and gcc) a runtime dependency of
+              # the binary. Remap them (disallowedReferences below fails the build
+              # if a reference comes back). Both steps need the same RUSTFLAGS, or
+              # Cargo recompiles every dependency.
+              RUSTFLAGS = "--remap-path-prefix=${rustToolchain}=/rust-toolchain";
+            };
+            appArgs = {
+              # Hooks only besides pkg-config: other packages here could change
+              # PKG_CONFIG_PATH and make Cargo rebuild the -sys crates.
+              nativeBuildInputs = with pkgs; [pkg-config makeWrapper copyDesktopItems];
+              desktopItems = [gpuiDesktopItem];
+              env.QMT_GIT_SHA = sourceRevision;
+              preBuild = gpuiFontSetup;
+              disallowedReferences = [rustToolchain];
+              doNotPostBuildInstallCargoBinaries = true;
+              installPhaseCommand = ''
+                install -Dm755 "''${CARGO_TARGET_DIR:-target}/${profileDir "release-gpui"}/querymt-gpui" $out/bin/querymt-gpui
+                install -Dm644 crates/querymt-gpui/assets/brand/querymt-stencil.svg \
+                  $out/share/icons/hicolor/scalable/apps/querymt-gpui.svg
+              '';
 
-          # GPUI dlopens Vulkan, Wayland/X11 and xkbcommon at runtime.
-          postFixup = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-            wrapProgram $out/bin/querymt-gpui \
-              --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath gpuiRuntimeLibs}"
-          '';
+              # GPUI dlopens Vulkan, Wayland/X11 and xkbcommon at runtime.
+              postFixup = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+                wrapProgram $out/bin/querymt-gpui \
+                  --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath gpuiRuntimeLibs}"
+              '';
 
-          meta = {
-            description = "QueryMT Desktop: the GPUI desktop client for QueryMT agents";
-            homepage = "https://github.com/querymt/querymt";
-            license = pkgs.lib.licenses.mit;
-            mainProgram = "querymt-gpui";
-            platforms = pkgs.lib.platforms.linux ++ pkgs.lib.platforms.darwin;
+              meta = {
+                description = "QueryMT Desktop: the GPUI desktop client for QueryMT agents";
+                homepage = "https://github.com/querymt/querymt";
+                license = pkgs.lib.licenses.mit;
+                mainProgram = "querymt-gpui";
+                platforms = pkgs.lib.platforms.linux ++ pkgs.lib.platforms.darwin;
+              };
+            };
           };
-        };
 
-        # QueryMT Desktop web: crates/querymt-gpui for wasm32-unknown-unknown with
-        # the release-gpui-web profile, the same steps as
-        # crates/querymt-gpui/web/build.sh --release. qmtcode embeds it for
-        # `--dashboard` (QMT_UI_DIST below).
-        querymtGpuiWeb = toolchainRustPlatform.buildRustPackage {
-          pname = "querymt-gpui-web";
-          version = workspaceCargoToml.workspace.package.version;
-          src = ./.;
-          cargoLock = {
-            lockFile = ./Cargo.lock;
-            allowBuiltinFetchGit = true;
+          # QueryMT Desktop web: crates/querymt-gpui for wasm32-unknown-unknown
+          # with the release-gpui-web profile, the same steps as
+          # crates/querymt-gpui/web/build.sh --release. qmtcode embeds it for
+          # `--dashboard` (QMT_UI_DIST below). The dev build skips wasm-opt.
+          gpuiWebCargoArgs = "-p querymt-gpui --bin querymt-gpui --target wasm32-unknown-unknown";
+          querymtGpuiWeb = mkCraneApp {
+            craneLib = craneLibToolchain;
+            pname = "querymt-gpui-web";
+            cargoArgs = gpuiWebCargoArgs;
+            profile = profileFor "release-gpui-web";
+            appArgs = {
+              nativeBuildInputs = [wasmBindgenCli pkgs.binaryen];
+              preBuild = gpuiFontSetup;
+              doNotPostBuildInstallCargoBinaries = true;
+              buildPhaseCargoCommand =
+                ''
+                  cargoWithProfile build --locked ${gpuiWebCargoArgs}
+                  mkdir -p dist
+                  wasm-bindgen --target web --no-typescript --out-name querymt_gpui --out-dir dist \
+                    "''${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/${profileDir "release-gpui-web"}/querymt-gpui.wasm"
+                ''
+                + pkgs.lib.optionalString (!dev) ''
+                  wasm-opt -Oz --strip-debug --strip-producers \
+                    --enable-threads --enable-bulk-memory --enable-nontrapping-float-to-int \
+                    --enable-sign-ext --enable-mutable-globals --enable-reference-types \
+                    dist/querymt_gpui_bg.wasm -o dist/querymt_gpui_bg.wasm
+                ''
+                + ''
+                  cp crates/querymt-gpui/web/index.html dist/
+                '';
+              installPhaseCommand = ''
+                mkdir -p $out
+                cp -R dist/. $out/
+              '';
+            };
           };
-          nativeBuildInputs = [wasmBindgenCli pkgs.binaryen];
-
-          preBuild = gpuiFontSetup;
-          buildPhase = ''
-            runHook preBuild
-            cargo build --offline --locked -p querymt-gpui --bin querymt-gpui \
-              --target wasm32-unknown-unknown --profile release-gpui-web
-            mkdir -p dist
-            wasm-bindgen --target web --no-typescript --out-name querymt_gpui --out-dir dist \
-              target/wasm32-unknown-unknown/release-gpui-web/querymt-gpui.wasm
-            wasm-opt -Oz --strip-debug --strip-producers \
-              --enable-threads --enable-bulk-memory --enable-nontrapping-float-to-int \
-              --enable-sign-ext --enable-mutable-globals --enable-reference-types \
-              dist/querymt_gpui_bg.wasm -o dist/querymt_gpui_bg.wasm
-            cp crates/querymt-gpui/web/index.html dist/
-            runHook postBuild
-          '';
-          installPhase = ''
-            runHook preInstall
-            mkdir -p $out
-            cp -R dist/. $out/
-            runHook postInstall
-          '';
-          auditable = false;
-          doCheck = false;
-        };
-      in {
-        packages = {
+        in {
           querymt-gpui-web = querymtGpuiWeb;
-          default = self.packages.${system}.qmt;
+          querymt-gpui = querymtGpui;
 
-          qmtcode = pkgs.rustPlatform.buildRustPackage {
+          qmtcode = mkCraneApp {
+            inherit craneLib;
             pname = "qmtcode";
-            version = workspaceCargoToml.workspace.package.version;
-            src = ./.;
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              allowBuiltinFetchGit = true;
-            };
-            cargoBuildFlags = [
-              "-p"
-              "querymt-agent"
-              "--example"
-              "qmtcode"
-              "--features"
-              "dashboard,oauth,zbus-secret-service,systemd-credentials,remote"
-            ];
-            nativeBuildInputs = [
-              pkgs.pkg-config
-              pkgs.cmake
-              pkgs.gnumake
-            ];
-            buildInputs = commonInputs;
-            LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-            BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc.dev}/include";
-            # The dashboard embeds QueryMT Desktop web, built above.
-            QMT_UI_DIST = "${querymtGpuiWeb}";
-            env.QMT_GIT_SHA = sourceRevision;
-            # Use the same bundled native libraries as a direct Cargo build.
-            dontCargoUseSystemLibs = true;
-            # cargo-auditable currently fails on this workspace's `dep:` feature
-            # metadata resolution; we can re-enable it later if embedded
-            # dependency metadata in binaries becomes a requirement.
-            auditable = false;
-            # Temporarily disable checkPhase: the current workspace-level cargo
-            # test/check path is broken for this package in Nix and needs follow-up
-            # to scope/fix checks before re-enabling.
-            doCheck = false;
-            buildPhase = "cargoBuildHook";
-            installPhase = ''
-              runHook preInstall
-              mkdir -p $out/bin
-              install -Dm755 target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/$cargoBuildType/examples/qmtcode $out/bin/qmtcode
-              runHook postInstall
+            cargoArgs = "-p querymt-agent --example qmtcode --features dashboard,oauth,zbus-secret-service,systemd-credentials,remote";
+            profile = profileFor "release";
+            # crane stubs src/ targets only; qmtcode is an auto-discovered
+            # example, so give the dummy workspace a stub for it too. The deps
+            # step then also compiles the dev-dependencies examples link.
+            extraDummyScript = ''
+              mkdir -p $out/crates/agent/examples
+              echo 'fn main() {}' > $out/crates/agent/examples/qmtcode.rs
             '';
-            meta.mainProgram = "qmtcode";
+            depsArgs = cliDepsArgs;
+            appArgs = {
+              # The dashboard embeds QueryMT Desktop web, built above.
+              QMT_UI_DIST = "${querymtGpuiWeb}";
+              env.QMT_GIT_SHA = sourceRevision;
+              doNotPostBuildInstallCargoBinaries = true;
+              installPhaseCommand = ''
+                install -Dm755 "''${CARGO_TARGET_DIR:-target}/${profileDir "release"}/examples/qmtcode" $out/bin/qmtcode
+              '';
+              meta.mainProgram = "qmtcode";
+            };
           };
 
-          qmt = pkgs.rustPlatform.buildRustPackage {
+          qmt = mkCraneApp {
+            inherit craneLib;
             pname = "qmt";
-            version = workspaceCargoToml.workspace.package.version;
-            src = ./.;
-            cargoLock = {
-              lockFile = ./Cargo.lock;
-              allowBuiltinFetchGit = true;
+            cargoArgs = "-p querymt-cli --bin qmt --features zbus-secret-service,systemd-credentials";
+            profile = profileFor "release";
+            depsArgs = cliDepsArgs;
+            appArgs = {
+              env.QMT_GIT_SHA = sourceRevision;
+              meta.mainProgram = "qmt";
             };
-            cargoBuildFlags = [
-              "-p"
-              "querymt-cli"
-              "--bin"
-              "qmt"
-              "--features"
-              "zbus-secret-service,systemd-credentials"
-            ];
-            nativeBuildInputs = [
-              pkgs.pkg-config
-              pkgs.cmake
-              pkgs.gnumake
-            ];
-            buildInputs = commonInputs;
-            LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-            BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.stdenv.cc.libc.dev}/include";
-            env.QMT_GIT_SHA = sourceRevision;
-            # Use bundled AWS-LC, as qmtcode does, rather than requiring a system install.
-            dontCargoUseSystemLibs = true;
-            # cargo-auditable currently fails on this workspace's `dep:` feature
-            # metadata resolution; we can re-enable it later if embedded
-            # dependency metadata in binaries becomes a requirement.
-            auditable = false;
-            # Temporarily disable checkPhase: the current workspace-level cargo
-            # test/check path is broken for this package in Nix and needs follow-up
-            # to scope/fix checks before re-enabling.
-            doCheck = false;
-            buildPhase = "cargoBuildHook";
-            installPhase = ''
-              runHook preInstall
-              mkdir -p $out/bin
-              install -Dm755 target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/$cargoBuildType/qmt $out/bin/qmt
-              runHook postInstall
-            '';
-            meta.mainProgram = "qmt";
           };
 
           qmacp = mkAcpClient {
@@ -418,8 +450,16 @@
             name = "qmcp";
             shaVar = "QMCP_GIT_SHA";
           };
-          querymt-gpui = querymtGpui;
         };
+      in {
+        packages =
+          mkApps false
+          // {
+            default = self.packages.${system}.qmt;
+          };
+
+        # Unoptimized builds for CI checks; see mkApps.
+        legacyPackages.dev = mkApps true;
 
         apps = {
           qmtcode = {
@@ -440,7 +480,7 @@
           };
           querymt-gpui = {
             type = "app";
-            program = "${querymtGpui}/bin/querymt-gpui";
+            program = "${self.packages.${system}.querymt-gpui}/bin/querymt-gpui";
           };
         };
 
