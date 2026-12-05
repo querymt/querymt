@@ -2616,6 +2616,49 @@ mod unsent {
         assert!(detail[0].contains("session busy"), "{detail:?}");
         assert_eq!(take_unsent(cx, &session).as_deref(), Some("retry me"));
     }
+
+    /// A refresh while the prompt was pending dropped its row: the error
+    /// still shows, as a card of its own.
+    #[gpui_kit::test]
+    fn a_failure_after_a_refresh_still_shows_the_error(cx: &mut TestAppContext) {
+        let agent = Agent::new(cx);
+        let session = agent.open(cx, "s");
+        agent.finish_loads(cx);
+        cx.update(|cx| {
+            agent.store.update(cx, |s, cx| {
+                s.send_prompt(&session, "pending".into(), Vec::new(), Delivery::Prompt, cx);
+            })
+        });
+        let prompt = agent
+            .sent(cx)
+            .into_iter()
+            .find(|r| r["method"] == "session/prompt")
+            .expect("a prompt");
+        session.update(cx, |o, cx| o.reload(cx));
+        agent.finish_loads(cx);
+        agent.rpc.handle(
+            &json!({ "id": prompt["id"], "error": { "code": -32000, "message": "boom" } })
+                .to_string(),
+        );
+        cx.run_until_parked();
+        let (title, detail) = failure_card(cx, &session);
+        assert_eq!(title, "Prompt failed");
+        assert_eq!(detail[0], "boom");
+        let cards = session.read_with(cx, |o, _| {
+            o.view
+                .items
+                .iter()
+                .filter(|i| {
+                    matches!(
+                        i.kind,
+                        crate::session::ItemKind::Notice { failure: true, .. }
+                    )
+                })
+                .count()
+        });
+        assert_eq!(cards, 1, "one error card");
+        assert_eq!(take_unsent(cx, &session).as_deref(), Some("pending"));
+    }
 }
 
 /// The first prompt of a new session fails: it goes back to the composer.

@@ -1211,6 +1211,13 @@ impl OpenSession {
         let view = &mut self.view;
         // The outcome goes to the core in order with everything else: the
         // prompt is linked to its echo by id, or marked failed.
+        let failure_cards = |v: &SessionView| {
+            v.items
+                .iter()
+                .filter(|i| matches!(i.kind, super::ItemKind::Notice { failure: true, .. }))
+                .count()
+        };
+        let before = failure_cards(view);
         match &result {
             Ok(v) => view.prompt_completed(
                 Some(client_prompt_id),
@@ -1222,10 +1229,20 @@ impl OpenSession {
             ),
             Err(err) => view.prompt_failed(client_prompt_id, err),
         }
+        // The failed prompt's row shows its error, unless the row is gone
+        // (a refresh while it was pending).
+        let row_shows_error = failure_cards(view) > before;
         view.sync_inputs();
         match &result {
-            // The failed prompt carries the error card; the store adds the
-            // one that explains a used-up limit.
+            // No row shows the error: a card does. (The store adds the card
+            // that explains a used-up limit.)
+            Err(err) if !row_shows_error && limits.is_none() => {
+                let mut detail = vec![err.clone()];
+                if returned {
+                    detail.push(UNSENT_HINT.into());
+                }
+                view.push_failure_card("Prompt failed", detail)
+            }
             Err(_) if returned => view.push_notice(UNSENT_HINT, false),
             Err(_) => {}
             Ok(v) => match v.get("stopReason").and_then(Value::as_str) {
