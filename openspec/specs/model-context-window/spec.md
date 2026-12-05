@@ -30,7 +30,7 @@ When neither is known, the window SHALL be unknown. A reported window of 0 SHALL
 - **THEN** the provider reports no context window and its other capabilities are kept
 
 ### Requirement: llama.cpp fits the model by default
-Unless `fit` is set to `false`, the llama.cpp provider SHALL fit the model to free device memory at load. The fit SHALL pick the context size only when `n_ctx` is not configured; a configured `n_ctx` SHALL be kept. The existing conditions that skip a fit (`n_gpu_layers`, a device placement or `speculative` configured) SHALL still apply.
+Unless `fit` is set to `false`, the llama.cpp provider SHALL fit the model to free device memory at load. The fit SHALL pick the context size only when `n_ctx` is not configured; a configured `n_ctx` SHALL be kept. A fit SHALL be skipped when `n_gpu_layers`, a device placement or a speculative sidecar model (`speculative.model`) is configured. Speculative decoding with bundled MTP tensors SHALL NOT skip the fit.
 
 #### Scenario: Unconfigured model is fitted
 - **WHEN** a llama.cpp model has neither `n_ctx` nor `fit` configured
@@ -45,6 +45,17 @@ Unless `fit` is set to `false`, the llama.cpp provider SHALL fit the model to fr
 #### Scenario: Fit can be turned off
 - **WHEN** a llama.cpp model is configured with `fit = false`
 - **THEN** no fit runs at load
+
+#### Scenario: Bundled MTP model is fitted
+- **WHEN** a llama.cpp model is configured with `speculative = { type = "mtp" }`, no `speculative.model`, and neither `n_ctx` nor `fit`
+- **THEN** the model is fitted to free device memory at load
+- **AND** the fit picks the context size
+- **AND** the provider reports that size as its context window
+
+#### Scenario: Sidecar MTP model skips the fit
+- **WHEN** a llama.cpp model is configured with `speculative = { type = "mtp", model = "/models/draft.gguf" }` and no `n_ctx`
+- **THEN** no fit runs at load
+- **AND** the warning for a missing context size names the configured speculative sidecar as the reason
 
 ### Requirement: llama.cpp context parameters
 The llama.cpp provider SHALL read two parameters that decide its context size:
@@ -179,3 +190,31 @@ A model hosted on a mesh peer SHALL report to the requesting node the context wi
 #### Scenario: Host quota keeps the catalog ceiling
 - **WHEN** a host's provider reports no window, the catalog lists the model with 200,000 tokens, and a peer's request is estimated at 6,000 prompt tokens with a 4,000-token output cap
 - **THEN** the host reserves 10,000 tokens for the request
+
+### Requirement: llama.cpp fit accounts for the MTP draft context
+When a model with bundled MTP speculative decoding is fitted, the fit SHALL count the memory of the MTP draft context next to the target context, so that both fit in free device memory together. The MTP draft context runs on the target model's weights, so the fit SHALL NOT count those weights twice. The fit SHALL measure the target context as MTP generation creates it, with the batch size raised to hold `speculative.n_max` draft tokens plus one and recurrent-state snapshots for each draft token, and `speculative.n_max` SHALL be part of the model cache key so that fits made for different values are not shared.
+
+#### Scenario: Fitted context leaves room for the MTP context
+- **WHEN** a model with bundled MTP tensors is configured with `speculative = { type = "mtp" }` and no `n_ctx`
+- **THEN** the fitted context size is no larger than the size fitted for the same model without `speculative`
+
+#### Scenario: Large draft length is measured
+- **WHEN** a model with bundled MTP is configured with `speculative = { type = "mtp", n_max = 8192 }`
+- **THEN** the fit measures a target context with a batch size of at least 8193 and 8192 recurrent-state snapshots, the same as MTP generation creates, and a model loaded with another `n_max` is not served from this fit's cached load
+
+### Requirement: llama.cpp fit keeps configured load options
+A fit SHALL measure the model as configured: with its `shards`, `load_mode`, `lazy_mode`, configured `override_tensor` entries and MoE cache options. The fit SHALL keep every configured `override_tensor` entry and SHALL still choose the context size when `n_ctx` is not configured. When the model fits only if layers move, the fit SHALL fail, log a warning, and load the model with the configured overrides and llama.cpp's default offload.
+
+#### Scenario: Fit with an override picks a context size
+- **WHEN** a model is configured with `override_tensor = ["per_layer_token_embd=CPU"]`, no `n_ctx`, and fits in free device memory once its context is reduced
+- **THEN** the fit picks the context size
+- **AND** tensors matching `per_layer_token_embd` stay in the CPU buffer type
+
+#### Scenario: Fit that would move layers keeps the overrides
+- **WHEN** a model is configured with `override_tensor = ["per_layer_token_embd=CPU"]` and does not fit in free device memory even at `fit_min_ctx`
+- **THEN** a warning is logged that the fit failed because tensor overrides are configured
+- **AND** the model is loaded with the configured overrides and llama.cpp's default offload
+
+#### Scenario: Fit measures configured shards
+- **WHEN** a split model is configured with `shards` naming an engram file and no `n_ctx`
+- **THEN** the fit measures the first part together with the engram file, not the split parts the shards replace

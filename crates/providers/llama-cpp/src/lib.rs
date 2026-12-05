@@ -19,8 +19,8 @@ mod test_vocab;
 mod tools;
 
 pub use config::{
-    GrammarBackend, LlamaCppConfig, LoraAdapterConfig, LoraScale, LoraScaleError,
-    SpeculativeConfig, SpeculativeType, SplitMode,
+    GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraAdapterConfig, LoraScale,
+    LoraScaleError, SpeculativeConfig, SpeculativeType, SplitMode,
 };
 use provider::LlamaCppProvider;
 
@@ -68,7 +68,7 @@ impl LLMProviderFactory for LlamaCppFactory {
     }
 
     fn from_config(&self, cfg: &str) -> Result<Box<dyn LLMProvider>, LLMError> {
-        let cfg: LlamaCppConfig = serde_json::from_str(cfg)?;
+        let cfg = LlamaCppConfig::from_json(cfg)?;
         let provider = LlamaCppProvider::new_with_cache(cfg, &self.model_cache)?;
         Ok(Box::new(provider))
     }
@@ -76,7 +76,7 @@ impl LLMProviderFactory for LlamaCppFactory {
     fn list_models<'a>(&'a self, cfg: &str) -> Fut<'a, Result<Vec<String>, LLMError>> {
         let cfg = cfg.to_string();
         Box::pin(async move {
-            let cfg: LlamaCppConfig = serde_json::from_str(&cfg).map_err(|err| {
+            let cfg = LlamaCppConfig::from_json(&cfg).map_err(|err| {
                 LLMError::InvalidRequest(format!(
                     "Invalid llama_cpp config for list_models: {}. Expected JSON with at least a 'model' field.",
                     err

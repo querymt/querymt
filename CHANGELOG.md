@@ -4,6 +4,14 @@
 
 ### Changed
 
+- **BREAKING (provider behavior): the llama.cpp provider fits models with bundled
+  MTP speculative decoding to device memory.** `speculative = { type = "mtp" }`
+  without `speculative.model` no longer skips the fit: the fit counts the MTP
+  draft context next to the target, as `llama-server` does. Such models now get
+  a fitted `n_ctx` and offload, report a context window, and run one generation
+  at a time. A `speculative.model` sidecar still skips the fit. Set
+  `fit = false` to restore the previous behaviour.
+
 - **BREAKING (ACP behavior): `/compact` on an empty conversation, or blocked by
   a `pre_compaction` hook, answers with an agent message update, not a
   `notice`.** The update carries `_meta.querymt.slashCommand` (and
@@ -14,6 +22,16 @@
   instead.
 
 ### Added
+
+- **llama.cpp load options.** New `llama_cpp` keys: `load_mode`
+  (`auto|none|mmap|mlock|mmap+mlock|dio`), `lazy_mode` (`on|auto|off`),
+  `override_tensor` (`"<tensor regex>=<buffer type>"`), `shards` (alias `ple`;
+  extra GGUF files, local or Hugging Face files of any extension, loaded with
+  `model`), `moe_cache_mib` and `moe_cache_cpu_share`. `speculative.type` also
+  accepts `draft-mtp`. The fit keeps `override_tensor` entries, and with
+  `shards` only the first part of a split `model` is fetched. All options are
+  optional and default to llama.cpp's behaviour. See
+  `docs/docs/core/available-providers.md`.
 
 - **BREAKING (config): `[agent.vars]` declares your own system prompt variables.**
   A value is a literal string, `{ env = "NAME", default = "..." }`,

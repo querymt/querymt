@@ -10,7 +10,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 mod hf_gguf;
 
-pub use hf_gguf::{HfModelFiles, download_hf_model_sync, resolve_hf_model, split_parts};
+pub use hf_gguf::{
+    HfModelFiles, download_hf_first_part_sync, download_hf_model_sync, resolve_hf_model,
+    split_parts,
+};
 
 /// What follows `<repo>:` in a Hugging Face model reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -532,6 +535,43 @@ pub fn parse_model_ref(input: &str) -> Result<ModelRef, ModelRefError> {
     ))
 }
 
+/// A reference to one file: a local path or a file of a Hugging Face repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileRef {
+    Local(PathBuf),
+    Hf(HfFileRef),
+}
+
+/// Parse a reference to one file of any extension: a local path, `hf:<owner>/<repo>:<path>` or
+/// `<owner>/<repo>:<path>`.
+///
+/// Unlike [`parse_model_ref`], what follows `<repo>:` is always a file path, never a
+/// quantization tag, whatever its extension. It is the reference form for files that are not a
+/// model's weights, such as llama.cpp `--shard` / `--ple` files. A repository without
+/// `:<path>` is an error.
+pub fn parse_file_ref(input: &str) -> Result<FileRef, ModelRefError> {
+    let raw = input.trim();
+    // Paths first, so a `:` inside a local path is not read as `<repo>:<path>`.
+    if raw.starts_with('/') || raw.starts_with('.') || raw.starts_with("\\\\") {
+        return Ok(FileRef::Local(PathBuf::from(raw)));
+    }
+    match parse_model_ref(raw)? {
+        ModelRef::Hf(HfModelRef { repo, selector }) => {
+            let (HfSelector::File(file) | HfSelector::Tag(file)) = selector;
+            if file.trim().is_empty() {
+                return Err(ModelRefError::Invalid(format!(
+                    "a Hugging Face file needs a path: {repo}:<path>"
+                )));
+            }
+            Ok(FileRef::Hf(HfFileRef::new(repo, file)))
+        }
+        ModelRef::HfRepo(repo) => Err(ModelRefError::Invalid(format!(
+            "a Hugging Face file needs a path: {repo}:<path>"
+        ))),
+        ModelRef::LocalPath(path) => Ok(FileRef::Local(path)),
+    }
+}
+
 pub fn canonical_id_from_hf(repo: &str, filename: &str) -> String {
     format!("hf:{repo}:{filename}")
 }
@@ -918,6 +958,56 @@ mod tests {
                 selector: HfSelector::File("Q8_0/X-Q8_0.gguf".to_string()),
             })
         );
+    }
+
+    #[test]
+    fn engram_shard_from_hugging_face_is_accepted() {
+        let file = "engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file";
+        let expected = FileRef::Hf(HfFileRef::new("unsloth/Qwen4-35B-A3B-GGUF", file));
+        // Both spellings name a file, even though the extension is not `.gguf`: with
+        // `parse_model_ref` the second one would be read as a quantization tag.
+        assert_eq!(
+            parse_file_ref(&format!("hf:unsloth/Qwen4-35B-A3B-GGUF:{file}")).unwrap(),
+            expected
+        );
+        assert_eq!(
+            parse_file_ref(&format!("unsloth/Qwen4-35B-A3B-GGUF:{file}")).unwrap(),
+            expected
+        );
+        assert!(matches!(
+            parse_model_ref(&format!("unsloth/Qwen4-35B-A3B-GGUF:{file}")),
+            Ok(ModelRef::Hf(HfModelRef {
+                selector: HfSelector::Tag(_),
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn parse_file_ref_accepts_local_paths() {
+        assert_eq!(
+            parse_file_ref("/models/engram-Q8_0.gguf_file").unwrap(),
+            FileRef::Local(PathBuf::from("/models/engram-Q8_0.gguf_file"))
+        );
+        assert_eq!(
+            parse_file_ref("./engram.bin").unwrap(),
+            FileRef::Local(PathBuf::from("./engram.bin"))
+        );
+    }
+
+    #[test]
+    fn shard_repo_without_path_rejected() {
+        let err = parse_file_ref("unsloth/Qwen4-35B-A3B-GGUF").unwrap_err();
+        assert!(err.to_string().contains(":<path>"), "{err}");
+        assert!(parse_file_ref("unsloth/Qwen4-35B-A3B-GGUF:").is_err());
+        for empty in [
+            "hf:unsloth/Qwen4-35B-A3B-GGUF:",
+            "hf:unsloth/Qwen4-35B-A3B-GGUF: ",
+        ] {
+            let err = parse_file_ref(empty).unwrap_err();
+            assert!(err.to_string().contains(":<path>"), "{empty}: {err}");
+        }
+        assert!(parse_file_ref("").is_err());
     }
 
     #[test]

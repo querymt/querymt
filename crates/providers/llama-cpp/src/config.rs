@@ -11,8 +11,24 @@ pub(crate) const LLAMA_FLASH_ATTN_TYPE_AUTO: i32 = -1;
 pub(crate) const LLAMA_FLASH_ATTN_TYPE_DISABLED: i32 = 0;
 pub(crate) const LLAMA_FLASH_ATTN_TYPE_ENABLED: i32 = 1;
 
+/// Declare `ple` as a property next to `shards`. serde accepts it as an alias, which schemars
+/// does not list, and schema-based pruning drops every key the schema does not list, so a
+/// config that sets only `ple` would lose its shards before it is parsed.
+fn declare_ple_alias(schema: &mut Schema) {
+    let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    if let Some(shards) = properties.get("shards").cloned() {
+        properties.insert("ple".to_owned(), shards);
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(transform = declare_ple_alias)]
 pub struct LlamaCppConfig {
     /// Model reference. Supports local GGUF paths and Hugging Face refs `<repo>:<selector>`.
     pub model: String,
@@ -247,6 +263,181 @@ pub struct LlamaCppConfig {
     /// Changing the adapter paths reloads the model; changing a `scale` does not.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lora: Vec<LoraAdapterConfig>,
+    /// How llama.cpp reads the model file (llama.cpp `--load-mode`):
+    /// `auto`, `none`, `mmap`, `mlock`, `mmap+mlock` or `dio`. Unset keeps
+    /// llama.cpp's default, `auto`. Changing it reloads the model.
+    pub load_mode: Option<LoadMode>,
+    /// On-demand reading of tensors the model architecture marks, such as
+    /// per-layer token embeddings (llama.cpp `--lazy-mode`): `on`, `auto` or
+    /// `off`. Unset keeps llama.cpp's default, `auto`. `on` needs a
+    /// memory-mapped `load_mode` (`mmap`, `mmap+mlock`, or unset). Changing it
+    /// reloads the model.
+    pub lazy_mode: Option<LazyMode>,
+    /// Place tensors in a chosen buffer type (llama.cpp `-ot`). Each entry is
+    /// `"<tensor name regex>=<buffer type>"`, for example
+    /// `"per_layer_token_embd=CPU"`. The regex is searched in tensor names
+    /// (ECMAScript syntax) and the buffer type names a buffer type the devices
+    /// offer. Entries apply in order and the first match wins. Changing the
+    /// list reloads the model.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_override_tensor"
+    )]
+    #[schemars(with = "Vec<String>")]
+    pub override_tensor: Vec<String>,
+    /// Extra GGUF files loaded together with `model`, in order (llama.cpp
+    /// `--shard` / `--ple`; `ple` is accepted as an alias). Each entry is a
+    /// local path or a Hugging Face file ref `hf:<owner>/<repo>:<path>` /
+    /// `<owner>/<repo>:<path>` of any extension; it is never read as a
+    /// quantization tag. With shards, only the first part of a split `model`
+    /// is fetched and loaded, followed by exactly these files. Changing the
+    /// list reloads the model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", alias = "ple")]
+    pub shards: Vec<String>,
+    /// GPU cache, in MiB, for MoE expert weights kept in host memory (llama.cpp
+    /// `--moe-cache-mib`). Split among devices like the layers. Unset
+    /// disables it. Applies to the target model's contexts only. Experimental
+    /// upstream.
+    pub moe_cache_mib: Option<u32>,
+    /// Share, 0.0 to 1.0, of MoE cache misses computed on the CPU instead of
+    /// uploaded (llama.cpp `--moe-cache-cpu-share`). Unset keeps llama.cpp's
+    /// default. Experimental upstream.
+    pub moe_cache_cpu_share: Option<f32>,
+}
+
+/// How llama.cpp reads the model file. See [`LlamaCppConfig::load_mode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub enum LoadMode {
+    /// Let llama.cpp choose from the device capabilities.
+    #[serde(rename = "auto")]
+    Auto,
+    /// Read the file into memory.
+    #[serde(rename = "none")]
+    None,
+    /// Memory-map the file.
+    #[serde(rename = "mmap")]
+    Mmap,
+    /// Keep the model in RAM.
+    #[serde(rename = "mlock")]
+    Mlock,
+    /// Memory-map the file and keep it in RAM.
+    #[serde(rename = "mmap+mlock")]
+    MmapMlock,
+    /// Use direct I/O if available.
+    #[serde(rename = "dio")]
+    Dio,
+}
+
+impl LoadMode {
+    const NAMES: &'static str = "auto, none, mmap, mlock, mmap+mlock, dio";
+
+    /// Whether the model file is memory-mapped in this mode (`auto` maps where it can).
+    pub(crate) fn maps_the_file(self) -> bool {
+        matches!(self, Self::Auto | Self::Mmap | Self::MmapMlock)
+    }
+}
+
+impl<'de> Deserialize<'de> for LoadMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.as_str() {
+            "auto" => Self::Auto,
+            "none" => Self::None,
+            "mmap" => Self::Mmap,
+            "mlock" => Self::Mlock,
+            "mmap+mlock" => Self::MmapMlock,
+            "dio" => Self::Dio,
+            other => {
+                return Err(serde::de::Error::custom(format!(
+                    "invalid load_mode `{other}`: expected one of {}",
+                    Self::NAMES
+                )));
+            }
+        })
+    }
+}
+
+impl From<LoadMode> for llama_cpp_2::model::params::LlamaLoadMode {
+    fn from(mode: LoadMode) -> Self {
+        match mode {
+            LoadMode::Auto => Self::Auto,
+            LoadMode::None => Self::None,
+            LoadMode::Mmap => Self::Mmap,
+            LoadMode::Mlock => Self::Mlock,
+            LoadMode::MmapMlock => Self::MmapMlock,
+            LoadMode::Dio => Self::DirectIo,
+        }
+    }
+}
+
+/// On-demand reading of marked tensors. See [`LlamaCppConfig::lazy_mode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub enum LazyMode {
+    /// Always read whole tensors up front.
+    #[serde(rename = "off")]
+    Off,
+    /// Lazy only for marked tensors larger than 4 GiB (llama.cpp default).
+    #[serde(rename = "auto")]
+    Auto,
+    /// Read the rows of marked tensors on demand.
+    #[serde(rename = "on")]
+    On,
+}
+
+impl<'de> Deserialize<'de> for LazyMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.as_str() {
+            "off" => Self::Off,
+            "auto" => Self::Auto,
+            "on" => Self::On,
+            other => {
+                return Err(serde::de::Error::custom(format!(
+                    "invalid lazy_mode `{other}`: expected one of on, auto, off"
+                )));
+            }
+        })
+    }
+}
+
+impl From<LazyMode> for llama_cpp_2::model::params::LlamaLazyMode {
+    fn from(mode: LazyMode) -> Self {
+        match mode {
+            LazyMode::Off => Self::Off,
+            LazyMode::Auto => Self::Auto,
+            LazyMode::On => Self::On,
+        }
+    }
+}
+
+/// Split `"<pattern>=<buffer type>"` entries at the last `=` (a regex may contain `=`, a buffer
+/// type name never does). The error names the entry as `override_tensor[<i>]`.
+pub(crate) fn parse_override_tensor(entries: &[String]) -> Result<Vec<(String, String)>, String> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            let (pattern, buffer) = entry.rsplit_once('=').ok_or_else(|| {
+                format!("override_tensor[{i}] `{entry}` must be `<pattern>=<buffer type>`")
+            })?;
+            if pattern.is_empty() || buffer.is_empty() {
+                return Err(format!(
+                    "override_tensor[{i}] `{entry}` must be `<pattern>=<buffer type>` with a \
+                     non-empty pattern and buffer type"
+                ));
+            }
+            Ok((pattern.to_owned(), buffer.to_owned()))
+        })
+        .collect()
+}
+
+fn deserialize_override_tensor<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    let entries = Vec::<String>::deserialize(deserializer)?;
+    parse_override_tensor(&entries).map_err(serde::de::Error::custom)?;
+    Ok(entries)
 }
 
 /// Strength of a LoRA adapter: any finite `f32`. `0` disables the adapter and
@@ -411,6 +602,54 @@ impl LlamaCppConfig {
     }
 }
 
+impl LlamaCppConfig {
+    /// Parse a JSON config. Beyond serde's checks, `shards` and its alias `ple` together are
+    /// rejected here: serde folds an alias into its field and cannot name both.
+    pub(crate) fn from_json(raw: &str) -> Result<Self, querymt::error::LLMError> {
+        let value: serde_json::Value = serde_json::from_str(raw)?;
+        if let Some(map) = value.as_object()
+            && map.contains_key("shards")
+            && map.contains_key("ple")
+        {
+            return Err(querymt::error::LLMError::InvalidRequest(
+                "`shards` and `ple` are the same option: set only one of them".to_owned(),
+            ));
+        }
+        Ok(serde_json::from_value(value)?)
+    }
+
+    /// Checks that need no network, disk or backend. They run before anything is downloaded.
+    pub(crate) fn validate_load_options(&self) -> Result<(), querymt::error::LLMError> {
+        let invalid = |msg: String| querymt::error::LLMError::InvalidRequest(msg);
+        // A config parsed from JSON is checked while deserializing; one built in code is not.
+        parse_override_tensor(&self.override_tensor).map_err(invalid)?;
+        if let Some(speculative) = &self.speculative {
+            speculative.params().map_err(invalid)?;
+        }
+        if self.lazy_mode == Some(LazyMode::On)
+            && let Some(mode) = self.load_mode
+            && !mode.maps_the_file()
+        {
+            return Err(invalid(format!(
+                "lazy_mode = \"on\" needs a memory-mapped load_mode: on-demand reading \
+                 requires `mmap`, `mmap+mlock` or `auto`, but load_mode is {}",
+                serde_json::to_value(mode)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default()
+            )));
+        }
+        if let Some(share) = self.moe_cache_cpu_share
+            && !(share.is_finite() && (0.0..=1.0).contains(&share))
+        {
+            return Err(invalid(format!(
+                "moe_cache_cpu_share must be between 0.0 and 1.0, got {share}"
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// How a model is distributed across devices. See [`LlamaCppConfig::split_mode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -452,6 +691,8 @@ pub enum GrammarBackend {
 #[serde(rename_all = "kebab-case")]
 pub enum SpeculativeType {
     /// Multi-token prediction using bundled tensors or a sidecar model.
+    /// `draft-mtp` is llama.cpp's `--spec-type` spelling.
+    #[serde(alias = "draft-mtp")]
     Mtp,
 }
 
@@ -562,7 +803,10 @@ pub enum FlashAttentionPolicy {
 
 #[cfg(test)]
 mod tests {
-    use super::{GrammarBackend, LlamaCppConfig, LoraScale, SpeculativeConfig, SpeculativeType};
+    use super::{
+        GrammarBackend, LazyMode, LlamaCppConfig, LoadMode, LoraScale, SpeculativeConfig,
+        SpeculativeType,
+    };
 
     fn parse_json(lora: &str) -> Result<LlamaCppConfig, serde_json::Error> {
         serde_json::from_str(&format!(r#"{{"model": "m.gguf", "lora": {lora}}}"#))
@@ -708,6 +952,281 @@ lora = [{ path = "/models/style-lora.gguf", scale = 0.8 }]
         assert_eq!(schemaless.effective_thinking_budget(), Some(128));
     }
 
+    /// Keep in sync with the "Load options" section of
+    /// `docs/docs/core/available-providers.md`.
+    const DOCUMENTED_LOAD_OPTIONS_EXAMPLE: &str = r#"
+model = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL"
+speculative = { type = "draft-mtp", n_max = 2 }
+override_tensor = ["per_layer_token_embd=CPU"]
+load_mode = "mmap"
+lazy_mode = "on"
+shards = ["hf:unsloth/Qwen4-35B-A3B-GGUF:engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"]
+moe_cache_mib = 4096
+"#;
+
+    #[test]
+    fn documented_load_options_example_parses() {
+        let cfg: LlamaCppConfig = toml::from_str(DOCUMENTED_LOAD_OPTIONS_EXAMPLE).unwrap();
+        assert_eq!(cfg.load_mode, Some(LoadMode::Mmap));
+        assert_eq!(cfg.lazy_mode, Some(LazyMode::On));
+        assert_eq!(cfg.override_tensor, ["per_layer_token_embd=CPU"]);
+        assert_eq!(
+            cfg.shards,
+            ["hf:unsloth/Qwen4-35B-A3B-GGUF:engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"]
+        );
+        assert_eq!(cfg.moe_cache_mib, Some(4096));
+        let speculative = cfg.speculative.as_ref().unwrap();
+        assert_eq!(speculative.kind, SpeculativeType::Mtp);
+        assert_eq!(speculative.n_max, Some(2));
+        // The documented values pass the checks that run before any download.
+        cfg.validate_load_options().unwrap();
+
+        let docs = include_str!("../../../../docs/docs/core/available-providers.md");
+        for line in DOCUMENTED_LOAD_OPTIONS_EXAMPLE.trim().lines() {
+            assert!(
+                docs.contains(line),
+                "the docs example drifted from DOCUMENTED_LOAD_OPTIONS_EXAMPLE: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn documented_load_options_are_in_the_option_table() {
+        let docs = include_str!("../../../../docs/docs/core/available-providers.md");
+        for key in [
+            "load_mode",
+            "lazy_mode",
+            "override_tensor",
+            "shards",
+            "moe_cache_mib",
+            "moe_cache_cpu_share",
+        ] {
+            assert!(
+                docs.contains(&format!("| `{key}` |")),
+                "`{key}` is missing from the option table"
+            );
+        }
+        assert!(docs.contains("`fit = false`") && docs.contains("speculative.model"));
+    }
+
+    fn parse(extra: &str) -> Result<LlamaCppConfig, serde_json::Error> {
+        serde_json::from_str(&format!(r#"{{"model": "m.gguf", {extra}}}"#))
+    }
+
+    #[test]
+    fn load_mode_unset_keeps_the_llama_cpp_default() {
+        let cfg: LlamaCppConfig = serde_json::from_str(r#"{"model": "m.gguf"}"#).unwrap();
+        assert_eq!(cfg.load_mode, None);
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert!(json.get("load_mode").is_none_or(serde_json::Value::is_null));
+    }
+
+    #[test]
+    fn load_mode_with_mlock_spelling_is_accepted() {
+        let cfg = parse(r#""load_mode": "mmap+mlock""#).unwrap();
+        assert_eq!(cfg.load_mode, Some(LoadMode::MmapMlock));
+        for (name, mode) in [
+            ("auto", LoadMode::Auto),
+            ("none", LoadMode::None),
+            ("mmap", LoadMode::Mmap),
+            ("mlock", LoadMode::Mlock),
+            ("dio", LoadMode::Dio),
+        ] {
+            let cfg = parse(&format!(r#""load_mode": "{name}""#)).unwrap();
+            assert_eq!(cfg.load_mode, Some(mode), "{name}");
+        }
+        // The spelling survives a round trip.
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["load_mode"], "mmap+mlock");
+    }
+
+    #[test]
+    fn unknown_load_mode_rejected() {
+        let err = parse(r#""load_mode": "fast""#).unwrap_err().to_string();
+        for expected in [
+            "load_mode",
+            "fast",
+            "auto",
+            "none",
+            "mmap",
+            "mlock",
+            "mmap+mlock",
+            "dio",
+        ] {
+            assert!(err.contains(expected), "missing {expected:?} in {err}");
+        }
+    }
+
+    #[test]
+    fn lazy_mode_unset_keeps_the_llama_cpp_default() {
+        let cfg: LlamaCppConfig = serde_json::from_str(r#"{"model": "m.gguf"}"#).unwrap();
+        assert_eq!(cfg.lazy_mode, None);
+        for (name, mode) in [
+            ("on", LazyMode::On),
+            ("auto", LazyMode::Auto),
+            ("off", LazyMode::Off),
+        ] {
+            let cfg = parse(&format!(r#""lazy_mode": "{name}""#)).unwrap();
+            assert_eq!(cfg.lazy_mode, Some(mode), "{name}");
+        }
+    }
+
+    #[test]
+    fn unknown_lazy_mode_rejected() {
+        let err = parse(r#""lazy_mode": "yes""#).unwrap_err().to_string();
+        for expected in ["lazy_mode", "yes", "on", "auto", "off"] {
+            assert!(err.contains(expected), "missing {expected:?} in {err}");
+        }
+    }
+
+    #[test]
+    fn override_entry_without_separator_rejected() {
+        let err = parse(r#""override_tensor": ["per_layer_token_embd"]"#)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("override_tensor[0]") && err.contains("<pattern>=<buffer type>"),
+            "{err}"
+        );
+        // The index names the offending entry.
+        let err = parse(r#""override_tensor": ["a=CPU", "b"]"#)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("override_tensor[1]"), "{err}");
+        for bad in ["=CPU", "x="] {
+            let err = parse(&format!(r#""override_tensor": ["{bad}"]"#))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("override_tensor[0]"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn override_entries_split_at_the_last_separator() {
+        let cfg =
+            parse(r#""override_tensor": ["per_layer_token_embd=CPU", "blk\\.(?=0)\\..*=CUDA0"]"#)
+                .unwrap();
+        assert_eq!(
+            super::parse_override_tensor(&cfg.override_tensor).unwrap(),
+            vec![
+                ("per_layer_token_embd".to_owned(), "CPU".to_owned()),
+                ("blk\\.(?=0)\\..*".to_owned(), "CUDA0".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn override_omitted_changes_no_placement() {
+        let cfg: LlamaCppConfig = serde_json::from_str(r#"{"model": "m.gguf"}"#).unwrap();
+        assert!(cfg.override_tensor.is_empty());
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert!(json.get("override_tensor").is_none());
+    }
+
+    #[test]
+    fn ple_alias_is_accepted() {
+        let cfg = parse(r#""ple": ["/models/engram-Q8_0.gguf_file"]"#).unwrap();
+        assert_eq!(cfg.shards, ["/models/engram-Q8_0.gguf_file"]);
+        let cfg = parse(r#""shards": ["/models/engram-Q8_0.gguf_file"]"#).unwrap();
+        assert_eq!(cfg.shards, ["/models/engram-Q8_0.gguf_file"]);
+    }
+
+    #[test]
+    fn ple_survives_schema_pruning() {
+        // Schema-based pruning (`querymt::provider_config::prune_config_by_schema`) keeps only
+        // the keys listed under the schema's `properties`.
+        let schema = serde_json::to_value(schemars::schema_for!(LlamaCppConfig)).unwrap();
+        let properties = schema["properties"].as_object().expect("properties");
+        assert!(properties.contains_key("shards"));
+        assert_eq!(
+            properties.get("ple"),
+            properties.get("shards"),
+            "`ple` is declared like `shards`, so pruning keeps it"
+        );
+    }
+
+    #[test]
+    fn override_tensor_built_in_code_is_validated() {
+        let cfg = LlamaCppConfig {
+            model: "m.gguf".into(),
+            override_tensor: vec!["a=CPU".into(), "missing_buffer_type".into()],
+            ..LlamaCppConfig::default()
+        };
+        let err = cfg.validate_load_options().unwrap_err().to_string();
+        assert!(err.contains("override_tensor[1]"), "{err}");
+        let cfg = LlamaCppConfig {
+            override_tensor: vec!["a=CPU".into()],
+            ..cfg
+        };
+        assert!(cfg.validate_load_options().is_ok());
+    }
+
+    #[test]
+    fn moe_cache_unset_is_disabled() {
+        let cfg: LlamaCppConfig = serde_json::from_str(r#"{"model": "m.gguf"}"#).unwrap();
+        assert_eq!(cfg.moe_cache_mib, None);
+        assert_eq!(cfg.moe_cache_cpu_share, None);
+        let cfg = parse(r#""moe_cache_mib": 4096, "moe_cache_cpu_share": 0.5"#).unwrap();
+        assert_eq!(cfg.moe_cache_mib, Some(4096));
+        assert_eq!(cfg.moe_cache_cpu_share, Some(0.5));
+        // Negative and non-integer sizes are not accepted.
+        assert!(parse(r#""moe_cache_mib": -1"#).is_err());
+        assert!(parse(r#""moe_cache_mib": 1.5"#).is_err());
+    }
+
+    #[test]
+    fn draft_mtp_spelling_selects_mtp() {
+        let cfg = parse(r#""speculative": {"type": "draft-mtp", "n_max": 2}"#).unwrap();
+        let spec = cfg.speculative.unwrap();
+        assert_eq!(spec.kind, SpeculativeType::Mtp);
+        assert_eq!(spec.n_max, Some(2));
+        let cfg = parse(r#""speculative": {"type": "mtp"}"#).unwrap();
+        assert_eq!(cfg.speculative.unwrap().kind, SpeculativeType::Mtp);
+    }
+
+    #[test]
+    fn load_option_checks_run_without_a_backend() {
+        let lazy_on = |load: &str| {
+            let load = if load.is_empty() {
+                String::new()
+            } else {
+                format!(r#", "load_mode": "{load}""#)
+            };
+            let cfg = parse(&format!(r#""lazy_mode": "on"{load}"#)).unwrap();
+            cfg.validate_load_options()
+        };
+        for ok in ["", "auto", "mmap", "mmap+mlock"] {
+            assert!(lazy_on(ok).is_ok(), "{ok}");
+        }
+        for bad in ["none", "mlock", "dio"] {
+            let err = lazy_on(bad).unwrap_err().to_string();
+            assert!(
+                err.contains("lazy_mode") && err.contains("load_mode") && err.contains(bad),
+                "{bad}: {err}"
+            );
+        }
+        for share in ["1.5", "-0.1"] {
+            let cfg = parse(&format!(r#""moe_cache_cpu_share": {share}"#)).unwrap();
+            let err = cfg.validate_load_options().unwrap_err().to_string();
+            assert!(
+                err.contains("moe_cache_cpu_share") && err.contains("0.0") && err.contains("1.0"),
+                "{err}"
+            );
+        }
+        let cfg = parse(r#""moe_cache_cpu_share": 1.0"#).unwrap();
+        assert!(cfg.validate_load_options().is_ok());
+    }
+
+    #[test]
+    fn shards_and_ple_together_are_rejected_at_parse() {
+        let err =
+            LlamaCppConfig::from_json(r#"{"model": "m.gguf", "shards": ["a"], "ple": ["b"]}"#)
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("shards") && err.contains("ple"), "{err}");
+        assert!(LlamaCppConfig::from_json(r#"{"model": "m.gguf", "ple": ["b"]}"#).is_ok());
+    }
+
     fn config(n_max: u32, n_min: u32, p_min: f32) -> SpeculativeConfig {
         SpeculativeConfig {
             kind: SpeculativeType::Mtp,
@@ -747,5 +1266,27 @@ lora = [{ path = "/models/style-lora.gguf", scale = 0.8 }]
         assert_eq!(cfg.fit, Some(true));
         assert_eq!(cfg.fit_min_ctx, Some(8192));
         assert_eq!(cfg.fit_margin_mib, Some(2048));
+    }
+
+    #[test]
+    fn speculative_settings_are_checked_without_a_backend() {
+        // `validate_load_options` runs before anything is downloaded.
+        let invalid = |n_max, n_min, p_min| {
+            let cfg = LlamaCppConfig {
+                model: "m.gguf".into(),
+                speculative: Some(config(n_max, n_min, p_min)),
+                ..LlamaCppConfig::default()
+            };
+            cfg.validate_load_options()
+        };
+        assert!(invalid(3, 0, 0.0).is_ok());
+        for (n_max, n_min, p_min) in [(0, 0, 0.0), (3, 4, 0.0), (3, 0, 1.5)] {
+            let err = invalid(n_max, n_min, p_min).unwrap_err();
+            assert!(
+                matches!(err, querymt::error::LLMError::InvalidRequest(_)),
+                "{err:?}"
+            );
+            assert!(err.to_string().contains("n_max > 0"), "{err}");
+        }
     }
 }

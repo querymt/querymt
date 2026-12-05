@@ -11,14 +11,14 @@
 #              has the repository knowledge tools and gets orientation cards.
 #
 # The orchestrator merges the result with `accept_delegation_result`, which
-# always asks the user first (`always_ask` below).
+# asks the user first (`ask` below); "Allow for this session" is offered.
 #
 # Work is chunked by context budget, not by plan section: each coder gets all
 # remaining task groups, stops at its context warning (30%) and leaves a handoff
 # note for the next coder. Deviations from the plan go into a ledger
 # (`openspec/changes/<change>/deviations.md`) that the reviewer rules on; a merge
 # needs a PASS verdict with no open entry.
-#
+#lw
 # Notes:
 # - Commit the change directory (and any edits to files the work touches) before
 #   starting: a merge that touches a file with uncommitted edits is refused.
@@ -85,9 +85,10 @@ system = [
 ]
 parameters = { reasoning_effort = "high" }
 
-# Every merge asks the user, on every call.
+# Merges ask the user once per session ("Allow for this session" is offered).
+# Use `always_ask` instead to prompt on every call.
 [agent.permissions]
-always_ask = ["accept_delegation_result"]
+ask = ["accept_delegation_result"]
 
 [agent.delegation]
 wait_policy = "all"

@@ -5,7 +5,6 @@ use crate::lora::{Models, new_target_context};
 use crate::response::GenerationTermination;
 use crate::tools::sampler::{ConstrainedSampler, SamplingParams, build_standard_sampler};
 use llama_cpp_2::context::LlamaContext;
-use llama_cpp_2::context::params::{LlamaContextParams, LlamaContextType};
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::speculative::MtpSpeculative;
@@ -54,11 +53,13 @@ fn validate_models(target: &LlamaModel, draft: &LlamaModel) -> Result<(), LLMErr
                 .into(),
         ));
     }
-    if draft.n_embd_out() != target.n_embd() {
+    // Compare output widths on both sides, as llama.cpp does: models with hyper-connections
+    // (Qwen4) have `n_embd_out` larger than `n_embd`.
+    if draft.n_embd_out() != target.n_embd_out() {
         return Err(LLMError::InvalidRequest(format!(
             "MTP draft embedding width {} does not match target width {}",
             draft.n_embd_out(),
-            target.n_embd()
+            target.n_embd_out()
         )));
     }
     if !std::ptr::eq(target, draft) && draft.n_vocab() != target.n_vocab() {
@@ -119,34 +120,19 @@ pub(crate) fn run_mtp(
     let n_ctx = NonZeroU32::new(n_ctx_raw)
         .ok_or_else(|| LLMError::InvalidRequest("n_ctx must be greater than zero".into()))?;
     let settings = ContextSettings::from_config(cfg);
-    let n_batch = settings
-        .n_batch(n_ctx.get())
-        .max(spec_params.n_max as u32 + 1);
-    let n_ubatch = settings.n_ubatch(n_batch, false);
-
-    let mut target_params = LlamaContextParams::default()
-        .with_n_ctx(Some(n_ctx))
-        .with_n_batch(n_batch)
-        .with_n_ubatch(n_ubatch)
-        .with_n_rs_seq(spec_params.n_max as u32);
+    // The memory fit measures the same target context (`ContextSettings::mtp_target_params`).
+    let mut target_params = settings.mtp_target_params(n_ctx, spec_params.n_max as u32)?;
+    let n_batch = target_params.n_batch();
     if let Some(n) = cfg.n_threads {
         target_params = target_params.with_n_threads(n);
     }
     if let Some(n) = cfg.n_threads_batch {
         target_params = target_params.with_n_threads_batch(n);
     }
-    target_params = settings.apply(target_params)?;
 
     // The draft context intentionally does not inherit target KV quantization,
     // flash-attention, or recurrent snapshots.
-    let mut draft_params = LlamaContextParams::default()
-        .with_n_ctx(Some(n_ctx))
-        .with_n_batch(n_batch)
-        .with_n_ubatch(n_ubatch)
-        .with_n_rs_seq(0)
-        .with_swa_full(false)
-        .with_context_type(LlamaContextType::Mtp)
-        .with_no_perf(false);
+    let mut draft_params = settings.mtp_draft_params(Some(n_ctx), n_batch);
     if let Some(n) = cfg.n_threads {
         draft_params = draft_params.with_n_threads(n);
     }

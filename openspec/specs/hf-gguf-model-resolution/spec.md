@@ -45,7 +45,7 @@ For a tag reference the provider SHALL ask Hugging Face which GGUF file the tag 
 - **THEN** the sidecar file is the one Hugging Face names for `Q8_0` in `owner/draft-GGUF`
 
 ### Requirement: Split models are fetched whole
-When the file of a resolved tag or of an explicit reference is named `<name>-<i>-of-<n>.gguf` with five-digit `<i>` and `<n>`, the provider SHALL fetch all `<n>` parts `<name>-00001-of-<n>.gguf` to `<name>-<n>-of-<n>.gguf` from the same folder at one repository commit, and SHALL load the model from the first part. A file without that suffix SHALL be fetched alone. A part that cannot be fetched SHALL fail the load with an error naming that part.
+When the file of a resolved tag or of an explicit reference is named `<name>-<i>-of-<n>.gguf` with five-digit `<i>` and `<n>`, the provider SHALL fetch all `<n>` parts `<name>-00001-of-<n>.gguf` to `<name>-<n>-of-<n>.gguf` from the same folder at one repository commit, and SHALL load the model from the first part, unless `shards` is set. A file without that suffix SHALL be fetched alone. A part that cannot be fetched SHALL fail the load with an error naming that part.
 
 #### Scenario: Resolved split model fetches every part
 - **WHEN** a tag resolves to `UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf`
@@ -122,3 +122,14 @@ The cached GGUF models offered for `llama_cpp` and `mistralrs` providers SHALL i
 #### Scenario: Split model reports its quantization
 - **WHEN** the cached file is `Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf`
 - **THEN** its entry reports quantization `Q5_K_M` and family `Qwen4-35B-A3B-UD`
+
+### Requirement: Shards limit the split parts fetched for a model
+When the llama-cpp provider has a non-empty `shards`, it SHALL fetch only the first part of a split `model`, located as in "Split models are fetched whole" from the same folder and commit. Every other file it loads SHALL come from `shards`. A first part that cannot be fetched SHALL fail the load with an error naming that part.
+
+#### Scenario: Shards replace the later split parts
+- **WHEN** a tag resolves to `UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf` and `shards` names `engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file` from the same repository
+- **THEN** only `…-00001-of-00002.gguf` and the engram file are fetched, and `…-00002-of-00002.gguf` is not fetched
+
+#### Scenario: Shards with a reference to a later part fetch the first part
+- **WHEN** `model = "hf:owner/repo-GGUF:Q8_0/model-Q8_0-00002-of-00003.gguf"` and a non-empty `shards` are configured
+- **THEN** only `Q8_0/model-Q8_0-00001-of-00003.gguf` is fetched for `model`, and the model is loaded from it followed by the shards
