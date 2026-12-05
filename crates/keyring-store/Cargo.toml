@@ -26,7 +26,7 @@ windows-native-keyring-store.workspace = true
 dirs.workspace = true
 linux-keyutils-keyring-store.workspace = true
 secret-service = { workspace = true, optional = true }
-zbus = { version = "5", optional = true }
+zbus = { version = "6", optional = true }
 async-io = { version = "2", optional = true }
 futures-lite = { version = "2", optional = true }
 serde_json = { workspace = true, optional = true }
