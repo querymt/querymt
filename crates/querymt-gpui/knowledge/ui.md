@@ -67,6 +67,13 @@ Two panes showing the same session share the `OpenSession` and nothing else.
   (collapsed tool/reasoning rows, smaller output caps, hover actions, a one-line composer,
   no usage ring, details or options panel). Density changes defaults and limits; there is
   no separate row code and no trait over the host.
+- The composer's line limits come from `Density::composer_lines()`, except that a host
+  showing the input alone as a bar calls `set_composer_bar(bar, bar_max_lines, cx)`: one
+  line at rest, growing to `bar_max_lines` (the quick panel sizes it to the room its window
+  has, see `quick-panel.md`). Corner radii of the composer, user bubble and tool rows are
+  `Density::composer_radius`, `bubble_radius` and `chip_radius`; Compact takes
+  `HUD_SURFACE_RADIUS` (12) and `HUD_CONTROL_RADIUS` (8) so it stays concentric with the
+  quick panel.
 - Pending request cards (permission, elicitation) stack above the composer in one column
   (`request-cards-{session key}`, an own smooth-scroll region that occludes the wheel). The
   column is capped at `REQUEST_CARDS_MAX_FRACTION` (0.5) of the window height
