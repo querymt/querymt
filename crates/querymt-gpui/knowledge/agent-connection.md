@@ -2,8 +2,8 @@
 id: gpui-agent-connection
 title: Agent connections, RPC routing and the store
 description: How AgentsStore connects to an agent (transport, initialize, generations, reconnect), routes inbound JSON-RPC, handles permission and elicitation requests, and persists configs, prefs and saved MCP servers.
-tags: store, connection, transport, rpc, websocket, acp, reconnect, generation, notifications, requests, permission, elicitation, prefs, persistence, state.json
-knowledge_paths: ["crates/querymt-gpui/src/store.rs", "crates/querymt-gpui/src/store/*.rs", "crates/querymt-gpui/src/transport.rs", "crates/querymt-gpui/src/rpc.rs", "crates/querymt-gpui/src/rpc_log.rs"]
+tags: store, connection, transport, rpc, websocket, acp, reconnect, generation, notifications, requests, permission, elicitation, prefs, persistence, state.json, mesh, bundled qmtcode
+knowledge_paths: ["crates/querymt-gpui/src/store.rs", "crates/querymt-gpui/src/store/*.rs", "crates/querymt-gpui/src/transport.rs", "crates/querymt-gpui/src/local_agent.rs", "crates/querymt-gpui/src/rpc.rs", "crates/querymt-gpui/src/rpc_log.rs"]
 knowledge_sources: ["crates/querymt-gpui/src/store.rs#AgentsStore::connect", "crates/querymt-gpui/src/store.rs#AgentsStore::on_incoming", "crates/querymt-gpui/src/store.rs#AgentsStore::fail", "crates/querymt-gpui/src/transport.rs", "crates/querymt-gpui/src/rpc.rs"]
 ---
 
@@ -123,7 +123,28 @@ secrets (`forget_mcp_servers`) and sets the usage data choice back to not asked.
 `None` (`usage_data::after_load`; [updates.md](updates.md#usage-data)).
 First-run seeds (`seed_configs`): `--agent host:port` / `QMT_AGENT` adds a WebSocket agent;
 `qmtcode` on `PATH` adds "Local qmtcode" (`qmtcode --acp`); on the web, the serving origin's
-`/acp/ws` or `?agent=`.
+`/acp/ws` or `?agent=`. A seed is skipped when a saved agent has the same id or the same
+endpoint; local command lines are compared without `--mesh` (`same_endpoint`), so turning
+mesh on never seeds a second local agent.
+
+## The mesh switch of the bundled agent
+
+`qmtcode` only reports `features.mesh` while it runs with `--mesh`, so the Mesh page's
+"Turn mesh on" / "Turn mesh off" is the command line: `store/mesh_toggle.rs` rewrites it
+and restarts the agent (`stop_process`, wait for the child to exit so the new one takes
+over its mesh identity and `~/.qmt/mesh_state.json`, then `connect`). It is offered for
+the **bundled** copy only (`local_agent::bundled_available`: the copy shipped with the app
+is the one known to be built with the `remote` feature) and only for the plain form the
+app itself writes, `qmtcode --acp [--mesh]` with no quoting
+(`local_agent::mesh_state`). A command line of the user's own (`--mesh=addr`,
+`--mesh-join`, `--mesh-peer`, `--acp-ws`, a WebSocket agent) is never rewritten; the page
+says to change it on the Agents page. While the agent is restarting, the page belongs to
+the switch (`AgentsStore::mesh_restart`): a spinner, then, if the agent cannot start
+again, its failure with "Start without mesh", "Try again" and "Dismiss". The switch is
+over once the agent initializes (`mesh_restart_done` in `connect`). Open sessions of that
+agent lose their live connection, so the page confirms the restart first
+(`open_session_count`, `ui/mesh.rs` → the dialog in `ui/agents.rs`). Native only: the
+browser starts no processes.
 
 ## Files
 
@@ -139,6 +160,7 @@ First-run seeds (`seed_configs`): `--agent host:port` / `QMT_AGENT` adds a WebSo
 | `../src/store/plans.rs` | Plans (todo lists) of listed sessions without opening them. |
 | `../src/store/pins.rs` | Live pin changes from other clients. |
 | `../src/store/mesh_live.rs` | Mesh join/peer-expired handling. |
+| `../src/store/mesh_toggle.rs` | The Mesh page's mesh switch of the bundled agent: `--mesh` in the command line, and the restart it needs. |
 | `../src/store/mcp_notice.rs` | MCP servers a session had to skip, with the agent's `kind` (sign-in missing, connect failed, remote session). |
 | `../src/store/mcp_servers.rs` | The user's saved MCP servers, the agent's connectors, the servers attached to each session, and the `McpSnapshot` an open session builds its `mcpServers` from. See [mcp-servers.md](mcp-servers.md). |
 | `../src/store/mcp_secrets.rs` | Secrets of saved MCP servers in the OS credential store (design D9 of `attach-session-mcp-servers`). |

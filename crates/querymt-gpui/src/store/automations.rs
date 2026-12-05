@@ -475,6 +475,8 @@ pub(crate) fn schedule_ui_fixture() -> AgentsStore {
         early_commands: Default::default(),
         #[cfg(not(target_family = "wasm"))]
         updates: Default::default(),
+        #[cfg(not(target_family = "wasm"))]
+        mesh_switch: Default::default(),
         first_run: false,
     }
 }

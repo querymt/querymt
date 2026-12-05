@@ -46,6 +46,10 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
 - Pages are mostly one file each (`start.rs`, `sessions.rs`, `agents.rs`, `settings.rs`,
   `automations.rs`, `mesh.rs`, `workspaces.rs`, `setup.rs`, `inbox.rs`). Dialogs are the
   app's own centred modals. `src/ui/kit.rs` holds small shared presentational helpers.
+- The Mesh page can turn mesh on or off for the agent the app bundles (`qmtcode --acp`):
+  the button rewrites its command line and restarts it, confirming first when sessions of
+  that agent are open. Only the bundled copy and only the plain command line the app
+  writes itself; see [agent-connection.md](agent-connection.md#the-mesh-switch-of-the-bundled-agent).
 
 ## SessionPane: one session surface, two densities
 

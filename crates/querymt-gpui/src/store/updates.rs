@@ -534,8 +534,6 @@ impl AgentsStore {
             .collect();
         let mut waits = Vec::new();
         for id in ids {
-            // Take the signal first: `disconnect` forgets it.
-            let exit = self.runtime.get_mut(&id).and_then(|rt| rt.exit.take());
             let was_up = self
                 .runtime
                 .get(&id)
@@ -543,8 +541,7 @@ impl AgentsStore {
             if was_up && !self.updates.stopped.contains(&id) {
                 self.updates.stopped.push(id.clone());
             }
-            self.disconnect(&id, cx);
-            if let Some(exit) = exit {
+            if let Some(exit) = self.stop_process(&id, cx) {
                 waits.push((id, exit));
             }
         }

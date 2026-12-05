@@ -287,6 +287,10 @@ pub struct QmtApp {
     invite_uses: Entity<InputState>,
     /// Mesh page: peer sharing editor (open peer, drafts, limit editor).
     sharing: mesh_sharing::SharingPage,
+    /// Mesh page: a mesh switch of the bundled agent waiting for the user to
+    /// confirm the restart (native only: the browser starts no processes).
+    #[cfg(not(target_family = "wasm"))]
+    confirm_mesh: Option<mesh::MeshConfirm>,
     settings_tab: SettingsTab,
     /// Settings is recording the quick panel's shortcut: the next key
     /// combination becomes it.
@@ -595,6 +599,8 @@ impl QmtApp {
             invite_ttl: "24h",
             invite_uses,
             sharing,
+            #[cfg(not(target_family = "wasm"))]
+            confirm_mesh: None,
             settings_tab,
             #[cfg(not(target_family = "wasm"))]
             quick_recording: false,
@@ -795,6 +801,7 @@ impl QmtApp {
             || self.confirm_session_delete.take().is_some()
             || self.dialog.take().is_some()
             || std::mem::take(&mut self.invite_form)
+            || self.close_mesh_confirm()
             || self.details.take().is_some()
             || self.close_workspace_overlay()
             || (self.page == Page::Mesh && self.sharing.close_editor())
