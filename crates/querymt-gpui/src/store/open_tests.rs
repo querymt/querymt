@@ -467,9 +467,12 @@ fn a_used_up_mesh_limit_explains_itself(cx: &mut TestAppContext) {
     cx.run_until_parked();
     session.read_with(cx, |o, _| {
         let card = o.view.items.iter().find_map(|i| match &i.kind {
-            crate::session::ItemKind::Notice { text, detail, .. } if !detail.is_empty() => {
-                Some((text.clone(), detail.clone()))
-            }
+            crate::session::ItemKind::Notice {
+                text,
+                detail,
+                failure: false,
+                ..
+            } if !detail.is_empty() => Some((text.clone(), detail.clone())),
             _ => None,
         });
         let (title, detail) = card.expect("a usage limit card");
@@ -2443,7 +2446,7 @@ mod detached {
         let open = open(cx, &agent, "s");
 
         open.update(cx, |o, cx| {
-            o.start_prompt(&[json!({ "type": "text", "text": "hi" })], cx)
+            o.start_prompt(&[json!({ "type": "text", "text": "hi" })], None, cx)
         });
         let sent = agent.sent(cx);
         let prompt = sent
@@ -2490,4 +2493,188 @@ mod detached {
             "30 s later"
         );
     }
+}
+
+// ---- a message the agent did not take goes back to the composer ----
+
+mod unsent {
+    use super::*;
+
+    /// The failure card in `session`: its title and lines.
+    fn failure_card(
+        cx: &mut TestAppContext,
+        session: &Entity<OpenSession>,
+    ) -> (String, Vec<String>) {
+        session.read_with(cx, |o, _| {
+            o.view
+                .items
+                .iter()
+                .find_map(|i| match &i.kind {
+                    crate::session::ItemKind::Notice {
+                        text,
+                        detail,
+                        failure: true,
+                        ..
+                    } => Some((text.clone(), detail.clone())),
+                    _ => None,
+                })
+                .expect("a failure card")
+        })
+    }
+
+    fn take_unsent(cx: &mut TestAppContext, session: &Entity<OpenSession>) -> Option<String> {
+        session.update(cx, |o, _| o.take_unsent().map(|d| d.text))
+    }
+
+    /// The run ends between the client's check and the steer: the agent
+    /// refuses the message and the composer gets it back.
+    #[gpui_kit::test]
+    fn a_refused_steer_gives_the_message_back(cx: &mut TestAppContext) {
+        let agent = Agent::new(cx);
+        cx.update(|cx| {
+            agent.store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent").capabilities = Some(json!({
+                    "features": { "steering": true },
+                    "methods": [
+                        "querymt/session/steer",
+                        "querymt/session/queue",
+                        "querymt/session/runtimeState",
+                    ],
+                }));
+            })
+        });
+        let session = agent.open(cx, "s");
+        agent.finish_loads(cx);
+        session.update(cx, |o, _| o.view.phase = "running".into());
+        cx.update(|cx| {
+            agent.store.update(cx, |s, cx| {
+                s.send_prompt(&session, "keep me".into(), Vec::new(), Delivery::Steer, cx);
+            })
+        });
+        let state = agent
+            .sent(cx)
+            .into_iter()
+            .find(|r| r["method"] == "_querymt/session/runtimeState")
+            .expect("a runtime state request");
+        agent.reply(
+            cx,
+            &state,
+            json!({ "phase": "running", "active_run_id": "r1", "steerable": true }),
+        );
+        let steer = agent
+            .sent(cx)
+            .into_iter()
+            .find(|r| r["method"] == "_querymt/session/steer")
+            .expect("a steer");
+        agent.rpc.handle(
+            &json!({ "id": steer["id"], "error": {
+                "code": -32000, "message": "run r1 is closing and no longer accepts steering" } })
+            .to_string(),
+        );
+        cx.run_until_parked();
+        let (title, detail) = failure_card(cx, &session);
+        assert_eq!(title, "Message not sent");
+        assert!(
+            detail[0].contains("no longer accepts steering"),
+            "{detail:?}"
+        );
+        assert_eq!(take_unsent(cx, &session).as_deref(), Some("keep me"));
+        assert_eq!(take_unsent(cx, &session), None, "taken once");
+    }
+
+    /// A failed turn gives its prompt back; a finished one does not.
+    #[gpui_kit::test]
+    fn a_failed_prompt_gives_the_message_back(cx: &mut TestAppContext) {
+        let agent = Agent::new(cx);
+        let session = agent.open(cx, "s");
+        agent.finish_loads(cx);
+        let prompt = |cx: &mut TestAppContext, text: &str| {
+            cx.update(|cx| {
+                agent.store.update(cx, |s, cx| {
+                    s.send_prompt(&session, text.into(), Vec::new(), Delivery::Prompt, cx);
+                })
+            });
+            agent
+                .sent(cx)
+                .into_iter()
+                .find(|r| r["method"] == "session/prompt")
+                .expect("a prompt")
+        };
+
+        let ok = prompt(cx, "fine");
+        agent.reply(cx, &ok, json!({ "stopReason": "end_turn" }));
+        assert_eq!(take_unsent(cx, &session), None);
+
+        let failed = prompt(cx, "retry me");
+        agent.rpc.handle(
+            &json!({ "id": failed["id"], "error": { "code": -32000, "message": "session busy" } })
+                .to_string(),
+        );
+        cx.run_until_parked();
+        let (title, detail) = failure_card(cx, &session);
+        assert_eq!(title, "Prompt failed");
+        assert!(detail[0].contains("session busy"), "{detail:?}");
+        assert_eq!(take_unsent(cx, &session).as_deref(), Some("retry me"));
+    }
+
+    /// A refresh while the prompt was pending dropped its row: the error
+    /// still shows, as a card of its own.
+    #[gpui_kit::test]
+    fn a_failure_after_a_refresh_still_shows_the_error(cx: &mut TestAppContext) {
+        let agent = Agent::new(cx);
+        let session = agent.open(cx, "s");
+        agent.finish_loads(cx);
+        cx.update(|cx| {
+            agent.store.update(cx, |s, cx| {
+                s.send_prompt(&session, "pending".into(), Vec::new(), Delivery::Prompt, cx);
+            })
+        });
+        let prompt = agent
+            .sent(cx)
+            .into_iter()
+            .find(|r| r["method"] == "session/prompt")
+            .expect("a prompt");
+        session.update(cx, |o, cx| o.reload(cx));
+        agent.finish_loads(cx);
+        agent.rpc.handle(
+            &json!({ "id": prompt["id"], "error": { "code": -32000, "message": "boom" } })
+                .to_string(),
+        );
+        cx.run_until_parked();
+        let (title, detail) = failure_card(cx, &session);
+        assert_eq!(title, "Prompt failed");
+        assert_eq!(detail[0], "boom");
+        let cards = session.read_with(cx, |o, _| {
+            o.view
+                .items
+                .iter()
+                .filter(|i| {
+                    matches!(
+                        i.kind,
+                        crate::session::ItemKind::Notice { failure: true, .. }
+                    )
+                })
+                .count()
+        });
+        assert_eq!(cards, 1, "one error card");
+        assert_eq!(take_unsent(cx, &session).as_deref(), Some("pending"));
+    }
+}
+
+/// The first prompt of a new session fails: it goes back to the composer.
+#[gpui_kit::test]
+fn a_failed_first_prompt_gives_the_message_back(cx: &mut TestAppContext) {
+    let agent = Agent::new(cx);
+    let launched = launch(cx, &agent, launch_request("test-agent", "/a", "first try"));
+    let prompts = serve_launches(cx, &agent);
+    let session = futures::FutureExt::now_or_never(launched)
+        .expect("finished")
+        .expect("a session");
+    agent.rpc.handle(
+        &json!({ "id": prompts[0]["id"], "error": { "code": -32000, "message": "no provider" } })
+            .to_string(),
+    );
+    cx.run_until_parked();
+    let text = session.update(cx, |o, _| o.take_unsent().map(|d| d.text));
+    assert_eq!(text.as_deref(), Some("first try"));
 }

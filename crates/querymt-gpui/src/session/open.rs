@@ -243,7 +243,35 @@ pub(crate) struct OpenSession {
     reconnect: ReconnectState,
     /// When the last automatic reconnect started.
     last_auto_reconnect: Option<Instant>,
+    /// A message that could not be sent, waiting for the composer showing
+    /// this session to take it back ([`Self::take_unsent`]).
+    unsent: Option<UnsentDraft>,
+    /// What the user typed for each prompt turn in flight (client prompt
+    /// id), given back if the turn fails.
+    prompt_drafts: HashMap<String, UnsentDraft>,
 }
+
+/// The text and attachments of a message the agent did not take.
+#[derive(Debug)]
+pub(crate) struct UnsentDraft {
+    pub(crate) text: String,
+    pub(crate) attachments: Vec<Attachment>,
+}
+
+impl UnsentDraft {
+    /// Add `later` after this one, so neither is lost.
+    pub(crate) fn merge(&mut self, later: UnsentDraft) {
+        if self.text.is_empty() {
+            self.text = later.text;
+        } else if !later.text.is_empty() {
+            self.text = format!("{}\n\n{}", self.text, later.text);
+        }
+        self.attachments.extend(later.attachments);
+    }
+}
+
+/// The line under a send failure: where the message went.
+const UNSENT_HINT: &str = "Your message is back in the composer.";
 
 /// The least time between two automatic reconnects of one session.
 const AUTO_RECONNECT_INTERVAL: Duration = Duration::from_secs(30);
@@ -300,7 +328,22 @@ impl OpenSession {
             model_inflight: None,
             reconnect: ReconnectState::Idle,
             last_auto_reconnect: None,
+            unsent: None,
+            prompt_drafts: HashMap::new(),
         }
+    }
+
+    /// Keep a message the agent did not take until the composer takes it back.
+    pub(crate) fn return_unsent(&mut self, draft: UnsentDraft) {
+        match &mut self.unsent {
+            Some(waiting) => waiting.merge(draft),
+            None => self.unsent = Some(draft),
+        }
+    }
+
+    /// The message that could not be sent, for the composer to show again.
+    pub(crate) fn take_unsent(&mut self) -> Option<UnsentDraft> {
+        self.unsent.take()
     }
 
     /// The model (selection key) the session last had in `mode`.
@@ -952,12 +995,13 @@ impl OpenSession {
         let control = self.can_control_run();
         let Some(rpc) = self.link.rpc.clone() else {
             self.view.push_notice("The agent is not connected.", true);
+            self.return_unsent(UnsentDraft { text, attachments });
             cx.notify();
             return;
         };
         let content = prompt_content(&text, &attachments, image_mode);
         if !(self.view.running() && control) {
-            self.start_prompt(&content, cx);
+            self.start_prompt(&content, Some(UnsentDraft { text, attachments }), cx);
             cx.notify();
             return;
         }
@@ -984,10 +1028,11 @@ impl OpenSession {
             input_id: input_id.clone(),
             delivery: wanted.input_state_name().unwrap_or_default().into(),
             state: "sending".into(),
-            text,
+            text: text.clone(),
             attachments: attachments.len(),
             discard_pending: false,
         });
+        let draft = UnsentDraft { text, attachments };
         let known_run = self.view.run_id.clone();
         let session_id = self.key.session.to_string();
         cx.notify();
@@ -1041,7 +1086,11 @@ impl OpenSession {
                             delivery.input_state_name().unwrap_or_default(),
                             "failed",
                         );
-                        view.push_notice(format!("Could not deliver the message: {err}"), true);
+                        view.push_failure_card(
+                            "Message not sent",
+                            vec![err.to_string(), UNSENT_HINT.into()],
+                        );
+                        o.return_unsent(draft);
                     }
                     Ok(v) => {
                         let status = v.get("status").and_then(Value::as_str).unwrap_or_default();
@@ -1087,13 +1136,25 @@ impl OpenSession {
     /// send `session/prompt` with a `client_prompt_id`, so the agent's echo
     /// replaces the optimistic row. The turn completes in a background task
     /// that ends in [`Self::finish_prompt`]. The one place a turn is started,
-    /// for a first prompt (launch) and later ones (send).
-    pub(crate) fn start_prompt(&mut self, content: &[Value], cx: &mut Context<Self>) {
+    /// for a first prompt (launch) and later ones (send). `draft` is what the
+    /// user typed, given back to the composer if the turn fails.
+    pub(crate) fn start_prompt(
+        &mut self,
+        content: &[Value],
+        draft: Option<UnsentDraft>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(rpc) = self.link.rpc.clone() else {
             self.view.push_notice("The agent is not connected.", true);
+            if let Some(draft) = draft {
+                self.return_unsent(draft);
+            }
             return;
         };
         let prompt_id = super::next_client_id();
+        if let Some(draft) = draft {
+            self.prompt_drafts.insert(prompt_id.clone(), draft);
+        }
         self.view.prompt_optimistic(&prompt_id, content);
         self.view.prompting = true;
         self.view.sync_inputs();
@@ -1133,6 +1194,15 @@ impl OpenSession {
                 e.to_string()
             }
         });
+        // A failed turn gives the message back to the composer.
+        let draft = self
+            .prompt_drafts
+            .remove(client_prompt_id)
+            .filter(|_| result.is_err());
+        let returned = draft.is_some();
+        if let Some(draft) = draft {
+            self.return_unsent(draft);
+        }
         let view = &mut self.view;
         view.prompting = false;
         if result.is_ok() {
@@ -1141,6 +1211,13 @@ impl OpenSession {
         let view = &mut self.view;
         // The outcome goes to the core in order with everything else: the
         // prompt is linked to its echo by id, or marked failed.
+        let failure_cards = |v: &SessionView| {
+            v.items
+                .iter()
+                .filter(|i| matches!(i.kind, super::ItemKind::Notice { failure: true, .. }))
+                .count()
+        };
+        let before = failure_cards(view);
         match &result {
             Ok(v) => view.prompt_completed(
                 Some(client_prompt_id),
@@ -1152,11 +1229,22 @@ impl OpenSession {
             ),
             Err(err) => view.prompt_failed(client_prompt_id, err),
         }
+        // The failed prompt's row shows its error, unless the row is gone
+        // (a refresh while it was pending).
+        let row_shows_error = failure_cards(view) > before;
         view.sync_inputs();
         match &result {
-            // The store adds the card that explains it.
-            Err(_) if limits.is_some() => {}
-            Err(err) => view.push_notice(format!("Prompt failed: {err}"), true),
+            // No row shows the error: a card does. (The store adds the card
+            // that explains a used-up limit.)
+            Err(err) if !row_shows_error && limits.is_none() => {
+                let mut detail = vec![err.clone()];
+                if returned {
+                    detail.push(UNSENT_HINT.into());
+                }
+                view.push_failure_card("Prompt failed", detail)
+            }
+            Err(_) if returned => view.push_notice(UNSENT_HINT, false),
+            Err(_) => {}
             Ok(v) => match v.get("stopReason").and_then(Value::as_str) {
                 Some("cancelled") => view.push_notice("Stopped.", false),
                 Some("max_tokens") => {

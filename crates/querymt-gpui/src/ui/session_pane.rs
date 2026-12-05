@@ -187,6 +187,7 @@ impl SessionPane {
             }),
             // A detached remote session tries to reconnect, quietly, when
             // its window becomes active; the session decides whether it may.
+            // The redraw takes back a message left unsent meanwhile.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active()
                     && let Some(session) = &this.session
@@ -194,6 +195,7 @@ impl SessionPane {
                     session.update(cx, |open, cx| {
                         open.reconnect(ReconnectOrigin::Automatic, cx)
                     });
+                    cx.notify();
                 }
             }),
         ];
