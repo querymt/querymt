@@ -117,7 +117,7 @@ An `[agent]` configuration SHALL accept `[[delegates]]`, an array of tables with
 - **THEN** the root agent's delegations use `wait_timeout_secs = 600`, or 300 respectively
 
 ### Requirement: Delegation limits, verification and summary are configured under the agent
-`[agent.delegation]` SHALL accept `max_parallel` (integer of at least 1, default 5), `verification` (boolean, default false) and `summary` (a table with the keys of `[quorum.delegation_summary]`; default absent, meaning no planning summary). An invalid value SHALL be a load error naming the key.
+`[agent.delegation]` SHALL accept `max_parallel` (integer of at least 1, default 5; delegations one parent session may run at once), `verification` (boolean, default false) and `summary` (a table with the keys of `[quorum.delegation_summary]`; default absent, meaning no planning summary). An invalid value SHALL be a load error naming the key.
 
 #### Scenario: Delegation settings accept valid values
 - **WHEN** `[agent.delegation]` sets `wait_policy = "all"`, `wait_timeout_secs = 0`, `cancel_grace_secs = 10`, `max_parallel = 2` and `verification = true`, and `[agent.delegation.summary]` sets a provider and model
@@ -126,6 +126,10 @@ An `[agent]` configuration SHALL accept `[[delegates]]`, an array of tables with
 #### Scenario: Zero parallel delegations is rejected
 - **WHEN** `[agent.delegation]` sets `max_parallel = 0`
 - **THEN** loading fails with an error naming `max_parallel`
+
+#### Scenario: Deprecated quorum parallel limit applies per session
+- **WHEN** a `[quorum]` configuration sets `max_parallel_delegations = 1` and two of its sessions each request a delegation
+- **THEN** both delegations execute at the same time
 
 ### Requirement: Snapshot policy is configured under the agent
 `[agent]` SHALL accept `snapshot_policy` (`"none"`, `"metadata"` or `"diff"`). When absent, the policy SHALL be `diff`, as before. The root agent and every delegate SHALL use it. Any other value SHALL be a load error naming `snapshot_policy`.

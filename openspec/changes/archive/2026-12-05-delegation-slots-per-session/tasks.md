@@ -69,7 +69,7 @@ This change overlaps `adopt-acp-subagents-cursors-usage` task 4.6, which edits `
   - / Pill of a session opened after the child was created (`pill_of_a_session_opened_after_the_child_was_created`): the parent's load snapshot links the tool call; the pill opens `c1`.
 
   Verify with `cargo t-gpui -E 'test(/becomes_a_link_when_the_child|opened_after_the_child_was_created/)'`.
-- [ ] 4.4 Manual check against a local `qmtcode` with the `coder-team` profile and `max_parallel = 1`: two delegations from one session show `queued`, then `starting`, then a link without reopening. A second session's delegation starts at once. Record the result in this task.
+- [x] 4.4 (Result: run manually by the user, who reported it works as specified; no further detail recorded.) Manual check against a local `qmtcode` with the `coder-team` profile and `max_parallel = 1`: two delegations from one session show `queued`, then `starting`, then a link without reopening. A second session's delegation starts at once. Record the result in this task.
 - [x] 4.5 (`cargo fmt -p querymt-gpui -- --check` ok; `cargo cl-gpui` clean; `cargo t-gpui`: 1270 passed, 9 skipped, 0 failed) `cargo fmt -p querymt-gpui -- --check`, `cargo cl-gpui`, full `cargo t-gpui`.
 
 ## 5. Integration

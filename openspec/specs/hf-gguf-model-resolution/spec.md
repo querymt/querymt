@@ -64,7 +64,7 @@ When the file of a resolved tag or of an explicit reference is named `<name>-<i>
 - **THEN** provider configuration fails with an error naming the third part's path, and no model is loaded
 
 ### Requirement: Resolved tags work without network
-The provider SHALL remember, per repository and tag, the files and commit of the last successful tag resolution, and SHALL replace that record on every later successful resolution. When the resolution request gets no HTTP response, or Hugging Face answers it with status 200 and a body that cannot be read (cut off or timed out), the provider SHALL use the remembered files and commit. A request that Hugging Face answers with an error status SHALL NOT fall back to the remembered record, whether or not its body can be read.
+The provider SHALL remember, per repository and tag, the files and commit of the last successful tag resolution (the commit is absent only for a single file whose commit could not be learned), and SHALL replace that record on every later successful resolution. When the resolution request gets no HTTP response, or Hugging Face answers it with status 200 and a body that cannot be read (cut off or timed out), the provider SHALL use the remembered files and commit. A request that Hugging Face answers with an error status SHALL NOT fall back to the remembered record, whether or not its body can be read.
 
 #### Scenario: Remembered tag loads without network
 - **WHEN** a tag was resolved and its model fetched earlier, and the same tag is configured while Hugging Face cannot be reached
