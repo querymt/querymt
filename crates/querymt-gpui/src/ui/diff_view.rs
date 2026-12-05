@@ -1,0 +1,938 @@
+//! The diff viewer of the app: the kit's `gpui_kit::component::diff` over
+//! patches built by [`crate::session::patch`] (design D1, D2, D5, D6).
+//!
+//! The turn changes panel and the edit cards both show a [`DiffView`]. It
+//! owns the retained `DiffState`, rebuilds its files only when the patch
+//! changes, and installs the app's highlighter so diffs colour like code
+//! blocks. This is the only module that uses the kit's diff API.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::diff::{
+    Diff, DiffChangeIndicator, DiffFile, DiffHunkSeparator, DiffInlineUnit, DiffMode, DiffState,
+};
+use gpui_kit::component::highlighter::HighlightTheme;
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::component::{StyledExt as _, Theme, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::code::language_for_path;
+use super::kit;
+use super::session_pane::SessionPane;
+use super::session_view::workspace_relative;
+use crate::highlight::highlight_code;
+use crate::session::patch::TurnPatch;
+use crate::store::DiffLayout;
+use crate::theme::Palette;
+
+/// A file with more changed lines than this is shown without syntax colours.
+pub(super) const MAX_HIGHLIGHT_LINES: usize = 5000;
+/// Longest line, in bytes, given syntax colours or word emphasis.
+pub(super) const MAX_LINE_LEN: usize = 1000;
+/// Unchanged lines shown around a change of whole-file text.
+pub(super) const CONTEXT_LINES: usize = 3;
+/// Shortest run of unchanged lines folded into one row; a shorter run is
+/// shown. Set on the state, and used by [`section_rows`] to fit edit cards.
+pub(super) const MIN_COLLAPSED_LINES: usize = 2;
+/// The language that has no grammar: its lines get no colours.
+const PLAIN: &str = "text";
+
+/// The rows the viewer lays out for one of its files, as first shown: no
+/// fold opened, not collapsed. An edit card is as tall as these rows, up to
+/// its maximum height.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct SectionRows {
+    /// Hunk separators and fold rows, each 1.5 rem tall in the kit.
+    pub(super) bars: usize,
+    /// Code rows in the unified layout: a changed line pair takes a row per
+    /// side.
+    pub(super) unified: usize,
+    /// Code rows in the split layout: one per line pair.
+    pub(super) split: usize,
+    /// No line rows: the kit shows a notice instead (an empty change).
+    pub(super) notice: bool,
+}
+
+/// One row of the kit's side-by-side alignment.
+#[derive(Clone, Copy)]
+struct Pair {
+    changed: bool,
+    original: bool,
+    modified: bool,
+}
+
+/// The rows the kit lays out for the single-file patch `text`, following its
+/// projection (gpui-component 0.12 `diff/parser.rs` pairing, `diff/state.rs`
+/// `visible_pairs` and `project_file`): within each hunk, a run of removed
+/// and added lines pairs up by position; unchanged lines further than
+/// [`CONTEXT_LINES`] from a change fold into one row per run, unless the run
+/// is shorter than [`MIN_COLLAPSED_LINES`].
+pub(super) fn section_rows(text: &str) -> SectionRows {
+    fn flush(pairs: &mut Vec<Pair>, del: &mut usize, add: &mut usize) {
+        pairs.extend((0..(*del).max(*add)).map(|i| Pair {
+            changed: true,
+            original: i < *del,
+            modified: i < *add,
+        }));
+        (*del, *add) = (0, 0);
+    }
+    fn count(pairs: &[Pair], rows: &mut SectionRows) {
+        let n = pairs.len();
+        let mut visible = vec![false; n];
+        let mut i = 0;
+        while i < n {
+            if !pairs[i].changed {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < n && pairs[i].changed {
+                i += 1;
+            }
+            let end = (i + CONTEXT_LINES).min(n);
+            visible[start.saturating_sub(CONTEXT_LINES)..end].fill(true);
+        }
+        i = 0;
+        while i < n {
+            if visible[i] {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < n && !visible[i] {
+                i += 1;
+            }
+            if i - start < MIN_COLLAPSED_LINES {
+                visible[start..i].fill(true);
+            }
+        }
+        i = 0;
+        while i < n {
+            if !visible[i] {
+                while i < n && !visible[i] {
+                    i += 1;
+                }
+                rows.bars += 1;
+                continue;
+            }
+            let pair = pairs[i];
+            rows.split += 1;
+            rows.unified += if pair.changed {
+                usize::from(pair.original) + usize::from(pair.modified)
+            } else {
+                1
+            };
+            i += 1;
+        }
+    }
+
+    let mut rows = SectionRows::default();
+    let mut hunk: Option<Vec<Pair>> = None;
+    let (mut del, mut add) = (0, 0);
+    for line in text.lines() {
+        if line.starts_with("@@") {
+            if let Some(mut pairs) = hunk.take() {
+                flush(&mut pairs, &mut del, &mut add);
+                count(&pairs, &mut rows);
+            }
+            hunk = Some(Vec::new());
+            rows.bars += 1;
+            continue;
+        }
+        // File headers come before the first hunk.
+        let Some(pairs) = hunk.as_mut() else {
+            continue;
+        };
+        match line.as_bytes().first() {
+            Some(b'+') => add += 1,
+            Some(b'-') => del += 1,
+            // "\ No newline at end of file"
+            Some(b'\\') => {}
+            // A context line, also one whose space an editor stripped.
+            _ => {
+                flush(pairs, &mut del, &mut add);
+                pairs.push(Pair {
+                    changed: false,
+                    original: true,
+                    modified: true,
+                });
+            }
+        }
+    }
+    if let Some(mut pairs) = hunk.take() {
+        flush(&mut pairs, &mut del, &mut add);
+        count(&pairs, &mut rows);
+    }
+    rows.notice = rows.unified == 0;
+    rows
+}
+
+/// What a file header shows, by the section's key.
+#[derive(Clone)]
+struct HeaderInfo {
+    path: String,
+    label: Option<(usize, usize)>,
+    added: usize,
+    removed: usize,
+}
+
+/// The file at the top of the viewer, as of the last frame (design D2).
+///
+/// The kit exposes no scroll position, so this is read from the drawing:
+/// in a frame the viewer draws the pinned header (the file whose lines meet
+/// the viewport top) before the rows, and the rows from the top down, so the
+/// first header drawn after [`DiffView::element`] is the file at the top.
+#[derive(Default)]
+struct TopFile {
+    /// Bumped by every [`DiffView::element`].
+    frame: u64,
+    /// The frame `path` was recorded in.
+    seen: u64,
+    path: Option<SharedString>,
+}
+
+/// A patch's files in a retained viewer state. Cheap to clone: the state is
+/// shared.
+#[derive(Clone)]
+pub(super) struct DiffView {
+    pub(super) state: Entity<DiffState>,
+    /// What the files were built from: the tool calls (id, `Arc` pointer).
+    /// The files are rebuilt only when it changes.
+    pub(super) signature: Vec<(String, usize)>,
+    headers: Rc<HashMap<SharedString, HeaderInfo>>,
+    /// The theme the installed highlighter resolves colours against.
+    theme: Arc<HighlightTheme>,
+    /// How many times the colours were set again for a new theme.
+    pub(super) recolours: usize,
+    /// Files (sections, for the viewer), added and removed lines of the patch.
+    pub(super) files: usize,
+    /// Sections the viewer shows as files.
+    pub(super) sections: usize,
+    pub(super) added: usize,
+    pub(super) removed: usize,
+    /// Keys of the files shown without syntax colours: over the limit.
+    pub(super) plain: Vec<SharedString>,
+    /// The rows each file lays out, by key: an edit card is fitted to them.
+    rows: Rc<HashMap<SharedString, SectionRows>>,
+    /// The lines whose width decides whether an edit card scrolls sideways.
+    wide: Rc<WideLines>,
+    /// The edit card's width as last laid out; zero before.
+    card_width: Rc<Cell<Pixels>>,
+    /// The file at the top, scrolled back to when the files are replaced.
+    top: Rc<RefCell<TopFile>>,
+}
+
+/// Lines shaped to find the widest, as the kit does.
+const WIDE_CANDIDATES: usize = 8;
+
+/// What the kit's content width follows (gpui-component 0.12 `diff/mod.rs`
+/// `measure_code_width`): the lines widest in display cells, tabs expanded to
+/// 4-column stops, and the digits of the largest line number. The shaped
+/// width is kept per code font.
+#[derive(Default)]
+struct WideLines {
+    lines: Vec<SharedString>,
+    digits: usize,
+    /// The widest shaped line, for the code font it was shaped in.
+    shaped: RefCell<Option<(FontKey, Pixels)>>,
+}
+
+/// A code font: the rem and font size (as bits) and the family.
+type FontKey = (u32, u32, SharedString);
+
+impl WideLines {
+    fn of(files: &[DiffFile]) -> Self {
+        let mut lines: Vec<(usize, String)> = Vec::with_capacity(WIDE_CANDIDATES + 1);
+        let mut largest = 1;
+        for file in files {
+            for (position, text) in file.source_lines() {
+                largest = largest.max(position.line());
+                let display = expand_tabs(text);
+                let cells = display.chars().count();
+                if lines.len() == WIDE_CANDIDATES && lines.last().is_some_and(|(w, _)| *w >= cells)
+                {
+                    continue;
+                }
+                let ix = lines.partition_point(|(w, _)| *w >= cells);
+                lines.insert(ix, (cells, display));
+                lines.truncate(WIDE_CANDIDATES);
+            }
+        }
+        Self {
+            lines: lines.into_iter().map(|(_, l)| l.into()).collect(),
+            digits: largest.to_string().len(),
+            shaped: RefCell::default(),
+        }
+    }
+
+    /// The widest line, shaped in the code font.
+    fn width(
+        &self,
+        rem: Pixels,
+        font_size: Pixels,
+        family: &SharedString,
+        window: &Window,
+    ) -> Pixels {
+        let key = (
+            f32::from(rem).to_bits(),
+            f32::from(font_size).to_bits(),
+            family.clone(),
+        );
+        if let Some((k, w)) = &*self.shaped.borrow()
+            && *k == key
+        {
+            return *w;
+        }
+        let font = Font {
+            family: family.clone(),
+            ..Default::default()
+        };
+        let width = self
+            .lines
+            .iter()
+            .map(|text| {
+                let run = TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: Hsla::default(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                window
+                    .text_system()
+                    .shape_line(text.clone(), font_size, &[run], None)
+                    .width()
+            })
+            .fold(px(0.), Pixels::max);
+        *self.shaped.borrow_mut() = Some((key, width));
+        width
+    }
+}
+
+/// `text` with tabs expanded to 4-column stops, as the kit displays it.
+fn expand_tabs(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut column = 0;
+    for ch in text.chars() {
+        if ch == '\t' {
+            let spaces = 4 - column % 4;
+            out.extend(std::iter::repeat_n(' ', spaces));
+            column += spaces;
+        } else {
+            out.push(ch);
+            column += 1;
+        }
+    }
+    out
+}
+
+pub(super) fn mode_of(layout: DiffLayout) -> DiffMode {
+    match layout {
+        DiffLayout::Unified => DiffMode::Unified,
+        DiffLayout::Split => DiffMode::Split,
+    }
+}
+
+pub(super) fn highlighter(
+    theme: Arc<HighlightTheme>,
+) -> impl Fn(&str, &str) -> Vec<(std::ops::Range<usize>, HighlightStyle)> + Send + Sync + 'static {
+    move |language, code| highlight_code(language, code, theme.as_ref())
+}
+
+/// The files of `patch`, parsed one section at a time so a section the viewer
+/// cannot read costs only that section. Also the headers, which show paths
+/// relative to the workspace `cwd`, and the keys of the files too large to
+/// colour.
+fn parse(patch: &TurnPatch, cwd: &str) -> Parsed {
+    let mut files = Vec::new();
+    let mut headers = HashMap::new();
+    let mut plain = Vec::new();
+    let mut rows = HashMap::new();
+    for file in &patch.files {
+        let language = if file.added + file.removed > MAX_HIGHLIGHT_LINES {
+            None
+        } else {
+            language_for_path(&file.path)
+        };
+        for section in &file.sections {
+            let parsed = match DiffFile::parse(&section.text) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    tracing::warn!(%err, path = %file.path, "diff section did not parse");
+                    continue;
+                }
+            };
+            for diff in parsed {
+                let key: SharedString = section.key.clone().into();
+                if language.is_none() {
+                    plain.push(key.clone());
+                }
+                rows.insert(key.clone(), section_rows(&section.text));
+                headers.insert(
+                    key,
+                    HeaderInfo {
+                        path: workspace_relative(&file.path, cwd),
+                        label: section.label,
+                        added: section.added,
+                        removed: section.removed,
+                    },
+                );
+                files.push(diff.with_language(language.clone().unwrap_or_else(|| PLAIN.into())));
+            }
+        }
+    }
+    Parsed {
+        files,
+        headers,
+        plain,
+        rows,
+    }
+}
+
+/// The viewer files of a patch and what the app keeps about each.
+struct Parsed {
+    files: Vec<DiffFile>,
+    headers: HashMap<SharedString, HeaderInfo>,
+    plain: Vec<SharedString>,
+    rows: HashMap<SharedString, SectionRows>,
+}
+
+impl DiffView {
+    /// A viewer of `patch`, in `layout`; headers show paths relative to the
+    /// workspace `cwd`.
+    pub(super) fn new(
+        patch: &TurnPatch,
+        signature: Vec<(String, usize)>,
+        layout: DiffLayout,
+        cwd: &str,
+        cx: &mut App,
+    ) -> Self {
+        let Parsed {
+            files,
+            headers,
+            plain,
+            rows,
+        } = parse(patch, cwd);
+        let headers_len = files.len();
+        let wide = WideLines::of(&files);
+        let theme = Theme::global(cx).highlight_theme.clone();
+        let state = cx.new(|cx| {
+            DiffState::new(files, cx)
+                .with_mode(mode_of(layout))
+                .with_context_lines(Some(CONTEXT_LINES))
+                .with_min_collapsed_lines(MIN_COLLAPSED_LINES)
+                // Bounded per line by `MAX_LINE_LEN` (design D5); the kit has
+                // no per-file switch, and turning it off for the viewer would
+                // drop the emphasis of every small file next to a large one.
+                .with_inline_unit(Some(DiffInlineUnit::Word))
+                .with_inline_max_line_length(MAX_LINE_LEN)
+                .with_syntax_max_line_length(MAX_LINE_LEN)
+                .with_syntax_highlighter(highlighter(theme.clone()))
+        });
+        Self {
+            state,
+            signature,
+            headers: Rc::new(headers),
+            theme,
+            recolours: 0,
+            files: patch.files.len(),
+            sections: headers_len,
+            added: patch.added(),
+            removed: patch.removed(),
+            plain,
+            rows: Rc::new(rows),
+            wide: Rc::new(wide),
+            card_width: Rc::default(),
+            top: Rc::default(),
+        }
+    }
+
+    /// Records the edit card's width as laid out, and has `pane` render
+    /// again when it changed: whether the lines scroll sideways, and so the
+    /// card's height, follow it.
+    pub(super) fn width_probe(&self, pane: WeakEntity<SessionPane>) -> impl IntoElement {
+        let width = self.card_width.clone();
+        canvas(
+            move |bounds, _, cx| {
+                if width.replace(bounds.size.width) != bounds.size.width {
+                    pane.update(cx, |_, cx| cx.notify()).ok();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// Whether the kit shows its horizontal scrollbar over the card: the
+    /// widest line with its gutters is wider than the card was laid out
+    /// (gpui-component 0.12 `diff/mod.rs` `code_width`; the split columns
+    /// share the width equally).
+    fn scrolls_sideways(&self, rem: Pixels, split: bool, window: &Window, cx: &App) -> bool {
+        let card = self.card_width.get();
+        if card <= px(0.) {
+            return false;
+        }
+        let theme = Theme::global(cx);
+        let font_size = rem * (f32::from(theme.mono_font_size) / 16.);
+        let text = self
+            .wide
+            .width(rem, font_size, &theme.mono_font_family, window);
+        let gutter = font_size * 0.7 * self.wide.digits as f32 + rem;
+        let content = if split {
+            (text + gutter + rem * 2.) * 2.
+        } else {
+            text + gutter * 2. + rem * 2.
+        };
+        content > card
+    }
+
+    /// Whether the viewer shows file headers: a card's tool row names a
+    /// single file already.
+    fn headers_visible(&self, card: bool) -> bool {
+        !card || self.sections > 1
+    }
+
+    /// Height of this viewer in an edit card, with every file as first laid
+    /// out, so a short diff leaves no empty space under it. Sized as the kit
+    /// sizes its rows (gpui-component 0.12 `diff/mod.rs`): a code row is 1.6
+    /// times the code font of `rem * mono_font_size / 16`, hunk and fold rows
+    /// are 1.5 rem (`h_6`), a header is its extra-small button (1.25 rem),
+    /// `py_1` and two borders. Each row is laid out in whole device pixels
+    /// of the window's scale factor. A collapsed file counts its header
+    /// only; lines a reader reveals from a fold scroll inside this height.
+    /// When the lines scroll sideways, the kit's horizontal scrollbar lies
+    /// over the bottom of the viewer: the height leaves room for it.
+    pub(super) fn card_height(&self, window: &Window, cx: &App) -> Pixels {
+        let (rem, scale) = (window.rem_size(), window.scale_factor());
+        let device = |h: Pixels| px((f32::from(h) * scale).round() / scale);
+        let mono = Theme::global(cx).mono_font_size;
+        let row = device(rem * (f32::from(mono) / 16.) * 1.6);
+        let bar = device(rem * 1.5);
+        let header = device(rem * 1.75) + px(2.);
+        let notice = device(rem * 2.5);
+        let headers = self.headers_visible(true);
+        let state = self.state.read(cx);
+        let split = state.mode() == DiffMode::Split;
+        let mut height = px(0.);
+        for file in state.files() {
+            if headers {
+                height += header;
+            }
+            if state.is_file_collapsed(file.path()) {
+                continue;
+            }
+            let rows = self.rows.get(file.path()).copied().unwrap_or_default();
+            if rows.notice {
+                height += notice;
+                continue;
+            }
+            let code = if split { rows.split } else { rows.unified };
+            height += bar * rows.bars as f32 + row * code as f32;
+        }
+        if self.scrolls_sideways(rem, split, window, cx) {
+            height += Scrollbar::width();
+        }
+        height
+    }
+
+    /// The file at the top of the viewer as of the last frame, by key.
+    #[cfg(test)]
+    pub(super) fn top_file(&self) -> Option<SharedString> {
+        self.top.borrow().path.clone()
+    }
+
+    /// Show a changed `patch`: new files, back at the file that was at the
+    /// top (its header, not the exact line; design D2). Folds of files still
+    /// present stay; context expansion and selection reset.
+    pub(super) fn set_patch(
+        &mut self,
+        patch: &TurnPatch,
+        signature: Vec<(String, usize)>,
+        cwd: &str,
+        cx: &mut App,
+    ) {
+        let Parsed {
+            files,
+            headers,
+            plain,
+            rows,
+        } = parse(patch, cwd);
+        self.sections = files.len();
+        self.rows = Rc::new(rows);
+        self.wide = Rc::new(WideLines::of(&files));
+        // `set_files` resets the viewport; a file no longer present is not
+        // scrolled to.
+        let top = self.top.borrow().path.clone();
+        self.state.update(cx, |state, cx| {
+            state.set_files(files, cx);
+            if let Some(top) = top {
+                state.scroll_to_file(&top, cx);
+            }
+        });
+        self.signature = signature;
+        self.headers = Rc::new(headers);
+        self.files = patch.files.len();
+        self.added = patch.added();
+        self.removed = patch.removed();
+        self.plain = plain;
+    }
+
+    /// Follow the app's layout and theme: colours are set again when the
+    /// theme's highlight palette changed.
+    /// Returns whether the colours were set again.
+    pub(super) fn sync(&mut self, layout: DiffLayout, cx: &mut App) -> bool {
+        let mode = mode_of(layout);
+        let theme = Theme::global(cx).highlight_theme.clone();
+        let recolour = !Arc::ptr_eq(&theme, &self.theme);
+        if recolour {
+            self.theme = theme.clone();
+            self.recolours += 1;
+        }
+        self.state.update(cx, |state, cx| {
+            if state.mode() != mode {
+                state.set_mode(mode, cx);
+            }
+            if recolour {
+                state.set_syntax_highlighter(highlighter(theme), cx);
+            }
+        });
+        recolour
+    }
+
+    /// Whether every file is folded to its header.
+    pub(super) fn all_collapsed(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        !state.files().is_empty()
+            && state
+                .files()
+                .iter()
+                .all(|f| state.is_file_collapsed(f.path()))
+    }
+
+    pub(super) fn set_all_collapsed(&self, collapsed: bool, cx: &mut App) {
+        self.state
+            .update(cx, |state, cx| state.set_all_files_collapsed(collapsed, cx));
+    }
+
+    /// The viewer element. `card`: inside an attached tool card, which paints
+    /// the fill (design D7), so the viewer paints none and has no frame, and
+    /// its headers scroll with the lines instead of pinning over them.
+    pub(super) fn element(
+        &self,
+        p: &Palette,
+        mono: SharedString,
+        mono_size: Pixels,
+        card: bool,
+    ) -> Diff {
+        let headers = self.headers.clone();
+        let (p, state) = (*p, self.state.clone());
+        let top = self.top.clone();
+        top.borrow_mut().frame += 1;
+        let diff = Diff::new(&self.state);
+        #[cfg(test)]
+        let diff = probe::rows(diff, &self.state);
+        diff
+            // A card's tool row names a single file already.
+            .header_visible(self.headers_visible(card))
+            .hunk_separator(DiffHunkSeparator::Metadata)
+            .change_indicator(DiffChangeIndicator::Bars)
+            .sticky_header(!card)
+            .border_0()
+            .when(card, |d| d.bg(gpui_kit::transparent_black()))
+            .render_header(move |file, _, _| {
+                {
+                    let mut top = top.borrow_mut();
+                    if top.seen != top.frame {
+                        top.seen = top.frame;
+                        top.path = Some(file.path().clone());
+                    }
+                }
+                let info = headers
+                    .get(file.path())
+                    .cloned()
+                    .unwrap_or_else(|| HeaderInfo {
+                        path: file.path().to_string(),
+                        label: None,
+                        added: file.additions(),
+                        removed: file.deletions(),
+                    });
+                let selector = format!("diff-header-{}", file.path());
+                // The whole header folds the file, not only its chevron.
+                let (state, key) = (state.clone(), file.path().to_string());
+                h_flex()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        state.update(cx, |state, cx| {
+                            let folded = state.is_file_collapsed(&key);
+                            state.set_file_collapsed(&key, !folded, cx);
+                        })
+                    })
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(7.2))
+                    .text_color(p.dim)
+                    .child(kit::icon(IconName::FileCode, 15., p.dim))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(mono.clone())
+                            .text_size(mono_size)
+                            .text_color(p.text)
+                            .child(info.path.clone()),
+                    )
+                    .when_some(info.label, |el, (i, n)| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .font_family(mono.clone())
+                                .text_size(mono_size)
+                                .child(format!("Change {i} of {n}")),
+                        )
+                    })
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap_1p5()
+                            .font_family(mono.clone())
+                            .text_size(mono_size)
+                            .font_semibold()
+                            .child(
+                                div()
+                                    .text_color(p.success)
+                                    .child(format!("+{}", info.added)),
+                            )
+                            .child(
+                                div()
+                                    .text_color(p.danger)
+                                    .child(format!("-{}", info.removed)),
+                            ),
+                    )
+            })
+    }
+}
+
+impl SessionPane {
+    /// Keep a viewer for every expanded edit card of the open session, and
+    /// drop the others (design D2). Built from the card's own call, so a card
+    /// shows what that edit changed; rebuilt only when the call changes.
+    pub(super) fn sync_diff_cards(&mut self, cx: &mut Context<Self>) {
+        let (session_key, cwd) = self
+            .view(cx)
+            .map(|v| (format!("{}/{}", v.agent_id, v.session_id), v.cwd.clone()))
+            .unwrap_or_default();
+        if self.diff_cards_session != session_key {
+            self.diff_cards_session = session_key;
+            self.diff_cards.clear();
+        }
+        let layout = if self.density.is_compact() {
+            DiffLayout::Unified
+        } else {
+            self.diff_layout(cx)
+        };
+        let calls = match (&self.session, self.expanded.is_empty()) {
+            (Some(session), false) => session.read(cx).view.calls_with_diffs(&self.expanded),
+            _ => Vec::new(),
+        };
+        self.diff_cards
+            .retain(|id, _| calls.iter().any(|c| &c.id == id));
+        for call in calls {
+            let signature = vec![(call.id.clone(), Arc::as_ptr(&call) as usize)];
+            let fresh = self
+                .diff_cards
+                .get(&call.id)
+                .is_none_or(|v| v.signature != signature);
+            if fresh {
+                let patch = TurnPatch::build([&*call]);
+                match self.diff_cards.get_mut(&call.id) {
+                    Some(v) => v.set_patch(&patch, signature, &cwd, cx),
+                    None => {
+                        let view = DiffView::new(&patch, signature, layout, &cwd, cx);
+                        self.diff_cards.insert(call.id.clone(), view);
+                    }
+                }
+            }
+            if let Some(v) = self.diff_cards.get_mut(&call.id) {
+                v.sync(layout, cx);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+    use crate::session::patch::TurnPatch;
+    use crate::session::{Diff, ToolCall};
+
+    // desktop-diff-view / Turn that changed two files (headers name
+    // workspace-relative paths)
+    #[test]
+    fn headers_show_workspace_relative_paths() {
+        let whole = |path: &str, old: Option<&str>, new: &str| Diff {
+            path: path.into(),
+            old: old.map(str::to_owned),
+            new: new.into(),
+            old_start: None,
+            new_start: None,
+            snippet: false,
+        };
+        let mut call = ToolCall::default();
+        call.diffs = vec![
+            whole("/w/src/a.rs", Some("a\n"), "b\n"),
+            whole("/elsewhere/b.rs", None, "c\n"),
+        ];
+        let patch = TurnPatch::build([&call]);
+        let super::Parsed {
+            files,
+            headers,
+            plain,
+            ..
+        } = parse(&patch, "/w");
+        assert_eq!(files.len(), 2);
+        assert!(plain.is_empty());
+        assert_eq!(headers["/w/src/a.rs"].path, "src/a.rs");
+        // Outside the workspace: unchanged.
+        assert_eq!(headers["/elsewhere/b.rs"].path, "/elsewhere/b.rs");
+    }
+
+    /// The patch of one whole-file change of `path`, as the cards build it.
+    fn patch_text(old: Option<&str>, new: &str) -> String {
+        let mut call = ToolCall::default();
+        call.diffs = vec![Diff {
+            path: "a.rs".into(),
+            old: old.map(str::to_owned),
+            new: new.into(),
+            old_start: None,
+            new_start: None,
+            snippet: false,
+        }];
+        let patch = TurnPatch::build([&call]);
+        patch.files[0].sections[0].text.clone()
+    }
+
+    fn numbered(lines: std::ops::Range<usize>) -> String {
+        lines.map(|n| format!("line {n}\n")).collect()
+    }
+
+    // An edit card is as tall as the rows the kit lays out: one hunk row, and
+    // a changed line takes a row per side in unified, one in split.
+    #[test]
+    fn rows_of_a_one_line_change() {
+        let rows = super::section_rows(&patch_text(Some("a\nb\nc\n"), "a\nB\nc\n"));
+        assert_eq!(
+            rows,
+            super::SectionRows {
+                bars: 1,
+                unified: 4,
+                split: 3,
+                notice: false,
+            }
+        );
+    }
+
+    // Unchanged lines beyond the context fold into one row per run.
+    #[test]
+    fn rows_fold_beyond_the_context() {
+        let old = numbered(0..20);
+        let new = old.replace("line 9\n", "line nine\n");
+        let rows = super::section_rows(&patch_text(Some(&old), &new));
+        // Lines 6..=12 show (3 around the change); 0..6 and 13..20 fold.
+        assert_eq!((rows.bars, rows.unified, rows.split), (3, 8, 7));
+    }
+
+    // A run shorter than `MIN_COLLAPSED_LINES` shows instead of folding.
+    #[test]
+    fn rows_show_a_run_too_short_to_fold() {
+        let old = numbered(0..8);
+        let new = old.replace("line 4\n", "line four\n");
+        let rows = super::section_rows(&patch_text(Some(&old), &new));
+        // Line 0 is one line past the context: shown, not folded.
+        assert_eq!((rows.bars, rows.unified, rows.split), (1, 9, 8));
+    }
+
+    #[test]
+    fn rows_of_a_new_file() {
+        let rows = super::section_rows(&patch_text(None, "a\nb\nc\n"));
+        assert_eq!((rows.bars, rows.unified, rows.split), (1, 3, 3));
+    }
+
+    // Removed and added lines pair by position, also when the sides differ.
+    #[test]
+    fn rows_pair_uneven_sides() {
+        let rows = super::section_rows(&patch_text(Some("a\nb\nc\nd\n"), "a\nX\nd\n"));
+        // a, -b, -c, +X, d: three pairs in the change (b/X, c/-) plus a and d.
+        assert_eq!((rows.unified, rows.split), (5, 4));
+    }
+}
+
+/// Test hook: counts the line rows the viewer lays out.
+#[cfg(test)]
+pub(super) mod probe {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use gpui_kit::component::diff::{
+        Diff, DiffGutterMarker, DiffLinePosition, DiffSide, DiffState,
+    };
+    use gpui_kit::*;
+
+    thread_local! {
+        /// While set, every laid-out row among the first lines of the first
+        /// file adds one.
+        pub static ROWS: RefCell<Option<Rc<Cell<usize>>>> = const { RefCell::new(None) };
+        /// While set to `(path, n)`, the modified lines 1..=n of `path` carry
+        /// a row-high marker with the debug selector `diff-line-<n>`, so a
+        /// test can read where the viewer drew them.
+        pub static LINES: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn rows(diff: Diff, state: &Entity<DiffState>) -> Diff {
+        let _ = state;
+        if let Some((path, lines)) = LINES.with(|l| l.borrow().clone()) {
+            let markers: Vec<_> = (1..=lines)
+                .map(|n| {
+                    DiffGutterMarker::new(
+                        ("l", n),
+                        DiffLinePosition::new(path.clone(), DiffSide::Modified, n),
+                    )
+                })
+                .collect();
+            return diff
+                .gutter_markers(markers)
+                .render_gutter_marker(|marker, _, _| {
+                    let line = marker.position().line();
+                    div()
+                        .size_full()
+                        .debug_selector(move || format!("diff-line-{line}"))
+                });
+        }
+        let Some(rows) = ROWS.with(|r| r.borrow().clone()) else {
+            return diff;
+        };
+        // The state is read by the diff itself; the path is `huge.rs`.
+        let markers: Vec<_> = (1..=300)
+            .map(|n| {
+                DiffGutterMarker::new(
+                    ("m", n),
+                    DiffLinePosition::new("huge.rs", DiffSide::Modified, n),
+                )
+            })
+            .collect();
+        diff.gutter_markers(markers)
+            .render_gutter_marker(move |_, _, _| {
+                rows.set(rows.get() + 1);
+                div()
+            })
+    }
+}

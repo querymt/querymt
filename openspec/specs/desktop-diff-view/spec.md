@@ -1,10 +1,10 @@
-# Spec Delta
+# desktop-diff-view Specification
 
 ## Purpose
 
 Shows the file changes an agent made in QueryMT Desktop (desktop and web builds), both in the turn changes panel and in edit cards in the transcript. Diffs stay readable with syntax colours and word emphasis, and stay responsive however large the change is.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Turn changes panel lists each changed file
 The turn changes panel SHALL list every file the turn changed, in the order the turn first touched them, each under a header with its workspace-relative path and its added and removed line counts. The panel header SHALL show the number of files and the turn's total added and removed lines. A turn whose saved tool calls hold no displayable change SHALL show the existing "Diff preview unavailable" note.
@@ -148,7 +148,7 @@ The user SHALL be able to select diff lines and copy them. The copied text SHALL
 - **THEN** the clipboard holds `a = 1\nb = 2`
 
 ### Requirement: Edit cards use the same diff view
-An edit tool call's card in the transcript SHALL show its change with the same syntax colours, word emphasis, line numbering and layout as the turn changes panel. The card SHALL keep its current fixed height and scroll inside it. A card that edits more than one file SHALL show each file under its own header.
+An edit tool call's card in the transcript SHALL show its change with the same syntax colours, word emphasis, line numbering and layout as the turn changes panel. The card SHALL be as tall as its diff, up to its current maximum height, and scroll inside that height when the diff is taller. A card that edits more than one file SHALL show each file under its own header.
 
 #### Scenario: Edit card is coloured
 - **GIVEN** an `edit` call that changed one line of `src/lib.rs`
@@ -159,6 +159,21 @@ An edit tool call's card in the transcript SHALL show its change with the same s
 - **GIVEN** a `multiedit` call that changed `src/a.rs` and `src/b.rs`
 - **WHEN** the user expands its card
 - **THEN** the card shows a header for each file with its own diff below it
+
+#### Scenario: Short edit card fits its diff
+- **GIVEN** an `edit` call that changed one line of a three-line file
+- **WHEN** the user expands its card
+- **THEN** the card ends at the diff's last line, with no empty space under it
+
+#### Scenario: Long edit card scrolls in the diff block
+- **GIVEN** an `edit` call that changed 200 lines
+- **WHEN** the user expands its card
+- **THEN** the card is as tall as the diff block and its lines scroll inside it
+
+#### Scenario: Wide edit card keeps its last line clear of the scrollbar
+- **GIVEN** an `edit` call whose changed line is wider than the card
+- **WHEN** the user expands its card
+- **THEN** the horizontal scrollbar lies below the diff's last line, not over it
 
 ### Requirement: The web build has the same diff view
 The web build SHALL show diffs with the same layout, colours, folding and size limits as the desktop build.

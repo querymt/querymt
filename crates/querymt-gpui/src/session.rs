@@ -22,6 +22,7 @@ pub(crate) mod commands;
 mod golden;
 pub(crate) mod open;
 mod overlay;
+pub mod patch;
 mod projection;
 mod view;
 #[cfg(test)]
@@ -1020,24 +1021,6 @@ impl std::ops::DerefMut for SessionView {
     fn deref_mut(&mut self) -> &mut Projection {
         &mut self.proj
     }
-}
-
-/// One file a turn changed (desktop `SessionTurnDiffFile`).
-#[derive(Clone, Debug, Default)]
-pub struct TurnDiffFile {
-    pub path: String,
-    pub added: usize,
-    pub removed: usize,
-    /// One per tool call that edited the file, in order.
-    pub changes: Vec<TurnDiffChange>,
-}
-
-/// One tool call's edit of a file: its hunks.
-#[derive(Clone, Debug, Default)]
-pub struct TurnDiffChange {
-    /// Tool call id.
-    pub id: String,
-    pub hunks: Vec<Diff>,
 }
 
 /// Why a session can only be read (desktop `SessionAccessInfo`): its

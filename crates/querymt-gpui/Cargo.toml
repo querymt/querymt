@@ -45,6 +45,9 @@ serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
 similar = "2"
+# Unified patch text for the diff viewer, and `apply` to compose successive
+# edits of one file (src/ui/diff_view.rs).
+diffy = "0.5"
 qrcode = { version = "0.14", default-features = false }
 # Already built for gpui-kit's TextView; used to turn markdown into plain text.
 markdown = "1.0.0"

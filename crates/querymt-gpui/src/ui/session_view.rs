@@ -34,8 +34,8 @@ use super::start::{mode_tone, toolbar_button};
 use crate::session::commands::{CommandTraits, recognise};
 use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
 use crate::session::{
-    COMPACTING_LABEL, CommandState, Compaction, CompactionStatus, Diff, Item, ItemKind,
-    SelectOption, SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
+    COMPACTING_LABEL, CommandState, Compaction, CompactionStatus, Item, ItemKind, SelectOption,
+    SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
 };
 use crate::store::worktree::WorktreeAction;
 use crate::theme::Palette;
@@ -72,7 +72,6 @@ pub(super) const TOOL_LINE_H: f32 = 18.;
 const READ_BLOCK_MAX_H: f32 = 288.;
 const TERMINAL_BLOCK_MAX_H: f32 = 288.;
 const DIFF_BLOCK_MAX_H: f32 = TOOL_LINE_H * 40.;
-const DIFF_LINES: usize = 160;
 /// Code lines shown for a read result before "N more lines".
 const READ_LINES: usize = 200;
 /// `QmtApp::copied` keys of the title bar / session menu copy targets.
@@ -170,14 +169,6 @@ impl Density {
     fn read_lines(self) -> usize {
         match self {
             Self::Comfortable => READ_LINES,
-            Self::Compact => 40,
-        }
-    }
-
-    /// Lines of each diff hunk shown before "N more lines".
-    fn diff_lines(self) -> usize {
-        match self {
-            Self::Comfortable => DIFF_LINES,
             Self::Compact => 40,
         }
     }
@@ -487,6 +478,12 @@ struct RenderCtx {
     turn_end: HashMap<usize, (usize, usize, usize)>,
     copied: Option<String>,
     block_scrolls: Rc<RefCell<HashMap<String, ScrollHandle>>>,
+    /// Viewers of the expanded edit cards, by tool call id.
+    diff_cards: HashMap<String, super::diff_view::DiffView>,
+    /// Height of each expanded edit card's viewer, by tool call id: fitted
+    /// to its diff, at most the density's diff block. Part of the row
+    /// signature, so a card that changes height is measured again.
+    diff_card_h: HashMap<String, Pixels>,
     /// Workspace of the session: paths inside it are shown relative.
     cwd: String,
     /// Items that close a turn → message id of that turn's user prompt.
@@ -535,6 +532,12 @@ impl RenderCtx {
     /// [`kit::mono_px`] at this frame's code size.
     fn mono_px(&self, design: f32) -> Pixels {
         kit::mono_px_at(self.mono_scale, design)
+    }
+
+    /// Tallest an edit card's diff grows before it scrolls: so many code
+    /// lines, following the code size like the lines in it.
+    fn diff_block_h(&self) -> Pixels {
+        self.mono_px(self.density.diff_block_h())
     }
 
     /// Item `ix` belongs to the turn still running.
@@ -596,6 +599,11 @@ impl RenderCtx {
                     .collect();
                 keys.sort();
                 keys.hash(h);
+                // An edit card's height follows its layout and folds.
+                self.diff_card_h
+                    .get(&call.id)
+                    .map(|h| f32::from(*h).to_bits())
+                    .hash(h);
             }
         }
     }
@@ -997,7 +1005,7 @@ fn result_preview(output: &str) -> String {
 /// Short argument shown after the label (desktop `toolPreview`): never raw JSON.
 /// `text` with paths inside the workspace `cwd` made relative (`cwd/src/a.rs`
 /// → `src/a.rs`, bare `cwd` → `.`); paths outside it stay absolute.
-fn workspace_relative(text: &str, cwd: &str) -> String {
+pub(super) fn workspace_relative(text: &str, cwd: &str) -> String {
     let cwd = cwd.trim_end_matches('/');
     if cwd.len() < 2 || !cwd.starts_with('/') {
         return text.to_string();
@@ -1552,249 +1560,51 @@ fn detail_section(
         )
 }
 
-/// Background tints of an added and a removed diff line. They tint the card's
-/// fill rather than repeat it, so they stay over a translucent palette.
-fn diff_tints(p: &Palette) -> (Hsla, Hsla) {
-    let alpha = if p.dark { 0.14 } else { 0.12 };
-    (p.success.opacity(alpha), p.danger.opacity(alpha))
+/// Height of each edit card's viewer: fitted to its diff, at most the
+/// density's diff block, which then scrolls.
+fn diff_card_heights(
+    cards: &HashMap<String, super::diff_view::DiffView>,
+    density: Density,
+    window: &Window,
+    cx: &App,
+) -> HashMap<String, Pixels> {
+    let max = kit::mono_px_at(kit::mono_scale(cx), density.diff_block_h());
+    cards
+        .iter()
+        .map(|(id, view)| (id.clone(), view.card_height(window, cx).min(max)))
+        .collect()
 }
 
-/// Unified diff card: file header with +/- counts, then gutter line numbers
-/// (old | new), a sign column and the line, tinted per change. Snippet diffs
-/// (edit arguments) show every line; whole-file diffs collapse unchanged runs.
-/// Diff rows of one hunk plus its (added, removed) counts.
-/// Rows of a hunk, at most `cap`; also the lines it adds, removes and has.
-/// `scale` is the code size over the design's ([`kit::mono_scale`]): the
-/// line-number column widens with the text it holds.
-pub(super) fn diff_rows(
-    d: &Diff,
-    cap: usize,
-    p: &Palette,
-    scale: f32,
-) -> (Vec<AnyElement>, usize, usize, usize) {
-    let old = d.old.clone().unwrap_or_default();
-    let diff = similar::TextDiff::from_lines(&old, &d.new);
-    let (mut adds, mut dels) = (0usize, 0usize);
-    let mut rows: Vec<AnyElement> = Vec::new();
-    let mut shown = 0usize;
-    let (add_bg, del_bg) = diff_tints(p);
-    let (add_gutter, del_gutter) = (p.success.opacity(0.28), p.danger.opacity(0.28));
-    let gutter_fg = p.dim.opacity(0.8);
-    // Offsets turn snippet-relative indices into file line numbers.
-    // Unanchored snippets count from 1, like the desktop.
-    let old_base = d.old_start.unwrap_or(1).saturating_sub(1);
-    let new_base = d.new_start.unwrap_or(1).saturating_sub(1);
-    // One number column: the new line, or the old one for removed lines.
-    let last = (old_base + old.lines().count())
-        .max(new_base + d.new.lines().count())
-        .max(1);
-    let gutter_w = px(last.to_string().len().max(2) as f32 * 7.5 * scale + 14.);
-    let ellipsis = |p: &Palette| {
-        h_flex()
-            .px_2()
-            .py_0p5()
-            .bg(p.card.opacity(0.6))
-            .text_color(p.dim)
-            .child(div().w(gutter_w + px(18.)).flex_none())
-            .child("⋯")
-            .into_any_element()
-    };
-    let groups = if d.snippet {
-        vec![diff.ops().to_vec()]
-    } else {
-        diff.grouped_ops(3)
-    };
-    for (gix, group) in groups.iter().enumerate() {
-        if gix > 0 && shown < cap {
-            rows.push(ellipsis(p));
-        }
-        for op in group {
-            for change in diff.iter_changes(op) {
-                let (sign, bg, gutter_bg, fg) = match change.tag() {
-                    similar::ChangeTag::Insert => {
-                        adds += 1;
-                        ("+", add_bg, add_gutter, p.text)
-                    }
-                    similar::ChangeTag::Delete => {
-                        dels += 1;
-                        ("-", del_bg, del_gutter, p.text)
-                    }
-                    similar::ChangeTag::Equal => {
-                        (" ", transparent_black(), transparent_black(), p.muted)
-                    }
-                };
-                shown += 1;
-                if shown > cap {
-                    continue;
-                }
-                let old_no = change
-                    .old_index()
-                    .map(|i| (i + 1 + old_base).to_string())
-                    .unwrap_or_default();
-                let new_no = change
-                    .new_index()
-                    .map(|i| (i + 1 + new_base).to_string())
-                    .unwrap_or_default();
-                let line = change.value().trim_end_matches('\n').replace('\t', "    ");
-                rows.push(
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .bg(bg)
-                        .text_color(fg)
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(gutter_w)
-                                .pr_2()
-                                .text_right()
-                                .bg(gutter_bg)
-                                .text_color(gutter_fg)
-                                .child(if new_no.is_empty() { old_no } else { new_no }),
-                        )
-                        .child(
-                            div()
-                                .w(px(18.))
-                                .flex_none()
-                                .text_center()
-                                .font_semibold()
-                                .text_color(match change.tag() {
-                                    similar::ChangeTag::Insert => p.success,
-                                    similar::ChangeTag::Delete => p.danger,
-                                    similar::ChangeTag::Equal => p.dim.opacity(0.5),
-                                })
-                                .child(sign),
-                        )
-                        // Long lines wrap (no horizontal scrolling).
-                        .child(div().flex_1().min_w_0().pr_2().child(line))
-                        .into_any_element(),
-                );
-            }
-        }
-    }
-    (rows, adds, dels, shown)
-}
-
-/// GitHub-style hunk marker (`@@ -10,2 +10,3 @@`); between hunks it doubles as
-/// a dashed divider so one file's edits read as a single block.
-pub(super) fn hunk_marker(d: &Diff, first: bool, p: &Palette) -> AnyElement {
-    let count = |s: &str| {
-        if s.is_empty() {
-            0
-        } else {
-            s.trim_end_matches('\n').split('\n').count()
-        }
-    };
-    let label = match (d.old_start, d.new_start) {
-        (Some(o), Some(n)) => format!(
-            "@@ -{o},{} +{n},{} @@",
-            count(d.old.as_deref().unwrap_or_default()),
-            count(&d.new)
-        ),
-        (None, Some(n)) => format!("@@ +{n},{} @@", count(&d.new)),
-        _ => "@@ … @@".to_string(),
-    };
-    h_flex()
-        .w_full()
-        .px_3()
-        .py_1()
-        .when(!first, |el| {
-            el.border_t_1()
-                .border_dashed()
-                .border_color(p.border_strong)
-        })
-        .bg(p.accent_dim.opacity(if p.dark { 0.35 } else { 0.5 }))
-        .text_color(p.dim)
-        .child(label)
-        .into_any_element()
-}
-
-/// One card per file: optional file header, then every hunk of that file,
-/// separated by dashed hunk markers.
-fn render_diff_file(
-    key: String,
-    path: &str,
-    hunks: &[&Diff],
-    with_header: bool,
-    rc: &RenderCtx,
-) -> Div {
-    let p = &rc.p;
-    let (mut adds, mut dels) = (0usize, 0usize);
-    let mut body: Vec<AnyElement> = Vec::new();
-    let multi = hunks.len() > 1;
-    // Each hunk is cut at the density's diff line cap; one toggle shows the rest of all.
-    let cap = line_cap(&key, rc.density.diff_lines(), rc);
-    let mut hidden = 0;
-    for (ix, d) in hunks.iter().enumerate() {
-        let (rows, a, r, lines) = diff_rows(d, cap, p, rc.mono_scale);
-        hidden += lines.saturating_sub(rc.density.diff_lines());
-        adds += a;
-        dels += r;
-        if multi || d.old_start.is_some() {
-            body.push(hunk_marker(d, ix == 0, p));
-        }
-        body.extend(rows);
-    }
-    let more = more_lines(
-        &key,
-        rc.density.diff_lines() + hidden,
-        rc.density.diff_lines(),
-        rc,
-    );
-    // The tool card attached to the header draws the frame.
-    v_flex()
-        .w_full()
-        // The tool row already names the file and counts lines; only repeat
-        // that when this file differs from the one the row shows.
-        .when(with_header, |el| {
-            el.child(
-                h_flex()
-                    .gap_2()
-                    .px_3()
-                    .py_1p5()
-                    .bg(p.card)
-                    .border_b_1()
-                    .border_color(p.border)
-                    .text_xs()
-                    .child(kit::icon(IconName::FilePenLine, 12., p.dim))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(rc.mono.clone())
-                            .child(path.to_string()),
-                    )
-                    .child(
-                        div()
-                            .font_semibold()
-                            .text_color(p.success)
-                            .child(format!("+{adds}")),
-                    )
-                    .when(dels > 0, |el| {
-                        el.child(
-                            div()
-                                .font_semibold()
-                                .text_color(p.danger)
-                                .child(format!("-{dels}")),
-                        )
-                    }),
+/// The edit card's diff: the shared viewer, as tall as the diff up to the
+/// density's diff block, which then scrolls. The tool card attached to the
+/// header draws the frame and the one fill, so the viewer paints neither
+/// (design D7). Every file shows under its own header;
+/// a single file is already named by the tool row.
+fn render_diff_card(call: &ToolCall, rc: &RenderCtx) -> Div {
+    // As tall as the diff, up to the density's block, which scrolls.
+    let height = rc
+        .diff_card_h
+        .get(&call.id)
+        .copied()
+        .unwrap_or_else(|| rc.diff_block_h());
+    let selector = format!("diff-card-{}", call.id);
+    let body = match rc.diff_cards.get(&call.id) {
+        Some(view) => div()
+            .relative()
+            .w_full()
+            .h(height)
+            .debug_selector(move || selector)
+            .child(
+                view.element(&rc.p, rc.mono.clone(), rc.mono_px(11.5), true)
+                    .size_full(),
             )
-        })
-        // A fixed-height block that scrolls vertically only, flush to the card's bottom edge.
-        .child(scroll_area(
-            key,
-            rc.density.diff_block_h(),
-            ScrollbarAxis::Vertical,
-            v_flex()
-                .w_full()
-                .line_height(rc.mono_px(TOOL_LINE_H))
-                .font_family(rc.mono.clone())
-                .text_size(rc.mono_px(12.))
-                .children(body),
-            rc,
-        ))
-        .children(more)
+            // Whether the lines scroll sideways follows the card's width.
+            .child(view.width_probe(rc.weak.clone()))
+            .into_any_element(),
+        // The viewer is made when the card expands; this frame has none yet.
+        None => div().w_full().h(height).into_any_element(),
+    };
+    v_flex().w_full().child(body)
 }
 
 /// Structured results open as a card attached to the tool row; unknown or
@@ -2239,28 +2049,9 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
     let output = call.pretty_output();
     let body = v_flex().w_full();
     if !call.diffs.is_empty() {
-        // Group hunks by file, keeping first-seen order.
-        let mut files: Vec<(&str, Vec<&Diff>)> = Vec::new();
-        for d in &call.diffs {
-            match files.iter_mut().find(|(path, _)| *path == d.path.as_str()) {
-                Some((_, hunks)) => hunks.push(d),
-                None => files.push((d.path.as_str(), vec![d])),
-            }
-        }
-        // A single edited file is already named by the tool row.
-        let with_header = files.len() > 1;
-        return body
-            .children(files.iter().enumerate().map(|(ix, (path, hunks))| {
-                render_diff_file(
-                    format!("diff-{}-{ix}", call.id),
-                    &workspace_relative(path, &rc.cwd),
-                    hunks,
-                    with_header,
-                    rc,
-                )
-                .when(ix > 0, |el| el.border_t_1().border_color(p.border))
-            }))
-            .when(call.failed() && !output.trim().is_empty(), |el| {
+        return body.child(render_diff_card(call, rc)).when(
+            call.failed() && !output.trim().is_empty(),
+            |el| {
                 let (text, more) =
                     clipped_with_more(&call.id, output, rc.density.output_lines(), rc);
                 el.child(
@@ -2270,7 +2061,8 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
                         .text_color(p.danger),
                 )
                 .children(more)
-            });
+            },
+        );
     }
     if is_shell(call) {
         // The header shows the command truncated; the full one heads the output.
@@ -6245,6 +6037,7 @@ impl SessionPane {
     ) -> impl IntoElement {
         let p = self.palette(cx);
         let find_bar = self.find_bar(&p, cx);
+        self.sync_diff_cards(cx);
         let store = self.store.read(cx);
         let Some(session) = self.session.clone() else {
             return div().into_any_element();
@@ -6304,6 +6097,7 @@ impl SessionPane {
         let diff_open = self
             .turn_diff_range(cx)
             .and_then(|r| turn_end.keys().copied().filter(|ix| r.contains(ix)).max());
+        let diff_card_h = diff_card_heights(&self.diff_cards, self.density, window, cx);
         let rc = Rc::new(RenderCtx {
             p,
             syntax: crate::theme::syntax(&p),
@@ -6317,6 +6111,8 @@ impl SessionPane {
             turn_end,
             copied: self.copied.clone(),
             block_scrolls: self.transcript.block_scrolls.clone(),
+            diff_card_h,
+            diff_cards: self.diff_cards.clone(),
             cwd: view.cwd.clone(),
             turn_user: view.turn_users(),
             undo_ready: open.supports_undo() && !running && !loading && !view.undo_pending,
@@ -7858,22 +7654,38 @@ mod compact_tests {
 
     // quick-panel / Expanded edit over glass
     #[gpui_kit::test]
-    fn expanded_edit_over_glass() {
-        let p = glass_palette();
-        let (add, del) = super::diff_tints(&p);
-        assert_eq!(add, p.success.opacity(0.14));
-        assert_eq!(del, p.danger.opacity(0.14));
-        let diff = crate::session::Diff {
-            path: "a.txt".into(),
-            old: Some("a\nb\n".into()),
-            new: "a\nc\n".into(),
-            old_start: None,
-            new_start: None,
-            snippet: true,
-        };
-        let (rows, adds, dels, _) = super::diff_rows(&diff, 50, &p, 1.);
-        assert_eq!((adds, dels), (1, 1));
-        assert!(!rows.is_empty());
+    fn expanded_edit_over_glass(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::Styled as _;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+            let p = glass_palette();
+            let mut call = crate::session::ToolCall::default();
+            call.stats = (1, 1);
+            call.diffs = vec![crate::session::Diff {
+                path: "a.txt".into(),
+                old: Some("a\nb\n".into()),
+                new: "a\nc\n".into(),
+                old_start: None,
+                new_start: None,
+                snippet: true,
+            }];
+            let patch = crate::session::patch::TurnPatch::build([&call]);
+            let view = super::super::diff_view::DiffView::new(
+                &patch,
+                vec![],
+                crate::store::DiffLayout::Unified,
+                "",
+                cx,
+            );
+            assert_eq!((view.added, view.removed, view.sections), (1, 1, 1));
+            // One fill per card: the viewer paints none over the card's.
+            let mut card = view.element(&p, "Mono".into(), gpui_kit::px(12.), true);
+            assert_eq!(
+                card.style().background,
+                Some(gpui_kit::transparent_black().into())
+            );
+        });
     }
 
     // quick-panel / Expanded tool details without a material
@@ -8095,6 +7907,8 @@ mod compact_tests {
             turn_end: HashMap::new(),
             copied: None,
             block_scrolls: Default::default(),
+            diff_cards: Default::default(),
+            diff_card_h: Default::default(),
             cwd: String::new(),
             turn_user: HashMap::new(),
             undo_ready: false,
@@ -8198,7 +8012,7 @@ mod compact_tests {
     // quick-panel / Transcript uses the panel's colours: code and markdown take
     // the palette they are given instead of reading the app's.
     #[test]
-    fn code_markdown_and_diffs_take_the_palette_they_are_given() {
+    fn code_and_markdown_take_the_palette_they_are_given() {
         use gpui_kit::Styled as _;
         let mut p = crate::theme::Palette::dark();
         p.bg = gpui_kit::red();
@@ -8213,20 +8027,6 @@ mod compact_tests {
         // The markdown view is handed the palette (no global read to override).
         let md = super::md::Kept::default().markdown("m", "`code`", &p);
         assert_eq!(md.palette(), &p);
-
-        // Diff rows are built from the palette: tinted from its success and
-        // danger colours, so they are as many rows as lines either way.
-        let diff = crate::session::Diff {
-            path: "a.rs".into(),
-            old: Some("a\nb\n".into()),
-            new: "a\nc\n".into(),
-            old_start: None,
-            new_start: None,
-            snippet: false,
-        };
-        let (rows, adds, dels, _) = super::diff_rows(&diff, 50, &p, 1.);
-        assert_eq!((adds, dels), (1, 1));
-        assert!(!rows.is_empty());
     }
 
     #[test]
@@ -8234,7 +8034,6 @@ mod compact_tests {
         let (c, k) = (Density::Comfortable, Density::Compact);
         assert!(k.output_lines() < c.output_lines());
         assert!(k.read_lines() < c.read_lines());
-        assert!(k.diff_lines() < c.diff_lines());
         assert!(k.diff_block_h() < c.diff_block_h());
         assert!(k.column_max() < c.column_max());
         assert!(k.hover_actions() && !c.hover_actions());
@@ -9427,5 +9226,306 @@ mod detached_tests {
 
         assert_eq!(rig.notice(cx), before, "the notice text is unchanged");
         assert!(rig.method(cx, "session/load").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod diff_card_tests {
+    use gpui_kit::AppContext as _;
+    use gpui_kit::component::diff::DiffMode;
+    use gpui_kit::test::TestWindowExt as _;
+    use serde_json::json;
+
+    use super::super::session_pane::open_pane_with_density_for_test;
+    use super::{Density, SessionPane};
+    use crate::session::SessionView;
+
+    /// A session with the tool calls `calls`, as ACP `tool_call` updates.
+    fn open(
+        cx: &mut gpui_kit::TestAppContext,
+        calls: Vec<serde_json::Value>,
+        density: Density,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<SessionPane>) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut view = SessionView::new("test-agent", "s", "/w", "diffs");
+        view.apply(
+            &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u1",
+            "content": { "type": "text", "text": "edit" } }),
+        );
+        for call in calls {
+            view.apply(&call);
+        }
+        // A running turn shows its tool rows.
+        view.phase = "running".into();
+        let (handle, pane) = open_pane_with_density_for_test(
+            cx,
+            crate::store::automations::schedule_ui_fixture(),
+            view,
+            density,
+        );
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        (handle, pane)
+    }
+
+    fn expand(
+        cx: &mut gpui_kit::TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        pane: &gpui_kit::Entity<SessionPane>,
+        id: &str,
+    ) {
+        cx.update_window(handle, |_, window, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.expanded.insert(id.into());
+                cx.notify();
+            });
+            window.refresh();
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn edit(id: &str, files: &[(&str, &str, &str)]) -> serde_json::Value {
+        json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": "edit",
+            "kind": "edit", "status": "completed",
+            "content": files.iter().map(|(path, old, new)|
+                json!({ "type": "diff", "path": path, "oldText": old, "newText": new }))
+                .collect::<Vec<_>>() })
+    }
+
+    // desktop-diff-view / Edit card is coloured
+    #[gpui_kit::test]
+    fn edit_card_is_coloured(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(
+            cx,
+            vec![edit(
+                "e1",
+                &[("src/lib.rs", "let total = 1;\n", "let count = 1;\n")],
+            )],
+            Density::Comfortable,
+        );
+        cx.update(|cx| assert!(pane.read(cx).diff_cards.is_empty(), "made on expand"));
+        expand(cx, handle, &pane, "e1");
+        cx.update(|cx| {
+            let pane = pane.read(cx);
+            let card = pane
+                .diff_cards
+                .get("e1")
+                .expect("the expanded card's viewer");
+            let state = card.state.read(cx);
+            // Rust colours from the path, through the app's highlighter, and
+            // word emphasis on the renamed identifier.
+            assert_eq!(state.files()[0].language().as_ref(), "rs");
+            assert_eq!(
+                state.inline_unit(),
+                Some(gpui_kit::component::diff::DiffInlineUnit::Word)
+            );
+            assert_eq!((card.added, card.removed), (1, 1));
+        });
+        // Collapsing the card drops its viewer.
+        cx.update_window(handle, |_, window, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.expanded.clear();
+                cx.notify();
+            });
+            window.refresh();
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.update(|cx| assert!(pane.read(cx).diff_cards.is_empty()));
+    }
+
+    // desktop-diff-view / Multi-file edit card
+    #[gpui_kit::test]
+    fn multi_file_edit_card(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(
+            cx,
+            vec![edit(
+                "m1",
+                &[("src/a.rs", "a\n", "b\n"), ("src/b.rs", "c\n", "d\n")],
+            )],
+            Density::Comfortable,
+        );
+        expand(cx, handle, &pane, "m1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("diff-header-src/a.rs").is_some(),
+            "a.rs header"
+        );
+        assert!(
+            vcx.debug_bounds("diff-header-src/b.rs").is_some(),
+            "b.rs header"
+        );
+        // Two one-line files: far shorter than the diff block.
+        let body = vcx.debug_bounds("diff-card-m1").expect("the card's diff");
+        let max = vcx.update(|_, cx| block_max(Density::Comfortable, cx));
+        assert!(body.size.height > gpui_kit::px(0.));
+        assert!(body.size.height < max / 2., "{:?}", body.size.height);
+    }
+
+    // desktop-diff-view / Short edit card fits its diff (with file headers)
+    #[gpui_kit::test]
+    fn multi_file_edit_card_fits_its_diff(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(
+            cx,
+            vec![edit(
+                "m1",
+                &[("src/a.rs", "a\n", "b\n"), ("src/b.rs", "c\n", "d\n")],
+            )],
+            Density::Comfortable,
+        );
+        let (body, line) = card_and_line(cx, handle, &pane, "m1", "src/b.rs", 1, 1);
+        let line = line.expect("the last file's line is drawn");
+        let gap = f32::from(body.bottom() - line.bottom()).abs();
+        assert!(gap < 2., "{gap}px between the last line and the card's end");
+    }
+
+    /// Tallest a card's diff grows at `density`.
+    fn block_max(density: Density, cx: &gpui_kit::App) -> gpui_kit::Pixels {
+        super::kit::mono_px_at(super::kit::mono_scale(cx), density.diff_block_h())
+    }
+
+    /// Expand the edit card `id` with markers on the modified lines
+    /// 1..=`lines` of `path`, and return the card's diff and the bounds of
+    /// its line `last`.
+    fn card_and_line(
+        cx: &mut gpui_kit::TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        pane: &gpui_kit::Entity<SessionPane>,
+        id: &str,
+        path: &str,
+        lines: usize,
+        last: usize,
+    ) -> (
+        gpui_kit::Bounds<gpui_kit::Pixels>,
+        Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
+    ) {
+        super::super::diff_view::probe::LINES
+            .with(|l| *l.borrow_mut() = Some((path.into(), lines)));
+        expand(cx, handle, pane, id);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        // `debug_bounds` takes static selectors; a test leaks these few.
+        let body = vcx
+            .debug_bounds(format!("diff-card-{id}").leak())
+            .expect("the card's diff");
+        let line = vcx.debug_bounds(format!("diff-line-{last}").leak());
+        (body, line)
+    }
+
+    // desktop-diff-view / Short edit card fits its diff
+    #[gpui_kit::test]
+    fn short_edit_card_fits_its_diff(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(
+            cx,
+            vec![edit("e1", &[("src/lib.rs", "a\nb\nc\n", "a\nB\nc\n")])],
+            Density::Comfortable,
+        );
+        let (body, line) = card_and_line(cx, handle, &pane, "e1", "src/lib.rs", 3, 3);
+        let line = line.expect("the last line is drawn");
+        // The diff ends with its last line: no empty space under it.
+        let gap = f32::from(body.bottom() - line.bottom()).abs();
+        assert!(gap < 1., "{gap}px between the last line and the card's end");
+        let max = cx.update(|cx| block_max(Density::Comfortable, cx));
+        assert!(body.size.height < max);
+    }
+
+    // desktop-diff-view / Wide edit card keeps its last line clear of the
+    // scrollbar
+    #[gpui_kit::test]
+    fn wide_edit_card_leaves_room_for_the_scrollbar(cx: &mut gpui_kit::TestAppContext) {
+        let wide = format!("let x = \"{}\";\n", "w".repeat(400));
+        let (handle, pane) = open(
+            cx,
+            vec![edit(
+                "e1",
+                &[("src/lib.rs", "a\nb\nc\n", &format!("a\n{wide}c\n"))],
+            )],
+            Density::Comfortable,
+        );
+        let (body, line) = card_and_line(cx, handle, &pane, "e1", "src/lib.rs", 3, 3);
+        let line = line.expect("the last line is drawn");
+        // The kit's horizontal scrollbar lies over the bottom of the viewer:
+        // the last line ends right above it.
+        let bar = gpui_kit::component::scroll::Scrollbar::width();
+        let gap = f32::from(body.bottom() - line.bottom() - bar).abs();
+        assert!(
+            gap < 1.,
+            "{gap}px off the scrollbar's room under the last line"
+        );
+    }
+
+    // desktop-diff-view / Long edit card scrolls in the diff block
+    #[gpui_kit::test]
+    fn long_edit_card_is_capped(cx: &mut gpui_kit::TestAppContext) {
+        let old: String = (0..200).map(|n| format!("old {n}\n")).collect();
+        let new: String = (0..200).map(|n| format!("new {n}\n")).collect();
+        let (handle, pane) = open(
+            cx,
+            vec![edit("e1", &[("src/lib.rs", &old, &new)])],
+            Density::Comfortable,
+        );
+        let (body, line) = card_and_line(cx, handle, &pane, "e1", "src/lib.rs", 200, 200);
+        let max = cx.update(|cx| block_max(Density::Comfortable, cx));
+        assert_eq!(body.size.height, max);
+        assert!(
+            line.is_none(),
+            "the last line is below the block, not drawn"
+        );
+    }
+
+    // desktop-diff-view / Switch to split (an edit card fits the new layout)
+    #[gpui_kit::test]
+    fn split_layout_refits_the_card(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(
+            cx,
+            vec![edit("e1", &[("src/lib.rs", "a\nb\nc\n", "a\nB\nc\n")])],
+            Density::Comfortable,
+        );
+        let (unified, _) = card_and_line(cx, handle, &pane, "e1", "src/lib.rs", 3, 3);
+        cx.update(|cx| {
+            let store = pane.read(cx).store.clone();
+            store.update(cx, |s, cx| {
+                s.update_prefs(
+                    |p| p.diff_layout = Some(crate::store::DiffLayout::Split),
+                    cx,
+                )
+            });
+        });
+        let (split, line) = card_and_line(cx, handle, &pane, "e1", "src/lib.rs", 3, 3);
+        // Split pairs the changed line: one row fewer, and still no gap.
+        assert!(split.size.height < unified.size.height);
+        let line = line.expect("the last line is drawn");
+        let gap = f32::from(split.bottom() - line.bottom()).abs();
+        assert!(gap < 1., "{gap}px between the last line and the card's end");
+    }
+
+    // desktop-diff-view / Layout (cards follow it; compact stays unified)
+    #[gpui_kit::test]
+    fn cards_follow_the_layout_but_compact_stays_unified(cx: &mut gpui_kit::TestAppContext) {
+        for (density, mode) in [
+            (Density::Comfortable, DiffMode::Split),
+            (Density::Compact, DiffMode::Unified),
+        ] {
+            let (handle, pane) = open(cx, vec![edit("e1", &[("a.rs", "a\n", "b\n")])], density);
+            cx.update(|cx| {
+                let store = pane.read(cx).store.clone();
+                store.update(cx, |s, cx| {
+                    s.update_prefs(
+                        |p| p.diff_layout = Some(crate::store::DiffLayout::Split),
+                        cx,
+                    )
+                });
+            });
+            expand(cx, handle, &pane, "e1");
+            cx.update(|cx| {
+                let card = pane.read(cx).diff_cards.get("e1").unwrap().state.clone();
+                assert_eq!(card.read(cx).mode(), mode);
+            });
+        }
     }
 }

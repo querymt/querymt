@@ -20,7 +20,7 @@ See proposal.md, "Why". The relevant current code is below. File paths are relat
 
 ### Edit cards
 
-`render_diff_file` in `session_view.rs` draws edit cards with the same `diff_rows` inside a fixed-height `scroll_area` (`Density::diff_block_h`). There are no syntax colours anywhere in diffs.
+`render_diff_file` in `session_view.rs` draws edit cards with the same `diff_rows` inside a `scroll_area` capped at `Density::diff_block_h` (`max_h`: a short diff is as tall as its lines). There are no syntax colours anywhere in diffs.
 
 ### What the app already has
 
@@ -54,7 +54,7 @@ See proposal.md, "Why". The relevant current code is below. File paths are relat
   - `diff_rows`, `hunk_marker` and `diff_tints` in `session_view.rs`;
   - `file_section`, `file_header`, `sticky_file`, the watch canvas, `TurnDiff.expanded`, `TurnDiff.seen_offset` and `CHANGE_LINES` in `turn_diff.rs`.
 - Kept: the panel frame, the separator and resize (`turn_diff_separator`, `finish_turn_diff_resize`), `panel_header`, and the empty note.
-- File headers use the component's own header with `render_header_suffix` for the `+a -r` counts. Folding uses `DiffState::set_file_collapsed` / `set_all_files_collapsed` instead of `TurnDiff.collapsed`.
+- File headers keep the component's header shell and collapse chevron; `render_header` draws their content (icon, workspace-relative path, `Change i of N` label of a fallback section, and the `+a -r` counts from the patch, which follow `ToolCall.stats`). The whole content row also folds the file on click, since the kit folds only from its chevron (DEV-6). Folding uses `DiffState::set_file_collapsed` / `set_all_files_collapsed` instead of `TurnDiff.collapsed`.
 
 **Alternatives considered:**
 
@@ -68,24 +68,25 @@ flowchart LR
     A[ToolCall diffs change] --> B[TurnPatch::build: compose per file D4, diffy patch text D3]
     B --> C[DiffFile::parse]
     C --> D{signature changed?}
-    D -- yes --> E[DiffState::set_files]
+    D -- yes --> E[DiffState::set_files, then scroll_to_file of the file that was at the top]
     D -- no --> F[keep state, scroll, folds]
     E --> G[Diff::new state renders visible rows]
     F --> G
 ```
 
-- **Panel state.** A new `src/ui/diff_view.rs` owns `TurnDiffView { key, signature, state: Entity<DiffState> }`, held in `TurnDiff`.
+- **Panel state.** A new `src/ui/diff_view.rs` owns `DiffView { signature, state: Entity<DiffState>, .. }` (headers, counts, theme). The panel holds `TurnDiffView { key, diff: DiffView }` in `TurnDiff` (`src/ui/turn_diff.rs`).
   - `key` is `(session key, turn id)`.
   - `signature` is the list of `(tool call id, Arc<ToolCall> pointer)` of the turn's edit calls. It uses the same `Arc` identity the transcript's row signatures use, so it changes exactly when a call changes.
-  - On render, `with_turn_diff` compares signatures. Only on a change does it rebuild the files and call `DiffState::set_files`, which keeps the scroll position and folds.
+  - On render, `with_turn_diff` compares signatures. Only on a change does it rebuild the files and call `DiffState::set_files`. That keeps the folds of files still present but resets the viewport (kit 0.12), so the scroll position is restored at file level (DEV-2): `DiffView` remembers the file at the top of the viewer and calls `DiffState::scroll_to_file` with it after `set_files`. A running turn that gains an edit therefore stays at the same file, shown from its header; the exact line is not kept.
+  - The file at the top is read from the drawing, because the kit exposes no scroll position: each `DiffView::element` starts a frame, and the first file header the viewer's `render_header` draws in that frame is the file at the top (the pinned header is drawn before the rows, and rows from the top down). A file that is gone from the new patch is not scrolled to, so the panel starts at the top.
   - It no longer calls `turn_diffs` per frame.
 - **Where the patch is built.** `SessionView::turn_diffs` is replaced by `SessionView::turn_patch(range) -> TurnPatch`, which holds per-file patch text plus `(added, removed)` counts. The counts are taken from `ToolCall.stats` where one call edits one file, and from the composed diff otherwise. There is no `diff_stats` per hunk any more.
   - The build is synchronous on the update that opens the panel or changes the turn. It is one diff per file change, done once.
   - The expensive parts (syntax and word emphasis) are the component's job, on the background executor.
-- **Edit cards.** `SessionPane` holds `diff_cards: HashMap<String, (signature, Entity<DiffState>)>`, keyed by tool call id.
-  - An entry is created when a card is first expanded, and removed when the call leaves the view or the session changes.
+- **Edit cards.** `SessionPane` holds `diff_cards: HashMap<String, DiffView>` (each with its signature and `Entity<DiffState>`), keyed by tool call id, kept by `SessionPane::sync_diff_cards` on each render.
+  - An entry is created when a card is first expanded, and removed when the card collapses, the call leaves the view or the session changes.
   - The map is bounded by expanded cards. Collapsing a card drops its state, the same lifetime as `SessionPane.expanded`.
-  - The row's element is built from the entity, so the transcript's row signatures and measured heights are unchanged. The card keeps its fixed `diff_block_h` height, so measurement is stable.
+  - The row's element is built from the entity. The card is as tall as its diff, up to `diff_block_h` (DEV-13): the kit's list cannot size itself to its rows, so `DiffView::card_height` counts them from the patch, and the height is part of the row signature, so the transcript measures a card again when its layout or folds change its height.
 
 ### D3. Patch text is generated with `diffy`
 
@@ -95,7 +96,7 @@ flowchart LR
 - **Anchors.** diffy numbers hunks relative to the snippet.
   - For an anchored snippet, the `@@ -a,b +c,d @@` lines of the generated text are shifted by `old_start - 1` / `new_start - 1`. This is a small function, tested by round trip through `DiffFile::parse`.
   - An unanchored snippet keeps numbers from 1, and its hunk header gets the unanchored marker the spec requires (`@@ … @@` today).
-- **Context.** Whole-file changes use `n = 3`, and the component folds longer unchanged runs (`with_context_lines(Some(3))`). Snippets are shown in full: `n` is the snippet's length, so no line of an edit's arguments is folded away, as today.
+- **Context.** Every patch carries its whole text (`n` covers both sides), and the component folds unchanged runs beyond 3 lines around a change (`with_context_lines(Some(3))`). The kit keeps only the source lines a patch supplies, so a fold row can reveal only lines that are in the patch; this is what the "Unchanged middle of a file" scenario needs (DEV-3). Snippets are therefore shown in full, as today.
 - **Line endings.** Line ending and "no newline at end of file" markers follow diffy's output, which `DiffFile::parse` understands.
 
 **Alternatives considered:**
@@ -112,7 +113,7 @@ For each file, in turn order:
 2. **Applying later changes:**
    - **Whole-file change:** its `old` must equal current; then current = its `new`.
    - **Snippet change:** build its patch (D3, anchored when known) and `diffy::apply(current, &patch)`. diffy relocates hunks whose line numbers are off, as `patch` does, and fails when the context does not match.
-3. **Result.** If every step succeeds, the file shows one diff, base to current. If any step fails, or there is no base, the file falls back to one section per change (`Change i of N`), each with its own patch, as today.
+3. **Result.** If every step succeeds, the file shows one diff, base to current. If any step fails, or there is no base, the file falls back to one section per change (`Change i of N`), each with its own patch, as today. Each fallback section is its own viewer file, keyed `path#n`, because the kit's parser rejects out-of-order hunks and unanchored snippets all number from 1; the label counts tool calls, so a call that edits one file twice shows two sections with the same label (DEV-7).
 
 This is the spec's "Successive edits of one file show as one diff when composable". The rule is deterministic and is tested on recorded edit sequences.
 
@@ -120,10 +121,10 @@ This is the spec's "Successive edits of one file show as one diff when composabl
 
 - `DiffState::with_syntax_highlighter(|lang, text| highlight::highlight_code(lang, text, theme))`. `DiffFile::with_language(language_for_path(path))` sets the language.
 - So diffs, code blocks and read output share one grammar cache and one colour mapping. The existing test `tool_output_and_fences_agree` gets a diff sibling.
-- On theme change, `SessionPane`'s existing theme observer calls `set_syntax_highlighter` with the new theme on live `DiffState`s.
+- On theme change, `DiffView::sync`, which runs on each render of the panel and cards, sees that the kit theme's `highlight_theme` changed and calls `set_syntax_highlighter` with the new theme on that `DiffState`. `SessionPane` has no theme observer to hook into (DEV-5).
 - **Limits:**
-  - `with_syntax_max_line_length(1000)` and `with_inline_max_line_length(1000)`;
-  - files over `MAX_HIGHLIGHT_LINES = 5000` changed lines get no highlighter (`clear_syntax_highlighter`), so a 20000-line write is shown plainly at once.
+  - `with_syntax_max_line_length(1000)` and `with_inline_max_line_length(1000)`; word emphasis is otherwise on for every file, because the kit has no per-file switch;
+  - files over `MAX_HIGHLIGHT_LINES = 5000` changed lines get the language `text`, for which the app's highlighter returns no spans, so a 20000-line write is shown plainly at once. `clear_syntax_highlighter` is not used: it falls back to the kit's own highlighter, which colours (DEV-4).
 
   These constants live in `diff_view.rs` and are covered by the large-file scenario.
 
@@ -132,7 +133,7 @@ This is the spec's "Successive edits of one file show as one diff when composabl
 ### D6. Layout preference
 
 - `Prefs.diff_layout: Option<DiffLayout>` (`unified` | `split`, `#[serde(default)]`). An absent value means unified.
-- A toggle button sits in `panel_header` next to fold-all. Changing it calls `DiffState::set_mode` on the panel and every live card state, and saves the preference through `update_prefs`, like `turn_diff_width`.
+- A toggle button sits in `panel_header` next to fold-all. Changing it saves the preference through `update_prefs`, like `turn_diff_width`, and re-renders; `DiffView::sync`, run on each render of the panel and every live card, then calls `DiffState::set_mode` where the mode differs.
 - **Compact density** (quick panel): cards always use unified, because a split view at that width is unreadable. The panel is not shown there.
 
 ### D7. Fill and theme
@@ -147,10 +148,19 @@ This is the spec's "Successive edits of one file show as one diff when composabl
 - `background_spawn` runs on the single browser thread. Preparation is per hunk side, so it interleaves with frames but competes with them.
 - The size limits in D5 bound the worst case. Task 5.2 checks a 20000-line turn in the web build.
 
+## Spike outcome (task 1.2)
+
+Read from gpui-component 0.12.0 `src/diff` and exercised through the app's tests; see deviations DEV-1.
+
+- **Header settings:** `change_indicator(Bars)` and `hunk_separator(Metadata)`. `Metadata` is the only separator that shows the hunk header, which carries the `unanchored` marker (D3). `render_header` (not `render_header_suffix`) draws the path, the `Change i of N` label and the counts; the kit's collapse chevron and shell stay (DEV-6).
+- **Background (D7):** `Diff` paints `theme.background` on its root and then applies the caller's `Styled` refinement, so `.bg(transparent_black())` and `.border_0()` remove the fill and frame. The pinned header bar takes `props.style.background`, so a transparent viewer would show rows through its pinned header: edit cards use `sticky_header(false)`, the panel keeps the opaque default. The card's quick-panel material check stays in task 4.4.
+- **Wheel hand-over:** not checked (no display); the list is wrapped in the kit's `ScrollBounce`. See task 4.4's steps.
+- **State API:** `set_files` resets the viewport and the scroll offset is crate-private; the panel restores the file at the top with `scroll_to_file` (D2, DEV-2). `selected_text` and `set_selected_lines` work as the design assumes. `clear_syntax_highlighter` returns to the kit's colours, so size limits use the language `text` (DEV-4). The list state is crate-private (DEV-9).
+
 ## Risks / Trade-offs
 
 - **[The component's look differs from the current cards: header layout, signs, hunk separators]** → Use `change_indicator(Bars)` or `Signs` and `hunk_separator(Simple)` to stay close to today's look. The spike picks the settings, and screenshots are reviewed (task 4.4).
-- **[Nested scrolling inside the virtualized transcript]** → Cards already nest a fixed-height `scroll_area`. The component owns its scrolling the same way. The spike confirms that wheel events still reach the transcript once the card's list is at its end.
+- **[Nested scrolling inside the virtualized transcript]** → Cards already nest a height-capped `scroll_area`. The component owns its scrolling the same way. The spike confirms that wheel events still reach the transcript once the card's list is at its end.
 - **[diffy relocates a hunk to the wrong place in a file with repeated context]** → Composition only replaces per-change sections when every step applies. A wrong relocation can only happen when context lines match elsewhere. The recorded-sequence tests include a repeated-block case, and the risk is accepted.
 - **[Kit API drift on a gpui-kit bump]** → The diff module is used through `diff_view.rs` only.
 

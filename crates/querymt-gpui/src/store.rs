@@ -1616,6 +1616,26 @@ impl Default for AppearanceVersion {
     }
 }
 
+/// How a diff shows the two sides of a file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DiffLayout {
+    /// Removed lines before added lines, in one column.
+    #[default]
+    Unified,
+    /// Old and new side by side.
+    Split,
+}
+
+impl DiffLayout {
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Unified => Self::Split,
+            Self::Split => Self::Unified,
+        }
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Prefs {
     pub dark: Option<bool>,
@@ -1643,6 +1663,10 @@ pub struct Prefs {
     /// default (44% of the page, at most the chat width).
     #[serde(default)]
     pub turn_diff_width: Option<f32>,
+    /// Layout of every diff (turn changes panel and edit cards); `None`:
+    /// unified.
+    #[serde(default)]
+    pub diff_layout: Option<DiffLayout>,
     /// Accent preset id (`blue`, `orange`, …); empty: the theme's own accent.
     #[serde(default)]
     pub accent: String,

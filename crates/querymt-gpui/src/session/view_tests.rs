@@ -430,8 +430,8 @@ fn diff_of_a_steered_turn() {
     let mut v = view();
     steered_run(&mut v, "r1");
     let rows = v.turn_range(v.turn_key(0).unwrap()).unwrap();
-    let files = v.turn_diffs(rows);
-    let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+    let patch = v.turn_patch(rows);
+    let paths: Vec<_> = patch.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(
         paths,
         ["a.rs", "b.rs"],
@@ -676,13 +676,15 @@ fn a_turn_diff_groups_changes_by_file() {
     edit(&mut v, "r2", "t4", "src/c.rs", "z\n");
     state(&mut v, "r2", "idle");
     let first = v.turn_bounds()[0].1.clone();
-    let files = v.turn_diffs(first);
-    let summary: Vec<_> = files
+    let patch = v.turn_patch(first);
+    let summary: Vec<_> = patch
+        .files
         .iter()
-        .map(|f| (f.path.as_str(), f.changes.len()))
+        .map(|f| (f.path.as_str(), f.sections.len()))
         .collect();
-    // First-touched order, `./` dropped, each tool's change kept apart; the
-    // next turn's edit isn't included.
+    // First-touched order, `./` dropped; the next turn's edit isn't included.
+    // The second edit of a.rs says its old text is empty, which is not the
+    // file after the first: they don't compose, each stays a section.
     assert_eq!(summary, [("src/a.rs", 2), ("src/b.rs", 1)]);
 }
 

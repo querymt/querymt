@@ -2,9 +2,9 @@
 id: gpui-ui
 title: UI shell, pages and the session pane
 description: How the main window is put together (QmtApp, pages, sidebar, modals), how one SessionPane renders a session in both the main window and the quick panel (density, RenderCtx, row cache), and the shared pieces (model picker, keys, themes, palette, accents, typography and font settings, fuzzy search).
-tags: ui, gpui, detached, reconnect, unreachable, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, composer, plus menu, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, themes, palette, accent, appearance, typography, fonts, font size, code size, text settings, search
-knowledge_paths: ["crates/querymt-gpui/src/ui/**", "crates/querymt-gpui/src/theme/**", "crates/querymt-gpui/src/search.rs"]
-knowledge_sources: ["crates/querymt-gpui/src/ui/mod.rs", "crates/querymt-gpui/src/ui/session_pane.rs", "crates/querymt-gpui/src/ui/model_picker.rs", "crates/querymt-gpui/src/ui/keys.rs#bind_keys", "crates/querymt-gpui/src/theme/mod.rs", "crates/querymt-gpui/src/theme/fonts.rs", "crates/querymt-gpui/src/ui/text_settings.rs"]
+tags: ui, gpui, diff, diffs, turn diff, edit card, diffy, detached, reconnect, unreachable, navigation, history, back, forward, url, routes, deep link, f5, refresh, find, search in session, cmd-f, mermaid, diagrams, markdown, shell, pages, sidebar, session pane, composer, plus menu, transcript, rows, density, compact, render, model picker, keybindings, actions, theme, themes, palette, accent, appearance, typography, fonts, font size, code size, text settings, search
+knowledge_paths: ["crates/querymt-gpui/src/ui/**", "crates/querymt-gpui/src/theme/**", "crates/querymt-gpui/src/search.rs", "crates/querymt-gpui/src/session/patch.rs"]
+knowledge_sources: ["crates/querymt-gpui/src/ui/mod.rs", "crates/querymt-gpui/src/ui/session_pane.rs", "crates/querymt-gpui/src/ui/model_picker.rs", "crates/querymt-gpui/src/ui/keys.rs#bind_keys", "crates/querymt-gpui/src/theme/mod.rs", "crates/querymt-gpui/src/theme/fonts.rs", "crates/querymt-gpui/src/ui/text_settings.rs", "crates/querymt-gpui/src/ui/diff_view.rs"]
 ---
 
 # UI shell, pages and the session pane
@@ -111,7 +111,43 @@ list is virtualized; row signatures are built from `Item.key`, `Item.rev` and th
 `Arc<ToolCall>` pointer, so a row re-measures only when its item changed. Keep that
 invariant when touching the projection (see [sessions.md](sessions.md)). Markdown is
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
-turn diffs `src/ui/turn_diff.rs`, slash commands `src/ui/slash.rs`.
+turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash commands
+`src/ui/slash.rs`.
+
+**Diffs.** The turn changes panel and the expanded edit cards both show the kit's diff
+viewer (`gpui_kit::component::diff`), used only through `src/ui/diff_view.rs`. Patch text is
+built off render by `src/session/patch.rs` (`TurnPatch::build`, with `diffy`): one patch per
+file section, carrying the whole text so the viewer folds unchanged runs
+(`with_context_lines(Some(3))`); successive edits of one file compose with `diffy::apply`
+when the first is whole-file text, else each edit is a section (`Change i of N`; the
+sections' headers are `path#n`, the viewer's file key). `DiffView` holds the
+`Entity<DiffState>` and the signature (tool call id, `Arc` pointer) it was built from, so
+files are replaced only when a call changes, never per frame or per scroll step. The panel's
+`TurnDiff.view` is built when a turn opens (folds and scroll start fresh); when a running
+turn's calls change, `DiffView::set_patch` replaces the files (the kit resets the viewport)
+and scrolls back to the file that was at the top, read from the first header drawn in the
+last frame, since the kit exposes no scroll position; `SessionPane.diff_cards`
+holds one `DiffView` per expanded edit card (`sync_diff_cards`, run at the top of
+`render_session`: created on expand, dropped on collapse or when the session changes), handed
+to the row renderer through `RenderCtx.diff_cards`. An edit card is as tall as its diff, up
+to `Density::diff_block_h` (scaled with the code size), and scrolls beyond it: the kit's list
+cannot size itself to its rows, so `diff_view::section_rows` counts the rows the kit
+projects from each section's patch (hunk and fold rows, code rows per layout) and
+`DiffView::card_height` sizes them as the kit does, in device pixels. Keep `CONTEXT_LINES` and
+`MIN_COLLAPSED_LINES` set on the state, or the count drifts from the drawing. When the
+lines scroll sideways the kit's horizontal scrollbar lies over the viewer's bottom, so the
+card adds `Scrollbar::width()`; overflow is estimated as the kit does (widest lines shaped
+in the code font, plus gutters) against the card's width as last laid out
+(`DiffView::width_probe`, a canvas that re-renders the pane when it changes). The heights
+travel in `RenderCtx.diff_card_h` and are part of the row signature, so a layout switch or a
+folded file measures the card again. Colours come from `highlight::highlight_code` with the file's `language_for_path`, so
+they match code blocks; `DiffView::sync` (each render) re-installs the highlighter when the
+kit theme's highlight palette changed and follows `Prefs.diff_layout` (unified or split;
+compact density stays unified). A file over `MAX_HIGHLIGHT_LINES` changed lines gets the
+language `text` (no colours); word emphasis stays on, bounded per line by `MAX_LINE_LEN`
+(the kit has no per-file switch). File headers show paths relative to the session's
+workspace. The panel header's layout toggle and fold-all act on the state; a file header's
+whole row folds.
 
 **Command rows.** `render_command` draws an `ItemKind::Command` (a slash command the agent runs
 itself; see "Command rows" in [sessions.md](sessions.md)) as a record, not a message: a 1 px
@@ -139,9 +175,11 @@ nor changes the shown session; the rest of the header row still toggles the card
 `code.rs`, whose `card_fill(p, flat)` is `None` when flat and `p.bg` for a standalone card)
 paint no fill. Over a translucent palette (the quick panel over a material) each extra
 `p.bg` layer would darken the material again; over an opaque one removing them changes no
-pixel. Do not add a background to a block inside a card. Raised bits (the diff line tints
-of `diff_tints`, the elided-lines row and hunk headers of `diff_rows`) tint the card and
-stay. The other surfaces of the conversation over a material (the activity dock's
+pixel. Do not add a background to a block inside a card. The edit card's diff viewer
+(`DiffView::element(.., card = true)`) overrides the kit's own `theme.background` fill with a
+transparent one and does not pin its headers (a pinned header takes the diff's background,
+which would then be see-through); the line tints and hunk separators the kit draws are raised
+bits that tint the card and stay. The other surfaces of the conversation over a material (the activity dock's
 `dock_fill`, floating boxes' `kit::overlay_fill`, a permission summary's
 `inbox::summary_fill`) are in [quick-panel.md](quick-panel.md), "Look and motion".
 
@@ -521,6 +559,9 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
 | `../src/ui/session_view.rs` | Session page, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), command rows (`render_command`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
+| `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme); `SessionPane::sync_diff_cards`. |
+| `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`. |
+| `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |
 | `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline); a permission's command summary fill (`summary_fill`). |

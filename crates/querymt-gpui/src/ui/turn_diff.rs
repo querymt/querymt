@@ -5,20 +5,19 @@
 //! instead of floating over it: a hairline separates the two, and dragging
 //! it resizes the panel. The width is remembered across sessions and runs.
 //! A slim top bar replaces the desktop's floating close / file-count pills.
-
-use std::cell::Cell;
-use std::collections::HashSet;
-use std::rc::Rc;
+//! The files are shown by the kit's diff viewer (`diff_view.rs`): virtualized
+//! rows, pinned file headers and folding come from it.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::diff_view::DiffView;
 use super::kit;
 use super::session_pane::SessionPane;
-use super::session_view::{CHAT_MAX, ReadingQuip, TOOL_LINE_H, diff_rows, hunk_marker};
-use crate::session::TurnDiffFile;
+use super::session_view::CHAT_MAX;
+use crate::store::DiffLayout;
 use crate::theme::Palette;
 
 /// Narrowest panel, and the room always left for the chat.
@@ -26,33 +25,29 @@ const MIN_W: f32 = 320.;
 const MIN_CHAT_W: f32 = 380.;
 /// Share of the page the panel takes until the user drags it.
 const DEFAULT_SHARE: f32 = 0.44;
-/// Lines each change shows before "Show N more lines".
-const CHANGE_LINES: usize = 400;
-/// Height of a file header (sticky copy included).
-const FILE_HEADER_H: f32 = 36.;
 /// Height of the panel's top bar (file count, fold all, close).
 const HEADER_H: f32 = 36.;
 /// Hit area of the separator around its hairline.
 const SEPARATOR_W: f32 = 9.;
-/// Inset of the scroll area inside the rounded panel: square-clipped content
-/// stays within the 12px corner arcs.
-const PANEL_PAD: f32 = 4.;
 
 #[derive(Default)]
 pub(super) struct TurnDiff {
     /// `agent/session` and the key of the first item of the turn shown.
     pub(super) open: Option<(String, String)>,
-    /// Files folded by the user.
-    collapsed: HashSet<String>,
-    /// Changes showing all their lines.
-    expanded: HashSet<String>,
-    scroll: ScrollHandle,
+    /// The turn's files in the viewer, built for `open`; rebuilt only when
+    /// the turn's edit calls change (design D2).
+    pub(super) view: Option<TurnDiffView>,
     /// Pointer x and panel width when the separator was pressed.
     drag: Option<(Pixels, f32)>,
     /// Width while dragging; saved on release.
     live_width: Option<f32>,
-    /// Scroll offset of the last render, to re-render the sticky header.
-    seen_offset: Rc<Cell<f32>>,
+}
+
+/// The viewer of the turn that is open.
+pub(super) struct TurnDiffView {
+    /// The turn it shows: `open` when it was built.
+    key: (String, String),
+    pub(super) diff: DiffView,
 }
 
 /// Drag payload of the separator.
@@ -86,9 +81,8 @@ impl SessionPane {
             self.turn_diff.open = None;
         } else {
             self.turn_diff.open = Some(target);
-            self.turn_diff.collapsed.clear();
-            self.turn_diff.expanded.clear();
-            self.turn_diff.scroll.set_offset(point(px(0.), px(0.)));
+            // Every file expanded, at the top.
+            self.turn_diff.view = None;
         }
         cx.notify();
     }
@@ -106,6 +100,11 @@ impl SessionPane {
         (session_key(&view.agent_id, &view.session_id) == *session)
             .then(|| view.turn_range(turn))
             .flatten()
+    }
+
+    /// The layout of every diff: remembered, else unified.
+    pub(super) fn diff_layout(&self, cx: &App) -> DiffLayout {
+        self.store.read(cx).prefs.diff_layout.unwrap_or_default()
     }
 
     /// Panel width: dragged, remembered, or the default share, clamped so
@@ -131,6 +130,41 @@ impl SessionPane {
         cx.notify();
     }
 
+    /// Make the viewer show the open turn: built when the turn opens, its
+    /// files replaced only when the turn's edit calls changed. No diff work
+    /// happens otherwise, so scrolling and re-rendering are free.
+    fn sync_turn_diff(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        let Some(key) = self.turn_diff.open.clone() else {
+            return;
+        };
+        let layout = self.diff_layout(cx);
+        let Some(view) = self.view(cx) else {
+            return;
+        };
+        let signature = view.turn_signature(range.clone());
+        let fresh = self
+            .turn_diff
+            .view
+            .as_ref()
+            .is_none_or(|v| v.key != key || v.diff.signature != signature);
+        if fresh {
+            let patch = view.turn_patch(range);
+            let cwd = view.cwd.clone();
+            match self.turn_diff.view.as_mut().filter(|v| v.key == key) {
+                Some(v) => v.diff.set_patch(&patch, signature, &cwd, cx),
+                None => {
+                    self.turn_diff.view = Some(TurnDiffView {
+                        key,
+                        diff: DiffView::new(&patch, signature, layout, &cwd, cx),
+                    })
+                }
+            }
+        }
+        if let Some(v) = self.turn_diff.view.as_mut() {
+            v.diff.sync(layout, cx);
+        }
+    }
+
     /// Put the open turn diff beside `chat`, behind a draggable separator.
     pub(super) fn with_turn_diff(
         &mut self,
@@ -143,12 +177,10 @@ impl SessionPane {
                 // The turn is gone: nothing to come back to.
                 self.turn_diff.open = None;
             }
+            self.turn_diff.view = None;
             return chat;
         };
-        let files = self
-            .view(cx)
-            .map(|v| v.turn_diffs(range))
-            .unwrap_or_default();
+        self.sync_turn_diff(range, cx);
         let p = self.palette(cx);
         let width = self.turn_diff_width(window, cx);
         let dragging = self.turn_diff.drag.is_some();
@@ -157,7 +189,7 @@ impl SessionPane {
             .when(dragging, |el| el.cursor_col_resize())
             .child(div().flex_1().min_w_0().h_full().child(chat))
             .child(self.turn_diff_separator(width, dragging, &p, cx))
-            .child(self.turn_diff_panel(files, width, &p, cx))
+            .child(self.turn_diff_panel(width, &p, cx))
             .into_any_element()
     }
 
@@ -227,69 +259,29 @@ impl SessionPane {
             )
     }
 
-    fn turn_diff_panel(
-        &self,
-        files: Vec<TurnDiffFile>,
-        width: f32,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let sticky = self.sticky_file(&files);
-        let header = self.panel_header(&files, p, cx);
-        let sections: Vec<AnyElement> = files
-            .iter()
-            .enumerate()
-            .map(|(ix, file)| self.file_section(ix, file, p, cx))
-            .collect();
-        let body = v_flex()
-            .id("turn-diff-body")
-            .size_full()
-            .p(px(PANEL_PAD))
-            .gap(px(PANEL_PAD))
-            .overflow_y_scroll()
-            .track_scroll(&self.turn_diff.scroll)
-            .when(files.is_empty(), |el| {
-                el.child(div().px_3().py_2p5().text_xs().text_color(p.muted).child(
+    fn turn_diff_panel(&self, width: f32, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let header = self.panel_header(p, cx);
+        let diff = self.turn_diff.view.as_ref().map(|v| &v.diff);
+        let body = match diff.filter(|d| d.files > 0) {
+            Some(diff) => div()
+                .id("turn-diff-body")
+                .debug_selector(|| "turn-diff-body".into())
+                .size_full()
+                .child(
+                    diff.element(p, kit::mono_family(cx), kit::mono_px(cx, 11.5), false)
+                        .size_full(),
+                )
+                .into_any_element(),
+            None => div()
+                .id("turn-diff-body")
+                .debug_selector(|| "turn-diff-empty".into())
+                .size_full()
+                .child(div().px_3().py_2p5().text_xs().text_color(p.muted).child(
                     "Diff preview unavailable. The saved tool calls do not contain \
-                             enough source content to display these changes.",
+                     enough source content to display these changes.",
                 ))
-            })
-            .children(sections);
-        // The scroll offset moves without a render (wheel, smooth scroll):
-        // re-render once it changed so the sticky header follows.
-        let watch = {
-            let (seen, handle, weak) = (
-                self.turn_diff.seen_offset.clone(),
-                self.turn_diff.scroll.clone(),
-                cx.entity().downgrade(),
-            );
-            canvas(
-                move |_, window, _| {
-                    let y = f32::from(handle.offset().y);
-                    if (seen.get() - y).abs() > 0.5 {
-                        seen.set(y);
-                        window.on_next_frame(move |_, cx| {
-                            let _ = weak.update(cx, |_, cx| cx.notify());
-                        });
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_0()
+                .into_any_element(),
         };
-        // Covers the inset strip above it too, where scrolled lines pass.
-        let sticky = sticky.map(|(ix, top)| {
-            div()
-                .absolute()
-                .top(px(top))
-                .left_0()
-                .right_0()
-                .px(px(PANEL_PAD))
-                .pt(px(PANEL_PAD))
-                .bg(p.surface)
-                .child(self.file_header(ix, &files[ix], true, p, cx))
-        });
         div()
             .flex_none()
             .w(px(width))
@@ -305,41 +297,29 @@ impl SessionPane {
                     .bg(p.surface)
                     .overflow_hidden()
                     .child(header)
-                    // Clips the pinned header as the file's end pushes it
-                    // up, so it never slides over the panel header.
                     .child(
                         div()
                             .relative()
                             .flex_1()
                             .min_h_0()
                             .overflow_hidden()
-                            .child(self.smooth_scroll.region("turn-diff", body))
-                            .children(sticky),
+                            .child(body),
                     )
-                    .child(watch)
-                    // GPUI clips to rectangles: scrolled rows and the pinned
-                    // header would show square corners past the rounding.
-                    // Last child, so it paints over everything else.
+                    // GPUI clips to rectangles: scrolled rows would show
+                    // square corners past the rounding. Last child, so it
+                    // paints over everything else.
                     .child(kit::corner_mask(12., p.bg)),
             )
     }
 
-    /// Slim bar on top of the panel: what the turn changed, then fold-all
-    /// and close, as the app's small icon buttons.
-    fn panel_header(
-        &self,
-        files: &[TurnDiffFile],
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let count = files.len();
-        let (added, removed) = files
-            .iter()
-            .fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
-        let all_open = files
-            .iter()
-            .all(|f| !self.turn_diff.collapsed.contains(&f.path));
-        let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+    /// Slim bar on top of the panel: what the turn changed, then the layout
+    /// toggle, fold-all and close, as the app's small icon buttons.
+    fn panel_header(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let diff = self.turn_diff.view.as_ref().map(|v| &v.diff);
+        let count = diff.map_or(0, |d| d.files);
+        let (added, removed) = diff.map_or((0, 0), |d| (d.added, d.removed));
+        let all_collapsed = diff.is_some_and(|d| d.all_collapsed(cx));
+        let layout = self.diff_layout(cx);
         h_flex()
             .flex_none()
             .h(px(HEADER_H))
@@ -351,6 +331,7 @@ impl SessionPane {
             .child(kit::icon(IconName::Diff, 14., p.dim))
             .child(
                 h_flex()
+                    .id("turn-diff-summary")
                     .flex_1()
                     .min_w_0()
                     .gap_2()
@@ -372,28 +353,47 @@ impl SessionPane {
                         )
                     }),
             )
+            .when(count > 0, |el| {
+                el.child(
+                    div().debug_selector(|| "turn-diff-layout".into()).child(
+                        kit::icon_button(
+                            "turn-diff-layout",
+                            match layout {
+                                DiffLayout::Unified => IconName::Columns2,
+                                DiffLayout::Split => IconName::Rows2,
+                            },
+                            match layout {
+                                DiffLayout::Unified => "Split layout",
+                                DiffLayout::Split => "Unified layout",
+                            },
+                        )
+                        .xsmall()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_diff_layout(layout.toggled(), cx);
+                        })),
+                    ),
+                )
+            })
             .when(count > 1, |el| {
                 el.child(
                     div().debug_selector(|| "turn-diff-fold".into()).child(
                         kit::icon_button(
                             "turn-diff-fold",
-                            if all_open {
-                                IconName::ChevronsDownUp
-                            } else {
+                            if all_collapsed {
                                 IconName::ChevronsUpDown
-                            },
-                            if all_open {
-                                "Collapse all files"
                             } else {
+                                IconName::ChevronsDownUp
+                            },
+                            if all_collapsed {
                                 "Expand all files"
+                            } else {
+                                "Collapse all files"
                             },
                         )
                         .xsmall()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if all_open {
-                                this.turn_diff.collapsed.extend(paths.iter().cloned());
-                            } else {
-                                this.turn_diff.collapsed.clear();
+                            if let Some(v) = &this.turn_diff.view {
+                                v.diff.set_all_collapsed(!all_collapsed, cx);
                             }
                             cx.notify();
                         })),
@@ -413,205 +413,13 @@ impl SessionPane {
             .into_any_element()
     }
 
-    /// The file whose header has scrolled off the top, and the header's
-    /// offset: it stays pinned until the file's end pushes it up.
-    fn sticky_file(&self, files: &[TurnDiffFile]) -> Option<(usize, f32)> {
-        let handle = &self.turn_diff.scroll;
-        let scrolled = -f32::from(handle.offset().y);
-        if scrolled <= 0. {
-            return None;
-        }
-        let origin = f32::from(handle.bounds().top());
-        (0..files.len()).find_map(|ix| {
-            if self.turn_diff.collapsed.contains(&files[ix].path) {
-                return None;
-            }
-            let b = handle.bounds_for_item(ix)?;
-            // Child bounds are laid out unscrolled, relative to the viewport.
-            let top = f32::from(b.top()) - origin - PANEL_PAD;
-            let bottom = f32::from(b.bottom()) - origin - PANEL_PAD;
-            (top < scrolled && bottom > scrolled)
-                .then(|| (ix, (bottom - scrolled - FILE_HEADER_H).min(0.)))
-        })
-    }
-
-    fn file_header(
-        &self,
-        ix: usize,
-        file: &TurnDiffFile,
-        sticky: bool,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let expanded = !self.turn_diff.collapsed.contains(&file.path);
-        let path = file.path.clone();
-        let hover = p.card_hover;
-        h_flex()
-            .id(SharedString::from(format!(
-                "turn-diff-file-{}{ix}",
-                if sticky { "sticky-" } else { "" }
-            )))
-            .w_full()
-            .h(px(FILE_HEADER_H))
-            .flex_none()
-            .gap(px(7.2))
-            .px(px(11.2))
-            .bg(p.card)
-            .when(expanded, |el| el.rounded_t(px(8.)))
-            .when(!expanded, |el| el.rounded(px(8.)))
-            .when(expanded, |el| el.border_b_1().border_color(p.border))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .text_color(p.dim)
-            .child(kit::icon(
-                if expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                },
-                14.,
-                p.dim,
-            ))
-            .child(kit::icon(IconName::FileCode, 15., p.dim))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_family(kit::mono_family(cx))
-                    .text_size(kit::mono_px(cx, 11.5))
-                    .text_color(p.text)
-                    .child(file.path.clone()),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_1p5()
-                    .font_family(kit::mono_family(cx))
-                    .text_size(kit::mono_px(cx, 11.))
-                    .font_semibold()
-                    .child(
-                        div()
-                            .text_color(p.success)
-                            .child(format!("+{}", file.added)),
-                    )
-                    .child(
-                        div()
-                            .text_color(p.danger)
-                            .child(format!("-{}", file.removed)),
-                    ),
-            )
-            .tooltip({
-                let path = path.clone();
-                move |window, cx| kit::wrap_tip(path.clone()).build(window, cx)
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.turn_diff.collapsed.remove(&path) {
-                    this.turn_diff.collapsed.insert(path.clone());
-                }
-                cx.notify();
-            }))
-    }
-
-    fn file_section(
-        &self,
-        ix: usize,
-        file: &TurnDiffFile,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let expanded = !self.turn_diff.collapsed.contains(&file.path);
-        let total = file.changes.len();
-        let changes: Vec<AnyElement> = if expanded {
-            file.changes
-                .iter()
-                .enumerate()
-                .map(|(cix, change)| {
-                    let key = format!("{}:{}", change.id, file.path);
-                    let all = self.turn_diff.expanded.contains(&key);
-                    let cap = if all { usize::MAX } else { CHANGE_LINES };
-                    let mut rows: Vec<AnyElement> = Vec::new();
-                    let mut lines = 0;
-                    let multi = change.hunks.len() > 1;
-                    for (hix, d) in change.hunks.iter().enumerate() {
-                        let left = cap.saturating_sub(lines);
-                        let (hunk_rows, _, _, shown) = diff_rows(d, left, p, kit::mono_scale(cx));
-                        if (multi || d.old_start.is_some()) && left > 0 {
-                            rows.push(hunk_marker(d, hix == 0, p));
-                        }
-                        rows.extend(hunk_rows);
-                        lines += shown;
-                    }
-                    let hidden = lines.saturating_sub(cap);
-                    v_flex()
-                        .w_full()
-                        .when(cix > 0, |el| el.border_t_1().border_color(p.border))
-                        .when(total > 1, |el| {
-                            el.child(
-                                h_flex()
-                                    .gap(px(7.2))
-                                    .px_3()
-                                    .py_2()
-                                    .bg(p.chip.opacity(0.5))
-                                    .border_b_1()
-                                    .border_color(p.border.opacity(0.6))
-                                    .font_family(kit::mono_family(cx))
-                                    .text_size(kit::mono_px(cx, 10.6))
-                                    .font_medium()
-                                    .text_color(p.dim)
-                                    .child(kit::icon(IconName::GitCommitHorizontal, 13., p.muted))
-                                    .child(format!("Change {} of {total}", cix + 1)),
-                            )
-                        })
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .line_height(kit::mono_px(cx, TOOL_LINE_H))
-                                .font_family(kit::mono_family(cx))
-                                .text_size(kit::mono_px(cx, 12.))
-                                .children(rows),
-                        )
-                        .when(hidden > 0, |el| {
-                            // Same row as the transcript's "Show N more lines".
-                            let quip_key = format!("turn-diff-more-{key}");
-                            let hover = p.card_hover.opacity(0.55);
-                            let row = h_flex()
-                                .id(SharedString::from(format!("turn-diff-more-{key}")))
-                                .gap_1p5()
-                                .px_3()
-                                .py_1()
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .text_xs()
-                                .text_color(p.dim)
-                                .child(kit::icon(IconName::ChevronsDown, 12., p.dim))
-                                .child(format!(
-                                    "Show {hidden} more {}",
-                                    if hidden == 1 { "line" } else { "lines" }
-                                ))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.turn_diff.expanded.insert(key.clone());
-                                    cx.notify();
-                                }));
-                            el.child(ReadingQuip::new(quip_key, row, p.dim))
-                        })
-                        .into_any_element()
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        v_flex()
-            .w_full()
-            .flex_none()
-            .rounded(px(8.))
-            .bg(p.bg)
-            .child(self.file_header(ix, file, false, p, cx))
-            .when(expanded, |el| {
-                // Bottom room keeps square rows inside the rounded corners.
-                el.child(v_flex().w_full().pb_2().children(changes))
-            })
-            .into_any_element()
+    /// Choose the layout of every diff and remember it with the app's other
+    /// preferences. Live viewers follow it when they render.
+    pub(super) fn set_diff_layout(&mut self, layout: DiffLayout, cx: &mut Context<Self>) {
+        self.store.update(cx, |s, cx| {
+            s.update_prefs(|p| p.diff_layout = Some(layout), cx)
+        });
+        cx.notify();
     }
 }
 
@@ -643,10 +451,13 @@ mod tests {
         };
         view.apply(&text("user_message_chunk", "u1", "change things"));
         view.apply(&crate::session::undo_tests::edit(
-            "t1", "a.rs", "a\n", "b\n",
+            "t1", "a.rs", "a\n", "b\nc\n",
         ));
         view.apply(&crate::session::undo_tests::edit(
-            "t2", "b.rs", "", "c\nd\n",
+            "t2",
+            "b.rs",
+            "",
+            "1\n2\n3\n4\n5\n",
         ));
         view.apply(&text("agent_message_chunk", "r1", "done"));
         view.apply(&text("user_message_chunk", "u2", "thanks"));
@@ -680,6 +491,26 @@ mod tests {
             });
             window.render_frame(cx);
             h.app.update(cx, |app, cx| {
+                // The header says `2 files +7 -1`, and lists the files in
+                // the order the turn touched them with their own counts.
+                let pane = app.pane.read(cx);
+                let diff = &pane
+                    .turn_diff
+                    .view
+                    .as_ref()
+                    .expect("the panel is built")
+                    .diff;
+                assert_eq!((diff.files, diff.added, diff.removed), (2, 7, 1));
+                let state = diff.state.read(cx);
+                let counts: Vec<_> = state
+                    .files()
+                    .iter()
+                    .map(|f| (f.path().to_string(), f.additions(), f.deletions()))
+                    .collect();
+                assert_eq!(
+                    counts,
+                    [("a.rs".to_string(), 2, 1), ("b.rs".to_string(), 5, 0)]
+                );
                 // The same pill closes it.
                 app.pane.update(cx, |p, cx| p.toggle_turn_diff(2, cx));
                 assert!(app.pane.read(cx).turn_diff.open.is_none());
@@ -732,111 +563,12 @@ mod tests {
                     });
                 }
                 let range = app.pane.read(cx).turn_diff_range(cx).unwrap();
-                let files = app.main_view(cx).unwrap().turn_diffs(range);
-                assert_eq!(files.len(), 2);
+                let patch = app.main_view(cx).unwrap().turn_patch(range);
+                assert_eq!(patch.files.len(), 2);
             });
             window.render_frame(cx);
         })
         .unwrap();
-    }
-
-    #[gpui_kit::test]
-    fn the_header_folds_every_file(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::test::TestWindowExt as _;
-        let h = harness(cx);
-        cx.update_window(h.handle, |_, window, cx| {
-            h.app.update(cx, |app, cx| {
-                app.go(Page::Session, cx);
-                app.pane.update(cx, |p, cx| p.toggle_turn_diff(2, cx));
-            });
-            window.render_frame(cx);
-        })
-        .unwrap();
-        let mut vcx = gpui_kit::VisualTestContext::from_window(h.handle, cx);
-        let fold = vcx.debug_bounds("turn-diff-fold").expect("fold button");
-        assert!(vcx.debug_bounds("turn-diff-close").is_some());
-        vcx.simulate_click(fold.center(), gpui_kit::Modifiers::none());
-        cx.update(|cx| {
-            let collapsed = &h.app.read(cx).pane.read(cx).turn_diff.collapsed;
-            assert!(collapsed.contains("a.rs") && collapsed.contains("b.rs"));
-        });
-        let fold = vcx.debug_bounds("turn-diff-fold").unwrap();
-        vcx.simulate_click(fold.center(), gpui_kit::Modifiers::none());
-        cx.update(|cx| assert!(h.app.read(cx).pane.read(cx).turn_diff.collapsed.is_empty()));
-        let close = vcx.debug_bounds("turn-diff-close").unwrap();
-        vcx.simulate_click(close.center(), gpui_kit::Modifiers::none());
-        cx.update(|cx| assert!(h.app.read(cx).pane.read(cx).turn_diff.open.is_none()));
-    }
-
-    #[gpui_kit::test]
-    fn hovering_show_more_asks_if_anyone_reads_this(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::test::TestWindowExt as _;
-        use gpui_kit::{Modifiers, point, px};
-        let h = harness(cx);
-        let long: String = (0..450).map(|i| format!("line {i}\n")).collect();
-        cx.update_window(h.handle, |_, window, cx| {
-            h.app.update(cx, |app, cx| {
-                app.go(Page::Session, cx);
-                {
-                    app.edit_main_for_test(cx, |view| {
-                        view.apply(
-                            &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u3",
-                        "content": { "type": "text", "text": "big" } }),
-                        );
-                        view.apply(&crate::session::undo_tests::edit("t9", "big.rs", "", &long));
-                    });
-                }
-                app.pane.update(cx, |p, cx| p.toggle_turn_diff(6, cx));
-            });
-            window.render_frame(cx);
-        })
-        .unwrap();
-        let mut vcx = gpui_kit::VisualTestContext::from_window(h.handle, cx);
-        let laid_out = vcx
-            .debug_bounds("turn-diff-more-t9:big.rs-row")
-            .expect("show more row");
-        // The row ends a 400-line change: scroll it into view first.
-        let app = h.app.clone();
-        vcx.update(|window, cx| {
-            app.update(cx, |app, cx| {
-                app.pane.update(cx, |pane, _| {
-                    let top = pane.turn_diff.scroll.bounds().top();
-                    pane.turn_diff
-                        .scroll
-                        .set_offset(point(px(0.), top + px(200.) - laid_out.top()));
-                });
-            });
-            window.render_frame(cx);
-        });
-        let row = vcx
-            .debug_bounds("turn-diff-more-t9:big.rs-row")
-            .expect("show more row");
-        assert!(
-            row.top() > px(0.) && row.bottom() < vcx.update(|w, _| w.viewport_size().height),
-            "row on screen: {row:?}"
-        );
-        assert!(
-            vcx.debug_bounds("reading-quip").is_none(),
-            "hidden until hovered"
-        );
-        let settle = |vcx: &mut gpui_kit::VisualTestContext| {
-            // The fade runs on the wall clock.
-            std::thread::sleep(std::time::Duration::from_millis(320));
-            vcx.update(|window, cx| window.render_frame(cx));
-            vcx.run_until_parked();
-        };
-        vcx.simulate_mouse_move(row.center(), None, Modifiers::none());
-        settle(&mut vcx);
-        assert!(
-            vcx.debug_bounds("reading-quip").is_some(),
-            "fades in on hover"
-        );
-        vcx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::none());
-        settle(&mut vcx);
-        assert!(
-            vcx.debug_bounds("reading-quip").is_none(),
-            "fades out on leave"
-        );
     }
 
     #[gpui_kit::test]
@@ -934,5 +666,602 @@ mod tests {
             window.render_frame(cx);
         })
         .unwrap();
+    }
+
+    // ---- the viewer ----
+
+    use gpui_kit::component::diff::{
+        DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState,
+    };
+    use gpui_kit::{Entity, VisualTestContext};
+
+    /// The session's open panel for the turn closing at item 2, drawn.
+    fn open_panel(cx: &mut gpui_kit::TestAppContext, h: &Harness) -> Entity<DiffState> {
+        use gpui_kit::test::TestWindowExt as _;
+        cx.update_window(h.handle, |_, window, cx| {
+            h.app.update(cx, |app, cx| {
+                app.go(Page::Session, cx);
+                app.pane.update(cx, |p, cx| p.toggle_turn_diff(2, cx));
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        state_of(cx, h)
+    }
+
+    fn state_of(cx: &mut gpui_kit::TestAppContext, h: &Harness) -> Entity<DiffState> {
+        cx.update(|cx| {
+            h.app
+                .read(cx)
+                .pane
+                .read(cx)
+                .turn_diff
+                .view
+                .as_ref()
+                .expect("the panel's viewer")
+                .diff
+                .state
+                .clone()
+        })
+    }
+
+    fn draw(cx: &mut gpui_kit::TestAppContext, h: &Harness) {
+        use gpui_kit::test::TestWindowExt as _;
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(h.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        }
+    }
+
+    /// Replace the open session's turn with one edit of `path`.
+    fn big_turn(cx: &mut gpui_kit::TestAppContext, h: &Harness, edits: &[(&str, &str, String)]) {
+        cx.update_window(h.handle, |_, _, cx| {
+            h.app.update(cx, |app, cx| {
+                app.go(Page::Session, cx);
+                app.edit_main_for_test(cx, |view| {
+                    view.apply(
+                        &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u3",
+                            "content": { "type": "text", "text": "big" } }),
+                    );
+                    for (id, path, new) in edits {
+                        view.apply(&crate::session::undo_tests::edit(id, path, "", new));
+                    }
+                });
+                // The turn closing at the last edit.
+                let end = app.main_view(cx).unwrap().items.len() - 1;
+                app.pane.update(cx, |p, cx| p.toggle_turn_diff(end, cx));
+            });
+        })
+        .unwrap();
+        draw(cx, h);
+    }
+
+    // desktop-diff-view / Turn without displayable changes
+    #[gpui_kit::test]
+    fn turn_without_displayable_changes(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update_window(h.handle, |_, _, cx| {
+            h.app.update(cx, |app, cx| {
+                app.go(Page::Session, cx);
+                app.edit_main_for_test(cx, |view| {
+                    view.apply(
+                        &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u3",
+                            "content": { "type": "text", "text": "edit" } }),
+                    );
+                    // An edit loaded without its arguments or diffs.
+                    view.apply(&json!({ "sessionUpdate": "tool_call", "toolCallId": "t5",
+                        "title": "edit", "kind": "edit", "status": "completed" }));
+                });
+                let end = app.main_view(cx).unwrap().items.len() - 1;
+                app.pane.update(cx, |p, cx| p.toggle_turn_diff(end, cx));
+            });
+        })
+        .unwrap();
+        draw(cx, &h);
+        let mut vcx = VisualTestContext::from_window(h.handle, cx);
+        assert!(vcx.debug_bounds("turn-diff-empty").is_some(), "the note");
+        cx.update(|cx| {
+            let pane = h.app.read(cx).pane.read(cx);
+            assert_eq!(pane.turn_diff.view.as_ref().unwrap().diff.files, 0);
+        });
+    }
+
+    // desktop-diff-view / Collapse one file
+    #[gpui_kit::test]
+    fn collapse_one_file(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        let state = open_panel(cx, &h);
+        let mut vcx = VisualTestContext::from_window(h.handle, cx);
+        let header = vcx.debug_bounds("diff-header-a.rs").expect("a.rs header");
+        vcx.simulate_click(header.center(), gpui_kit::Modifiers::none());
+        draw(cx, &h);
+        cx.update(|cx| {
+            let state = state.read(cx);
+            assert!(state.is_file_collapsed("a.rs"));
+            assert!(!state.is_file_collapsed("b.rs"));
+        });
+    }
+
+    // desktop-diff-view / Collapse all files
+    #[gpui_kit::test]
+    fn collapse_all_files(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        let state = open_panel(cx, &h);
+        let mut vcx = VisualTestContext::from_window(h.handle, cx);
+        let fold = vcx.debug_bounds("turn-diff-fold").expect("fold button");
+        vcx.simulate_click(fold.center(), gpui_kit::Modifiers::none());
+        cx.update(|cx| {
+            let state = state.read(cx);
+            assert!(
+                state
+                    .files()
+                    .iter()
+                    .all(|f| state.is_file_collapsed(f.path()))
+            );
+        });
+        // The same button expands them again.
+        draw(cx, &h);
+        let fold = vcx.debug_bounds("turn-diff-fold").unwrap();
+        vcx.simulate_click(fold.center(), gpui_kit::Modifiers::none());
+        cx.update(|cx| {
+            let state = state.read(cx);
+            assert!(
+                state
+                    .files()
+                    .iter()
+                    .all(|f| !state.is_file_collapsed(f.path()))
+            );
+        });
+        let close = vcx.debug_bounds("turn-diff-close").unwrap();
+        vcx.simulate_click(close.center(), gpui_kit::Modifiers::none());
+        cx.update(|cx| assert!(h.app.read(cx).pane.read(cx).turn_diff.open.is_none()));
+    }
+
+    // desktop-diff-view / Scrolling through a long file
+    #[gpui_kit::test]
+    fn scrolling_through_a_long_file(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        let long: String = (0..300).map(|i| format!("line {i}\n")).collect();
+        big_turn(
+            cx,
+            &h,
+            &[("t9", "long.rs", long), ("t10", "after.rs", "x\n".into())],
+        );
+        let state = state_of(cx, &h);
+        cx.update(|cx| {
+            state.update(cx, |state, cx| {
+                state.scroll_to_line(
+                    DiffLinePosition::new("long.rs", DiffSide::Modified, 150),
+                    cx,
+                )
+            })
+        });
+        draw(cx, &h);
+        let mut vcx = VisualTestContext::from_window(h.handle, cx);
+        let body = vcx.debug_bounds("turn-diff-body").expect("panel body");
+        let header = vcx
+            .debug_bounds("diff-header-long.rs")
+            .expect("the first file's header stays visible");
+        assert!(
+            header.top() >= body.top() && header.top() < body.top() + gpui_kit::px(48.),
+            "header {header:?} at the top of {body:?}"
+        );
+    }
+
+    // Design D2: a running turn that gains an edit keeps the panel at the
+    // file that was at the top (its header; the exact line is not kept).
+    #[gpui_kit::test]
+    fn a_new_edit_keeps_the_file_at_the_top(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, ScrollDelta, ScrollEvent, point, px};
+        let h = harness(cx);
+        let long: String = (0..300).map(|i| format!("line {i}\n")).collect();
+        big_turn(
+            cx,
+            &h,
+            &[
+                ("t9", "first.rs", long.clone()),
+                ("t10", "second.rs", long.clone()),
+            ],
+        );
+        let state = state_of(cx, &h);
+        cx.update(|cx| state.update(cx, |state, cx| state.scroll_to_file("second.rs", cx)));
+        draw(cx, &h);
+        // Into the second file's lines: its header is the pinned one.
+        let mut vcx = VisualTestContext::from_window(h.handle, cx);
+        let body = vcx.debug_bounds("turn-diff-body").unwrap();
+        vcx.simulate_event(ScrollEvent {
+            position: body.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            modifiers: Modifiers::none(),
+            ..Default::default()
+        });
+        draw(cx, &h);
+        let top = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| {
+                let pane = h.app.read(cx).pane.read(cx);
+                pane.turn_diff.view.as_ref().unwrap().diff.top_file()
+            })
+        };
+        assert_eq!(top(cx).as_deref(), Some("second.rs"));
+
+        // The turn is still running and writes another file.
+        cx.update_window(h.handle, |_, _, cx| {
+            h.app.update(cx, |app, cx| {
+                app.edit_main_for_test(cx, |view| {
+                    view.prompting = true;
+                    view.apply(&crate::session::undo_tests::edit(
+                        "t11", "third.rs", "", "z\n",
+                    ));
+                });
+            });
+        })
+        .unwrap();
+        draw(cx, &h);
+        cx.update(|cx| {
+            let pane = h.app.read(cx).pane.read(cx);
+            assert_eq!(
+                pane.turn_diff.view.as_ref().unwrap().diff.files,
+                3,
+                "rebuilt"
+            );
+        });
+        let mut vcx = VisualTestContext::from_window(h.handle, cx);
+        let body = vcx.debug_bounds("turn-diff-body").unwrap();
+        let header = vcx
+            .debug_bounds("diff-header-second.rs")
+            .expect("the second file is still in view");
+        assert!(
+            header.top() >= body.top() && header.top() < body.top() + px(48.),
+            "header {header:?} at the top of {body:?}"
+        );
+        assert_eq!(top(cx).as_deref(), Some("second.rs"));
+    }
+
+    // desktop-diff-view / Scrolling does not recompute diffs
+    #[gpui_kit::test]
+    fn scrolling_does_not_recompute_diffs(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, ScrollDelta, ScrollEvent, point, px};
+        let h = harness(cx);
+        let long: String = (0..300).map(|i| format!("line {i}\n")).collect();
+        let before = crate::session::patch::BUILDS.with(|b| b.get());
+        big_turn(cx, &h, &[("t9", "long.rs", long)]);
+        let built = crate::session::patch::BUILDS.with(|b| b.get());
+        assert_eq!(built, before + 1, "built once when the panel opened");
+        let mut vcx = VisualTestContext::from_window(h.handle, cx);
+        let body = vcx.debug_bounds("turn-diff-body").unwrap();
+        for _ in 0..10 {
+            vcx.simulate_event(ScrollEvent {
+                position: body.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+                modifiers: Modifiers::none(),
+                ..Default::default()
+            });
+            draw(cx, &h);
+        }
+        assert_eq!(crate::session::patch::BUILDS.with(|b| b.get()), built);
+    }
+
+    // desktop-diff-view / Turn that wrote a large file
+    #[gpui_kit::test]
+    fn turn_that_wrote_a_large_file(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        let huge: String = (0..20_000).map(|i| format!("let v{i} = {i};\n")).collect();
+        big_turn(cx, &h, &[("t9", "huge.rs", huge)]);
+        let (plain, language, inline) = cx.update(|cx| {
+            let pane = h.app.read(cx).pane.read(cx);
+            let diff = &pane.turn_diff.view.as_ref().unwrap().diff;
+            let state = diff.state.read(cx);
+            (
+                diff.plain.clone(),
+                state.files()[0].language(),
+                state.inline_unit(),
+            )
+        });
+        assert_eq!(plain.len(), 1, "no colours for a file over the limit");
+        assert_eq!(language.as_ref(), "text");
+        // Word emphasis stays on for the viewer's other files; it is bounded
+        // per line (design D5), and a creation pairs no lines.
+        assert_eq!(
+            inline,
+            Some(gpui_kit::component::diff::DiffInlineUnit::Word)
+        );
+        // Count the rows the panel's viewer lays out, through the test
+        // hook on a marker on each of the first 300 lines.
+        let rows = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        super::super::diff_view::probe::ROWS.with(|r| *r.borrow_mut() = Some(rows.clone()));
+        {
+            use gpui_kit::test::TestWindowExt as _;
+            cx.update_window(h.handle, |_, window, cx| {
+                window.refresh();
+                window.render_frame(cx);
+            })
+            .unwrap();
+        }
+        draw(cx, &h);
+        // One more frame, counted alone.
+        rows.set(0);
+        {
+            use gpui_kit::test::TestWindowExt as _;
+            cx.update_window(h.handle, |_, window, cx| {
+                window.refresh();
+                window.render_frame(cx);
+            })
+            .unwrap();
+        }
+        let shown = rows.get();
+        assert!(shown > 0, "the first lines show at once");
+        assert!(shown <= 120, "{shown} of 300 rows laid out for the panel");
+    }
+
+    // desktop-diff-view / Colours arrive after the lines
+    #[gpui_kit::test]
+    fn colours_arrive_after_the_lines(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        let state = open_panel(cx, &h);
+        // The lines are laid out before any colour is prepared…
+        let mut vcx = VisualTestContext::from_window(h.handle, cx);
+        let before = vcx
+            .debug_bounds("diff-header-b.rs")
+            .expect("rows are shown");
+        // …and preparing them moves nothing.
+        draw(cx, &h);
+        let after = vcx.debug_bounds("diff-header-b.rs").unwrap();
+        assert_eq!(before, after);
+        cx.update(|cx| assert_eq!(state.read(cx).files().len(), 2));
+    }
+
+    // desktop-diff-view / Unchanged middle of a file
+    #[gpui_kit::test]
+    fn unchanged_middle_of_a_file(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        let old: String = (1..=250).map(|i| format!("line {i}\n")).collect();
+        let new = old
+            .replace("line 10\n", "ten\n")
+            .replace("line 200\n", "two hundred\n");
+        cx.update_window(h.handle, |_, _, cx| {
+            h.app.update(cx, |app, cx| {
+                app.go(Page::Session, cx);
+                app.edit_main_for_test(cx, |view| {
+                    view.apply(
+                        &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u3",
+                            "content": { "type": "text", "text": "mid" } }),
+                    );
+                    view.apply(&crate::session::undo_tests::edit(
+                        "t9", "mid.rs", &old, &new,
+                    ));
+                });
+                let end = app.main_view(cx).unwrap().items.len() - 1;
+                app.pane.update(cx, |p, cx| p.toggle_turn_diff(end, cx));
+            });
+        })
+        .unwrap();
+        draw(cx, &h);
+        let state = state_of(cx, &h);
+        cx.update(|cx| {
+            let state = state.read(cx);
+            // Three lines around each change are shown; the run between
+            // them is in the patch, folded, for a click to open.
+            assert_eq!(state.context_lines(), Some(3));
+            let file = &state.files()[0];
+            assert_eq!(file.source_lines().count(), 249 + 2 + 1 - 1 + 1 - 1 + 1);
+            assert!(state.has_line(&DiffLinePosition::new("mid.rs", DiffSide::Modified, 100)));
+        });
+    }
+
+    // desktop-diff-view / One word renamed
+    #[gpui_kit::test]
+    fn one_word_renamed(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update_window(h.handle, |_, _, cx| {
+            h.app.update(cx, |app, cx| {
+                app.go(Page::Session, cx);
+                app.edit_main_for_test(cx, |view| {
+                    view.apply(
+                        &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u3",
+                            "content": { "type": "text", "text": "rename" } }),
+                    );
+                    view.apply(&crate::session::undo_tests::edit(
+                        "t9",
+                        "r.rs",
+                        "let total = 1;\n",
+                        "let count = 1;\n",
+                    ));
+                });
+                let end = app.main_view(cx).unwrap().items.len() - 1;
+                app.pane.update(cx, |p, cx| p.toggle_turn_diff(end, cx));
+            });
+        })
+        .unwrap();
+        draw(cx, &h);
+        let state = state_of(cx, &h);
+        cx.update(|cx| {
+            // The viewer pairs the removed and the added line and marks the
+            // words that differ, in words (not characters).
+            assert_eq!(
+                state.read(cx).inline_unit(),
+                Some(gpui_kit::component::diff::DiffInlineUnit::Word)
+            );
+            let file = &state.read(cx).files()[0];
+            assert_eq!((file.additions(), file.deletions()), (1, 1));
+        });
+    }
+
+    // desktop-diff-view / Copy two added lines
+    #[gpui_kit::test]
+    fn copy_two_added_lines(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update_window(h.handle, |_, _, cx| {
+            h.app.update(cx, |app, cx| {
+                app.go(Page::Session, cx);
+                app.edit_main_for_test(cx, |view| {
+                    view.apply(
+                        &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u3",
+                            "content": { "type": "text", "text": "two" } }),
+                    );
+                    view.apply(&crate::session::undo_tests::edit(
+                        "t9",
+                        "c.rs",
+                        "",
+                        "a = 1\nb = 2\n",
+                    ));
+                });
+                let end = app.main_view(cx).unwrap().items.len() - 1;
+                app.pane.update(cx, |p, cx| p.toggle_turn_diff(end, cx));
+            });
+        })
+        .unwrap();
+        draw(cx, &h);
+        let state = state_of(cx, &h);
+        cx.update(|cx| {
+            state.update(cx, |state, cx| {
+                state.set_selected_lines(
+                    Some(DiffLineRange::new("c.rs", DiffSide::Modified, 1, 2)),
+                    cx,
+                )
+            });
+            // The code only: no line numbers, no signs.
+            assert_eq!(state.read(cx).selected_text(cx).trim_end(), "a = 1\nb = 2");
+        });
+        // The copy action puts it on the clipboard.
+        cx.update_window(h.handle, |_, window, cx| {
+            use gpui_kit::Focusable as _;
+            let focus = state.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+            window.dispatch_action(Box::new(gpui_kit::component::input::Copy), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let copied = cx.read_from_clipboard().and_then(|c| c.text());
+        assert_eq!(copied.as_deref().map(str::trim_end), Some("a = 1\nb = 2"));
+    }
+
+    // desktop-diff-view / Switch to split
+    #[gpui_kit::test]
+    fn switch_to_split(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        let state = open_panel(cx, &h);
+        cx.update(|cx| assert_eq!(state.read(cx).mode(), DiffMode::Unified));
+        let mut vcx = VisualTestContext::from_window(h.handle, cx);
+        let toggle = vcx.debug_bounds("turn-diff-layout").expect("layout button");
+        vcx.simulate_click(toggle.center(), gpui_kit::Modifiers::none());
+        draw(cx, &h);
+        cx.update(|cx| {
+            assert_eq!(state.read(cx).mode(), DiffMode::Split);
+            let saved = h.app.read(cx).store.read(cx).prefs.diff_layout;
+            assert_eq!(saved, Some(crate::store::DiffLayout::Split));
+        });
+    }
+
+    // desktop-diff-view / Layout survives a restart
+    #[gpui_kit::test]
+    fn layout_survives_a_restart(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        // What the app saved, read back by the next start.
+        let saved = {
+            let prefs = crate::store::Prefs {
+                diff_layout: Some(crate::store::DiffLayout::Split),
+                ..Default::default()
+            };
+            serde_json::to_string(&prefs).unwrap()
+        };
+        let loaded: crate::store::Prefs = serde_json::from_str(&saved).unwrap();
+        cx.update(|cx| {
+            let store = h.app.read(cx).store.clone();
+            store.update(cx, |s, cx| {
+                s.update_prefs(|p| p.diff_layout = loaded.diff_layout, cx)
+            });
+        });
+        let state = open_panel(cx, &h);
+        cx.update(|cx| assert_eq!(state.read(cx).mode(), DiffMode::Split));
+    }
+
+    // desktop-diff-view / First start uses unified
+    #[gpui_kit::test]
+    fn first_start_uses_unified(cx: &mut gpui_kit::TestAppContext) {
+        // A preferences file from before the layout existed.
+        let loaded: crate::store::Prefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(loaded.diff_layout, None);
+        let h = harness(cx);
+        let state = open_panel(cx, &h);
+        cx.update(|cx| assert_eq!(state.read(cx).mode(), DiffMode::Unified));
+    }
+
+    // desktop-diff-view / Rust file is coloured
+    #[gpui_kit::test]
+    fn rust_file_is_coloured(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update(|cx| {
+            let theme = gpui_kit::component::Theme::global(cx)
+                .highlight_theme
+                .clone();
+            // The viewer colours a file by its path's language, with the
+            // highlighter code blocks use: the same colour for `fn`.
+            let line = "fn main() {}";
+            let diff = super::super::diff_view::highlighter(theme.clone())("rs", line);
+            let fence = crate::highlight::highlight_code("rust", line, theme.as_ref());
+            assert!(!diff.is_empty());
+            assert_eq!(diff[0].0, 0..2, "the keyword");
+            assert_eq!(diff[0].1.color, fence[0].1.color);
+        });
+        let state = open_panel(cx, &h);
+        cx.update(|cx| {
+            let lang = state.read(cx).files()[0].language();
+            assert_eq!(lang.as_ref(), "rs", "from src/lib.rs's path");
+        });
+    }
+
+    // desktop-diff-view / Unknown language is plain
+    #[gpui_kit::test]
+    fn unknown_language_is_plain(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update(|cx| {
+            let theme = gpui_kit::component::Theme::global(cx)
+                .highlight_theme
+                .clone();
+            let spans = super::super::diff_view::highlighter(theme)("unknownext", "fn main() {}");
+            assert!(spans.is_empty());
+        });
+        big_turn(cx, &h, &[("t9", "notes.unknownext", "hello\n".into())]);
+        let state = state_of(cx, &h);
+        cx.update(|cx| assert_eq!(state.read(cx).files()[0].language().as_ref(), "unknownext"));
+    }
+
+    // desktop-diff-view / Theme change recolours
+    #[gpui_kit::test]
+    fn theme_change_recolours(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        let h = harness(cx);
+        open_panel(cx, &h);
+        let recolours = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update_window(h.handle, |_, window, cx| {
+                window.refresh();
+                window.render_frame(cx);
+                h.app
+                    .read(cx)
+                    .pane
+                    .read(cx)
+                    .turn_diff
+                    .view
+                    .as_ref()
+                    .unwrap()
+                    .diff
+                    .recolours
+            })
+            .unwrap()
+        };
+        assert_eq!(recolours(cx), 0, "unchanged theme: nothing to do");
+        cx.update(|cx| {
+            crate::theme::apply(
+                crate::theme::Appearance {
+                    theme: crate::theme::ThemeId::resolve("solarized-light", false),
+                    accent: crate::theme::Accent::Theme,
+                },
+                cx,
+            )
+        });
+        assert_eq!(recolours(cx), 1, "light theme: colours set again");
+        assert_eq!(recolours(cx), 1);
     }
 }

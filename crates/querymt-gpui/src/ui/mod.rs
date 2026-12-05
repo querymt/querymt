@@ -6,6 +6,7 @@ mod chrome;
 mod code;
 mod connectors;
 mod delegates;
+mod diff_view;
 mod find;
 mod fork;
 mod inbox;
