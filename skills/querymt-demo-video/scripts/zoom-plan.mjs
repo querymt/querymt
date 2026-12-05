@@ -43,8 +43,25 @@ const rows = (film.events || [])
 for (const r of rows) {
   console.log(`  ${f(r.t)} s  ${r.kind.padEnd(6)} ${r.what}`);
 }
-const segs = zoomPlan(zoomTriggers(film));
-if (segs.length === 0) {
+// The composition zooms only when its `zoom` variable (the clip's own, else
+// the template's default) is above 1, clamped to 1..2 as it does.
+function effectiveZoom() {
+  let vars = {};
+  const file = path.join("demos/clips", clip, "clip.json");
+  if (fs.existsSync(file)) vars = JSON.parse(fs.readFileSync(file, "utf8"));
+  let value = vars.zoom;
+  if (value === undefined) {
+    const declared = /data-composition-variables='([\s\S]*?)'/.exec(template);
+    const zoomVar = declared && JSON.parse(declared[1]).find((v) => v.id === "zoom");
+    value = zoomVar ? zoomVar.default : 1;
+  }
+  return Math.min(2, Math.max(1, Number(value) || 1));
+}
+const zoom = effectiveZoom();
+const segs = zoom > 1 ? zoomPlan(zoomTriggers(film)) : [];
+if (zoom <= 1) {
+  console.log("no zoom: clip.json sets zoom to 1, the whole clip stays wide");
+} else if (segs.length === 0) {
   console.log("no zoom: the whole clip stays wide");
 }
 segs.forEach((s, i) => {

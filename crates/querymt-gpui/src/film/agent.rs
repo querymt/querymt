@@ -11,15 +11,19 @@ use super::scene::{MeshCfg, NotifySpec, SessionCfg, ToolCall};
 /// the mesh feature only when its command line has `--mesh`, as the real
 /// agent does, and then the identity and peers of the scene's `mesh`. It
 /// lists the world's sessions, so they survive the restart.
+///
+/// `None` for a request the process does not answer by itself (a prompt, a
+/// new session): those go to the scene's [`FakeAgent`], so a turn after the
+/// restart is scripted by the same `stream` and `end_turn` steps.
 pub(super) fn process_answer(
     command_line: &str,
     mesh: Option<&MeshCfg>,
     sessions: &[SessionCfg],
     request: &Value,
-) -> Value {
+) -> Option<Value> {
     let on = command_line.split_whitespace().any(|word| word == "--mesh");
     let mesh = mesh.filter(|_| on);
-    match request["method"].as_str().unwrap_or_default() {
+    Some(match request["method"].as_str().unwrap_or_default() {
         "initialize" => json!({
             "protocolVersion": 1,
             "agentInfo": { "name": "qmtcode", "title": "qmtcode", "version": "0.1.0" },
@@ -64,8 +68,8 @@ pub(super) fn process_answer(
                 } },
             })).collect::<Vec<_>>(),
         }),
-        _ => json!({}),
-    }
+        _ => return None,
+    })
 }
 
 /// The run id every scripted notification carries (`_meta.querymt.runId`).
@@ -297,16 +301,25 @@ mod tests {
             phase: "idle".into(),
         }];
         let ask = |command: &str, method: &str| {
-            process_answer(command, Some(&mesh), &sessions, &request(1, method, json!({})))
+            process_answer(
+                command,
+                Some(&mesh),
+                &sessions,
+                &request(1, method, json!({})),
+            )
+            .expect("the process answers it")
         };
-        let caps = |command: &str| ask(command, "_querymt/capabilities")["features"]["mesh"].clone();
+        let caps =
+            |command: &str| ask(command, "_querymt/capabilities")["features"]["mesh"].clone();
         assert_eq!(caps("qmtcode --acp"), json!(false));
         assert_eq!(caps("qmtcode --acp --mesh"), json!(true));
         // Without the flag the agent knows no peers.
-        assert!(ask("qmtcode --acp", "_querymt/mesh/nodes")["nodes"]
-            .as_array()
-            .unwrap()
-            .is_empty());
+        assert!(
+            ask("qmtcode --acp", "_querymt/mesh/nodes")["nodes"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         let nodes = ask("qmtcode --acp --mesh", "_querymt/mesh/nodes");
         assert_eq!(nodes["nodes"][0]["label"], "thor");
         assert_eq!(nodes["nodes"][0]["active_sessions"], 2);
@@ -321,7 +334,15 @@ mod tests {
             listed["sessions"][0]["_meta"]["querymt"]["lifecycle"]["archived"],
             false
         );
-        assert_eq!(ask("qmtcode --acp", "x/y"), json!({}));
+        // A prompt or a new session is the fake agent's, not the process's.
+        for method in ["session/prompt", "session/new", "x/y"] {
+            let asked = request(1, method, json!({}));
+            assert_eq!(
+                process_answer("qmtcode --acp", Some(&mesh), &sessions, &asked),
+                None,
+                "{method}"
+            );
+        }
     }
 
     #[test]

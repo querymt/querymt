@@ -853,10 +853,7 @@ impl QmtApp {
                     #[cfg(test)]
                     let ok = {
                         use gpui_kit::test::TestSupportExt as _;
-                        div()
-                            .id("mesh-confirm-ok-target")
-                            .test_support()
-                            .child(ok)
+                        div().id("mesh-confirm-ok-target").test_support().child(ok)
                     };
                     h_flex()
                         .justify_end()

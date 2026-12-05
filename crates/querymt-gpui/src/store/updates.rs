@@ -48,6 +48,10 @@ pub struct Updates {
     /// Agents that were connected when an install stopped them; they are
     /// connected again when the install fails or the user keeps working.
     stopped: Vec<String>,
+    /// Agents whose open sessions must be loaded again once they initialize:
+    /// the install cut them off. Unlike a mesh restart record, a disconnect
+    /// does not clear this.
+    reload: Vec<String>,
     /// The scheduler loop; dropping it stops the schedule.
     schedule: Option<Task<()>>,
     /// Counts the changes that make what a running check will find moot (a
@@ -77,6 +81,7 @@ impl Default for Updates {
             running: crate::util::APP_VERSION.to_owned(),
             install_kind: None,
             stopped: Vec::new(),
+            reload: Vec::new(),
             schedule: None,
             generation: 0,
             recheck: false,
@@ -477,8 +482,30 @@ impl AgentsStore {
     /// Connect the agents an install stopped.
     pub(super) fn reconnect_stopped(&mut self, cx: &mut Context<Self>) {
         for id in std::mem::take(&mut self.updates.stopped) {
+            // The sessions open on it lost their live updates with the stop.
+            if !self.updates.reload.contains(&id) {
+                self.updates.reload.push(id.clone());
+            }
             self.connect(&id, cx);
         }
+    }
+
+    /// Whether an install is replacing files: no local agent may start.
+    pub(super) fn installing(&self) -> bool {
+        matches!(self.updates.state, check::UpdateState::Installing)
+    }
+
+    /// Whether the open sessions of `id` must be loaded again because an
+    /// install stopped it; the mark is consumed.
+    pub(super) fn take_install_reload(&mut self, id: &str) -> bool {
+        let before = self.updates.reload.len();
+        self.updates.reload.retain(|agent| agent != id);
+        self.updates.reload.len() != before
+    }
+
+    /// Forget the reload marks (the app data was reset).
+    pub(super) fn forget_install_marks(&mut self) {
+        self.updates.reload.clear();
     }
 
     /// Start the installed version and quit (macOS and AppImage), after the

@@ -79,6 +79,10 @@ struct Film {
     mesh: Option<scene::MeshCfg>,
     /// The sessions a process lists.
     sessions: Vec<scene::SessionCfg>,
+    /// A prompt a scripted process received that is still open: the request
+    /// id, and the process's way back. Its answer (`end_turn`) goes there,
+    /// not to the connection the fixture agent was started with.
+    process_turn: Option<(serde_json::Value, async_channel::Sender<Inbound>)>,
     /// Film time at the end of the last advanced frame, in seconds.
     clock: f64,
 }
@@ -185,7 +189,10 @@ fn build_store(
                     // The bundled local agent, without mesh: the Mesh page
                     // offers to turn it on.
                     rt.capabilities = Some(json!({ "methods": [], "features": { "mesh": false } }));
-                    let name = world.agent_title.clone().unwrap_or_else(|| "qmtcode".into());
+                    let name = world
+                        .agent_title
+                        .clone()
+                        .unwrap_or_else(|| "qmtcode".into());
                     store.mesh_switch = crate::store::mesh_toggle::MeshSwitch::new(true);
                     store.configs[0].name = name;
                     store.configs[0].endpoint = crate::store::Endpoint::Process {
@@ -357,6 +364,7 @@ fn open(resolved: &Resolved) -> Film {
         processes,
         mesh: scene.world.mesh.clone(),
         sessions: scene.world.sessions.clone(),
+        process_turn: None,
         clock: 0.0,
     }
 }
@@ -373,6 +381,16 @@ impl Film {
                 });
             }
             Out::Reply { id, result } => {
+                if self
+                    .process_turn
+                    .as_ref()
+                    .is_some_and(|(turn, _)| *turn == id)
+                {
+                    let (_, back) = self.process_turn.take().expect("checked above");
+                    let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+                    let _ = back.try_send(Inbound::Message(reply.to_string()));
+                    return;
+                }
                 let link = self.link.as_ref().expect("a fixture agent");
                 link.rpc
                     .handle(&json!({ "id": id, "result": result }).to_string());
@@ -397,6 +415,9 @@ impl Film {
     fn answer_processes(&mut self) -> bool {
         let delay = self.mesh.as_ref().map_or(0.0, |m| m.restart_delay);
         let mut answered = false;
+        // What the fixture agent says in answer to requests that reached a
+        // process; delivered once the processes are no longer borrowed.
+        let mut notifications = Vec::new();
         let now = self.clock;
         for process in self.processes.borrow_mut().iter_mut() {
             let born = *process.born.get_or_insert(now);
@@ -413,16 +434,42 @@ impl Film {
                 if request.get("id").is_none() {
                     continue;
                 }
-                let result = agent::process_answer(
+                let handled = agent::process_answer(
                     &process.command,
                     self.mesh.as_ref(),
                     &self.sessions,
                     &request,
                 );
-                let reply = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result });
-                let _ = process.incoming.try_send(Inbound::Message(reply.to_string()));
+                let send = |id: &serde_json::Value, result: serde_json::Value| {
+                    let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+                    let _ = process
+                        .incoming
+                        .try_send(Inbound::Message(reply.to_string()));
+                };
+                match (handled, self.link.as_mut()) {
+                    (Some(result), _) => send(&request["id"], result),
+                    // Without a fixture agent nothing else is known.
+                    (None, None) => send(&request["id"], json!({})),
+                    // A prompt, a new session: the same turn state and
+                    // scripted steps as before the restart.
+                    (None, Some(link)) => {
+                        if request["method"] == "session/prompt" {
+                            self.process_turn =
+                                Some((request["id"].clone(), process.incoming.clone()));
+                        }
+                        for out in link.agent.answer(&request) {
+                            match out {
+                                Out::Reply { id, result } => send(&id, result),
+                                notify => notifications.push(notify),
+                            }
+                        }
+                    }
+                }
                 answered = true;
             }
+        }
+        for notify in notifications {
+            self.deliver(notify);
         }
         answered
     }

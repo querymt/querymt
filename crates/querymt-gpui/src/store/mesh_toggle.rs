@@ -125,6 +125,13 @@ impl AgentsStore {
             return;
         }
         let id = id.to_string();
+        // The agent's files are being replaced: it does not restart now.
+        if self.installing() {
+            self.runtime.entry(id).or_default().action_error =
+                Some("An update is being installed; mesh can be switched when it is done.".into());
+            cx.notify();
+            return;
+        }
         self.runtime.entry(id.clone()).or_default().action_error = None;
         self.stop_process(&id, cx);
         let generation = self.runtime.get(&id).map_or(0, |rt| rt.generation);
@@ -174,6 +181,17 @@ impl AgentsStore {
             .get(id)
             .is_some_and(|rt| rt.generation == generation);
         if !current {
+            // Something else connected or disconnected the agent meanwhile.
+            // This switch is over with it: its record must not stay behind
+            // as a restart that nothing will finish (a newer switch has its
+            // own generation and is left alone).
+            let ours = self.mesh_switch.restart.as_ref().is_some_and(|restart| {
+                restart.agent == id && restart.generation == generation && restart.stopping
+            });
+            if ours {
+                self.mesh_switch.restart = None;
+                cx.notify();
+            }
             return;
         }
         if let Some(restart) = &mut self.mesh_switch.restart {
@@ -461,6 +479,116 @@ mod tests {
             let s = store.read(cx);
             assert!(s.exiting.is_empty());
             assert_eq!(s.runtime["test-agent"].state, ConnState::Connecting);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_connect_during_the_stop_retires_the_switch(cx: &mut TestAppContext) {
+        let store = store(cx, "qmtcode --acp");
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.set_mesh_enabled("test-agent", true, cx);
+                // Started by hand while the old process goes away.
+                s.connect("test-agent", cx);
+            })
+        });
+        cx.run_until_parked();
+        // The cancelled switch rewrote nothing and left no restart behind.
+        assert_eq!(command_of(cx, &store), "qmtcode --acp");
+        cx.update(|cx| {
+            let s = store.read(cx);
+            assert!(s.mesh_restart().is_none(), "a spinner nothing ends");
+            // Still free to switch again.
+            assert_eq!(s.mesh_switch_state("test-agent"), Some(false));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_install_keeps_local_agents_from_starting(cx: &mut TestAppContext) {
+        let store = store(cx, "qmtcode --acp");
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.updates.state = crate::update::check::UpdateState::Installing;
+                let generation = s.runtime["test-agent"].generation;
+                s.connect("test-agent", cx);
+                s.set_mesh_enabled("test-agent", true, cx);
+                let rt = &s.runtime["test-agent"];
+                assert_eq!(rt.generation, generation, "nothing was stopped or started");
+                assert_eq!(rt.state, ConnState::Connected);
+                assert!(rt.action_error.as_deref().unwrap().contains("update"));
+                assert!(s.mesh_restart().is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_websocket_agent_starts_while_a_process_is_exiting(cx: &mut TestAppContext) {
+        let store = store(cx, "qmtcode --acp");
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.exiting
+                    .push(("test-agent".into(), crate::transport::Exit::default()));
+                s.configs[0].endpoint = Endpoint::WebSocket {
+                    address: "127.0.0.1:1".into(),
+                    secure: false,
+                };
+                s.connect("test-agent", cx);
+                let rt = &s.runtime["test-agent"];
+                assert_eq!(rt.state, ConnState::Connecting);
+                assert!(rt.action_error.is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reset_starts_the_agent_after_the_old_process_exits(cx: &mut TestAppContext) {
+        let store = store(cx, "qmtcode --acp");
+        let exit = crate::transport::Exit::default();
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.runtime.get_mut("test-agent").unwrap().exit = Some(exit.clone());
+                s.stop_process("test-agent", cx);
+                let seed = crate::store::AgentConfig {
+                    id: "test-agent".into(),
+                    name: "qmtcode".into(),
+                    endpoint: Endpoint::Process {
+                        command: "qmtcode --acp".into(),
+                    },
+                    auto_start: true,
+                    host_managed: false,
+                };
+                s.reset_with_seeds(vec![seed], cx);
+                // Not dropped: the agent waits for the old process.
+                assert_eq!(s.runtime["test-agent"].state, ConnState::Connecting);
+                assert_eq!(s.exiting.len(), 1);
+            })
+        });
+        exit.mark();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let s = store.read(cx);
+            assert!(
+                s.exiting.is_empty(),
+                "connect ran once the process was gone"
+            );
+            assert!(s.runtime.contains_key("test-agent"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_install_stop_marks_the_agent_for_a_session_reload(cx: &mut TestAppContext) {
+        let store = store(cx, "qmtcode --acp");
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.updates.state = crate::update::check::UpdateState::Idle;
+                let stop = s.stop_local_agents(std::time::Duration::from_millis(20), cx);
+                cx.spawn(async move |_, _| drop(stop.await)).detach();
+                // The stop forgets any mesh record and the attempt count; the
+                // mark survives until the agent has initialized again.
+                s.reconnect_stopped(cx);
+                assert!(s.take_install_reload("test-agent"));
+                assert!(!s.take_install_reload("test-agent"));
+            })
         });
     }
 

@@ -1,0 +1,113 @@
+# Turning mesh on from the Mesh page. The clip opens on a chat, the user opens
+# Mesh from the sidebar (no zoom for that click), the view zooms in on "Turn
+# mesh on" and its restart confirmation (a session is open, so it asks), and
+# zooms out while the agent restarts with `--mesh`; the page then fills with
+# this machine's mesh identity and its peers. The clicks go through the app's
+# real path (`set_mesh_enabled`, the command-line rewrite, `connect`); only the
+# restarted process is scripted (`world.process` / `world.mesh`), so no
+# `qmtcode` is started and the peers are the same on every run.
+version = 1
+name = "mesh-enable"
+fps = 30
+size = [1280, 800]
+theme = "dark"
+accent = "orange"
+stills = [10, 90, 190, 250, 330]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+process = "qmtcode --acp"
+cwd = "/workspace/demo"
+model = "anthropic:claude-sonnet-4-5"
+models = [{ id = "anthropic:claude-sonnet-4-5", label = "Claude Sonnet 4.5", provider = "anthropic" }]
+sessions = [
+  { id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" },
+  { id = "s-2", title = "Fix the flaky login test", cwd = "/workspace/demo", updated = "2026-11-19T16:30:00Z", phase = "idle" },
+]
+session = { id = "film", title = "Refactor the parser" }
+
+[world.mesh]
+hostname = "studio.local"
+peer_id = "12D3KooWQmTdemoStudio7vF2k9HnZrYxLbA4cEuJ5pS"
+transport = "iroh"
+relays = ["https://relay.query.mt/"]
+restart_delay = 2.0
+nodes = [
+  { id = "12D3KooWThorLaptop8aXcV3nQmRtYz1BsWdKe6HfGjP", label = "thor", active_sessions = 2, capabilities = ["sessions", "models"] },
+  { id = "12D3KooWOdinGpuBox4mHwNs7LpQeUy9TcZvA2dXrFbK", label = "odin-gpu", active_sessions = 0, capabilities = ["sessions", "models"] },
+]
+
+[[step]]
+at = 0.0
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "user_message_chunk", messageId = "u1", content = { type = "text", text = "Can you split the tokenizer out of parser.rs? It has grown past 1,200 lines." } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 0.0
+state = "running"
+
+# So fast it lands in the first frame: the clip opens on a finished chat.
+[[step]]
+at = 0.0
+wps = 5000
+stream = '''## Splitting the tokenizer
+
+Yes. I would move it in three small steps:
+
+- extract `Token` and `Lexer` into `lexer.rs`
+- make `Parser` take a `Lexer` instead of a `&str`
+- keep the public `parse()` function as it is
+
+```rust
+pub struct Parser<'a> {
+    lexer: Lexer<'a>,
+}
+```
+
+Nothing outside `parser.rs` has to change.'''
+
+[[step]]
+at = 0.04
+end_turn = "end_turn"
+
+# The sidebar click only navigates: the cursor goes there, the view stays wide.
+[[step]]
+at = 2.0
+hover = "Mesh"
+caption = "Open the Mesh page"
+
+[[step]]
+at = 2.8
+click = "Mesh"
+zoom = false
+
+[[step]]
+at = 4.3
+hover = "mesh-enable"
+caption = "Turn mesh on"
+
+# The three zoom triggers are within 1.2 s of each other, so one push holds
+# through the dialog and returns once the restart is under way.
+[[step]]
+at = 5.1
+click = "mesh-enable"
+
+[[step]]
+after = 1.0
+mark = { name = "confirm", target = "mesh-confirm-ok-target" }
+caption = "Open sessions are named before the restart"
+
+[[step]]
+after = 1.1
+click = "mesh-confirm-ok-target"
+caption = "The agent restarts with --mesh"
+
+# The restarted agent answers 2 s after the click (`restart_delay`).
+[[step]]
+at = 9.4
+wait = 0.1
+caption = "Mesh is on: this machine and its peers"
+
+[[step]]
+at = 12.5
+end = true

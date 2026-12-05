@@ -2855,7 +2855,16 @@ impl AgentsStore {
             .filter(|c| c.auto_start)
             .map(|c| c.id.clone())
             .collect();
+        #[cfg(not(target_family = "wasm"))]
+        self.forget_install_marks();
         for id in auto {
+            // The process of the agent before the reset may still be exiting:
+            // the new one starts when it is gone.
+            #[cfg(not(target_family = "wasm"))]
+            if self.still_exiting(&id) {
+                self.connect_after_exit(&id, cx);
+                continue;
+            }
             self.connect(&id, cx);
         }
         cx.notify();
@@ -3196,16 +3205,31 @@ impl AgentsStore {
         };
         let config_id = config.id.clone();
         // The old process of this agent holds its mesh identity until it has
-        // exited: no second one is started beside it.
+        // exited: no second one is started beside it. Files being replaced by
+        // an install must not be started either. A WebSocket agent has no
+        // process of ours to wait for.
         #[cfg(not(target_family = "wasm"))]
-        if self.still_exiting(id) {
-            if let Some(rt) = self.runtime.get_mut(id) {
-                rt.action_error =
-                    Some("The previous process has not exited yet; try again in a moment.".into());
-                rt.log_warn("Not starting: the previous process has not exited yet.");
+        if matches!(config.endpoint, Endpoint::Process { .. }) {
+            let refusal = if self.installing() {
+                Some((
+                    "An update is being installed; the agent starts again when it is done.",
+                    "Not starting: an update is being installed.",
+                ))
+            } else if self.still_exiting(id) {
+                Some((
+                    "The previous process has not exited yet; try again in a moment.",
+                    "Not starting: the previous process has not exited yet.",
+                ))
+            } else {
+                None
+            };
+            if let Some((shown, logged)) = refusal {
+                let rt = self.runtime.entry(id.to_string()).or_default();
+                rt.action_error = Some(shown.into());
+                rt.log_warn(logged);
+                cx.notify();
+                return;
             }
-            cx.notify();
-            return;
         }
         let developer = self.prefs.developer_mode;
         let telemetry = self.telemetry_enabled();
@@ -3370,6 +3394,9 @@ impl AgentsStore {
                 #[cfg(not(target_family = "wasm"))]
                 {
                     reconnected |= s.mesh_restart_done(&id);
+                    // So is an install that stopped the agent: it carries no
+                    // restart record, but cut the sessions off just the same.
+                    reconnected |= s.take_install_reload(&id);
                 }
                 // The live updates of the open sessions were lost with the
                 // old connection: load them again on the new one.
@@ -3394,6 +3421,50 @@ impl AgentsStore {
             self.exiting.push((id.to_string(), exit));
         }
         self.disconnect(id, cx);
+    }
+
+    /// Start agent `id` once the process it had has exited: the old one holds
+    /// the agent's mesh identity, so `connect` would refuse now. The agent
+    /// shows as connecting meanwhile. Any connect or disconnect of the agent in
+    /// between makes this moot (its generation moves on), and a process that
+    /// does not exit in time fails the agent instead.
+    #[cfg(not(target_family = "wasm"))]
+    fn connect_after_exit(&mut self, id: &str, cx: &mut Context<Self>) {
+        let waits: Vec<_> = self
+            .exiting
+            .iter()
+            .filter(|(agent, _)| agent == id)
+            .cloned()
+            .collect();
+        let rt = self.runtime.entry(id.to_string()).or_default();
+        rt.generation += 1;
+        rt.state = ConnState::Connecting;
+        rt.log("Waiting for the previous process to exit…");
+        let generation = rt.generation;
+        let wait = cx
+            .background_executor()
+            .spawn(updates::wait_exits(waits, updates::STOP_TIMEOUT));
+        let id = id.to_string();
+        cx.spawn(async move |this, cx| {
+            let still_running = wait.await;
+            let _ = this.update(cx, |s, cx| {
+                if s.live(&id, generation).is_none() {
+                    return;
+                }
+                if still_running.is_empty() {
+                    s.connect(&id, cx);
+                } else {
+                    s.fail(
+                        &id,
+                        generation,
+                        "The previous process did not exit in time.".into(),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Whether a process of agent `id` that was stopped is still running.
