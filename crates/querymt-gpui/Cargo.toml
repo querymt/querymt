@@ -40,7 +40,7 @@ futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
-similar = "2"
+similar = "3"
 qrcode = { version = "0.14", default-features = false }
 # Already built for gpui-kit's TextView; used to turn markdown into plain text.
 markdown = "1.0.0"
