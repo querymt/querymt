@@ -467,9 +467,12 @@ fn a_used_up_mesh_limit_explains_itself(cx: &mut TestAppContext) {
     cx.run_until_parked();
     session.read_with(cx, |o, _| {
         let card = o.view.items.iter().find_map(|i| match &i.kind {
-            crate::session::ItemKind::Notice { text, detail, .. } if !detail.is_empty() => {
-                Some((text.clone(), detail.clone()))
-            }
+            crate::session::ItemKind::Notice {
+                text,
+                detail,
+                failure: false,
+                ..
+            } if !detail.is_empty() => Some((text.clone(), detail.clone())),
             _ => None,
         });
         let (title, detail) = card.expect("a usage limit card");
@@ -2443,7 +2446,7 @@ mod detached {
         let open = open(cx, &agent, "s");
 
         open.update(cx, |o, cx| {
-            o.start_prompt(&[json!({ "type": "text", "text": "hi" })], cx)
+            o.start_prompt(&[json!({ "type": "text", "text": "hi" })], None, cx)
         });
         let sent = agent.sent(cx);
         let prompt = sent
@@ -2613,4 +2616,22 @@ mod unsent {
         assert!(detail[0].contains("session busy"), "{detail:?}");
         assert_eq!(take_unsent(cx, &session).as_deref(), Some("retry me"));
     }
+}
+
+/// The first prompt of a new session fails: it goes back to the composer.
+#[gpui_kit::test]
+fn a_failed_first_prompt_gives_the_message_back(cx: &mut TestAppContext) {
+    let agent = Agent::new(cx);
+    let launched = launch(cx, &agent, launch_request("test-agent", "/a", "first try"));
+    let prompts = serve_launches(cx, &agent);
+    let session = futures::FutureExt::now_or_never(launched)
+        .expect("finished")
+        .expect("a session");
+    agent.rpc.handle(
+        &json!({ "id": prompts[0]["id"], "error": { "code": -32000, "message": "no provider" } })
+            .to_string(),
+    );
+    cx.run_until_parked();
+    let text = session.update(cx, |o, _| o.take_unsent().map(|d| d.text));
+    assert_eq!(text.as_deref(), Some("first try"));
 }
