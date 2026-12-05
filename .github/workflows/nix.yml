@@ -85,7 +85,11 @@ jobs:
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
 
+      # The unoptimized `dev` build (flake.nix, mkApps): it fails in the same
+      # places a release build would (Git hashes, native libraries, linking,
+      # startup) without the optimizer's time. The release packages are built
+      # by nix-cache.yml for nightly and stable releases.
       - name: Build and smoke-test app
         env:
           APP: ${{ matrix.app }}
-        run: nix run --print-build-logs ".#$APP" -- --version
+        run: nix run --print-build-logs ".#dev.$APP" -- --version
