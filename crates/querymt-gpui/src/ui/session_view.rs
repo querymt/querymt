@@ -3403,6 +3403,7 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
                 (p.warn, IconName::Gauge)
             };
             h_flex()
+                .debug_selector(|| "notice-card".into())
                 .w_full()
                 .items_start()
                 .gap_3()
@@ -7422,6 +7423,27 @@ mod compact_tests {
         cx.run_until_parked();
         let text = cx.update(|cx| pane.read(cx).prompt.read(cx).value().to_string());
         assert_eq!(text, "lost\n\ntyped since");
+    }
+
+    // A message not sent shows as a card in the transcript.
+    #[gpui_kit::test]
+    fn a_send_failure_shows_as_a_card(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = pane(cx, 1, Density::Comfortable);
+        cx.update_window(handle, |_, window, cx| {
+            let session = pane.read(cx).session.clone().expect("a session");
+            session.update(cx, |o, cx| {
+                o.view.push_failure_card(
+                    "Message not sent",
+                    vec!["run r1 is closing".into(), "Back in the composer.".into()],
+                );
+                cx.notify();
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("notice-card").is_some(), "the card shows");
     }
 
     fn set_rem(cx: &mut gpui_kit::TestAppContext, handle: gpui_kit::AnyWindowHandle, rem: f32) {
