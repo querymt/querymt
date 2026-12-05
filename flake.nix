@@ -96,7 +96,7 @@
           "git+https://github.com/agentem-ai/izwi?tag=v0.1.0-beta-12#ef039d1051f929dea4e8fa34405415a295b510e9" = "sha256-8O5EuxWuX8ydtTW09any1ufKTaQ//wND3Tmh+usA5Es=";
           "git+https://github.com/querymt/kimi-auth?tag=v0.1.0#6efe8f2712835fe903acb39f2888e2e645533e64" = "sha256-3qDWu5dpBzc94iHYw2EMY8mfi5Oqna0tGncmVJVntfc=";
           "git+https://github.com/querymt/libp2p-iroh.git?branch=iroh_v1#e8fa6c2f0448a1acb40c8a63bafe48c0422053fb" = "sha256-CBhdFcdJOdoY5plDJnlgf0OHUd6Waun+fFPjcONcMJw=";
-          "git+https://github.com/querymt/llama-cpp-rs?branch=feat/bump_llamacpp#da7edcb84cd55088dec965950e7524f4b70f4ebf" = "sha256-Pp9Wt59aip+OR3BpnWn9JJg7BFWfuJb7Qw9EMqbp+Jw=";
+          "git+https://github.com/querymt/llama-cpp-rs?branch=feat/load-options#f523318c5a9a3a3e2043657638b78cf84d42ef59" = "sha256-uC11cSdYF/EG2lXMGmWxE4jeD+RyruBObwPEod7Y9yU=";
           "git+https://github.com/EricLBuehler/mistral.rs.git?tag=v0.9.5#465191d0b0a7e2432d327b0de06204ab3f94d3a2" = "sha256-3NZGfKyznzb80diu3Va2GwvQKQeQxypJ5JoGyzeA9ak=";
           "git+https://github.com/querymt/similarity.git?branch=tree_sitter_update#3449f8ed7b0fb0da330940f0eb34afad75585b64" = "sha256-xRNa5qpX7DzgKhf0og4QcDFFflHnXKUpg1Ddv5w4v0k=";
           "git+https://github.com/fwcd/tree-sitter-kotlin?rev=d6af96d2e23ef0a8ff5ab512864378cf08fba311#d6af96d2e23ef0a8ff5ab512864378cf08fba311" = "sha256-2tTfYl++2YheRTF5LP8vNKM2WSoW++q1GS+zBjX4tIw=";
