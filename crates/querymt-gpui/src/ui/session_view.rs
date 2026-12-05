@@ -32,7 +32,7 @@ use super::kit::{accent_btn, flat_btn};
 use super::session_pane::{Blocked, SessionPane, SessionPaneEvent};
 use super::start::{mode_tone, toolbar_button};
 use crate::session::commands::{CommandTraits, recognise};
-use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
+use crate::session::open::{Delivery, ReconnectOrigin, SessionKey, UnsentDraft};
 use crate::session::{
     COMPACTING_LABEL, CommandState, Compaction, CompactionStatus, Diff, Item, ItemKind,
     SelectOption, SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
@@ -3634,36 +3634,45 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
             })
             .into_any_element(),
         // A limit or refusal that needs words, not a red line: a soft card.
-        ItemKind::Notice { text, detail, .. } if !detail.is_empty() => h_flex()
-            .w_full()
-            .items_start()
-            .gap_3()
-            .px_4()
-            .py_3()
-            .rounded(px(12.))
-            .bg(p.warn.opacity(0.08))
-            .border_1()
-            .border_color(p.warn.opacity(0.25))
-            .child(
-                div()
-                    .pt(px(1.))
-                    .child(kit::icon(IconName::Gauge, 16., p.warn)),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(div().text_sm().font_semibold().child(text.clone()))
-                    .children(detail.iter().map(|line| {
-                        div()
-                            .text_xs()
-                            .text_color(p.muted)
-                            .whitespace_normal()
-                            .child(line.clone())
-                    })),
-            )
-            .into_any_element(),
+        // A failure (a message not sent) gets the same card in red.
+        ItemKind::Notice {
+            text,
+            detail,
+            failure,
+            ..
+        } if !detail.is_empty() => {
+            let (tone, icon) = if *failure {
+                (p.danger, IconName::CircleAlert)
+            } else {
+                (p.warn, IconName::Gauge)
+            };
+            h_flex()
+                .w_full()
+                .items_start()
+                .gap_3()
+                .px_4()
+                .py_3()
+                .rounded(px(12.))
+                .bg(tone.opacity(0.08))
+                .border_1()
+                .border_color(tone.opacity(0.25))
+                .child(div().pt(px(1.)).child(kit::icon(icon, 16., tone)))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(div().text_sm().font_semibold().child(text.clone()))
+                        .children(detail.iter().map(|line| {
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .whitespace_normal()
+                                .child(line.clone())
+                        })),
+                )
+                .into_any_element()
+        }
         ItemKind::Notice { text, error, .. } => h_flex()
             .w_full()
             .justify_center()
@@ -4485,6 +4494,30 @@ impl SessionPane {
             }
         }
         Ok(())
+    }
+
+    /// Put a message the agent did not take back into the composer, with its
+    /// attachments, ahead of anything typed since.
+    pub(super) fn restore_unsent(
+        &mut self,
+        mut draft: UnsentDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = self.prompt.read(cx).value().to_string();
+        draft.merge(UnsentDraft {
+            text: if typed.trim().is_empty() {
+                String::new()
+            } else {
+                typed
+            },
+            attachments: std::mem::take(&mut self.attachments),
+        });
+        self.attachments = draft.attachments;
+        self.prompt.update(cx, |s, cx| {
+            s.set_value(SharedString::from(draft.text), window, cx)
+        });
+        cx.notify();
     }
 
     pub(crate) fn send_session_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6216,6 +6249,16 @@ impl SessionPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // A message the agent did not take goes back into the composer.
+        if let Some(draft) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.update(cx, |o, _| o.take_unsent()))
+        {
+            cx.defer_in(window, move |this, window, cx| {
+                this.restore_unsent(draft, window, cx)
+            });
+        }
         let p = self.palette(cx);
         let find_bar = self.find_bar(&p, cx);
         let store = self.store.read(cx);
@@ -7586,6 +7629,32 @@ mod compact_tests {
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
         (handle, pane)
+    }
+
+    // A message the agent did not take comes back into the composer, ahead
+    // of what was typed since.
+    #[gpui_kit::test]
+    fn an_unsent_message_returns_to_the_composer(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = pane(cx, 1, Density::Comfortable);
+        cx.update_window(handle, |_, window, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.prompt
+                    .update(cx, |s, cx| s.set_value("typed since", window, cx));
+                let session = pane.session.clone().expect("a session");
+                session.update(cx, |o, _| {
+                    o.return_unsent(crate::session::open::UnsentDraft {
+                        text: "lost".into(),
+                        attachments: Vec::new(),
+                    })
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let text = cx.update(|cx| pane.read(cx).prompt.read(cx).value().to_string());
+        assert_eq!(text, "lost\n\ntyped since");
     }
 
     fn set_rem(cx: &mut gpui_kit::TestAppContext, handle: gpui_kit::AnyWindowHandle, rem: f32) {

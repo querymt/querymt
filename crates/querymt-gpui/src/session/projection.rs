@@ -447,19 +447,25 @@ impl Projection {
 
     /// Add a client note after the last turn.
     pub fn push_notice(&mut self, text: impl Into<String>, error: bool) {
-        self.push_notice_with(text.into(), error, Vec::new());
+        self.push_notice_with(text.into(), error, Vec::new(), false);
     }
 
     /// A notice card after the last turn: a title and the lines explaining
     /// it (e.g. which usage limit was reached and when it resets).
     pub fn push_notice_card(&mut self, title: impl Into<String>, detail: Vec<String>) {
-        self.push_notice_with(title.into(), true, detail);
+        self.push_notice_with(title.into(), true, detail, false);
     }
 
-    fn push_notice_with(&mut self, text: String, error: bool, detail: Vec<String>) {
+    /// An error card after the last turn: what failed and what to do now
+    /// (e.g. a message the agent did not take).
+    pub fn push_failure_card(&mut self, title: impl Into<String>, detail: Vec<String>) {
+        self.push_notice_with(title.into(), true, detail, true);
+    }
+
+    fn push_notice_with(&mut self, text: String, error: bool, detail: Vec<String>, failure: bool) {
         let anchor = self.slices.last().map(|s| s.id.clone());
         self.overlay
-            .push_notice_detail(text, error, detail, anchor.clone());
+            .push_notice_detail(text, error, detail, failure, anchor.clone());
         match anchor {
             Some(id) => {
                 self.rebuilt_turns = 0;
@@ -502,6 +508,7 @@ fn notice_item(notice: &Notice) -> Item {
             text: notice.text.clone(),
             error: notice.error,
             detail: notice.detail.clone(),
+            failure: notice.failure,
         },
     }
 }
@@ -638,6 +645,7 @@ fn project_turn(
                                 .unwrap_or_else(|| "Failed to send the prompt.".into()),
                             error: true,
                             detail: Vec::new(),
+                            failure: false,
                         },
                     });
                 }

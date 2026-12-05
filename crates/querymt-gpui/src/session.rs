@@ -547,6 +547,8 @@ pub enum ItemKind {
         /// Explanation lines: shown as a card with `text` as its title
         /// (e.g. which usage limit was reached and when it resets).
         detail: Vec<String>,
+        /// The card reports a failure (a message not sent), not a limit.
+        failure: bool,
     },
     /// Context-compaction boundary (desktop `SessionCompactionDivider`).
     Compaction(Box<Compaction>),
