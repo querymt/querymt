@@ -464,7 +464,7 @@ tools = ["edit", "write_file", "shell", "read_tool"]
 
 An unknown key in any of these tables, an invalid value, a duplicate delegate `id`, a delegate with `peer` while `[mesh]` is not enabled, a delegate with `isolation = "isolated"` while `[agent.workspace] enabled` is false, and a delegate whose `tools` list selects a `repo_knowledge_*` tool while `[agent.repository_knowledge] enabled` is not `true` all fail loading with an error naming the key or delegate. The `[quorum]` shape fails the same way for `[quorum.repository_knowledge] enabled`.
 
-A delegate takes `id`, `provider`, `model`, `api_key`, `description`, `capabilities`, `tools`, `mode`, `system`, `parameters`, `mcp`, `middleware`, `execution`, `skills`, `permissions`, `peer`, `isolation` and `repository_knowledge`. `system` file references resolve against the configuration file's directory.
+A delegate takes `id`, `provider`, `model`, `api_key`, `description`, `capabilities`, `tools`, `mode`, `system`, `parameters`, `mcp`, `middleware`, `execution`, `skills`, `permissions`, `peer`, `isolation`, `vars` and `repository_knowledge`. `system` file references resolve against the configuration file's directory.
 
 `repo_knowledge_query`, `repo_knowledge_get`, `repo_knowledge_list` and `repo_knowledge_stats` are valid in a delegate's `tools` when repository knowledge is enabled for the runtime (see [Repository Knowledge](repository_knowledge.md#delegates)). The optional `[delegates.repository_knowledge.delivery]` table overrides the automatic delivery of `[agent.repository_knowledge.delivery]` (`[quorum.repository_knowledge.delivery]` in a `[quorum]` configuration) for that delegate:
 
@@ -492,6 +492,50 @@ max_bytes = 2048
 | `max_bytes` | integer | inherits `[agent.repository_knowledge.delivery]` | Zero or more; capped at 16384 bytes per turn. |
 
 A key that is set replaces the profile's value; an absent key inherits it. `[delegates.repository_knowledge]` has no other key: `enabled`, `root`, `allowed_roots` and the limits stay profile-wide, so an unknown key, a value of the wrong type or a negative integer fails loading with an error naming the key. The override has no effect while repository knowledge is not enabled, and never adds a repository tool to `tools`.
+
+### Template variables (`[agent.vars]`)
+
+System prompt templates can use values you declare yourself, read as `{{ vars.<name> }}`. See [Profiles](profiles.md#template-variables) for the template syntax.
+
+```toml
+[agent]
+provider = "anthropic"
+model = "claude-sonnet-4-5-20250929"
+system = [
+  "Team: {{ vars.team }}. Jira project: {{ vars.jira }}.",
+  "Branch: {{ vars.branch | default('unknown') }}",
+]
+
+[agent.vars]
+team = "platform"                                              # literal text
+jira = { env = "JIRA_PROJECT", default = "PLAT" }              # environment variable
+conventions = { file = "prompts/conventions.md" }              # file, next to this config
+branch = { command = "git branch --show-current", timeout_sec = 2 }  # shell command
+```
+
+Each value is one of:
+
+| Source | Form | Value |
+|---|---|---|
+| literal | `name = "text"` | The text as written. |
+| environment | `{ env = "NAME", default = "text" }` | `NAME` from the agent process's environment when the session is created; `default` is optional. |
+| file | `{ file = "path" }` | The file's content, read when the session is created. A relative path resolves against the folder of the config file; a leading `~` is the home folder. |
+| command | `{ command = "cmd", timeout_sec = 5 }` | Standard output of `cmd`, run through the platform shell (`sh -c`, `cmd /C` on Windows) in the session's working directory (the agent process's directory when the session has none). `timeout_sec` is optional, defaults to 5 and must be 1 to 60. The environment is the agent's plus `QMT_PROFILE_DIR`, the config file's folder. Standard error is ignored. |
+
+Rules:
+
+- A name matches `[A-Za-z_][A-Za-z0-9_]*` and has at most 64 characters. A table with none or several of `env`, `file`, `command`, an unknown key, `default` without `env`, `timeout_sec` without `command`, or a `timeout_sec` outside 1 to 60 fails loading with an error naming the variable.
+- Values are resolved when a session is created, only for the names its system prompts reference (iterating `vars` resolves all of them), and each at most once. The rendered prompt stays fixed for the session; the next session, including every delegate session, resolves again. There is no cache between sessions.
+- Values from files and commands must be UTF-8 and at most 65,536 bytes, measured before trailing whitespace is removed; the trailing whitespace is then removed. A file source must be a regular file and is read within 5 seconds.
+- A source that fails (unset `env` without `default`, unreadable or non-regular file, command that cannot start, exits non-zero, times out or prints too much, non-UTF-8 content, value over the cap) leaves the variable undefined and logs a warning naming it. Session creation goes on. Write `{{ vars.x | default("...") }}` to give a template a fallback.
+- Values are inserted as plain text. `{{ ... }}` in a value is not evaluated, and `${VAR}` in a file or command output is not interpolated.
+- A command that times out or prints more than the cap is killed. On Unix every process it started is killed with it; on Windows only the shell process is. iOS has no shell, so a `command` var never starts there and stays undefined.
+- Loading checks every `vars.<name>` in the system prompts against the declared names, and rejects `vars["name"]` subscripts. A `file` var needs a config file: it is a load error in a config loaded from an inline TOML string.
+- `${UPPER_CASE}` in the TOML (including in `command` and literal values) is replaced when the config is loaded, as everywhere else in the file. Write `$VAR` (no braces) when the shell should expand it. Var files are not interpolated.
+
+`[[delegates]]` entries accept `vars` with the same shape. A delegate sees the agent's vars together with its own, and its own win on a name clash. Only `[[delegates]]` entries of the loaded config inherit: `.agents` profiles, repository-discovered agents and agents added at runtime through `querymt/agents/add` see no vars (nor do the `.agents/system-prompt.md` and `agents.md` bodies appended to a configured agent's prompt), and `agents/add` refuses an agent that declares `vars`. The deprecated `[quorum]` / `[planner]` shape does not support `vars`.
+
+**Trust model.** Only the config or profile you choose declares vars, with the same trust as hook commands. There is no "all environment variables" source: expose a secret only by naming it, and note that a rendered prompt goes to the provider and is stored in the session database (and so reaches exports and session sync). A value read from a file or command in the session's directory (a branch name, a conventions file) can carry text a repository controls: treat it as untrusted input and label it in the prompt. Values that change from session to session defeat provider prompt caching for the system parts that contain them: put them in a separate system part after the stable parts, with its own `cache` hint. A command var also runs again for every delegate session that references it, so keep command vars out of delegate prompts that do not need them.
 
 ## MCP Servers
 
@@ -842,7 +886,8 @@ The configuration system validates:
 - Unique MCP server names
 - Valid tool names (built-in or from MCP servers)
 - Mesh peer references
-- System prompt template syntax
+- System prompt template syntax, and `vars.<name>` references against `[agent.vars]`
+- `[agent.vars]` names, sources and `timeout_sec`
 - Required fields (provider, model)
 
 ## Example Configurations

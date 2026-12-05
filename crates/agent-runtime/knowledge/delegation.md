@@ -47,6 +47,11 @@ fields are described in the agent-config note; user documentation is
   time. `MemberBuildSpec::repository_delivery` (from `[delegates.repository_knowledge.delivery]`)
   reaches the member's `AgentConfig::repository_delivery()` through `inherit_runtime`. All
   members share the runtime's one registry; protocol (`.agents`) targets get none.
+- Template variables per member (`member.rs`): `MemberBuildSpec::template_vars` holds a
+  configured delegate's merged `vars` (built in `from_delegate_config`) and reaches the member's
+  `AgentConfigBuilder::with_template_vars`. Members added at runtime or from `.agents` have
+  none; `MemberSpec::check_external` refuses a spec that carries `vars`
+  (`RosterError::VarsNotAccepted`).
 - `DelegationSummarizer` (`summarizer.rs`): optional LLM call that writes an implementation
   brief from the parent history.
 - `DelegateModelOverrideStore` (`agent-core/src/delegation/model_overrides.rs`): per

@@ -183,6 +183,16 @@ pub struct AgentSettings {
     #[schemars(schema_with = "crate::config::schema_for_system_parts")]
     pub system: Vec<SystemPart>,
 
+    /// User-declared template variables (`[agent.vars]`), read in system
+    /// prompts as `{{ vars.<name> }}`. A value is a literal string,
+    /// `{ env = "NAME", default = "text" }`, `{ file = "path" }` (relative to
+    /// the config file's folder) or `{ command = "cmd", timeout_sec = 5 }`
+    /// (run in the session's directory). Resolved once per session; a failed
+    /// source leaves the variable undefined. `[[delegates]]` inherit them.
+    #[serde(default, deserialize_with = "deserialize_vars")]
+    #[schemars(schema_with = "crate::config::schema_for_vars")]
+    pub vars: std::collections::BTreeMap<String, VarSource>,
+
     /// Extra parameters forwarded verbatim to the LLM provider API
     /// (e.g. `temperature`, `max_tokens`, `top_p`).
     #[serde(default)]

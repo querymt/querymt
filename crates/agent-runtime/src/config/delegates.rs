@@ -95,6 +95,13 @@ pub struct DelegateConfig {
     #[schemars(schema_with = "crate::config::schema_for_system_parts")]
     pub system: Vec<SystemPart>,
 
+    /// Template variables of this delegate, same shape as `[agent.vars]`.
+    /// A delegate of an `[agent]` configuration sees the agent's vars plus
+    /// these; its own win on a name clash.
+    #[serde(default, deserialize_with = "deserialize_vars")]
+    #[schemars(schema_with = "crate::config::schema_for_vars")]
+    pub vars: std::collections::BTreeMap<String, VarSource>,
+
     /// Extra parameters forwarded to the LLM provider API.
     #[serde(default)]
     pub parameters: Option<HashMap<String, Value>>,
@@ -173,6 +180,7 @@ impl std::fmt::Debug for DelegateConfig {
             .field("tools", &self.tools)
             .field("mode", &self.mode)
             .field("system", &self.system)
+            .field("vars", &self.vars)
             .field("parameters", &self.parameters)
             .field("mcp", &self.mcp)
             .field("middleware", &self.middleware)

@@ -3,111 +3,111 @@
   "entries": {
     "section:[\"Agent configuration loading and validation\",\"Approval permissions\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
       "text": "sha256-v1:5fb6bf0b397672dbe5d7f52bcb8e5e89eb4c7fc99af79f63c2801bdfcdc9187e"
     },
     "section:[\"Agent configuration loading and validation\",\"Crate split\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
       "text": "sha256-v1:7a0ce761a875032f8aaa86c0689322ea10a7e418e706bd95c18d9ae592edaa2b"
     },
     "section:[\"Agent configuration loading and validation\",\"Delegates and delegation settings\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
-      "text": "sha256-v1:18079d1bc0cd2d1bce355be1639ddfea2be1c8ed18892fad87833e6ab80d8c96"
+      "text": "sha256-v1:cd22c6184a2abb1457e5b30d28aad5c53169f4c14e19927be324e907cc3d4c44"
     },
     "section:[\"Agent configuration loading and validation\",\"Invariants\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
       "text": "sha256-v1:ac88c2f7823eaa015d1ed914281a5a8ce6589d28bc41df03c6639ab000759f8a"
     },
     "section:[\"Agent configuration loading and validation\",\"Loading pipeline\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
-      "text": "sha256-v1:d4d801daff024c63cde92364adfc94d64daaee43f32d15aaa6f3afdaaf1babd3"
+      "text": "sha256-v1:80b96fe8baa90a486f4689c6b8d3acb226f6915cb731bed353fbd5e2af7ad9c5"
     },
     "section:[\"Agent configuration loading and validation\",\"Path anchoring\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
       "text": "sha256-v1:cc0ba7f742121f82c78b731888d00253464131961ee37471879a921c75170685"
     },
     "section:[\"Agent configuration loading and validation\",\"Quorum shape (deprecated)\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
       "text": "sha256-v1:71d6eaaea2f288d15949adae40dfa526dd3a9fc1039f72e8f1cdeb7337a345ab"
     },
     "section:[\"Agent configuration loading and validation\",\"System prompts\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
-      "text": "sha256-v1:c42ed7d89c9320daa70f05ae2b1f6faae086d014bc793d9db1a6c0515f328067"
+      "text": "sha256-v1:95c1cff7d05ef19d25bcb1854d902373f44f86308c2a46959b0fc9577ccaf4e5"
     },
     "section:[\"Agent configuration loading and validation\",\"Tool selectors\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
       "text": "sha256-v1:84b3840764b405bcbee4ddac7bc3e7731ca9fac3c06417e7e36040abe76c88cd"
     },
     "section:[\"Agent configuration loading and validation\",\"Validation done at load time\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
-      "text": "sha256-v1:05f67dfd94ed1c0a88de44baeee0c5d77671e156a40c78a654ac70193948459b"
+      "text": "sha256-v1:f0ee6127435dd8acd35ec18318d46df7f04af605bbea3090e35badae0f8a677f"
     },
     "section:[\"Agent configuration loading and validation\"]": {
       "dependencies": {
-        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70d81d082d4c0b1415116b0035d83803cf580eab9b93e906349b68f8e8e69d82",
-        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:2e028cc1056cb5039ee29d1d9876aae6172885aa21fe40b107b2823230a3da10",
-        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:7e77d87d05d60c4b74a6443c8444db229c32863d1f4f85dbf77d5a549af182d1",
+        "crates/agent-runtime/src/config/delegates.rs": "sha256-v1:70a479cd260064a4e2121a9fa21a2460d3bb990665dac0c96e718fe47fde3698",
+        "crates/agent-runtime/src/config/loader.rs": "sha256-v1:4aafec365e9be3ff2a9e9cc73bfd48380f94df91a51d570f4c8affcb1670fd78",
+        "crates/agent-runtime/src/config/mod.rs": "sha256-v1:42f0130bb7a89eb479873b436cb3e3463c2f03d4a8a2955025c85466677b1272",
         "crates/agent-runtime/src/config/quorum.rs": "sha256-v1:93d7dd3e909bdf60e93267a4a53d93dd9a24daf69f50ab38e189f218c6b69785",
-        "crates/agent-runtime/src/config/single.rs": "sha256-v1:4670245bacd868e14b7bba64b24c7b18e28ccca5510144886b32470b4fa9f103"
+        "crates/agent-runtime/src/config/single.rs": "sha256-v1:ef5c2cd1c0245033feeeeb04e31f3c6b3e2c78074d5da25f91ea2d0189c56907"
       },
       "text": "sha256-v1:0118b5566949bdac7aadbae74d934bb65f60477ca4751cb58f2779a04a003864"
     }

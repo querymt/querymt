@@ -378,7 +378,13 @@ The request fails, naming the cause and leaving the roster unchanged, when:
 - a local member's `repository_knowledge` has an unknown key (only `delivery` is accepted,
   with `orientation`, `index_context`, `max_cards`, `max_tokens` and `max_bytes`);
 - a `system` part names a file. The runtime does not read files on a client's behalf;
-  send the prompt text instead.
+  send the prompt text instead;
+- a local member has `vars`, literal values included. Only the loaded configuration
+  declares [template variables](configuration.md#template-variables-agentvars), so a
+  client can neither declare a var nor make the runtime read a file, an environment
+  variable or a command's output for it. The error names the member. A member added this
+  way, like a `.agents` profile, sees none of the configuration's `[agent.vars]`:
+  `{{ vars.x }}` in its system prompt renders as empty text.
 
 `${VAR}` in `api_key` is **not** expanded for members added this way, so a client
 cannot send an environment secret to an endpoint it chose.

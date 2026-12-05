@@ -35,7 +35,7 @@ pyo3::create_exception!(
     PyRuntimeError,
     "Changing the agent's subagents failed. `.code` is a stable machine-readable \
      identifier (`invalid_id`, `duplicate_id`, `unknown_agent`, `delegation_disabled`, \
-     `mesh_required`, `peer_routing_unsupported`, `file_prompt_part`, \
+     `mesh_required`, `peer_routing_unsupported`, `file_prompt_part`, `vars_not_accepted`, \
      `isolation_without_workspace`, `repository_knowledge_disabled`, `build_failed`)."
 );
 
@@ -134,6 +134,7 @@ fn subagent_code(err: &RosterError) -> &'static str {
         RosterError::MeshRequired => "mesh_required",
         RosterError::PeerRoutingUnsupported => "peer_routing_unsupported",
         RosterError::FilePromptPart { .. } => "file_prompt_part",
+        RosterError::VarsNotAccepted { .. } => "vars_not_accepted",
         RosterError::IsolationWithoutWorkspace { .. } => "isolation_without_workspace",
         RosterError::RepositoryKnowledgeDisabled { .. } => "repository_knowledge_disabled",
         RosterError::Build { .. } => "build_failed",
@@ -225,6 +226,7 @@ impl PyAgent {
 
     #[staticmethod]
     #[pyo3(signature = (provider, model, cwd=None, tools=None, system=None, api_key=None, base_url=None, db=None, ask=None, always_ask=None, approval_timeout_sec=None, mode=None, max_steps=None, max_prompt_bytes=None, execution_timeout_secs=None, worktrees=None, subagents=None))]
+    #[allow(clippy::too_many_arguments)]
     fn create<'py>(
         py: Python<'py>,
         provider: String,
@@ -375,6 +377,7 @@ impl PyAgent {
         self.inner.worktrees().map(|inner| PyWorktrees { inner })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn list_sessions<'py>(
         &self,
         py: Python<'py>,

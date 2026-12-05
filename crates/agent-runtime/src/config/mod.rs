@@ -21,6 +21,7 @@ mod quorum;
 mod schema;
 mod single;
 mod tools;
+mod vars;
 
 pub use crate::knowledge::repository::settings::{
     REPOSITORY_KNOWLEDGE_MAX_DELIVERY_BYTES, REPOSITORY_KNOWLEDGE_MAX_DELIVERY_CARDS,
@@ -42,9 +43,14 @@ pub use querymt_agent_core::config::execution::*;
 pub use querymt_agent_core::config::mcp::*;
 pub use querymt_agent_core::config::workspace::WorkspaceSettings;
 pub use quorum::*;
-pub use schema::{schema_for_system_parts, schema_for_value};
+pub use schema::{schema_for_system_parts, schema_for_value, schema_for_vars};
 pub use single::*;
 pub use tools::*;
+pub use vars::{
+    DEFAULT_VAR_TIMEOUT_SEC, MAX_VAR_NAME_LEN, VAR_TIMEOUT_SEC_RANGE, VarSource, merge_vars,
+    validate_vars,
+};
+pub(crate) use vars::{anchor_vars, deserialize_vars, reject_file_vars};
 
 /// Top-level config discriminator
 #[derive(Debug)]

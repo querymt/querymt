@@ -210,6 +210,115 @@ async fn file_prompt_part_is_rejected_over_acp() {
 }
 
 #[tokio::test]
+async fn client_added_agent_with_vars_is_refused() {
+    let (root, _dir) = plain_root().await;
+    // Literal values are refused too: only the loaded configuration declares vars.
+    for vars in [
+        json!({"team": "x"}),
+        json!({"token": {"env": "API_TOKEN"}}),
+        json!({"here": {"command": "pwd"}}),
+    ] {
+        let mut agent = local("helper");
+        agent["vars"] = vars;
+        let error = call(&root, "querymt/agents/add", json!({"agent": agent}))
+            .await
+            .unwrap_err();
+        let text = message(&error);
+        assert!(text.contains("helper") && text.contains("vars"), "{text}");
+        assert_eq!(error.code, Error::invalid_params().code);
+        assert_eq!(ids(&root).await, (0, vec![]));
+    }
+    root.shutdown().await;
+}
+
+/// A root that declares `token = { env = ... }` and a `.agents` / client-added
+/// member whose prompt reads it. Returns the env var's value.
+fn root_vars_with_token() -> (crate::template::TemplateVars, &'static str, &'static str) {
+    let name = "QMT_TEST_ROSTER_VARS_API_TOKEN";
+    let value = "s3cr3t-token-value";
+    // SAFETY: nextest runs each test in its own process.
+    unsafe { std::env::set_var(name, value) };
+    let vars = crate::template::TemplateVars::new(
+        std::collections::BTreeMap::from([(
+            "token".to_string(),
+            crate::config::VarSource::Env {
+                env: name.to_string(),
+                default: None,
+            },
+        )]),
+        None,
+    )
+    .unwrap();
+    (vars, name, value)
+}
+
+#[tokio::test]
+async fn protocol_profile_cannot_read_config_vars() {
+    use crate::delegation::root_tests::{protocol_plans_with_body, root_over_with_vars};
+    use crate::delegation::template_vars_tests::new_session_system;
+
+    let (vars, _name, value) = root_vars_with_token();
+    let (root, _dir, _) = root_over_with_vars(
+        MockLlmProvider::new(),
+        &[],
+        Some(protocol_plans_with_body(
+            "helper",
+            "Token: [{{ vars.token }}]",
+        )),
+        vec![],
+        false,
+        vars,
+    )
+    .await;
+    // The protocol member is lowered the way the root lowers `.agents` targets
+    // (`from_protocol_plan`), with the mock model a preset would supply.
+    let plans = protocol_plans_with_body("helper", "Token: [{{ vars.token }}]");
+    let mut spec = crate::delegation::member::MemberBuildSpec::from_protocol_plan(
+        plans.get("helper").expect("plan"),
+        None,
+    )
+    .expect("plan lowers");
+    spec.llm_config = spec
+        .llm_config
+        .take()
+        .map(|llm| llm.provider("mock").model("mock-model"));
+    let helper = crate::delegation::member::build_local_member(
+        &spec,
+        root.config.roster().unwrap().context(),
+    )
+    .expect("protocol member builds");
+    let system = new_session_system(&helper, None).await;
+    assert_eq!(system, ["Token: []"]);
+    assert!(!system.join("").contains(value));
+    root.shutdown().await;
+}
+
+#[tokio::test]
+async fn client_added_agent_cannot_read_config_vars() {
+    use crate::delegation::root_tests::root_over_with_vars;
+    use crate::delegation::template_vars_tests::new_session_system;
+
+    let (vars, _name, value) = root_vars_with_token();
+    let (root, _dir, _) =
+        root_over_with_vars(MockLlmProvider::new(), &[], None, vec![], false, vars).await;
+    let mut agent = local("helper");
+    agent["system"] = json!("Token: [{{ vars.token }}]");
+    call(&root, "querymt/agents/add", json!({"agent": agent}))
+        .await
+        .expect("helper is added");
+    let helper = root
+        .config
+        .roster()
+        .unwrap()
+        .local_member("helper")
+        .expect("member builds");
+    let system = new_session_system(&helper, None).await;
+    assert_eq!(system, ["Token: []"]);
+    assert!(!system.join("").contains(value));
+    root.shutdown().await;
+}
+
+#[tokio::test]
 async fn removing_an_unknown_member_fails() {
     let (root, _dir) = plain_root().await;
     let error = call(&root, "querymt/agents/remove", json!({"id": "ghost"}))

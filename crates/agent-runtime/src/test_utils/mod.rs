@@ -10,6 +10,8 @@ pub mod helpers;
 pub mod hook_rig;
 pub mod mcp_harness;
 pub mod mocks;
+#[cfg(test)]
+pub mod warn_capture;
 
 // Re-export commonly used items
 pub use drivers::*;

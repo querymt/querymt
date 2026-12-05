@@ -62,7 +62,37 @@ pub(crate) async fn root_over(
     preregistered: Vec<super::roster::Member>,
     helper: bool,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
-    root_over_knowledge(mock, tools, protocol_plans, preregistered, helper, None).await
+    root_over_parts(
+        mock,
+        tools,
+        protocol_plans,
+        preregistered,
+        helper,
+        crate::template::TemplateVars::default(),
+        None,
+    )
+    .await
+}
+
+/// [`root_over`] for a root that declares template `vars` (`[agent.vars]`).
+pub(crate) async fn root_over_with_vars(
+    mock: MockLlmProvider,
+    tools: &[&str],
+    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    preregistered: Vec<super::roster::Member>,
+    helper: bool,
+    template_vars: crate::template::TemplateVars,
+) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+    root_over_parts(
+        mock,
+        tools,
+        protocol_plans,
+        preregistered,
+        helper,
+        template_vars,
+        None,
+    )
+    .await
 }
 
 /// [`root_over`] for a runtime whose repository knowledge is `knowledge`.
@@ -72,6 +102,28 @@ pub(crate) async fn root_over_knowledge(
     protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
     preregistered: Vec<super::roster::Member>,
     helper: bool,
+    knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
+) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
+    root_over_parts(
+        mock,
+        tools,
+        protocol_plans,
+        preregistered,
+        helper,
+        crate::template::TemplateVars::default(),
+        knowledge,
+    )
+    .await
+}
+
+/// [`root_over`] with the root's template `vars` and repository `knowledge`.
+async fn root_over_parts(
+    mock: MockLlmProvider,
+    tools: &[&str],
+    protocol_plans: Option<crate::dotagents::DotagentsSubAgentPlans>,
+    preregistered: Vec<super::roster::Member>,
+    helper: bool,
+    template_vars: crate::template::TemplateVars,
     knowledge: Option<Arc<crate::knowledge::repository::RepositoryKnowledgeRegistry>>,
 ) -> (Arc<LocalAgentHandle>, tempfile::TempDir, Arc<SqliteStorage>) {
     let factory = Arc::new(TestProviderFactory::new(SharedLlmProvider::new(
@@ -85,6 +137,7 @@ pub(crate) async fn root_over_knowledge(
     let llm = LLMParams::new().provider("mock").model("mock-model");
     let retrieval_usable = Arc::<std::sync::atomic::AtomicUsize>::default();
     let mut builder = AgentConfigBuilder::new(registry.clone(), storage.clone(), llm.clone())
+        .with_template_vars(template_vars)
         .with_repository_knowledge(knowledge.clone())
         .with_repository_retrieval_marker(retrieval_usable.clone());
     if !tools.is_empty() {
@@ -132,6 +185,14 @@ pub(crate) async fn root_over_knowledge(
 }
 
 fn protocol_plans(id: &str) -> crate::dotagents::DotagentsSubAgentPlans {
+    protocol_plans_with_body(id, &format!("{id} body"))
+}
+
+/// Plans for a `.agents/agents/<id>/agent.md` whose body is `body`.
+pub(crate) fn protocol_plans_with_body(
+    id: &str,
+    body: &str,
+) -> crate::dotagents::DotagentsSubAgentPlans {
     use crate::dotagents::{
         DotagentsAgent, DotagentsAgentConfig, DotagentsAgentConnection, DotagentsAgentRole,
         DotagentsLayer, DotagentsManifest, DotagentsSource,
@@ -148,7 +209,7 @@ fn protocol_plans(id: &str) -> crate::dotagents::DotagentsSubAgentPlans {
             connection: DotagentsAgentConnection::default(),
             capabilities: vec![],
             config: DotagentsAgentConfig::default(),
-            body: format!("{id} body"),
+            body: body.to_string(),
             extensions: Default::default(),
             source: DotagentsSource::entry(
                 DotagentsLayer::Workspace,

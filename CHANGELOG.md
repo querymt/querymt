@@ -15,6 +15,26 @@
 
 ### Added
 
+- **BREAKING (config): `[agent.vars]` declares your own system prompt variables.**
+  A value is a literal string, `{ env = "NAME", default = "..." }`,
+  `{ file = "path" }` (relative to the config file) or
+  `{ command = "...", timeout_sec = 5 }` (run in the session's directory), read
+  in templates as `{{ vars.<name> }}`. Values are resolved when a session is
+  created, for the names its prompts reference; a source that fails leaves the
+  variable undefined and logs a warning. `[[delegates]]` accept `vars` too and
+  inherit the agent's. `vars` is a new key in `[agent]` and `[[delegates]]`, so
+  older builds reject a config that uses it, and `vars` is a reserved template
+  name. `querymt/agents/add` refuses an agent that carries `vars` (invalid
+  params, error code `vars_not_accepted` in `querymt-agent-py`), and agents added
+  that way, `.agents` profiles and the `.agents/system-prompt.md` / `agents.md`
+  bodies appended to a prompt do not receive the configuration's vars. See
+  `docs/docs/agent/configuration.md`.
+
+- **BREAKING (Rust API): `querymt_agent_runtime::template::validate_template`
+  takes the declared var names as a second argument** (also
+  `querymt_agent::template`). Pass `&[]` for the old behaviour. It now also
+  rejects a subscript on `vars` and any `vars.<name>` that is not declared.
+
 - **Delegates can use repository knowledge.** `repo_knowledge_query`,
   `repo_knowledge_get`, `repo_knowledge_list` and `repo_knowledge_stats` are valid
   in `[[delegates]] tools`, in a local member added with `querymt/agents/add`, and

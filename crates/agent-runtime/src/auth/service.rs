@@ -75,7 +75,11 @@ struct FlowIdentity {
 pub struct OAuthService {
     config: Arc<AgentConfig>,
     model_inventory: ModelInventory,
+    /// Pending provider flows; only the OAuth paths read it.
+    #[cfg(feature = "oauth")]
     flows: OAuthFlowMap,
+    /// The active loopback callback listener; only the OAuth paths read it.
+    #[cfg(feature = "oauth")]
     listener_slot: CallbackListenerSlot,
     /// Recent `querymt/auth/account` answers; cleared by every auth mutation.
     account_cache: account::AccountCache,
@@ -105,10 +109,15 @@ impl OAuthService {
         flows: OAuthFlowMap,
         listener_slot: CallbackListenerSlot,
     ) -> Self {
+        // Without `oauth` there are no flows or listeners to track.
+        #[cfg(not(feature = "oauth"))]
+        let _ = (flows, listener_slot);
         Self {
             config,
             model_inventory,
+            #[cfg(feature = "oauth")]
             flows,
+            #[cfg(feature = "oauth")]
             listener_slot,
             account_cache: Default::default(),
             #[cfg(feature = "oauth")]
@@ -323,6 +332,7 @@ impl From<AuthFlowError> for agent_client_protocol::Error {
 }
 
 /// A parsed `provider` argument of the auth methods.
+#[cfg(feature = "oauth")]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AuthTarget<'a> {
     /// `mcp:<server>`; server names are case-sensitive.
@@ -331,6 +341,7 @@ pub(crate) enum AuthTarget<'a> {
     Provider(String),
 }
 
+#[cfg(feature = "oauth")]
 impl<'a> AuthTarget<'a> {
     pub(crate) fn parse(raw: &'a str) -> Result<Self, AuthFlowError> {
         let raw = raw.trim();

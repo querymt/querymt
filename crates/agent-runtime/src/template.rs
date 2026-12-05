@@ -19,13 +19,15 @@ use anyhow::{Result, anyhow};
 use gix;
 use minijinja::{Environment, context};
 use parking_lot::Mutex;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::config::VarSource;
 use querymt::LLMParams;
+use querymt_agent_services::process::{ProcessTree, kill_process_group};
 
 /// All template variable names that are allowed in system prompts.
 ///
@@ -78,12 +80,17 @@ const COMMAND_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// variables. Filters (`| join`, `| default(...)`) and tests (`is defined`)
 /// are not variables and need no allowance.
 ///
+/// `declared` are the names the agent declares in `[agent.vars]` (merged
+/// with the delegate's own for a delegate). `vars.<name>` is accepted for
+/// each of them, a bare `vars` (iteration) is accepted, any other `vars.*`
+/// path is an error, and so is a subscript on `vars` (`vars["x"]`).
+///
 /// Called at config load time.  Does **not** resolve values — templates stay
 /// as literal strings in `LLMParams`.
 ///
 /// No-ops for strings without `{{` or `{%` — plain prompts pass through
 /// instantly without parsing overhead.
-pub fn validate_template(content: &str) -> Result<()> {
+pub fn validate_template(content: &str, declared: &[&str]) -> Result<()> {
     if !content.contains("{{") && !content.contains("{%") {
         return Ok(());
     }
@@ -99,15 +106,22 @@ pub fn validate_template(content: &str) -> Result<()> {
         .chain(KNOWN_TEMPLATE_FUNCTIONS)
         .copied()
         .chain(builtin_globals.iter().copied())
+        .chain([VARS_NAME])
         .collect();
-    let unknown: Vec<_> = tmpl
-        .undeclared_variables(true)
-        .into_iter()
-        .filter(|v| !known.contains(v.as_str()))
-        .collect();
+    let mut unknown: Vec<String> = Vec::new();
+    let mut undeclared_vars: Vec<String> = Vec::new();
+    for path in tmpl.undeclared_variables(true) {
+        if let Some(rest) = path.strip_prefix("vars.") {
+            let name = rest.split('.').next().unwrap_or(rest);
+            if !declared.contains(&name) {
+                undeclared_vars.push(format!("vars.{name}"));
+            }
+        } else if !known.contains(path.as_str()) {
+            unknown.push(path);
+        }
+    }
 
     if !unknown.is_empty() {
-        let mut unknown = unknown;
         unknown.sort();
         return Err(anyhow!(
             "Unknown template variable(s): {}. Known: {}. Known functions: {}",
@@ -121,7 +135,428 @@ pub fn validate_template(content: &str) -> Result<()> {
         ));
     }
 
+    if !undeclared_vars.is_empty() {
+        undeclared_vars.sort();
+        undeclared_vars.dedup();
+        let mut declared_sorted: Vec<&str> = declared.to_vec();
+        declared_sorted.sort_unstable();
+        return Err(anyhow!(
+            "Undeclared template variable(s): {}. Declared vars: {}",
+            undeclared_vars
+                .iter()
+                .map(|v| format!("{{{{ {v} }}}}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            if declared_sorted.is_empty() {
+                "none (declare them in `[agent.vars]`)".to_string()
+            } else {
+                declared_sorted.join(", ")
+            },
+        ));
+    }
+
+    if has_vars_subscript(content) {
+        return Err(anyhow!(
+            "Subscript on `vars` is not supported in system prompts: write `vars.<name>` \
+             (for example `{{{{ vars.team }}}}`) instead of `vars[...]`"
+        ));
+    }
+
     Ok(())
+}
+
+/// The reserved template variable that holds the user-declared vars.
+const VARS_NAME: &str = "vars";
+
+/// Whether the template subscripts `vars` (`vars[...]`).
+///
+/// MiniJinja's reference scan reports only the bare name `vars` for a
+/// subscript, so this reads the token stream: an identifier `vars` that is
+/// not an attribute (`x.vars`) and is directly followed by `[`.
+fn has_vars_subscript(content: &str) -> bool {
+    use minijinja::machinery::{Token, tokenize};
+    let mut previous_is_dot = false;
+    let mut pending_vars = false;
+    for token in tokenize(content, false, minijinja::syntax::SyntaxConfig::default()) {
+        let Ok((token, _span)) = token else {
+            // The template parsed, so a lexer error cannot happen; stay quiet.
+            return false;
+        };
+        if pending_vars && matches!(token, Token::BracketOpen) {
+            return true;
+        }
+        pending_vars = matches!(token, Token::Ident(VARS_NAME)) && !previous_is_dot;
+        previous_is_dot = matches!(token, Token::Dot);
+    }
+    false
+}
+
+// ============================================================================
+// User-declared vars
+// ============================================================================
+
+/// Most bytes a `file` or `command` var may hold, measured before trimming.
+pub const MAX_VAR_VALUE_BYTES: usize = 65_536;
+
+/// Upper bound for opening and reading one `file` var.
+const VAR_FILE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a `command` var waits for its output to end after the command has
+/// exited: a background process it left behind can hold the pipe open.
+const VAR_OUTPUT_GRACE: Duration = Duration::from_millis(500);
+
+/// The user-declared template variables of one agent (`[agent.vars]`, merged
+/// with the delegate's own for a delegate) and the folder of the config file
+/// that declared them.
+///
+/// Declarations only: values are resolved per session by
+/// [`resolve_template_vars`].
+#[derive(Debug, Clone, Default)]
+pub struct TemplateVars {
+    vars: BTreeMap<String, VarSource>,
+    profile_dir: Option<PathBuf>,
+    /// How many leading system prompt parts may read vars; `None` means all.
+    /// Parts appended after the configured ones (the `.agents`
+    /// `system-prompt.md` / `agents.md` bodies, repository content) neither
+    /// select vars nor see them.
+    config_parts: Option<usize>,
+}
+
+impl TemplateVars {
+    /// Checks the declarations again (names, `timeout_sec`) because the Rust
+    /// builders can fill them without deserializing, and refuses a relative
+    /// `file` path so a path never depends on the process's working directory.
+    pub fn new(vars: BTreeMap<String, VarSource>, profile_dir: Option<PathBuf>) -> Result<Self> {
+        crate::config::validate_vars(&vars)?;
+        for (name, source) in &vars {
+            if let VarSource::File { file } = source
+                && !file.is_absolute()
+            {
+                return Err(anyhow!(
+                    "var '{name}': `file` path '{}' must be absolute (a config file's relative paths \
+                     are anchored when it is loaded)",
+                    file.display()
+                ));
+            }
+        }
+        Ok(Self {
+            vars,
+            profile_dir,
+            config_parts: None,
+        })
+    }
+
+    /// Lets only the first `count` system prompt parts read vars. Called
+    /// before repository-supplied parts are appended to an agent's prompt, so
+    /// that text can neither trigger a source nor read a value.
+    pub fn limit_to_parts(mut self, count: usize) -> Self {
+        self.config_parts = Some(count);
+        self
+    }
+
+    /// How many leading system prompt parts may read vars (`None`: all).
+    pub fn config_parts(&self) -> Option<usize> {
+        self.config_parts
+    }
+
+    /// Sets the config folder passed to commands as `QMT_PROFILE_DIR`.
+    pub fn with_profile_dir(mut self, profile_dir: Option<PathBuf>) -> Self {
+        self.profile_dir = profile_dir;
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.vars.is_empty()
+    }
+
+    /// The declared names.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.vars.keys().map(String::as_str)
+    }
+
+    pub fn get(&self, name: &str) -> Option<&VarSource> {
+        self.vars.get(name)
+    }
+}
+
+/// The declared names a set of system prompts reference.
+///
+/// A `vars.<name>` path selects that name, a bare `vars` (iteration, alias)
+/// selects every declared name, and a string that does not parse is skipped:
+/// unvalidated prompts exist, and `render` reports their syntax error.
+fn referenced_var_names(
+    vars: &TemplateVars,
+    system: &[querymt::params::SystemPrompt],
+) -> Vec<String> {
+    if vars.is_empty() {
+        return Vec::new();
+    }
+    let env = Environment::new();
+    let mut selected: BTreeSet<String> = BTreeSet::new();
+    let readable = vars.config_parts.unwrap_or(system.len());
+    for part in system.iter().take(readable) {
+        let text = part.text();
+        if !text.contains("{{") && !text.contains("{%") {
+            continue;
+        }
+        let Ok(tmpl) = env.template_from_str(text) else {
+            continue;
+        };
+        for path in tmpl.undeclared_variables(true) {
+            if path == VARS_NAME {
+                selected.extend(vars.names().map(str::to_string));
+            } else if let Some(rest) = path.strip_prefix("vars.") {
+                let name = rest.split('.').next().unwrap_or(rest);
+                if vars.get(name).is_some() {
+                    selected.insert(name.to_string());
+                }
+            }
+        }
+    }
+    selected.into_iter().collect()
+}
+
+/// Resolves the vars the `system` prompts reference, once each and all
+/// together, for a session in `cwd`.
+///
+/// A source that fails leaves its name out of the result and logs a warning
+/// naming it. Must run before the blocking template build: it reads files and
+/// runs commands asynchronously.
+pub async fn resolve_template_vars(
+    vars: &TemplateVars,
+    system: &[querymt::params::SystemPrompt],
+    cwd: Option<&Path>,
+    agent_id: &str,
+) -> BTreeMap<String, String> {
+    let names = referenced_var_names(vars, system);
+    let resolutions = names.iter().filter_map(|name| {
+        let source = vars.get(name)?;
+        Some(async move {
+            (
+                name,
+                resolve_var_source(source, cwd, vars.profile_dir.as_deref()).await,
+            )
+        })
+    });
+    let mut resolved = BTreeMap::new();
+    for (name, result) in futures_util::future::join_all(resolutions).await {
+        match result {
+            Ok(value) => {
+                resolved.insert(name.clone(), value);
+            }
+            Err(error) => {
+                tracing::warn!(
+                    agent_id,
+                    var = name.as_str(),
+                    error = error.as_str(),
+                    "template var could not be resolved; it stays undefined"
+                );
+            }
+        }
+    }
+    resolved
+}
+
+async fn resolve_var_source(
+    source: &VarSource,
+    cwd: Option<&Path>,
+    profile_dir: Option<&Path>,
+) -> Result<String, String> {
+    match source {
+        VarSource::Literal(text) => Ok(text.clone()),
+        VarSource::Env { env, default } => match std::env::var(env) {
+            Ok(value) => Ok(value),
+            Err(std::env::VarError::NotPresent) => default
+                .clone()
+                .ok_or_else(|| format!("environment variable {env} is not set")),
+            Err(std::env::VarError::NotUnicode(_)) => {
+                Err(format!("environment variable {env} is not valid UTF-8"))
+            }
+        },
+        VarSource::File { file } => {
+            let bytes = read_var_file(file).await?;
+            finish_var_value(bytes)
+        }
+        VarSource::Command {
+            command,
+            timeout_sec,
+        } => {
+            let timeout = Duration::from_secs(VarSource::effective_timeout_sec(*timeout_sec));
+            let bytes = run_var_command(command, timeout, cwd, profile_dir).await?;
+            finish_var_value(bytes)
+        }
+    }
+}
+
+/// Checks the size cap (before trimming) and the encoding of a file or
+/// command value, then removes its trailing whitespace.
+fn finish_var_value(bytes: Vec<u8>) -> Result<String, String> {
+    if bytes.len() > MAX_VAR_VALUE_BYTES {
+        return Err(format!("value is longer than {MAX_VAR_VALUE_BYTES} bytes"));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| "value is not valid UTF-8".to_string())?;
+    Ok(text.trim_end().to_string())
+}
+
+/// Reads at most `MAX_VAR_VALUE_BYTES + 1` bytes of a regular file within
+/// [`VAR_FILE_TIMEOUT`].
+///
+/// On Unix the file is opened non-blocking and its type is checked on the open
+/// handle: a plain `open` of a FIFO with no writer blocks a thread of the
+/// blocking pool for good, and a check before the open could be raced.
+/// Symlinks to regular files are followed; the flag has no effect on them.
+async fn read_var_file(path: &Path) -> Result<Vec<u8>, String> {
+    use tokio::io::AsyncReadExt;
+    let read = async {
+        let mut options = tokio::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        options.custom_flags(libc::O_NONBLOCK);
+        let file = options
+            .open(path)
+            .await
+            .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+        let metadata = file
+            .metadata()
+            .await
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        if !metadata.is_file() {
+            return Err(format!("{} is not a regular file", path.display()));
+        }
+        let mut buf = Vec::new();
+        file.take(MAX_VAR_VALUE_BYTES as u64 + 1)
+            .read_to_end(&mut buf)
+            .await
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Ok(buf)
+    };
+    tokio::time::timeout(VAR_FILE_TIMEOUT, read)
+        .await
+        .map_err(|_| {
+            format!(
+                "reading {} took longer than {} s",
+                path.display(),
+                VAR_FILE_TIMEOUT.as_secs()
+            )
+        })?
+}
+
+/// Runs `command` through the platform shell and returns its standard output.
+///
+/// stdin and stderr are null. One timeout covers the read and the wait. On a
+/// timeout, a read error, more than [`MAX_VAR_VALUE_BYTES`] of output, or the
+/// call being dropped, the command's whole process tree is killed before the
+/// shell is reaped (see [`ProcessTree`]). A command that exits is not killed,
+/// so what it left in the background keeps running; once it has exited, output
+/// still held open by such a process is waited for at most [`VAR_OUTPUT_GRACE`].
+async fn run_var_command(
+    command: &str,
+    timeout: Duration,
+    cwd: Option<&Path>,
+    profile_dir: Option<&Path>,
+) -> Result<Vec<u8>, String> {
+    use tokio::io::AsyncReadExt;
+    use tokio::time::Instant as TokioInstant;
+
+    let mut cmd = crate::hooks::runner::shell_command(command);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(cwd) = cwd {
+        cmd.current_dir(cwd);
+    }
+    if let Some(dir) = profile_dir {
+        cmd.env("QMT_PROFILE_DIR", dir);
+    }
+    #[cfg(unix)]
+    cmd.process_group(0);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("cannot start the command: {e}"))?;
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.start_kill();
+        return Err("cannot capture the command's output".to_string());
+    };
+    // Declared after `child` so it drops first: dropping this future kills the
+    // whole process group, not just the shell `kill_on_drop` reaches. The child
+    // is only reaped by `wait`, after any kill: the unreaped shell keeps its
+    // pid, the process group id, reserved. Disarmed once `wait` has reaped it.
+    let mut tree = ProcessTree::new(child.id());
+
+    enum Stopped {
+        TooLarge,
+        Failed(String),
+    }
+    let run = async {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let mut status = None;
+        // Armed when the command exits: how long output that a leftover
+        // background process keeps open is still waited for.
+        let grace = tokio::time::sleep(timeout);
+        tokio::pin!(grace);
+        loop {
+            tokio::select! {
+                read = stdout.read(&mut chunk) => match read {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.len() > MAX_VAR_VALUE_BYTES {
+                            return Err(Stopped::TooLarge);
+                        }
+                    }
+                    Err(e) => {
+                        return Err(Stopped::Failed(format!(
+                            "cannot read the command's output: {e}"
+                        )));
+                    }
+                },
+                waited = child.wait(), if status.is_none() => {
+                    // Reaped: the process group id is no longer reserved.
+                    tree.disarm();
+                    status = Some(waited.map_err(|e| {
+                        Stopped::Failed(format!("cannot wait for the command: {e}"))
+                    })?);
+                    grace.as_mut().reset(TokioInstant::now() + VAR_OUTPUT_GRACE);
+                }
+                () = &mut grace, if status.is_some() => break,
+            }
+        }
+        let status = match status {
+            Some(status) => status,
+            None => {
+                let status = child
+                    .wait()
+                    .await
+                    .map_err(|e| Stopped::Failed(format!("cannot wait for the command: {e}")))?;
+                tree.disarm();
+                status
+            }
+        };
+        if status.success() {
+            Ok(buf)
+        } else {
+            Err(Stopped::Failed(format!("the command failed: {status}")))
+        }
+    };
+    let outcome = tokio::time::timeout(timeout, run).await;
+    let failure = match outcome {
+        Ok(Ok(buf)) => return Ok(buf),
+        Ok(Err(Stopped::Failed(message))) => message,
+        Ok(Err(Stopped::TooLarge)) => {
+            format!("the command printed more than {MAX_VAR_VALUE_BYTES} bytes")
+        }
+        Err(_) => format!("the command did not finish within {} s", timeout.as_secs()),
+    };
+    // A no-op when the shell was already reaped; otherwise (timeout, oversize
+    // output, a read error) the command and what it started must stop.
+    tree.kill();
+    let _ = child.start_kill();
+    drop(stdout);
+    let _ = child.wait().await;
+    Err(failure)
 }
 
 // ============================================================================
@@ -160,6 +595,13 @@ pub struct SessionTemplateContext {
     pub agent_id: String,
     // Mesh
     pub has_mesh: String,
+    /// Resolved user-declared vars, read in templates as `vars.<name>`. Always
+    /// passed to the renderer, even when empty, so an undefined name prints as
+    /// empty text and works with `| default(...)`.
+    vars: BTreeMap<String, String>,
+    /// How many leading system parts [`resolve_params`](Self::resolve_params)
+    /// renders with `vars`; later parts get an empty map. `None`: all parts.
+    vars_parts: Option<usize>,
     /// Memoised `command -v` results (`Some(true)` = found, `Some(false)` =
     /// not found, `None` = probe failed), shared by `available_commands` /
     /// `missing_commands` so a session probes each tool name at most once —
@@ -204,6 +646,10 @@ impl SessionTemplateContext {
     /// Returns the original string unchanged if it contains no `{{` or `{%`
     /// (fast path for plain prompts — avoids a parse + render round-trip).
     pub fn render(&self, content: &str) -> Result<String> {
+        self.render_with_vars(content, &self.vars)
+    }
+
+    fn render_with_vars(&self, content: &str, vars: &BTreeMap<String, String>) -> Result<String> {
         if !content.contains("{{") && !content.contains("{%") {
             return Ok(content.to_string());
         }
@@ -230,6 +676,7 @@ impl SessionTemplateContext {
             model      => &self.model,
             agent_id   => &self.agent_id,
             has_mesh   => &self.has_mesh,
+            vars       => vars,
         })?)
     }
 
@@ -256,12 +703,20 @@ impl SessionTemplateContext {
     /// Non-system fields are copied unchanged.
     pub fn resolve_params(&self, config: &LLMParams) -> Result<LLMParams> {
         let mut resolved = config.clone();
+        let no_vars = BTreeMap::new();
+        let readable = self.vars_parts.unwrap_or(config.system.len());
         let rendered: Result<Vec<querymt::params::SystemPrompt>> = config
             .system
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(index, s)| {
+                let vars = if index < readable {
+                    &self.vars
+                } else {
+                    &no_vars
+                };
                 Ok(querymt::params::SystemPrompt::Hinted {
-                    text: self.render(s.text())?,
+                    text: self.render_with_vars(s.text(), vars)?,
                     cache: s.cache().cloned(),
                 })
             })
@@ -304,6 +759,8 @@ pub struct SessionTemplateContextBuilder {
     model: Option<String>,
     agent_id: Option<String>,
     has_mesh: bool,
+    vars: BTreeMap<String, String>,
+    vars_parts: Option<usize>,
 }
 
 impl SessionTemplateContextBuilder {
@@ -336,6 +793,20 @@ impl SessionTemplateContextBuilder {
     /// Indicate whether this node is part of a libp2p mesh.
     pub fn has_mesh(mut self, v: bool) -> Self {
         self.has_mesh = v;
+        self
+    }
+
+    /// Set the resolved user-declared vars (see [`resolve_template_vars`]).
+    pub fn vars(mut self, vars: BTreeMap<String, String>) -> Self {
+        self.vars = vars;
+        self
+    }
+
+    /// Let only the first `count` system parts read `vars` in
+    /// [`SessionTemplateContext::resolve_params`] (`None`: all parts). See
+    /// [`TemplateVars::config_parts`].
+    pub fn vars_parts(mut self, count: Option<usize>) -> Self {
+        self.vars_parts = count;
         self
     }
 
@@ -434,6 +905,8 @@ impl SessionTemplateContextBuilder {
             model: self.model.unwrap_or_else(|| "unknown".to_string()),
             agent_id: self.agent_id.unwrap_or_else(|| "agent".to_string()),
             has_mesh: if self.has_mesh { "yes" } else { "no" }.to_string(),
+            vars: self.vars,
+            vars_parts: self.vars_parts,
             command_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -850,23 +1323,6 @@ fn kill_probe(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// SIGKILL every process in the probe's process group.
-///
-/// Must be called before the group leader is reaped: the unreaped leader keeps
-/// `pgid` reserved, so the signal cannot reach an unrelated process group that
-/// reused the id.
-fn kill_process_group(pgid: u32) {
-    #[cfg(unix)]
-    if let Ok(pgid) = libc::pid_t::try_from(pgid) {
-        // SAFETY: plain syscall with no memory arguments.
-        unsafe {
-            libc::killpg(pgid, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = pgid;
-}
-
 /// Non-blocking reader for a probe's stdout, drained from the polling loop so
 /// a chatty rc file can never fill the pipe and nothing outlives the probe.
 struct StdoutDrain {
@@ -1042,14 +1498,14 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(
-            validate_template(&tmpl).is_ok(),
+            validate_template(&tmpl, &[]).is_ok(),
             "all known vars should pass"
         );
     }
 
     #[test]
     fn test_validate_unknown_var() {
-        let err = validate_template("Hello {{ unknown_thing }}").unwrap_err();
+        let err = validate_template("Hello {{ unknown_thing }}", &[]).unwrap_err();
         assert!(
             err.to_string().contains("unknown_thing"),
             "error should name the unknown variable: {err}"
@@ -1058,7 +1514,7 @@ mod tests {
 
     #[test]
     fn test_validate_syntax_error() {
-        let err = validate_template("{{ unclosed").unwrap_err();
+        let err = validate_template("{{ unclosed", &[]).unwrap_err();
         assert!(
             err.to_string().to_lowercase().contains("syntax")
                 || err.to_string().to_lowercase().contains("error")
@@ -1069,19 +1525,19 @@ mod tests {
 
     #[test]
     fn test_validate_no_templates() {
-        assert!(validate_template("Just a plain system prompt.").is_ok());
-        assert!(validate_template("").is_ok());
+        assert!(validate_template("Just a plain system prompt.", &[]).is_ok());
+        assert!(validate_template("", &[]).is_ok());
     }
 
     #[test]
     fn test_validate_conditional() {
         let tmpl = r#"{% if is_git == "yes" %}git{% endif %}"#;
-        assert!(validate_template(tmpl).is_ok());
+        assert!(validate_template(tmpl, &[]).is_ok());
     }
 
     #[test]
     fn test_validate_mixed_known_unknown() {
-        let err = validate_template("{{ model }} {{ bad_var }}").unwrap_err();
+        let err = validate_template("{{ model }} {{ bad_var }}", &[]).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("bad_var"), "should mention bad_var: {msg}");
         assert!(
@@ -1100,16 +1556,16 @@ mod tests {
             r#"{% set ns = namespace(n=0) %}{{ dict(a=1).a }}{{ ns.n }}"#,
         ] {
             assert!(
-                validate_template(tmpl).is_ok(),
+                validate_template(tmpl, &[]).is_ok(),
                 "{tmpl} should pass: {:?}",
-                validate_template(tmpl).err()
+                validate_template(tmpl, &[]).err()
             );
         }
     }
 
     #[test]
     fn test_validate_still_rejects_unknown_var_in_filter_args() {
-        let err = validate_template(r#"{{ model | default(fallback) }}"#).unwrap_err();
+        let err = validate_template(r#"{{ model | default(fallback) }}"#, &[]).unwrap_err();
         assert!(err.to_string().contains("fallback"), "{err}");
     }
 
@@ -1275,12 +1731,12 @@ mod tests {
     #[test]
     fn test_validate_accepts_command_functions() {
         let tmpl = r#"{% set t = ["rg", "gh"] %}{% set p = available_commands(t) %}{% if "rg" in p %}x{% endif %}{{ missing_commands(t) }}"#;
-        assert!(validate_template(tmpl).is_ok());
+        assert!(validate_template(tmpl, &[]).is_ok());
     }
 
     #[test]
     fn test_validate_rejects_unknown_function() {
-        let err = validate_template(r#"{{ run_anything("ls") }}"#).unwrap_err();
+        let err = validate_template(r#"{{ run_anything("ls") }}"#, &[]).unwrap_err();
         assert!(
             err.to_string().contains("run_anything"),
             "error should name the unknown function: {err}"
@@ -1796,5 +2252,620 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let result = get_git_tree(dir.path(), 50);
         assert_eq!(result, "", "non-repo dir should return empty string");
+    }
+}
+
+#[cfg(test)]
+mod vars_tests {
+    use super::*;
+    use crate::test_utils::warn_capture::WarnEvents;
+    use tempfile::TempDir;
+
+    fn lit(text: &str) -> VarSource {
+        VarSource::Literal(text.to_string())
+    }
+
+    fn env(name: &str, default: Option<&str>) -> VarSource {
+        VarSource::Env {
+            env: name.to_string(),
+            default: default.map(str::to_string),
+        }
+    }
+
+    fn file(path: &Path) -> VarSource {
+        VarSource::File {
+            file: path.to_path_buf(),
+        }
+    }
+
+    fn command(command: &str, timeout_sec: Option<u64>) -> VarSource {
+        VarSource::Command {
+            command: command.to_string(),
+            timeout_sec,
+        }
+    }
+
+    fn declare(entries: Vec<(&str, VarSource)>) -> TemplateVars {
+        TemplateVars::new(
+            entries
+                .into_iter()
+                .map(|(name, source)| (name.to_string(), source))
+                .collect(),
+            None,
+        )
+        .unwrap()
+    }
+
+    fn prompts(texts: &[&str]) -> Vec<querymt::params::SystemPrompt> {
+        texts.iter().map(|t| (*t).to_string().into()).collect()
+    }
+
+    /// Resolves the vars `templates` reference, then renders the first one
+    /// through a `SessionTemplateContext`, the way session creation does.
+    async fn render(vars: &TemplateVars, templates: &[&str], cwd: Option<&Path>) -> String {
+        let system = prompts(templates);
+        let resolved = resolve_template_vars(vars, &system, cwd, "test").await;
+        let mut builder = SessionTemplateContext::builder().vars(resolved);
+        if let Some(cwd) = cwd {
+            builder = builder.cwd(cwd);
+        }
+        builder.build().render(templates[0]).unwrap()
+    }
+
+    // -- validation -----------------------------------------------------------
+
+    #[test]
+    fn subscript_check_ignores_other_names() {
+        assert!(validate_template("{% set xs = [1] %}{{ xs[0] }}", &[]).is_ok());
+        assert!(
+            validate_template(
+                r#"{{ model | default("x") }}{{ available_commands(["a"])[0] }}"#,
+                &[]
+            )
+            .is_ok()
+        );
+        // `vars` as an attribute of something else is not the `vars` variable.
+        assert!(validate_template("{% set o = namespace(vars=[1]) %}{{ o.vars[0] }}", &[]).is_ok());
+        // `vars` followed by something other than `[` is fine.
+        assert!(
+            validate_template("{% for k, v in vars | items %}{{ k }}{% endfor %}", &[]).is_ok()
+        );
+        assert!(validate_template(r#"{{ vars["a"] }}"#, &["a"]).is_err());
+    }
+
+    #[test]
+    fn vars_alias_is_accepted_as_bare_vars() {
+        // The documented gap: an alias reports a bare `vars` and is not typo-checked.
+        assert!(validate_template(r#"{% set v = vars %}{{ v["teem"] }}"#, &["team"]).is_ok());
+    }
+
+    #[test]
+    fn vars_paths_are_checked_against_the_declared_names() {
+        assert!(validate_template("{{ vars.team }} {{ vars.team.x }}", &["team"]).is_ok());
+        let err = validate_template("{{ vars.teem }}", &["team"]).unwrap_err();
+        assert!(err.to_string().contains("vars.teem"), "{err}");
+        let err = validate_template("{{ vars.team }}", &[]).unwrap_err();
+        assert!(err.to_string().contains("vars.team"), "{err}");
+    }
+
+    // -- TemplateVars -----------------------------------------------------------
+
+    #[test]
+    fn template_vars_refuse_a_relative_file_path() {
+        let vars = BTreeMap::from([("c".to_string(), file(Path::new("prompts/c.md")))]);
+        let err = TemplateVars::new(vars, None).unwrap_err().to_string();
+        assert!(err.contains("'c'") && err.contains("absolute"), "{err}");
+    }
+
+    #[test]
+    fn template_vars_recheck_names_and_timeouts() {
+        let bad_name = BTreeMap::from([("my-team".to_string(), lit("x"))]);
+        assert!(
+            TemplateVars::new(bad_name, None)
+                .unwrap_err()
+                .to_string()
+                .contains("my-team")
+        );
+        for timeout in [0, 61] {
+            let vars = BTreeMap::from([("x".to_string(), command("true", Some(timeout)))]);
+            let err = TemplateVars::new(vars, None).unwrap_err().to_string();
+            assert!(err.contains("'x'") && err.contains("timeout_sec"), "{err}");
+        }
+    }
+
+    // -- env ----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn unset_env_var_uses_its_default() {
+        let vars = declare(vec![(
+            "jira",
+            env("QMT_TEST_VARS_UNSET_DEFAULT", Some("PLAT")),
+        )]);
+        assert_eq!(render(&vars, &["{{ vars.jira }}"], None).await, "PLAT");
+    }
+
+    #[tokio::test]
+    async fn unset_env_var_without_a_default_leaves_the_var_undefined() {
+        let warnings = WarnEvents::default();
+        let _guard = warnings.install();
+        let vars = declare(vec![("jira", env("QMT_TEST_VARS_UNSET_NO_DEFAULT", None))]);
+        let out = render(&vars, &[r#"{{ vars.jira | default("none") }}"#], None).await;
+        assert_eq!(out, "none");
+        assert!(warnings.warned_about_var("jira"), "{:?}", warnings.events());
+        // Without a default filter an undefined var prints as empty text.
+        assert_eq!(render(&vars, &["[{{ vars.jira }}]"], None).await, "[]");
+    }
+
+    #[tokio::test]
+    async fn env_var_is_read_when_resolved() {
+        // A variable every process has, so the test never mutates the shared
+        // process environment (`set_var` races with concurrent readers).
+        let present = std::env::var("PATH").expect("PATH is set");
+        let vars = declare(vec![("jira", env("PATH", Some("PLAT")))]);
+        assert_eq!(render(&vars, &["{{ vars.jira }}"], None).await, present);
+    }
+
+    // -- files --------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn missing_file_leaves_the_var_undefined() {
+        let warnings = WarnEvents::default();
+        let _guard = warnings.install();
+        let dir = TempDir::new().unwrap();
+        let vars = declare(vec![("conventions", file(&dir.path().join("missing.md")))]);
+        let out = render(
+            &vars,
+            &[r#"{{ vars.conventions | default("none") }}"#],
+            None,
+        )
+        .await;
+        assert_eq!(out, "none");
+        assert!(warnings.warned_about_var("conventions"));
+    }
+
+    #[tokio::test]
+    async fn non_regular_file_leaves_the_var_undefined() {
+        let warnings = WarnEvents::default();
+        let _guard = warnings.install();
+        let dir = TempDir::new().unwrap();
+        std::fs::create_dir(dir.path().join("prompts")).unwrap();
+        let vars = declare(vec![("conventions", file(&dir.path().join("prompts")))]);
+        let out = render(
+            &vars,
+            &[r#"{{ vars.conventions | default("none") }}"#],
+            None,
+        )
+        .await;
+        assert_eq!(out, "none");
+        assert!(warnings.warned_about_var("conventions"));
+    }
+
+    /// A FIFO with no writer: a blocking `open` would never return.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fifo_leaves_the_var_undefined_without_blocking() {
+        let dir = TempDir::new().unwrap();
+        let fifo = dir.path().join("pipe");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .expect("mkfifo must run")
+                .success()
+        );
+        let vars = declare(vec![("conventions", file(&fifo))]);
+        let started = Instant::now();
+        let out = render(
+            &vars,
+            &[r#"{{ vars.conventions | default("none") }}"#],
+            None,
+        )
+        .await;
+        // Undefined (so the default applies), and well before the 5 s file
+        // timeout: the open itself must not block.
+        assert_eq!(out, "none");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn symlink_to_a_regular_file_is_read() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("real.md"), "linked\n").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("real.md"), dir.path().join("link.md")).unwrap();
+        let vars = declare(vec![("c", file(&dir.path().join("link.md")))]);
+        assert_eq!(render(&vars, &["{{ vars.c }}"], None).await, "linked");
+    }
+
+    #[tokio::test]
+    async fn var_file_content_is_not_interpolated() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("c.md");
+        std::fs::write(&path, "home=${HOME}\n").unwrap();
+        let vars = declare(vec![("c", file(&path))]);
+        assert_eq!(render(&vars, &["{{ vars.c }}"], None).await, "home=${HOME}");
+    }
+
+    #[tokio::test]
+    async fn template_syntax_in_a_value_is_not_evaluated() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("c.md");
+        std::fs::write(&path, "{{ cwd }}").unwrap();
+        let vars = declare(vec![("c", file(&path))]);
+        assert_eq!(render(&vars, &["{{ vars.c }}"], None).await, "{{ cwd }}");
+    }
+
+    #[tokio::test]
+    async fn oversized_value_is_a_failure() {
+        let warnings = WarnEvents::default();
+        let _guard = warnings.install();
+        let dir = TempDir::new().unwrap();
+        let big = dir.path().join("big.txt");
+        std::fs::write(&big, "a".repeat(MAX_VAR_VALUE_BYTES + 1)).unwrap();
+        // The cap is measured before trimming: the cap plus a newline fails.
+        let newline = dir.path().join("newline.txt");
+        std::fs::write(&newline, format!("{}\n", "a".repeat(MAX_VAR_VALUE_BYTES))).unwrap();
+        let exact = dir.path().join("exact.txt");
+        std::fs::write(&exact, "a".repeat(MAX_VAR_VALUE_BYTES)).unwrap();
+        let vars = declare(vec![
+            ("big", file(&big)),
+            ("newline", file(&newline)),
+            ("exact", file(&exact)),
+        ]);
+        let out = render(
+            &vars,
+            &[r#"{{ vars.big | default("-") }}{{ vars.newline | default("-") }}{{ vars.exact | length }}"#],
+            None,
+        )
+        .await;
+        assert_eq!(out, format!("--{MAX_VAR_VALUE_BYTES}"));
+        assert!(warnings.warned_about_var("big") && warnings.warned_about_var("newline"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn oversized_command_output_is_a_failure() {
+        let warnings = WarnEvents::default();
+        let _guard = warnings.install();
+        let vars = declare(vec![(
+            "big",
+            command("head -c 70000 /dev/zero | tr '\\0' a", None),
+        )]);
+        let out = render(&vars, &[r#"{{ vars.big | default("none") }}"#], None).await;
+        assert_eq!(out, "none");
+        assert!(warnings.warned_about_var("big"));
+    }
+
+    // -- commands -------------------------------------------------------------------
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn trailing_newline_is_trimmed() {
+        let vars = declare(vec![("branch", command("printf 'main\\n\\n'", None))]);
+        assert_eq!(
+            render(&vars, &["[{{ vars.branch }}]"], None).await,
+            "[main]"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn non_utf8_command_output_is_a_failure() {
+        let warnings = WarnEvents::default();
+        let _guard = warnings.install();
+        let vars = declare(vec![("raw", command("printf '\\377'", None))]);
+        let out = render(&vars, &[r#"{{ vars.raw | default("none") }}"#], None).await;
+        assert_eq!(out, "none");
+        assert!(warnings.warned_about_var("raw"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failing_command_leaves_the_var_undefined() {
+        let warnings = WarnEvents::default();
+        let _guard = warnings.install();
+        let vars = declare(vec![("branch", command("echo partial; exit 3", None))]);
+        let out = render(&vars, &[r#"{{ vars.branch | default("none") }}"#], None).await;
+        assert_eq!(out, "none");
+        assert!(
+            warnings.warned_about_var("branch"),
+            "{:?}",
+            warnings.events()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn command_sees_the_session_directory() {
+        let dir = TempDir::new().unwrap();
+        let vars = declare(vec![("here", command("pwd", None))]);
+        let out = render(&vars, &["{{ vars.here }}"], Some(dir.path())).await;
+        assert_eq!(
+            std::fs::canonicalize(out).unwrap(),
+            std::fs::canonicalize(dir.path()).unwrap()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn command_without_a_session_directory_runs_in_the_process_directory() {
+        let vars = declare(vec![("here", command("pwd", None))]);
+        let out = render(&vars, &["{{ vars.here }}"], None).await;
+        assert_eq!(
+            std::fs::canonicalize(out).unwrap(),
+            std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn command_sees_the_profile_folder() {
+        let vars = TemplateVars::new(
+            BTreeMap::from([(
+                "dir".to_string(),
+                command("printf %s \"$QMT_PROFILE_DIR\"", None),
+            )]),
+            Some(PathBuf::from("/p")),
+        )
+        .unwrap();
+        assert_eq!(render(&vars, &["{{ vars.dir }}"], None).await, "/p");
+    }
+
+    // -- the reference scan ---------------------------------------------------------
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unreferenced_command_var_never_runs() {
+        let dir = TempDir::new().unwrap();
+        let vars = declare(vec![
+            ("slow", command("touch marker", None)),
+            ("team", lit("platform")),
+        ]);
+        let out = render(&vars, &["{{ vars.team }}"], Some(dir.path())).await;
+        assert_eq!(out, "platform");
+        assert!(!dir.path().join("marker").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn iterating_all_vars_resolves_all_of_them() {
+        let vars = declare(vec![
+            ("a", lit("1")),
+            ("b", command("echo 2", None)),
+            ("c", env("QMT_TEST_VARS_ITER_UNSET", Some("3"))),
+        ]);
+        let out = render(
+            &vars,
+            &["{% for k, v in vars | items %}{{ k }}={{ v }};{% endfor %}"],
+            None,
+        )
+        .await;
+        assert_eq!(out, "a=1;b=2;c=3;");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn var_referenced_twice_is_resolved_once() {
+        let dir = TempDir::new().unwrap();
+        let vars = declare(vec![("count", command("echo x >> runs.log", None))]);
+        let system = prompts(&["one {{ vars.count }}", "two {{ vars.count }}"]);
+        let resolved = resolve_template_vars(&vars, &system, Some(dir.path()), "test").await;
+        assert_eq!(resolved.get("count").map(String::as_str), Some(""));
+        let log = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
+        assert_eq!(log.lines().count(), 1, "{log:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unparsable_prompt_is_skipped_by_the_reference_scan() {
+        let dir = TempDir::new().unwrap();
+        let vars = declare(vec![("x", command("echo ok", None))]);
+        let system = prompts(&["{{ unclosed {{ vars.y", "{{ vars.x }}"]);
+        let resolved = resolve_template_vars(&vars, &system, Some(dir.path()), "test").await;
+        assert_eq!(resolved.get("x").map(String::as_str), Some("ok"));
+        assert_eq!(resolved.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn vars_is_an_empty_map_when_nothing_is_declared() {
+        let vars = TemplateVars::default();
+        assert_eq!(render(&vars, &["[{{ vars.x }}]"], None).await, "[]");
+        assert_eq!(
+            render(&vars, &[r#"[{{ vars.x | default("d") }}]"#], None).await,
+            "[d]"
+        );
+    }
+
+    /// Parts appended after the configured ones (`.agents` `system-prompt.md`
+    /// and `agents.md`, repository content) neither select a var nor read one,
+    /// even a var a configured part resolved.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repository_prompt_parts_cannot_read_vars() {
+        let dir = TempDir::new().unwrap();
+        let vars = declare(vec![
+            ("team", lit("platform")),
+            ("slow", command("touch marker", None)),
+        ])
+        .limit_to_parts(1);
+        let system = prompts(&[
+            "Team: {{ vars.team }}",
+            "Repo: [{{ vars.team }}][{{ vars.slow }}]{% for k, v in vars | items %}{{ k }}{% endfor %}",
+        ]);
+        let resolved = resolve_template_vars(&vars, &system, Some(dir.path()), "test").await;
+        assert_eq!(resolved.keys().collect::<Vec<_>>(), ["team"]);
+        assert!(!dir.path().join("marker").exists());
+
+        let params = LLMParams {
+            system,
+            ..Default::default()
+        };
+        let rendered = SessionTemplateContext::builder()
+            .cwd(dir.path())
+            .vars(resolved)
+            .vars_parts(vars.config_parts())
+            .build()
+            .resolve_params(&params)
+            .unwrap();
+        let texts: Vec<&str> = rendered.system.iter().map(|s| s.text()).collect();
+        assert_eq!(texts, ["Team: platform", "Repo: [][]"]);
+    }
+
+    // -- killing a stopped command ----------------------------------------------------
+
+    /// Waits for `path` to hold a pid (the command writes it as it starts).
+    #[cfg(unix)]
+    async fn read_pid(path: &Path) -> libc::pid_t {
+        for _ in 0..100 {
+            if let Ok(text) = std::fs::read_to_string(path)
+                && let Ok(pid) = text.trim().parse()
+            {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{} never got a pid", path.display());
+    }
+
+    #[cfg(unix)]
+    fn assert_pid_gone(pid: libc::pid_t) {
+        let gone_by = Instant::now() + Duration::from_secs(2);
+        loop {
+            // SAFETY: signal 0 only checks for existence.
+            let exists = unsafe { libc::kill(pid, 0) } == 0;
+            let live = exists && {
+                let state = Command::new("ps")
+                    .args(["-o", "stat=", "-p", &pid.to_string()])
+                    .output()
+                    .expect("ps must run");
+                let state = String::from_utf8_lossy(&state.stdout);
+                let state = state.trim();
+                !state.is_empty() && !state.starts_with('Z')
+            };
+            if !live {
+                return;
+            }
+            assert!(
+                Instant::now() < gone_by,
+                "process {pid} survived the command"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timed_out_commands_processes_are_killed() {
+        // Run inside the temp dir with fixed relative names, so no path is
+        // spliced into the shell text.
+        let dir = TempDir::new().unwrap();
+        let (a, b) = (dir.path().join("sleep.pid"), dir.path().join("cat.pid"));
+        let line =
+            "sh -c 'echo $$ > sleep.pid; exec sleep 30' | sh -c 'echo $$ > cat.pid; exec cat'";
+        let vars = declare(vec![("slow", command(line, Some(1)))]);
+        let started = Instant::now();
+        let out = render(
+            &vars,
+            &[r#"{{ vars.slow | default("none") }}"#],
+            Some(dir.path()),
+        )
+        .await;
+        assert_eq!(out, "none");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let (sleep_pid, cat_pid) = (read_pid(&a).await, read_pid(&b).await);
+        assert_pid_gone(sleep_pid);
+        assert_pid_gone(cat_pid);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn endless_output_stops_the_command() {
+        let dir = TempDir::new().unwrap();
+        let pid_file = dir.path().join("yes.pid");
+        let vars = declare(vec![(
+            "noisy",
+            command("echo $$ > yes.pid; exec yes", Some(30)),
+        )]);
+        let started = Instant::now();
+        let out = render(
+            &vars,
+            &[r#"{{ vars.noisy | default("none") }}"#],
+            Some(dir.path()),
+        )
+        .await;
+        assert_eq!(out, "none");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_pid_gone(read_pid(&pid_file).await);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_that_exits_zero_is_not_killed() {
+        let dir = TempDir::new().unwrap();
+        let pid_file = dir.path().join("bg.pid");
+        let line = "sleep 3 >/dev/null 2>&1 & echo $! > bg.pid; echo done";
+        let vars = declare(vec![("x", command(line, None))]);
+        assert_eq!(
+            render(&vars, &["{{ vars.x }}"], Some(dir.path())).await,
+            "done"
+        );
+        let pid = read_pid(&pid_file).await;
+        // SAFETY: signal 0 only checks for existence; then clean up.
+        assert_eq!(
+            unsafe { libc::kill(pid, 0) },
+            0,
+            "background process was killed"
+        );
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_the_call_kills_the_whole_process_group() {
+        let dir = TempDir::new().unwrap();
+        let line =
+            "sh -c 'echo $$ > sleep.pid; exec sleep 30' | sh -c 'echo $$ > cat.pid; exec cat'";
+        // The future is dropped by the outer timeout, as when session creation
+        // is cancelled; `kill_on_drop` alone would reach the shell only.
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(700),
+            run_var_command(line, Duration::from_secs(30), Some(dir.path()), None),
+        )
+        .await;
+        assert!(dropped.is_err(), "the command should still be running");
+        assert_pid_gone(read_pid(&dir.path().join("sleep.pid")).await);
+        assert_pid_gone(read_pid(&dir.path().join("cat.pid")).await);
+    }
+
+    /// A zero-exit command whose background job still holds stdout must not
+    /// stall until the timeout: output ends a short grace after the exit.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn background_job_holding_stdout_does_not_stall_a_finished_command() {
+        let dir = TempDir::new().unwrap();
+        let line = "sleep 5 & echo $! > bg.pid; echo done";
+        let vars = declare(vec![("x", command(line, Some(30)))]);
+        let started = Instant::now();
+        let out = render(&vars, &["{{ vars.x }}"], Some(dir.path())).await;
+        assert_eq!(out, "done");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let pid = read_pid(&dir.path().join("bg.pid")).await;
+        // SAFETY: clean up the job the command left running.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+
+    /// `cmd` must get the line verbatim: with MSVC-style quoting the quoted
+    /// path would arrive mangled and the script would not be found.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_command_with_a_quoted_path_resolves() {
+        let dir = TempDir::new().unwrap();
+        let spaced = dir.path().join("with space");
+        std::fs::create_dir(&spaced).unwrap();
+        let script = spaced.join("say.cmd");
+        std::fs::write(&script, "@echo off\r\necho %1\r\n").unwrap();
+        let line = format!("\"{}\" hello", script.display());
+        let vars = declare(vec![("x", command(&line, None))]);
+        assert_eq!(render(&vars, &["{{ vars.x }}"], None).await, "hello");
     }
 }

@@ -2507,7 +2507,7 @@ system = [{ file = "../prompts/default_system.txt", cache = { ephemeral = { ttl_
     #[test]
     fn code_meta_prompt_validates_and_renders_shell_tools() {
         let tmpl = include_str!("../examples/prompts/code_meta.jinja2");
-        crate::template::validate_template(tmpl).expect("code_meta must pass validation");
+        crate::template::validate_template(tmpl, &[]).expect("code_meta must pass validation");
 
         let ctx = crate::template::SessionTemplateContext::builder()
             .provider("anthropic")

@@ -30,6 +30,7 @@
 //! directory: the private index when every hook passed (finalization
 //! consumes it), nothing otherwise.
 
+use crate::process::ProcessTree;
 use crate::worktree::error::{WorktreeError, WorktreeResult};
 use crate::worktree::integrate::{AppliedIntegration, Refusal, Stop};
 use crate::worktree::repo_ops::{hooks_dir, native_err, open_acceptance_checkout, parse_oid};
@@ -473,57 +474,6 @@ fn read_tail(path: &Path) -> String {
     let start = bytes.len().saturating_sub(OUTPUT_TAIL_BYTES);
     String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
-
-/// Kills a hook's whole process tree when dropped while armed, so a timeout
-/// or a cancelled acceptance never leaves hook descendants running.
-struct ProcessTree {
-    pid: Option<u32>,
-}
-
-impl ProcessTree {
-    fn new(pid: Option<u32>) -> Self {
-        Self { pid }
-    }
-
-    fn disarm(&mut self) {
-        self.pid = None;
-    }
-
-    fn kill(&mut self) {
-        if let Some(pid) = self.pid.take() {
-            kill_tree(pid);
-        }
-    }
-}
-
-impl Drop for ProcessTree {
-    fn drop(&mut self) {
-        self.kill();
-    }
-}
-
-#[cfg(unix)]
-fn kill_tree(pid: u32) {
-    // SAFETY: `process_group(0)` made the hook the leader of its own process
-    // group, so the negated pid addresses that group and nothing else. The
-    // guard is disarmed as soon as the hook is reaped, before its pid can
-    // be reused.
-    unsafe {
-        libc::kill(-(pid as i32), libc::SIGKILL);
-    }
-}
-
-#[cfg(windows)]
-fn kill_tree(pid: u32) {
-    let _ = std::process::Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-#[cfg(not(any(unix, windows)))]
-fn kill_tree(_pid: u32) {}
 
 #[cfg(test)]
 mod tests {

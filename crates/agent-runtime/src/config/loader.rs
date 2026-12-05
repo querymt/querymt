@@ -45,7 +45,11 @@ enum PromptResolution {
     RejectFileRefs,
 }
 
-pub(crate) fn ensure_inline_system_parts(parts: &[SystemPart], context: &str) -> Result<()> {
+pub(crate) fn ensure_inline_system_parts(
+    parts: &[SystemPart],
+    context: &str,
+    declared: &[&str],
+) -> Result<()> {
     if let Some(SystemPart::File { file } | SystemPart::CachedFile { file, .. }) =
         parts.iter().find(|part| {
             matches!(
@@ -62,7 +66,7 @@ pub(crate) fn ensure_inline_system_parts(parts: &[SystemPart], context: &str) ->
     // Validate template syntax and variable names for all inline strings.
     for part in parts {
         if let Some(s) = part.resolved() {
-            crate::template::validate_template(s.text()).map_err(|e| {
+            crate::template::validate_template(s.text(), declared).map_err(|e| {
                 anyhow!("Failed to validate {context} inline system prompt template: {e}")
             })?;
         }
@@ -124,24 +128,53 @@ async fn build_config_from_toml_value(
             )?;
         }
 
+        // Vars: anchor `file` paths (or reject them in an inline config), then
+        // give each delegate the agent's vars overlaid with its own.
+        match &resolution {
+            PromptResolution::ResolveFiles { base_path } => {
+                anchor_vars(&mut config.agent.vars, base_path, "agent")?;
+                for delegate in &mut config.delegates {
+                    let context = format!("delegate '{}'", delegate.id);
+                    anchor_vars(&mut delegate.vars, base_path, &context)?;
+                }
+            }
+            PromptResolution::RejectFileRefs => {
+                reject_file_vars(&config.agent.vars, "agent")?;
+                for delegate in &config.delegates {
+                    reject_file_vars(&delegate.vars, &format!("delegate '{}'", delegate.id))?;
+                }
+            }
+        }
+        for delegate in &mut config.delegates {
+            delegate.vars = merge_vars(&config.agent.vars, &delegate.vars);
+        }
+        let agent_var_names: Vec<&str> = config.agent.vars.keys().map(String::as_str).collect();
+
         // Step 5: Resolve system prompt file references
         match &resolution {
             PromptResolution::ResolveFiles { base_path } => {
-                let resolved =
-                    resolve_system_parts(&config.agent.system, base_path, "agent").await?;
+                let resolved = resolve_system_parts(
+                    &config.agent.system,
+                    base_path,
+                    "agent",
+                    &agent_var_names,
+                )
+                .await?;
                 config.agent.system = resolved.into_iter().map(SystemPart::from).collect();
                 for delegate in &mut config.delegates {
                     let context = format!("delegate '{}'", delegate.id);
+                    let names: Vec<&str> = delegate.vars.keys().map(String::as_str).collect();
                     let resolved =
-                        resolve_system_parts(&delegate.system, base_path, &context).await?;
+                        resolve_system_parts(&delegate.system, base_path, &context, &names).await?;
                     delegate.system = resolved.into_iter().map(SystemPart::from).collect();
                 }
             }
             PromptResolution::RejectFileRefs => {
-                ensure_inline_system_parts(&config.agent.system, "agent.system")?;
+                ensure_inline_system_parts(&config.agent.system, "agent.system", &agent_var_names)?;
                 for delegate in &config.delegates {
                     let context = format!("delegate '{}'.system", delegate.id);
-                    ensure_inline_system_parts(&delegate.system, &context)?;
+                    let names: Vec<&str> = delegate.vars.keys().map(String::as_str).collect();
+                    ensure_inline_system_parts(&delegate.system, &context, &names)?;
                 }
             }
         }
@@ -162,6 +195,15 @@ async fn build_config_from_toml_value(
             .with_context(|| "Failed to deserialize quorum config")?;
 
         // Step 4: Validate
+        for delegate in &config.delegates {
+            if !delegate.vars.is_empty() {
+                return Err(anyhow!(
+                    "delegate '{}' declares `vars`, which a deprecated `[quorum]` configuration \
+                     does not support; use an `[agent]` configuration with `[agent.vars]`",
+                    delegate.id
+                ));
+            }
+        }
         validate_mcp_servers(&config.mcp)?;
         for delegate in &config.delegates {
             validate_mcp_servers(&delegate.mcp)?;
@@ -193,20 +235,20 @@ async fn build_config_from_toml_value(
         match &resolution {
             PromptResolution::ResolveFiles { base_path } => {
                 let resolved =
-                    resolve_system_parts(&config.planner.system, base_path, "planner").await?;
+                    resolve_system_parts(&config.planner.system, base_path, "planner", &[]).await?;
                 config.planner.system = resolved.into_iter().map(SystemPart::from).collect();
                 for delegate in &mut config.delegates {
                     let context = format!("delegate '{}'", delegate.id);
                     let resolved =
-                        resolve_system_parts(&delegate.system, base_path, &context).await?;
+                        resolve_system_parts(&delegate.system, base_path, &context, &[]).await?;
                     delegate.system = resolved.into_iter().map(SystemPart::from).collect();
                 }
             }
             PromptResolution::RejectFileRefs => {
-                ensure_inline_system_parts(&config.planner.system, "planner.system")?;
+                ensure_inline_system_parts(&config.planner.system, "planner.system", &[])?;
                 for delegate in &config.delegates {
                     let context = format!("delegate '{}'.system", delegate.id);
-                    ensure_inline_system_parts(&delegate.system, &context)?;
+                    ensure_inline_system_parts(&delegate.system, &context, &[])?;
                 }
             }
         }
