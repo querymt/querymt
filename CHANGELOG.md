@@ -103,7 +103,9 @@
   `[agent.session_title]` and a dedicated provider and model. The ACP extensions
   `_querymt/session/setTitle` and `_querymt/session/regenerateTitle` edit, reset,
   or replace the title of a locally owned session. Manual titles remain
-  available without configuring a model.
+  available without configuring a model. In the sidebar, Sessions list and
+  session header, QueryMT Desktop offers one **Edit title** row with an inline
+  **Regenerate title** button that runs immediately.
 
 - **qmacp connects to agents other than QueryMT.** `--agent`/`-a` accepts a URL,
   the shorthand, `stdio:PROGRAM ARGS` (a spawned agent) or `@NAME` from the new
