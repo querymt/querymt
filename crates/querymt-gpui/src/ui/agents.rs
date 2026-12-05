@@ -547,6 +547,7 @@ impl QmtApp {
                     .item(
                         PopupMenuItem::new("Delete…")
                             .icon(Icon::new(IconName::Trash))
+                            .danger()
                             .on_click(move |_, _, cx| {
                                 let _ = a3.update(cx, |this, cx| {
                                     this.confirm_delete = Some(i3.clone());

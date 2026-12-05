@@ -24,7 +24,11 @@ hot-patch = ["dep:gpui-pre"]
 [dependencies]
 # gpui-kit pins a matching GPUI snapshot and re-exports gpui, gpui-base,
 # gpui-component and the Lucide icon assets, keeping their versions in sync.
-gpui-kit = { version = "0.11.0", features = ["syntect"] }
+# Default features are listed out except `web-threads`: the web build runs
+# single-threaded (src/main.rs), and without it `gpui-pre-web` does not pull in
+# `wasm_thread`, so wasm builds on stable Rust (no RUSTC_BOOTSTRAP). It only
+# affects wasm targets. `gpui-pre` is the upstream GPUI engine.
+gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "syntect"] }
 # Standalone tool-output highlighting uses the same backend and features as the
 # component library, without depending on its private highlighting API.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
@@ -65,8 +69,8 @@ keyring-core.workspace = true
 # Only carries the `hot-reload` feature (`hot-patch` above): Cargo unifies
 # features per package, so it switches on hot-reload in the same GPUI that
 # gpui-kit builds. No source refers to it. Keep the `=` pin equal to gpui-kit's
-# `gpui-pre` pin (gpui-kit 0.11.0 -> 0.3.14), and bump both together.
-gpui-pre = { version = "=0.3.14", optional = true, features = ["hot-reload"] }
+# `gpui-pre` pin (gpui-kit 0.12.0 -> 0.3.15), and bump both together.
+gpui-pre = { version = "=0.3.15", optional = true, features = ["hot-reload"] }
 # Native WebSocket client (ws:// and wss://) on a background thread.
 tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -162,7 +166,7 @@ web-sys = { version = "0.3", features = [
 ] }
 
 [dev-dependencies]
-gpui-kit = { version = "0.11.0", features = ["test-support"] }
+gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "test-support"] }
 # Tests replay the core's seeded golden cases (`testing::golden_cases()`)
 # instead of storing trace files.
 querymt-agent-session-core = { path = "../agent-session-core", features = ["test-support"] }
@@ -178,7 +182,7 @@ blake2 = "0.10"
 # The film spike (src/film.rs) needs the CoreText text system without a
 # `MacPlatform`, which only exists on the process main thread, and a test
 # thread is not. Same version gpui-kit already builds.
-gpui-pre-apple = "=0.3.14"
+gpui-pre-apple = "=0.3.15"
 
 [build-dependencies]
 dirs.workspace = true

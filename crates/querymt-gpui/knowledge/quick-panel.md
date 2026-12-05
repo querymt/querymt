@@ -113,7 +113,22 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   saved under are the new mode's. `BAR_HEIGHT` is 64: 8 px above
   the input, 26, a 2 px gap, 22, 6 px below (the root's 1 px border counts in the 8 and 6).
   A long prompt wraps at the full width and the bar grows through `bar_h`; nothing stacks
-  and the input's height is not measured.
+  and the input's height is not measured. The input grows by a 26 px line until
+  `bar_max_lines(display, scale, error)` (`panel.rs`), then scrolls: as many lines as fit
+  under the window's cap (the lesser of `MAX_HEIGHT` and 70 % of the display), less the root's border
+  and, while an error shows above the bar, `ERROR_ROOM`. `render` passes it to
+  `SessionPane::set_composer_bar(bar, max_lines, cx)`; a conversation's composer keeps the
+  density's own limit (6 compact). Without that the bar would stop at the composer's six
+  lines and the window with it, however long the prompt.
+- **Corner radii** are three, so every shape reads as concentric with the panel's 20 px
+  (`chrome::RADIUS`): the panel itself; `Density::HUD_SURFACE_RADIUS` (12 = 20 less the 8 px
+  inset of the list's rows) for what sits on the panel (the list's rows and cards, the
+  conversation's composer, the user's message bubble); and `Density::HUD_CONTROL_RADIUS` (8)
+  for controls and chips (header buttons, the bar's labels, `composer-mode`, tool chips).
+  Fully rounded is for bars, dots and the `+` only. The main window's composer (18), bubble
+  (14) and tool rows (8) keep their own values (`Density::composer_radius`,
+  `bubble_radius`, `chip_radius`). The model and folder sheets are the shared pickers and
+  keep theirs.
 - **A conversation shows what it runs with and has no controls for it** (D20). The header
   (`run_text` in `panel.rs`, data from `SessionPane::run_labels`) has `quick-run-model`, a
   `·` and `quick-run-effort` between the drag area and the context meter: `text_xs` muted

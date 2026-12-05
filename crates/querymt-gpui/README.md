@@ -187,6 +187,7 @@ rather than downloading them; the first uncached build needs network access.
 ## Web caveats
 
 - Icons for the web are embedded with `icon_assets!` in `src/main.rs`. Add new icon names there.
-- `RUSTC_BOOTSTRAP=1` (set in `build.sh`) is needed for `wasm_thread`'s nightly feature gate.
+- The web build uses stable Rust: gpui-kit's `web-threads` feature (which pulls in `wasm_thread`,
+  a nightly-only dependency) is left out in `Cargo.toml`, and the app runs single-threaded.
 - The `wasm-bindgen` CLI in the root `flake.nix` and in the CI workflows must match `wasm-bindgen`
   in the workspace `Cargo.lock` (pinned `=0.2.130` here).

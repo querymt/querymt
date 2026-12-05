@@ -1609,7 +1609,7 @@ const IDENTICON_CACHE_MAX: usize = 4096;
 thread_local! {
     /// (seed, size in 1/100 px) → hexagons. Hashing the seed and placing the
     /// cells on every paint was a measurable part of a long session list's
-    /// frame. A built `Path` can no longer be moved (gpui-pre 0.3.14), so
+    /// frame. A built `Path` can no longer be moved (since gpui-pre 0.3.14), so
     /// the corners are kept and the path is built where it is painted.
     static IDENTICONS: std::cell::RefCell<std::collections::HashMap<(String, u32), IdenticonPaths>> =
         std::cell::RefCell::default();
@@ -2323,7 +2323,7 @@ pub(crate) fn editor_style(p: &Palette, _cx: &App) -> base::input::InputEditorSt
 /// Place before the input of `state`, in the same parent: paints that input
 /// with [`editor_style`] of `p`.
 ///
-/// gpui-kit 0.11 has no setting for these colours: `Input::render` writes the
+/// gpui-kit 0.12 has no setting for these colours: `Input::render` writes the
 /// app theme's into the state on every frame. Both renders run before any
 /// element is prepainted, and the input reads the style while prepainting and
 /// painting, so a canvas before it that writes ours while prepainting is the

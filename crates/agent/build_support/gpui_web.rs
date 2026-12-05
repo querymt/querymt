@@ -255,10 +255,7 @@ fn build_gpui_web(
         .args(["-p", "querymt-gpui", "--bin", "querymt-gpui"])
         .args(["--target", WASM_TARGET, "--profile", WASM_PROFILE])
         .arg("--target-dir")
-        .arg(&target_dir)
-        // gpui-pre-web pulls `wasm_thread`, which uses a nightly-only feature gate
-        // (the app still runs single-threaded); see crates/querymt-gpui/web/build.sh.
-        .env("RUSTC_BOOTSTRAP", "1");
+        .arg(&target_dir);
     for (name, _) in std::env::vars_os() {
         if clear_for_inner_cargo(&name) {
             command.env_remove(&name);

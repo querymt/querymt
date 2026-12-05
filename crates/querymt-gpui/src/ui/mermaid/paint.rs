@@ -3,7 +3,7 @@
 //!
 //! Ported from `limu-gpui` 0.2.1 (MIT, Copyright (c) Firede,
 //! <https://github.com/firede/limu-rs>), which does not build against the
-//! `gpui-pre` 0.3.14 that gpui-kit 0.11 pins: that release dropped lyon's
+//! `gpui-pre` 0.3.15 that gpui-kit 0.12 pins: since 0.3.14 GPUI dropped lyon's
 //! `FillOptions`/`StrokeOptions` for its own (design D6 of
 //! `render-mermaid-diagrams`). Differences from the original: GPUI's own
 //! path style types, no icon or image support (diagrams here carry neither),
@@ -163,7 +163,7 @@ impl GpuiCanvas<'_> {
                     Join::Round => gpui::LineJoin::Round,
                     Join::Bevel => gpui::LineJoin::Bevel,
                 },
-                // GPUI 0.3.14 strokes with tiny-skia, whose miter limit is
+                // GPUI 0.3.15 strokes with tiny-skia, whose miter limit is
                 // SVG's, so the scene's value applies as is.
                 miter_limit: limu::scene::MITER_LIMIT as f32,
             }));

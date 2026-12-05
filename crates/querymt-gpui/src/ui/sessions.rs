@@ -1915,6 +1915,7 @@ impl QmtApp {
                     m.separator().item(
                         PopupMenuItem::new("Delete session…")
                             .icon(Icon::new(IconName::Trash))
+                            .danger()
                             .on_click(move |_, _, cx| {
                                 let s = s.clone();
                                 let _ = app.update(cx, |this, cx| {
