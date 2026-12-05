@@ -6029,6 +6029,11 @@ impl SessionPane {
                 cx.stop_propagation();
                 this.cycle_session_mode(true, cx);
             }))
+            .map(|el| {
+                #[cfg(target_family = "wasm")]
+                let el = el.on_action(super::start::web_image_paste(cx));
+                el
+            })
             // The compact composer is the quick panel's, in its palette:
             // placeholder, selection and caret too.
             .when(compact, |el| el.child(kit::input_colours(&self.prompt, p)))

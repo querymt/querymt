@@ -357,6 +357,22 @@ pub(super) fn paste_handler<T: AttachmentHost>(
     }
 }
 
+#[cfg(target_family = "wasm")]
+pub(super) fn web_image_paste<T: AttachmentHost>(
+    cx: &mut Context<T>,
+) -> impl Fn(&crate::web_clipboard::BrowserImagePaste, &mut Window, &mut App) + 'static {
+    cx.listener(
+        |this, action: &crate::web_clipboard::BrowserImagePaste, _, cx| {
+            let images = action
+                .0
+                .iter()
+                .map(|(format, bytes)| (bytes.clone(), format.mime_type(), format.extension()))
+                .collect();
+            attach_images(this, images, cx);
+        },
+    )
+}
+
 /// Wrap a composer so files dragged from the desktop can be dropped onto it,
 /// highlighted while they hover (desktop's `composer-prompt-zone`).
 pub(super) fn drop_zone<T: AttachmentHost>(
@@ -1098,6 +1114,11 @@ impl QmtApp {
                             cx.stop_propagation();
                             this.cycle_launch_mode(true, cx);
                         }))
+                        .map(|el| {
+                            #[cfg(target_family = "wasm")]
+                            let el = el.on_action(web_image_paste(cx));
+                            el
+                        })
                         .child(
                             Textarea::new(&self.prompt)
                                 .appearance(false)

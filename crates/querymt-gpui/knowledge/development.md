@@ -70,6 +70,12 @@ default turns the feature back on. The `wasm-bindgen` CLI in the root `flake.nix
 and in the CI workflows must match the `wasm-bindgen` version pinned in the workspace
 `Cargo.lock`. Icons used on the web must be listed in `icon_assets!` in `src/main.rs`.
 
+Web copy, cut and paste shortcuts use native clipboard events on GPUI's hidden
+input, so keyboard paste (including composer image attachments) does not need
+Async Clipboard read permission. Copy buttons use Async Clipboard writes when
+available and fall back to `execCommand('copy')` on plain HTTP. GPUI's context-menu
+Paste can still prompt for clipboard permission.
+
 ## Hot-patching the UI
 
 For trying out UI ideas without restarting: an edit to a render function under `src/ui/`

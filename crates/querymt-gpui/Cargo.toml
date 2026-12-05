@@ -163,6 +163,8 @@ web-time = "1"
 web-sys = { version = "0.3", features = [
   "WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "Window", "Location", "Storage",
   "History", "PopStateEvent", "Event", "EventTarget",
+  "ClipboardEvent", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document",
+  "Element", "File", "Blob", "HtmlElement", "HtmlTextAreaElement", "Navigator",
 ] }
 
 [dev-dependencies]

@@ -214,7 +214,12 @@ pub(crate) fn install_fonts(cx: &mut App) {
 
 /// Shared app bootstrap for every target.
 /// `panel_only`: open the quick panel and no main window (`--quick`).
-fn run(app: Application, #[cfg(not(target_family = "wasm"))] args: CliArgs, panel_only: bool) {
+fn run(
+    app: Application,
+    #[cfg(not(target_family = "wasm"))] args: CliArgs,
+    panel_only: bool,
+    #[cfg(target_family = "wasm")] clipboard: web_clipboard::BrowserClipboard,
+) {
     app.run(move |cx: &mut App| {
         #[cfg(not(target_family = "wasm"))]
         cx.set_global(args);
@@ -266,7 +271,9 @@ fn run(app: Application, #[cfg(not(target_family = "wasm"))] args: CliArgs, pane
         #[cfg(target_family = "wasm")]
         {
             let _ = panel_only;
-            ui::open_main_window(&store, cx).expect("failed to open window");
+            let before = web_clipboard::last_body_child();
+            let (window, _) = ui::open_main_window(&store, cx).expect("failed to open window");
+            clipboard.install(before, window, cx);
             cx.activate(true);
         }
         #[cfg(not(target_family = "wasm"))]
@@ -474,6 +481,9 @@ web_icons!(
     User,
 );
 
+#[cfg(target_family = "wasm")]
+mod web_clipboard;
+
 /// Browser entry point. `wasm-bindgen` calls this when the module loads.
 #[cfg(target_family = "wasm")]
 mod web {
@@ -482,10 +492,12 @@ mod web {
     #[wasm_bindgen(start)]
     pub fn start() {
         gpui_kit::platform::web_init();
-        // Single-threaded: works on any static server, no COOP/COEP headers.
-        let app = gpui_kit::platform::single_threaded_web()
-            .with_assets(super::AppAssets(super::WebIcons));
-        super::run(app, false);
+        let (app, clipboard) = super::web_clipboard::application();
+        super::run(
+            app.with_assets(super::AppAssets(super::WebIcons)),
+            false,
+            clipboard,
+        );
     }
 }
 
