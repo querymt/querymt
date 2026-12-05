@@ -283,6 +283,43 @@ turns the app's "Sending prompt…" row into the user's message; everything else
 A prompt typed into the composer and sent with Enter therefore goes through the app's real send
 path. A seeded world (`kind = "agent"`) talks to the real agent instead and refuses agent steps.
 
+### Clicks that do not zoom
+
+A `click` step with `zoom = false` moves the cursor and clicks, but the composition does not push in
+to it (the timing file marks the event `no_zoom`). Use it for a click that only navigates, such as
+the sidebar's Mesh entry (id `Mesh`), so the clip stays wide until the click that matters. The key is
+refused on any other step.
+
+### The bundled agent and the Mesh page
+
+A fixture world can open on a page and stand in for the bundled `qmtcode`, so a clip can
+film the Mesh page's mesh switch through the app's real path (click, restart confirmation,
+`set_mesh_enabled`, command-line rewrite, `connect`):
+
+```toml
+[world]
+page = "mesh"                      # "start" | "sessions" | "agents" | "mesh" | "settings"; an open `session` stays open behind it
+process = "qmtcode --acp"          # the agent is the bundled local qmtcode with this command line
+
+[world.mesh]                       # what it reports once started with `--mesh`
+hostname = "studio.local"
+peer_id = "12D3KooW..."
+relays = ["https://relay.query.mt/"]
+restart_delay = 2.0                # seconds the restart shows "Turning mesh on..." (default 1.5)
+nodes = [{ id = "...", label = "thor", active_sessions = 2, capabilities = ["sessions"] }]
+```
+
+With `process`, the store's mesh switch is on (`MeshSwitch::new(true)`) and the agent's
+capabilities say `features.mesh = false`. No process is started: in test builds
+`transport::connect` asks `transport::fake` first, and the harness installs a connector that
+hands the restarted agent a channel pair instead (`film::Spawned`). `agent::process_answer`
+answers it like `qmtcode --acp [--mesh]`: `features.mesh` only with `--mesh` in the command
+line, then `_querymt/mesh/status`, `nodes` and `listInvites` from `[world.mesh]`, and
+`session/list` with the world's sessions. It answers once `restart_delay` has passed since it
+was started. Targets for the clicks: `mesh-enable`, `mesh-disable`, `mesh-confirm-ok-target`
+(a test-only wrapper, a kit button is not found by id); the restart confirmation appears only
+when the world has an open `session`. See `demos/clips/mesh-enable/`.
+
 ### Outputs
 
 `$QMT_FILM_OUT/<name>/` holds `main.mp4` (H.264, 30 fps, 2x capture), `<name>.film.json` and

@@ -382,7 +382,7 @@
           out.push({ t: m.frame / film.fps, x: p.x, y: p.y });
         });
         (film.events || []).forEach(function (e) {
-          if ((e.kind !== "click" && e.kind !== "type") || !e.pct) return;
+          if ((e.kind !== "click" && e.kind !== "type") || !e.pct || e.no_zoom) return;
           var p = mainPoint(film, e.window, e.pct, e.kind === "type");
           var tr = { t: e.t, x: p.x, y: p.y };
           if (e.kind === "type" && e.until !== undefined) tr.until = e.until;
@@ -567,6 +567,9 @@
         // Zoom: the window and everything on it push in towards the target.
         var z = Math.min(2, Math.max(1, Number(vars.zoom) || 1));
         if (z > 1) {
+          // Not zoomed until a push says so: a fromTo would otherwise paint its
+          // starting state (the zoomed one, for a return) from the first frame.
+          tl.set(world, { scale: 1, x: 0, y: 0 }, 0);
           zoomPlan(zoomTriggers(film)).forEach(function (seg) {
             function target(pt) {
               var p = stage(pt.x, pt.y);
@@ -579,7 +582,7 @@
             tl.fromTo(
               world,
               { scale: 1, x: 0, y: 0 },
-              { scale: z, x: first.x, y: first.y, duration: seg.pushEnd - seg.pushStart, ease: "power2.inOut" },
+              { scale: z, x: first.x, y: first.y, duration: seg.pushEnd - seg.pushStart, ease: "power2.inOut", immediateRender: false },
               T0 + seg.pushStart
             );
             seg.points.slice(1).forEach(function (pt, i) {
@@ -588,7 +591,7 @@
               tl.fromTo(
                 world,
                 { x: from.x, y: from.y },
-                { x: to.x, y: to.y, duration: 0.4, ease: "power2.inOut" },
+                { x: to.x, y: to.y, duration: 0.4, ease: "power2.inOut", immediateRender: false },
                 Math.max(T0 + seg.pushEnd, T0 + pt.t - 0.4)
               );
             });
@@ -596,7 +599,7 @@
             tl.fromTo(
               world,
               { scale: z, x: lastPt.x, y: lastPt.y },
-              { scale: 1, x: 0, y: 0, duration: seg.returnEnd - seg.returnStart, ease: "power2.inOut" },
+              { scale: 1, x: 0, y: 0, duration: seg.returnEnd - seg.returnStart, ease: "power2.inOut", immediateRender: false },
               T0 + seg.returnStart
             );
           });

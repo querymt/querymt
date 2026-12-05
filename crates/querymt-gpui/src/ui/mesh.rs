@@ -749,6 +749,12 @@ impl QmtApp {
         } else {
             kit::flat_btn("mesh-disable", !busy, true, p).debug_selector(|| "mesh-disable".into())
         };
+        // Findable by id, for the film harness.
+        #[cfg(test)]
+        let button = {
+            use gpui_kit::test::TestSupportExt as _;
+            button.test_support()
+        };
         Some(
             button
                 .child(kit::icon(

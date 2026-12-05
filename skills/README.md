@@ -18,6 +18,15 @@ report needed UI follow-up, do not execute it here.
 Load the [qmacp](#qmacp) skill for client operation. This skill supplies only the
 availability checks and acceptance focus, not another client manual.
 
+## QueryMT demo videos
+
+[querymt-demo-video](querymt-demo-video/SKILL.md) makes demo videos of QueryMT Desktop from
+real GPUI frames: a scene file filmed by the headless film harness
+(`crates/querymt-gpui/src/film/`), composed into a 1920x1080 MP4 with HyperFrames
+(`demos/film.sh`). It covers directing (cursor, zoom, captions), making a feature filmable
+with test-only hooks, and checking the result (`scripts/zoom-plan.mjs`,
+`scripts/contact-sheet.sh`). App UI is never mocked in HTML.
+
 ## qmacp
 
 [qmacp](qmacp/SKILL.md) operates a running QueryMT ACP WebSocket server

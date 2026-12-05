@@ -838,7 +838,26 @@ impl QmtApp {
                     if sessions == 1 { "" } else { "s" },
                     if sessions == 1 { "s" } else { "" },
                 )))
-                .child(
+                .child({
+                    let ok = kit::button("mesh-confirm-ok")
+                        .primary()
+                        .label(if on { "Turn mesh on" } else { "Turn mesh off" })
+                        .debug_selector(|| "mesh-confirm-ok".into())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_mesh_confirm();
+                            this.store
+                                .update(cx, |s, cx| s.set_mesh_enabled(&agent, on, cx));
+                        }));
+                    // A kit button is not found by id; the film harness
+                    // clicks it through this wrapper.
+                    #[cfg(test)]
+                    let ok = {
+                        use gpui_kit::test::TestSupportExt as _;
+                        div()
+                            .id("mesh-confirm-ok-target")
+                            .test_support()
+                            .child(ok)
+                    };
                     h_flex()
                         .justify_end()
                         .gap_2()
@@ -851,18 +870,8 @@ impl QmtApp {
                                     cx.notify();
                                 })),
                         )
-                        .child(
-                            kit::button("mesh-confirm-ok")
-                                .primary()
-                                .label(if on { "Turn mesh on" } else { "Turn mesh off" })
-                                .debug_selector(|| "mesh-confirm-ok".into())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.close_mesh_confirm();
-                                    this.store
-                                        .update(cx, |s, cx| s.set_mesh_enabled(&agent, on, cx));
-                                })),
-                        ),
-                );
+                        .child(ok)
+                });
             return Some(self.centered(scrim("scrim-mesh-switch"), card, cx));
         }
 

@@ -80,7 +80,38 @@ impl Exit {
     }
 }
 
+/// A stand-in for the real transports in tests (the film harness): while a
+/// connector is installed on this thread, [`connect`] asks it first, so an
+/// agent restart reaches a scripted agent instead of starting a process.
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::{Connection, Target};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    type Connector = Rc<dyn Fn(&Target) -> Option<Connection>>;
+
+    thread_local! {
+        static CONNECTOR: RefCell<Option<Connector>> = const { RefCell::new(None) };
+    }
+
+    /// Route every [`connect`](super::connect) of this thread through `f`;
+    /// `None` from it falls through to the real transport.
+    pub(crate) fn install(f: impl Fn(&Target) -> Option<Connection> + 'static) {
+        CONNECTOR.with(|c| *c.borrow_mut() = Some(Rc::new(f)));
+    }
+
+    pub(super) fn connection(target: &Target) -> Option<Connection> {
+        let connector = CONNECTOR.with(|c| c.borrow().clone())?;
+        connector(target)
+    }
+}
+
 pub async fn connect(target: Target) -> Result<Connection, String> {
+    #[cfg(test)]
+    if let Some(connection) = fake::connection(&target) {
+        return Ok(connection);
+    }
     #[cfg(not(target_family = "wasm"))]
     {
         native::connect(target).await

@@ -12,6 +12,7 @@ mod scene;
 mod timing;
 mod track;
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,14 +27,15 @@ use gpui_kit::{
 use serde_json::json;
 
 use self::agent::{FakeAgent, Out};
-use self::scene::{Action, Resolved, Scene, Step, Target, Theme, WindowName};
+use self::scene::{Action, PageName, Resolved, Scene, Step, Target, Theme, WindowName};
 use self::timing::{Canvas, Event, Mark, Timing, TrackLog};
 use self::track::{Encoder, Frame, PanelCodec};
 use crate::quick::{MAX_HEIGHT, QuickHost, WIDTH};
 use crate::rpc::RpcClient;
 use crate::session::SessionView;
 use crate::store::AgentsStore;
-use crate::ui::QmtApp;
+use crate::transport::{Connection, Inbound, Target as TransportTarget};
+use crate::ui::{Page, QmtApp};
 
 const AGENT: &str = "test-agent";
 /// How long a seeded take waits for the agent's sessions and models.
@@ -70,6 +72,28 @@ struct Film {
     host: Option<Entity<QuickHost>>,
     /// The fixture agent's connection; `None` in a seeded world.
     link: Option<Link>,
+    /// The scripted `qmtcode` processes the app started (a restart of the
+    /// bundled agent), see [`Spawned`].
+    processes: Rc<RefCell<Vec<Spawned>>>,
+    /// What a process reports once it runs with `--mesh`.
+    mesh: Option<scene::MeshCfg>,
+    /// The sessions a process lists.
+    sessions: Vec<scene::SessionCfg>,
+    /// Film time at the end of the last advanced frame, in seconds.
+    clock: f64,
+}
+
+/// A scripted agent process the app connected to: the app's requests arrive
+/// on `requests`, replies go out as inbound messages. It answers only once
+/// `restart_delay` seconds have passed since it was started, which is how
+/// long a restart takes on screen.
+struct Spawned {
+    command: String,
+    requests: async_channel::Receiver<String>,
+    incoming: async_channel::Sender<Inbound>,
+    /// Film time the process was first seen, in seconds.
+    born: Option<f64>,
+    held: Vec<serde_json::Value>,
 }
 
 /// The fixture agent's end of the connection.
@@ -157,6 +181,18 @@ fn build_store(
                 if let Some(title) = &world.agent_title {
                     rt.agent_title = Some(title.clone());
                 }
+                if let Some(command) = &world.process {
+                    // The bundled local agent, without mesh: the Mesh page
+                    // offers to turn it on.
+                    rt.capabilities = Some(json!({ "methods": [], "features": { "mesh": false } }));
+                    let name = world.agent_title.clone().unwrap_or_else(|| "qmtcode".into());
+                    store.mesh_switch = crate::store::mesh_toggle::MeshSwitch::new(true);
+                    store.configs[0].name = name;
+                    store.configs[0].endpoint = crate::store::Endpoint::Process {
+                        command: command.clone(),
+                    };
+                }
+                let rt = store.runtime_mut_for_test(AGENT);
                 rt.sessions = world
                     .sessions
                     .iter()
@@ -263,15 +299,52 @@ fn open(resolved: &Resolved) -> Film {
         )
     });
     let has_session = scene.world.session.is_some();
+    let page = scene.world.page.map(|page| match page {
+        PageName::Start => Page::Start,
+        PageName::Sessions => Page::Sessions,
+        PageName::Agents => Page::Agents,
+        PageName::Mesh => Page::Mesh,
+        PageName::Settings => Page::Settings,
+    });
     cx.update_window(main, |_, window, cx| {
         app.update(cx, |app, cx| {
             app.apply_theme(window, cx);
             if has_session {
                 app.show_session_for_test(window, cx);
             }
+            // The session stays open behind the page.
+            if let Some(page) = page {
+                app.show_page_for_test(page, cx);
+            }
         });
     })
     .expect("show the session");
+    // A restart of the bundled agent reaches a scripted process, never a
+    // real `qmtcode`.
+    let processes: Rc<RefCell<Vec<Spawned>>> = Rc::default();
+    if resolved.scene.world.process.is_some() {
+        let spawned = processes.clone();
+        crate::transport::fake::install(move |target| {
+            let TransportTarget::Command { command_line, .. } = target else {
+                return None;
+            };
+            let (out_tx, requests) = async_channel::unbounded::<String>();
+            let (incoming, in_rx) = async_channel::unbounded::<Inbound>();
+            spawned.borrow_mut().push(Spawned {
+                command: command_line.clone(),
+                requests,
+                incoming,
+                born: None,
+                held: Vec::new(),
+            });
+            Some(Connection {
+                outgoing: out_tx,
+                incoming: in_rx,
+                pid: Some(4242),
+                exit: None,
+            })
+        });
+    }
     let host = resolved
         .uses_panel()
         .then(|| cx.update(|cx| QuickHost::install(store.clone(), Some((main, app.clone())), cx)));
@@ -281,6 +354,10 @@ fn open(resolved: &Resolved) -> Film {
         main,
         host,
         link,
+        processes,
+        mesh: scene.world.mesh.clone(),
+        sessions: scene.world.sessions.clone(),
+        clock: 0.0,
     }
 }
 
@@ -314,11 +391,51 @@ impl Film {
         }
     }
 
+    /// Answer what the app asked the scripted processes it started. A
+    /// process holds its answers until its restart delay has passed. Whether
+    /// anything was answered.
+    fn answer_processes(&mut self) -> bool {
+        let delay = self.mesh.as_ref().map_or(0.0, |m| m.restart_delay);
+        let mut answered = false;
+        let now = self.clock;
+        for process in self.processes.borrow_mut().iter_mut() {
+            let born = *process.born.get_or_insert(now);
+            while let Ok(text) = process.requests.try_recv() {
+                process
+                    .held
+                    .push(serde_json::from_str(&text).expect("a JSON request"));
+            }
+            if now + 1e-9 < born + delay {
+                continue;
+            }
+            for request in std::mem::take(&mut process.held) {
+                // Notifications (no id) get no answer.
+                if request.get("id").is_none() {
+                    continue;
+                }
+                let result = agent::process_answer(
+                    &process.command,
+                    self.mesh.as_ref(),
+                    &self.sessions,
+                    &request,
+                );
+                let reply = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result });
+                let _ = process.incoming.try_send(Inbound::Message(reply.to_string()));
+                answered = true;
+            }
+        }
+        answered
+    }
+
     /// Answer what the app asked the fake agent since the last call.
     fn answer_requests(&mut self) {
         loop {
             self.cx.run_until_parked();
+            let processed = self.answer_processes();
             let Some(link) = self.link.as_mut() else {
+                if processed {
+                    continue;
+                }
                 return;
             };
             let requests: Vec<serde_json::Value> =
@@ -326,6 +443,9 @@ impl Film {
                     .map(|text| serde_json::from_str(&text).expect("a JSON request"))
                     .collect();
             if requests.is_empty() {
+                if processed {
+                    continue;
+                }
                 return;
             }
             for request in requests {
@@ -348,6 +468,7 @@ impl Film {
         let from = n * 1_000_000_000 / fps;
         let to = (n + 1) * 1_000_000_000 / fps;
         self.cx.advance_clock(Duration::from_nanos(to - from));
+        self.clock = (n + 1) as f64 / fps as f64;
         self.answer_requests();
     }
 
@@ -796,6 +917,7 @@ fn apply_step(
         Action::Click(target) | Action::Hover(target) => {
             let click = matches!(step.action, Action::Click(_));
             event.kind = if click { "click" } else { "hover" }.into();
+            event.no_zoom = click && !step.zoom;
             let (rect, placement) = resolve(film, target);
             event = place_event(event, target, rect, placement);
             let handle = film.handle_of(step.window);

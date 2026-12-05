@@ -76,6 +76,19 @@ const SIDEBAR_W: f32 = 252.;
 /// Width of the collapsed sidebar rail.
 const RAIL_W: f32 = 56.;
 
+/// `row` as the film harness finds it by element id (the sidebar's Mesh
+/// entry, which a clip clicks).
+#[cfg(test)]
+fn findable(row: Stateful<Div>) -> impl IntoElement {
+    use gpui_kit::test::TestSupportExt as _;
+    row.test_support()
+}
+
+#[cfg(not(test))]
+fn findable(row: Stateful<Div>) -> Stateful<Div> {
+    row
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Start,
@@ -696,6 +709,12 @@ impl QmtApp {
             .update(cx, |pane, cx| pane.focus_composer(window, cx));
     }
 
+    /// `page` as the sidebar opens it (the film harness).
+    #[cfg(test)]
+    pub(crate) fn show_page_for_test(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.go(page, cx);
+    }
+
     fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         // Going somewhere gives up on a session still to be opened.
         self.abandon_pending_open();
@@ -1230,7 +1249,7 @@ impl QmtApp {
                         &p,
                         cx,
                     ))
-                    .child(self.nav_item(
+                    .child(findable(self.nav_item(
                         Page::Mesh,
                         IconName::Network,
                         "Mesh",
@@ -1243,7 +1262,7 @@ impl QmtApp {
                         }),
                         &p,
                         cx,
-                    ))
+                    )))
                     .child(self.nav_item(
                         Page::Automations,
                         IconName::CalendarClock,
