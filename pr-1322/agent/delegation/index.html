@@ -2927,7 +2927,13 @@ mesh. The peer is not contacted when the member is added:</p>
 <li>a local member's <code>repository_knowledge</code> has an unknown key (only <code>delivery</code> is accepted,
   with <code>orientation</code>, <code>index_context</code>, <code>max_cards</code>, <code>max_tokens</code> and <code>max_bytes</code>);</li>
 <li>a <code>system</code> part names a file. The runtime does not read files on a client's behalf;
-  send the prompt text instead.</li>
+  send the prompt text instead;</li>
+<li>a local member has <code>vars</code>, literal values included. Only the loaded configuration
+  declares <a href="../configuration/#template-variables-agentvars">template variables</a>, so a
+  client can neither declare a var nor make the runtime read a file, an environment
+  variable or a command's output for it. The error names the member. A member added this
+  way, like a <code>.agents</code> profile, sees none of the configuration's <code>[agent.vars]</code>:
+  <code>{{ vars.x }}</code> in its system prompt renders as empty text.</li>
 </ul>
 <p><code>${VAR}</code> in <code>api_key</code> is <strong>not</strong> expanded for members added this way, so a client
 cannot send an environment secret to an endpoint it chose.</p>
