@@ -17,6 +17,7 @@ pub(crate) use std::time::Instant;
 #[cfg(target_family = "wasm")]
 pub(crate) use web_time::Instant;
 
+pub(crate) mod ansi;
 pub(crate) mod commands;
 #[cfg(test)]
 mod golden;
@@ -24,11 +25,15 @@ pub(crate) mod open;
 mod overlay;
 pub mod patch;
 mod projection;
+pub(crate) mod result_view;
 mod view;
 #[cfg(test)]
 mod view_tests;
+pub(crate) mod worktree_reply;
 
 use projection::Projection;
+use result_view::{ArgsView, ResultView};
+use std::sync::Arc;
 pub use view::next_client_id;
 
 #[derive(Clone, Debug)]
@@ -244,9 +249,14 @@ pub struct ToolCall {
     pub status: String,
     pub input: Option<Value>,
     /// The result text; written through [`ToolCall::set_output`] so the
-    /// facts derived from it are computed once, never per frame.
+    /// view derived from it is computed once, never per frame.
     output: String,
-    facts: OutputFacts,
+    /// What the card shows of `output` (design D1); shared, so changing
+    /// one call of a work group does not copy a large result.
+    view: Arc<ResultView>,
+    /// What the card shows of `input`; written through
+    /// [`ToolCall::set_input`].
+    args: Arc<ArgsView>,
     /// A windowed load shortened the result: its full size in bytes.
     /// `session/toolContent` returns the complete text.
     pub truncated_result: Option<u64>,
@@ -275,6 +285,20 @@ pub(crate) fn next_call_uid() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// `word` as one POSIX shell word: as it is when it needs no quoting, else
+/// in single quotes (a `'` inside closes, escapes and reopens them).
+fn shell_quote(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-./=:,+@%".contains(c));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
 /// Line counts of a diff: (added, removed).
 pub fn diff_stats(d: &Diff) -> (usize, usize) {
     patch::diff_counts(d)
@@ -286,45 +310,6 @@ pub enum ContentFetch {
     /// The part being fetched: `result` or `arguments`.
     Loading(&'static str),
     Failed(String),
-}
-
-/// What rendering needs from a tool result, derived once per change: shell
-/// results are JSON (`stdout`, `stderr`, `exit_code`).
-#[derive(Clone, Debug, Default)]
-struct OutputFacts {
-    /// stdout + stderr (+ exit code) of a shell JSON result; `None`: the
-    /// output shows as it is.
-    pretty: Option<String>,
-    exit: Option<i64>,
-}
-
-impl OutputFacts {
-    fn of(output: &str) -> Self {
-        let trimmed = output.trim();
-        if !trimmed.starts_with('{') {
-            return Self::default();
-        }
-        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
-            return Self::default();
-        };
-        let exit = v.get("exit_code").and_then(Value::as_i64);
-        let out = v.get("stdout").and_then(Value::as_str);
-        let err = v.get("stderr").and_then(Value::as_str);
-        let pretty = (out.is_some() || err.is_some()).then(|| {
-            let mut text = out.unwrap_or_default().trim_end().to_string();
-            if let Some(err) = err.filter(|e| !e.trim().is_empty()) {
-                if !text.is_empty() {
-                    text.push('\n');
-                }
-                text.push_str(err.trim_end());
-            }
-            if let Some(code) = exit.filter(|c| *c != 0) {
-                text.push_str(&format!("\n[exit code {code}]"));
-            }
-            text
-        });
-        Self { pretty, exit }
-    }
 }
 
 impl ToolCall {
@@ -339,9 +324,30 @@ impl ToolCall {
         &self.output
     }
 
+    /// Stores the result and derives its view, once. Set `title`, `kind` and
+    /// `status` first: they break ties between shapes.
     pub fn set_output(&mut self, output: String) {
-        self.facts = OutputFacts::of(&output);
+        self.view = Arc::new(ResultView::of(
+            &self.name(),
+            &self.kind,
+            self.failed(),
+            &output,
+        ));
         self.output = output;
+    }
+
+    /// Stores the arguments and derives their view, once.
+    pub fn set_input(&mut self, input: Option<Value>) {
+        self.args = Arc::new(ArgsView::of(input.as_ref()));
+        self.input = input;
+    }
+
+    pub fn view(&self) -> &ResultView {
+        &self.view
+    }
+
+    pub fn args(&self) -> &ArgsView {
+        &self.args
     }
 
     #[cfg(test)]
@@ -375,16 +381,25 @@ impl ToolCall {
 
     /// Exit code of a shell result, when the output is the usual JSON envelope.
     pub fn exit_code(&self) -> Option<i64> {
-        self.facts.exit
+        self.view.exit()
     }
 
-    /// Full shell command (all lines), when there is one.
+    /// Full shell command (all lines), when there is one. A call with an
+    /// argument vector (`args`) runs `command` with those arguments, not a
+    /// shell script: they follow it, each quoted for the shell so its
+    /// boundaries survive a copy and paste.
     pub fn command(&self) -> Option<String> {
-        self.input
-            .as_ref()?
-            .get("command")?
-            .as_str()
-            .map(str::to_owned)
+        let input = self.input.as_ref()?;
+        let command = input.get("command")?.as_str()?;
+        let Some(args) = input.get("args").and_then(Value::as_array) else {
+            return Some(command.to_owned());
+        };
+        let mut line = shell_quote(command);
+        for arg in args.iter().filter_map(Value::as_str) {
+            line.push(' ');
+            line.push_str(&shell_quote(arg));
+        }
+        Some(line)
     }
 
     /// The most telling argument: command, path, pattern, …
@@ -420,11 +435,6 @@ impl ToolCall {
         } else {
             text.chars().take(160).collect()
         }
-    }
-
-    /// Output prettified: shell JSON results become stdout + stderr.
-    pub fn pretty_output(&self) -> &str {
-        self.facts.pretty.as_deref().unwrap_or(&self.output)
     }
 }
 
@@ -564,6 +574,9 @@ pub enum ItemKind {
         /// error; empty while `Running`.
         output: String,
         state: CommandState,
+        /// The reply of a successful `/worktree` command as a card (design
+        /// D8); `output` stays the text Copy puts on the clipboard.
+        reply: Option<Arc<worktree_reply::WorktreeReply>>,
     },
 }
 
@@ -1365,6 +1378,37 @@ pub(crate) mod undo_tests {
         ] }));
         assert_eq!(frames.len(), 2);
         assert!(frames[1].restore_failed);
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::ToolCall;
+    use serde_json::json;
+
+    fn command(input: serde_json::Value) -> Option<String> {
+        let mut call = ToolCall::default();
+        call.set_input(Some(input));
+        call.command()
+    }
+
+    // A shell script is shown as sent; an argument vector follows its
+    // program, each argument one shell word.
+    #[test]
+    fn command_of_a_script_and_of_an_argument_vector() {
+        assert_eq!(
+            command(json!({"command": "cargo test | tail -n 5"})).as_deref(),
+            Some("cargo test | tail -n 5")
+        );
+        assert_eq!(
+            command(json!({"command": "echo", "args": ["hello world", "it's", "", "-n", "a=b"]}))
+                .as_deref(),
+            Some(r#"echo 'hello world' 'it'\''s' '' -n a=b"#)
+        );
+        assert_eq!(
+            command(json!({"command": "/bin/my tool", "args": []})).as_deref(),
+            Some("'/bin/my tool'")
+        );
     }
 }
 

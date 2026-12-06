@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use super::commands::{CommandTraits, recognise};
 use super::overlay::{Notice, Overlay};
+use super::worktree_reply::WorktreeReply;
 use super::{
     CommandState, Compaction, CompactionStatus, ContentFetch, Diff, Item, ItemKind, PendingInput,
     PlanEntry, Thought, ToolCall, UndoFrame, UserCommand, WorkEntry, content_text, diff_stats,
@@ -686,6 +687,19 @@ fn project_turn(
             }
             EntryKind::CommandReply(reply) => {
                 work.flush(&mut rows);
+                // A successful /worktree reply is decoded once, for its card.
+                let card = reply
+                    .code
+                    .is_none()
+                    .then(|| match reply.slash_command.name.as_str() {
+                        "worktree" => {
+                            WorktreeReply::decode(&reply.slash_command.arguments, &reply.text)
+                        }
+                        // Any other JSON reply shows coloured.
+                        _ => WorktreeReply::json(&reply.text),
+                    })
+                    .flatten()
+                    .map(Arc::new);
                 rows.push(Item {
                     key: entry.id.clone(),
                     rev: entry.revision,
@@ -698,6 +712,7 @@ fn project_turn(
                         } else {
                             CommandState::Done
                         },
+                        reply: card,
                     },
                 });
             }
@@ -768,9 +783,15 @@ fn tool_call(
     built.uid = super::next_call_uid();
     built.fetch = fetch.cloned();
     if interrupted {
+        let was_failed = built.failed();
         built.status = "failed".into();
         if built.output().is_empty() {
             built.set_output("Run ended before a tool result was recorded.".into());
+        } else if !was_failed {
+            // A failed call's view is its error text: derive it again now
+            // that the call failed.
+            let output = built.output().to_owned();
+            built.set_output(output);
         }
     }
     let call = Arc::new(built);
@@ -791,13 +812,13 @@ fn build_tool_call(entry: &ToolCallEntry) -> ToolCall {
         title: entry.title.clone(),
         kind: entry.kind.clone(),
         status: entry.status.clone(),
-        input: entry.raw_input.clone().filter(|v| !v.is_null()),
         truncated_result: entry.result_full_bytes,
         truncated_args: entry.arguments_full_bytes,
         child_session: entry.child_session_id.clone(),
         delegation_stage: entry.delegation_stage.clone(),
         ..ToolCall::new(&entry.tool_call_id)
     };
+    call.set_input(entry.raw_input.clone().filter(|v| !v.is_null()));
     // The agent's raw output is the result; the core also writes the full
     // content fetched after a truncated load there (`ToolContent`), while the
     // ACP content keeps the prefix. Content text is the fallback.
@@ -917,6 +938,7 @@ fn pending_command_row(
             arguments: rest[word.len()..].trim().to_owned(),
             output,
             state,
+            reply: None,
         },
     })
 }
@@ -1087,6 +1109,27 @@ mod tests {
             replayed: false,
             at_ms: 0,
         }
+    }
+
+    // desktop-tool-results / Failed calls lead with the error: a call the
+    // run interrupted is failed, so its partial result is its error text.
+    #[test]
+    fn interrupted_call_shows_its_output_as_text() {
+        let entry: ToolCallEntry = serde_json::from_value(json!({
+            "toolCallId": "t1", "title": "mcp_x_get", "kind": "other",
+            "status": "in_progress", "rawInput": null,
+            "rawOutput": "{\"partial\": true}", "content": [],
+            "resultFullBytes": null, "argumentsFullBytes": null,
+            "childSessionId": null
+        }))
+        .unwrap();
+        let mut cache = HashMap::new();
+        let call = tool_call(&mut cache, "e1", 1, true, None, &entry);
+        assert!(call.failed());
+        assert!(matches!(
+            call.view(),
+            super::super::result_view::ResultView::Text(t) if t.text == "{\"partial\": true}"
+        ));
     }
 
     fn with_run(mut update: Value, run: Option<&str>) -> Value {
@@ -1643,7 +1686,19 @@ mod tests {
                     arguments,
                     output,
                     state,
+                    ..
                 } => Some((name.clone(), arguments.clone(), output.clone(), *state)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The decoded reply of every command row.
+    fn replies(p: &Projection) -> Vec<Option<super::WorktreeReply>> {
+        p.items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                ItemKind::Command { reply, .. } => Some(reply.as_deref().cloned()),
                 _ => None,
             })
             .collect()
@@ -1680,6 +1735,23 @@ mod tests {
         );
         assert!(user_rows(&p).is_empty(), "no prompt bubble");
         assert!(!has_agent_row(&p), "no assistant reply");
+        // Not the shape of a list reply: coloured JSON, not a table.
+        assert!(matches!(
+            replies(&p)[0],
+            Some(super::WorktreeReply::Json(_))
+        ));
+        // The reply `WorktreeListResponse` serialises is a list.
+        let mut real = Projection::new("s1");
+        real.feed(&[command_reply(
+            "worktree",
+            "list",
+            None,
+            r#"{"workspaces":[{"workspace_id":"w1","project":"p","checkout_path":"/w","branch":"qmt/a","lifecycle":"ready"}]}"#,
+            None,
+        )]);
+        assert!(
+            matches!(&replies(&real)[0], Some(super::WorktreeReply::List(all)) if all.len() == 1)
+        );
     }
 
     #[test]
@@ -1706,6 +1778,7 @@ mod tests {
             )]
         );
         assert!(user_rows(&p).is_empty());
+        assert_eq!(replies(&p), vec![None], "a refusal keeps its text");
     }
 
     #[test]
@@ -1728,7 +1801,35 @@ mod tests {
         )]);
         assert_eq!(command_rows(&reloaded).len(), 1);
         assert_eq!(command_rows(&reloaded), command_rows(&live_view));
+        assert_eq!(replies(&reloaded), replies(&live_view));
         assert!(!has_agent_row(&reloaded));
+    }
+
+    // desktop-worktree-replies / Publish after reload
+    #[test]
+    fn publish_after_reload() {
+        let text = r#"{"workspace_id":"w","checkout_path":"/w","branch":"qmt/a","baseline_includes_uncommitted_edits":false,"integration_warning":"Careful.","result":{"baseline_commit":"aaa","result_commit":"0123456789abcdef","captured_at":"t","changed_paths":[{"path":"src/a.rs","kind":"added"}]}}"#;
+        let mut live_view = Projection::new("s1");
+        live_view.feed(&[
+            catalog(&[("worktree", Some("action"))]),
+            sending_text("c1", "/worktree publish"),
+            command_reply("worktree", "publish", Some("c1"), text, None),
+        ]);
+        let mut reloaded = Projection::new("s1");
+        reloaded.feed(&[snapshot(
+            vec![history_event(
+                1,
+                "worktree_command_completed",
+                json!({ "id": "c1", "command": "publish", "text": text,
+                        "slash_command": record("worktree", "publish", "builtin", "action") }),
+            )],
+            json!({}),
+        )]);
+        let live = replies(&live_view);
+        assert!(
+            matches!(&live[0], Some(super::WorktreeReply::Publish(r)) if r.warnings == ["Careful."])
+        );
+        assert_eq!(replies(&reloaded), live);
     }
 
     #[test]
@@ -1770,6 +1871,7 @@ mod tests {
             )]
         );
         assert!(user_rows(&p).is_empty());
+        assert_eq!(replies(&p), vec![None], "plain text has no card");
     }
 
     #[test]

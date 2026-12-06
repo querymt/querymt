@@ -1,1 +1,1 @@
-Command { name: "compact", arguments: "keep the plan", output: "", state: "running" }
+Command { name: "compact", arguments: "keep the plan", output: "", state: "running", reply: None }

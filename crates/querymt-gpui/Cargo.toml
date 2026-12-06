@@ -48,6 +48,8 @@ base64.workspace = true
 # line counts of every change, and `apply` to compose successive edits of one
 # file (src/session/patch.rs).
 diffy = "0.5"
+# Terminal escape sequences in shell and tool output (src/session/ansi.rs).
+anstyle-parse = "1"
 qrcode = { version = "0.14", default-features = false }
 # Already built for gpui-kit's TextView; used to turn markdown into plain text.
 markdown = "1.0.0"

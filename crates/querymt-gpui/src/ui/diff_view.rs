@@ -27,6 +27,7 @@ use super::session_pane::SessionPane;
 use super::session_view::workspace_relative;
 use crate::highlight::highlight_code;
 use crate::session::patch::TurnPatch;
+use crate::session::result_view::ResultView;
 use crate::store::DiffLayout;
 use crate::theme::Palette;
 
@@ -374,12 +375,22 @@ fn parse(patch: &TurnPatch, cwd: &str) -> Parsed {
             let parsed = match DiffFile::parse(&section.text) {
                 Ok(parsed) => parsed,
                 Err(err) => {
-                    tracing::warn!(%err, path = %file.path, "diff section did not parse");
+                    tracing::warn!(
+                        %err,
+                        path = %file.path,
+                        section = %section.key,
+                        "diff section did not parse"
+                    );
                     continue;
                 }
             };
             for diff in parsed {
-                let key: SharedString = section.key.clone().into();
+                // The viewer names a file by the path in its patch headers:
+                // the section key for patches the app builds, the printed
+                // path for a patch a tool printed (`patch::from_unified`).
+                // Metadata is looked up by that name (`card_height`,
+                // `render_header`), so it is stored by it too.
+                let key: SharedString = diff.path().clone();
                 if language.is_none() {
                     plain.push(key.clone());
                 }
@@ -769,7 +780,12 @@ impl SessionPane {
                 .get(&call.id)
                 .is_none_or(|v| v.signature != signature);
             if fresh {
-                let patch = TurnPatch::build(&cwd, [&*call]);
+                // An edit builds its patch from the call; a tool that printed
+                // a patch (`git diff`) has it prepared in its result view.
+                let patch = match call.view() {
+                    ResultView::Patch(patch) if call.diffs.is_empty() => patch.clone(),
+                    _ => TurnPatch::build(&cwd, [&*call]),
+                };
                 match self.diff_cards.get_mut(&call.id) {
                     Some(v) => v.set_patch(&patch, signature, &cwd, cx),
                     None => {
@@ -821,6 +837,30 @@ mod tests {
         assert_eq!(headers[key(0)].path, "src/a.rs");
         // Outside the workspace: unchanged.
         assert_eq!(headers[key(1)].path, "/elsewhere/b.rs");
+    }
+
+    // A patch a tool printed keeps its own headers, so the viewer names the
+    // file by the printed path: its rows and header are found by that name,
+    // and an expanded card has room for its changed rows.
+    #[test]
+    fn rows_of_a_printed_patch_are_found() {
+        let text = "diff --git a/src/a.rs b/src/a.rs\n\
+                    --- a/src/a.rs\n\
+                    +++ b/src/a.rs\n\
+                    @@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n";
+        let patch = crate::session::patch::from_unified(text).expect("a patch");
+        let super::Parsed {
+            files,
+            headers,
+            rows,
+            ..
+        } = parse(&patch, "");
+        assert_eq!(files.len(), 1);
+        let name = files[0].path();
+        assert_eq!(name.as_ref(), "src/a.rs");
+        assert_eq!(headers[name].path, "src/a.rs");
+        let rows = rows.get(name).expect("rows by the viewer's name");
+        assert_eq!((rows.bars, rows.unified, rows.split), (1, 4, 3));
     }
 
     // A viewer folds only when it shows whole-file text: the kit's context

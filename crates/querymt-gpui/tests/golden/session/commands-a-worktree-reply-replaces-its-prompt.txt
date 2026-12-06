@@ -1,2 +1,2 @@
-Command { name: "worktree", arguments: "list", output: "{\n  \"worktrees\": []\n}", state: "done" }
-Command { name: "worktree", arguments: "archive", output: "Owner is busy.", state: "failed" }
+Command { name: "worktree", arguments: "list", output: "{\n  \"worktrees\": []\n}", state: "done", reply: Some("Json(Object {\"worktrees\": Array []})") }
+Command { name: "worktree", arguments: "archive", output: "Owner is busy.", state: "failed", reply: None }

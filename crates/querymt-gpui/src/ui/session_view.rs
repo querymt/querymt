@@ -24,6 +24,8 @@ use gpui_kit::component::{Selectable as _, Sizable as _, StyledExt as _, h_flex,
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+mod tool_cards;
+
 use super::connectors::oauth_flow_box;
 use super::kit;
 use super::kit::ButtonExt as _;
@@ -33,6 +35,8 @@ use super::session_pane::{Blocked, SessionPane, SessionPaneEvent};
 use super::start::{mode_tone, toolbar_button};
 use crate::session::commands::{CommandTraits, recognise};
 use crate::session::open::{Delivery, ReconnectOrigin, SessionKey};
+use crate::session::result_view::ResultView;
+use crate::session::worktree_reply::WorktreeReply;
 use crate::session::{
     COMPACTING_LABEL, CommandState, Compaction, CompactionStatus, Item, ItemKind, SelectOption,
     SessionView, Thought, ToolCall, UserAttachment, WorkEntry,
@@ -484,6 +488,8 @@ struct RenderCtx {
     /// to its diff, at most the density's diff block. Part of the row
     /// signature, so a card that changes height is measured again.
     diff_card_h: HashMap<String, Pixels>,
+    /// Trees of the expanded large-JSON results, by tool call id.
+    result_trees: HashMap<String, Entity<gpui_kit::component::tree::TreeState>>,
     /// Workspace of the session: paths inside it are shown relative.
     cwd: String,
     /// Items that close a turn → message id of that turn's user prompt.
@@ -857,12 +863,8 @@ const WEB_TOOLS: [&str; 2] = ["browse", "web_fetch"];
 const TASK_TOOLS: [&str; 3] = ["create_task", "todowrite", "todoread"];
 
 fn strip_run(value: &str) -> String {
-    let lower = value.trim().to_lowercase();
-    lower
-        .strip_prefix("run ")
-        .unwrap_or(&lower)
-        .trim()
-        .to_string()
+    // The same rule the result parser uses to tell a shell call.
+    crate::session::result_view::strip_run(value)
 }
 
 /// Name used for the label and icon: the ACP kind, unless it is `other` or an
@@ -902,27 +904,7 @@ fn is_delegate(name: &str) -> bool {
 
 /// `mcp_foo-bar.baz` → `Foo bar baz`.
 fn humanize_tool_name(value: &str) -> String {
-    // Same steps as the desktop: drop `mcp` / `run ` prefixes, separators to spaces.
-    let mut s = value.trim();
-    if s.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("mcp")) {
-        s = &s[3..];
-        s = s.strip_prefix(['_', ':', '.', '/', '-']).unwrap_or(s);
-    }
-    if s.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("run"))
-        && s[3..].starts_with(char::is_whitespace)
-    {
-        s = s[3..].trim_start();
-    }
-    let words: Vec<&str> = s
-        .split(|c: char| matches!(c, '_' | '.' | ':' | '/' | '-') || c.is_whitespace())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let joined = words.join(" ");
-    let mut chars = joined.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => "Tool call".into(),
-    }
+    crate::session::result_view::humanize(value)
 }
 
 fn tool_label(call: &ToolCall) -> String {
@@ -1524,44 +1506,6 @@ fn code_block(text: String, p: &Palette, mono: &SharedString, scale: f32) -> Div
         .child(text)
 }
 
-/// `Parameters` / `Result` block with a header and copy button.
-fn detail_section(
-    id: impl Into<ElementId>,
-    title: &'static str,
-    text: String,
-    danger: bool,
-    rc: &RenderCtx,
-) -> Div {
-    let p = &rc.p;
-    let copy = text.clone();
-    v_flex()
-        .gap_1()
-        .child(
-            h_flex()
-                .justify_between()
-                .text_xs()
-                .font_semibold()
-                .text_color(p.dim)
-                .child(title)
-                .child(
-                    kit::icon_button(id, IconName::Copy, "Copy")
-                        .xsmall()
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                        }),
-                ),
-        )
-        .child(
-            code_block(
-                clipped(&text, rc.density.output_lines()),
-                p,
-                &rc.mono,
-                rc.mono_scale,
-            )
-            .when(danger, |el| el.text_color(p.danger)),
-        )
-}
-
 /// Height of each edit card's viewer: fitted to its diff, at most the
 /// density's diff block, which then scrolls.
 fn diff_card_heights(
@@ -1613,6 +1557,7 @@ fn render_diff_card(call: &ToolCall, rc: &RenderCtx) -> Div {
 /// failed skill results keep the generic parameters/error view.
 fn attaches_to_header(call: &ToolCall) -> bool {
     !call.diffs.is_empty()
+        || (matches!(call.view(), ResultView::Patch(_)) && !call.failed())
         || is_shell(call)
         || is_read(call)
         || is_fetch(call)
@@ -2048,8 +1993,11 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
     {
         return render_delegate_content(call, &brief, rc);
     }
-    let output = call.pretty_output();
+    let output = call.output();
     let body = v_flex().w_full();
+    if matches!(call.view(), ResultView::Patch(_)) && !call.failed() {
+        return body.child(render_diff_card(call, rc));
+    }
     if !call.diffs.is_empty() {
         return body.child(render_diff_card(call, rc)).when(
             call.failed() && !output.trim().is_empty(),
@@ -2068,38 +2016,14 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
     }
     if is_shell(call) {
         // The header shows the command truncated; the full one heads the output.
-        let cmd = call.command().unwrap_or_default();
-        return body
-            .when(!cmd.is_empty(), |el| {
-                el.child(card_heading("$", cmd, p, &rc.mono, rc.mono_scale))
-            })
-            .child(if output.trim().is_empty() {
-                flat_note(
-                    if call.running() {
-                        "Waiting for output…"
-                    } else {
-                        "No output."
-                    },
-                    p,
-                )
-                .into_any_element()
-            } else {
-                let (text, more) =
-                    clipped_with_more(&call.id, output, rc.density.output_lines(), rc);
-                let block = flat_block(text, p, &rc.mono, rc.mono_scale)
-                    .when(call.failed(), |el| el.text_color(p.danger));
-                v_flex()
-                    .w_full()
-                    .child(scroll_area(
-                        format!("term-{}", call.id),
-                        rc.density.terminal_block_h(),
-                        ScrollbarAxis::Vertical,
-                        block,
-                        rc,
-                    ))
-                    .children(more)
-                    .into_any_element()
-            });
+        return match call.view() {
+            ResultView::Shell(shell) => tool_cards::shell_card(call, shell, rc),
+            // No envelope: a result that is not the shell's JSON, or an
+            // error, as text.
+            _ => body
+                .children(tool_cards::shell_heading(call, rc))
+                .child(shell_plain(call, rc)),
+        };
     }
     if is_fetch(call) {
         // The URL is the (clickable) row header; the parameters only repeat
@@ -2180,43 +2104,47 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
     ))
 }
 
-/// Expanded content of any other tool call: raw parameters + result.
-fn tool_content(call: &ToolCall, rc: &RenderCtx) -> Div {
+/// A shell call's result that is not the JSON envelope (an error, or a
+/// result of an older agent): its text, coloured by the terminal sequences.
+fn shell_plain(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
-    let output = call.pretty_output();
-    let input = call
-        .input
-        .as_ref()
-        .map(|v| serde_json::to_string_pretty(v).unwrap_or_default())
-        .unwrap_or_default();
-    let has_input = !input.is_empty() && input != "{}" && input != "null";
-    let output_empty = output.trim().is_empty();
-    let body = v_flex().gap_2();
-    body.when(has_input, |el| {
-        el.child(detail_section(
-            SharedString::from(format!("cp-in-{}", call.id)),
-            "Parameters",
-            input,
-            false,
+    // A view other than text (a result the parser shaped before the call
+    // was known as a shell call) still shows its output, as text.
+    let parsed;
+    let text = match call.view() {
+        ResultView::Text(text) => text,
+        _ => {
+            parsed = crate::session::ansi::StyledText::parse(call.output());
+            &parsed
+        }
+    };
+    if text.is_empty() {
+        return flat_note(
+            if call.running() {
+                "Waiting for output…"
+            } else {
+                "No output."
+            },
+            p,
+        )
+        .into_any_element();
+    }
+    let max = rc.density.output_lines();
+    let cap = line_cap(&call.id, max, rc);
+    let block = flat_frame(p, &rc.mono, rc.mono_scale)
+        .when(call.failed(), |el| el.text_color(p.danger))
+        .children((0..text.line_count().min(cap)).map(|ix| tool_cards::ansi_line(text, ix, p)));
+    v_flex()
+        .w_full()
+        .child(scroll_area(
+            format!("term-{}", call.id),
+            rc.density.terminal_block_h(),
+            ScrollbarAxis::Vertical,
+            block,
             rc,
         ))
-    })
-    .when(!output_empty, |el| {
-        el.child(detail_section(
-            SharedString::from(format!("cp-out-{}", call.id)),
-            if call.failed() { "Error" } else { "Result" },
-            output.to_string(),
-            call.failed(),
-            rc,
-        ))
-    })
-    .when(!has_input && output_empty, |el| {
-        el.child(div().text_xs().text_color(p.dim).child(if call.running() {
-            "Running…"
-        } else {
-            "No output."
-        }))
-    })
+        .children(more_lines(&call.id, text.line_count(), max, rc))
+        .into_any_element()
 }
 
 /// `expanded` key of a user message's front-matter panel.
@@ -2295,7 +2223,8 @@ fn toggle_expanded(weak: &WeakEntity<SessionPane>, key: String, cx: &mut App) {
     });
 }
 
-/// Left-bordered, indented detail area under a work row (desktop `.session-tool-content`).
+/// Left-bordered, indented detail area under a reasoning row (desktop
+/// `.session-tool-content`).
 fn detail_well(p: &Palette) -> Div {
     div()
         .ml(px(28.))
@@ -2320,6 +2249,13 @@ fn dock_fill(p: &Palette, glass: bool) -> (Hsla, Option<Hsla>) {
     }
 }
 
+/// Detail area of an open tool row whose card is not attached to its header
+/// (search, paths, JSON, MCP results, …). It is flush with the row, like an
+/// attached card, rather than indented like the reasoning `detail_well`.
+fn tool_detail() -> Div {
+    div().w_full().mt_1().mb_2()
+}
+
 /// Frame of an attached tool card, and the card's **only fill**.
 ///
 /// Over a translucent palette (the quick panel over a material) every layer
@@ -2342,13 +2278,8 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
     let hover = p.card_hover.opacity(0.55);
     let open = rc.expanded.contains(&call.id);
-    let output = call.pretty_output();
-    let expandable = !call.diffs.is_empty()
-        || !output.trim().is_empty()
-        || call
-            .input
-            .as_ref()
-            .is_some_and(|v| !v.is_null() && v != &serde_json::json!({}));
+    let expandable =
+        !call.diffs.is_empty() || !call.output().trim().is_empty() || !call.args().rows.is_empty();
     let status: AnyElement = if call.running() {
         kit::spinner(
             SharedString::from(format!("tspin-{}", call.id)),
@@ -2460,11 +2391,15 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
             )
         })
         .when_some(exit, |el, code| {
-            el.child(if code == 0 {
-                kit::chip("exit 0", p)
-            } else {
-                kit::tone_chip(format!("exit {code}"), p.danger)
-            })
+            let selector = format!("tool-exit-{}", call.id);
+            el.child(
+                if code == 0 {
+                    kit::chip("exit 0", p)
+                } else {
+                    kit::tone_chip(format!("exit {code}"), p.danger)
+                }
+                .debug_selector(move || selector),
+            )
         })
         // The delegate's name lives only here (desktop session pill); once the
         // child session is known, the pill opens it.
@@ -2545,13 +2480,13 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     v_flex()
         .when(rc.density.is_compact(), |el| el.items_start())
         .child(row)
+        .when(!open, |el| el.children(tool_cards::shell_preview(call, rc)))
         .when(open && expandable, |el| {
             el.child(
-                detail_well(p)
-                    .w_full()
+                tool_detail()
                     .debug_selector(move || detail_selector)
                     .children(strip)
-                    .child(tool_content(call, rc)),
+                    .child(tool_cards::tool_card(call, rc)),
             )
         })
         .into_any_element()
@@ -3503,7 +3438,8 @@ fn render_item(ix: usize, item: &Item, rc: &RenderCtx) -> AnyElement {
             arguments,
             output,
             state,
-        } => render_command(item, name, arguments, output, *state, rc),
+            reply,
+        } => render_command(item, name, arguments, output, *state, reply.as_deref(), rc),
     };
     row_frame(ix, body, (true, true), rc)
 }
@@ -3704,6 +3640,7 @@ fn render_command(
     arguments: &str,
     output: &str,
     state: CommandState,
+    reply: Option<&WorktreeReply>,
     rc: &RenderCtx,
 ) -> AnyElement {
     let p = &rc.p;
@@ -3789,8 +3726,10 @@ fn render_command(
         .gap_1()
         .child(header)
         .when(has_output, |el| {
-            el.child(
-                v_flex()
+            el.child(match reply {
+                // A reply with a card (design D8): the card, not its text.
+                Some(reply) => tool_cards::reply_card(&item.key, reply, output, rc),
+                None => v_flex()
                     .w_full()
                     .child(
                         code_block(text, p, &rc.mono, rc.mono_scale)
@@ -3803,8 +3742,9 @@ fn render_command(
                     )
                     .children(
                         more.map(|more| div().debug_selector(|| "command-more".into()).child(more)),
-                    ),
-            )
+                    )
+                    .into_any_element(),
+            })
             .child(
                 h_flex()
                     .h(px(26.))
@@ -6040,6 +5980,7 @@ impl SessionPane {
         let p = self.palette(cx);
         let find_bar = self.find_bar(&p, cx);
         self.sync_diff_cards(cx);
+        self.sync_result_trees(cx);
         let store = self.store.read(cx);
         let Some(session) = self.session.clone() else {
             return div().into_any_element();
@@ -6115,6 +6056,7 @@ impl SessionPane {
             block_scrolls: self.transcript.block_scrolls.clone(),
             diff_card_h,
             diff_cards: self.diff_cards.clone(),
+            result_trees: self.result_trees.clone(),
             cwd: view.cwd.clone(),
             turn_user: view.turn_users(),
             undo_ready: open.supports_undo() && !running && !loading && !view.undo_pending,
@@ -7911,6 +7853,7 @@ mod compact_tests {
             block_scrolls: Default::default(),
             diff_cards: Default::default(),
             diff_card_h: Default::default(),
+            result_trees: Default::default(),
             cwd: String::new(),
             turn_user: HashMap::new(),
             undo_ready: false,
@@ -8197,7 +8140,10 @@ mod split_tests {
         cx.update(|cx| {
             let call = app.read(cx).view(cx).unwrap().truncated_tool("t1").unwrap();
             assert_eq!(call.truncated_result, None);
-            assert_eq!(call.pretty_output(), "the whole output");
+            let crate::session::result_view::ResultView::Shell(shell) = call.view() else {
+                panic!("the full result is the shell's envelope");
+            };
+            assert_eq!(shell.copy_text(), "the whole output");
             assert!(call.fetch.is_none());
         });
     }
@@ -9529,5 +9475,634 @@ mod diff_card_tests {
                 assert_eq!(card.read(cx).mode(), mode);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tool_card_tests {
+    use gpui_kit::AppContext as _;
+    use gpui_kit::test::TestWindowExt as _;
+    use serde_json::{Value, json};
+
+    use super::super::session_pane::{SessionPane, open_pane_for_test};
+    use crate::session::SessionView;
+    use crate::session::result_view::ResultView;
+
+    /// A session with one completed tool call `t1`.
+    fn with_call(title: &str, kind: &str, status: &str, input: Value, output: &str) -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cards");
+        view.apply(
+            &json!({ "sessionUpdate": "user_message_chunk", "messageId": "u1",
+            "content": { "type": "text", "text": "go" } }),
+        );
+        view.apply(&json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+            "title": title, "kind": kind, "status": status, "rawInput": input,
+            "content": [{ "type": "content", "content": { "type": "text", "text": output } }] }));
+        // A running turn shows its work group open.
+        view.phase = "running".into();
+        view
+    }
+
+    fn open(
+        cx: &mut gpui_kit::TestAppContext,
+        view: SessionView,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<SessionPane>) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let (handle, pane) =
+            open_pane_for_test(cx, crate::store::automations::schedule_ui_fixture(), view);
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        (handle, pane)
+    }
+
+    fn expand(
+        cx: &mut gpui_kit::TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        pane: &gpui_kit::Entity<SessionPane>,
+        key: &str,
+    ) {
+        cx.update_window(handle, |_, window, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.expanded.insert(key.to_owned());
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+    }
+
+    // desktop-tool-results / Failed MCP call
+    #[gpui_kit::test]
+    fn failed_mcp_call(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "mcp_github_get_issue",
+            "other",
+            "failed",
+            json!({"repo": "x"}),
+            "rate limited",
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let error = vcx.debug_bounds("tool-error").expect("the error block");
+        let args = vcx.debug_bounds("tool-args").expect("the arguments");
+        assert!(error.origin.y < args.origin.y, "the error leads");
+    }
+
+    // A tool other than the shell whose result is the shell's envelope
+    // (`{stdout, stderr, exit_code}`) still shows its output.
+    #[gpui_kit::test]
+    fn envelope_result_of_another_tool_is_shown(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "mcp_ci_run",
+            "other",
+            "completed",
+            json!({"job": "test"}),
+            r#"{"exit_code": 0, "stdout": "built", "stderr": "warning: x"}"#,
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-args").is_some());
+        assert!(vcx.debug_bounds("shell-line-stdout").is_some(), "stdout");
+        assert!(vcx.debug_bounds("stderr-gutter").is_some(), "stderr");
+    }
+
+    // desktop-tool-results / Failed calls lead with the error, also when the
+    // error is the shell's envelope.
+    #[gpui_kit::test]
+    fn failed_envelope_result_leads_with_the_error(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "mcp_ci_run",
+            "other",
+            "failed",
+            json!({"job": "test"}),
+            r#"{"exit_code": 1, "stdout": "", "stderr": "rate limited"}"#,
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let error = vcx.debug_bounds("tool-error").expect("the error block");
+        let args = vcx.debug_bounds("tool-args").expect("the arguments");
+        assert!(error.origin.y < args.origin.y, "the error leads");
+    }
+
+    // desktop-tool-results / Flat object as labelled values
+    #[gpui_kit::test]
+    fn flat_object_as_labelled_values(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "mcp_x_status",
+            "other",
+            "completed",
+            json!({}),
+            r#"{"ok": true, "count": 3, "name": "build"}"#,
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("json-flat").is_some());
+        assert!(
+            vcx.debug_bounds("tool-args").is_none(),
+            "no arguments section"
+        );
+    }
+
+    // desktop-tool-results / Large JSON as a tree
+    #[gpui_kit::test]
+    fn large_json_as_a_tree(cx: &mut gpui_kit::TestAppContext) {
+        let value: Value = (0..50)
+            .map(|i| (format!("k{i}"), json!([{"a": 1}, {"a": 2}, {"a": 3}])))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        let view = with_call(
+            "mcp_x_dump",
+            "other",
+            "completed",
+            json!({}),
+            &value.to_string(),
+        );
+        let (handle, pane) = open(cx, view);
+        cx.update(|cx| assert!(pane.read(cx).result_trees.is_empty(), "made on expand"));
+        expand(cx, handle, &pane, "t1");
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("json-tree").is_some());
+        }
+        cx.update(|cx| {
+            let state = pane
+                .read(cx)
+                .result_trees
+                .get("t1")
+                .expect("a tree")
+                .clone();
+            let state = state.read(cx);
+            assert!(state.entry(49).is_some() && state.entry(50).is_none());
+            assert!(state.entry(0).unwrap().is_folder());
+            assert!(!state.entry(0).unwrap().is_expanded());
+        });
+        // A new result for the same call gets a new tree, not the old one.
+        let before = cx.update(|cx| pane.read(cx).result_trees.get("t1").unwrap().entity_id());
+        let bigger: Value = (0..60)
+            .map(|i| (format!("k{i}"), json!([{"a": 1}, {"a": 2}, {"a": 3}])))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        let session = cx.update(|cx| pane.read(cx).session().cloned().unwrap());
+        session.update(cx, |open, cx| {
+            open.view.apply(&json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                "content": [{ "type": "content", "content": { "type": "text", "text": bigger.to_string() } }] }));
+            cx.notify();
+        });
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.update(|cx| {
+            let state = pane.read(cx).result_trees.get("t1").unwrap().clone();
+            assert_ne!(state.entity_id(), before, "rebuilt from the new result");
+            assert!(state.read(cx).entry(59).is_some());
+        });
+        cx.update_window(handle, |_, window, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.expanded.remove("t1");
+                cx.notify();
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.update(|cx| assert!(pane.read(cx).result_trees.is_empty(), "dropped on collapse"));
+    }
+
+    // desktop-tool-results / Two files with matches and context
+    #[gpui_kit::test]
+    fn search_hits_render_grouped(cx: &mut gpui_kit::TestAppContext) {
+        let text =
+            "src/a.rs\n10-fn f() {\n11:    foo();\n12-}\n\nsrc/b.rs\n3:foo\n(2 files, 2 matches)";
+        let view = with_call(
+            "Search text",
+            "search",
+            "completed",
+            json!({"pattern": "foo", "fixed_strings": true}),
+            text,
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("search-hits").is_some());
+        assert!(vcx.debug_bounds("search-file-0").is_some());
+        assert!(vcx.debug_bounds("search-file-1").is_some());
+        assert!(vcx.debug_bounds("search-summary").is_some());
+    }
+
+    // desktop-tool-results / glob result
+    #[gpui_kit::test]
+    fn glob_result_renders_icons(cx: &mut gpui_kit::TestAppContext) {
+        let view = with_call(
+            "Find files",
+            "search",
+            "completed",
+            json!({"pattern": "**/*.rs"}),
+            "src/a.rs\nsrc/ui/b.rs\n(2 matches)",
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("path-list").is_some());
+        assert!(vcx.debug_bounds("path-summary").is_some());
+        assert_eq!(
+            super::tool_cards::file_icon("src/a.rs", false),
+            gpui_kit::assets::IconName::FileCode
+        );
+        assert_eq!(
+            super::tool_cards::file_icon("src/", true),
+            gpui_kit::assets::IconName::Folder
+        );
+    }
+
+    // desktop-tool-results / git diff output
+    #[gpui_kit::test]
+    fn git_diff_output_renders_diff(cx: &mut gpui_kit::TestAppContext) {
+        let text = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n fn a() {}\n-let x = 1;\n+let x = 2;\n";
+        let view = with_call("Run git", "other", "completed", json!({"c": "d"}), text);
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        cx.update(|cx| assert!(pane.read(cx).diff_cards.contains_key("t1")));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("diff-card-t1").is_some());
+    }
+
+    fn shell(exit: i64, stdout: &str, stderr: &str, input: Value) -> SessionView {
+        let out = json!({"exit_code": exit, "stdout": stdout, "stderr": stderr}).to_string();
+        with_call(
+            "Run shell",
+            "execute",
+            if exit == 0 { "completed" } else { "failed" },
+            input,
+            &out,
+        )
+    }
+
+    // desktop-tool-results / Failed command, Successful command
+    #[gpui_kit::test]
+    fn failed_command(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, shell(101, "", "boom", json!({"command": "cargo test"})));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-exit-t1").is_some());
+        drop(vcx);
+        let (handle, _pane) = open(cx, shell(0, "ok", "", json!({"command": "true"})));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-exit-t1").is_none());
+    }
+
+    // desktop-tool-results / Failed build preview
+    #[gpui_kit::test]
+    fn failed_build_preview_row(cx: &mut gpui_kit::TestAppContext) {
+        let view = shell(
+            101,
+            "",
+            "Compiling\nerror: could not compile querymt-gpui\n",
+            json!({"command": "cargo build"}),
+        );
+        let (handle, pane) = open(cx, view);
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("tool-preview-t1").is_some());
+        }
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("tool-preview-t1").is_none(),
+            "only when collapsed"
+        );
+    }
+
+    // desktop-tool-results / Copy the command, Copy shell output
+    #[gpui_kit::test]
+    fn copy_the_command(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(
+            cx,
+            shell(
+                0,
+                "a\nb",
+                "c",
+                json!({"command": "cargo test -p querymt-gpui"}),
+            ),
+        );
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let copy = vcx.debug_bounds("shell-command-copy").expect("the button");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|i| i.text());
+        assert_eq!(copied.as_deref(), Some("cargo test -p querymt-gpui"));
+        let out = vcx.debug_bounds("shell-copy").expect("the footer button");
+        vcx.simulate_click(out.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|i| i.text());
+        assert_eq!(copied.as_deref(), Some("a\nb\nc"));
+        assert!(vcx.debug_bounds("shell-footer").is_some());
+        assert!(vcx.debug_bounds("stderr-gutter").is_some());
+        assert!(vcx.debug_bounds("shell-line-stdout").is_some());
+        assert!(vcx.debug_bounds("shell-workdir").is_none());
+    }
+
+    // desktop-tool-results / Different working directory
+    #[gpui_kit::test]
+    fn different_working_directory(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(
+            cx,
+            shell(
+                0,
+                "ok",
+                "",
+                json!({"command": "ls", "workdir": "crates/querymt-gpui"}),
+            ),
+        );
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("shell-workdir").is_some());
+    }
+
+    // desktop-tool-results / Long test output
+    #[gpui_kit::test]
+    fn long_test_output(cx: &mut gpui_kit::TestAppContext) {
+        let stdout = (1..=300)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (handle, pane) = open(cx, shell(0, &stdout, "", json!({"command": "cargo test"})));
+        expand(cx, handle, &pane, "t1");
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            let earlier = vcx.debug_bounds("shell-earlier").expect("the control");
+            vcx.simulate_click(earlier.center(), gpui_kit::Modifiers::none());
+        }
+        cx.update(|cx| assert!(pane.read(cx).expanded.contains(&super::more_key("t1"))));
+    }
+
+    // desktop-tool-results / Coloured error word
+    #[test]
+    fn coloured_error_word_renders_red() {
+        use crate::session::ansi::StyledText;
+        let p = crate::theme::Palette::dark();
+        let text = StyledText::parse("\x1b[31merror\x1b[0m: failed");
+        let (_, style) = &text.runs[0];
+        let shown = super::tool_cards::ansi_color(style.fg.unwrap(), &p);
+        assert_eq!(shown, p.danger);
+    }
+
+    // desktop-tool-results / Literal query highlighted
+    #[test]
+    fn literal_query_highlighted() {
+        let mut call = crate::session::ToolCall::new("t1");
+        call.set_input(Some(json!({"pattern": "foo", "fixed_strings": true})));
+        let query = super::tool_cards::literal_query(&call).expect("a literal");
+        assert_eq!((query.text.as_str(), query.insensitive), ("foo", false));
+        assert_eq!(
+            super::tool_cards::occurrences("    foo(); foo();", "foo", false),
+            vec![4..7, 11..14]
+        );
+        call.set_input(Some(json!({"pattern": "fo+"})));
+        assert_eq!(super::tool_cards::literal_query(&call), None);
+        // A case-insensitive literal marks every case of it.
+        call.set_input(Some(json!({"pattern": "foo", "case_insensitive": true})));
+        let query = super::tool_cards::literal_query(&call).expect("a literal");
+        assert!(query.insensitive);
+        assert_eq!(
+            super::tool_cards::occurrences("Foo(); fOO; foo", "foo", true),
+            vec![0..3, 7..10, 12..15]
+        );
+    }
+
+    fn reply(command: &str, arguments: &str, text: &str, code: Option<&str>) -> SessionView {
+        let mut view = SessionView::new("test-agent", "s", "/w", "cmd");
+        let mut querymt = json!({ "slashCommand": {
+            "name": command, "arguments": arguments, "source": "builtin", "effect": "action" } });
+        if let Some(code) = code {
+            querymt["slashCommandError"] = json!(code);
+        }
+        view.apply(&json!({ "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": text }, "_meta": { "querymt": querymt } }));
+        view
+    }
+
+    fn workspace(branch: &str, lifecycle: &str) -> Value {
+        json!({ "workspace_id": branch, "project": "querymt", "checkout_path": "/w/x",
+            "branch": branch, "lifecycle": lifecycle, "baseline_mode": null,
+            "baseline_commit": null, "owner_session_id": "0123456789abcdef",
+            "parent_session_id": null, "parent_workspace_id": null,
+            "delegation_id": null, "delegation_batch_id": null })
+    }
+
+    // desktop-worktree-replies / Two workspaces
+    #[gpui_kit::test]
+    fn two_workspaces_table(cx: &mut gpui_kit::TestAppContext) {
+        let text =
+            json!({ "workspaces": [workspace("qmt/a", "ready"), workspace("qmt/b", "archived")] });
+        let (handle, _pane) = open(cx, reply("worktree", "list", &text.to_string(), None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("worktree-table").is_some());
+    }
+
+    // desktop-worktree-replies / Refused command keeps its message
+    #[gpui_kit::test]
+    fn refused_command_keeps_its_message(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(
+            cx,
+            reply(
+                "worktree",
+                "archive",
+                "Owner is busy.",
+                Some("owner_active"),
+            ),
+        );
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("command-failed").is_some());
+        assert!(vcx.debug_bounds("command-output").is_some());
+        assert!(vcx.debug_bounds("worktree-table").is_none());
+        assert!(vcx.debug_bounds("worktree-status").is_none());
+    }
+
+    // desktop-worktree-replies / Copy a status card
+    #[gpui_kit::test]
+    fn copy_a_status_card(cx: &mut gpui_kit::TestAppContext) {
+        let mut status = workspace("qmt/a", "ready");
+        status.as_object_mut().unwrap().extend(
+            json!({ "checkout_exists": true, "registered": true, "branch_head": "0123456789",
+                "uncommitted": ["a.rs"], "untracked": [], "ignored": [],
+                "unique_commit_count": 1, "dirty": true, "clean_for_removal": false })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let text = status.to_string();
+        let (handle, _pane) = open(cx, reply("worktree", "status", &text, None));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("worktree-status").is_some());
+        assert!(vcx.debug_bounds("worktree-uncommitted").is_some());
+        assert!(vcx.debug_bounds("worktree-untracked").is_none());
+        let name = vcx.debug_bounds("command-name").expect("the row");
+        vcx.simulate_mouse_move(name.center(), None, gpui_kit::Modifiers::none());
+        vcx.update(|window, cx| window.render_frame(cx));
+        let copy = vcx.debug_bounds("command-copy").expect("the copy button");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|i| i.text());
+        let want = serde_json::to_string_pretty(&status).unwrap();
+        assert_eq!(copied.as_deref(), Some(want.as_str()));
+    }
+
+    // slash-commands / JSON reply of another command is coloured
+    #[gpui_kit::test]
+    fn json_reply_of_another_command_is_coloured(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, reply("frob", "", r#"{"done": true}"#, None));
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("command-output").is_some());
+        }
+        cx.update(|cx| match &pane.read(cx).view(cx).unwrap().items[0].kind {
+            crate::session::ItemKind::Command { reply, output, .. } => {
+                assert!(matches!(
+                    reply.as_deref(),
+                    Some(crate::session::worktree_reply::WorktreeReply::Json(_))
+                ));
+                assert_eq!(output, "{\n  \"done\": true\n}");
+            }
+            _ => panic!("a command row"),
+        });
+    }
+
+    // desktop-tool-results / Mixed arguments
+    #[gpui_kit::test]
+    fn mixed_arguments_rows(cx: &mut gpui_kit::TestAppContext) {
+        let input = json!({"query": "foo", "limit": 5, "body": "line 1\nline 2", "filter": {"state": "open"}});
+        let view = with_call("mcp_x_search", "other", "completed", input, "Done.");
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("tool-args").is_some());
+        }
+        cx.update(|cx| {
+            let view = pane.read(cx).view(cx).unwrap();
+            let call = view
+                .truncated_tool("t1")
+                .unwrap_or_else(|| panic!("the call"));
+            let labels: Vec<_> = call.args().rows.iter().map(|r| r.label.as_str()).collect();
+            assert_eq!(labels, ["Query", "Limit", "Body", "Filter"]);
+        });
+    }
+
+    // desktop-tool-results / Nested JSON is coloured
+    #[gpui_kit::test]
+    fn nested_json_is_coloured(cx: &mut gpui_kit::TestAppContext) {
+        let text = r#"{"user": {"id": 1}, "tags": ["a"]}"#;
+        let view = with_call("mcp_x_get", "other", "completed", json!({}), text);
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        {
+            let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+            assert!(vcx.debug_bounds("json-text").is_some());
+        }
+        // The card draws `highlight_code("json", …)`'s colours (through the
+        // shared `HighlightedLines` cache): keys and strings are coloured.
+        cx.update(|cx| {
+            let pretty =
+                serde_json::to_string_pretty(&serde_json::from_str::<Value>(text).unwrap())
+                    .unwrap();
+            let theme = gpui_kit::component::Theme::global(cx)
+                .highlight_theme
+                .clone();
+            let spans = crate::highlight::highlight_code("json", &pretty, theme.as_ref());
+            let key = pretty.find("\"user\"").unwrap();
+            assert!(
+                spans
+                    .iter()
+                    .any(|(r, s)| r.start <= key && key < r.end && s.color.is_some()),
+                "the key has a colour"
+            );
+        });
+    }
+
+    // desktop-tool-results / Successful command
+    #[gpui_kit::test]
+    fn successful_command(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, _pane) = open(cx, shell(0, "ok", "", json!({"command": "true"})));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("tool-exit-t1").is_none());
+    }
+
+    // desktop-tool-results / Warnings on stderr of a successful command
+    #[gpui_kit::test]
+    fn warnings_on_stderr_of_a_successful_command(cx: &mut gpui_kit::TestAppContext) {
+        let view = shell(
+            0,
+            "built",
+            "warning: unused variable",
+            json!({"command": "cargo build"}),
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("shell-line-stdout").is_some());
+        assert!(vcx.debug_bounds("shell-line-stderr").is_some());
+        assert!(vcx.debug_bounds("stderr-gutter").is_some());
+    }
+
+    // desktop-tool-results / Failed command keeps stdout readable
+    #[gpui_kit::test]
+    fn failed_command_keeps_stdout_readable(cx: &mut gpui_kit::TestAppContext) {
+        let view = shell(1, "step 1 ok", "step 2 failed", json!({"command": "make"}));
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        // Stdout is drawn as a line of its own; only stderr has the mark.
+        assert!(vcx.debug_bounds("shell-line-stdout").is_some());
+        assert!(vcx.debug_bounds("stderr-gutter").is_some());
+    }
+
+    // desktop-tool-results / Copy shell output
+    #[gpui_kit::test]
+    fn copy_shell_output_button(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, pane) = open(cx, shell(0, "a\nb", "c", json!({"command": "x"})));
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let copy = vcx.debug_bounds("shell-copy").expect("the footer button");
+        vcx.simulate_click(copy.center(), gpui_kit::Modifiers::none());
+        let copied = vcx.read_from_clipboard().and_then(|i| i.text());
+        assert_eq!(copied.as_deref(), Some("a\nb\nc"));
+    }
+
+    // desktop-tool-results / Scrolling past a large search result
+    #[gpui_kit::test]
+    fn scrolling_past_a_large_search_result(cx: &mut gpui_kit::TestAppContext) {
+        let hits = (1..=500)
+            .map(|n| format!("{n}:let x = {n};"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let text = format!("src/a.rs\n{hits}\n(1 file, 500 matches)");
+        let view = with_call(
+            "Search text",
+            "search",
+            "completed",
+            json!({"pattern": "x"}),
+            &text,
+        );
+        let (handle, pane) = open(cx, view);
+        let parsed = ResultView::of_calls();
+        expand(cx, handle, &pane, "t1");
+        cx.update_window(handle, |_, window, cx| {
+            for step in [-40., 40., -40., 40.] {
+                pane.update(cx, |pane, _| {
+                    pane.transcript.list.scroll_by(gpui_kit::px(step))
+                });
+                window.refresh();
+                window.render_frame(cx);
+            }
+        })
+        .unwrap();
+        assert_eq!(
+            ResultView::of_calls(),
+            parsed,
+            "parsed when it arrived, never again"
+        );
     }
 }

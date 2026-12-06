@@ -126,7 +126,11 @@ are one file. Successive edits of one file compose with `diffy::apply` when the 
 whole-file text and every later edit is placed (an anchor, or its old text occurs exactly
 once); else each edit is a section (`Change i of N`, the i-th edit of the file). A section's
 key, the viewer's file name, is `f<file>` (one section) or `f<file>.<n>`: made from indexes,
-not paths, so keys never collide with a file name; the path shown is `PatchFile::path`. A
+not paths, so keys never collide with a file name; the path shown is `PatchFile::path`. That
+holds for the headers the app writes; a patch a tool printed (`patch::from_unified`) keeps its
+own headers, so the viewer names its file by the printed path, and `diff_view::parse` stores
+the header and row metadata by the viewer's name (`diff.path()`), which is what `card_height`
+and `render_header` look up. A
 created empty file is kept (headers, no hunk). Line counts of every change (tool rows, edit
 cards, turn panel) come from the same patch (`patch::diff_counts`, behind `diff_stats`).
 `DiffView` holds the
@@ -159,13 +163,45 @@ workspace. The panel header's layout toggle and fold-all act on the state (the f
 expands all files once any is folded, and folds only when all show); a file header's
 whole row folds.
 
+**Tool cards.** A tool call without a dedicated card is drawn by `tool_card` (`../src/ui/session_view/tool_cards.rs`):
+the error first when the call failed (an error block), the arguments as labelled rows
+(`ToolCall::args()`, a kit `description_list`; multi-line strings and JSON as code blocks, under a
+"Parameters" heading whose copy button puts the whole pretty-printed input on the clipboard, also
+what the rows' line limits hide), then the
+result in the card of its `ToolCall::view()` shape: coloured JSON (flat objects as labelled
+values, more than 200 lines as a kit `Tree` kept in `SessionPane::result_trees`, made on expand,
+rebuilt when the call is rebuilt (`result_trees_from` holds the `ToolCall::uid` each tree was
+made from), and dropped on collapse or session
+change like `diff_cards`), search hits grouped by file (line
+gutter, match and context lines, language colours by path, literal queries marked), glob and `ls`
+path lists (file-type icon, dimmed directory), or text with terminal colours. A patch-shaped result
+(`git diff`) attaches to the header and reuses the edit card's diff view (`calls_with_diffs`,
+`DiffView` in `diff_cards`). Nothing is parsed while rendering: the shape was decided in
+`ToolCall::set_output` and the arguments in `ToolCall::set_input` (see [sessions.md](sessions.md)).
+The shell card (`shell_card`) shows the bash-coloured command with its copy button and, when it differs
+from the session's, the workdir (that heading is `shell_heading`, also shown over the text of a shell
+call without the envelope, such as an error before the command ran). A call with an argument vector
+shows `ToolCall::command()`: the program followed by its arguments, each quoted as one shell word.
+What is a shell call is one rule shared with the parser (`result_view::is_shell_tool`, `strip_run`:
+kind or name `shell`, `execute` or `bash`, any case, with an ACP `Run ` prefix). A shell result of any
+other shape (parsed before the call was known as a shell call) is shown as text. The output from its end (`tail_clipped`-style: the last
+`output_lines`, "N earlier lines" through `more_key`), stdout then stderr with a 2 px danger gutter
+on stderr lines, and a footer with line counts, a wrap toggle (`wrap:<call id>` in `expanded`:
+present means wrapped) and copy (stdout then stderr, no escapes). A collapsed failed shell call
+shows `ShellView::preview` under its row. ANSI colours map to the palette in `ansi_color`.
+
 **Command rows.** `render_command` draws an `ItemKind::Command` (a slash command the agent runs
 itself; see "Command rows" in [sessions.md](sessions.md)) as a record, not a message: a 1 px
 `p.border` outline with the theme's corner radius (`RenderCtx.radius`, from `kit::radius`,
 resolved once per frame), a `SquareSlash` icon, `/name` and its arguments (one line,
 truncated) in the code face, and at the end a spinner while `Running` or a danger
-`CircleAlert` when `Failed` (nothing when `Done`). The reply is a `code_block` under the row
-(muted, danger when failed), clipped to the density's output lines with a "more" toggle
+`CircleAlert` when `Failed` (nothing when `Done`). The reply is, when the row has a `reply` (a successful `/worktree` reply decoded by
+`WorktreeReply::decode`, or any other JSON reply as `WorktreeReply::Json`), a card from
+`reply_card`: a table of workspaces, status badges with file lists, result/publish/merge commits and
+changed paths with kind chips and `Alert` warnings (an entry names its baseline commit, also without a
+result commit, which reads "no result commit"; a merge's `follow_up` is a row of "archived" / "removed"
+chips with an `Alert` for the step that failed, apart from the warnings), a summary list, or coloured JSON. Otherwise it
+is a `code_block` under the row (muted, danger when failed), clipped to the density's output lines with a "more" toggle
 keyed by `more_key(item.key)` (part of the row signature), and a hover-only copy button
 that copies the shown (indented) output. While the last row is a running command the
 activity line reads "Running /name…".
@@ -569,6 +605,7 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
 | `../src/ui/session_view.rs` | Session page, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), command rows (`render_command`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
+| `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards, the shell card, ANSI colour mapping, `SessionPane::sync_result_trees`, and the `/worktree` reply cards (`reply_card`). |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme); `SessionPane::sync_diff_cards`. |
 | `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`. |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |

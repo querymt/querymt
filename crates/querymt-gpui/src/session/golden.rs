@@ -51,6 +51,8 @@ enum Row {
         arguments: String,
         output: String,
         state: &'static str,
+        /// The decoded `/worktree` reply, when there is one.
+        reply: Option<String>,
     },
 }
 
@@ -98,6 +100,7 @@ fn rows(items: &[Item]) -> Vec<Row> {
                 arguments,
                 output,
                 state,
+                reply,
             } => out.push(Row::Command {
                 name: name.clone(),
                 arguments: arguments.clone(),
@@ -107,6 +110,7 @@ fn rows(items: &[Item]) -> Vec<Row> {
                     CommandState::Done => "done",
                     CommandState::Failed => "failed",
                 },
+                reply: reply.as_ref().map(|r| format!("{r:?}")),
             }),
             ItemKind::Compaction(c) => out.push(Row::Compaction {
                 status: match c.status {
@@ -463,6 +467,30 @@ mod gpui_fixtures {
                 ]],
             ),
             (
+                // The reply as `WorktreeListResponse` serialises it.
+                "commands: a worktree list reply of workspaces is a table",
+                vec![vec![
+                    live(json!({ "sessionUpdate": "available_commands_update",
+                        "availableCommands": [
+                            { "name": "worktree", "description": "",
+                              "_meta": { "querymt": { "source": "builtin", "effect": "action" } } }
+                        ] })),
+                    optimistic("p1", "/worktree list"),
+                    live(json!({ "sessionUpdate": "agent_message_chunk",
+                        "content": { "type": "text", "text": json!({ "workspaces": [{
+                            "workspace_id": "ws-1", "project": "querymt",
+                            "checkout_path": "/w/qmt-a", "branch": "qmt/a",
+                            "lifecycle": "ready", "baseline_mode": null,
+                            "baseline_commit": null, "owner_session_id": "s1",
+                            "parent_session_id": null, "parent_workspace_id": null,
+                            "delegation_id": null, "delegation_batch_id": null
+                        }] }).to_string() },
+                        "_meta": { "querymt": { "slashCommand": {
+                            "name": "worktree", "arguments": "list", "source": "builtin",
+                            "effect": "action", "clientPromptId": "p1" } } } })),
+                ]],
+            ),
+            (
                 "commands: a pending action command is a running row",
                 vec![vec![
                     live(json!({ "sessionUpdate": "available_commands_update",
@@ -663,7 +691,7 @@ mod tests {
     #[test]
     fn golden_fixtures() {
         let ported = gpui_fixtures::all();
-        assert_eq!(ported.len(), 18, "every ported gpui scenario runs");
+        assert_eq!(ported.len(), 19, "every ported gpui scenario runs");
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/session");
         let update = std::env::var_os("UPDATE_GOLDEN").is_some();
         let mut failures = Vec::new();

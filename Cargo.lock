@@ -15297,6 +15297,7 @@ dependencies = [
 name = "querymt-gpui"
 version = "0.6.0"
 dependencies = [
+ "anstyle-parse",
  "ashpd",
  "async-channel",
  "base64 0.23.1",

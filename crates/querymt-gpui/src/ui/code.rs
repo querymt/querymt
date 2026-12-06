@@ -96,6 +96,24 @@ impl HighlightedLines {
 
     /// Line `ix` (tabs expanded) as styled text.
     pub fn line(&self, ix: usize) -> AnyElement {
+        self.line_marked(ix, &[], None)
+    }
+
+    /// The lines of this text.
+    pub fn line_text(&self, ix: usize) -> &str {
+        self.lines
+            .get(ix)
+            .map_or("", |range| &self.text[range.clone()])
+    }
+
+    /// Line `ix` with `marks` (byte ranges of the line) drawn on `mark_bg`
+    /// over the syntax colours: the matches of a search.
+    pub fn line_marked(
+        &self,
+        ix: usize,
+        marks: &[Range<usize>],
+        mark_bg: Option<Hsla>,
+    ) -> AnyElement {
         let Some(range) = self.lines.get(ix).cloned() else {
             return div().into_any_element();
         };
@@ -116,6 +134,9 @@ impl HighlightedLines {
             if s < e && style.color.is_some() {
                 runs.push((s..e, *style));
             }
+        }
+        if let (Some(bg), false) = (mark_bg, marks.is_empty()) {
+            runs = overlay(runs, marks, bg, raw.len());
         }
         if !raw.contains('\t') {
             return StyledText::new(raw.to_string())
@@ -147,6 +168,67 @@ impl HighlightedLines {
             .with_highlights(runs)
             .into_any_element()
     }
+}
+
+/// `runs` (ascending, disjoint) with `bg` set under every part of them that
+/// lies in `marks`, and a run of `bg` alone where a mark has no run.
+fn overlay(
+    runs: Vec<(Range<usize>, HighlightStyle)>,
+    marks: &[Range<usize>],
+    bg: Hsla,
+    len: usize,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut cuts: Vec<usize> = vec![0, len];
+    for (r, _) in &runs {
+        cuts.extend([r.start, r.end]);
+    }
+    for m in marks {
+        cuts.extend([m.start.min(len), m.end.min(len)]);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    // Marks by start; every bound of a run or mark is a cut, so a segment
+    // lies wholly inside or outside each. One pass: a cursor into `runs`
+    // and one into `marks`, each only moving forward.
+    let mut sorted: Vec<Range<usize>> = marks
+        .iter()
+        .map(|m| m.start.min(len)..m.end.min(len))
+        .collect();
+    sorted.sort_unstable_by_key(|m| m.start);
+    let (mut ri, mut mi, mut marked_to) = (0, 0, 0);
+    let mut out = Vec::new();
+    for w in cuts.windows(2) {
+        let seg = w[0]..w[1];
+        while ri < runs.len() && runs[ri].0.end <= seg.start {
+            ri += 1;
+        }
+        let base = runs
+            .get(ri)
+            .filter(|(r, _)| r.start <= seg.start && seg.end <= r.end)
+            .map(|(_, s)| *s);
+        // The furthest end of the marks that start by this segment.
+        while mi < sorted.len() && sorted[mi].start <= seg.start {
+            marked_to = marked_to.max(sorted[mi].end);
+            mi += 1;
+        }
+        let marked = seg.end <= marked_to;
+        match (base, marked) {
+            (Some(mut style), true) => {
+                style.background_color = Some(bg);
+                out.push((seg, style));
+            }
+            (Some(style), false) => out.push((seg, style)),
+            (None, true) => out.push((
+                seg,
+                HighlightStyle {
+                    background_color: Some(bg),
+                    ..HighlightStyle::default()
+                },
+            )),
+            (None, false) => {}
+        }
+    }
+    out
 }
 
 /// One piece of a read result: tool chatter (headers, notes) or numbered code.
@@ -407,6 +489,47 @@ pub fn read_output(
 mod tests {
     // Not `super::*`: that pulls in gpui's `test` attribute and shadows `#[test]`.
     use super::{Segment, language_for_path, segments};
+
+    // Marks over, between and across syntax runs, unsorted and overlapping:
+    // the background lands on exactly the marked bytes, keeping each run's
+    // own style, and a mark outside any run is a background alone.
+    #[test]
+    fn overlay_marks_runs_in_one_pass() {
+        use gpui_kit::{HighlightStyle, Hsla};
+        let bg = Hsla::red();
+        let style = |w: u16| HighlightStyle {
+            font_weight: Some(gpui_kit::FontWeight(f32::from(w))),
+            ..HighlightStyle::default()
+        };
+        let runs = vec![(0..4, style(100)), (6..10, style(200))];
+        let marks = [8..12, 2..7, 3..5, 11..11];
+        let out = super::overlay(runs, &marks, bg, 12);
+        let got: Vec<_> = out
+            .iter()
+            .map(|(r, s)| {
+                (
+                    r.clone(),
+                    s.font_weight.map(|w| w.0 as u16),
+                    s.background_color.is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0..2, Some(100), false),
+                (2..3, Some(100), true),
+                (3..4, Some(100), true),
+                (4..5, None, true),
+                (5..6, None, true),
+                (6..7, Some(200), true),
+                (7..8, Some(200), false),
+                (8..10, Some(200), true),
+                (10..11, None, true),
+                (11..12, None, true),
+            ]
+        );
+    }
 
     #[test]
     fn parses_read_tool_and_get_function_output() {

@@ -63,9 +63,9 @@
     },
     "row:crates/querymt-gpui/src/session.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/session.rs": "sha256-v1:ded8308c8ca9bd62f70fa3cae1cb2718bbd4340e8eb37773c0de6a6ccd042b96"
+        "crates/querymt-gpui/src/session.rs": "sha256-v1:80fa882aa61712657d410596f46c9c2693f4ebbcddd0c47fda8eb2ecd468c288"
       },
-      "text": "sha256-v1:e4350169455b521bef4cad151cd347f192d935cb25eeb9e70cc98a1225319ca6"
+      "text": "sha256-v1:93670e07160b60fade816162fc5e77e538ea72115e4be7f2d4997a5cf80fc388"
     },
     "row:crates/querymt-gpui/src/store.rs": {
       "dependencies": {
@@ -131,7 +131,7 @@
       "dependencies": {
         "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
       },
-      "text": "sha256-v1:7702574b2dbbf8a342160bb8fa0a6912158aadfc12697654b3f2ced59a9dc7db"
+      "text": "sha256-v1:76d4ded1600cbd44fc98df8d4bcecab6b53640759f8d30a415d6281d9547e55b"
     },
     "section:[\"querymt-gpui repository map\",\"Where decisions are written down\"]": {
       "dependencies": {

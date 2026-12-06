@@ -4,6 +4,14 @@
 
 ### Changed
 
+- **BREAKING (display only): QueryMT Desktop shows `/worktree` replies as
+  cards and colours other JSON command output.** `/worktree` replies are drawn
+  as tables, state badges, file lists and alerts instead of indented JSON, and
+  JSON output of other commands is coloured as well as indented. Tool calls get
+  readable result views (search hits, file lists, JSON, patches, a redesigned
+  shell card with ANSI colours). No ACP payload, tool output or agent
+  behaviour changes. Copy still copies the agent's reply text.
+
 - **BREAKING (provider behavior): the llama.cpp provider fits models with bundled
   MTP speculative decoding to device memory.** `speculative = { type = "mtp" }`
   without `speculative.model` no longer skips the fit: the fit counts the MTP

@@ -595,6 +595,7 @@ mod tests {
                 arguments: "list".into(),
                 output: "Failed to send the prompt.".into(),
                 state: CommandState::Failed,
+                reply: None,
             },
         });
         assert_eq!(observe(&view, &key, false).errors, 1);

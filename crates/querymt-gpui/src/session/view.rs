@@ -934,7 +934,39 @@ impl SessionView {
             })
             .flat_map(|entries| entries.iter())
             .filter_map(|e| match e {
-                WorkEntry::Tool(call) if !call.diffs.is_empty() && ids.contains(&call.id) => {
+                WorkEntry::Tool(call)
+                    if (!call.diffs.is_empty()
+                        || matches!(call.view(), super::result_view::ResultView::Patch(_)))
+                        && ids.contains(&call.id) =>
+                {
+                    Some(std::sync::Arc::clone(call))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The expanded calls whose result is large JSON, shown as a tree.
+    pub fn calls_with_trees(&self, ids: &HashSet<String>) -> Vec<std::sync::Arc<ToolCall>> {
+        use super::result_view::{JsonShape, JsonView, ResultView};
+        self.items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::Work(entries) => Some(entries),
+                _ => None,
+            })
+            .flat_map(|entries| entries.iter())
+            .filter_map(|e| match e {
+                WorkEntry::Tool(call)
+                    if ids.contains(&call.id)
+                        && matches!(
+                            call.view(),
+                            ResultView::Json(JsonView {
+                                shape: JsonShape::Tree(_),
+                                ..
+                            })
+                        ) =>
+                {
                     Some(std::sync::Arc::clone(call))
                 }
                 _ => None,
