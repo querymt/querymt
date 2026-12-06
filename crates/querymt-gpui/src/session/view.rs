@@ -975,19 +975,17 @@ impl SessionView {
     }
 
     /// Identity of what [`Self::turn_patch`] would build for `range`: the
-    /// turn's edit calls with their `Arc` pointers, the same identity the
+    /// [`ToolCall::uid`] of the turn's edit calls, the identity the
     /// transcript's row signatures use. Cheap; no diff is computed.
-    pub fn turn_signature(&self, range: Range<usize>) -> Vec<(String, usize)> {
-        self.turn_edit_calls(range)
-            .map(|call| (call.id.clone(), std::sync::Arc::as_ptr(call) as usize))
-            .collect()
+    pub fn turn_signature(&self, range: Range<usize>) -> Vec<u64> {
+        self.turn_edit_calls(range).map(|call| call.uid).collect()
     }
 
     /// The patch of the files the turn in `range` changed: in first-touched
     /// order, one diff per file when its edits compose, else one section per
     /// edit (design D2, D4).
     pub fn turn_patch(&self, range: Range<usize>) -> TurnPatch {
-        TurnPatch::build(self.turn_edit_calls(range).map(|call| &**call))
+        TurnPatch::build(&self.cwd, self.turn_edit_calls(range).map(|call| &**call))
     }
 
     /// All assistant text of the turn holding row `ix`, in order.

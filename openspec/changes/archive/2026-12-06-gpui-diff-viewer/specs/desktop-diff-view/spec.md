@@ -42,7 +42,7 @@ While the lines of a file are scrolled past the top of the panel, that file's he
 - **THEN** the first file's header is visible at the top of the panel
 
 ### Requirement: Unified or split layout
-The panel header SHALL offer a choice between a unified layout (removed lines before added lines in one column) and a split layout (old and new side by side). The choice SHALL apply to every diff in the app and SHALL be remembered across restarts. With no remembered choice the layout SHALL be unified.
+The panel header SHALL offer a choice between a unified layout (removed lines before added lines in one column) and a split layout (old and new side by side). The choice SHALL apply to every diff in the app, except that edit cards in the compact density (the quick panel, where a split view is unreadable) SHALL always use the unified layout. The choice SHALL be remembered across restarts. With no remembered choice the layout SHALL be unified.
 
 #### Scenario: Switch to split
 - **GIVEN** the panel shows a file in the unified layout
@@ -53,6 +53,11 @@ The panel header SHALL offer a choice between a unified layout (removed lines be
 - **GIVEN** the user chose the split layout
 - **WHEN** the app is restarted and a turn's changes are opened
 - **THEN** the panel uses the split layout
+
+#### Scenario: Compact density stays unified
+- **GIVEN** the user chose the split layout
+- **WHEN** an edit card is expanded in the compact density
+- **THEN** the card shows the unified layout
 
 #### Scenario: First start uses unified
 - **GIVEN** no layout was ever chosen
@@ -99,7 +104,7 @@ Each diff line SHALL show its line number in the file when the change's position
 - **THEN** its lines are numbered from 1 and its hunk is marked as unanchored
 
 ### Requirement: Unchanged context folds
-In a change made of whole-file text, runs of unchanged lines longer than the context around the changes SHALL be folded to a row that says how many lines it hides. Clicking that row SHALL show the hidden lines.
+In a change made of whole-file text, runs of unchanged lines longer than the context around the changes SHALL be folded to a row that says how many lines it hides. Clicking that row SHALL show the hidden lines. The text of an edit (a snippet) SHALL show every line, none folded.
 
 #### Scenario: Unchanged middle of a file
 - **GIVEN** a whole-file change that edits line 10 and line 200 of a 250-line file
@@ -109,7 +114,7 @@ In a change made of whole-file text, runs of unchanged lines longer than the con
 - **THEN** the hidden lines are shown
 
 ### Requirement: Successive edits of one file show as one diff when composable
-When every edit a turn made to a file can be applied in order to that file's text as it was before the turn, the panel SHALL show one diff from the text before the turn to the text after it. Otherwise it SHALL show each edit as its own section labelled `Change i of N`, in order.
+When every edit a turn made to a file can be applied in order to that file's text as it was before the turn, the panel SHALL show one diff from the text before the turn to the text after it. Otherwise it SHALL show each edit as its own section labelled `Change i of N`, in order, counting edits (not tool calls). An edit that hits more than one place in the file, such as a replace-all, cannot be applied as one change and is shown as its own section. Paths that name the same file inside the workspace are one file.
 
 #### Scenario: Two edits on a known file
 - **GIVEN** a turn whose first change to `src/a.rs` carries the whole old and new file text, followed by an edit replacing one line that occurs once in the new text

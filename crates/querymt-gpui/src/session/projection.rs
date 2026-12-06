@@ -780,6 +780,7 @@ fn tool_call(
         return Arc::clone(&cached.call);
     }
     let mut built = build_tool_call(entry);
+    built.uid = super::next_call_uid();
     built.fetch = fetch.cloned();
     if interrupted {
         let was_failed = built.failed();

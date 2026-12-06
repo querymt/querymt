@@ -238,6 +238,12 @@ fn synthesized_diffs(call: &ToolCall) -> Vec<Diff> {
 #[derive(Clone, Debug, Default)]
 pub struct ToolCall {
     pub id: String,
+    /// Identity of this build of the call: unique for the life of the
+    /// process and never reused, unlike the address of its `Arc`. A call that
+    /// changes is built again with a new `uid`, so caches keyed by it cannot
+    /// match a later call by accident. `0` for a call not built by the
+    /// projection.
+    pub uid: u64,
     pub title: String,
     pub kind: String,
     pub status: String,
@@ -273,19 +279,15 @@ pub struct ToolCall {
     pub delegation_stage: Option<String>,
 }
 
+/// A fresh [`ToolCall::uid`].
+pub(crate) fn next_call_uid() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Line counts of a diff: (added, removed).
 pub fn diff_stats(d: &Diff) -> (usize, usize) {
-    let old = d.old.clone().unwrap_or_default();
-    let diff = similar::TextDiff::from_lines(&old, &d.new);
-    let (mut adds, mut dels) = (0usize, 0usize);
-    for change in diff.iter_all_changes() {
-        match change.tag() {
-            similar::ChangeTag::Insert => adds += 1,
-            similar::ChangeTag::Delete => dels += 1,
-            similar::ChangeTag::Equal => {}
-        }
-    }
-    (adds, dels)
+    patch::diff_counts(d)
 }
 
 /// Progress of fetching a shortened tool call's complete content.

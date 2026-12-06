@@ -76,7 +76,9 @@ GPUI panics on re-entrant entity updates, so:
   load actions call `feed`, which flushes the queue first so order is kept.
 - The projection maps each turn to a contiguous slice of `items: Vec<Item>` and rebuilds
   only the turns the change report names, so unchanged rows keep their `key`, `rev` and
-  `Arc<ToolCall>` pointers (the row cache in `src/ui/session_view.rs` compares them).
+  `Arc<ToolCall>` (the row cache in `src/ui/session_view.rs` compares `ToolCall::uid`, which
+  `next_call_uid` gives each build of a call and never reuses, unlike an `Arc` address; a
+  call that changes is built again with a new `uid`).
   `Item.key` is the core entry id; consecutive reasoning and tool entries group into one
   `ItemKind::Work` keyed by its first entry.
 - A delegate tool call's `ToolCall.delegation_stage` is copied from the core's
@@ -206,9 +208,12 @@ desktop side); accepted behaviour in `openspec/specs/desktop-remote-sessions/spe
 
 Turn helpers (`turn_range`, `turn_text`, undo targets, fork points, turn patches) work on the
 projection's turn slices, not by scanning for user rows. `turn_patch(range)` builds the
-`TurnPatch` of the files a turn changed (`src/session/patch.rs`, shown by the diff viewer
-in [ui.md](ui.md), "Diffs"); `turn_signature(range)` is its cheap identity (edit call ids
-and `Arc` pointers) and `calls_with_diffs(ids)` returns the expanded calls drawn as a diff (edits, and calls whose result is a patch, such as `git diff`); `calls_with_trees(ids)` returns the expanded calls whose result is large JSON shown as a tree. Undo rolls back a whole run to its
+`TurnPatch` of the files a turn changed, named relative to the session's `cwd`
+(`src/session/patch.rs`, shown by the diff viewer in [ui.md](ui.md), "Diffs");
+`turn_signature(range)` is its cheap identity (the `uid`s of the edit calls, a `Vec<u64>`) and
+`calls_with_diffs(ids)` returns the expanded calls drawn as a diff (edits, and calls whose
+result is a patch, such as `git diff`); `calls_with_trees(ids)` returns the expanded calls
+whose result is large JSON shown as a tree. Undo rolls back a whole run to its
 first user message id; fork uses the turn's last agent-identified reply (D7).
 
 ## Testing

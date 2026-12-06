@@ -4,6 +4,8 @@
 //! section comes out, ready for `DiffFile::parse`. Built once per change of
 //! the turn's tool calls, never per frame.
 
+use std::borrow::Cow;
+
 use super::{Diff, ToolCall};
 
 /// Marker appended to the hunk header of an edit whose position in the file
@@ -56,12 +58,17 @@ pub struct PatchFile {
 
 #[derive(Clone, Debug, Default)]
 pub struct PatchSection {
-    /// The path in the section's patch headers. It is the file's path, or the
-    /// path with a `#n` suffix when the file has several sections, so each
-    /// section is a separate file for the viewer.
+    /// The name of the section in its patch headers, which is what the
+    /// viewer calls the file. Unique among all sections of a [`TurnPatch`]
+    /// and not made from a path (`f<file>` or `f<file>.<section>`), so no
+    /// file name can collide with it; the path to show is [`PatchFile::path`].
     pub key: String,
-    /// `(i, n)` of "Change i of n" when the edits did not compose.
+    /// `(i, n)` of "Change i of n" when the edits did not compose: the
+    /// section is the i-th of n edits of the file.
     pub label: Option<(usize, usize)>,
+    /// The section is the text of an edit, not of a whole file: every line
+    /// of it is shown, none folded.
+    pub snippet: bool,
     /// A unified patch of exactly this section.
     pub text: String,
     pub added: usize,
@@ -111,25 +118,22 @@ pub fn from_unified(text: &str) -> Option<TurnPatch> {
         if chunks.len() != found.len() {
             continue;
         }
-        let mut seen: Vec<String> = Vec::new();
         let files = found
             .into_iter()
             .zip(chunks)
-            .map(|((path, added, removed), chunk)| {
-                let n = seen.iter().filter(|p| **p == path).count();
-                seen.push(path.clone());
-                let key = if n == 0 {
-                    path.clone()
-                } else {
-                    format!("{path}#{}", n + 1)
-                };
+            .enumerate()
+            .map(|(ix, ((path, added, removed), chunk))| {
                 PatchFile {
                     path,
                     added,
                     removed,
                     sections: vec![PatchSection {
-                        key,
+                        // Named like every section of a `TurnPatch`: not
+                        // from a path, so a repeated path cannot collide.
+                        key: format!("f{ix}"),
                         label: None,
+                        // The text of a whole patch, not of an edit.
+                        snippet: false,
                         text: chunk,
                         added,
                         removed,
@@ -168,11 +172,7 @@ fn split_files(text: &str, git: bool) -> Vec<String> {
 
 /// One tool call's diff of a file.
 struct Change<'a> {
-    /// Index of the tool call, to label sections per call.
-    call: usize,
     diff: &'a Diff,
-    /// `ToolCall.stats` when the call's one diff is this one.
-    stats: Option<(usize, usize)>,
 }
 
 #[cfg(test)]
@@ -181,15 +181,33 @@ thread_local! {
     pub static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// `path` as the workspace `cwd` sees it: without a leading `./` or the
+/// workspace prefix, so an agent's absolute path and an edit's relative one
+/// name the same file.
+fn relative_path<'p>(path: &'p str, cwd: &str) -> &'p str {
+    let path = path.trim_start_matches("./");
+    let cwd = cwd.trim_end_matches('/');
+    if cwd.is_empty() {
+        return path;
+    }
+    match path.strip_prefix(cwd) {
+        Some(rest) if rest.starts_with('/') && !rest.trim_start_matches('/').is_empty() => {
+            rest.trim_start_matches('/')
+        }
+        _ => path,
+    }
+}
+
 impl TurnPatch {
-    /// Patches of the edits in `calls`, in turn order.
-    pub fn build<'a>(calls: impl IntoIterator<Item = &'a ToolCall>) -> Self {
+    /// Patches of the edits in `calls`, in turn order. `cwd` is the
+    /// workspace: files are named relative to it.
+    pub fn build<'a>(cwd: &str, calls: impl IntoIterator<Item = &'a ToolCall>) -> Self {
         #[cfg(test)]
         BUILDS.with(|b| b.set(b.get() + 1));
         let mut files: Vec<(String, Vec<Change<'a>>)> = Vec::new();
-        for (call_ix, call) in calls.into_iter().enumerate() {
+        for call in calls {
             for d in &call.diffs {
-                let path = d.path.trim_start_matches("./");
+                let path = relative_path(&d.path, cwd);
                 let ix = match files.iter().position(|(p, _)| p == path) {
                     Some(ix) => ix,
                     None => {
@@ -197,17 +215,14 @@ impl TurnPatch {
                         files.len() - 1
                     }
                 };
-                files[ix].1.push(Change {
-                    call: call_ix,
-                    diff: d,
-                    stats: (call.diffs.len() == 1).then_some(call.stats),
-                });
+                files[ix].1.push(Change { diff: d });
             }
         }
         Self {
             files: files
                 .into_iter()
-                .filter_map(|(path, changes)| file_patch(path, &changes))
+                .enumerate()
+                .filter_map(|(ix, (path, changes))| file_patch(ix, path, &changes))
                 .collect(),
         }
     }
@@ -232,19 +247,8 @@ fn counts(patch: &diffy::Patch<'_, str>) -> (usize, usize) {
 /// `None` when the change changes nothing. `key` names the file in the
 /// patch headers.
 pub fn change_patch(d: &Diff, key: &str) -> Option<(String, usize, usize)> {
-    let old = d.old.as_deref();
-    let new = d.new.as_str();
-    // Edit arguments rarely end with a newline; without one, every snippet
-    // line would carry a "no newline" marker.
-    let (old_text, new_text);
-    let (old, new) = if d.snippet {
-        old_text = old.map(with_final_newline);
-        new_text = with_final_newline(new);
-        (old_text.as_deref(), new_text.as_str())
-    } else {
-        (old, new)
-    };
-    let (patch_text, a, r) = whole_patch(old, new, key)?;
+    let (old, new) = change_texts(d);
+    let (patch_text, a, r) = whole_patch(old.as_deref(), &new, key)?;
     // Anchors: diffy numbers from the snippet's start.
     let anchored = d.old_start.is_some() || d.new_start.is_some();
     let old_shift = d.old_start.map_or(0, |s| s.saturating_sub(1));
@@ -257,6 +261,29 @@ pub fn change_patch(d: &Diff, key: &str) -> Option<(String, usize, usize)> {
     ))
 }
 
+/// The two texts a change is diffed between. Edit arguments rarely end with
+/// a newline; without one, every snippet line would carry a "no newline"
+/// marker, so a snippet's texts get one ([`snippet_texts`]).
+fn change_texts(d: &Diff) -> (Option<Cow<'_, str>>, Cow<'_, str>) {
+    if d.snippet {
+        let (old, new) = snippet_texts(d.old.as_deref(), &d.new);
+        (old.map(Cow::Owned), Cow::Owned(new))
+    } else {
+        (d.old.as_deref().map(Cow::Borrowed), Cow::Borrowed(&d.new))
+    }
+}
+
+/// Lines (added, removed) of a change: the counts of the patch the viewer
+/// shows for it, from the same texts and the same diff library, so the tool
+/// row, the edit card and the turn panel always agree.
+pub fn diff_counts(d: &Diff) -> (usize, usize) {
+    let (old, new) = change_texts(d);
+    let patch = diffy::DiffOptions::new()
+        .set_context_len(0)
+        .create_patch(old.as_deref().unwrap_or_default(), &new);
+    counts(&patch)
+}
+
 fn with_final_newline(s: &str) -> String {
     if s.is_empty() || s.ends_with('\n') {
         s.to_string()
@@ -265,8 +292,22 @@ fn with_final_newline(s: &str) -> String {
     }
 }
 
+/// The texts of a snippet change, each ending in a newline. When that makes
+/// two different texts equal (only the final newline differed), the
+/// difference is kept: each gets one more newline, so the change shows as a
+/// blank line added or removed.
+fn snippet_texts(old: Option<&str>, new: &str) -> (Option<String>, String) {
+    let (o, n) = (old.map(with_final_newline), with_final_newline(new));
+    if old.is_some_and(|old| old != new) && o.as_deref() == Some(n.as_str()) {
+        (old.map(|s| format!("{s}\n")), format!("{new}\n"))
+    } else {
+        (o, n)
+    }
+}
+
 /// Patch text between two texts, numbered from 1. `old == None` is a
-/// creation. `None` when the texts are the same.
+/// creation, also of an empty file (headers, no hunk). `None` when the texts
+/// are the same.
 fn whole_patch(old: Option<&str>, new: &str, key: &str) -> Option<(String, usize, usize)> {
     let mut options = diffy::DiffOptions::new();
     options
@@ -278,7 +319,9 @@ fn whole_patch(old: Option<&str>, new: &str, key: &str) -> Option<(String, usize
         .set_modified_filename(format!("b/{key}"));
     let patch = options.create_patch(old.unwrap_or_default(), new);
     if patch.hunks().is_empty() {
-        return None;
+        // A created file with no text still changes the tree.
+        return (old.is_none() && new.is_empty())
+            .then(|| (format!("--- /dev/null\n+++ b/{key}\n"), 0, 0));
     }
     let (a, r) = counts(&patch);
     // The default formatter writes the "no newline at end of file" markers
@@ -366,6 +409,15 @@ fn compose(path: &str, changes: &[Change<'_>]) -> Option<(Option<String>, String
     for change in &changes[1..] {
         let d = change.diff;
         if d.snippet {
+            // An edit whose place is not known applies where its text is. With
+            // none or several such places (`replace_all`, repeated text) the
+            // one hunk would replace only one of them: not composable.
+            if d.old_start.is_none() && d.new_start.is_none() {
+                let old = d.old.as_deref().unwrap_or_default();
+                if old.is_empty() || current.matches(old).count() != 1 {
+                    return None;
+                }
+            }
             let (text, ..) = change_patch(d, path)?;
             let patch = diffy::Patch::from_str(&text).ok()?;
             current = diffy::apply(&current, &patch).ok()?;
@@ -378,16 +430,18 @@ fn compose(path: &str, changes: &[Change<'_>]) -> Option<(Option<String>, String
     Some((base, current))
 }
 
-fn file_patch(path: String, changes: &[Change<'_>]) -> Option<PatchFile> {
+fn file_patch(file_ix: usize, path: String, changes: &[Change<'_>]) -> Option<PatchFile> {
     // One diff of the whole turn when the edits compose.
     if changes.len() > 1
         && let Some((base, current)) = compose(&path, changes)
     {
-        let (text, added, removed) = whole_patch(base.as_deref(), &current, &path)?;
+        let key = format!("f{file_ix}");
+        let (text, added, removed) = whole_patch(base.as_deref(), &current, &key)?;
         return Some(PatchFile {
             sections: vec![PatchSection {
-                key: path.clone(),
+                key,
                 label: None,
+                snippet: false,
                 text,
                 added,
                 removed,
@@ -398,31 +452,21 @@ fn file_patch(path: String, changes: &[Change<'_>]) -> Option<PatchFile> {
         });
     }
     // One section per edit.
-    let calls = {
-        let mut ids: Vec<usize> = changes.iter().map(|c| c.call).collect();
-        ids.dedup();
-        ids
-    };
     let single = changes.len() == 1;
     let mut sections = Vec::new();
     for (ix, change) in changes.iter().enumerate() {
         let key = if single {
-            path.clone()
+            format!("f{file_ix}")
         } else {
-            format!("{path}#{}", ix + 1)
+            format!("f{file_ix}.{}", ix + 1)
         };
         let Some((text, added, removed)) = change_patch(change.diff, &key) else {
             continue;
         };
-        // The call's own counts, when its diff is the only one.
-        let (added, removed) = change.stats.unwrap_or((added, removed));
-        let label = (calls.len() > 1).then(|| {
-            let at = calls.iter().position(|c| *c == change.call).unwrap_or(0);
-            (at + 1, calls.len())
-        });
         sections.push(PatchSection {
             key,
-            label,
+            label: None,
+            snippet: change.diff.snippet,
             text,
             added,
             removed,
@@ -430,6 +474,13 @@ fn file_patch(path: String, changes: &[Change<'_>]) -> Option<PatchFile> {
     }
     if sections.is_empty() {
         return None;
+    }
+    // "Change i of N": the i-th edit of the file, in order.
+    let total = sections.len();
+    if total > 1 {
+        for (ix, section) in sections.iter_mut().enumerate() {
+            section.label = Some((ix + 1, total));
+        }
     }
     Some(PatchFile {
         added: sections.iter().map(|s| s.added).sum(),
@@ -537,7 +588,7 @@ mod tests {
                 vec![snippet("src/a.rs", "fn c() {}\n", "fn c() { 2 }\n", None)],
             ),
         ];
-        let patch = TurnPatch::build(&calls);
+        let patch = TurnPatch::build("", &calls);
         assert_eq!(patch.files.len(), 1);
         let file = &patch.files[0];
         assert_eq!(file.sections.len(), 1);
@@ -566,7 +617,7 @@ mod tests {
                 )],
             ),
         ];
-        let patch = TurnPatch::build(&calls);
+        let patch = TurnPatch::build("", &calls);
         assert_eq!(patch.files[0].sections.len(), 1);
         let text = &patch.files[0].sections[0].text;
         assert!(text.contains("-fn one()") && text.contains("+fn uno()"));
@@ -579,18 +630,112 @@ mod tests {
             call("t1", vec![snippet("src/a.rs", "one\n", "uno\n", None)]),
             call("t2", vec![snippet("src/a.rs", "two\n", "dos\n", None)]),
         ];
-        let patch = TurnPatch::build(&calls);
+        let patch = TurnPatch::build("", &calls);
         let file = &patch.files[0];
         let labels: Vec<_> = file.sections.iter().map(|s| s.label).collect();
         assert_eq!(labels, [Some((1, 2)), Some((2, 2))]);
         let keys: Vec<_> = file.sections.iter().map(|s| s.key.as_str()).collect();
-        assert_eq!(keys, ["src/a.rs#1", "src/a.rs#2"]);
+        assert_eq!(keys, ["f0.1", "f0.2"]);
+        assert!(file.sections.iter().all(|s| s.snippet));
         // Each section parses on its own.
         for s in &file.sections {
             assert_eq!(DiffFile::parse(&s.text).unwrap().len(), 1);
         }
         assert!(patch.text().contains("unanchored"));
         assert_eq!((file.added, file.removed), (2, 2));
+    }
+
+    // The tool row counts (`diff_counts`) are the counts of the patch shown.
+    #[test]
+    fn counts_of_a_change_are_those_of_its_patch() {
+        let diffs = [
+            snippet("a.rs", "foo", "foo\n", None),
+            snippet("a.rs", "foo\n", "foo", None),
+            snippet("a.rs", "x", "y", None),
+            snippet("a.rs", "a\nb\nc\n", "a\nB\nc\nd\n", Some((4, 4))),
+            whole("a.rs", Some("a\nb\n"), "a\nc\n"),
+            whole("a.rs", None, "a\nb\n"),
+            whole("a.rs", Some("a\nb\n"), ""),
+            whole("a.rs", None, ""),
+        ];
+        for d in &diffs {
+            let shown = change_patch(d, "a.rs").map_or((0, 0), |(_, a, r)| (a, r));
+            assert_eq!(super::super::diff_stats(d), shown, "{d:?}");
+        }
+        assert_eq!(super::super::diff_stats(&diffs[0]), (1, 0));
+    }
+
+    #[test]
+    fn a_created_empty_file_is_kept() {
+        let (text, added, removed) = change_patch(&whole("e.rs", None, ""), "e.rs").unwrap();
+        assert_eq!((added, removed), (0, 0));
+        assert_eq!(text, "--- /dev/null\n+++ b/e.rs\n");
+        assert_eq!(DiffFile::parse(&text).unwrap().len(), 1);
+        // An unchanged existing file is still no change.
+        assert!(change_patch(&whole("e.rs", Some(""), ""), "e.rs").is_none());
+    }
+
+    #[test]
+    fn a_change_of_the_final_newline_alone_shows() {
+        let (text, added, removed) =
+            change_patch(&snippet("a.rs", "foo", "foo\n", None), "a.rs").unwrap();
+        assert_eq!((added, removed), (1, 0), "{text}");
+        let (_, added, removed) =
+            change_patch(&snippet("a.rs", "foo\n", "foo", None), "a.rs").unwrap();
+        assert_eq!((added, removed), (0, 1));
+    }
+
+    #[test]
+    fn an_edit_that_hits_several_places_does_not_compose() {
+        // `replace_all` of `x` in a file where it occurs twice: one hunk
+        // would replace only one of them.
+        let calls = [
+            call("t1", vec![whole("a.rs", Some("a\n"), "x\nx\n")]),
+            call("t2", vec![snippet("a.rs", "x\n", "y\n", None)]),
+        ];
+        let file = &TurnPatch::build("", &calls).files[0];
+        assert_eq!(file.sections.len(), 2);
+        assert_eq!(file.sections[1].label, Some((2, 2)));
+    }
+
+    #[test]
+    fn edits_of_one_call_are_labelled_per_edit() {
+        let calls = [call(
+            "t1",
+            vec![
+                snippet("a.rs", "one\n", "uno\n", None),
+                snippet("a.rs", "two\n", "dos\n", None),
+            ],
+        )];
+        let file = &TurnPatch::build("", &calls).files[0];
+        let labels: Vec<_> = file.sections.iter().map(|s| s.label).collect();
+        assert_eq!(labels, [Some((1, 2)), Some((2, 2))]);
+    }
+
+    #[test]
+    fn one_file_by_any_path_composes_and_keys_never_collide() {
+        let old = "fn a() {}\nfn b() {}\n";
+        let new = "fn a() { 1 }\nfn b() {}\n";
+        let calls = [
+            // The agent's absolute path, then the edit's relative one.
+            call("t1", vec![whole("/w/src/a.rs", Some(old), new)]),
+            call(
+                "t2",
+                vec![snippet("./src/a.rs", "fn b() {}\n", "fn b() { 2 }\n", None)],
+            ),
+            // A file whose name looks like a section key.
+            call("t3", vec![whole("src/a.rs#1", None, "x\n")]),
+        ];
+        let patch = TurnPatch::build("/w", &calls);
+        assert_eq!(patch.files.len(), 2);
+        assert_eq!(patch.files[0].path, "src/a.rs");
+        assert_eq!(patch.files[0].sections.len(), 1);
+        let keys: Vec<_> = patch
+            .files
+            .iter()
+            .flat_map(|f| f.sections.iter().map(|s| s.key.as_str()))
+            .collect();
+        assert_eq!(keys, ["f0", "f1"]);
     }
 
     #[test]
@@ -600,7 +745,7 @@ mod tests {
             // Its text is not in the file.
             call("t2", vec![snippet("a.rs", "zzz\n", "q\n", None)]),
         ];
-        let patch = TurnPatch::build(&calls);
+        let patch = TurnPatch::build("", &calls);
         assert_eq!(patch.files[0].sections.len(), 2);
         assert_eq!(patch.files[0].sections[1].label, Some((2, 2)));
     }
@@ -612,7 +757,7 @@ mod tests {
             call("t2", vec![whole("src/b.rs", None, "1\n2\n3\n4\n5\n")]),
         ];
         let before = BUILDS.with(|b| b.get());
-        let patch = TurnPatch::build(&calls);
+        let patch = TurnPatch::build("", &calls);
         assert_eq!(BUILDS.with(|b| b.get()), before + 1);
         let paths: Vec<_> = patch.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["src/a.rs", "src/b.rs"]);
@@ -634,6 +779,6 @@ mod tests {
             call("t1", vec![]),
             call("t2", vec![whole("a", Some("x"), "x")]),
         ];
-        assert!(TurnPatch::build(&calls).files.is_empty());
+        assert!(TurnPatch::build("", &calls).files.is_empty());
     }
 }

@@ -72,8 +72,9 @@ struct Pair {
 /// `visible_pairs` and `project_file`): within each hunk, a run of removed
 /// and added lines pairs up by position; unchanged lines further than
 /// [`CONTEXT_LINES`] from a change fold into one row per run, unless the run
-/// is shorter than [`MIN_COLLAPSED_LINES`].
-pub(super) fn section_rows(text: &str) -> SectionRows {
+/// is shorter than [`MIN_COLLAPSED_LINES`]. With `fold` off (a viewer of
+/// snippets only, see [`Parsed::fold`]) nothing folds.
+pub(super) fn section_rows(text: &str, fold: bool) -> SectionRows {
     fn flush(pairs: &mut Vec<Pair>, del: &mut usize, add: &mut usize) {
         pairs.extend((0..(*del).max(*add)).map(|i| Pair {
             changed: true,
@@ -82,9 +83,9 @@ pub(super) fn section_rows(text: &str) -> SectionRows {
         }));
         (*del, *add) = (0, 0);
     }
-    fn count(pairs: &[Pair], rows: &mut SectionRows) {
+    fn count(pairs: &[Pair], fold: bool, rows: &mut SectionRows) {
         let n = pairs.len();
-        let mut visible = vec![false; n];
+        let mut visible = vec![!fold; n];
         let mut i = 0;
         while i < n {
             if !pairs[i].changed {
@@ -139,7 +140,7 @@ pub(super) fn section_rows(text: &str) -> SectionRows {
         if line.starts_with("@@") {
             if let Some(mut pairs) = hunk.take() {
                 flush(&mut pairs, &mut del, &mut add);
-                count(&pairs, &mut rows);
+                count(&pairs, fold, &mut rows);
             }
             hunk = Some(Vec::new());
             rows.bars += 1;
@@ -167,7 +168,7 @@ pub(super) fn section_rows(text: &str) -> SectionRows {
     }
     if let Some(mut pairs) = hunk.take() {
         flush(&mut pairs, &mut del, &mut add);
-        count(&pairs, &mut rows);
+        count(&pairs, fold, &mut rows);
     }
     rows.notice = rows.unified == 0;
     rows
@@ -202,9 +203,10 @@ struct TopFile {
 #[derive(Clone)]
 pub(super) struct DiffView {
     pub(super) state: Entity<DiffState>,
-    /// What the files were built from: the tool calls (id, `Arc` pointer).
-    /// The files are rebuilt only when it changes.
-    pub(super) signature: Vec<(String, usize)>,
+    /// What the files were built from: the `uid` of each tool call (never
+    /// reused, unlike an address). The files are rebuilt only when it
+    /// changes.
+    pub(super) signature: Vec<u64>,
     headers: Rc<HashMap<SharedString, HeaderInfo>>,
     /// The theme the installed highlighter resolves colours against.
     theme: Arc<HighlightTheme>,
@@ -351,6 +353,14 @@ pub(super) fn highlighter(
 /// relative to the workspace `cwd`, and the keys of the files too large to
 /// colour.
 fn parse(patch: &TurnPatch, cwd: &str) -> Parsed {
+    // The kit folds unchanged runs for the whole viewer, not per file. A
+    // viewer of edit snippets only shows every line of them, as an edit's
+    // text is all there is to see; with any whole-file text it folds, and a
+    // click on a fold row shows the lines.
+    let fold = patch
+        .files
+        .iter()
+        .any(|f| f.sections.iter().any(|s| !s.snippet));
     let mut files = Vec::new();
     let mut headers = HashMap::new();
     let mut plain = Vec::new();
@@ -374,7 +384,7 @@ fn parse(patch: &TurnPatch, cwd: &str) -> Parsed {
                 if language.is_none() {
                     plain.push(key.clone());
                 }
-                rows.insert(key.clone(), section_rows(&section.text));
+                rows.insert(key.clone(), section_rows(&section.text, fold));
                 headers.insert(
                     key,
                     HeaderInfo {
@@ -393,11 +403,15 @@ fn parse(patch: &TurnPatch, cwd: &str) -> Parsed {
         headers,
         plain,
         rows,
+        fold,
     }
 }
 
 /// The viewer files of a patch and what the app keeps about each.
 struct Parsed {
+    /// Whether the viewer folds unchanged runs: some section is whole-file
+    /// text.
+    fold: bool,
     files: Vec<DiffFile>,
     headers: HashMap<SharedString, HeaderInfo>,
     plain: Vec<SharedString>,
@@ -409,7 +423,7 @@ impl DiffView {
     /// workspace `cwd`.
     pub(super) fn new(
         patch: &TurnPatch,
-        signature: Vec<(String, usize)>,
+        signature: Vec<u64>,
         layout: DiffLayout,
         cwd: &str,
         cx: &mut App,
@@ -419,6 +433,7 @@ impl DiffView {
             headers,
             plain,
             rows,
+            fold,
         } = parse(patch, cwd);
         let headers_len = files.len();
         let wide = WideLines::of(&files);
@@ -426,7 +441,7 @@ impl DiffView {
         let state = cx.new(|cx| {
             DiffState::new(files, cx)
                 .with_mode(mode_of(layout))
-                .with_context_lines(Some(CONTEXT_LINES))
+                .with_context_lines(fold.then_some(CONTEXT_LINES))
                 .with_min_collapsed_lines(MIN_COLLAPSED_LINES)
                 // Bounded per line by `MAX_LINE_LEN` (design D5); the kit has
                 // no per-file switch, and turning it off for the viewer would
@@ -555,7 +570,7 @@ impl DiffView {
     pub(super) fn set_patch(
         &mut self,
         patch: &TurnPatch,
-        signature: Vec<(String, usize)>,
+        signature: Vec<u64>,
         cwd: &str,
         cx: &mut App,
     ) {
@@ -564,6 +579,7 @@ impl DiffView {
             headers,
             plain,
             rows,
+            fold,
         } = parse(patch, cwd);
         self.sections = files.len();
         self.rows = Rc::new(rows);
@@ -572,6 +588,7 @@ impl DiffView {
         // scrolled to.
         let top = self.top.borrow().path.clone();
         self.state.update(cx, |state, cx| {
+            state.set_context_lines(fold.then_some(CONTEXT_LINES), cx);
             state.set_files(files, cx);
             if let Some(top) = top {
                 state.scroll_to_file(&top, cx);
@@ -607,14 +624,13 @@ impl DiffView {
         recolour
     }
 
-    /// Whether every file is folded to its header.
-    pub(super) fn all_collapsed(&self, cx: &App) -> bool {
+    /// Whether any file is folded to its header.
+    pub(super) fn any_collapsed(&self, cx: &App) -> bool {
         let state = self.state.read(cx);
-        !state.files().is_empty()
-            && state
-                .files()
-                .iter()
-                .all(|f| state.is_file_collapsed(f.path()))
+        state
+            .files()
+            .iter()
+            .any(|f| state.is_file_collapsed(f.path()))
     }
 
     pub(super) fn set_all_collapsed(&self, collapsed: bool, cx: &mut App) {
@@ -664,7 +680,7 @@ impl DiffView {
                         added: file.additions(),
                         removed: file.deletions(),
                     });
-                let selector = format!("diff-header-{}", file.path());
+                let selector = format!("diff-header-{}", info.path);
                 // The whole header folds the file, not only its chevron.
                 let (state, key) = (state.clone(), file.path().to_string());
                 h_flex()
@@ -748,7 +764,7 @@ impl SessionPane {
         self.diff_cards
             .retain(|id, _| calls.iter().any(|c| &c.id == id));
         for call in calls {
-            let signature = vec![(call.id.clone(), Arc::as_ptr(&call) as usize)];
+            let signature = vec![call.uid];
             let fresh = self
                 .diff_cards
                 .get(&call.id)
@@ -758,7 +774,7 @@ impl SessionPane {
                 // a patch (`git diff`) has it prepared in its result view.
                 let patch = match call.view() {
                     ResultView::Patch(patch) if call.diffs.is_empty() => patch.clone(),
-                    _ => TurnPatch::build([&*call]),
+                    _ => TurnPatch::build(&cwd, [&*call]),
                 };
                 match self.diff_cards.get_mut(&call.id) {
                     Some(v) => v.set_patch(&patch, signature, &cwd, cx),
@@ -798,7 +814,7 @@ mod tests {
             whole("/w/src/a.rs", Some("a\n"), "b\n"),
             whole("/elsewhere/b.rs", None, "c\n"),
         ];
-        let patch = TurnPatch::build([&call]);
+        let patch = TurnPatch::build("/w", [&call]);
         let super::Parsed {
             files,
             headers,
@@ -807,9 +823,31 @@ mod tests {
         } = parse(&patch, "/w");
         assert_eq!(files.len(), 2);
         assert!(plain.is_empty());
-        assert_eq!(headers["/w/src/a.rs"].path, "src/a.rs");
+        let key = |ix: usize| patch.files[ix].sections[0].key.as_str();
+        assert_eq!(headers[key(0)].path, "src/a.rs");
         // Outside the workspace: unchanged.
-        assert_eq!(headers["/elsewhere/b.rs"].path, "/elsewhere/b.rs");
+        assert_eq!(headers[key(1)].path, "/elsewhere/b.rs");
+    }
+
+    // A viewer folds only when it shows whole-file text: the kit's context
+    // limit is for the whole viewer, and a snippet shows every line.
+    #[test]
+    fn only_a_viewer_with_whole_file_text_folds() {
+        let diff = |snippet: bool| Diff {
+            path: "a.rs".into(),
+            old: Some("a\nb\n".into()),
+            new: "a\nc\n".into(),
+            old_start: None,
+            new_start: None,
+            snippet,
+        };
+        let parsed = |snippet: bool| {
+            let mut call = ToolCall::default();
+            call.diffs = vec![diff(snippet)];
+            parse(&TurnPatch::build("", [&call]), "").fold
+        };
+        assert!(!parsed(true));
+        assert!(parsed(false));
     }
 
     /// The patch of one whole-file change of `path`, as the cards build it.
@@ -823,7 +861,7 @@ mod tests {
             new_start: None,
             snippet: false,
         }];
-        let patch = TurnPatch::build([&call]);
+        let patch = TurnPatch::build("", [&call]);
         patch.files[0].sections[0].text.clone()
     }
 
@@ -835,7 +873,7 @@ mod tests {
     // a changed line takes a row per side in unified, one in split.
     #[test]
     fn rows_of_a_one_line_change() {
-        let rows = super::section_rows(&patch_text(Some("a\nb\nc\n"), "a\nB\nc\n"));
+        let rows = super::section_rows(&patch_text(Some("a\nb\nc\n"), "a\nB\nc\n"), true);
         assert_eq!(
             rows,
             super::SectionRows {
@@ -852,9 +890,12 @@ mod tests {
     fn rows_fold_beyond_the_context() {
         let old = numbered(0..20);
         let new = old.replace("line 9\n", "line nine\n");
-        let rows = super::section_rows(&patch_text(Some(&old), &new));
+        let rows = super::section_rows(&patch_text(Some(&old), &new), true);
         // Lines 6..=12 show (3 around the change); 0..6 and 13..20 fold.
         assert_eq!((rows.bars, rows.unified, rows.split), (3, 8, 7));
+        // A viewer of snippets only folds nothing: every line is a row.
+        let rows = super::section_rows(&patch_text(Some(&old), &new), false);
+        assert_eq!((rows.bars, rows.unified, rows.split), (1, 21, 20));
     }
 
     // A run shorter than `MIN_COLLAPSED_LINES` shows instead of folding.
@@ -862,21 +903,21 @@ mod tests {
     fn rows_show_a_run_too_short_to_fold() {
         let old = numbered(0..8);
         let new = old.replace("line 4\n", "line four\n");
-        let rows = super::section_rows(&patch_text(Some(&old), &new));
+        let rows = super::section_rows(&patch_text(Some(&old), &new), true);
         // Line 0 is one line past the context: shown, not folded.
         assert_eq!((rows.bars, rows.unified, rows.split), (1, 9, 8));
     }
 
     #[test]
     fn rows_of_a_new_file() {
-        let rows = super::section_rows(&patch_text(None, "a\nb\nc\n"));
+        let rows = super::section_rows(&patch_text(None, "a\nb\nc\n"), true);
         assert_eq!((rows.bars, rows.unified, rows.split), (1, 3, 3));
     }
 
     // Removed and added lines pair by position, also when the sides differ.
     #[test]
     fn rows_pair_uneven_sides() {
-        let rows = super::section_rows(&patch_text(Some("a\nb\nc\nd\n"), "a\nX\nd\n"));
+        let rows = super::section_rows(&patch_text(Some("a\nb\nc\nd\n"), "a\nX\nd\n"), true);
         // a, -b, -c, +X, d: three pairs in the change (b/X, c/-) plus a and d.
         assert_eq!((rows.unified, rows.split), (5, 4));
     }
@@ -898,7 +939,7 @@ pub(super) mod probe {
         /// file adds one.
         pub static ROWS: RefCell<Option<Rc<Cell<usize>>>> = const { RefCell::new(None) };
         /// While set to `(path, n)`, the modified lines 1..=n of `path` carry
-        /// a row-high marker with the debug selector `diff-line-<n>`, so a
+        /// a row-high marker with the debug selector `diff-line-<n>`; `path` is the section key (`f0` for the first file), so a
         /// test can read where the viewer drew them.
         pub static LINES: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
     }
@@ -926,13 +967,10 @@ pub(super) mod probe {
         let Some(rows) = ROWS.with(|r| r.borrow().clone()) else {
             return diff;
         };
-        // The state is read by the diff itself; the path is `huge.rs`.
+        // The state is read by the diff itself; the section key is `f0`.
         let markers: Vec<_> = (1..=300)
             .map(|n| {
-                DiffGutterMarker::new(
-                    ("m", n),
-                    DiffLinePosition::new("huge.rs", DiffSide::Modified, n),
-                )
+                DiffGutterMarker::new(("m", n), DiffLinePosition::new("f0", DiffSide::Modified, n))
             })
             .collect();
         diff.gutter_markers(markers)

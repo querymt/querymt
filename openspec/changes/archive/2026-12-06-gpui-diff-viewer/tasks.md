@@ -79,7 +79,7 @@ Scenario references have the form `desktop-diff-view / <Scenario name>`. Each te
   - Remove `render_diff_file`, `diff_rows`, `hunk_marker` and `diff_tints`.
   - Keep the failed-output block under a failed edit.
   - Compact density forces unified.
-  - Confirm with the golden session test that row signatures are unchanged: `cargo t-gpui -E 'test(/golden/)'` passes without `UPDATE_GOLDEN`.
+  - Confirm with the golden session test that the rows shown are unchanged (row signatures gain only the edit card's height): `cargo t-gpui -E 'test(/golden/)'` passes without `UPDATE_GOLDEN`.
 - [x] 4.2 Card tests:
   - `desktop-diff-view / Edit card is coloured`: `edit_card_is_coloured`
   - `desktop-diff-view / Multi-file edit card`: `multi_file_edit_card`

@@ -57,7 +57,7 @@
 ## DEV-7: Fallback sections are one viewer file per edit
 - Ref: design.md D4
 - Planned: one section per change with its own patch.
-- Implemented: one viewer file per diff (key `path#n`, label `Change i of N` per tool call), because the kit rejects unordered hunks and unanchored snippets all number from 1. A call that edits one file twice shows two sections with the same label.
+- Implemented: one viewer file per diff (key `f<file>.<n>`, label `Change i of N` per edit), because the kit rejects unordered hunks and unanchored snippets all number from 1.
 - Why: parser constraint.
 - Contradicts a requirement or design decision: no
 - Status: accepted

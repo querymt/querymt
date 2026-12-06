@@ -108,7 +108,7 @@ was attached. Dialogs, the tools sheet and Settings → Connectors are in
 `src/ui/session_view.rs` holds the row renderers as free functions over a `RenderCtx`
 (palette, syntax theme, `WeakEntity<SessionPane>`, density, expanded set, turn info). The
 list is virtualized; row signatures are built from `Item.key`, `Item.rev` and the
-`Arc<ToolCall>` pointer, so a row re-measures only when its item changed. Keep that
+`ToolCall::uid` (never reused, unlike an `Arc` address), so a row re-measures only when its item changed. Keep that
 invariant when touching the projection (see [sessions.md](sessions.md)). Markdown is
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
 turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash commands
@@ -118,10 +118,19 @@ turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash 
 viewer (`gpui_kit::component::diff`), used only through `src/ui/diff_view.rs`. Patch text is
 built off render by `src/session/patch.rs` (`TurnPatch::build`, with `diffy`): one patch per
 file section, carrying the whole text so the viewer folds unchanged runs
-(`with_context_lines(Some(3))`); successive edits of one file compose with `diffy::apply`
-when the first is whole-file text, else each edit is a section (`Change i of N`; the
-sections' headers are `path#n`, the viewer's file key). `DiffView` holds the
-`Entity<DiffState>` and the signature (tool call id, `Arc` pointer) it was built from, so
+(`with_context_lines(Some(3))`, none for a viewer of edit snippets only: the kit folds per
+viewer, so `DiffView` sets it from whether any section is whole-file text, and
+`section_rows(text, fold)` counts rows the same way). Files are grouped by path relative to
+the workspace (`TurnPatch::build(cwd, ..)`), so an absolute and a relative path of one file
+are one file. Successive edits of one file compose with `diffy::apply` when the first is
+whole-file text and every later edit is placed (an anchor, or its old text occurs exactly
+once); else each edit is a section (`Change i of N`, the i-th edit of the file). A section's
+key, the viewer's file name, is `f<file>` (one section) or `f<file>.<n>`: made from indexes,
+not paths, so keys never collide with a file name; the path shown is `PatchFile::path`. A
+created empty file is kept (headers, no hunk). Line counts of every change (tool rows, edit
+cards, turn panel) come from the same patch (`patch::diff_counts`, behind `diff_stats`).
+`DiffView` holds the
+`Entity<DiffState>` and the signature (the `uid` of each tool call) it was built from, so
 files are replaced only when a call changes, never per frame or per scroll step. The panel's
 `TurnDiff.view` is built when a turn opens (folds and scroll start fresh); when a running
 turn's calls change, `DiffView::set_patch` replaces the files (the kit resets the viewport)
@@ -146,7 +155,8 @@ kit theme's highlight palette changed and follows `Prefs.diff_layout` (unified o
 compact density stays unified). A file over `MAX_HIGHLIGHT_LINES` changed lines gets the
 language `text` (no colours); word emphasis stays on, bounded per line by `MAX_LINE_LEN`
 (the kit has no per-file switch). File headers show paths relative to the session's
-workspace. The panel header's layout toggle and fold-all act on the state; a file header's
+workspace. The panel header's layout toggle and fold-all act on the state (the fold control
+expands all files once any is folded, and folds only when all show); a file header's
 whole row folds.
 
 **Tool cards.** A tool call without a dedicated card is drawn by `tool_card` (`../src/ui/session_view/tool_cards.rs`):
