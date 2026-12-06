@@ -47,7 +47,7 @@ use tracing::Instrument as _;
 
 use crate::rpc::{Incoming, RpcClient};
 use crate::session::open::{
-    Delivery, Link, OpenSession, OpenSessionEvent, SessionCaps, SessionKey, SessionRef,
+    Delivery, Link, OpenSession, OpenSessionEvent, SessionCaps, SessionKey, SessionRef, UnsentDraft,
 };
 use crate::session::{ListedPlan, SessionView};
 use crate::transport::{self, Inbound, Target};
@@ -3759,7 +3759,9 @@ impl AgentsStore {
                     view.model_node = model.as_ref().and_then(|m| m.node_id.clone());
                     let session = s.adopt(view, cx);
                     // The prompt resolves when the turn ends; it keeps running in the background.
-                    session.update(cx, |o, cx| o.start_prompt(&first_prompt, cx));
+                    // A failed first turn gives the prompt back to the composer.
+                    let draft = UnsentDraft { text: prompt.clone(), attachments };
+                    session.update(cx, |o, cx| o.start_prompt(&first_prompt, Some(draft), cx));
                     cx.notify();
                     session
                 })

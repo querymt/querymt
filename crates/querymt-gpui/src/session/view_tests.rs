@@ -262,10 +262,10 @@ fn failed_prompt() {
     let mut v = view();
     v.prompt_optimistic("c1", &text_block("hello"));
     v.prompt_failed("c1", "boom");
-    assert_eq!(texts(&v), ["hello", "notice: boom"]);
+    assert_eq!(texts(&v), ["hello", "notice: Prompt failed"]);
     assert!(matches!(
-        v.items[1].kind,
-        ItemKind::Notice { error: true, .. }
+        &v.items[1].kind,
+        ItemKind::Notice { error: true, failure: true, detail, .. } if detail == &["boom"]
     ));
 }
 
@@ -282,7 +282,7 @@ fn pending_and_failed_prompts_survive_a_reload() {
     assert_eq!(after[..loaded.len()], loaded[..]);
     assert_eq!(
         after[loaded.len()..],
-        ["failed one", "notice: no connection", "pending one"]
+        ["failed one", "notice: Prompt failed", "pending one"]
     );
 }
 
