@@ -320,6 +320,16 @@ mod tests {
         assert_eq!(out.line_count(), 2);
         // A shorter rewrite leaves the rest of the longer text, as a terminal does.
         assert_eq!(StyledText::parse("abcdef\rxy").text, "xycdef");
+        assert_eq!(
+            StyledText::parse("downloading 100%\rdone").text,
+            "doneloading 100%"
+        );
+        // A carriage return with nothing after it on its line changes nothing.
+        assert_eq!(
+            StyledText::parse("line one\r\nline two").text,
+            "line one\nline two"
+        );
+        assert_eq!(StyledText::parse("tail\r").text, "tail");
         // An erase-line clears what was there.
         assert_eq!(StyledText::parse("abcdef\r\x1b[Kxy").text, "xy");
         assert_eq!(StyledText::parse("abc\x1b[2Kxyz").text, "xyz");

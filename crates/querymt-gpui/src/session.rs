@@ -285,6 +285,20 @@ pub(crate) fn next_call_uid() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// `word` as one POSIX shell word: as it is when it needs no quoting, else
+/// in single quotes (a `'` inside closes, escapes and reopens them).
+fn shell_quote(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-./=:,+@%".contains(c));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
 /// Line counts of a diff: (added, removed).
 pub fn diff_stats(d: &Diff) -> (usize, usize) {
     patch::diff_counts(d)
@@ -370,13 +384,22 @@ impl ToolCall {
         self.view.exit()
     }
 
-    /// Full shell command (all lines), when there is one.
+    /// Full shell command (all lines), when there is one. A call with an
+    /// argument vector (`args`) runs `command` with those arguments, not a
+    /// shell script: they follow it, each quoted for the shell so its
+    /// boundaries survive a copy and paste.
     pub fn command(&self) -> Option<String> {
-        self.input
-            .as_ref()?
-            .get("command")?
-            .as_str()
-            .map(str::to_owned)
+        let input = self.input.as_ref()?;
+        let command = input.get("command")?.as_str()?;
+        let Some(args) = input.get("args").and_then(Value::as_array) else {
+            return Some(command.to_owned());
+        };
+        let mut line = shell_quote(command);
+        for arg in args.iter().filter_map(Value::as_str) {
+            line.push(' ');
+            line.push_str(&shell_quote(arg));
+        }
+        Some(line)
     }
 
     /// The most telling argument: command, path, pattern, …
@@ -1355,6 +1378,37 @@ pub(crate) mod undo_tests {
         ] }));
         assert_eq!(frames.len(), 2);
         assert!(frames[1].restore_failed);
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::ToolCall;
+    use serde_json::json;
+
+    fn command(input: serde_json::Value) -> Option<String> {
+        let mut call = ToolCall::default();
+        call.set_input(Some(input));
+        call.command()
+    }
+
+    // A shell script is shown as sent; an argument vector follows its
+    // program, each argument one shell word.
+    #[test]
+    fn command_of_a_script_and_of_an_argument_vector() {
+        assert_eq!(
+            command(json!({"command": "cargo test | tail -n 5"})).as_deref(),
+            Some("cargo test | tail -n 5")
+        );
+        assert_eq!(
+            command(json!({"command": "echo", "args": ["hello world", "it's", "", "-n", "a=b"]}))
+                .as_deref(),
+            Some(r#"echo 'hello world' 'it'\''s' '' -n a=b"#)
+        );
+        assert_eq!(
+            command(json!({"command": "/bin/my tool", "args": []})).as_deref(),
+            Some("'/bin/my tool'")
+        );
     }
 }
 

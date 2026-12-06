@@ -109,9 +109,9 @@ pub(crate) struct SessionPane {
         std::collections::HashMap<String, Entity<gpui_kit::component::tree::TreeState>>,
     /// Session `result_trees` belongs to.
     pub(super) result_trees_session: String,
-    /// The result each tree was built from (its `Arc` address), by tool
-    /// call id: a call whose result changed gets a new tree.
-    pub(super) result_trees_from: std::collections::HashMap<String, usize>,
+    /// The call each tree was built from (its `ToolCall::uid`), by tool call
+    /// id: a call rebuilt since (a changed result) gets a new tree.
+    pub(super) result_trees_from: std::collections::HashMap<String, u64>,
     pub(super) cards: Entity<RequestCards>,
     /// Callback / code input of the connector sign-in shown above the composer.
     pub(super) oauth_code: Entity<InputState>,

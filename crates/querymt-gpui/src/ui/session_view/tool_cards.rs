@@ -18,7 +18,7 @@ use crate::session::result_view::{
     ArgValue, HitKind, JsonShape, JsonView, PathsView, ResultView, SearchView, ShellView, humanize,
 };
 use crate::session::worktree_reply::{
-    ChangedPath, MergeReply, ResultEntry, ResultReply, Status, SummaryValue, Workspace,
+    ChangedPath, FollowUp, MergeReply, ResultEntry, ResultReply, Status, SummaryValue, Workspace,
     WorktreeReply, short_sha,
 };
 use crate::ui::code::{HighlightedLines, language_for_path};
@@ -246,9 +246,37 @@ fn args_rows(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
             (SharedString::from(row.label.clone()), value)
         })
         .collect();
+    // Copy puts the whole input on the clipboard, also what the line limits
+    // of the rows hide.
+    let copy = call
+        .input
+        .as_ref()
+        .and_then(|input| serde_json::to_string_pretty(input).ok())
+        .unwrap_or_default();
     Some(
-        div()
+        v_flex()
+            .gap_1()
             .debug_selector(|| "tool-args".into())
+            .child(
+                h_flex()
+                    .justify_between()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(rc.p.dim)
+                    .child("Parameters")
+                    .child(
+                        kit::icon_button(
+                            SharedString::from(format!("args-copy-{}", call.id)),
+                            IconName::Copy,
+                            "Copy parameters",
+                        )
+                        .xsmall()
+                        .debug_selector(|| "tool-args-copy".into())
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                        }),
+                    ),
+            )
             .child(labelled(rows))
             .into_any_element(),
     )
@@ -494,35 +522,34 @@ impl SessionPane {
             (Some(session), false) => session.read(cx).view.calls_with_trees(&self.expanded),
             _ => Vec::new(),
         };
-        // The tree of each expanded call, from the value it shows now.
-        let sources: Vec<(String, std::sync::Arc<serde_json::Value>)> = calls
+        // The tree of each expanded call, from the call as it is now: a
+        // changed call is built again with a new `uid`.
+        let sources: Vec<(String, u64, std::sync::Arc<serde_json::Value>)> = calls
             .iter()
             .filter_map(|call| match call.view() {
                 ResultView::Json(JsonView {
                     shape: JsonShape::Tree(value),
                     ..
-                }) => Some((call.id.clone(), std::sync::Arc::clone(value))),
+                }) => Some((call.id.clone(), call.uid, std::sync::Arc::clone(value))),
                 _ => None,
             })
             .collect();
-        let from =
-            |value: &std::sync::Arc<serde_json::Value>| std::sync::Arc::as_ptr(value) as usize;
-        // Drop collapsed calls, and calls whose result changed since.
-        self.result_trees_from.retain(|id, at| {
+        // Drop collapsed calls, and calls rebuilt since.
+        self.result_trees_from.retain(|id, uid| {
             sources
                 .iter()
-                .any(|(sid, value)| sid == id && from(value) == *at)
+                .any(|(sid, suid, _)| sid == id && suid == uid)
         });
         let kept = &self.result_trees_from;
         self.result_trees.retain(|id, _| kept.contains_key(id));
-        for (id, value) in sources {
+        for (id, uid, value) in sources {
             if self.result_trees.contains_key(&id) {
                 continue;
             }
             let items = tree_items(&value);
             let state = cx.new(|cx| TreeState::new(cx).items(items));
             self.result_trees.insert(id.clone(), state);
-            self.result_trees_from.insert(id, from(&value));
+            self.result_trees_from.insert(id, uid);
         }
     }
 }
@@ -698,12 +725,9 @@ fn search_card(
         v_flex()
             .gap_1()
             .child(files)
-            .children(more_lines(
-                &call.id,
-                total,
-                budget.min(total).max(rc.density.read_lines()),
-                rc,
-            ))
+            // The density's limit, expanded or not: `budget` only sets how
+            // many hits are drawn, so "Show fewer lines" stays once open.
+            .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
             .when_some(summary, |el, s| {
                 el.child(
                     div()
@@ -868,10 +892,33 @@ fn other_workdir(call: &ToolCall, cwd: &str) -> Option<String> {
 /// from its end, then the footer.
 pub(super) fn shell_card(call: &ToolCall, shell: &ShellView, rc: &RenderCtx) -> Div {
     let p = &rc.p;
-    let id = &call.id;
     let body = v_flex().w_full();
+    let heading = shell_heading(call, rc);
+    let output = if !shell.has_output() {
+        flat_note(
+            if call.running() {
+                "Waiting for output…"
+            } else {
+                "No output."
+            },
+            p,
+        )
+        .into_any_element()
+    } else {
+        shell_output(call, shell, rc)
+    };
+    body.children(heading).child(output)
+}
+
+/// The command heading of an expanded shell card: the full command in shell
+/// colours, its working directory when it differs, and "Copy command".
+/// Shown with the envelope and without it (an error before the command
+/// ran). `None` without a command.
+pub(super) fn shell_heading(call: &ToolCall, rc: &RenderCtx) -> Option<Div> {
+    let p = &rc.p;
+    let id = &call.id;
     let cmd = call.command().unwrap_or_default();
-    let heading = (!cmd.is_empty()).then(|| {
+    (!cmd.is_empty()).then(|| {
         let lines = HighlightedLines::new(&cmd, Some("bash"), &rc.syntax);
         let copy = cmd.clone();
         let workdir = other_workdir(call, &rc.cwd);
@@ -909,21 +956,7 @@ pub(super) fn shell_card(call: &ToolCall, shell: &ShellView, rc: &RenderCtx) -> 
             &rc.mono,
             rc.mono_scale,
         )
-    });
-    let output = if !shell.has_output() {
-        flat_note(
-            if call.running() {
-                "Waiting for output…"
-            } else {
-                "No output."
-            },
-            p,
-        )
-        .into_any_element()
-    } else {
-        shell_output(call, shell, rc)
-    };
-    body.children(heading).child(output)
+    })
 }
 
 fn shell_output(call: &ToolCall, shell: &ShellView, rc: &RenderCtx) -> AnyElement {
@@ -1123,11 +1156,23 @@ fn entry_card(entry: &ResultEntry, rc: &RenderCtx) -> Div {
             h_flex()
                 .gap_2()
                 .text_xs()
+                // The baseline shows also without a result commit.
+                .when_some(entry.baseline.as_deref(), |el, sha| {
+                    el.child(div().text_color(p.dim).child("baseline")).child(
+                        mono_text(short_sha(sha), rc).debug_selector(|| "worktree-baseline".into()),
+                    )
+                })
                 .child(match &entry.commit {
-                    Some(sha) => mono_text(short_sha(sha), rc).into_any_element(),
+                    Some(sha) => h_flex()
+                        .gap_2()
+                        .when(entry.baseline.is_some(), |el| {
+                            el.child(div().text_color(p.dim).child("result"))
+                        })
+                        .child(mono_text(short_sha(sha), rc))
+                        .into_any_element(),
                     None => div()
                         .text_color(p.dim)
-                        .child("no commit")
+                        .child("no result commit")
                         .into_any_element(),
                 })
                 .child(div().text_color(p.dim).child(entry.captured_at.clone())),
@@ -1277,9 +1322,43 @@ fn merge_card(key: &str, m: &MergeReply, rc: &RenderCtx) -> AnyElement {
                         .child(m.workspace_branch.clone()),
                 ),
         )
+        .children(m.follow_up.as_ref().map(|f| follow_up_row(key, f, rc)))
         .child(entry_card(&m.result, rc))
         .children(changed_paths(&m.changed_paths, rc).filter(|_| m.result.changed_paths.is_empty()))
         .into_any_element()
+}
+
+/// What became of the workspace after the merge, apart from the merge's
+/// outcome: archived and removed, each as it went, and why a step failed
+/// (for example removal after the archive).
+fn follow_up_row(key: &str, f: &FollowUp, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let step = |done: bool, yes: &'static str, no: &'static str, tone: Hsla| {
+        if done {
+            kit::tone_chip(yes, tone)
+        } else {
+            kit::tone_chip(no, p.muted)
+        }
+    };
+    v_flex()
+        .gap_1()
+        .debug_selector(|| "worktree-follow-up".into())
+        .child(
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .child(div().text_color(p.dim).child("Workspace"))
+                .child(step(f.archived, "archived", "not archived", p.success))
+                .child(step(f.removed, "removed", "not removed", p.success)),
+        )
+        .children(f.error.clone().map(|err| {
+            let what = if f.archived && !f.removed {
+                format!("Archived, but removal failed: {err}")
+            } else {
+                err
+            };
+            Alert::warning(SharedString::from(format!("wt-follow-{key}")), what)
+        }))
 }
 
 fn summary_card(rows: &[crate::session::worktree_reply::SummaryRow], rc: &RenderCtx) -> AnyElement {

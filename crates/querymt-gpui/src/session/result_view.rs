@@ -156,7 +156,13 @@ impl ResultView {
         OF_CALLS.with(|c| c.set(c.get() + 1));
 
         let trimmed = text.trim();
-        if trimmed.starts_with('{')
+        let lower = strip_run(name);
+        let shell = is_shell_tool(kind, name);
+        // Larger results stay text unparsed, except the envelope of the
+        // shell tool, which the agent bounds.
+        let parse = text.len() <= MAX_PARSE_BYTES;
+        if (parse || shell)
+            && trimmed.starts_with('{')
             && let Ok(value) = serde_json::from_str::<Value>(trimmed)
             && let Some(shell) = shell_envelope(&value)
         {
@@ -165,10 +171,7 @@ impl ResultView {
         // A failed call shows its error as text, whatever the text looks
         // like; so does a shell call (kind `execute`) without the envelope:
         // the shell card shows text (design D2).
-        let lower = name.to_lowercase();
-        let shell = matches!(kind, "execute" | "shell")
-            || matches!(lower.as_str(), "shell" | "execute" | "bash");
-        if !failed && !shell && text.len() <= MAX_PARSE_BYTES {
+        if !failed && !shell && parse {
             if (trimmed.starts_with('{') || trimmed.starts_with('['))
                 && let Some(json) = json_view(trimmed)
             {
@@ -201,6 +204,24 @@ impl ResultView {
             _ => None,
         }
     }
+}
+
+/// `value` lowercased and trimmed, without a leading `run ` (ACP titles
+/// such as `Run bash`).
+pub fn strip_run(value: &str) -> String {
+    let lower = value.trim().to_lowercase();
+    lower
+        .strip_prefix("run ")
+        .unwrap_or(&lower)
+        .trim()
+        .to_string()
+}
+
+/// Whether a call of ACP `kind` and tool `name` (or title) is a shell call:
+/// the one rule the parser and the transcript's shell card share.
+pub fn is_shell_tool(kind: &str, name: &str) -> bool {
+    matches!(strip_run(kind).as_str(), "execute" | "shell")
+        || matches!(strip_run(name).as_str(), "shell" | "execute" | "bash")
 }
 
 fn shell_envelope(value: &Value) -> Option<ShellView> {
@@ -803,7 +824,37 @@ mod tests {
                 ResultView::Text(_)
             ));
             assert!(matches!(view("bash", "other", bare), ResultView::Text(_)));
+            // Titled as ACP sends them: the card's rule, any case.
+            for name in ["run bash", "Run Bash", " RUN shell "] {
+                assert!(matches!(view(name, "other", bare), ResultView::Text(_)));
+            }
+            assert!(matches!(
+                view("x", "Run execute", bare),
+                ResultView::Text(_)
+            ));
         }
+    }
+
+    // Past the limit a result is text, unparsed; only the shell tool's
+    // envelope, which the agent bounds, is still read.
+    #[test]
+    fn results_over_the_limit_stay_text() {
+        let big = "x".repeat(MAX_PARSE_BYTES);
+        let object = json!({"data": big}).to_string();
+        assert!(object.len() > MAX_PARSE_BYTES);
+        assert!(matches!(
+            view("github__get_issue", "other", &object),
+            ResultView::Text(_)
+        ));
+        let envelope = json!({"exit_code": 0, "stdout": big, "stderr": ""}).to_string();
+        assert!(matches!(
+            view("github__get_issue", "other", &envelope),
+            ResultView::Text(_)
+        ));
+        assert!(matches!(
+            view("shell", "execute", &envelope),
+            ResultView::Shell(_)
+        ));
     }
 
     #[test]

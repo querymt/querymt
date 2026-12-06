@@ -7,7 +7,7 @@ Presents the arguments and results of tool calls in the QueryMT Desktop transcri
 ## Requirements
 
 ### Requirement: Presenter follows the tool kind, name and result shape
-An expanded tool card without a dedicated view SHALL pick its result view from, in order: the tool call's ACP kind, the tool name, and the shape of the result text. It SHALL fall back to plain text. The shapes are a JSON object or array, a unified patch, grep-style search output and a path list.
+An expanded tool card without a dedicated view SHALL pick its result view from, in order: the tool call's ACP kind, the tool name, and the shape of the result text. It SHALL fall back to plain text. The shapes are a JSON object or array, a unified patch, grep-style search output and a path list. A result larger than 1 MiB SHALL be shown as plain text without being parsed for any of these shapes; only the JSON envelope of the shell tool, whose output the agent bounds, SHALL still be read past that size. Results within the limit SHALL keep the detection order above.
 
 #### Scenario: MCP tool returning a JSON object
 - **GIVEN** an MCP tool call `github__get_issue` with kind `other` whose result is the JSON object `{"number": 7, "title": "Crash", "labels": ["bug"]}`
@@ -24,8 +24,13 @@ An expanded tool card without a dedicated view SHALL pick its result view from, 
 - **WHEN** the user expands its card
 - **THEN** the result shows `Done.` as text
 
+#### Scenario: Result over the size limit
+- **GIVEN** an MCP tool call whose result is a JSON object of 2 MiB
+- **WHEN** the user expands its card
+- **THEN** the result is shown as plain text, not as JSON or a tree
+
 ### Requirement: Arguments are shown as labelled values
-A tool card's arguments SHALL be shown as one row per top-level argument: a humanised label, then the value. A single-line string, number, boolean or null SHALL be shown inline. A multi-line string SHALL be shown as a code block. An object or array SHALL be shown as coloured, indented JSON. A call without arguments SHALL show no arguments section.
+A tool card's arguments SHALL be shown as one row per top-level argument: a humanised label, then the value. A single-line string, number, boolean or null SHALL be shown inline. A multi-line string SHALL be shown as a code block. An object or array SHALL be shown as coloured, indented JSON. A call without arguments SHALL show no arguments section. The arguments section SHALL have a `Copy parameters` button that copies the complete JSON input, including what line limits hide.
 
 #### Scenario: Mixed arguments
 - **GIVEN** a tool call with arguments `{"query": "foo", "limit": 5, "body": "line 1\nline 2", "filter": {"state": "open"}}`
@@ -38,8 +43,13 @@ A tool card's arguments SHALL be shown as one row per top-level argument: a huma
 - **WHEN** the user expands its card
 - **THEN** no arguments section is shown
 
+#### Scenario: Copy parameters
+- **GIVEN** a tool call whose `body` argument has more lines than the density's limit
+- **WHEN** the user clicks `Copy parameters` on its expanded card
+- **THEN** the clipboard holds the indented JSON of all arguments, with every line of `body`
+
 ### Requirement: JSON results are coloured and structured
-A JSON object or array result SHALL be shown indented with JSON syntax colours. An object whose values are all scalars SHALL be shown as labelled values instead. A result whose indented form exceeds 200 lines SHALL be shown as a collapsible tree whose top-level entries are visible and whose nested entries start collapsed.
+A JSON object or array result SHALL be shown indented with JSON syntax colours. An object whose values are all scalars SHALL be shown as labelled values instead, however many lines its indented form has. Any other result whose indented form exceeds 200 lines SHALL be shown as a collapsible tree whose top-level entries are visible and whose nested entries start collapsed. An object or array in the tree with more than 1,000 entries SHALL show its first 1,000 and then one non-expandable leaf naming how many more there are.
 
 #### Scenario: Flat object as labelled values
 - **GIVEN** a tool result `{"ok": true, "count": 3, "name": "build"}`
@@ -57,6 +67,16 @@ A JSON object or array result SHALL be shown indented with JSON syntax colours. 
 - **THEN** the 50 keys are listed and their arrays are collapsed
 - **AND WHEN** the user expands one key
 - **THEN** its 10 entries are shown
+
+#### Scenario: Large flat object stays labelled values
+- **GIVEN** a tool result that is an object of 300 string values
+- **WHEN** its card is expanded
+- **THEN** it shows 300 labelled rows, not a tree
+
+#### Scenario: Long array in a tree
+- **GIVEN** a tool result `{"items": [...]}` whose array holds 1,500 objects
+- **WHEN** its card is expanded and the user expands `items`
+- **THEN** its first 1,000 entries are shown, followed by a leaf `… 500 more` that does not expand
 
 ### Requirement: Patch results use the diff view
 A result that is a unified or Git patch SHALL be shown with the app's diff view, per file, with syntax colours.
@@ -97,7 +117,7 @@ A result that is a list of paths, one per line, optionally followed by a count s
 - **THEN** it lists `a.rs` and `b.rs` with Rust file icons, their directories `src/` and `src/ui/` dimmed, and `2 matches` under the list
 
 ### Requirement: Shell header shows the outcome
-A shell call's header SHALL show a running indicator while it runs. A completed call with a non-zero exit code SHALL show an `exit N` chip in the danger colour. A completed call with exit code 0 SHALL show no exit chip.
+A shell call's header SHALL show a running indicator while it runs. A completed call with a non-zero exit code SHALL show an `exit N` chip in the danger colour. A completed call with exit code 0 SHALL show no exit chip, except in developer mode, where it SHALL show a muted `exit 0` chip.
 
 #### Scenario: Failed command
 - **GIVEN** a shell call that completed with exit code 101
@@ -105,9 +125,14 @@ A shell call's header SHALL show a running indicator while it runs. A completed 
 - **THEN** its header shows `exit 101` in the danger colour
 
 #### Scenario: Successful command
-- **GIVEN** a shell call that completed with exit code 0
+- **GIVEN** a shell call that completed with exit code 0, and developer mode off
 - **WHEN** the transcript shows it
 - **THEN** its header shows no exit chip
+
+#### Scenario: Successful command in developer mode
+- **GIVEN** a shell call that completed with exit code 0, and developer mode on
+- **WHEN** the transcript shows it
+- **THEN** its header shows `exit 0` in a muted chip
 
 ### Requirement: Collapsed failed shell call previews its error
 A collapsed shell call that failed SHALL show the last non-empty line of its stderr under its header, in one truncated line. If stderr is empty, the last non-empty line of stdout SHALL be used.
@@ -118,12 +143,22 @@ A collapsed shell call that failed SHALL show the last non-empty line of its std
 - **THEN** `error: could not compile querymt-gpui` is shown under its header
 
 ### Requirement: Shell command is shown in full
-An expanded shell card SHALL show the full command, wrapped, with shell syntax colours and a button that copies the command. When the call's working directory differs from the session's, the card SHALL show it next to the command.
+An expanded shell card SHALL show the full command, wrapped, with shell syntax colours and a button that copies the command, also when the call failed before producing output. A call that passes an argument vector SHALL show and copy the program followed by each argument, quoted for the shell so argument boundaries survive; a shell script SHALL be shown and copied as sent. When the call's working directory differs from the session's, the card SHALL show it next to the command.
 
 #### Scenario: Copy the command
 - **GIVEN** an expanded shell card for `cargo test -p querymt-gpui`
 - **WHEN** the user clicks the command's copy button
 - **THEN** the clipboard holds `cargo test -p querymt-gpui`
+
+#### Scenario: Copy an argument-vector command
+- **GIVEN** an expanded shell card for command `echo` with arguments `hello world` and `it's`
+- **WHEN** the user clicks the command's copy button
+- **THEN** the clipboard holds `echo 'hello world' 'it'\''s'`
+
+#### Scenario: Command of a call that failed to start
+- **GIVEN** a shell call for `no-such-tool --help` whose result is a spawn error, not output
+- **WHEN** its card is expanded
+- **THEN** the command is shown with its copy button, above the error text
 
 #### Scenario: Different working directory
 - **GIVEN** a shell call with `workdir` `crates/querymt-gpui` in a session whose working directory is the repository root
@@ -162,7 +197,7 @@ An expanded shell card with output SHALL end with a footer showing the stdout an
 - **THEN** the clipboard holds `a\nb\nc`
 
 ### Requirement: Terminal sequences are rendered, not printed
-In shell output and plain-text results, ANSI colour and style sequences SHALL be shown as the colours and styles they set, mapped to the theme's palette. Text before a carriage return that is followed by more text on the same line, and text cleared by an erase-line sequence, SHALL NOT be shown. Other escape sequences SHALL NOT be shown.
+In shell output and plain-text results, ANSI colour and style sequences SHALL be shown as the colours and styles they set, mapped to the theme's palette. A carriage return SHALL move to the start of the line: text printed after it SHALL replace only the characters in the columns it covers, and characters beyond it SHALL stay visible. A carriage return followed by a newline, or by nothing else on that line, SHALL leave the line as it was. Text cleared by an erase-line sequence SHALL NOT be shown. Other escape sequences SHALL NOT be shown.
 
 #### Scenario: Coloured error word
 - **GIVEN** shell output `\x1b[31merror\x1b[0m: failed`
@@ -173,6 +208,16 @@ In shell output and plain-text results, ANSI colour and style sequences SHALL be
 - **GIVEN** shell output `progress 10%\rprogress 50%\rprogress 100%\ndone`
 - **WHEN** its card is expanded
 - **THEN** it shows the two lines `progress 100%` and `done`
+
+#### Scenario: Shorter text overwrites only its columns
+- **GIVEN** shell output `downloading 100%\rdone`
+- **WHEN** its card is expanded
+- **THEN** it shows `doneloading 100%`
+
+#### Scenario: Carriage return before a newline
+- **GIVEN** shell output `line one\r\nline two`
+- **WHEN** its card is expanded
+- **THEN** it shows the two lines `line one` and `line two`
 
 #### Scenario: Cursor sequences are dropped
 - **GIVEN** shell output `\x1b[?25lworking\x1b[?25h`

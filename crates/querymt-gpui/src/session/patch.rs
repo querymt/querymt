@@ -58,10 +58,12 @@ pub struct PatchFile {
 
 #[derive(Clone, Debug, Default)]
 pub struct PatchSection {
-    /// The name of the section in its patch headers, which is what the
-    /// viewer calls the file. Unique among all sections of a [`TurnPatch`]
-    /// and not made from a path (`f<file>` or `f<file>.<section>`), so no
-    /// file name can collide with it; the path to show is [`PatchFile::path`].
+    /// The name of the section in the patch headers the app writes, which is
+    /// what the viewer calls the file. Unique among all sections of a
+    /// [`TurnPatch`] and not made from a path (`f<file>` or
+    /// `f<file>.<section>`), so no file name can collide with it; the path to
+    /// show is [`PatchFile::path`]. A printed patch ([`from_unified`]) keeps
+    /// its own headers, so the viewer names it by its printed path instead.
     pub key: String,
     /// `(i, n)` of "Change i of n" when the edits did not compose: the
     /// section is the i-th of n edits of the file.
@@ -128,8 +130,10 @@ pub fn from_unified(text: &str) -> Option<TurnPatch> {
                     added,
                     removed,
                     sections: vec![PatchSection {
-                        // Named like every section of a `TurnPatch`: not
-                        // from a path, so a repeated path cannot collide.
+                        // Named like every section of a `TurnPatch`, but the
+                        // text keeps the printed headers: the viewer names
+                        // this file by its printed path, and `diff_view`
+                        // keys its metadata by the viewer's name.
                         key: format!("f{ix}"),
                         label: None,
                         // The text of a whole patch, not of an edit.

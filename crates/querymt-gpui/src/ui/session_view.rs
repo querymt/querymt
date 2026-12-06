@@ -863,12 +863,8 @@ const WEB_TOOLS: [&str; 2] = ["browse", "web_fetch"];
 const TASK_TOOLS: [&str; 3] = ["create_task", "todowrite", "todoread"];
 
 fn strip_run(value: &str) -> String {
-    let lower = value.trim().to_lowercase();
-    lower
-        .strip_prefix("run ")
-        .unwrap_or(&lower)
-        .trim()
-        .to_string()
+    // The same rule the result parser uses to tell a shell call.
+    crate::session::result_view::strip_run(value)
 }
 
 /// Name used for the label and icon: the ACP kind, unless it is `other` or an
@@ -2025,9 +2021,7 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
             // No envelope: a result that is not the shell's JSON, or an
             // error, as text.
             _ => body
-                .when_some(call.command().filter(|c| !c.is_empty()), |el, cmd| {
-                    el.child(card_heading("$", cmd, p, &rc.mono, rc.mono_scale))
-                })
+                .children(tool_cards::shell_heading(call, rc))
                 .child(shell_plain(call, rc)),
         };
     }
@@ -2114,8 +2108,15 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
 /// result of an older agent): its text, coloured by the terminal sequences.
 fn shell_plain(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
     let p = &rc.p;
-    let ResultView::Text(text) = call.view() else {
-        return flat_note("No output.", p).into_any_element();
+    // A view other than text (a result the parser shaped before the call
+    // was known as a shell call) still shows its output, as text.
+    let parsed;
+    let text = match call.view() {
+        ResultView::Text(text) => text,
+        _ => {
+            parsed = crate::session::ansi::StyledText::parse(call.output());
+            &parsed
+        }
     };
     if text.is_empty() {
         return flat_note(

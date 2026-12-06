@@ -57,6 +57,9 @@ pub struct ChangedPath {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResultEntry {
+    /// The commit the workspace started from; every entry has one, also one
+    /// without a result commit.
+    pub baseline: Option<String>,
     pub commit: Option<String>,
     pub captured_at: String,
     pub changed_paths: Vec<ChangedPath>,
@@ -85,6 +88,17 @@ pub struct MergeReply {
     pub result: ResultEntry,
     pub changed_paths: Vec<ChangedPath>,
     pub warnings: Vec<String>,
+    /// What happened to the workspace after the merge, when asked for.
+    pub follow_up: Option<FollowUp>,
+}
+
+/// The archive and removal that follow a merge, apart from its outcome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FollowUp {
+    pub archived: bool,
+    pub removed: bool,
+    /// Why a step failed, for example removal after the archive.
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +226,7 @@ fn changed_paths(v: &Value) -> Vec<ChangedPath> {
 fn entry(v: &Value) -> Option<ResultEntry> {
     v.as_object()?;
     Some(ResultEntry {
+        baseline: string(v, "baseline_commit"),
         commit: string(v, "result_commit"),
         captured_at: string(v, "captured_at").unwrap_or_default(),
         changed_paths: changed_paths(v),
@@ -262,13 +277,18 @@ fn publish(v: &Value) -> Option<ResultReply> {
 
 fn merge(v: &Value) -> Option<MergeReply> {
     let raw = v.get("result")?;
-    let mut warnings = warnings(v, &[raw]);
-    if let Some(err) = v
-        .pointer("/follow_up/error/message")
-        .and_then(Value::as_str)
-    {
-        warnings.push(err.to_owned());
-    }
+    let warnings = warnings(v, &[raw]);
+    let follow_up = v
+        .get("follow_up")
+        .filter(|f| f.is_object())
+        .map(|f| FollowUp {
+            archived: f.get("archived").and_then(Value::as_bool).unwrap_or(false),
+            removed: f.get("removed").and_then(Value::as_bool).unwrap_or(false),
+            error: f
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        });
     Some(MergeReply {
         workspace_id: string(v, "workspace_id").unwrap_or_default(),
         workspace_branch: string(v, "workspace_branch").unwrap_or_default(),
@@ -279,6 +299,7 @@ fn merge(v: &Value) -> Option<MergeReply> {
         result: entry(raw)?,
         changed_paths: changed_paths(v),
         warnings,
+        follow_up,
     })
 }
 
@@ -502,6 +523,53 @@ mod tests {
             m.commit.as_deref().map(short_sha).as_deref(),
             Some("0123456")
         );
+        assert_eq!(m.follow_up, None);
+    }
+
+    // An entry without a result commit still names its baseline.
+    #[test]
+    fn baseline_without_a_result_commit() {
+        let mut raw = entry_json(json!([]));
+        raw["result_commit"] = Value::Null;
+        let WorktreeReply::Publish(p) = decode(
+            "publish",
+            json!({"workspace_id": "w", "branch": "qmt/a", "result": raw}),
+        ) else {
+            panic!("not a publish");
+        };
+        let e = &p.results[0];
+        assert_eq!(e.commit, None);
+        assert_eq!(e.baseline.as_deref(), Some("aaaaaaaaaaaa"));
+    }
+
+    // Archived, then removal refused: both are kept, apart from the outcome
+    // and from the warnings.
+    #[test]
+    fn merge_archived_but_not_removed() {
+        let reply = decode(
+            "merge",
+            json!({
+                "workspace_id": "w", "workspace_branch": "qmt/a", "outcome": "merged",
+                "commit": "0123456789abcdef", "changed_paths": [],
+                "result": entry_json(json!([])), "published": false,
+                "follow_up": {
+                    "archived": true, "removed": false,
+                    "error": {"code": "dirty", "message": "The checkout has edits."},
+                },
+            }),
+        );
+        let WorktreeReply::Merge(m) = reply else {
+            panic!("not a merge");
+        };
+        assert_eq!(
+            m.follow_up,
+            Some(FollowUp {
+                archived: true,
+                removed: false,
+                error: Some("The checkout has edits.".into()),
+            })
+        );
+        assert!(m.warnings.is_empty());
     }
 
     #[test]
