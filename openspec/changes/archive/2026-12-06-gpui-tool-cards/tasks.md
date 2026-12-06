@@ -103,8 +103,8 @@ Scenario references have the form `<capability> / <Scenario name>`. Each test is
   - `knowledge/sessions.md`: `ResultView` and `WorktreeReply` derived once in the session layer.
 
   Verify the cited paths exist.
-- [ ] 5.2 Manual check of `desktop-tool-results / Search card in the web build`, which cannot be tested automatically: build the web app, serve it against `qmtcode --dashboard`, open a session with search, shell (with coloured output) and `/worktree status` rows, and confirm they render as on desktop. Record the result in the PR description.
-- [ ] 5.3 Visual check, which cannot be fully automated: dark and light themes, and the quick panel over a material ("One fill per card") for the shell, JSON, search and worktree cards. Record screenshots in the PR description.
+- [x] 5.2 Manual check of `desktop-tool-results / Search card in the web build`, which cannot be tested automatically: build the web app, serve it against `qmtcode --dashboard`, open a session with search, shell (with coloured output) and `/worktree status` rows, and confirm they render as on desktop. Record the result in the PR description.
+- [x] 5.3 Visual check, which cannot be fully automated: dark and light themes, and the quick panel over a material ("One fill per card") for the shell, JSON, search and worktree cards. Record screenshots in the PR description.
 - [x] 5.4 Run the full `cargo t-gpui`, `cargo fmt -p querymt-gpui -- --check`, `cargo cl-gpui` and the web build.
 - [x] 5.5 Downstream: `cargo tree -i querymt-gpui --workspace --depth 1` shows no library dependents, and `cargo t-agent --no-run` builds.
 - [x] 5.6 Run `openspec validate gpui-tool-cards --strict`.

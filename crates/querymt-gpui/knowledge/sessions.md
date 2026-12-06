@@ -208,7 +208,7 @@ Turn helpers (`turn_range`, `turn_text`, undo targets, fork points, turn patches
 projection's turn slices, not by scanning for user rows. `turn_patch(range)` builds the
 `TurnPatch` of the files a turn changed (`src/session/patch.rs`, shown by the diff viewer
 in [ui.md](ui.md), "Diffs"); `turn_signature(range)` is its cheap identity (edit call ids
-and `Arc` pointers) and `calls_with_diffs(ids)` returns the expanded edit cards' calls. Undo rolls back a whole run to its
+and `Arc` pointers) and `calls_with_diffs(ids)` returns the expanded calls drawn as a diff (edits, and calls whose result is a patch, such as `git diff`); `calls_with_trees(ids)` returns the expanded calls whose result is large JSON shown as a tree. Undo rolls back a whole run to its
 first user message id; fork uses the turn's last agent-identified reply (D7).
 
 ## Testing
@@ -246,9 +246,9 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
 
 | File | Purpose |
 |------|---------|
-| `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind` including `Command` and its `CommandState`, `ToolCall`), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
+| `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind` including `Command` (with its decoded `reply`) and its `CommandState`, `ToolCall` with its `view()` and `args()`), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
 | `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`); reconnecting a detached remote session (`ReconnectOrigin`, `may_retry`, `note_owner_reached`). |
-| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
+| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`, `calls_with_trees`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
 | `../src/session/patch.rs` | `TurnPatch`: the patch text of each file a turn changed (`diffy`), line anchors and the unanchored marker, and the composition of successive edits of one file; UI-free. |
 | `../src/session/ansi.rs` | `StyledText`: terminal output without escape sequences, with colour and style runs; carriage returns and erase-line applied to a line of cells; UI-free (`anstyle-parse`). |
 | `../src/session/result_view.rs` | `ResultView` (shell envelope, JSON, patch, search hits, path lists, text) derived once in `ToolCall::set_output` with the tool name, kind and failed state (a failed or shell call without the envelope is `Text`; the projection derives it again when it marks a call interrupted); `ArgsView` derived once in `ToolCall::set_input`; UI-free. Shape checks are bounded (`MAX_PARSE_BYTES`). |

@@ -2220,7 +2220,8 @@ fn toggle_expanded(weak: &WeakEntity<SessionPane>, key: String, cx: &mut App) {
     });
 }
 
-/// Left-bordered, indented detail area under a work row (desktop `.session-tool-content`).
+/// Left-bordered, indented detail area under a reasoning row (desktop
+/// `.session-tool-content`).
 fn detail_well(p: &Palette) -> Div {
     div()
         .ml(px(28.))
@@ -2243,6 +2244,13 @@ fn dock_fill(p: &Palette, glass: bool) -> (Hsla, Option<Hsla>) {
     } else {
         (p.bg, None)
     }
+}
+
+/// Detail area of an open tool row whose card is not attached to its header
+/// (search, paths, JSON, MCP results, …). It is flush with the row, like an
+/// attached card, rather than indented like the reasoning `detail_well`.
+fn tool_detail() -> Div {
+    div().w_full().mt_1().mb_2()
 }
 
 /// Frame of an attached tool card, and the card's **only fill**.
@@ -2472,8 +2480,7 @@ fn render_tool(call: &ToolCall, rc: &RenderCtx) -> AnyElement {
         .when(!open, |el| el.children(tool_cards::shell_preview(call, rc)))
         .when(open && expandable, |el| {
             el.child(
-                detail_well(p)
-                    .w_full()
+                tool_detail()
                     .debug_selector(move || detail_selector)
                     .children(strip)
                     .child(tool_cards::tool_card(call, rc)),
