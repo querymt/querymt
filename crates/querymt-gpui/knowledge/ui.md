@@ -108,7 +108,7 @@ was attached. Dialogs, the tools sheet and Settings → Connectors are in
 `src/ui/session_view.rs` holds the row renderers as free functions over a `RenderCtx`
 (palette, syntax theme, `WeakEntity<SessionPane>`, density, expanded set, turn info). The
 list is virtualized; row signatures are built from `Item.key`, `Item.rev` and the
-`Arc<ToolCall>` pointer, so a row re-measures only when its item changed. Keep that
+`ToolCall::uid` (never reused, unlike an `Arc` address), so a row re-measures only when its item changed. Keep that
 invariant when touching the projection (see [sessions.md](sessions.md)). Markdown is
 `src/ui/md.rs`, highlighted code `src/ui/code.rs` (cached by language, text and theme),
 turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash commands
@@ -118,10 +118,10 @@ turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash 
 viewer (`gpui_kit::component::diff`), used only through `src/ui/diff_view.rs`. Patch text is
 built off render by `src/session/patch.rs` (`TurnPatch::build`, with `diffy`): one patch per
 file section, carrying the whole text so the viewer folds unchanged runs
-(`with_context_lines(Some(3))`); successive edits of one file compose with `diffy::apply`
+(`with_context_lines(Some(3))`, none for a viewer of edit snippets only: the kit folds per viewer); successive edits of one file compose with `diffy::apply`
 when the first is whole-file text, else each edit is a section (`Change i of N`; the
-sections' headers are `path#n`, the viewer's file key). `DiffView` holds the
-`Entity<DiffState>` and the signature (tool call id, `Arc` pointer) it was built from, so
+sections' keys are `f<file>.<n>`, the viewer's file name, made from indexes so they never collide). `DiffView` holds the
+`Entity<DiffState>` and the signature (the `uid` of each tool call) it was built from, so
 files are replaced only when a call changes, never per frame or per scroll step. The panel's
 `TurnDiff.view` is built when a turn opens (folds and scroll start fresh); when a running
 turn's calls change, `DiffView::set_patch` replaces the files (the kit resets the viewport)

@@ -207,8 +207,7 @@ desktop side); accepted behaviour in `openspec/specs/desktop-remote-sessions/spe
 Turn helpers (`turn_range`, `turn_text`, undo targets, fork points, turn patches) work on the
 projection's turn slices, not by scanning for user rows. `turn_patch(range)` builds the
 `TurnPatch` of the files a turn changed (`src/session/patch.rs`, shown by the diff viewer
-in [ui.md](ui.md), "Diffs"); `turn_signature(range)` is its cheap identity (edit call ids
-and `Arc` pointers) and `calls_with_diffs(ids)` returns the expanded edit cards' calls. Undo rolls back a whole run to its
+in [ui.md](ui.md), "Diffs"); `turn_signature(range)` is its cheap identity (the `uid` of the edit calls) and `calls_with_diffs(ids)` returns the expanded edit cards' calls. Undo rolls back a whole run to its
 first user message id; fork uses the turn's last agent-identified reply (D7).
 
 ## Testing

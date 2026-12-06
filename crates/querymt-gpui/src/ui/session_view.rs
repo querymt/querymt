@@ -671,9 +671,11 @@ impl RenderCtx {
                 (range.start, range.len(), live, first, last).hash(&mut h);
                 for e in &entries[range.clone()] {
                     match e {
-                        // A changed call is a new allocation (`Arc::make_mut`
-                        // while the transcript holds the old one).
+                        // A changed call is built again with a new `uid`,
+                        // which is never reused; an address can be, once
+                        // the old call is freed.
                         WorkEntry::Tool(call) => (
+                            call.uid,
                             std::sync::Arc::as_ptr(call) as usize,
                             call.status.as_str(),
                             call.output().len(),
@@ -7670,7 +7672,7 @@ mod compact_tests {
                 new_start: None,
                 snippet: true,
             }];
-            let patch = crate::session::patch::TurnPatch::build([&call]);
+            let patch = crate::session::patch::TurnPatch::build("", [&call]);
             let view = super::super::diff_view::DiffView::new(
                 &patch,
                 vec![],
@@ -9379,7 +9381,7 @@ mod diff_card_tests {
             )],
             Density::Comfortable,
         );
-        let (body, line) = card_and_line(cx, handle, &pane, "m1", "src/b.rs", 1, 1);
+        let (body, line) = card_and_line(cx, handle, &pane, "m1", "f1", 1, 1);
         let line = line.expect("the last file's line is drawn");
         let gap = f32::from(body.bottom() - line.bottom()).abs();
         assert!(gap < 2., "{gap}px between the last line and the card's end");
@@ -9425,7 +9427,7 @@ mod diff_card_tests {
             vec![edit("e1", &[("src/lib.rs", "a\nb\nc\n", "a\nB\nc\n")])],
             Density::Comfortable,
         );
-        let (body, line) = card_and_line(cx, handle, &pane, "e1", "src/lib.rs", 3, 3);
+        let (body, line) = card_and_line(cx, handle, &pane, "e1", "f0", 3, 3);
         let line = line.expect("the last line is drawn");
         // The diff ends with its last line: no empty space under it.
         let gap = f32::from(body.bottom() - line.bottom()).abs();
@@ -9447,7 +9449,7 @@ mod diff_card_tests {
             )],
             Density::Comfortable,
         );
-        let (body, line) = card_and_line(cx, handle, &pane, "e1", "src/lib.rs", 3, 3);
+        let (body, line) = card_and_line(cx, handle, &pane, "e1", "f0", 3, 3);
         let line = line.expect("the last line is drawn");
         // The kit's horizontal scrollbar lies over the bottom of the viewer:
         // the last line ends right above it.
@@ -9469,7 +9471,7 @@ mod diff_card_tests {
             vec![edit("e1", &[("src/lib.rs", &old, &new)])],
             Density::Comfortable,
         );
-        let (body, line) = card_and_line(cx, handle, &pane, "e1", "src/lib.rs", 200, 200);
+        let (body, line) = card_and_line(cx, handle, &pane, "e1", "f0", 200, 200);
         let max = cx.update(|cx| block_max(Density::Comfortable, cx));
         assert_eq!(body.size.height, max);
         assert!(
@@ -9486,7 +9488,7 @@ mod diff_card_tests {
             vec![edit("e1", &[("src/lib.rs", "a\nb\nc\n", "a\nB\nc\n")])],
             Density::Comfortable,
         );
-        let (unified, _) = card_and_line(cx, handle, &pane, "e1", "src/lib.rs", 3, 3);
+        let (unified, _) = card_and_line(cx, handle, &pane, "e1", "f0", 3, 3);
         cx.update(|cx| {
             let store = pane.read(cx).store.clone();
             store.update(cx, |s, cx| {
@@ -9496,7 +9498,7 @@ mod diff_card_tests {
                 )
             });
         });
-        let (split, line) = card_and_line(cx, handle, &pane, "e1", "src/lib.rs", 3, 3);
+        let (split, line) = card_and_line(cx, handle, &pane, "e1", "f0", 3, 3);
         // Split pairs the changed line: one row fewer, and still no gap.
         assert!(split.size.height < unified.size.height);
         let line = line.expect("the last line is drawn");

@@ -318,7 +318,8 @@ impl SessionPane {
         let diff = self.turn_diff.view.as_ref().map(|v| &v.diff);
         let count = diff.map_or(0, |d| d.files);
         let (added, removed) = diff.map_or((0, 0), |d| (d.added, d.removed));
-        let all_collapsed = diff.is_some_and(|d| d.all_collapsed(cx));
+        // Any folded file makes the control expand; only when all show, it folds.
+        let any_collapsed = diff.is_some_and(|d| d.any_collapsed(cx));
         let layout = self.diff_layout(cx);
         h_flex()
             .flex_none()
@@ -379,12 +380,12 @@ impl SessionPane {
                     div().debug_selector(|| "turn-diff-fold".into()).child(
                         kit::icon_button(
                             "turn-diff-fold",
-                            if all_collapsed {
+                            if any_collapsed {
                                 IconName::ChevronsUpDown
                             } else {
                                 IconName::ChevronsDownUp
                             },
-                            if all_collapsed {
+                            if any_collapsed {
                                 "Expand all files"
                             } else {
                                 "Collapse all files"
@@ -393,7 +394,7 @@ impl SessionPane {
                         .xsmall()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(v) = &this.turn_diff.view {
-                                v.diff.set_all_collapsed(!all_collapsed, cx);
+                                v.diff.set_all_collapsed(!any_collapsed, cx);
                             }
                             cx.notify();
                         })),
@@ -507,10 +508,7 @@ mod tests {
                     .iter()
                     .map(|f| (f.path().to_string(), f.additions(), f.deletions()))
                     .collect();
-                assert_eq!(
-                    counts,
-                    [("a.rs".to_string(), 2, 1), ("b.rs".to_string(), 5, 0)]
-                );
+                assert_eq!(counts, [("f0".to_string(), 2, 1), ("f1".to_string(), 5, 0)]);
                 // The same pill closes it.
                 app.pane.update(cx, |p, cx| p.toggle_turn_diff(2, cx));
                 assert!(app.pane.read(cx).turn_diff.open.is_none());
@@ -779,8 +777,9 @@ mod tests {
         draw(cx, &h);
         cx.update(|cx| {
             let state = state.read(cx);
-            assert!(state.is_file_collapsed("a.rs"));
-            assert!(!state.is_file_collapsed("b.rs"));
+            // Files are named by section key, not by path: a.rs is `f0`.
+            assert!(state.is_file_collapsed("f0"));
+            assert!(!state.is_file_collapsed("f1"));
         });
     }
 
@@ -817,6 +816,31 @@ mod tests {
         let close = vcx.debug_bounds("turn-diff-close").unwrap();
         vcx.simulate_click(close.center(), gpui_kit::Modifiers::none());
         cx.update(|cx| assert!(h.app.read(cx).pane.read(cx).turn_diff.open.is_none()));
+    }
+
+    // desktop-diff-view / Files fold from their header: the control expands
+    // all files once any is collapsed.
+    #[gpui_kit::test]
+    fn the_fold_control_expands_when_only_some_files_are_folded(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        let state = open_panel(cx, &h);
+        let mut vcx = VisualTestContext::from_window(h.handle, cx);
+        let header = vcx.debug_bounds("diff-header-a.rs").expect("a.rs header");
+        vcx.simulate_click(header.center(), gpui_kit::Modifiers::none());
+        draw(cx, &h);
+        cx.update(|cx| assert!(state.read(cx).is_file_collapsed("f0")));
+        let fold = vcx.debug_bounds("turn-diff-fold").expect("fold button");
+        vcx.simulate_click(fold.center(), gpui_kit::Modifiers::none());
+        cx.update(|cx| {
+            let state = state.read(cx);
+            assert!(
+                state
+                    .files()
+                    .iter()
+                    .all(|f| !state.is_file_collapsed(f.path())),
+                "one folded file of two: the control expands"
+            );
+        });
     }
 
     // desktop-diff-view / Scrolling through a long file
@@ -866,7 +890,7 @@ mod tests {
             ],
         );
         let state = state_of(cx, &h);
-        cx.update(|cx| state.update(cx, |state, cx| state.scroll_to_file("second.rs", cx)));
+        cx.update(|cx| state.update(cx, |state, cx| state.scroll_to_file("f1", cx)));
         draw(cx, &h);
         // Into the second file's lines: its header is the pinned one.
         let mut vcx = VisualTestContext::from_window(h.handle, cx);
@@ -884,7 +908,7 @@ mod tests {
                 pane.turn_diff.view.as_ref().unwrap().diff.top_file()
             })
         };
-        assert_eq!(top(cx).as_deref(), Some("second.rs"));
+        assert_eq!(top(cx).as_deref(), Some("f1"));
 
         // The turn is still running and writes another file.
         cx.update_window(h.handle, |_, _, cx| {
@@ -916,7 +940,7 @@ mod tests {
             header.top() >= body.top() && header.top() < body.top() + px(48.),
             "header {header:?} at the top of {body:?}"
         );
-        assert_eq!(top(cx).as_deref(), Some("second.rs"));
+        assert_eq!(top(cx).as_deref(), Some("f1"));
     }
 
     // desktop-diff-view / Scrolling does not recompute diffs
@@ -1046,7 +1070,7 @@ mod tests {
             assert_eq!(state.context_lines(), Some(3));
             let file = &state.files()[0];
             assert_eq!(file.source_lines().count(), 249 + 2 + 1 - 1 + 1 - 1 + 1);
-            assert!(state.has_line(&DiffLinePosition::new("mid.rs", DiffSide::Modified, 100)));
+            assert!(state.has_line(&DiffLinePosition::new("f0", DiffSide::Modified, 100)));
         });
     }
 
@@ -1117,7 +1141,7 @@ mod tests {
         cx.update(|cx| {
             state.update(cx, |state, cx| {
                 state.set_selected_lines(
-                    Some(DiffLineRange::new("c.rs", DiffSide::Modified, 1, 2)),
+                    Some(DiffLineRange::new("f0", DiffSide::Modified, 1, 2)),
                     cx,
                 )
             });
