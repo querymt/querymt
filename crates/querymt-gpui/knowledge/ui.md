@@ -118,9 +118,18 @@ turn diffs `src/ui/turn_diff.rs`, diffs themselves `src/ui/diff_view.rs`, slash 
 viewer (`gpui_kit::component::diff`), used only through `src/ui/diff_view.rs`. Patch text is
 built off render by `src/session/patch.rs` (`TurnPatch::build`, with `diffy`): one patch per
 file section, carrying the whole text so the viewer folds unchanged runs
-(`with_context_lines(Some(3))`, none for a viewer of edit snippets only: the kit folds per viewer); successive edits of one file compose with `diffy::apply`
-when the first is whole-file text, else each edit is a section (`Change i of N`; the
-sections' keys are `f<file>.<n>`, the viewer's file name, made from indexes so they never collide). `DiffView` holds the
+(`with_context_lines(Some(3))`, none for a viewer of edit snippets only: the kit folds per
+viewer, so `DiffView` sets it from whether any section is whole-file text, and
+`section_rows(text, fold)` counts rows the same way). Files are grouped by path relative to
+the workspace (`TurnPatch::build(cwd, ..)`), so an absolute and a relative path of one file
+are one file. Successive edits of one file compose with `diffy::apply` when the first is
+whole-file text and every later edit is placed (an anchor, or its old text occurs exactly
+once); else each edit is a section (`Change i of N`, the i-th edit of the file). A section's
+key, the viewer's file name, is `f<file>` (one section) or `f<file>.<n>`: made from indexes,
+not paths, so keys never collide with a file name; the path shown is `PatchFile::path`. A
+created empty file is kept (headers, no hunk). Line counts of every change (tool rows, edit
+cards, turn panel) come from the same patch (`patch::diff_counts`, behind `diff_stats`).
+`DiffView` holds the
 `Entity<DiffState>` and the signature (the `uid` of each tool call) it was built from, so
 files are replaced only when a call changes, never per frame or per scroll step. The panel's
 `TurnDiff.view` is built when a turn opens (folds and scroll start fresh); when a running
@@ -146,7 +155,8 @@ kit theme's highlight palette changed and follows `Prefs.diff_layout` (unified o
 compact density stays unified). A file over `MAX_HIGHLIGHT_LINES` changed lines gets the
 language `text` (no colours); word emphasis stays on, bounded per line by `MAX_LINE_LEN`
 (the kit has no per-file switch). File headers show paths relative to the session's
-workspace. The panel header's layout toggle and fold-all act on the state; a file header's
+workspace. The panel header's layout toggle and fold-all act on the state (the fold control
+expands all files once any is folded, and folds only when all show); a file header's
 whole row folds.
 
 **Command rows.** `render_command` draws an `ItemKind::Command` (a slash command the agent runs
