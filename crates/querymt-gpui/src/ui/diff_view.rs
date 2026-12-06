@@ -27,6 +27,7 @@ use super::session_pane::SessionPane;
 use super::session_view::workspace_relative;
 use crate::highlight::highlight_code;
 use crate::session::patch::TurnPatch;
+use crate::session::result_view::ResultView;
 use crate::store::DiffLayout;
 use crate::theme::Palette;
 
@@ -753,7 +754,12 @@ impl SessionPane {
                 .get(&call.id)
                 .is_none_or(|v| v.signature != signature);
             if fresh {
-                let patch = TurnPatch::build([&*call]);
+                // An edit builds its patch from the call; a tool that printed
+                // a patch (`git diff`) has it prepared in its result view.
+                let patch = match call.view() {
+                    ResultView::Patch(patch) if call.diffs.is_empty() => patch.clone(),
+                    _ => TurnPatch::build([&*call]),
+                };
                 match self.diff_cards.get_mut(&call.id) {
                     Some(v) => v.set_patch(&patch, signature, &cwd, cx),
                     None => {

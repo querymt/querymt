@@ -96,6 +96,24 @@ impl HighlightedLines {
 
     /// Line `ix` (tabs expanded) as styled text.
     pub fn line(&self, ix: usize) -> AnyElement {
+        self.line_marked(ix, &[], None)
+    }
+
+    /// The lines of this text.
+    pub fn line_text(&self, ix: usize) -> &str {
+        self.lines
+            .get(ix)
+            .map_or("", |range| &self.text[range.clone()])
+    }
+
+    /// Line `ix` with `marks` (byte ranges of the line) drawn on `mark_bg`
+    /// over the syntax colours: the matches of a search.
+    pub fn line_marked(
+        &self,
+        ix: usize,
+        marks: &[Range<usize>],
+        mark_bg: Option<Hsla>,
+    ) -> AnyElement {
         let Some(range) = self.lines.get(ix).cloned() else {
             return div().into_any_element();
         };
@@ -116,6 +134,9 @@ impl HighlightedLines {
             if s < e && style.color.is_some() {
                 runs.push((s..e, *style));
             }
+        }
+        if let (Some(bg), false) = (mark_bg, marks.is_empty()) {
+            runs = overlay(runs, marks, bg, raw.len());
         }
         if !raw.contains('\t') {
             return StyledText::new(raw.to_string())
@@ -147,6 +168,52 @@ impl HighlightedLines {
             .with_highlights(runs)
             .into_any_element()
     }
+}
+
+/// `runs` (ascending, disjoint) with `bg` set under every part of them that
+/// lies in `marks`, and a run of `bg` alone where a mark has no run.
+fn overlay(
+    runs: Vec<(Range<usize>, HighlightStyle)>,
+    marks: &[Range<usize>],
+    bg: Hsla,
+    len: usize,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut cuts: Vec<usize> = vec![0, len];
+    for (r, _) in &runs {
+        cuts.extend([r.start, r.end]);
+    }
+    for m in marks {
+        cuts.extend([m.start.min(len), m.end.min(len)]);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = Vec::new();
+    for w in cuts.windows(2) {
+        let seg = w[0]..w[1];
+        let base = runs
+            .iter()
+            .find(|(r, _)| r.start <= seg.start && seg.end <= r.end)
+            .map(|(_, s)| *s);
+        let marked = marks
+            .iter()
+            .any(|m| m.start <= seg.start && seg.end <= m.end);
+        match (base, marked) {
+            (Some(mut style), true) => {
+                style.background_color = Some(bg);
+                out.push((seg, style));
+            }
+            (Some(style), false) => out.push((seg, style)),
+            (None, true) => out.push((
+                seg,
+                HighlightStyle {
+                    background_color: Some(bg),
+                    ..HighlightStyle::default()
+                },
+            )),
+            (None, false) => {}
+        }
+    }
+    out
 }
 
 /// One piece of a read result: tool chatter (headers, notes) or numbered code.

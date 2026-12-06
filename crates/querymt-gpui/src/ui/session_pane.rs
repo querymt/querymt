@@ -102,6 +102,16 @@ pub(crate) struct SessionPane {
     pub(super) diff_cards: std::collections::HashMap<String, super::diff_view::DiffView>,
     /// Session `diff_cards` belongs to.
     pub(super) diff_cards_session: String,
+    /// Trees of the expanded large-JSON tool results, by tool call id: made
+    /// on expand, dropped on collapse or when the session changes (the same
+    /// lifetime as `diff_cards`).
+    pub(super) result_trees:
+        std::collections::HashMap<String, Entity<gpui_kit::component::tree::TreeState>>,
+    /// Session `result_trees` belongs to.
+    pub(super) result_trees_session: String,
+    /// The result each tree was built from (its `Arc` address), by tool
+    /// call id: a call whose result changed gets a new tree.
+    pub(super) result_trees_from: std::collections::HashMap<String, usize>,
     pub(super) cards: Entity<RequestCards>,
     /// Callback / code input of the connector sign-in shown above the composer.
     pub(super) oauth_code: Entity<InputState>,
@@ -232,6 +242,9 @@ impl SessionPane {
             turn_diff: TurnDiff::default(),
             diff_cards: Default::default(),
             diff_cards_session: String::new(),
+            result_trees: Default::default(),
+            result_trees_session: String::new(),
+            result_trees_from: Default::default(),
             cards,
             oauth_code,
             reserved_w: px(0.),

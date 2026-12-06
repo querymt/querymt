@@ -1,0 +1,864 @@
+//! What the transcript shows of a tool call's arguments and result (design
+//! D1, D3, D6, D7, D9).
+//!
+//! Pure and UI-free. [`ResultView::of`] decides the shape of a result and
+//! parses it once, when the result arrives (`ToolCall::set_output`);
+//! [`ArgsView::of`] does the same for the arguments. Rendering only draws
+//! the prepared data. Highlight colours are not part of it: the UI derives
+//! them from the text, language and theme.
+
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use super::ansi::StyledText;
+use super::patch::{self, TurnPatch};
+
+/// Shape detection looks no further than this many bytes; larger results
+/// stay text (shell envelopes excepted: they are cut by the agent).
+pub const MAX_PARSE_BYTES: usize = 1024 * 1024;
+
+/// A JSON result with more indented lines than this is shown as a tree.
+pub const MAX_JSON_LINES: usize = 200;
+
+#[cfg(test)]
+thread_local! {
+    static OF_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A tool result, shaped for the card that shows it.
+#[derive(Clone, Debug)]
+pub enum ResultView {
+    Text(StyledText),
+    Shell(ShellView),
+    Json(JsonView),
+    /// A unified or Git patch, one section per file.
+    Patch(TurnPatch),
+    Search(SearchView),
+    Paths(PathsView),
+}
+
+impl Default for ResultView {
+    fn default() -> Self {
+        ResultView::Text(StyledText::default())
+    }
+}
+
+/// The `{exit_code, stdout, stderr}` envelope of the shell tool.
+#[derive(Clone, Debug, Default)]
+pub struct ShellView {
+    pub stdout: StyledText,
+    pub stderr: StyledText,
+    pub exit: Option<i64>,
+    /// The last non-empty line of stderr, else of stdout.
+    pub preview: Option<String>,
+}
+
+impl ShellView {
+    /// stdout, then stderr, as plain text: what Copy puts on the clipboard.
+    pub fn copy_text(&self) -> String {
+        let mut text = self.stdout.text.clone();
+        if !self.stderr.is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&self.stderr.text);
+        }
+        text
+    }
+
+    pub fn has_output(&self) -> bool {
+        !self.stdout.is_empty() || !self.stderr.is_empty()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct JsonView {
+    /// The value, indented.
+    pub pretty: String,
+    pub shape: JsonShape,
+}
+
+#[derive(Clone, Debug)]
+pub enum JsonShape {
+    /// An object of scalars: key and value text, in the order sent.
+    Flat(Vec<(String, String)>),
+    /// Highlighted text.
+    Plain,
+    /// More than [`MAX_JSON_LINES`] lines: a collapsible tree of this value.
+    Tree(Arc<Value>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HitKind {
+    Match,
+    Context,
+    /// The `--` between two context groups.
+    Gap,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub line: Option<u64>,
+    pub text: String,
+    pub kind: HitKind,
+    /// The reference type and symbol of a `find_references` hit.
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchFile {
+    pub path: String,
+    pub hits: Vec<Hit>,
+}
+
+impl SearchFile {
+    pub fn matches(&self) -> usize {
+        self.hits
+            .iter()
+            .filter(|h| h.kind == HitKind::Match)
+            .count()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchView {
+    pub files: Vec<SearchFile>,
+    /// The tool's summary or "Results capped" line, without the parentheses.
+    pub summary: Option<String>,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathEntry {
+    pub path: String,
+    pub depth: usize,
+    pub dir: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PathsView {
+    /// The root line of an `ls` result.
+    pub root: Option<String>,
+    pub entries: Vec<PathEntry>,
+    pub summary: Option<String>,
+    pub truncated: bool,
+}
+
+impl ResultView {
+    /// The view of `text`, the result of tool `name` of ACP kind `kind`
+    /// (`failed`: the call failed, and `text` is its error).
+    /// The name and kind break ties: a `glob` or `ls` name admits a path
+    /// list without a summary, kind `search` or a search tool a hit list
+    /// without one.
+    pub fn of(name: &str, kind: &str, failed: bool, text: &str) -> Self {
+        #[cfg(test)]
+        OF_CALLS.with(|c| c.set(c.get() + 1));
+
+        let trimmed = text.trim();
+        if trimmed.starts_with('{')
+            && let Ok(value) = serde_json::from_str::<Value>(trimmed)
+            && let Some(shell) = shell_envelope(&value)
+        {
+            return ResultView::Shell(shell);
+        }
+        // A failed call shows its error as text, whatever the text looks
+        // like; so does a shell call (kind `execute`) without the envelope:
+        // the shell card shows text (design D2).
+        let lower = name.to_lowercase();
+        let shell = matches!(kind, "execute" | "shell")
+            || matches!(lower.as_str(), "shell" | "execute" | "bash");
+        if !failed && !shell && text.len() <= MAX_PARSE_BYTES {
+            if (trimmed.starts_with('{') || trimmed.starts_with('['))
+                && let Some(json) = json_view(trimmed)
+            {
+                return ResultView::Json(json);
+            }
+            if let Some(patch) = patch::from_unified(text) {
+                return ResultView::Patch(patch);
+            }
+            let name = lower.as_str();
+            let search_tool = matches!(name, "search_text" | "find_references" | "grep");
+            if let Some(search) = parse_search(text, search_tool || kind == "search") {
+                return ResultView::Search(search);
+            }
+            if let Some(paths) = parse_paths(text, matches!(name, "glob" | "ls")) {
+                return ResultView::Paths(paths);
+            }
+        }
+        ResultView::Text(StyledText::parse(text))
+    }
+
+    /// How many times [`ResultView::of`] ran on this thread (tests).
+    #[cfg(test)]
+    pub fn of_calls() -> usize {
+        OF_CALLS.with(std::cell::Cell::get)
+    }
+
+    pub fn exit(&self) -> Option<i64> {
+        match self {
+            ResultView::Shell(shell) => shell.exit,
+            _ => None,
+        }
+    }
+}
+
+fn shell_envelope(value: &Value) -> Option<ShellView> {
+    let out = value.get("stdout").and_then(Value::as_str);
+    let err = value.get("stderr").and_then(Value::as_str);
+    if out.is_none() && err.is_none() {
+        return None;
+    }
+    let stdout = StyledText::parse(out.unwrap_or_default());
+    let stderr = StyledText::parse(err.unwrap_or_default());
+    let preview = stderr
+        .last_non_empty_line()
+        .or_else(|| stdout.last_non_empty_line())
+        .map(|l| l.trim().to_owned());
+    Some(ShellView {
+        stdout,
+        stderr,
+        exit: value.get("exit_code").and_then(Value::as_i64),
+        preview,
+    })
+}
+
+fn json_view(trimmed: &str) -> Option<JsonView> {
+    let value: Value = serde_json::from_str(trimmed).ok()?;
+    let object = value.as_object();
+    if !matches!(value, Value::Object(_) | Value::Array(_)) {
+        return None;
+    }
+    let pretty = serde_json::to_string_pretty(&value).ok()?;
+    let lines = pretty.lines().count();
+    let shape = match object {
+        Some(map) if !map.is_empty() && map.values().all(|v| !v.is_object() && !v.is_array()) => {
+            JsonShape::Flat(
+                map.iter()
+                    .map(|(k, v)| (k.clone(), scalar_text(v)))
+                    .collect(),
+            )
+        }
+        _ if lines > MAX_JSON_LINES => JsonShape::Tree(Arc::new(value)),
+        _ => JsonShape::Plain,
+    };
+    Some(JsonView { pretty, shape })
+}
+
+/// A scalar as shown: strings as they are, the rest as JSON.
+pub fn scalar_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// `(inner, truncated)` of a summary line `(…)` whose parts are `parts`.
+fn summary_of(line: &str, shape: impl Fn(&[&str]) -> bool) -> Option<(String, bool)> {
+    let inner = line.strip_prefix('(')?.strip_suffix(')')?;
+    let parts: Vec<&str> = inner.split(", ").collect();
+    if !shape(&parts) {
+        return None;
+    }
+    Some((inner.to_owned(), parts.last() == Some(&"truncated")))
+}
+
+fn counted(part: &str, words: &[&str]) -> bool {
+    part.split_once(' ').is_some_and(|(n, word)| {
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && words.contains(&word)
+    })
+}
+
+/// `(F files, M matches[, truncated])` of search_text.
+fn search_summary(line: &str) -> Option<(String, bool)> {
+    summary_of(line, |p| {
+        matches!(p.len(), 2 | 3)
+            && counted(p[0], &["file", "files"])
+            && counted(p[1], &["matches"])
+            && p.get(2).is_none_or(|t| *t == "truncated")
+    })
+}
+
+/// `(N matches[, truncated])` of glob, `(N entries[, truncated])` of ls.
+fn paths_summary(line: &str, word: &str) -> Option<(String, bool)> {
+    summary_of(line, |p| {
+        matches!(p.len(), 1 | 2)
+            && counted(p[0], &[word])
+            && p.get(1).is_none_or(|t| *t == "truncated")
+    })
+}
+
+/// `12:text` (a match) or `12-text` (context).
+fn hit_prefix(line: &str) -> Option<(u64, HitKind, &str)> {
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let kind = match line.as_bytes().get(digits)? {
+        b':' => HitKind::Match,
+        b'-' => HitKind::Context,
+        _ => return None,
+    };
+    Some((line[..digits].parse().ok()?, kind, &line[digits + 1..]))
+}
+
+const REFS_CAPPED: &str = "Results capped. Narrow paths or reduce symbols to see more.";
+
+/// A `find_references` hit: `  <type> <symbol>:<line> <text>`.
+fn reference_hit(line: &str) -> Option<Hit> {
+    let rest = line.strip_prefix("  ")?;
+    if rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let (kind, rest) = rest.split_once(' ')?;
+    if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
+    }
+    let (target, text) = rest.split_once(' ').unwrap_or((rest, ""));
+    let (symbol, line_no) = target.rsplit_once(':')?;
+    if symbol.is_empty() {
+        return None;
+    }
+    Some(Hit {
+        line: Some(line_no.parse().ok()?),
+        text: text.to_owned(),
+        kind: HitKind::Match,
+        label: Some(format!("{kind} {symbol}")),
+    })
+}
+
+/// Grep-style output: search_text blocks, or find_references. Every line
+/// must fit. `lenient` admits a result without the summary.
+fn parse_search(text: &str, lenient: bool) -> Option<SearchView> {
+    let mut view = SearchView::default();
+    let mut file: Option<SearchFile> = None;
+    let mut refs = false;
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if view.summary.is_some() {
+            if line.is_empty() || line.starts_with("TIP:") {
+                continue;
+            }
+            return None;
+        }
+        if line.is_empty() {
+            view.files.extend(file.take());
+            continue;
+        }
+        if let Some((summary, truncated)) = search_summary(line) {
+            view.files.extend(file.take());
+            view.summary = Some(summary);
+            view.truncated = truncated;
+            continue;
+        }
+        if line == REFS_CAPPED {
+            view.files.extend(file.take());
+            view.summary = Some(line.to_owned());
+            view.truncated = true;
+            continue;
+        }
+        match file.as_mut() {
+            None => {
+                if line == "--" || line.starts_with(' ') || hit_prefix(line).is_some() {
+                    return None;
+                }
+                file = Some(SearchFile {
+                    path: line.to_owned(),
+                    hits: Vec::new(),
+                });
+            }
+            Some(f) => {
+                let hit = if line == "--" && !refs {
+                    Hit {
+                        line: None,
+                        text: String::new(),
+                        kind: HitKind::Gap,
+                        label: None,
+                    }
+                } else if let Some(hit) = reference_hit(line) {
+                    refs = true;
+                    hit
+                } else if !refs && let Some((n, kind, text)) = hit_prefix(line) {
+                    Hit {
+                        line: Some(n),
+                        text: text.to_owned(),
+                        kind,
+                        label: None,
+                    }
+                } else {
+                    return None;
+                };
+                f.hits.push(hit);
+            }
+        }
+    }
+    view.files.extend(file.take());
+    if view.files.iter().any(|f| f.hits.is_empty()) {
+        return None;
+    }
+    match (view.summary.is_some(), view.files.is_empty()) {
+        (true, _) => Some(view),
+        (false, false) if lenient => Some(view),
+        _ => None,
+    }
+}
+
+/// A path per line (glob) or a depth-numbered tree (ls). `named` is set for
+/// the glob and ls tools, which admit a list without its summary.
+fn parse_paths(text: &str, named: bool) -> Option<PathsView> {
+    let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
+    let last = lines.last()?;
+    let (body, summary, ls) = match (
+        paths_summary(last, "entries"),
+        paths_summary(last, "matches"),
+    ) {
+        (Some(s), _) => (&lines[..lines.len() - 1], Some(s), true),
+        (_, Some(s)) => (&lines[..lines.len() - 1], Some(s), false),
+        _ if named => (&lines[..], None, false),
+        _ => return None,
+    };
+    let mut view = PathsView::default();
+    if let Some((summary, truncated)) = summary {
+        view.summary = Some(summary);
+        view.truncated = truncated;
+    }
+    if ls || (view.summary.is_none() && is_tree(body)) {
+        let root = body.first().filter(|l| l.ends_with('/'))?;
+        view.root = Some(root.to_string());
+        for line in &body[1..] {
+            let (depth, name) = line.split_once(' ')?;
+            if depth.is_empty() || !depth.bytes().all(|b| b.is_ascii_digit()) || name.is_empty() {
+                return None;
+            }
+            view.entries.push(PathEntry {
+                dir: name.ends_with('/'),
+                path: name.trim_end_matches('/').to_owned(),
+                depth: depth.parse().ok()?,
+            });
+        }
+    } else {
+        for line in body {
+            if !looks_like_path(line) {
+                return None;
+            }
+            view.entries.push(PathEntry {
+                dir: line.ends_with('/'),
+                path: line.trim_end_matches('/').to_owned(),
+                depth: 0,
+            });
+        }
+        if view.entries.is_empty() {
+            return None;
+        }
+    }
+    Some(view)
+}
+
+/// An `ls` body without its summary: a root line, then depth-numbered lines.
+fn is_tree(body: &[&str]) -> bool {
+    body.len() > 1
+        && body[0].ends_with('/')
+        && body[1..].iter().all(|l| {
+            l.split_once(' ')
+                .is_some_and(|(d, _)| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
+fn looks_like_path(line: &str) -> bool {
+    !line.is_empty()
+        && line.len() < 4096
+        && line.trim() == line
+        && !line.chars().any(|c| c.is_control())
+}
+
+/// The arguments of a tool call, one row per top-level key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ArgsView {
+    pub rows: Vec<ArgRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArgRow {
+    /// The humanised label.
+    pub label: String,
+    pub value: ArgValue,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArgValue {
+    /// A scalar or a single-line string.
+    Inline(String),
+    /// A multi-line string, with the sibling `path` / `file_path` argument,
+    /// which names its language.
+    Block { text: String, path: Option<String> },
+    /// An object or array, indented.
+    Json(String),
+}
+
+impl ArgsView {
+    pub fn of(input: Option<&Value>) -> Self {
+        let rows = match input {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Object(map)) => {
+                let path = ["path", "file_path"]
+                    .iter()
+                    .find_map(|k| map.get(*k).and_then(Value::as_str))
+                    .map(str::to_owned);
+                map.iter()
+                    .map(|(key, value)| ArgRow {
+                        label: humanize(key),
+                        value: arg_value(value, &path),
+                    })
+                    .collect()
+            }
+            Some(other) => vec![ArgRow {
+                label: "Input".into(),
+                value: arg_value(other, &None),
+            }],
+        };
+        Self { rows }
+    }
+}
+
+fn arg_value(value: &Value, path: &Option<String>) -> ArgValue {
+    match value {
+        Value::String(s) if s.contains('\n') => ArgValue::Block {
+            text: s.clone(),
+            path: path.clone(),
+        },
+        Value::Object(_) | Value::Array(_) => ArgValue::Json(
+            serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string()),
+        ),
+        other => ArgValue::Inline(scalar_text(other)),
+    }
+}
+
+/// `mcp_foo-bar.baz` → `Foo bar baz`: no `mcp` or `run ` prefix, separators
+/// as spaces, the first letter upper case. `Tool call` when nothing is left.
+pub fn humanize(value: &str) -> String {
+    let mut s = value.trim();
+    if s.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("mcp")) {
+        s = &s[3..];
+        s = s.strip_prefix(['_', ':', '.', '/', '-']).unwrap_or(s);
+    }
+    if s.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("run"))
+        && s[3..].starts_with(char::is_whitespace)
+    {
+        s = s[3..].trim_start();
+    }
+    let words: Vec<&str> = s
+        .split(|c: char| matches!(c, '_' | '.' | ':' | '/' | '-') || c.is_whitespace())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let joined = words.join(" ");
+    let mut chars = joined.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => "Tool call".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn view(name: &str, kind: &str, text: &str) -> ResultView {
+        ResultView::of(name, kind, false, text)
+    }
+
+    #[test]
+    fn mcp_tool_returning_a_json_object() {
+        let text = r#"{"number": 7, "title": "Crash", "labels": ["bug"]}"#;
+        let ResultView::Json(json) = view("github__get_issue", "other", text) else {
+            panic!("not JSON");
+        };
+        assert!(matches!(json.shape, JsonShape::Plain));
+        assert!(json.pretty.contains("\n  \"title\": \"Crash\""));
+    }
+
+    #[test]
+    fn flat_object_shapes_as_pairs() {
+        let ResultView::Json(json) =
+            view("t", "other", r#"{"ok": true, "count": 3, "name": "build"}"#)
+        else {
+            panic!("not JSON");
+        };
+        let JsonShape::Flat(pairs) = json.shape else {
+            panic!("not flat");
+        };
+        assert_eq!(
+            pairs,
+            vec![
+                ("ok".to_string(), "true".to_string()),
+                ("count".into(), "3".into()),
+                ("name".into(), "build".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn large_json_becomes_a_tree() {
+        let value: Value = (0..50)
+            .map(|i| (format!("k{i}"), json!([{"a": 1}, {"a": 2}, {"a": 3}])))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        let ResultView::Json(json) = view("t", "other", &value.to_string()) else {
+            panic!("not JSON");
+        };
+        assert!(json.pretty.lines().count() > MAX_JSON_LINES);
+        assert!(matches!(json.shape, JsonShape::Tree(_)));
+    }
+
+    #[test]
+    fn search_kind_with_grep_style_output() {
+        let text = "src/a.rs\n12:let x = 1;\n(1 file, 1 matches)";
+        let ResultView::Search(search) = view("grep_tool", "search", text) else {
+            panic!("not a search");
+        };
+        assert_eq!(search.files.len(), 1);
+        assert_eq!(search.files[0].path, "src/a.rs");
+        assert_eq!(search.summary.as_deref(), Some("1 file, 1 matches"));
+    }
+
+    #[test]
+    fn unrecognised_text_stays_text() {
+        assert!(matches!(view("t", "other", "Done."), ResultView::Text(_)));
+        // Log lines with a `12:` prefix are not hits.
+        for text in [
+            "12: starting\n13: done",
+            "12:30 meeting\nsrc/a.rs\n13: x",
+            "src/a.rs\nnot a hit\n(1 file, 1 matches)",
+            "ok\n(2 matches)\nmore",
+        ] {
+            assert!(
+                matches!(view("t", "search", text), ResultView::Text(_)),
+                "{text:?}"
+            );
+            assert!(matches!(view("t", "other", text), ResultView::Text(_)));
+        }
+        // Without a summary these are only text unless the kind says search.
+        let log = "build\n12: starting\n13- done";
+        assert!(matches!(view("t", "other", log), ResultView::Text(_)));
+        // Without a summary, only a search kind admits hits, and a
+        // `Done.` under a glob name is a path, not text, by design.
+        let bare = "src/a.rs\n12:let x = 1;";
+        assert!(matches!(view("t", "other", bare), ResultView::Text(_)));
+        assert!(matches!(view("t", "search", bare), ResultView::Search(_)));
+    }
+
+    #[test]
+    fn two_files_with_matches_and_context() {
+        let text =
+            "src/a.rs\n10-fn f() {\n11:    foo();\n12-}\n\nsrc/b.rs\n3:foo\n(2 files, 2 matches)";
+        let ResultView::Search(search) = view("search_text", "search", text) else {
+            panic!("not a search");
+        };
+        assert_eq!(search.files.len(), 2);
+        let a = &search.files[0];
+        assert_eq!(a.matches(), 1);
+        assert_eq!(
+            a.hits
+                .iter()
+                .map(|h| (h.line, h.kind.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                (Some(10), HitKind::Context),
+                (Some(11), HitKind::Match),
+                (Some(12), HitKind::Context)
+            ]
+        );
+        assert_eq!(search.files[1].matches(), 1);
+        assert_eq!(search.summary.as_deref(), Some("2 files, 2 matches"));
+        assert!(!search.truncated);
+    }
+
+    #[test]
+    fn context_gaps_are_kept() {
+        let text = "a.rs\n1:x\n--\n9:y\n(1 file, 2 matches)";
+        let ResultView::Search(search) = view("search_text", "search", text) else {
+            panic!("not a search");
+        };
+        assert_eq!(search.files[0].hits[1].kind, HitKind::Gap);
+    }
+
+    #[test]
+    fn truncated_search() {
+        let text = "a.rs\n1:x\n(40 files, 500 matches, truncated)";
+        let ResultView::Search(search) = view("search_text", "search", text) else {
+            panic!("not a search");
+        };
+        assert!(search.truncated);
+        assert_eq!(
+            search.summary.as_deref(),
+            Some("40 files, 500 matches, truncated")
+        );
+    }
+
+    #[test]
+    fn find_references_output() {
+        let text = "src/a.rs\n  reference foo:12 let x = foo();\n  definition Foo::bar:3 00003| fn bar()\n\nResults capped. Narrow paths or reduce symbols to see more.";
+        let ResultView::Search(search) = view("find_references", "search", text) else {
+            panic!("not a search");
+        };
+        let hits = &search.files[0].hits;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].label.as_deref(), Some("reference foo"));
+        assert_eq!(hits[0].line, Some(12));
+        assert_eq!(hits[1].label.as_deref(), Some("definition Foo::bar"));
+        assert!(search.truncated);
+    }
+
+    #[test]
+    fn glob_result() {
+        let ResultView::Paths(paths) = view("glob", "search", "src/a.rs\nsrc/ui/b.rs\n(2 matches)")
+        else {
+            panic!("not paths");
+        };
+        assert_eq!(paths.entries.len(), 2);
+        assert_eq!(paths.entries[1].path, "src/ui/b.rs");
+        assert_eq!(paths.summary.as_deref(), Some("2 matches"));
+        assert!(paths.root.is_none());
+        // The summary alone admits a list under any tool name.
+        assert!(matches!(
+            view("other", "other", "a.rs\n(1 matches)"),
+            ResultView::Paths(_)
+        ));
+        // Without it, only a glob or ls name does.
+        assert!(matches!(
+            view("other", "other", "a.rs\nb.rs"),
+            ResultView::Text(_)
+        ));
+        assert!(matches!(
+            view("glob", "search", "a.rs\nb.rs"),
+            ResultView::Paths(_)
+        ));
+    }
+
+    #[test]
+    fn ls_tree() {
+        let text = "/w/p/\n0 src/\n1 main.rs\n0 Cargo.toml\n(3 entries, truncated)";
+        let ResultView::Paths(paths) = view("ls", "search", text) else {
+            panic!("not paths");
+        };
+        assert_eq!(paths.root.as_deref(), Some("/w/p/"));
+        assert_eq!(
+            paths.entries,
+            vec![
+                PathEntry {
+                    path: "src".into(),
+                    depth: 0,
+                    dir: true
+                },
+                PathEntry {
+                    path: "main.rs".into(),
+                    depth: 1,
+                    dir: false
+                },
+                PathEntry {
+                    path: "Cargo.toml".into(),
+                    depth: 0,
+                    dir: false
+                },
+            ]
+        );
+        assert!(paths.truncated);
+        let ResultView::Paths(empty) = view("ls", "search", "/w/p/\n(0 entries)") else {
+            panic!("not paths");
+        };
+        assert!(empty.entries.is_empty());
+    }
+
+    #[test]
+    fn git_diff_output() {
+        let text = "diff --git a/src/a.rs b/src/a.rs\nindex 111..222 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n fn a() {}\n-let x = 1;\n+let x = 2;\n";
+        let ResultView::Patch(patch) = view("shell_like", "other", text) else {
+            panic!("not a patch");
+        };
+        assert_eq!(patch.files.len(), 1);
+        assert_eq!(patch.files[0].path, "src/a.rs");
+        assert_eq!((patch.files[0].added, patch.files[0].removed), (1, 1));
+        assert!(patch.files[0].sections[0].text.starts_with("diff --git"));
+        // Plain `---`/`+++` patches work too.
+        let plain = "--- a/x.txt\n+++ b/x.txt\n@@ -1 +1 @@\n-a\n+b\n";
+        assert!(matches!(view("t", "other", plain), ResultView::Patch(_)));
+    }
+
+    #[test]
+    fn shell_envelope() {
+        let text = json!({"exit_code": 2, "stdout": "a\n\x1b[31mb\x1b[0m\n", "stderr": "warn\nerror: x\n"})
+            .to_string();
+        let ResultView::Shell(shell) = view("shell", "execute", &text) else {
+            panic!("not a shell result");
+        };
+        assert_eq!(shell.exit, Some(2));
+        assert_eq!(shell.stdout.text, "a\nb");
+        assert_eq!(shell.preview.as_deref(), Some("error: x"));
+        // Shell output without the envelope stays text, whatever its shape:
+        // the shell card shows it.
+        for bare in [r#"{"ok":true}"#, "a.rs\n(1 matches)"] {
+            assert!(matches!(
+                view("shell", "execute", bare),
+                ResultView::Text(_)
+            ));
+            assert!(matches!(view("bash", "other", bare), ResultView::Text(_)));
+        }
+    }
+
+    #[test]
+    fn failed_build_preview() {
+        let text = json!({"exit_code": 101, "stdout": "Compiling x\n", "stderr": "warning: unused\nerror: could not compile querymt-gpui\n"}).to_string();
+        let ResultView::Shell(shell) = view("shell", "execute", &text) else {
+            panic!("not a shell result");
+        };
+        assert_eq!(
+            shell.preview.as_deref(),
+            Some("error: could not compile querymt-gpui")
+        );
+        // Without stderr the last stdout line is used.
+        let text =
+            json!({"exit_code": 1, "stdout": "step 1\nstep 2 failed\n", "stderr": ""}).to_string();
+        let ResultView::Shell(shell) = view("shell", "execute", &text) else {
+            panic!("not a shell result");
+        };
+        assert_eq!(shell.preview.as_deref(), Some("step 2 failed"));
+    }
+
+    #[test]
+    fn copy_shell_output() {
+        let text = json!({"exit_code": 0, "stdout": "\u{1b}[32ma\u{1b}[0m\nb\n", "stderr": "c\n"})
+            .to_string();
+        let ResultView::Shell(shell) = view("shell", "execute", &text) else {
+            panic!("not a shell result");
+        };
+        assert_eq!(shell.copy_text(), "a\nb\nc");
+    }
+
+    #[test]
+    fn mixed_arguments() {
+        let input = json!({"query": "foo", "limit": 5, "body": "line 1\nline 2", "filter": {"state": "open"}, "path": "src/a.rs"});
+        let args = ArgsView::of(Some(&input));
+        let labels: Vec<_> = args.rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, ["Query", "Limit", "Body", "Filter", "Path"]);
+        assert_eq!(args.rows[0].value, ArgValue::Inline("foo".into()));
+        assert_eq!(args.rows[1].value, ArgValue::Inline("5".into()));
+        assert_eq!(
+            args.rows[2].value,
+            ArgValue::Block {
+                text: "line 1\nline 2".into(),
+                path: Some("src/a.rs".into())
+            }
+        );
+        assert!(
+            matches!(&args.rows[3].value, ArgValue::Json(t) if t.contains("\"state\": \"open\""))
+        );
+    }
+
+    #[test]
+    fn no_arguments() {
+        assert!(ArgsView::of(Some(&json!({}))).rows.is_empty());
+        assert!(ArgsView::of(None).rows.is_empty());
+        assert!(ArgsView::of(Some(&Value::Null)).rows.is_empty());
+    }
+}

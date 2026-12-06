@@ -68,6 +68,104 @@ pub struct PatchSection {
     pub removed: usize,
 }
 
+/// The patch a tool printed (for example `git diff`), as the files it
+/// changes, one section per file. `None` when `text` is not a unified or
+/// Git patch with at least one text file (design D9).
+pub fn from_unified(text: &str) -> Option<TurnPatch> {
+    use diffy::patch_set::{FileOperation, ParseOptions, PatchKind, PatchSet};
+
+    if !text.contains("@@ -") {
+        return None;
+    }
+    for (options, git) in [
+        (ParseOptions::gitdiff(), true),
+        (ParseOptions::unidiff(), false),
+    ] {
+        let mut found: Vec<(String, usize, usize)> = Vec::new();
+        let mut failed = false;
+        for file in PatchSet::parse(text, options) {
+            let Ok(file) = file else {
+                failed = true;
+                break;
+            };
+            let path = match file.operation() {
+                FileOperation::Create(p) | FileOperation::Delete(p) => p.to_string(),
+                FileOperation::Modify { modified, .. } => modified.to_string(),
+                FileOperation::Rename { to, .. } | FileOperation::Copy { to, .. } => to.to_string(),
+            };
+            let path = path
+                .strip_prefix("a/")
+                .or_else(|| path.strip_prefix("b/"))
+                .unwrap_or(&path)
+                .to_string();
+            let (added, removed) = match file.patch() {
+                PatchKind::Text(patch) => counts(patch),
+                _ => (0, 0),
+            };
+            found.push((path, added, removed));
+        }
+        if failed || found.is_empty() || found.iter().all(|f| f.1 + f.2 == 0) {
+            continue;
+        }
+        let chunks = split_files(text, git);
+        if chunks.len() != found.len() {
+            continue;
+        }
+        let mut seen: Vec<String> = Vec::new();
+        let files = found
+            .into_iter()
+            .zip(chunks)
+            .map(|((path, added, removed), chunk)| {
+                let n = seen.iter().filter(|p| **p == path).count();
+                seen.push(path.clone());
+                let key = if n == 0 {
+                    path.clone()
+                } else {
+                    format!("{path}#{}", n + 1)
+                };
+                PatchFile {
+                    path,
+                    added,
+                    removed,
+                    sections: vec![PatchSection {
+                        key,
+                        label: None,
+                        text: chunk,
+                        added,
+                        removed,
+                    }],
+                }
+            })
+            .collect();
+        return Some(TurnPatch { files });
+    }
+    None
+}
+
+/// `text` cut into the patches of its files: at each `diff --git` line, or
+/// for a plain unified patch at each `---` line followed by `+++`.
+fn split_files(text: &str, git: bool) -> Vec<String> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let starts: Vec<usize> = (0..lines.len())
+        .filter(|&i| {
+            if git {
+                lines[i].starts_with("diff --git ")
+            } else {
+                lines[i].starts_with("--- ")
+                    && lines.get(i + 1).is_some_and(|l| l.starts_with("+++ "))
+            }
+        })
+        .collect();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, &start)| {
+            let end = starts.get(n + 1).copied().unwrap_or(lines.len());
+            lines[start..end].concat()
+        })
+        .collect()
+}
+
 /// One tool call's diff of a file.
 struct Change<'a> {
     /// Index of the tool call, to label sections per call.

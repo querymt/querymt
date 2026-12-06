@@ -19,7 +19,7 @@ These are in `crates/agent-services/src/tools/builtins`:
 - **`search_text.rs`:** blocks of `path` followed by `N:text` (match) / `N-text` (context) lines and `--` between context groups, a blank line between files, and a final `(F files, M matches[, truncated])`.
 - **`find_references.rs`:** `path`, then `  <type> <symbol>:<line> <text>` lines, and an optional `Results capped…` line.
 - **`glob.rs`:** one path per line, then `(N matches[, truncated])`.
-- **`ls.rs`:** `root/`, then entries indented by depth, then a count.
+- **`ls.rs`:** `root/`, then one `N name` line per entry, where `N` is its depth (`0 src/`, `1 main.rs`), then `(N entries[, truncated])` (DEV-3).
 - **`shell.rs`:** the JSON `{exit_code, stdout, stderr}`. It runs with pipes, not a terminal, so most programs disable colour, but progress bars and forced colours still emit escape sequences.
 
 ### `/worktree` replies
@@ -65,10 +65,11 @@ flowchart LR
 ```
 
 - **Where.** `src/session/result_view.rs` (new, UI-free) defines `ResultView` and `ArgsView`.
-  - `ToolCall::set_output` computes `ResultView::of(name, kind, input, text)`. The tool name and kind break ties: a `glob`/`ls` name or kind `search` admits path and search shapes that plain text would not.
+  - `ToolCall::set_output` computes `ResultView::of(name, kind, failed, text)` (DEV-1): detection never reads the arguments, and a failed call shows its error as `Text` whatever its shape. The tool name and kind break ties: kind `search` or a `search_text`/`find_references`/`grep` name admits search hits without the summary line, a `glob`/`ls` name admits a path list without its count summary, and a shell call (kind `execute`) without the envelope stays `Text` (DEV-11). When the projection marks a call interrupted (failed) after its result was set, the view is derived again.
+  - The shell envelope is a JSON object with a `stdout` or `stderr` string; a JSON object with only `exit_code` is not one, so it reports no exit code (DEV-6).
   - `ArgsView::of(input)` is computed in `projection.rs` where `input` is assigned. This is the same place `synthesized_diffs` runs, before the call is wrapped in its `Arc`.
 - **Contents.** `ResultView` holds prepared data only: line ranges, styles and counts, never elements. Highlight spans for JSON and hits are computed in the UI by the existing `HighlightedLines` cache (keyed by text, language and theme), so a theme change does not touch the session layer.
-- **Cost.** Detection is bounded: shape checks look at the first 64 lines, and parsing stops past 1 MiB, which falls back to text. This, together with the per-content computation, is the spec's "Result views are prepared once per result". A test counter in `ResultView::of` proves it.
+- **Cost.** Detection is bounded: a shape check stops at the first line that does not fit its format, and a result over 1 MiB is not parsed for a shape and falls back to text (DEV-11). This, together with the per-content computation, is the spec's "Result views are prepared once per result". A test counter in `ResultView::of` proves it.
 
 **Alternative considered:** deciding in `render` with memoization keyed by call id. It needs a separate cache with its own invalidation, while `set_output` already is the single place output changes.
 
@@ -85,7 +86,7 @@ flowchart LR
    - `Paths` uses the file list;
    - `Text` uses styled runs.
 
-The ACP kind takes priority over shape only where the kind says more than the text can: `execute` is always the shell card, and `search` admits search and paths. Everything else is shape-driven.
+The ACP kind takes priority over shape only where the kind says more than the text can: an `execute` result is never parsed into another shape, and `search` admits search hits without their summary. A shell envelope from a tool that has no dedicated shell card (an MCP tool) is drawn with the shell card's output after the arguments, and when the call failed its stdout and stderr form the error block (DEV-11). Everything else is shape-driven.
 
 ### D3. Arguments as labelled rows
 
@@ -94,7 +95,7 @@ The ACP kind takes priority over shape only where the kind says more than the te
   - `Inline` (scalar or single-line string);
   - `Block` (multi-line string, shown as a `code_block`, with a language guessed from a sibling `path` / `file_path` argument through `language_for_path`);
   - `Json` (object or array, pretty text, highlighted as JSON).
-- Rendering uses `description_list`, falling back to two-column flex rows if the kit's list cannot hold block values. Task 1.1 checks this.
+- Rendering uses `description_list`, which holds block values (task 1.2, see the spike notes).
 
 ### D4. Terminal sequences with `anstyle-parse`
 
@@ -128,10 +129,10 @@ The card:
 - **Collapsed:** a failed call shows `preview` in one truncated danger-muted line under the header.
 - **Command:** a `card_heading` with `HighlightedLines("bash")` and a copy button. `workdir` is shown when it differs from `rc.cwd` after `workspace_relative`.
 - **Output:** tail-first.
-  - A new `tail_clipped(text, cap)` returns the last `cap` lines, and the hidden-count control reuses `more_key` / `line_cap`, reading "N earlier lines".
+  - The card draws the last `line_cap` lines of stdout followed by stderr, and the hidden-count control `earlier_lines` reuses `more_key` / `line_cap`, reading "N earlier lines" (DEV-11).
   - Stdout lines are drawn, then stderr lines with a 2 px `p.danger` tinted gutter mark.
   - The block is never danger-coloured as a whole.
-- **Footer:** the counts, a wrap toggle (expanded-set key `wrap:<id>`) and a copy button for stdout then stderr.
+- **Footer:** the counts, a wrap toggle (expanded-set key `wrap:<id>`; output is unwrapped with horizontal scroll by default, the key present means wrapped, and the command is always wrapped, DEV-5) and a copy button for stdout then stderr.
 
 The `scroll_area` height stays `Density::terminal_block_h`.
 
@@ -143,10 +144,10 @@ The `scroll_area` height stays `Density::terminal_block_h`.
   - a gutter with line numbers;
   - match lines in `p.text` and context lines in `p.muted`, with `--` gaps drawn as a thin dashed divider;
   - lines highlighted with `HighlightedLines(language_for_path(path))`.
-- **Query highlight.** It applies when the call's `fixed_strings` is true or the `pattern` contains no regex metacharacters (`.*+?()[]{}|^$\`). All occurrences are found by literal search per matched line and drawn as background spans over the syntax colours. No regex crate is added.
+- **Query highlight.** It applies when the call's `fixed_strings` is true or the `pattern` contains no regex metacharacters (`.*+?()[]{}|^$\`). All occurrences are found by literal search per matched line (ignoring ASCII case when the call's `case_insensitive` is true) and drawn as background spans over the syntax colours. No regex crate is added.
 - **Paths:**
   - glob lines become flat entries;
-  - ls lines become entries with a depth from their indentation, a dir flag from a trailing `/`, and the root line as a header;
+  - ls lines become entries with a depth from their numeric prefix, a dir flag from a trailing `/`, and the root line as a header;
   - icons come from the file extension (the same mapping as the existing `IconName::FileCode` use, extended for common types) and `Folder` for directories.
 
 ### D7. JSON results
@@ -154,7 +155,7 @@ The `scroll_area` height stays `Density::terminal_block_h`.
 - **Flat object:** an object with only scalar values becomes a `description_list`.
 - **Up to 200 lines:** otherwise, when the indented form has at most 200 lines, it is highlighted text clipped by the density's output lines with "Show N more lines".
 - **Large JSON:** above 200 lines it becomes a `Tree` over a `TreeState`, kept per call in `SessionPane.result_trees`. This is the same lifetime as `diff_cards` in `gpui-diff-viewer`: created on expand, dropped on collapse or when the session changes.
-  - Tree items are built lazily from the `serde_json::Value` held in the `ResultView`. Top-level entries are expanded and nested entries collapsed, and each leaf is `key: value`.
+  - Tree items are built from the `serde_json::Value` held in the `ResultView` when the card expands, all at once: the kit `TreeItem` holds its children, so they cannot be lazy (DEV-7). A container lists at most 1000 children, then a `… N more` leaf. Top-level entries are listed and nested entries collapsed, and each leaf is `key: value`. A call whose result changes gets a new tree.
 
 ### D8. `/worktree` cards from the reply JSON
 
@@ -163,11 +164,11 @@ The `scroll_area` height stays `Density::terminal_block_h`.
   - `Summary(Vec<(label, value)>)` for create, handoff, archive, remove and recover;
   - `Json(Value)` as the fallback.
 - **Field names.** They mirror `crates/agent-services/src/worktree/ops.rs`. The decoder is lenient: it uses `serde_json::Value` lookups with optional fields, and a missing required field (for example `workspaces` for list) yields `Json`. The fixture in the current golden file, `{"worktrees": []}`, is not the real shape and becomes the `Json` fallback case. Its golden output is regenerated and a real-shaped case is added.
-- **Storage.** `ItemKind::Command` gains `reply: Option<Arc<WorktreeReply>>`, set in `projection.rs` next to `indent_json` for `name == "worktree"` without an error code. `output` keeps the indented text, which is what copy uses.
+- **Storage.** `ItemKind::Command` gains `reply: Option<Arc<WorktreeReply>>`, set in `projection.rs` next to `indent_json` for a reply without an error code: decoded by subcommand for `name == "worktree"`, and `WorktreeReply::Json` for any other command whose reply is a JSON object or array, so the coloured JSON of other commands is also decided once (DEV-4). `output` keeps the indented text, which is what copy uses.
 - **Rendering.** `render_command` draws `reply` when present:
   - a `table` for list;
-  - `badge`s plus file lists (the D6 renderer) for status;
-  - result entries with `short_sha` (7 characters), changed paths with kind badges, and warnings as the kit `Alert` (warning variant) for result, publish and merge;
+  - state badges drawn as the app's `kit::tone_chip` / `kit::chip` pills (the kit `Badge` is a count/dot decoration, DEV-2), plus file lists for status;
+  - result entries with `short_sha` (7 characters), changed paths with kind pills, and warnings as the kit `Alert` (warning variant) for result, publish and merge;
   - a `description_list` for `Summary`;
   - highlighted JSON for `Json`.
 
@@ -179,6 +180,16 @@ The `scroll_area` height stays `Density::terminal_block_h`.
 
 - `ResultView::Patch` is chosen when `diffy::patch_set::PatchSet::parse(text, ParseOptions::gitdiff())` yields at least one file and no error. It falls back to `ParseOptions::unidiff()` for plain `---`/`+++` patches.
 - The text is then handed to `DiffFile::parse` and rendered with `gpui-diff-viewer`'s card at `diff_block_h`.
+
+## Spike notes (task 1.2, gpui-kit 0.12.0)
+
+Read from the pinned crates; the visual check in the quick panel is task 5.3 (needs a human).
+
+- **`description_list`** (D3, D7): `DescriptionList::horizontal()` unbordered paints no fill and no border. Labels and values accept `AnyElement`, so block values (code blocks, JSON) fit. Used for arguments, flat JSON and `/worktree` summaries.
+- **`table`** (D8): the stateless `Table` / `TableRow` / `TableCell` elements are used for the workspace list, not the entity-backed `DataTable`. Fills inside the command row are to be checked in 5.3.
+- **`tree`** (D7): `tree(state, render_item)` over `TreeState` and `TreeItem` (gpui-base). It is a virtualized list with `size_full`, so it needs a fixed-height parent (the read block height). `TreeItem` holds its children, so it is built eagerly on expand (DEV-7).
+- **`badge`** (D8): `Badge` is a count or dot decoration that wraps another element, not a text pill. The app's `kit::tone_chip` / `kit::chip` are used (DEV-2).
+- **`alert`** (D8): `Alert::warning(id, text)` is used for integration warnings. It paints its own tinted fill; it is used in the command row (not inside an attached tool card), so "One fill per card" does not apply. To be checked over the quick panel material in 5.3.
 
 ## Risks / Trade-offs
 
