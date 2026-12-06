@@ -304,6 +304,9 @@ web_icons!(
     // Text and fonts settings.
     ALargeSmall,
     Archive,
+    // Diff layout toggle.
+    Columns2,
+    Rows2,
     // Mesh sharing.
     Boxes,
     CircleOff,

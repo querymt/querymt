@@ -76,7 +76,9 @@ GPUI panics on re-entrant entity updates, so:
   load actions call `feed`, which flushes the queue first so order is kept.
 - The projection maps each turn to a contiguous slice of `items: Vec<Item>` and rebuilds
   only the turns the change report names, so unchanged rows keep their `key`, `rev` and
-  `Arc<ToolCall>` pointers (the row cache in `src/ui/session_view.rs` compares them).
+  `Arc<ToolCall>` (the row cache in `src/ui/session_view.rs` compares `ToolCall::uid`, which
+  `next_call_uid` gives each build of a call and never reuses, unlike an `Arc` address; a
+  call that changes is built again with a new `uid`).
   `Item.key` is the core entry id; consecutive reasoning and tool entries group into one
   `ItemKind::Work` keyed by its first entry.
 - A delegate tool call's `ToolCall.delegation_stage` is copied from the core's
@@ -204,8 +206,12 @@ desktop side); accepted behaviour in `openspec/specs/desktop-remote-sessions/spe
 
 ## Turns, undo and fork
 
-Turn helpers (`turn_range`, `turn_text`, undo targets, fork points, turn diffs) work on the
-projection's turn slices, not by scanning for user rows. Undo rolls back a whole run to its
+Turn helpers (`turn_range`, `turn_text`, undo targets, fork points, turn patches) work on the
+projection's turn slices, not by scanning for user rows. `turn_patch(range)` builds the
+`TurnPatch` of the files a turn changed, named relative to the session's `cwd`
+(`src/session/patch.rs`, shown by the diff viewer in [ui.md](ui.md), "Diffs");
+`turn_signature(range)` is its cheap identity (the `uid`s of the edit calls, a `Vec<u64>`) and
+`calls_with_diffs(ids)` returns the expanded edit cards' calls. Undo rolls back a whole run to its
 first user message id; fork uses the turn's last agent-identified reply (D7).
 
 ## Testing
@@ -245,7 +251,8 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
 |------|---------|
 | `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind` including `Command` and its `CommandState`, `ToolCall`), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
 | `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`); reconnecting a detached remote session (`ReconnectOrigin`, `may_retry`, `note_owner_reached`). |
-| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, loads (`remote_link`; an empty options list keeps the controls), turn tables, option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
+| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
+| `../src/session/patch.rs` | `TurnPatch`: the patch text of each file a turn changed (`diffy`), line anchors and the unanchored marker, and the composition of successive edits of one file; UI-free. |
 | `../src/session/projection.rs` | Incremental projection of `SessionCore` turns into `Item` rows, including command rows (`CommandReply` entries and `pending_command_row`). |
 | `../src/session/overlay.rs` | Client-only session state the reducer leaves out. |
 

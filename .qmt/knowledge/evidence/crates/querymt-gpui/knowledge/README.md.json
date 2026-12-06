@@ -33,7 +33,7 @@
     },
     "row:crates/querymt-gpui/src/main.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:4adefd95f35393d83a02b10f5e4d5505e855872a25f8b718261898c063275f2f"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
       },
       "text": "sha256-v1:08b1ce1812211b53a3d5c530f5d85515b155f579ef7467a1ef6647418af5f451"
     },
@@ -63,15 +63,15 @@
     },
     "row:crates/querymt-gpui/src/session.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/session.rs": "sha256-v1:2e53634c4013bda2ae47196fb0373d5d3d71839547e39b1844539fa7837c59c0"
+        "crates/querymt-gpui/src/session.rs": "sha256-v1:ded8308c8ca9bd62f70fa3cae1cb2718bbd4340e8eb37773c0de6a6ccd042b96"
       },
-      "text": "sha256-v1:81a9ff1250208533df6592adb1e689efcb2e4f9824b315a34e511944127fa186"
+      "text": "sha256-v1:e4350169455b521bef4cad151cd347f192d935cb25eeb9e70cc98a1225319ca6"
     },
     "row:crates/querymt-gpui/src/store.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store.rs": "sha256-v1:7db646d054f4e93e621696f9ef9a23b563da50d783f5366aa58c54b70f54aa66"
+        "crates/querymt-gpui/src/store.rs": "sha256-v1:8a119dd477fb73b3b1953ae1a7cb4e7b3eb97538ed2b7723355701e662dfabe4"
       },
-      "text": "sha256-v1:998c7c651aafc78d43ff74c05e54896ac448392878b21da32fc6797554a6984e"
+      "text": "sha256-v1:6beafdae32664336d566dda33b069f2cd378f77f01c1c53472e5526ec5c2c9b5"
     },
     "row:crates/querymt-gpui/src/telemetry.rs": {
       "dependencies": {
@@ -117,31 +117,31 @@
     },
     "section:[\"querymt-gpui repository map\",\"Desktop parity\"]": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:4adefd95f35393d83a02b10f5e4d5505e855872a25f8b718261898c063275f2f"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
       },
       "text": "sha256-v1:77da7f247cfbbf3dc2b42bd72354003065abf2db6eea73ca0ba24d6a761c719a"
     },
     "section:[\"querymt-gpui repository map\",\"Layers\"]": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:4adefd95f35393d83a02b10f5e4d5505e855872a25f8b718261898c063275f2f"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
       },
       "text": "sha256-v1:067755c7cd54f97ce1c6cde108b9c4c43b042a3c0e067e785394564d20f9c6f5"
     },
     "section:[\"querymt-gpui repository map\",\"Top-level files\"]": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:4adefd95f35393d83a02b10f5e4d5505e855872a25f8b718261898c063275f2f"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
       },
-      "text": "sha256-v1:4c41042491e06e3bed6f8d3e448822729d72f6b124a60bb322b95e5bae5a5298"
+      "text": "sha256-v1:7702574b2dbbf8a342160bb8fa0a6912158aadfc12697654b3f2ced59a9dc7db"
     },
     "section:[\"querymt-gpui repository map\",\"Where decisions are written down\"]": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:4adefd95f35393d83a02b10f5e4d5505e855872a25f8b718261898c063275f2f"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
       },
       "text": "sha256-v1:9cbdd10d2db29d103268a658eb428d9d8aa8a2f3f9e844a384d65c6d142584b7"
     },
     "section:[\"querymt-gpui repository map\"]": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:4adefd95f35393d83a02b10f5e4d5505e855872a25f8b718261898c063275f2f"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
       },
       "text": "sha256-v1:8127729be2a70d0d6b8f1370cd6282c546247e13bd918f28d7e6ea9771a9651c"
     }

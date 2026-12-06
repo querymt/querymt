@@ -97,6 +97,11 @@ pub(crate) struct SessionPane {
     pub(super) smooth_scroll: SmoothScroll,
     pub(super) dismissed: kit::Dismissed,
     pub(super) turn_diff: TurnDiff,
+    /// Viewers of the expanded edit cards, by tool call id: created when a
+    /// card expands, dropped when it collapses or the session changes.
+    pub(super) diff_cards: std::collections::HashMap<String, super::diff_view::DiffView>,
+    /// Session `diff_cards` belongs to.
+    pub(super) diff_cards_session: String,
     pub(super) cards: Entity<RequestCards>,
     /// Callback / code input of the connector sign-in shown above the composer.
     pub(super) oauth_code: Entity<InputState>,
@@ -225,6 +230,8 @@ impl SessionPane {
             smooth_scroll,
             dismissed: kit::Dismissed::default(),
             turn_diff: TurnDiff::default(),
+            diff_cards: Default::default(),
+            diff_cards_session: String::new(),
             cards,
             oauth_code,
             reserved_w: px(0.),

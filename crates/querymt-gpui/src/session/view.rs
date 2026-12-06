@@ -11,11 +11,11 @@ use querymt_agent_session_core::input::SessionInput;
 use querymt_agent_session_core::view::ChangeReport;
 use serde_json::{Value, json};
 
+use super::patch::TurnPatch;
 use super::projection::Projection;
 use super::{
     Compaction, CompactionStatus, ContentFetch, ForkTarget, ItemKind, PendingInput, RemoteLink,
-    SelectOption, SessionAccess, SessionView, ToolCall, TurnDiffChange, TurnDiffFile, WorkEntry,
-    diff_stats,
+    SelectOption, SessionAccess, SessionView, ToolCall, WorkEntry,
 };
 
 /// An input of the session core from its adjacently tagged JSON form, so the
@@ -905,45 +905,55 @@ impl SessionView {
             .map(|(_, rows)| rows)
     }
 
-    /// Files the turn in `range` changed: in first-touched order, each tool's
-    /// change kept apart because successive edits don't share one baseline.
-    pub fn turn_diffs(&self, range: Range<usize>) -> Vec<TurnDiffFile> {
-        let mut files: Vec<TurnDiffFile> = Vec::new();
-        for item in &self.items[range] {
-            let ItemKind::Work(entries) = &item.kind else {
-                continue;
-            };
-            for call in entries.iter().filter_map(|e| match e {
-                WorkEntry::Tool(call) => Some(call),
+    /// The edit tool calls of the turn in `range` that carry diffs, in order.
+    fn turn_edit_calls(
+        &self,
+        range: Range<usize>,
+    ) -> impl Iterator<Item = &std::sync::Arc<ToolCall>> {
+        self.items[range]
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::Work(entries) => Some(entries),
                 _ => None,
-            }) {
-                for d in &call.diffs {
-                    let path = d.path.trim_start_matches("./");
-                    let ix = match files.iter().position(|f| f.path == path) {
-                        Some(ix) => ix,
-                        None => {
-                            files.push(TurnDiffFile {
-                                path: path.to_string(),
-                                ..Default::default()
-                            });
-                            files.len() - 1
-                        }
-                    };
-                    let file = &mut files[ix];
-                    let (a, r) = diff_stats(d);
-                    file.added += a;
-                    file.removed += r;
-                    match file.changes.last_mut().filter(|c| c.id == call.id) {
-                        Some(change) => change.hunks.push(d.clone()),
-                        None => file.changes.push(TurnDiffChange {
-                            id: call.id.clone(),
-                            hunks: vec![d.clone()],
-                        }),
-                    }
+            })
+            .flat_map(|entries| {
+                entries.iter().filter_map(|e| match e {
+                    WorkEntry::Tool(call) if !call.diffs.is_empty() => Some(call),
+                    _ => None,
+                })
+            })
+    }
+
+    /// The calls with diffs whose ids are in `ids`: the expanded edit cards.
+    pub fn calls_with_diffs(&self, ids: &HashSet<String>) -> Vec<std::sync::Arc<ToolCall>> {
+        self.items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::Work(entries) => Some(entries),
+                _ => None,
+            })
+            .flat_map(|entries| entries.iter())
+            .filter_map(|e| match e {
+                WorkEntry::Tool(call) if !call.diffs.is_empty() && ids.contains(&call.id) => {
+                    Some(std::sync::Arc::clone(call))
                 }
-            }
-        }
-        files
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Identity of what [`Self::turn_patch`] would build for `range`: the
+    /// [`ToolCall::uid`] of the turn's edit calls, the identity the
+    /// transcript's row signatures use. Cheap; no diff is computed.
+    pub fn turn_signature(&self, range: Range<usize>) -> Vec<u64> {
+        self.turn_edit_calls(range).map(|call| call.uid).collect()
+    }
+
+    /// The patch of the files the turn in `range` changed: in first-touched
+    /// order, one diff per file when its edits compose, else one section per
+    /// edit (design D2, D4).
+    pub fn turn_patch(&self, range: Range<usize>) -> TurnPatch {
+        TurnPatch::build(&self.cwd, self.turn_edit_calls(range).map(|call| &**call))
     }
 
     /// All assistant text of the turn holding row `ix`, in order.
