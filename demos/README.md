@@ -52,9 +52,12 @@ The scene's `name` must equal the clip's folder name.
 |---|---|
 | `prompt-and-reply` | a prompt, and a Markdown reply streaming in |
 | `quick-chat` | the quick panel over a session, sent into the main window |
-| `mesh-enable` | a chat, then Mesh from the sidebar (wide), a zoom in on "Turn mesh on" and its restart confirmation, a zoom out while the agent restarts with `--mesh`, then this machine's mesh identity and its peers |
+| `mesh-enable` | a chat, then Mesh from the sidebar (wide), a zoom in on "Start a mesh" and its restart confirmation, a zoom out while the agent restarts with `--mesh`, then this machine's mesh identity and its peers |
+| `mesh-join` | an invite link on the clipboard: Join a mesh, the preview, the restart confirmation, the steps (turning mesh on, connecting), then the inviter's machine sheet |
+| `mesh-invite` | Invite machine: create a single-use link, its QR code, Copy, and the pending invite |
+| `mesh-share` | a machine opened in the side sheet: Custom access, one provider added, saved |
 
-`mesh-enable` clicks through the app's real mesh switch. Only the restarted `qmtcode` is scripted
+The mesh clips click through the app's real mesh code (`set_mesh_enabled`, the join flow, `createInvite`, `setPeerAccess`). Only the restarted `qmtcode` and the other machines are scripted
 (`world.process` and `[world.mesh]` in its scene), so no process starts and the peers are the same on
 every run; see "The bundled agent and the Mesh page" in `crates/querymt-gpui/knowledge/development.md`.
 

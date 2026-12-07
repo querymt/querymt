@@ -661,12 +661,14 @@ impl QmtApp {
             || self.mesh_confirm_open()
             || self.dialog.is_some()
             || self.invite_form
+            || self.join_open(cx)
             || self.details.is_some()
             || self.delegates.open
             || self.workspace_overlay_open()
             || self.automation_overlay_open()
             || (self.page == Page::Settings && self.method_menu.is_some())
             || (self.page == Page::Mesh && self.sharing.editor_open())
+            || (self.page == Page::Mesh && self.sharing.sheet_open())
     }
 
     /// Give up on a session still to be opened: going elsewhere is a new

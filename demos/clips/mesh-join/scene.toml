@@ -1,0 +1,148 @@
+# Joining a mesh from an invite link (change redesign-gpui-mesh-page). The clip
+# opens on a chat, the user opens Mesh from the sidebar (no zoom for that
+# click) and chooses "Join a mesh". The Join dialog shows the link that was
+# on the clipboard and what it opens; nothing is joined until Join is pressed.
+# Mesh is off and a session is open, so the app asks before it restarts the
+# agent with --mesh, then connects to the inviter, and the machines appear.
+# Every click goes through the app's real path (`open_join`, `set_mesh_enabled`,
+# `_querymt/mesh/join`); only the restarted agent and the inviter are
+# scripted (`world.process`, `world.mesh`), so nothing starts a real
+# `qmtcode` and the result is the same on every run.
+version = 1
+name = "mesh-join"
+fps = 30
+size = [1280, 800]
+theme = "dark"
+accent = "orange"
+stills = [10, 150, 230, 330, 450, 560, 660]
+
+[world]
+kind = "fixture"
+agent_title = "qmtcode"
+process = "qmtcode --acp"
+cwd = "/workspace/demo"
+model = "anthropic:claude-sonnet-4-5"
+models = [{ id = "anthropic:claude-sonnet-4-5", label = "Claude Sonnet 4.5", provider = "anthropic" }]
+sessions = [
+  { id = "s-1", title = "Refactor the parser", cwd = "/workspace/demo", updated = "2026-11-20T10:00:00Z", phase = "idle" },
+  { id = "s-2", title = "Fix the flaky login test", cwd = "/workspace/demo", updated = "2026-11-19T16:30:00Z", phase = "idle" },
+]
+session = { id = "film", title = "Refactor the parser" }
+# What a chat or a mail client put on the clipboard.
+clipboard = "qmt://mesh/join/Q21vZGVtb0ludml0ZVN0dWRpb0xvY2FsMTIzNDU2Nzg5MEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFla"
+
+[world.mesh]
+hostname = "laptop.local"
+peer_id = "12D3KooWQmTdemoLaptop3zRtYv8KbN5xWcFhA2sLqJe"
+transport = "iroh"
+relays = ["https://relay.query.mt/"]
+restart_delay = 1.5
+nodes = [
+  { id = "12D3KooWQmTdemoStudio7vF2k9HnZrYxLbA4cEuJ5pS", label = "studio.local", active_sessions = 1, capabilities = ["sessions", "models"] },
+  { id = "12D3KooWOdinGpuBox4mHwNs7LpQeUy9TcZvA2dXrFbK", label = "odin-gpu", active_sessions = 0, capabilities = ["sessions", "models"] },
+]
+
+[world.mesh.invite]
+mesh_name = "studio.local"
+inviter = "12D3KooWQmTdemoStudio7vF2k9HnZrYxLbA4cEuJ5pS"
+expires_in = 86460
+join_delay = 1.5
+
+[[step]]
+at = 0.0
+notify = { method = "session/update", params = { sessionId = "film", update = { sessionUpdate = "user_message_chunk", messageId = "u1", content = { type = "text", text = "Can you split the tokenizer out of parser.rs? It has grown past 1,200 lines." } }, _meta = { querymt = { runId = "r1" } } } }
+
+[[step]]
+at = 0.0
+state = "running"
+
+[[step]]
+at = 0.0
+wps = 5000
+stream = '''## Splitting the tokenizer
+
+Yes. I would move it in three small steps:
+
+- extract `Token` and `Lexer` into `lexer.rs`
+- make `Parser` take a `Lexer` instead of a `&str`
+- keep the public `parse()` function as it is
+
+Nothing outside `parser.rs` has to change.'''
+
+[[step]]
+at = 0.04
+end_turn = "end_turn"
+
+# The sidebar click only navigates: the cursor goes there, the view stays wide.
+[[step]]
+at = 2.0
+hover = "Mesh"
+caption = "Someone sent you a mesh invite"
+
+[[step]]
+at = 2.8
+click = "Mesh"
+zoom = false
+
+[[step]]
+at = 4.2
+hover = "mesh-join-open"
+caption = "Choose Join a mesh"
+
+[[step]]
+at = 5.0
+click = "mesh-join-open"
+
+# The dialog opens with the link from the clipboard and asks the agent what it is.
+[[step]]
+at = 5.6
+mark = { name = "dialog", target = "join-submit-target" }
+caption = "The link is filled in from the clipboard. Nothing is joined yet"
+
+[[step]]
+at = 8.0
+hover = "join-submit-target"
+caption = "Join"
+
+[[step]]
+at = 8.8
+click = "join-submit-target"
+
+[[step]]
+after = 1.0
+mark = { name = "confirm", target = "join-restart-ok-target" }
+caption = "Open sessions are named before the agent restarts"
+
+[[step]]
+after = 1.1
+click = "join-restart-ok-target"
+caption = "Mesh turns on, then it connects to studio.local"
+
+# restart 1.5 s, then the inviter takes 1.5 s to answer.
+[[step]]
+at = 14.2
+hover = "join-next-sessions-target"
+caption = "Joined. Show their sessions"
+
+[[step]]
+at = 15.0
+click = "join-next-sessions-target"
+
+[[step]]
+at = 17.0
+wait = 0.1
+caption = "Their sessions now appear in Sessions"
+
+[[step]]
+at = 18.2
+hover = { at = [906, 115] }
+
+[[step]]
+at = 19.0
+click = { at = [906, 115] }
+zoom = false
+caption = "studio.local and its machines are in your mesh"
+
+[[step]]
+at = 22.5
+end = true

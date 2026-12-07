@@ -18,6 +18,7 @@ pub(crate) mod mcp_servers;
 pub(crate) mod mcp_session;
 pub(crate) mod mcp_tools;
 pub(crate) mod mesh_access;
+pub(crate) mod mesh_join;
 mod mesh_live;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod mesh_toggle;
@@ -527,6 +528,7 @@ pub struct MeshInvite {
     pub max_uses: u64,
     pub uses_remaining: u64,
     pub status: String,
+    #[allow(dead_code)]
     pub created_at: f64,
 }
 
@@ -2224,6 +2226,9 @@ pub struct AgentsStore {
     /// restart a switch is waiting on (native only).
     #[cfg(not(target_family = "wasm"))]
     pub(crate) mesh_switch: mesh_toggle::MeshSwitch,
+    /// The Join dialog's flow: an invite link, its preview, the steps of
+    /// joining (change `redesign-gpui-mesh-page`).
+    pub(crate) join: Option<mesh_join::JoinFlow>,
     /// Local agent processes that were disconnected and may still be running:
     /// kept here, not with the connection, until each has exited, so a start
     /// or an install can wait for them (native only).
@@ -2253,6 +2258,7 @@ impl AgentsStore {
             updates: Default::default(),
             #[cfg(not(target_family = "wasm"))]
             mesh_switch: mesh_toggle::MeshSwitch::new(crate::local_agent::bundled_available()),
+            join: None,
             #[cfg(not(target_family = "wasm"))]
             exiting: Vec::new(),
             first_run,
@@ -3427,7 +3433,9 @@ impl AgentsStore {
                 s.rebind_sessions(&id, reconnected, cx);
                 cx.notify();
             });
-            load_details(this, id, generation, rpc, cx).await;
+            load_details(this.clone(), id.clone(), generation, rpc, cx).await;
+            // A join that waited for this restart goes on.
+            let _ = this.update(cx, |s, cx| s.join_after_connect(&id, cx));
         }.instrument(connect_span).await });
         if let Some(rt) = self.runtime.get_mut(&config_id) {
             rt.tasks.push(task);

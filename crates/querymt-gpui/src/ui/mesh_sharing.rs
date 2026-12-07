@@ -175,6 +175,26 @@ impl SharingPage {
         self.models_modal = Some((peer.into(), provider.into()));
     }
 
+    /// The machine sheet shows `peer`.
+    pub(super) fn open_sheet(&mut self, peer: &str) {
+        self.open = Some(peer.to_owned());
+    }
+
+    /// A row was pressed: its sheet opens, or closes when it was open.
+    pub(super) fn toggle_sheet(&mut self, peer: &str) {
+        self.open = (self.open.as_deref() != Some(peer)).then(|| peer.to_owned());
+    }
+
+    pub(super) fn sheet_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Escape, after the editors above it: the sheet closes. Whether it was
+    /// open.
+    pub(super) fn close_sheet(&mut self) -> bool {
+        self.open.take().is_some()
+    }
+
     /// The models dialog or a limit editor is open.
     pub(super) fn editor_open(&self) -> bool {
         self.models_modal.is_some() || self.edit.is_some()
@@ -306,6 +326,10 @@ fn in_provider_row(catalog: &[ShareableProvider], grant: &PeerGrant, scope: &Quo
 /// Width of the scope column (provider, or one of its models) of a
 /// provider's limit lines, so every usage bar starts at the same x.
 const SCOPE_W: f32 = 200.;
+/// Width of the machine dialog.
+const MODAL_W: f32 = 600.;
+/// Height of the machine dialog (capped to the window).
+const MODAL_H: f32 = 640.;
 
 /// One chip per thing the saved grant lets the peer use here; the shell (and
 /// Full access, which includes it) in the warning tone.
@@ -633,7 +657,7 @@ impl QmtApp {
     pub(super) fn render_sharing_nodes(
         &mut self,
         agent: &str,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = *palette(cx);
@@ -654,17 +678,8 @@ impl QmtApp {
                 }
             })
             .collect();
-        let hostname = rt
-            .mesh
-            .as_ref()
-            .and_then(|m| m.hostname.clone())
-            .unwrap_or_else(|| "this machine".into());
-        let show_remote = store.prefs.show_remote_sessions;
-        let remote_peers = store.prefs.remote_session_peers.clone();
         let sharing_map = rt.sharing.clone();
         self.sharing.sync(agent, &sharing_map);
-        // Set again if the rows below draw the limit editor.
-        self.sharing.edit_drawn.set(false);
 
         if peers.is_empty() {
             self.sharing.edit = None;
@@ -675,27 +690,14 @@ impl QmtApp {
                 .child("No peers yet. Invite a machine to join this mesh, then choose what it may use here.")
                 .into_any_element();
         }
-        let count = peers.len();
         let mut rows: Vec<AnyElement> = Vec::new();
         for (ix, peer) in peers.into_iter().enumerate() {
             let open = self.sharing.open.as_deref() == Some(peer.id.as_str());
-            let included = remote_peers.contains(&peer.id);
-            rows.push(
-                self.peer_row(agent, &peer, ix == 0, open, show_remote, included, &p, cx)
-                    .into_any_element(),
-            );
-            if open {
-                rows.push(
-                    self.sharing_panel(agent, &peer, &hostname, &p, window, cx)
-                        .into_any_element(),
-                );
-            }
-        }
-        let _ = count;
-        // The limit editor's peer was closed, or its limit is not shown any
-        // more: it is gone from the page, so it is no longer open.
-        if !self.sharing.edit_drawn.get() {
-            self.sharing.edit = None;
+            let name = peer.name.clone();
+            rows.push(super::mesh::findable_row(
+                format!("machine-{name}"),
+                self.peer_row(agent, &peer, ix == 0, open, &p, cx),
+            ));
         }
         kit::card(&p)
             .children(rows)
@@ -710,8 +712,6 @@ impl QmtApp {
         peer: &PeerView,
         first: bool,
         open: bool,
-        show_remote: bool,
-        included: bool,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -724,6 +724,7 @@ impl QmtApp {
             h_flex()
                 .gap_1()
                 .min_w_0()
+                .overflow_hidden()
                 .child(kit::icon(direction_icon(outgoing), 12., p.dim))
                 .child(
                     div()
@@ -749,8 +750,6 @@ impl QmtApp {
             None => h_flex().text_color(p.dim).child("Checking sharing…"),
         };
         let id = peer.id.clone();
-        let include_id = peer.id.clone();
-        let name = peer.name.clone();
         let a = agent.to_string();
         kit::card_row(first, p)
             .id(kit::keyed("peer", peer.id.clone()))
@@ -846,37 +845,9 @@ impl QmtApp {
                                 "Copy peer ID",
                             ))
                             .child("·")
-                            .child(summary),
+                            .child(div().flex_1().min_w_0().overflow_hidden().child(summary)),
                     ),
             )
-            .when(peer.online, |el| {
-                el.child(
-                    // The switch is its own control: it must not open the row.
-                    div()
-                        .flex_none()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            Switch::new(kit::keyed("node-include", peer.id.clone()))
-                                .when(show_remote, |s| s.cursor_pointer())
-                                .checked(included)
-                                .small()
-                                .label("Include")
-                                .disabled(!show_remote)
-                                .tooltip(if show_remote {
-                                    format!("Show sessions of {name} in Sessions")
-                                } else {
-                                    "Turn on Show remote sessions first".to_string()
-                                })
-                                .on_click(cx.listener(move |this, v: &bool, _, cx| {
-                                    let v = *v;
-                                    cx.stop_propagation();
-                                    this.store.update(cx, |s, cx| {
-                                        s.set_remote_session_peer(&include_id, v, cx)
-                                    });
-                                })),
-                        ),
-                )
-            })
             .child(
                 div()
                     .size(px(28.))
@@ -884,16 +855,160 @@ impl QmtApp {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .child(kit::icon(
-                        if open {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        },
-                        15.,
-                        p.muted,
-                    )),
+                    .child(kit::icon(IconName::ChevronRight, 15., p.muted)),
             )
+    }
+
+    /// The machine dialog: the opened machine in a centered modal over the
+    /// page (no slide: it appears and disappears at once), with its `Show
+    /// their sessions` setting and (for an agent that manages sharing) the
+    /// editor of what each side may use. `None` while no row is open.
+    pub(super) fn render_machine_modal(
+        &mut self,
+        radii: Corners<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // Set again below if the editor is drawn.
+        self.sharing.edit_drawn.set(false);
+        let open = self.sharing.open.clone();
+        let (Some(peer_id), Some(agent)) = (open, self.store.read(cx).primary_agent()) else {
+            self.sharing.edit = None;
+            return None;
+        };
+        let p = *palette(cx);
+        let store = self.store.read(cx);
+        let rt = store.runtime(&agent)?;
+        let managed = store.mesh_access_supported(&agent);
+        let node = rt.mesh_nodes.iter().find(|n| n.id == peer_id);
+        let online = node.is_some();
+        let peer = PeerView {
+            name: rt.peer_name(&peer_id),
+            active_sessions: node.map_or(0, |n| n.active_sessions),
+            sharing: rt.sharing.get(&peer_id).cloned().unwrap_or_default(),
+            online,
+            id: peer_id.clone(),
+        };
+        let hostname = rt
+            .mesh
+            .as_ref()
+            .and_then(|m| m.hostname.clone())
+            .unwrap_or_else(|| "this machine".into());
+        let show_remote = store.prefs.show_remote_sessions;
+        let included = store.prefs.remote_session_peers.contains(&peer_id);
+        let (divider, surface) = kit::subtle(&p);
+
+        let include_id = peer_id.clone();
+        let sessions_row = h_flex()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(divider)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().font_semibold().child("Show their sessions"))
+                    .child(div().text_xs().text_color(p.muted).child(if show_remote {
+                        format!("Sessions of {} appear in Sessions.", peer.name)
+                    } else {
+                        "Turn on Show remote sessions first.".to_string()
+                    })),
+            )
+            .child(
+                Switch::new("sheet-include")
+                    .when(show_remote, |s| s.cursor_pointer())
+                    .checked(included)
+                    .small()
+                    .disabled(!show_remote)
+                    .on_click(cx.listener(move |this, v: &bool, _, cx| {
+                        let v = *v;
+                        this.store
+                            .update(cx, |s, cx| s.set_remote_session_peer(&include_id, v, cx));
+                    })),
+            );
+
+        let body = if managed {
+            self.sharing_panel(&agent, &peer, &hostname, &p, window, cx)
+                .border_t_0()
+                .bg(gpui_kit::transparent_black())
+                .into_any_element()
+        } else {
+            self.sharing.edit = None;
+            div()
+                .p_4()
+                .text_sm()
+                .text_color(p.muted)
+                .child("This agent can't choose what each machine may use.")
+                .into_any_element()
+        };
+        if !self.sharing.edit_drawn.get() {
+            self.sharing.edit = None;
+        }
+
+        let name = peer.name.clone();
+        let card = v_flex()
+            .w(px(MODAL_W))
+            // Fixed height, so choosing Custom (which adds controls) does not
+            // grow the card and move it: the body scrolls instead.
+            .h(px(MODAL_H))
+            .max_h(relative(0.92))
+            .overflow_hidden()
+            .rounded(px(16.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(divider)
+                    .bg(surface.opacity(0.5))
+                    .child(kit::identicon(&peer.id, 26.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_semibold().truncate().child(name))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .font_family(kit::mono_family(cx))
+                                    .child(short_peer(&peer.id)),
+                            ),
+                    )
+                    .child(if online {
+                        kit::tone_chip("Online", p.success)
+                    } else {
+                        kit::icon_chip(IconName::WifiOff, "Offline", &p)
+                    })
+                    .child(
+                        kit::flat_icon_btn("machine-modal-close", IconName::X, "Close", &p)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sharing.close_sheet();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(sessions_row)
+            .child(
+                div()
+                    .id("machine-modal-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(body),
+            );
+        Some(self.centered(
+            super::agents::modal_scrim("scrim-machine", radii, &p),
+            card,
+            cx,
+        ))
     }
 
     /// The opened peer: this machine's side (editable), then the peer's.

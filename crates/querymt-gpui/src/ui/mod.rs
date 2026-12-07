@@ -22,6 +22,8 @@ mod mode_follow_tests;
 pub(crate) use md::view_style;
 mod mermaid;
 mod mesh;
+mod mesh_invite;
+mod mesh_join;
 mod mesh_sharing;
 pub(crate) mod model_picker;
 mod nav;
@@ -294,11 +296,15 @@ pub struct QmtApp {
     header_drag: bool,
     /// The last header press landed on a control rather than the bare bar.
     header_press_claimed: bool,
+    /// The Invite dialog is open.
     invite_form: bool,
-    /// The created invite shows its QR code.
-    invite_qr: bool,
     invite_ttl: &'static str,
-    invite_uses: Entity<InputState>,
+    /// Join dialog: the link field, and the text it last showed (so a link
+    /// that arrives from elsewhere is written into it once).
+    join_input: Entity<InputState>,
+    join_seen: String,
+    /// Mesh page: the connection details are open.
+    mesh_details: bool,
     /// Mesh page: peer sharing editor (open peer, drafts, limit editor).
     sharing: mesh_sharing::SharingPage,
     /// Mesh page: a mesh switch of the bundled agent waiting for the user to
@@ -434,7 +440,7 @@ impl QmtApp {
         let d_name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Build server"));
         let d_command = cx.new(|cx| InputState::new(window, cx).placeholder("qmtcode --acp"));
         let d_address = cx.new(|cx| InputState::new(window, cx).placeholder("127.0.0.1:42069"));
-        let invite_uses = cx.new(|cx| InputState::new(window, cx).placeholder("Unlimited"));
+        let join_input = cx.new(|cx| InputState::new(window, cx).placeholder("qmt://mesh/join/…"));
         let key_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Paste API key")
@@ -567,6 +573,7 @@ impl QmtApp {
         subs.push(log_sub);
         let sharing = mesh_sharing::SharingPage::new(window, cx);
         subs.extend(sharing.subscribe(window, cx));
+        subs.push(mesh_join::subscribe(&join_input, window, cx));
         let pane = {
             let (store, scroll) = (store.clone(), smooth_scroll.clone());
             cx.new(|cx| session_pane::SessionPane::new(store, scroll, window, cx))
@@ -609,9 +616,10 @@ impl QmtApp {
             header_drag: false,
             header_press_claimed: false,
             invite_form: false,
-            invite_qr: false,
             invite_ttl: "24h",
-            invite_uses,
+            join_input,
+            join_seen: String::new(),
+            mesh_details: false,
             sharing,
             #[cfg(not(target_family = "wasm"))]
             confirm_mesh: None,
@@ -820,11 +828,13 @@ impl QmtApp {
             || self.confirm_delete.take().is_some()
             || self.confirm_session_delete.take().is_some()
             || self.dialog.take().is_some()
-            || std::mem::take(&mut self.invite_form)
+            || self.close_join_dialog(cx)
+            || self.close_invite_dialog(cx)
             || self.close_mesh_confirm()
             || self.details.take().is_some()
             || self.close_workspace_overlay()
             || (self.page == Page::Mesh && self.sharing.close_editor())
+            || (self.page == Page::Mesh && self.sharing.close_sheet())
         {
             return true;
         }
@@ -1416,7 +1426,12 @@ impl Render for QmtApp {
             })
             .or_else(|| self.render_automation_overlay(radii, cx))
             .or_else(|| self.render_workspace_overlay(radii, cx))
+            .or_else(|| self.render_join_dialog(radii, window, cx))
+            .or_else(|| self.render_invite_dialog(radii, cx))
             .or_else(|| self.render_overlay(radii, cx));
+        let machine = (self.page == Page::Mesh)
+            .then(|| self.render_machine_modal(radii, window, cx))
+            .flatten();
         let header = self.render_header(window, cx).into_any_element();
         let render_ms = crate::util::now_ms() - render_started;
         if render_ms > 16. {
@@ -1526,6 +1541,7 @@ impl Render for QmtApp {
                         },
                     )),
             )
+            .children(machine)
             .children(overlay.map(|el| self.smooth_scroll.region("overlay", el)))
             .into_any_element()
     }

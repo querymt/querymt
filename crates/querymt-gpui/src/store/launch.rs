@@ -579,6 +579,7 @@ pub(crate) fn websocket_fixture(address: &str) -> AgentsStore {
         #[cfg(not(target_family = "wasm"))]
         exiting: Default::default(),
         first_run: false,
+        join: None,
     }
 }
 

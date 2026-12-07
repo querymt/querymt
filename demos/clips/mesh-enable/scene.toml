@@ -1,4 +1,4 @@
-# Turning mesh on from the Mesh page. The clip opens on a chat, the user opens
+# Starting a mesh from the Mesh page (the "mesh off" state offers Start or Join). The clip opens on a chat, the user opens
 # Mesh from the sidebar (no zoom for that click), the view zooms in on "Turn
 # mesh on" and its restart confirmation (a session is open, so it asks), and
 # zooms out while the agent restarts with `--mesh`; the page then fills with
@@ -83,14 +83,14 @@ zoom = false
 
 [[step]]
 at = 4.3
-hover = "mesh-enable"
-caption = "Turn mesh on"
+hover = "mesh-start"
+caption = "Mesh is off: start one"
 
 # The three zoom triggers are within 1.2 s of each other, so one push holds
 # through the dialog and returns once the restart is under way.
 [[step]]
 at = 5.1
-click = "mesh-enable"
+click = "mesh-start"
 
 [[step]]
 after = 1.0
