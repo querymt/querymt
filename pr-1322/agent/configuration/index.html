@@ -2776,10 +2776,14 @@ unchanged.</p>
 title after their first eligible turn. Set <code>automatic = false</code> to allow explicit
 regeneration only. Removing the table disables future title model calls without
 removing saved titles or disabling manual edits.</p>
-<p>The selected provider receives a bounded excerpt of visible conversation text,
-and the title request's output is capped internally (there is no <code>max_tokens</code>
-key for it). This may send sensitive text to a cloud endpoint even when the chat model runs
-locally. Choose a provider whose data handling is appropriate for the session.</p>
+<p>The selected provider receives a bounded excerpt of visible conversation text.
+QueryMT supplies an internal output-token cap (there is no user-facing
+<code>max_tokens</code> key for titles), but Codex does not send <code>max_output_tokens</code> on the
+wire. For Codex and providers whose config schema drops <code>max_tokens</code> without
+applying a request-level cap, generation is bounded only by the 15-second
+deadline and title validation. Using a cloud provider for titles may send
+sensitive text to that endpoint even when the chat model runs locally. Choose a
+provider whose data handling is appropriate for the session.</p>
 <h3 id="execution-policy">Execution Policy</h3>
 <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#__codelineno-6-1"> 1</a></span>
 <span class="normal"><a href="#__codelineno-6-2"> 2</a></span>
