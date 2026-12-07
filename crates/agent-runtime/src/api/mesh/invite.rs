@@ -10,7 +10,8 @@ pub(crate) async fn admit_via_invite_on_runtime(
 ) -> Result<()> {
     use crate::agent::remote::node_manager::{AdmissionRequest, AdmissionResponse};
 
-    invite.verify().map_err(|e| anyhow!(e.to_string()))?;
+    // Keep the typed error so callers can tell revoked from expired.
+    invite.verify().map_err(anyhow::Error::from)?;
     let mesh_id = crate::agent::remote::invite::mesh_id_for(
         &invite.grant.inviter_peer_id,
         invite.grant.mesh_name.as_deref(),

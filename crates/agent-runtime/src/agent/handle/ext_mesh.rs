@@ -24,6 +24,30 @@ impl LocalAgentHandle {
         ext_json_response(&response)
     }
 
+    pub(super) async fn handle_ext_mesh_inspect_invite(
+        &self,
+        req: ExtRequest,
+    ) -> Result<ExtResponse, Error> {
+        let parsed: crate::control::mesh::InspectMeshInviteRequest =
+            serde_json::from_str(req.params.get()).map_err(|e| {
+                Error::invalid_params().data(serde_json::json!({"error": e.to_string()}))
+            })?;
+        let response = crate::control::mesh::inspect_invite(self, parsed).await?;
+        ext_json_response(&response)
+    }
+
+    pub(super) async fn handle_ext_mesh_leave(
+        &self,
+        req: ExtRequest,
+    ) -> Result<ExtResponse, Error> {
+        let parsed: crate::control::mesh::LeaveMeshRequest = serde_json::from_str(req.params.get())
+            .map_err(|e| {
+                Error::invalid_params().data(serde_json::json!({"error": e.to_string()}))
+            })?;
+        let response = crate::control::mesh::leave(self, parsed).await?;
+        ext_json_response(&response)
+    }
+
     pub(super) async fn handle_ext_mesh_nodes(&self) -> Result<ExtResponse, Error> {
         let nodes = crate::control::mesh::list_nodes(self).await;
         #[cfg(feature = "remote")]

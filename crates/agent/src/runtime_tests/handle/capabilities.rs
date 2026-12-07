@@ -405,3 +405,43 @@ fn legacy_capabilities_without_auth_account_deserialize_as_unsupported() {
 
     assert!(!features.auth_account);
 }
+
+#[cfg(feature = "remote")]
+#[tokio::test]
+async fn remote_agents_advertise_inspect_and_leave() {
+    let f = HandleFixture::new().await;
+
+    let result = ext_method_json(&f.handle, "querymt/capabilities", serde_json::json!({})).await;
+    let methods = result["methods"].as_array().expect("methods array");
+
+    for expected in [
+        "querymt/mesh/join",
+        "querymt/mesh/inspectInvite",
+        "querymt/mesh/leave",
+    ] {
+        assert!(
+            methods.iter().any(|method| method == expected),
+            "missing mesh method {expected}"
+        );
+    }
+}
+
+#[cfg(not(feature = "remote"))]
+#[tokio::test]
+async fn agents_without_remote_advertise_no_mesh_join_methods() {
+    let f = HandleFixture::new().await;
+
+    let result = ext_method_json(&f.handle, "querymt/capabilities", serde_json::json!({})).await;
+    let methods = result["methods"].as_array().expect("methods array");
+
+    for unexpected in [
+        "querymt/mesh/join",
+        "querymt/mesh/inspectInvite",
+        "querymt/mesh/leave",
+    ] {
+        assert!(
+            !methods.iter().any(|method| method == unexpected),
+            "unexpected mesh method {unexpected}"
+        );
+    }
+}

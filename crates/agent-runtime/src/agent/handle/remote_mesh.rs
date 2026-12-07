@@ -204,6 +204,38 @@ impl LocalAgentHandle {
         })
     }
 
+    /// Leave a mesh this agent joined. Returns `false` when it is not an
+    /// active member, and for a mesh it hosts (leaving would drop the
+    /// invites and peers it serves). Membership is saved as left, so a
+    /// restart does not restore it.
+    #[cfg(feature = "remote")]
+    pub fn leave_mesh_scope(&self, mesh_id: &str) -> anyhow::Result<bool> {
+        let Some(mesh) = self.mesh() else {
+            return Ok(false);
+        };
+        let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh);
+        let joined = runtime.mesh_state_store().is_some_and(|store| {
+            store.read().get(mesh_id).is_some_and(|entry| {
+                entry.status == crate::agent::remote::MeshStatus::Active
+                    && entry.role == crate::agent::remote::MeshLocalRole::Member
+            })
+        });
+        if !joined {
+            return Ok(false);
+        }
+        let left = runtime.leave_iroh_scope(mesh_id)?;
+        if left {
+            // A later re-join must publish the scope again.
+            self.published_mesh_scopes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&crate::agent::remote::MeshScopeId::Iroh {
+                    mesh_id: mesh_id.to_string(),
+                });
+        }
+        Ok(left)
+    }
+
     #[cfg(feature = "remote")]
     #[doc(hidden)]
     pub fn remote_node_info_timeout() -> std::time::Duration {

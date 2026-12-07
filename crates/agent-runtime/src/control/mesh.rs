@@ -45,6 +45,100 @@ pub struct MeshJoinInfo {
 
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InspectMeshInviteRequest {
+    pub invite: String,
+}
+
+/// What an invite says, read without joining it.
+#[typeshare]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MeshInviteInspectInfo {
+    pub mesh_name: Option<String>,
+    pub inviter_peer_id: String,
+    /// Epoch seconds; 0 when the invite does not expire.
+    #[typeshare(serialized_as = "number")]
+    pub expires_at: u64,
+    pub expired: bool,
+    pub already_joined: bool,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LeaveMeshRequest {
+    pub mesh_id: String,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MeshLeftInfo {
+    pub left: bool,
+}
+
+/// Why `querymt/mesh/join` failed; carried as `reason` in the error data.
+#[typeshare]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshJoinFailureReason {
+    InviterUnreachable,
+    InviteRevoked,
+    InviteConsumed,
+    InviteExpired,
+    MeshNotRunning,
+    Other,
+}
+
+#[cfg(feature = "remote")]
+impl MeshJoinFailureReason {
+    /// The reason for a failed `join_mesh_invite`, from the typed error where
+    /// one exists. A rejection from the inviter travels as text (the invite
+    /// error's message), so that is matched against the same messages.
+    fn from_error(error: &anyhow::Error) -> Self {
+        use crate::agent::remote::admission::AdmissionError;
+        use crate::agent::remote::invite::InviteError;
+
+        let from_invite = |error: &InviteError| match error {
+            InviteError::InviteRevoked => Some(Self::InviteRevoked),
+            InviteError::InviteConsumed => Some(Self::InviteConsumed),
+            InviteError::Expired => Some(Self::InviteExpired),
+            _ => None,
+        };
+        for cause in error.chain() {
+            if let Some(reason) = cause.downcast_ref::<InviteError>().and_then(from_invite) {
+                return reason;
+            }
+            match cause.downcast_ref::<AdmissionError>() {
+                Some(AdmissionError::Rejected { reason }) => {
+                    for known in [
+                        InviteError::InviteRevoked,
+                        InviteError::InviteConsumed,
+                        InviteError::Expired,
+                    ] {
+                        if reason.contains(&known.to_string()) {
+                            return from_invite(&known).unwrap_or(Self::Other);
+                        }
+                    }
+                    return Self::Other;
+                }
+                Some(
+                    AdmissionError::NoReachablePeer { .. }
+                    | AdmissionError::BeforeDispatch(_)
+                    | AdmissionError::Transport(_),
+                ) => return Self::InviterUnreachable,
+                _ => {}
+            }
+        }
+        Self::Other
+    }
+}
+
+#[cfg(feature = "remote")]
+fn join_error(reason: MeshJoinFailureReason, message: impl std::fmt::Display) -> Error {
+    Error::internal_error()
+        .data(serde_json::json!({"error": message.to_string(), "reason": reason}))
+}
+
+#[typeshare]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeshNodesInfo {
     pub nodes: Vec<crate::control::remote::RemoteNodeInfo>,
 }
@@ -190,14 +284,19 @@ pub async fn join(
 ) -> Result<MeshJoinInfo, Error> {
     #[cfg(feature = "remote")]
     {
-        let invite = crate::agent::remote::invite::SignedInviteGrant::decode(&request.invite)
+        let invite = crate::agent::remote::invite::SignedInviteGrant::decode(request.invite.trim())
             .map_err(|e| {
-                Error::invalid_params()
-                    .data(serde_json::json!({"error": format!("invalid mesh invite: {}", e)}))
+                Error::invalid_params().data(serde_json::json!({
+                    "error": format!("invalid mesh invite: {}", e),
+                    "reason": MeshJoinFailureReason::Other,
+                }))
             })?;
 
         let mesh = agent.mesh().ok_or_else(|| {
-            Error::internal_error().data(serde_json::json!({ "error": "mesh not bootstrapped" }))
+            join_error(
+                MeshJoinFailureReason::MeshNotRunning,
+                "mesh not running: start the agent with mesh enabled",
+            )
         })?;
         let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
         let mesh_id = crate::agent::remote::invite::mesh_id_for(
@@ -209,9 +308,10 @@ pub async fn join(
         });
 
         if !already_joined {
-            agent.join_mesh_invite(invite.clone()).await.map_err(|e| {
-                Error::internal_error().data(serde_json::json!({"error": e.to_string()}))
-            })?;
+            agent
+                .join_mesh_invite(invite.clone())
+                .await
+                .map_err(|e| join_error(MeshJoinFailureReason::from_error(&e), format!("{e:#}")))?;
         }
 
         let response = MeshJoinInfo {
@@ -222,6 +322,10 @@ pub async fn join(
             inviter_peer_id: invite.grant.inviter_peer_id,
             already_joined,
         };
+        if already_joined {
+            // Nothing changed, so there is nothing to announce.
+            return Ok(response);
+        }
         let params = serde_json::value::RawValue::from_string(
             serde_json::to_string(&crate::control::notifications::MeshJoinedNotification {
                 peer_id: response.peer_id.clone(),
@@ -235,6 +339,100 @@ pub async fn join(
             std::sync::Arc::from(params),
         ));
         Ok(response)
+    }
+
+    #[cfg(not(feature = "remote"))]
+    {
+        let _ = agent;
+        let _ = request;
+        Err(Error::method_not_found())
+    }
+}
+
+/// Read what an invite says without acting on it: no dial, no use consumed, no
+/// membership change, and no running mesh needed.
+pub async fn inspect_invite(
+    agent: &LocalAgentHandle,
+    request: InspectMeshInviteRequest,
+) -> Result<MeshInviteInspectInfo, Error> {
+    #[cfg(feature = "remote")]
+    {
+        let invalid = |e: crate::agent::remote::invite::InviteError| {
+            Error::invalid_params().data(serde_json::json!({
+                "error": format!("invalid mesh invite: {e}"),
+                "reason": "invalid_invite",
+            }))
+        };
+        let invite = crate::agent::remote::invite::SignedInviteGrant::decode(request.invite.trim())
+            .map_err(invalid)?;
+        // Signature only: an expired invite is reported, not refused.
+        invite.verify_signature().map_err(invalid)?;
+
+        let mesh_id = crate::agent::remote::invite::mesh_id_for(
+            &invite.grant.inviter_peer_id,
+            invite.grant.mesh_name.as_deref(),
+        );
+        let joined = match agent.mesh() {
+            Some(mesh) => crate::agent::remote::MeshRuntimeHandle::from(mesh)
+                .joined_iroh_scopes()
+                .into_iter()
+                .filter_map(|scope| match scope {
+                    crate::agent::remote::MeshScopeId::Iroh { mesh_id } => Some(mesh_id),
+                    _ => None,
+                })
+                .collect(),
+            // Mesh off: read the saved membership without opening (and so
+            // creating or migrating) the state file.
+            None => crate::agent::remote::mesh_state::default_mesh_state_path()
+                .and_then(|path| crate::agent::remote::MeshStateStore::peek_active_mesh_ids(&path))
+                .unwrap_or_else(|error| {
+                    log::warn!("cannot read mesh membership for invite preview: {error}");
+                    Vec::new()
+                }),
+        };
+        Ok(MeshInviteInspectInfo {
+            mesh_name: invite.grant.mesh_name.clone(),
+            inviter_peer_id: invite.grant.inviter_peer_id.clone(),
+            expires_at: invite.grant.expires_at,
+            expired: invite.grant.is_expired(),
+            already_joined: joined.contains(&mesh_id),
+        })
+    }
+
+    #[cfg(not(feature = "remote"))]
+    {
+        let _ = agent;
+        let _ = request;
+        Err(Error::method_not_found())
+    }
+}
+
+/// Stop this agent's membership in a joined mesh, then tell every client.
+pub async fn leave(
+    agent: &LocalAgentHandle,
+    request: LeaveMeshRequest,
+) -> Result<MeshLeftInfo, Error> {
+    #[cfg(feature = "remote")]
+    {
+        let left = agent.leave_mesh_scope(&request.mesh_id).map_err(|e| {
+            Error::internal_error().data(serde_json::json!({"error": format!("{e:#}")}))
+        })?;
+        if left {
+            let peer_id = agent
+                .mesh()
+                .map(|mesh| mesh.peer_id().to_string())
+                .unwrap_or_default();
+            agent
+                .notify_all_clients(
+                    crate::acp::shared::QMT_NOTIFICATION_MESH_NODES_CHANGED,
+                    &crate::control::notifications::MeshNodesChangedNotification {
+                        peer_id,
+                        change: "left".to_string(),
+                    },
+                )
+                .await;
+        }
+        Ok(MeshLeftInfo { left })
     }
 
     #[cfg(not(feature = "remote"))]
@@ -385,5 +583,462 @@ pub async fn revoke_invite(
         let _ = agent;
         let _ = request;
         Err(Error::method_not_found())
+    }
+}
+
+#[cfg(all(test, feature = "remote"))]
+mod tests {
+    use super::*;
+    use crate::model_inventory::catalog_fixture::CatalogFixture;
+    use querymt_remote::invite::{InviteError, InviteGrant, InviteStore, SignedInviteGrant};
+    use querymt_remote::{
+        LanDiscovery, LanMeshConfig, MeshAccessStore, MeshRuntimeConfig, MeshStateStore,
+    };
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    fn key() -> libp2p::identity::Keypair {
+        libp2p::identity::Keypair::generate_ed25519()
+    }
+
+    fn invite_named(key: &libp2p::identity::Keypair, name: &str) -> SignedInviteGrant {
+        let dir = tempfile::tempdir().unwrap();
+        InviteStore::load_or_create(&dir.path().join("invites.json"))
+            .unwrap()
+            .create_invite(
+                key,
+                &key.public().to_peer_id().to_string(),
+                Some(name.to_string()),
+                Some(3600),
+                1,
+                Default::default(),
+            )
+            .unwrap()
+    }
+
+    fn mesh_id_of(invite: &SignedInviteGrant) -> String {
+        querymt_remote::invite::mesh_id_for(
+            &invite.grant.inviter_peer_id,
+            invite.grant.mesh_name.as_deref(),
+        )
+    }
+
+    /// Record membership of `mesh_id` the way a completed join does.
+    fn save_joined(path: &Path, mesh_id: &str) {
+        let store = MeshStateStore::shared(path).unwrap();
+        let token = querymt_remote::invite::MembershipToken::issue(
+            mesh_id.to_string(),
+            "joiner",
+            &key(),
+            "invite".to_string(),
+            Default::default(),
+            0,
+        )
+        .unwrap();
+        store.write().upsert_joined_mesh(token, vec![]).unwrap();
+    }
+
+    /// An agent with mesh off whose saved state lives in a private config dir.
+    fn config_dir_for_mesh_off(dir: &Path) -> PathBuf {
+        // SAFETY: nextest runs each test in its own process.
+        unsafe { std::env::set_var("QMT_CONFIG_DIR", dir) };
+        crate::agent::remote::mesh_state::default_mesh_state_path().unwrap()
+    }
+
+    /// An agent with mesh on, already a member of `joined` and host of `hosted`.
+    async fn agent_with_mesh(
+        dir: &Path,
+        joined: &[&str],
+        hosted: &[&str],
+    ) -> (LocalAgentHandle, PathBuf) {
+        let (config, _fixture, _config_dir) = CatalogFixture::config().await;
+        let agent = LocalAgentHandle::from_config(config);
+        let state_path = dir.join("identity.key.mesh_state.json");
+        let store = MeshStateStore::shared(&state_path).unwrap();
+        for id in joined {
+            save_joined(&state_path, id);
+        }
+        for id in hosted {
+            store
+                .write()
+                .upsert_hosted_mesh((*id).to_string(), None, None)
+                .unwrap();
+        }
+        let deadline = Duration::from_secs(5);
+        let runtime = querymt_remote::bootstrap_mesh_runtime_with_policy(
+            &MeshRuntimeConfig {
+                enabled: true,
+                lan: Some(LanMeshConfig {
+                    listen: Some("/ip4/127.0.0.1/tcp/0".into()),
+                    discovery: LanDiscovery::None,
+                    directory: querymt_remote::DirectoryMode::Cached,
+                }),
+                // Membership is only loaded when iroh is on.
+                iroh_enabled: true,
+                iroh_gso: false,
+                iroh_dns: None,
+                iroh_scopes: vec![],
+                identity_file: Some(dir.join("identity.key")),
+                request_timeout: deadline,
+                stream_reconnect_grace: deadline,
+                node_name: None,
+                peers: vec![],
+                auto_fallback: false,
+                access: Default::default(),
+            },
+            std::sync::Arc::new(MeshAccessStore::new(store)),
+        )
+        .await
+        .unwrap();
+        agent.set_mesh(runtime.as_mesh_handle().clone());
+        (agent, state_path)
+    }
+
+    async fn inspect(
+        agent: &LocalAgentHandle,
+        invite: &SignedInviteGrant,
+    ) -> MeshInviteInspectInfo {
+        inspect_invite(
+            agent,
+            InspectMeshInviteRequest {
+                invite: invite.to_url(),
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    fn reason_of(error: &Error) -> serde_json::Value {
+        error.data.clone().unwrap()["reason"].clone()
+    }
+
+    async fn mesh_off_agent() -> LocalAgentHandle {
+        let (config, _fixture, dir) = CatalogFixture::config().await;
+        std::mem::forget(dir);
+        LocalAgentHandle::from_config(config)
+    }
+
+    #[tokio::test]
+    async fn preview_with_mesh_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = config_dir_for_mesh_off(dir.path());
+        save_joined(&state_path, "someone:else");
+        let before = std::fs::read(&state_path).unwrap();
+        let agent = mesh_off_agent().await;
+        let invite = invite_named(&key(), "studio");
+
+        let info = inspect(&agent, &invite).await;
+        assert_eq!(info.mesh_name.as_deref(), Some("studio"));
+        assert_eq!(info.inviter_peer_id, invite.grant.inviter_peer_id);
+        assert_eq!(info.expires_at, invite.grant.expires_at);
+        assert!(!info.expired);
+        assert!(!info.already_joined);
+        assert!(agent.mesh().is_none());
+        assert_eq!(std::fs::read(&state_path).unwrap(), before);
+
+        // The bare token works too, and the wire names are the ones clients read.
+        let value = serde_json::to_value(&info).unwrap();
+        for field in [
+            "mesh_name",
+            "inviter_peer_id",
+            "expires_at",
+            "expired",
+            "already_joined",
+        ] {
+            assert!(value.get(field).is_some(), "missing {field}");
+        }
+    }
+
+    #[tokio::test]
+    async fn inspect_reports_already_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = config_dir_for_mesh_off(dir.path());
+        let invite = invite_named(&key(), "studio");
+        save_joined(&state_path, &mesh_id_of(&invite));
+        let before = std::fs::read(&state_path).unwrap();
+        let agent = mesh_off_agent().await;
+
+        assert!(inspect(&agent, &invite).await.already_joined);
+        assert_eq!(std::fs::read(&state_path).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn an_expired_invite_is_reported_not_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        config_dir_for_mesh_off(dir.path());
+        let agent = mesh_off_agent().await;
+        let key = key();
+        let expired = InviteGrant {
+            version: 3,
+            invite_id: uuid::Uuid::now_v7().to_string(),
+            inviter_peer_id: key.public().to_peer_id().to_string(),
+            mesh_name: Some("old".into()),
+            expires_at: 1,
+            max_uses: 1,
+            permissions: Default::default(),
+        }
+        .sign(&key)
+        .unwrap();
+
+        let info = inspect(&agent, &expired).await;
+        assert!(info.expired);
+        assert_eq!(info.expires_at, 1);
+    }
+
+    #[tokio::test]
+    async fn a_malformed_or_forged_invite_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = config_dir_for_mesh_off(dir.path());
+        let agent = mesh_off_agent().await;
+
+        let mut forged = invite_named(&key(), "studio");
+        forged.grant.mesh_name = Some("other".into());
+        for text in ["not an invite".to_string(), forged.to_url()] {
+            let error = inspect_invite(&agent, InspectMeshInviteRequest { invite: text })
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, Error::invalid_params().code);
+            assert_eq!(reason_of(&error), "invalid_invite");
+            assert!(error.data.unwrap()["error"].is_string());
+        }
+        assert!(!state_path.exists());
+    }
+
+    #[test]
+    fn join_failures_are_classified_from_the_typed_error() {
+        use crate::agent::remote::admission::AdmissionError;
+        let rejected = |e: InviteError| {
+            anyhow::Error::from(AdmissionError::Rejected {
+                reason: e.to_string(),
+            })
+        };
+        let reason = |e: &anyhow::Error| MeshJoinFailureReason::from_error(e);
+        assert_eq!(
+            reason(&rejected(InviteError::InviteRevoked)),
+            MeshJoinFailureReason::InviteRevoked
+        );
+        assert_eq!(
+            reason(&rejected(InviteError::InviteConsumed)),
+            MeshJoinFailureReason::InviteConsumed
+        );
+        assert_eq!(
+            reason(&rejected(InviteError::Expired)),
+            MeshJoinFailureReason::InviteExpired
+        );
+        assert_eq!(
+            reason(&anyhow::Error::from(InviteError::Expired)),
+            MeshJoinFailureReason::InviteExpired
+        );
+        assert_eq!(
+            reason(&anyhow::anyhow!("something else")),
+            MeshJoinFailureReason::Other
+        );
+    }
+
+    #[test]
+    fn join_reports_inviter_unreachable() {
+        use crate::agent::remote::admission::AdmissionError;
+        let error = anyhow::Error::from(AdmissionError::NoReachablePeer {
+            inviter_peer_id: "p".into(),
+            mesh_id: "p:m".into(),
+            candidate_count: 1,
+            attempts: 3,
+            timeout: Duration::from_secs(15),
+            last_error: "dial failed".into(),
+        });
+        assert_eq!(
+            MeshJoinFailureReason::from_error(&error),
+            MeshJoinFailureReason::InviterUnreachable
+        );
+        let wire = join_error(
+            MeshJoinFailureReason::from_error(&error),
+            format!("{error:#}"),
+        );
+        assert_eq!(reason_of(&wire), "inviter_unreachable");
+        assert!(
+            wire.data.unwrap()["error"]
+                .as_str()
+                .unwrap()
+                .contains("not reachable")
+        );
+    }
+
+    #[test]
+    fn join_reports_revoked_invite() {
+        // The inviter's own refusal, as it travels back to the joiner.
+        let dir = tempfile::tempdir().unwrap();
+        let key = key();
+        let mut store = InviteStore::load_or_create(&dir.path().join("invites.json")).unwrap();
+        let invite = store
+            .create_invite(
+                &key,
+                &key.public().to_peer_id().to_string(),
+                None,
+                None,
+                1,
+                Default::default(),
+            )
+            .unwrap();
+        store.revoke(&invite.grant.invite_id).unwrap();
+        let denied = store
+            .admit_peer(&invite.grant.invite_id, "joiner", &key, None)
+            .unwrap_err();
+        let rejection =
+            crate::agent::remote::node_manager::AdmissionRejection::Denied(denied.to_string());
+        let error = anyhow::Error::from(crate::agent::remote::admission::AdmissionError::from(
+            rejection,
+        ));
+        let wire = join_error(
+            MeshJoinFailureReason::from_error(&error),
+            format!("{error:#}"),
+        );
+        assert_eq!(reason_of(&wire), "invite_revoked");
+    }
+
+    #[tokio::test]
+    async fn join_reports_mesh_not_running() {
+        let dir = tempfile::tempdir().unwrap();
+        config_dir_for_mesh_off(dir.path());
+        let agent = mesh_off_agent().await;
+        let invite = invite_named(&key(), "studio");
+        let error = join(
+            &agent,
+            MeshJoinRequest {
+                invite: invite.to_url(),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(reason_of(&error), "mesh_not_running");
+        assert!(agent.mesh().is_none());
+    }
+
+    #[tokio::test]
+    async fn joining_twice_notifies_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let invite = invite_named(&key(), "studio");
+        let (agent, _) = agent_with_mesh(dir.path(), &[&mesh_id_of(&invite)], &[]).await;
+        let mut updates = agent.subscribe_ext_notifications();
+
+        for _ in 0..2 {
+            let info = join(
+                &agent,
+                MeshJoinRequest {
+                    invite: invite.to_url(),
+                },
+            )
+            .await
+            .unwrap();
+            assert!(info.already_joined);
+        }
+        assert!(
+            updates.try_recv().is_err(),
+            "an idempotent join sends nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn leaving_one_mesh_keeps_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, state_path) =
+            agent_with_mesh(dir.path(), &["a:one", "b:two"], &["host:mine"]).await;
+        let scopes = |status: MeshStatusInfo| {
+            let mut ids: Vec<_> = status
+                .scopes
+                .into_iter()
+                .filter(|s| s.kind == "iroh")
+                .map(|s| s.id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(
+            scopes(status(&agent).await),
+            ["a:one", "b:two", "host:mine"]
+        );
+
+        let left = leave(
+            &agent,
+            LeaveMeshRequest {
+                mesh_id: "a:one".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(left.left);
+        assert_eq!(scopes(status(&agent).await), ["b:two", "host:mine"]);
+        // A restart reads the saved state: the agent stays out of A.
+        let saved = MeshStateStore::peek_active_mesh_ids(&state_path).unwrap();
+        assert!(!saved.contains(&"a:one".to_string()));
+        assert!(saved.contains(&"b:two".to_string()));
+        // Load the saved file into a fresh store, as bootstrap does on restart
+        // (one swarm per process, so the runtime itself cannot be rebooted
+        // here). Its active meshes are the scopes the restarted agent joins.
+        let restart_dir = tempfile::tempdir().unwrap();
+        let restart_path = restart_dir.path().join("identity.key.mesh_state.json");
+        std::fs::copy(&state_path, &restart_path).unwrap();
+        let mut reloaded = MeshStateStore::shared(&restart_path)
+            .unwrap()
+            .read()
+            .active_mesh_ids();
+        reloaded.sort();
+        assert_eq!(reloaded, ["b:two", "host:mine"]);
+
+        // Leaving again, or leaving a mesh this agent hosts, does nothing.
+        for id in ["a:one", "host:mine"] {
+            let again = leave(&agent, LeaveMeshRequest { mesh_id: id.into() })
+                .await
+                .unwrap();
+            assert!(!again.left, "{id}");
+        }
+        assert!(
+            MeshStateStore::peek_active_mesh_ids(&state_path)
+                .unwrap()
+                .contains(&"host:mine".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn leaving_a_mesh_never_joined_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, state_path) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
+        let before = std::fs::read(&state_path).unwrap();
+        let mut updates = agent.subscribe_ext_notifications();
+
+        let left = leave(
+            &agent,
+            LeaveMeshRequest {
+                mesh_id: "x:never".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!left.left);
+        assert_eq!(std::fs::read(&state_path).unwrap(), before);
+        assert!(updates.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn leaving_notifies_other_clients() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, _) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
+        let mut other_client = agent.subscribe_ext_notifications();
+
+        leave(
+            &agent,
+            LeaveMeshRequest {
+                mesh_id: "a:one".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let update = tokio::time::timeout(Duration::from_secs(5), other_client.recv())
+            .await
+            .expect("a notification")
+            .unwrap();
+        assert_eq!(
+            update.method.as_ref(),
+            crate::acp::shared::QMT_NOTIFICATION_MESH_NODES_CHANGED
+        );
     }
 }

@@ -179,6 +179,8 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         methods.extend([
             "querymt/mesh/status".to_string(),
             "querymt/mesh/join".to_string(),
+            "querymt/mesh/inspectInvite".to_string(),
+            "querymt/mesh/leave".to_string(),
             "querymt/mesh/nodes".to_string(),
             "querymt/mesh/createInvite".to_string(),
             "querymt/mesh/listInvites".to_string(),

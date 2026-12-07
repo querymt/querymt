@@ -371,6 +371,19 @@ impl SignedInviteGrant {
         if self.grant.is_expired() {
             return Err(InviteError::Expired);
         }
+        self.verify_signature()
+    }
+
+    /// Check the version and the inviter's signature, ignoring expiry. Lets a
+    /// client report an expired but genuine invite instead of rejecting it.
+    #[cfg(feature = "kameo-mesh")]
+    pub fn verify_signature(&self) -> Result<&InviteGrant, InviteError> {
+        if self.grant.version != WIRE_VERSION {
+            return Err(InviteError::InvalidToken(format!(
+                "unsupported grant version: {} (expected {WIRE_VERSION})",
+                self.grant.version
+            )));
+        }
 
         let peer_id: libp2p::PeerId = self
             .grant

@@ -258,6 +258,31 @@ impl MeshStateStore {
         Ok(store)
     }
 
+    /// The active mesh IDs saved at `path`, read without opening the store: the
+    /// file is not created, migrated or written, and no owner is registered.
+    /// A missing file has no meshes.
+    pub fn peek_active_mesh_ids(path: &Path) -> Result<Vec<String>, InviteError> {
+        let data = match std::fs::read(path) {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => {
+                return Err(InviteError::StoreError(format!(
+                    "failed to read {}: {e}",
+                    path.display()
+                )));
+            }
+        };
+        let state: MeshState = serde_json::from_slice(&data).map_err(|e| {
+            InviteError::StoreError(format!("failed to parse {}: {e}", path.display()))
+        })?;
+        Ok(state
+            .meshes
+            .into_values()
+            .filter(|entry| entry.status == MeshStatus::Active)
+            .map(|entry| entry.mesh_id)
+            .collect())
+    }
+
     pub fn active_mesh_ids(&self) -> Vec<String> {
         self.state
             .meshes
@@ -460,9 +485,16 @@ impl MeshStateStore {
         let Some(entry) = self.state.meshes.get_mut(mesh_id) else {
             return Ok(false);
         };
+        let previous = (entry.status, entry.updated_at);
         entry.status = MeshStatus::Left;
         entry.updated_at = now_secs();
-        self.save()?;
+        if let Err(error) = self.save() {
+            // Keep memory and disk in step so the caller can retry.
+            if let Some(entry) = self.state.meshes.get_mut(mesh_id) {
+                (entry.status, entry.updated_at) = previous;
+            }
+            return Err(error);
+        }
         Ok(true)
     }
 
@@ -1091,6 +1123,26 @@ mod tests {
         assert_eq!(entry.invite_ids, vec!["invite-1".to_string()]);
         assert_eq!(entry.membership_token.as_ref().unwrap().peer_id, "member-1");
         assert!(entry.known_peers.contains_key("member-1"));
+    }
+
+    #[test]
+    fn a_leave_that_cannot_be_saved_keeps_the_mesh_active() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("mesh_state.json");
+        let mesh_id = "host-peer:team-a";
+        let mut store = MeshStateStore::load_or_create(&path).unwrap();
+        store
+            .upsert_joined_mesh(sample_token(mesh_id, "member-1", "invite-1"), vec![])
+            .unwrap();
+
+        // A file where the parent directory should be makes every save fail.
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"").unwrap();
+        store.path = Some(blocker.join("mesh_state.json"));
+
+        assert!(store.mark_left(mesh_id).is_err());
+        assert_eq!(store.get(mesh_id).unwrap().status, MeshStatus::Active);
+        assert_eq!(store.active_mesh_ids(), vec![mesh_id.to_string()]);
     }
 
     #[test]
