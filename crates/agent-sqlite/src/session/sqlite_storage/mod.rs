@@ -233,6 +233,10 @@ impl SqliteStorage {
                     );
                     maintenance::adopt_incremental_vacuum(&conn, &db_path);
                 }
+            } else {
+                // The readers need the re-keyed journal; an older database
+                // is refused here instead of failing on its first read.
+                migrations::require_rekeyed_journal(&conn)?;
             }
             Ok(conn)
         })
@@ -273,6 +277,18 @@ impl SqliteStorage {
     /// Tells the background task that pages were freed (delete or rewind).
     pub(super) fn wake_maintenance(&self) {
         self.maintenance.shared.wake();
+    }
+
+    /// How often the background task has started its idle wait.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn maintenance_idle_waits(&self) -> u64 {
+        self.maintenance.shared.idle_waits()
+    }
+
+    /// Steps the background task has completed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn maintenance_task_steps(&self) -> u64 {
+        self.maintenance.shared.task_steps()
     }
 
     /// The background task's join handle, for tests of its lifetime.

@@ -7833,14 +7833,101 @@ mod migration_runner {
             SqliteStorage::connect(path.clone()),
             SqliteStorage::connect(path.clone())
         );
-        a.expect("first open succeeds");
-        b.expect("second open succeeds");
+        let a = a.expect("first open succeeds");
+        let b = b.expect("second open succeeds");
 
         let conn = Connection::open(&path).unwrap();
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, MIGRATIONS.len() as i64);
+
+        // Both handles read and write sessions, and the search index is the
+        // current one: a step re-run by the slower open (such as `0009`
+        // restoring the legacy index) would leave renames unsearchable.
+        use querymt_agent_core::session::projection::{SessionScope, ViewStore};
+        async fn found(storage: &SqliteStorage, term: &str) -> Vec<String> {
+            let view: &dyn ViewStore = storage;
+            let (groups, _, _) = view
+                .search_sessions(term.to_string(), None, 50, SessionScope::All)
+                .await
+                .unwrap();
+            groups
+                .into_iter()
+                .flat_map(|g| g.sessions)
+                .map(|s| s.session_id)
+                .collect()
+        }
+        for (writer, reader, old, new) in [
+            (&a, &b, "zebrafish", "quokka"),
+            (&b, &a, "wombat", "axolotl"),
+        ] {
+            let id = writer
+                .create_session(Some(old.into()), None, None, None)
+                .await
+                .unwrap()
+                .public_id;
+            writer
+                .set_session_name(&id, Some(new.into()))
+                .await
+                .unwrap();
+            assert_eq!(found(reader, new).await, vec![id.clone()], "{new}");
+            assert!(found(reader, old).await.is_empty(), "{old}");
+        }
+    }
+
+    #[tokio::test]
+    async fn open_without_migrations_refuses_a_journal_before_the_rekey() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        seed_baseline_file(&path);
+        let before = std::fs::read(&path).unwrap();
+
+        let Err(err) = SqliteStorage::connect_with_options(path.clone(), false).await else {
+            panic!("a pre-0044 database opened without migrations");
+        };
+        let message = err.to_string();
+        assert!(message.contains("0044_event_journal_rekey"), "{message}");
+        assert!(message.contains("copy"), "{message}");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "the file is untouched"
+        );
+    }
+
+    /// The second runner waits on the upgrade lock while the first runs
+    /// steps, then finds every step recorded and re-runs none of them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn upgrade_lock_serializes_runners() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        seed_baseline_file(&path);
+
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(format!("{}.upgrade-lock", path.display()))
+            .unwrap();
+        lock.lock().unwrap();
+        let open = tokio::spawn(SqliteStorage::connect(path.clone()));
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(
+            !open.is_finished(),
+            "open ran steps without the upgrade lock"
+        );
+        let conn = Connection::open(&path).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "no step ran while the lock was held");
+        lock.unlock().unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(60), open)
+            .await
+            .expect("open completes once the lock is released")
+            .unwrap()
+            .expect("open succeeds");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -7891,8 +7978,27 @@ mod migration_runner {
     fn unrecorded_table_creating_step_is_accepted() {
         let mut conn = baseline_in_memory();
         apply_migrations(&mut conn).unwrap();
-        // The upgrade stopped after the step created its table, before its
-        // record was written.
+        // The step stored a row in its table, then the upgrade stopped before
+        // its record was written.
+        conn.execute(
+            "INSERT INTO sessions (public_id, created_at, updated_at)
+             VALUES ('s-parent', 0, 0)",
+            [],
+        )
+        .unwrap();
+        let session_id: i64 = conn
+            .query_row(
+                "SELECT id FROM sessions WHERE public_id = 's-parent'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO session_fork_isolation_intents (session_id, intent_json)
+             VALUES (?1, '{\"probe\":1}')",
+            [session_id],
+        )
+        .unwrap();
         conn.execute(
             "DELETE FROM schema_migrations WHERE version = '0026_pending_fork_isolation'",
             [],
@@ -7901,7 +8007,14 @@ mod migration_runner {
         assert!(table_exists(&conn, "session_fork_isolation_intents"));
         apply_migrations(&mut conn).expect("open accepts the unrecorded step");
         assert!(recorded(&conn, "0026_pending_fork_isolation"));
-        assert!(table_exists(&conn, "session_fork_isolation_intents"));
+        let intent: String = conn
+            .query_row(
+                "SELECT intent_json FROM session_fork_isolation_intents WHERE session_id = ?1",
+                [session_id],
+                |r| r.get(0),
+            )
+            .expect("the step's row survives the re-run");
+        assert_eq!(intent, "{\"probe\":1}");
     }
 
     #[test]
@@ -9274,6 +9387,13 @@ mod journal_queries {
         }
         storage
             .append_durable(&new_durable(&a, AgentEventKind::Cancelled))
+            .await
+            .unwrap();
+        // A newer request without a reason does not hide the last known one.
+        let mut no_reason = serde_json::to_value(request_end(FinishReason::Stop)).unwrap();
+        no_reason["data"]["finish_reason"] = serde_json::Value::Null;
+        storage
+            .append_durable(&new_durable(&b, serde_json::from_value(no_reason).unwrap()))
             .await
             .unwrap();
         let view: &dyn ViewStore = &storage;
@@ -11074,6 +11194,37 @@ mod content_sharing {
         let (events, _) = storage.preview_tail(&session).await.unwrap().unwrap();
         assert_eq!(events.len(), 1);
     }
+
+    /// A blob that one event refers to twice is linked once but expanded
+    /// twice, so the budget charges it twice.
+    #[tokio::test]
+    async fn preview_tail_budget_counts_each_reference() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        // 0.6 MiB referenced twice per event: 1.2 MiB read per event, so two
+        // events exceed the 2 MiB budget although their blobs do not.
+        for n in 0..2 {
+            let text = long_text(&format!("TWICE{n}MARK"), 600 * 1024);
+            emit(
+                &storage,
+                &session,
+                AgentEventKind::AssistantMessageStored {
+                    content: text.clone(),
+                    thinking: Some(text),
+                    reasoning_parts: Vec::new(),
+                    message_id: None,
+                },
+            )
+            .await;
+        }
+        let (events, _) = storage.preview_tail(&session).await.unwrap().unwrap();
+        let bytes: usize = events
+            .iter()
+            .map(|event| serde_json::to_string(&event.kind).unwrap().len())
+            .sum();
+        assert_eq!(events.len(), 1, "{bytes} bytes read");
+        assert!(bytes <= 2 * 1024 * 1024);
+    }
 }
 
 /// Conversion of rows written before the content store, and return of free
@@ -11720,11 +11871,25 @@ mod maintenance_tests {
                 .await
                 .unwrap();
         }
-        // The task has nothing to do and sleeps; the delete must wake it.
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Adding messages does not wake the task: once it has started its
+        // idle wait it stays parked for ten minutes unless woken.
+        wait_for("task parked in its idle wait", || {
+            storage.maintenance_idle_waits() >= 1
+        })
+        .await;
+        let parked = storage.maintenance_idle_waits();
         storage.delete_session(&session).await.unwrap();
+        assert!(
+            pragma(&storage, "freelist_count") > 0,
+            "the delete freed pages"
+        );
+        // Far below the ten-minute idle sleep, so only the wake can explain it.
         wait_for("free pages returned", || {
             pragma(&storage, "freelist_count") == 0
+        })
+        .await;
+        wait_for("task woke and parked again", || {
+            storage.maintenance_idle_waits() > parked
         })
         .await;
     }

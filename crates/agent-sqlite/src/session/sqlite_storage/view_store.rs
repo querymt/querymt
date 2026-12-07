@@ -40,6 +40,7 @@ pub(super) fn latest_finish_reason_sql() -> String {
                 (SELECT json_extract(e.payload_json, '$.data.finish_reason') \
                  FROM event_journal e \
                  WHERE e.session_ref = j.id AND e.kind = '{kind}' \
+                   AND json_extract(e.payload_json, '$.data.finish_reason') IS NOT NULL \
                  ORDER BY e.stream_seq DESC LIMIT 1) AS finish_reason \
          FROM journal_sessions j \
          WHERE j.public_id IN (SELECT value FROM json_each(?1))",

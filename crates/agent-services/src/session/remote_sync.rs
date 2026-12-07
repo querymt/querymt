@@ -450,6 +450,13 @@ impl RemoteSyncRegistry {
             .or_insert_with(|| Arc::new(RemoteSyncState::new(session_id, node_id, journal.clone())))
             .clone()
     }
+
+    /// Drops the cached state of every owner node of `session_id`, so the
+    /// next attachment hydrates from storage again. For after this node's
+    /// copy of the session was deleted.
+    pub fn forget(&self, session_id: &str) {
+        self.states.lock().retain(|(sid, _), _| sid != session_id);
+    }
 }
 
 #[cfg(test)]
@@ -465,6 +472,37 @@ mod tests {
         let state = registry.state("s1", "node-a", &journal);
         state.hydrate().await.unwrap();
         (state, journal)
+    }
+
+    #[tokio::test]
+    async fn forgotten_session_rehydrates_after_its_copy_is_deleted() {
+        use querymt_agent_core::session::store::SessionStore as _;
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let journal = storage.event_journal();
+        let registry = RemoteSyncRegistry::default();
+        let state = registry.state("s1", "node-a", &journal);
+        state.hydrate().await.unwrap();
+        state.mark_covered(1, 20, 20).await.unwrap();
+        let other = registry.state("s2", "node-a", &journal);
+
+        // Dismissal deletes the stored copy, then the cache is dropped.
+        storage.remove_remote_session_bookmark("s1").await.unwrap();
+        assert!(state.has_data(), "the cached state still claims coverage");
+        registry.forget("s1");
+
+        let fresh = registry.state("s1", "node-a", &journal);
+        assert!(!Arc::ptr_eq(&fresh, &state));
+        fresh.hydrate().await.unwrap();
+        assert!(!fresh.has_data());
+        assert_eq!(
+            fresh.claim(1, 20),
+            Claim::Part(1, 20),
+            "history is requested again"
+        );
+        assert!(Arc::ptr_eq(
+            &registry.state("s2", "node-a", &journal),
+            &other
+        ));
     }
 
     #[tokio::test]

@@ -18,14 +18,14 @@ Each schema upgrade step introduced from this version on SHALL be applied and re
 - **THEN** the open succeeds and the step is recorded as applied exactly once
 
 ### Requirement: An applied but unrecorded earlier step does not block opening
-A database on which an upgrade step from an earlier version was applied but not recorded, because the process stopped between the two, SHALL open successfully. The step SHALL be recorded and its tables and their rows SHALL be left as they are.
+A database on which an upgrade step from an earlier version was applied but not recorded, because the process stopped between the two, SHALL open successfully. The step SHALL be recorded and its tables and their rows SHALL be left as they are. This covers the earlier steps from `0002_drop_legacy_events` on. `0001_initial_reset` is the baseline reset: it drops every table by design, so it is excluded from these guarantees, and row preservation is required only for the steps the scenarios below exercise with stored rows.
 
 #### Scenario: Unrecorded table-creating step is accepted
 - **WHEN** a database on which an earlier version's step created its table and stored a row in it, but did not record the step, is opened
 - **THEN** the open succeeds, the step is recorded as applied, and the row is still present
 
 #### Scenario: Every earlier step can be repeated
-- **WHEN** for each upgrade step of earlier versions in turn, a database upgraded up to and including that step has that step's record removed and is opened
+- **WHEN** for each upgrade step of earlier versions from `0002_drop_legacy_events` on, in turn, a database upgraded up to and including that step has that step's record removed and is opened
 - **THEN** every such open succeeds
 
 ### Requirement: Concurrent opens both succeed
@@ -40,7 +40,7 @@ When two processes open the same session database file while it needs upgrading,
 - **THEN** the open succeeds after the step completes, without a database-busy error
 
 ### Requirement: Upgrade preserves stored history
-Upgrading SHALL preserve every stored event's content, session, global and per-session numbers, timestamp, origin, source node and source number, and every message and message part, in their existing order.
+Upgrading SHALL preserve, for every event and message it retains, the event's content, id, session, global and per-session numbers, timestamp, origin, source node and source number, and every message and message part, in their existing order. The only rows an upgrade removes are leftovers of earlier deletions that meet the cleanup criteria of session-deletion / "Leftovers of earlier deletions are removed once"; all other history is retained, including events relayed from another node for a session id that has neither a session nor a bookmark.
 
 #### Scenario: Journal survives the upgrade
 - **WHEN** a database holding local events, events relayed from another node and events without a per-session number is upgraded

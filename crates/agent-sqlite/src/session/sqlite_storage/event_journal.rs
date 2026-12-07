@@ -287,11 +287,20 @@ impl EventJournal for SqliteStorage {
             ).optional()?;
             // The budget counts the shared content an event references, which
             // the read resolves into it, not only the stored text: each text
-            // at its size as a JSON string (`json_quote`), escapes included.
+            // at its size as a JSON string (`json_quote`), escapes included,
+            // once per reference: `event_blobs` links a blob once per event
+            // even when the payload refers to it several times, and the read
+            // expands every reference. A reference is stored as
+            // `\u001eqmt-blob:<id>"` (or `qmt-json:` for a tool definition);
+            // the closing quote keeps id 12 from matching id 123.
             // A database opened without migrations may not have the content
             // store yet.
             let shared_bytes = if content_store::exists(&tx)? {
-                "+ COALESCE((SELECT SUM(length(CAST(json_quote(b.content) AS BLOB)))
+                "+ COALESCE((SELECT SUM(length(CAST(json_quote(b.content) AS BLOB)) * MAX(1,
+                                 (length(e.payload_json) - length(replace(e.payload_json, 'qmt-blob:' || l.blob_id || '\"', '')))
+                                     / length('qmt-blob:' || l.blob_id || '\"')
+                                 + (length(e.payload_json) - length(replace(e.payload_json, 'qmt-json:' || l.blob_id || '\"', '')))
+                                     / length('qmt-json:' || l.blob_id || '\"')))
                              FROM event_blobs l JOIN content_blobs b ON b.id = l.blob_id
                              WHERE l.stream_seq = e.stream_seq), 0)"
             } else {
@@ -1034,7 +1043,30 @@ fn insert_batch(
     conn: &mut rusqlite::Connection,
     events: &[NewDurableEvent],
 ) -> Vec<SessionResult<DurableEvent>> {
-    let mut tx = match conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
+    let begin = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate);
+    // Nothing of the batch is written yet: when another connection held the
+    // write lock past the busy timeout, each event gets its own transaction
+    // (and its own wait) instead of the batch failing.
+    let busy = match &begin {
+        Err(err)
+            if matches!(
+                crate::error::classify(err),
+                querymt_agent_core::session::error::DbErrorKind::Busy
+            ) =>
+        {
+            Some(err.to_string())
+        }
+        _ => None,
+    };
+    if let Some(err) = busy {
+        drop(begin);
+        log::debug!("journal batch could not start, writing events one by one: {err}");
+        return events
+            .iter()
+            .map(|event| insert_single_transactional(conn, event))
+            .collect();
+    }
+    let mut tx = match begin {
         Ok(tx) => tx,
         Err(err) => return failed_batch(events.len(), err),
     };
@@ -1130,6 +1162,9 @@ struct RawEvent {
 }
 
 fn read_raw(row: &rusqlite::Row) -> Result<RawEvent, rusqlite::Error> {
+    // Read first so a bad id can name its row.
+    let stream_seq: i64 = row.get(1)?;
+    let session_id: String = row.get(2)?;
     // The id is the 16-byte UUID; an id that was not a canonical UUID when the
     // journal was rebuilt is kept as text.
     let event_id: String = match row.get_ref(0)? {
@@ -1139,7 +1174,10 @@ fn read_raw(row: &rusqlite::Row) -> Result<RawEvent, rusqlite::Error> {
                 rusqlite::Error::FromSqlConversionFailure(
                     0,
                     rusqlite::types::Type::Blob,
-                    Box::new(err),
+                    Box::new(crate::error::CorruptStoredRow {
+                        what: format!("event id of event {stream_seq} of session {session_id}"),
+                        source: Box::new(err),
+                    }),
                 )
             })?,
         rusqlite::types::ValueRef::Text(bytes) => String::from_utf8_lossy(bytes).into_owned(),
@@ -1164,8 +1202,8 @@ fn read_raw(row: &rusqlite::Row) -> Result<RawEvent, rusqlite::Error> {
     };
     Ok(RawEvent {
         event_id,
-        stream_seq: row.get(1)?,
-        session_id: row.get(2)?,
+        stream_seq,
+        session_id,
         timestamp: row.get(3)?,
         origin,
         source_node: row.get(5)?,

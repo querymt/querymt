@@ -24,9 +24,10 @@
   an upgraded database.** The event journal is re-keyed (integer session
   reference, rowid sequence, 16-byte event ids), the session search index is
   rebuilt, and further steps follow. The first open after upgrading copies the
-  journal and can take minutes on a large database. To roll back, restore a
-  copy of the database file taken before the upgrade; there is no down
-  migration.
+  journal and can take minutes on a large database. To roll back, stop every
+  process that uses the database, then restore a copy of the database file
+  taken before the upgrade, together with its `-wal` and `-shm` files when
+  present; there is no down migration.
 
 - **Session database: large content is stored once and space is returned.**
   Text of 256 bytes or more in
@@ -39,7 +40,8 @@
   on the next open); once content conversion has finished a second one-time
   full `VACUUM` compacts the converted database (same free-space need, blocks
   the database while it runs, retried after a failure); freed pages are then
-  returned in steps, and the write-ahead log is limited to 64 MiB. Twelve
+  returned in steps, and the write-ahead log is cut back to 64 MiB once its
+  content has been checkpointed. Twelve
   redundant indexes are dropped. See `docs/docs/agent/session-storage.md`.
 
 - **BREAKING (Rust API, `querymt-agent-core`): `EventJournal::max_session_seq`
@@ -47,7 +49,8 @@
   stored event number is reported to the caller and no longer replaced by `0`;
   a session event stream that cannot read it fails its writes with the storage
   error and is replaced on the next use. Implementers of `EventJournal` (and
-  forwarding test doubles) must return `Ok(..)`.
+  forwarding test doubles) return `Ok(seq)` when the lookup succeeds and
+  propagate a failed lookup as `Err`.
 
 - **Rewind and fork reject a message id of another session and cut history in
   history order.** `delete_messages_after` and `fork_session_with_context` fail

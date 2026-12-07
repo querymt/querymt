@@ -74,6 +74,13 @@ impl EventSink {
         self.remote_syncs.state(session_id, node_id, &self.journal)
     }
 
+    /// Discard the cached sync state of a remote session whose local copy
+    /// was deleted, so a later attachment requests and backfills its history
+    /// instead of trusting coverage that no longer exists.
+    pub fn forget_remote_sync(&self, session_id: &str) {
+        self.remote_syncs.forget(session_id);
+    }
+
     /// The session's shared accounting projection, hydrated from the journal
     /// on first use. Concurrent callers share one hydration.
     pub async fn session_accounting(

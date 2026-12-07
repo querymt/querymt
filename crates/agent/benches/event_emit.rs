@@ -392,69 +392,22 @@ impl SplitSession {
 }
 
 struct SplitCtx {
-    store: Arc<SqliteStorage>,
     journal: Arc<dyn EventJournal>,
     fanout: Arc<EventFanout>,
     batched: bool,
 }
 
-/// Persist one batch of durable events in a single transaction. Mirrors the
-/// crate's journal insert (session key, rowid `stream_seq`) for comparison.
-fn insert_batch(
-    conn: &mut rusqlite::Connection,
-    session_id: &str,
-    kinds: &[AgentEventKind],
-) -> rusqlite::Result<Vec<DurableEvent>> {
-    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let mut persisted = Vec::with_capacity(kinds.len());
-    {
-        let session_ref: i64 = tx
-            .prepare_cached(
-                "INSERT INTO journal_sessions (public_id) VALUES (?1) \
-                 ON CONFLICT (public_id) DO UPDATE SET public_id = excluded.public_id \
-                 RETURNING id",
-            )?
-            .query_row([session_id], |row| row.get(0))?;
-        let mut insert = tx.prepare_cached(
-            "INSERT INTO event_journal \
-             (event_id, session_ref, timestamp, origin, kind, payload_json) \
-             VALUES (?, ?, ?, 'local', ?, ?)",
-        )?;
-        for kind in kinds {
-            let value = serde_json::to_value(kind)
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-            let tag = value
-                .get("type")
-                .and_then(|tag| tag.as_str())
-                .unwrap_or("unknown")
-                .to_string();
-            let payload = value.to_string();
-            let event_uuid = uuid::Uuid::now_v7();
-            let timestamp = time::OffsetDateTime::now_utc().unix_timestamp();
-            // `event_id` is the 16-byte UUID; `stream_seq` is the rowid.
-            insert.execute(rusqlite::params![
-                event_uuid.as_bytes().as_slice(),
-                session_ref,
-                timestamp,
-                tag,
-                payload
-            ])?;
-            let stream_seq = tx.last_insert_rowid();
-            let event_id = event_uuid.hyphenated().to_string();
-            persisted.push(DurableEvent {
-                session_seq: 0,
-                event_id,
-                stream_seq,
-                session_id: session_id.to_string(),
-                timestamp,
-                origin: EventOrigin::Local,
-                source_node: None,
-                kind: kind.clone(),
-            });
-        }
+/// The durable write request for one locally produced event.
+fn local_event(session_id: &str, kind: AgentEventKind) -> NewDurableEvent {
+    NewDurableEvent {
+        session_seq: None,
+        session_id: session_id.to_string(),
+        origin: EventOrigin::Local,
+        source_node: None,
+        source_node_id: None,
+        source_seq: None,
+        kind,
     }
-    tx.commit()?;
-    Ok(persisted)
 }
 
 async fn split_writer(
@@ -482,36 +435,29 @@ async fn split_writer(
             }
         }
 
+        // Both arms go through the production journal (content store,
+        // projections and all), so they differ only in batching.
         let results: Vec<Option<DurableEvent>> = if ctx.batched && !kinds.is_empty() {
-            let conn = ctx.store.conn();
-            let sid = session_id.clone();
-            let batch = std::mem::take(&mut kinds);
-            let count = batch.len();
-            match tokio::task::spawn_blocking(move || insert_batch(&mut conn.lock(), &sid, &batch))
+            let batch: Vec<NewDurableEvent> = kinds
+                .drain(..)
+                .map(|kind| local_event(&session_id, kind))
+                .collect();
+            ctx.journal
+                .append_durable_batch(&batch)
                 .await
-            {
-                Ok(Ok(events)) => events.into_iter().map(Some).collect(),
-                Ok(Err(err)) => {
-                    eprintln!("event_emit bench: batch write failed: {err}");
-                    vec![None; count]
-                }
-                Err(err) => {
-                    eprintln!("event_emit bench: batch task failed: {err}");
-                    vec![None; count]
-                }
-            }
+                .into_iter()
+                .map(|result| match result {
+                    Ok(persisted) => Some(persisted),
+                    Err(err) => {
+                        eprintln!("event_emit bench: batch write failed: {err}");
+                        None
+                    }
+                })
+                .collect()
         } else {
             let mut results = Vec::with_capacity(kinds.len());
             for kind in kinds.drain(..) {
-                let event = NewDurableEvent {
-                    session_seq: None,
-                    session_id: session_id.clone(),
-                    origin: EventOrigin::Local,
-                    source_node: None,
-                    source_node_id: None,
-                    source_seq: None,
-                    kind,
-                };
+                let event = local_event(&session_id, kind);
                 match ctx.journal.append_durable(&event).await {
                     Ok(persisted) => results.push(Some(persisted)),
                     Err(err) => {
@@ -678,7 +624,6 @@ async fn build_env(variant: Variant, storage: Storage, sessions: usize) -> Env {
         Variant::Split | Variant::SplitBatched => {
             let fanout = Arc::new(EventFanout::new());
             let ctx = Arc::new(SplitCtx {
-                store: store.clone(),
                 journal: backend.event_journal(),
                 fanout: fanout.clone(),
                 batched: variant == Variant::SplitBatched,

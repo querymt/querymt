@@ -1131,7 +1131,15 @@ impl SessionActor {
                         // produced, so a transport can hold the response until
                         // its connection has delivered every update of this
                         // prompt.
-                        let tip = event_stream.resolved_tip().await;
+                        // A stream that failed during the run was replaced,
+                        // and the replacement numbered what followed; ask the
+                        // sink for the current stream instead of trusting the
+                        // handle taken at the start (a failed one reports 0).
+                        let current = config.event_sink.session_stream(&session_id);
+                        let tip = event_stream
+                            .resolved_tip()
+                            .await
+                            .max(current.resolved_tip().await);
                         let result = run
                             .map(|run| crate::acp::delivery::with_event_tip(run.into_reply(), tip));
                         let _ = reply.send(result);
@@ -4725,7 +4733,7 @@ async fn execute_prompt_inner_unboxed(
             },
         );
     }
-    config
+    if let Err(error) = config
         .emit_event_persisted(
             &session_id,
             AgentEventKind::PromptReceived {
@@ -4735,7 +4743,23 @@ async fn execute_prompt_inner_unboxed(
             },
         )
         .await
-        .map_err(|error| AgentError::Internal(error.to_string()))?;
+    {
+        // The prompt fails, so its stored user message must not stay behind:
+        // a retry would store it a second time. It is the last message of the
+        // session (this run is its only writer).
+        if let Err(cleanup) = config
+            .provider
+            .history_store()
+            .delete_messages_after(&session_id, &message_id)
+            .await
+        {
+            warn!(
+                "Failed to remove prompt message {} after its event could not be stored: {}",
+                message_id, cleanup
+            );
+        }
+        return Err(AgentError::Internal(error.to_string()));
+    }
     config.emit_event(
         &session_id,
         AgentEventKind::UserMessageStored {

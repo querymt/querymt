@@ -347,6 +347,10 @@ fn migration_0044_event_journal_rekey(tx: &Transaction) -> Result<(), rusqlite::
                 e.source_node_id, e.source_seq, e.kind,
                 CASE WHEN length(e.event_id) = 36
                           AND lower(e.event_id) = e.event_id
+                          AND substr(e.event_id, 9, 1) = '-'
+                          AND substr(e.event_id, 14, 1) = '-'
+                          AND substr(e.event_id, 19, 1) = '-'
+                          AND substr(e.event_id, 24, 1) = '-'
                           AND unhex(replace(e.event_id, '-', '')) IS NOT NULL
                           AND length(unhex(replace(e.event_id, '-', ''))) = 16
                      THEN unhex(replace(e.event_id, '-', ''))
@@ -1242,6 +1246,20 @@ fn run_migration_list(
         "#,
     )?;
 
+    // A current database takes no lock, so opening it never waits for
+    // another process.
+    let recorded: HashSet<String> = conn
+        .prepare("SELECT version FROM schema_migrations")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    if migrations.iter().all(|m| recorded.contains(m.version)) {
+        return Ok(());
+    }
+    // Held from the first check to the last record: legacy steps manage their
+    // own transactions and pragmas, so SQLite's write lock cannot cover a
+    // step from its check to its record.
+    let _upgrade = UpgradeLock::acquire(conn)?;
+
     for migration in migrations {
         match migration.apply {
             MigrationFn::Atomic(apply) => {
@@ -1282,6 +1300,90 @@ fn run_migration_list(
     }
 
     Ok(())
+}
+
+/// Exclusive lock on `<database>.upgrade-lock`, held while migrations run so
+/// two processes never interleave upgrade steps of one database file. Not
+/// taken for in-memory databases. The file is left in place: removing it
+/// would let a waiter lock an unlinked file while a newcomer locks a new one.
+struct UpgradeLock {
+    _file: Option<std::fs::File>,
+}
+
+impl UpgradeLock {
+    const POLL: Duration = Duration::from_millis(50);
+
+    fn acquire(conn: &Connection) -> Result<Self, rusqlite::Error> {
+        let Some(db_path) = conn.path().filter(|path| !path.is_empty()) else {
+            return Ok(Self { _file: None });
+        };
+        let lock_path = format!("{db_path}.upgrade-lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|err| upgrade_lock_error(&lock_path, &err.to_string()))?;
+        let started = std::time::Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { _file: Some(file) }),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if started.elapsed() >= MIGRATION_BUSY_TIMEOUT {
+                        return Err(rusqlite::Error::SqliteFailure(
+                            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                            Some(format!(
+                                "another process is upgrading the session database \
+                                 (lock {lock_path} held for {:?})",
+                                MIGRATION_BUSY_TIMEOUT
+                            )),
+                        ));
+                    }
+                    std::thread::sleep(Self::POLL);
+                }
+                Err(std::fs::TryLockError::Error(err)) => {
+                    return Err(upgrade_lock_error(&lock_path, &err.to_string()));
+                }
+            }
+        }
+    }
+}
+
+fn upgrade_lock_error(lock_path: &str, cause: &str) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+        Some(format!("cannot lock {lock_path} for the upgrade: {cause}")),
+    )
+}
+
+/// The step from which the journal readers' schema (`journal_sessions`,
+/// `session_ref`) exists.
+const JOURNAL_REKEY_VERSION: &str = "0044_event_journal_rekey";
+
+/// For a database opened without migrations: fails when it holds a journal
+/// from before [`JOURNAL_REKEY_VERSION`], which the readers cannot read. A
+/// file without a journal (new or empty) passes.
+pub(super) fn require_rekeyed_journal(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let table_exists = |name: &str| -> Result<bool, rusqlite::Error> {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            [name],
+            |row| row.get(0),
+        )
+    };
+    if !table_exists("event_journal")? {
+        return Ok(());
+    }
+    if table_exists("schema_migrations")? && is_applied(conn, JOURNAL_REKEY_VERSION)? {
+        return Ok(());
+    }
+    Err(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+        Some(format!(
+            "the session database predates migration {JOURNAL_REKEY_VERSION} and cannot be \
+             read without migrating; open a copy of it with migrations"
+        )),
+    ))
 }
 
 fn is_applied(conn: &Connection, version: &str) -> Result<bool, rusqlite::Error> {

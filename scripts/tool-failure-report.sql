@@ -81,16 +81,37 @@ WHERE mp.part_type = 'output'
   AND json_extract(j.value, '$.type') = 'function_call';
 CREATE INDEX temp.tfr_calls_all_ix ON tfr_calls_all (sid, call_id, seq);
 
+-- Error text of 256 bytes or more is stored once in `content_blobs` and the
+-- part holds a reference (char(30) || 'qmt-blob:' || id); a short text that
+-- starts with char(30) is stored with one more char(30). Both are resolved
+-- before classification. Rows the background conversion has not reached yet
+-- hold their text as written and are read as is.
 CREATE TEMP TABLE tfr_results AS
-SELECT mp.id * 1000 AS seq,
-       m.session_id AS sid,
-       json_extract(mp.content_json, '$.data.call_id') AS call_id,
-       COALESCE(json_extract(mp.content_json, '$.data.is_error'), 0) AS is_error,
-       CASE WHEN json_extract(mp.content_json, '$.data.is_error') = 1
-            THEN json_extract(mp.content_json, '$.data.content[0].text') END AS err_text
-FROM message_parts mp
-JOIN messages m ON m.id = mp.message_id
-WHERE mp.part_type = 'tool_result';
+WITH raw AS (
+    SELECT mp.id * 1000 AS seq,
+           m.session_id AS sid,
+           json_extract(mp.content_json, '$.data.call_id') AS call_id,
+           COALESCE(json_extract(mp.content_json, '$.data.is_error'), 0) AS is_error,
+           CASE WHEN json_extract(mp.content_json, '$.data.is_error') = 1
+                THEN json_extract(mp.content_json, '$.data.content[0].text') END AS stored
+    FROM message_parts mp
+    JOIN messages m ON m.id = mp.message_id
+    WHERE mp.part_type = 'tool_result'
+)
+SELECT seq,
+       sid,
+       call_id,
+       is_error,
+       CASE
+           WHEN stored LIKE char(30) || 'qmt-blob:%'
+               THEN COALESCE((SELECT b.content FROM content_blobs b
+                              WHERE b.id = CAST(substr(stored, 11) AS INTEGER)),
+                             stored)
+           WHEN substr(stored, 1, 2) = char(30) || char(30)
+               THEN substr(stored, 2)
+           ELSE stored
+       END AS err_text
+FROM raw;
 CREATE INDEX temp.tfr_results_ix ON tfr_results (sid, call_id, seq);
 
 -- One row per in-window call, at most one paired result.

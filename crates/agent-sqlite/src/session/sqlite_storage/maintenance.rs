@@ -59,6 +59,12 @@ pub(super) struct Shared {
     last_optimize: Mutex<Option<Instant>>,
     /// When the post-conversion `VACUUM` last failed in this process.
     compact_failed: Mutex<Option<Instant>>,
+    /// How often the background task has started its idle wait; tests use it
+    /// to know the task is parked before they act.
+    idle_waits: std::sync::atomic::AtomicU64,
+    /// Steps the background task has completed; tests use it to show that
+    /// work ran during a measured interval.
+    task_steps: std::sync::atomic::AtomicU64,
 }
 
 impl Shared {
@@ -68,7 +74,19 @@ impl Shared {
             stop: AtomicBool::new(false),
             last_optimize: Mutex::new(None),
             compact_failed: Mutex::new(None),
+            idle_waits: std::sync::atomic::AtomicU64::new(0),
+            task_steps: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn task_steps(&self) -> u64 {
+        self.task_steps.load(Ordering::SeqCst)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn idle_waits(&self) -> u64 {
+        self.idle_waits.load(Ordering::SeqCst)
     }
 
     /// Forgets a failed post-conversion `VACUUM`, so the next step tries it
@@ -430,12 +448,16 @@ pub(super) fn spawn(
             let outcome =
                 super::blocking::with_conn_sqlite(&strong, move |conn| step(conn, &for_step)).await;
             drop(strong);
+            if outcome.is_ok() {
+                shared.task_steps.fetch_add(1, Ordering::SeqCst);
+            }
             if shared.stop.load(Ordering::SeqCst) {
                 return;
             }
             match outcome {
                 Ok(MaintenanceState::Pending) => tokio::time::sleep(STEP_PAUSE).await,
                 Ok(MaintenanceState::Idle) => {
+                    shared.idle_waits.fetch_add(1, Ordering::SeqCst);
                     let _ = tokio::time::timeout(IDLE_SLEEP, shared.notify.notified()).await;
                 }
                 Err(err) => {

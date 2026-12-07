@@ -3,12 +3,13 @@
 ## ADDED Requirements
 
 ### Requirement: A failed sequence read is not replaced by zero
-When reading the highest stored event number of a session fails, opening that session's event stream SHALL fail with the storage error. QueryMT SHALL NOT continue as if the session had no stored events.
+When reading the highest stored event number of a session fails, that session's event stream SHALL fail: every durable write on it SHALL return the storage error, and the stream SHALL number, store and publish nothing. Opening the stream does no I/O, so the error surfaces on the first durable write rather than on the open. QueryMT SHALL NOT continue as if the session had no stored events. A read-only subscriber of the session SHALL receive no event from the failed stream, neither durable nor ephemeral; it sees the session's events again once a replacement stream has read the highest number.
 
-#### Scenario: Stream open fails when the highest number cannot be read
+#### Scenario: Durable writes fail when the highest number cannot be read
 - **WHEN** a session has stored events up to number N and reading its highest stored number fails with a database error
-- **THEN** opening the session's event stream returns that database error
+- **THEN** the first durable write on the session's event stream returns that database error, and later writes on that stream return a storage error as well
 - **AND** no event numbered N or lower is emitted for the session
+- **AND** a subscriber of the session receives no event from that stream
 
 #### Scenario: Stream opens normally after the failure clears
 - **WHEN** the same session's event stream is opened again and the read succeeds

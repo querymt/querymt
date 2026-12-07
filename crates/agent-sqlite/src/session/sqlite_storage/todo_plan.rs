@@ -108,11 +108,24 @@ pub(super) fn recompute_todo_plan(
         let Some(arguments) = row.get::<_, Option<String>>(0)? else {
             continue;
         };
-        // The arguments may have been moved to the content store.
-        let plain = plain.event(row.get(1)?);
-        let Ok(arguments) = super::content_store::resolve_string(conn, &arguments, plain)? else {
-            continue;
-        };
+        // The arguments may have been moved to the content store. An
+        // unresolvable reference fails the rebuild instead of falling back to
+        // an older plan, so the caller rolls back.
+        let stream_seq: i64 = row.get(1)?;
+        let plain = plain.event(stream_seq);
+        let arguments =
+            super::content_store::resolve_string(conn, &arguments, plain)?.map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(crate::error::CorruptStoredRow {
+                        what: format!(
+                            "todowrite arguments of event {stream_seq} of session {public_id}"
+                        ),
+                        source: Box::new(err),
+                    }),
+                )
+            })?;
         if let Some(found) = todo_entries_from_arguments(&arguments) {
             entries = found;
             break;

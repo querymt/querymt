@@ -183,14 +183,16 @@ fn section_sizes(conn: &Connection, file_bytes: i64) -> rusqlite::Result<()> {
         mib(free_pages * page_size)
     );
     let mut stmt = conn.prepare(
-        "SELECT d.name, COALESCE(m.type, 'other'), SUM(d.pgsize)
+        "SELECT d.name, COALESCE(m.type, 'other'), SUM(d.pgsize), m.tbl_name
          FROM dbstat d LEFT JOIN sqlite_master m ON m.name = d.name
          GROUP BY d.name ORDER BY 3 DESC",
     )?;
-    let rows: Vec<(String, String, i64)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+    // `tbl_name` is the table an object belongs to, so automatic indexes
+    // (`sqlite_autoindex_*`) count toward their table.
+    let rows: Vec<(String, String, i64, Option<String>)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<Result<_, _>>()?;
-    for (name, kind, bytes) in rows.iter().take(40) {
+    for (name, kind, bytes, _) in rows.iter().take(40) {
         println!(
             "  {:<48} {:<6} {:>14} {:>7}",
             name,
@@ -204,25 +206,23 @@ fn section_sizes(conn: &Connection, file_bytes: i64) -> rusqlite::Result<()> {
     }
     let table_bytes = |name: &str| -> i64 {
         rows.iter()
-            .find(|(n, _, _)| n == name)
-            .map(|(_, _, b)| *b)
+            .find(|(n, _, _, _)| n == name)
+            .map(|(_, _, b, _)| *b)
             .unwrap_or(0)
     };
-    let journal_total: i64 = rows
-        .iter()
-        .filter(|(n, _, _)| n.starts_with("event_journal") || n.starts_with("idx_event_journal"))
-        .map(|(_, _, b)| *b)
-        .sum();
+    let owned_by = |table: &str| -> i64 {
+        rows.iter()
+            .filter(|(_, _, _, t)| t.as_deref() == Some(table))
+            .map(|(_, _, b, _)| *b)
+            .sum()
+    };
+    let journal_total = owned_by("event_journal");
     println!(
         "journal share (event_journal table and its indexes): {} ({})",
         mib(journal_total),
         pct(journal_total, file_bytes)
     );
-    let parts_total: i64 = rows
-        .iter()
-        .filter(|(n, _, _)| n.starts_with("message_parts") || n.starts_with("idx_message_parts"))
-        .map(|(_, _, b)| *b)
-        .sum();
+    let parts_total = owned_by("message_parts");
     println!(
         "parts share (message_parts table and its indexes): {} ({})",
         mib(parts_total),

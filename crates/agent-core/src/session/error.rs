@@ -249,7 +249,7 @@ impl From<SessionError> for LLMError {
             }
             SessionError::SerializationError(msg) => LLMError::ProviderError(msg),
             err @ SessionError::SerializationFailed { .. } => {
-                LLMError::ProviderError(err.to_string())
+                LLMError::ProviderError(render_chain(&err))
             }
             SessionError::ProviderError(e) => e,
             // A rejected login is permanent (not retryable); anything else is a

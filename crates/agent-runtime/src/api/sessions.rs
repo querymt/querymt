@@ -1535,6 +1535,8 @@ impl AgentSessions {
         // leaving a dangling bookmark behind.
         store.remove_remote_session_bookmark(&session_id).await?;
         store.delete_session(&session_id).await?;
+        // The stored copy is gone; cached remote coverage must not outlive it.
+        self.agent.config.event_sink.forget_remote_sync(&session_id);
         self.agent.config.remove_run_lease_file(&session_id);
         self.agent.discard_session_todos(&session_id).await;
         drop(delete_guard);

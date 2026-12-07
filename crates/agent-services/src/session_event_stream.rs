@@ -771,8 +771,16 @@ mod tests {
         assert_eq!(target, 10_000);
         assert!(done < target, "conversion has not finished at the start");
 
+        // The interval must contain at least one completed conversion step:
+        // the rounds repeat (at least three) until the task's step counter
+        // has moved, and the counter is read before `elapsed` is taken, so a
+        // step that ends after the measurement cannot satisfy the check.
+        let steps_before = storage.maintenance_task_steps();
         let started = std::time::Instant::now();
-        for n in 0..3 {
+        let mut steps_during = steps_before;
+        let mut n = 0;
+        while n < 3 || steps_during == steps_before {
+            assert!(n < 200, "no conversion step completed during the checks");
             let fanout = Arc::new(EventFanout::new());
             let stream = SessionEventStream::new(
                 &format!("s-latency-{n}"),
@@ -794,17 +802,15 @@ mod tests {
                 fanout.clone(),
             );
             assert_emit_persisted_returns_after_publication(&stream, &fanout).await;
+            steps_during = storage.maintenance_task_steps();
+            n += 1;
         }
         let elapsed = started.elapsed();
-        let (done_after, _) = events_converted(&storage);
         assert!(
             elapsed < std::time::Duration::from_secs(5),
             "latency checks took {elapsed:?} during conversion"
         );
-        assert!(
-            done_after > done || done_after == target,
-            "conversion was running"
-        );
+        assert!(steps_during > steps_before, "conversion was running");
 
         // Conversion finishes and leaves the shared content consistent.
         let started = std::time::Instant::now();
