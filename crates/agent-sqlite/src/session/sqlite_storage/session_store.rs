@@ -698,7 +698,7 @@ impl SessionStore for SqliteStorage {
                             .iter()
                             .map(|(_, text, id)| (text.as_str(), plain.part(*id)))
                             .collect();
-                        let resolved = content_store::decode_parts(conn, &texts)?;
+                        let resolved = content_store::decode_rows::<MessagePart>(conn, &texts)?;
 
                         // Group parts by message internal_id, then convert to public_id
                         let mut parts_map: std::collections::HashMap<String, Vec<MessagePart>> =
@@ -780,7 +780,7 @@ impl SessionStore for SqliteStorage {
                         .iter()
                         .map(|(_, _, _, text, id)| (text.as_str(), plain.part(*id)))
                         .collect();
-                    let resolved = content_store::decode_parts(conn, &texts)?;
+                    let resolved = content_store::decode_rows::<MessagePart>(conn, &texts)?;
                     let mut records = Vec::new();
                     let mut rows_read = 0usize;
                     let mut bytes = 0usize;
@@ -826,20 +826,44 @@ impl SessionStore for SqliteStorage {
     }
 
     async fn add_message(&self, session_id: &str, message: AgentMessage) -> SessionResult<()> {
-        // Resolve session public_id → internal i64
-        let session_internal_id = self.resolve_session_internal_id(session_id).await?;
+        let session_public_id = session_id.to_string();
+        let msg = message;
 
-        // Resolve parent message public_id → internal i64 if present
-        let parent_internal_id = if let Some(ref parent_public_id) = message.parent_message_id {
-            Some(self.resolve_message_internal_id(parent_public_id).await?)
-        } else {
-            None
-        };
+        // One blocking call: the session and parent message are resolved on
+        // the connection that writes, inside the write transaction. It is
+        // `IMMEDIATE` because it reads before it writes: a deferred one would
+        // have to upgrade its read snapshot, which fails at once instead of
+        // waiting when another connection wrote in between.
+        self.run_blocking_session(move |conn| {
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .db()?;
 
-        let msg = message.clone();
+            // Resolve session public_id → internal i64
+            let session_internal_id: i64 = tx
+                .prepare_cached("SELECT id FROM sessions WHERE public_id = ?")
+                .db()?
+                .query_row(params![session_public_id], |row| row.get(0))
+                .optional()
+                .db()?
+                .ok_or_else(|| SessionError::SessionNotFound(session_public_id.clone()))?;
 
-        self.run_blocking(move |conn| {
-            let tx = conn.transaction()?;
+            // Resolve parent message public_id → internal i64 if present
+            let parent_internal_id: Option<i64> = match msg.parent_message_id.as_deref() {
+                Some(parent_public_id) => Some(
+                    tx.prepare_cached("SELECT id FROM messages WHERE public_id = ?")
+                        .db()?
+                        .query_row(params![parent_public_id], |row| row.get(0))
+                        .optional()
+                        .db()?
+                        .ok_or_else(|| {
+                            SessionError::InvalidOperation(format!(
+                                "Message not found: {parent_public_id}"
+                            ))
+                        })?,
+                ),
+                None => None,
+            };
 
             let role_str = match msg.role {
                 ChatRole::User => "User",
@@ -849,48 +873,56 @@ impl SessionStore for SqliteStorage {
             // Insert message with public_id and internal session_id/parent_message_id
             tx.prepare_cached(
                 "INSERT INTO messages (public_id, session_id, role, created_at, parent_message_id, source_provider, source_model) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            )?
-            .execute(
-                params![
-                    msg.id,
-                    session_internal_id,
-                    role_str,
-                    msg.created_at,
-                    parent_internal_id,
-                    msg.source_provider,
-                    msg.source_model
-                ],
-            )?;
+            )
+            .db()?
+            .execute(params![
+                msg.id,
+                session_internal_id,
+                role_str,
+                msg.created_at,
+                parent_internal_id,
+                msg.source_provider,
+                msg.source_model
+            ])
+            .db()?;
 
             // Get the internal message_id that was just inserted
             let message_internal_id: i64 = tx.last_insert_rowid();
 
             for (idx, part) in msg.parts.iter().enumerate() {
                 let content_json = serde_json::to_string(part).map_err(|e| {
-                    rusqlite::Error::ToSqlConversionFailure(Box::new(e))
+                    session_db_error(rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
                 })?;
 
                 // Long strings and tool definitions go to the content store.
-                let interned = content_store::intern(&tx, &content_json)?;
+                let interned = content_store::intern(&tx, &content_json).db()?;
 
                 // Use internal message_id for FK
-                tx.prepare_cached(content_store::INSERT_PART_SQL)?.execute(params![
-                    message_internal_id,
-                    part.type_name(),
-                    interned.text,
-                    idx as i32
-                ])?;
+                tx.prepare_cached(content_store::INSERT_PART_SQL)
+                    .db()?
+                    .execute(params![
+                        message_internal_id,
+                        part.type_name(),
+                        interned.text,
+                        idx as i32
+                    ])
+                    .db()?;
                 let part_id = tx.last_insert_rowid();
-                content_store::link_part(&tx, part_id, &interned.blob_ids)?;
+                content_store::link_part(&tx, part_id, &interned.blob_ids).db()?;
             }
 
             // Update session with internal ID
-            tx.prepare_cached("UPDATE sessions SET updated_at = ? WHERE id = ?")?
-            .execute(
-                params![OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default(), session_internal_id],
-            )?;
+            tx.prepare_cached("UPDATE sessions SET updated_at = ? WHERE id = ?")
+                .db()?
+                .execute(params![
+                    OffsetDateTime::now_utc()
+                        .format(&time::format_description::well_known::Rfc3339)
+                        .unwrap_or_default(),
+                    session_internal_id
+                ])
+                .db()?;
 
-            tx.commit()?;
+            tx.commit().db()?;
             Ok(())
         })
         .await

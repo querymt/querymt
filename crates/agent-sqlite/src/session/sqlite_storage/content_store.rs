@@ -6,7 +6,8 @@
 //! be lazy and partial. A shared string is replaced in its JSON by a reference
 //! string, so the field keeps its JSON type:
 //!
-//! * `U+001E` `qmt-blob:` id: a text of `SHARE_MIN_BYTES` bytes or more;
+//! * `U+001E` `qmt-blob:` id: a text of `SHARE_MIN_BYTES` bytes or more
+//!   (`SHARE_ALWAYS_BYTES` in projection events, see [`share_min_bytes`]);
 //! * `U+001E` `qmt-json:` id: one tool definition (compact JSON).
 //!
 //! A string that itself starts with `U+001E` gets one more `U+001E` in front,
@@ -24,20 +25,44 @@
 //! Rows written before the content store existed and not yet converted hold
 //! plain text, which may contain strings that start with `U+001E`. They are
 //! the rows with ids in `(done, target]` of `storage_maintenance`
-//! ([`PlainRows`]); readers pass that flag to [`resolve_many`], which returns
-//! such a row exactly as stored. Every other row is in stored form.
+//! ([`PlainRows`]); readers pass that flag to [`decode_rows`] (or
+//! [`resolve_many`] for callers that need the text), which take such a row
+//! exactly as stored. Every other row is in stored form.
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
-use querymt_agent_core::model::MessagePart;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// Strings of at least this many bytes are shared (task 1.4: 256 gave the
 /// largest net saving on the measured database).
 pub(super) const SHARE_MIN_BYTES: usize = 256;
+
+/// Strings of at least this many bytes are shared in every record, projection
+/// events included (the bound of `session-storage-footprint` / "Large content
+/// is stored once").
+pub(super) const SHARE_ALWAYS_BYTES: usize = 1024;
+
+/// Events that carry a projection struct (task, intent, decision,
+/// alternative, progress entry, artifact, delegation). Their text is held
+/// again by its own table, which is not shared, and by no other part or
+/// event, so sharing it below [`SHARE_ALWAYS_BYTES`] saves nothing: each
+/// shared string costs a blob row and two link-index entries more than
+/// inline text (design D4), and every read of the event pays for resolving it.
+const PROJECTION_EVENTS: [&str; 9] = [
+    "intent_updated",
+    "task_created",
+    "task_updated",
+    "task_status_changed",
+    "decision_recorded",
+    "alternative_recorded",
+    "progress_recorded",
+    "artifact_recorded",
+    "delegation_requested",
+];
 
 const ESC: char = '\u{1e}';
 const BLOB_PREFIX: &str = "\u{1e}qmt-blob:";
@@ -100,16 +125,15 @@ impl PlainRows {
     /// Reads the conversion state. A database without the content store
     /// (opened without migrations) holds plain text only.
     pub(super) fn load(conn: &Connection) -> Result<Self, rusqlite::Error> {
-        let mut stmt = match conn.prepare_cached("SELECT key, value FROM storage_maintenance") {
-            Ok(stmt) => stmt,
-            Err(err) if err.to_string().contains("no such table") => {
-                return Ok(Self {
-                    parts: (0, i64::MAX),
-                    events: (0, i64::MAX),
-                });
-            }
-            Err(err) => return Err(err),
-        };
+        // `storage_maintenance` and the content store tables are created
+        // together by migration `0045`.
+        if !exists(conn)? {
+            return Ok(Self {
+                parts: (0, i64::MAX),
+                events: (0, i64::MAX),
+            });
+        }
+        let mut stmt = conn.prepare_cached("SELECT key, value FROM storage_maintenance")?;
         let mut state = Self {
             parts: (0, 0),
             events: (0, 0),
@@ -220,9 +244,24 @@ fn is_tool_record(text: &str) -> bool {
     .any(|prefix| text.starts_with(prefix))
 }
 
+/// The size from which strings of this record are shared: [`SHARE_ALWAYS_BYTES`]
+/// for [`PROJECTION_EVENTS`], [`SHARE_MIN_BYTES`] for every other part and
+/// event. Reads the type tag, which the adjacently tagged serde form puts
+/// first.
+fn share_min_bytes(text: &str) -> usize {
+    let tag = text
+        .strip_prefix("{\"type\":\"")
+        .and_then(|rest| rest.split_once('"'))
+        .map(|(tag, _)| tag);
+    match tag {
+        Some(tag) if PROJECTION_EVENTS.contains(&tag) => SHARE_ALWAYS_BYTES,
+        _ => SHARE_MIN_BYTES,
+    }
+}
+
 /// Whether [`intern`] has anything to do with this text.
-fn needs_work(text: &str) -> bool {
-    text.len() >= SHARE_MIN_BYTES || text.contains(ESCAPED_MARK) || is_tool_record(text)
+fn needs_work(text: &str, min_bytes: usize) -> bool {
+    text.len() >= min_bytes || text.contains(ESCAPED_MARK) || is_tool_record(text)
 }
 
 /// Visits every string of `root` that may be shared: everything under
@@ -275,8 +314,21 @@ fn walk_text<E>(
     }
 }
 
+/// The id of the blob holding `content`, written if it is new.
+///
+/// Content that is already stored (the common case: it is shared because it
+/// repeats) is found with a read; an upsert would rewrite the row and log a
+/// page on every hit. The upsert stays for a miss, so a row another
+/// connection inserted after the read still yields its id.
 fn blob_id(conn: &Connection, content: &str) -> Result<i64, rusqlite::Error> {
     let hash = Sha256::digest(content.as_bytes());
+    if let Some(id) = conn
+        .prepare_cached("SELECT id FROM content_blobs WHERE hash = ?1")?
+        .query_row([hash.as_slice()], |row| row.get(0))
+        .optional()?
+    {
+        return Ok(id);
+    }
     conn.prepare_cached(
         "INSERT INTO content_blobs (hash, content) VALUES (?1, ?2) \
          ON CONFLICT(hash) DO UPDATE SET hash = excluded.hash RETURNING id",
@@ -288,12 +340,13 @@ fn blob_id(conn: &Connection, content: &str) -> Result<i64, rusqlite::Error> {
 ///
 /// `text` must be plain, as serialized by the caller: it is not a text that
 /// [`intern`] returned earlier (its references would be escaped again). A text
-/// below [`SHARE_MIN_BYTES`] without `U+001E` that is not a tool record is
-/// returned unchanged without being parsed. Blob rows are written on `conn`,
+/// below its sharing size ([`share_min_bytes`]) without `U+001E` that is not a
+/// tool record is returned unchanged without being parsed. Blob rows are written on `conn`,
 /// so call it inside the transaction that writes the row, then link the row to
 /// [`Interned::blob_ids`].
 pub(super) fn intern(conn: &Connection, text: &str) -> Result<Interned, rusqlite::Error> {
-    if !needs_work(text) {
+    let min_bytes = share_min_bytes(text);
+    if !needs_work(text, min_bytes) {
         return Ok(Interned::inline(text));
     }
     let Ok(mut root) = serde_json::from_str::<Value>(text) else {
@@ -317,7 +370,7 @@ pub(super) fn intern(conn: &Connection, text: &str) -> Result<Interned, rusqlite
                 let Value::String(string) = value else {
                     return Ok(());
                 };
-                if string.len() >= SHARE_MIN_BYTES {
+                if string.len() >= min_bytes {
                     let id = blob_id(conn, string)?;
                     ids.insert(id);
                     *string = format!("{BLOB_PREFIX}{id}");
@@ -407,7 +460,28 @@ fn references_of(root: &mut Value) -> Result<BTreeSet<i64>, ContentError> {
     Ok(ids)
 }
 
-/// Turns stored texts back into the plain JSON the caller deserializes.
+/// Counts every reference of a parsed row into `uses` (one per occurrence:
+/// the same text may appear twice in one record).
+fn count_references(root: &mut Value, uses: &mut HashMap<i64, usize>) -> Result<(), ContentError> {
+    let mut found = Vec::new();
+    walk(root, &mut |value, slot| {
+        if let Some(id) = reference_of(value, slot) {
+            found.push(id?);
+        }
+        Ok(())
+    })?;
+    // Counted only once the whole row parsed, so a row that fails is not
+    // substituted and leaves no uses behind.
+    for id in found {
+        *uses.entry(id).or_default() += 1;
+    }
+    Ok(())
+}
+
+/// Turns stored texts back into the plain JSON text the caller needs, for
+/// callers that work on the text (a fork copies it). Readers that
+/// deserialize use [`decode_rows`], which does not serialize and parse the
+/// substituted rows again.
 ///
 /// Each input is a stored text and whether its row holds plain text
 /// ([`PlainRows`]). Plain texts and texts without `U+001E` are returned as
@@ -432,13 +506,14 @@ pub(super) fn resolve_many<'a>(
         .collect())
 }
 
-/// Like [`resolve_many`], but deserializes each row into a [`MessagePart`]. A row that
-/// held references is deserialized from the substituted value directly, so
-/// its (possibly very large) texts are not serialized and parsed again.
-pub(super) fn decode_parts(
+/// Like [`resolve_many`], but deserializes each row into `T` (a message part
+/// or an event kind). A row that held references is deserialized from the
+/// substituted value directly (design D4), so its (possibly very large)
+/// texts are not serialized and parsed again.
+pub(super) fn decode_rows<T: DeserializeOwned>(
     conn: &Connection,
     stored: &[(&str, bool)],
-) -> Result<Vec<Result<MessagePart, ContentError>>, rusqlite::Error> {
+) -> Result<Vec<Result<T, ContentError>>, rusqlite::Error> {
     Ok(resolve_rows(conn, stored)?
         .into_iter()
         .map(|row| match row? {
@@ -460,7 +535,9 @@ fn resolve_rows<'a>(
     stored: &[(&'a str, bool)],
 ) -> Result<Vec<Result<Resolved<'a>, ContentError>>, rusqlite::Error> {
     let mut parsed: Vec<Option<Result<Value, ContentError>>> = Vec::with_capacity(stored.len());
-    let mut wanted = BTreeSet::new();
+    // References still to substitute per blob: the last one takes the
+    // content instead of a copy.
+    let mut uses: HashMap<i64, usize> = HashMap::new();
     for (text, plain) in stored {
         if *plain || !text.contains(ESCAPED_MARK) {
             parsed.push(None);
@@ -473,18 +550,15 @@ fn resolve_rows<'a>(
                 continue;
             }
         };
-        match references_of(&mut root) {
-            Ok(ids) => {
-                wanted.extend(ids);
-                parsed.push(Some(Ok(root)));
-            }
+        match count_references(&mut root, &mut uses) {
+            Ok(()) => parsed.push(Some(Ok(root))),
             Err(err) => parsed.push(Some(Err(err))),
         }
     }
 
-    let mut blobs: HashMap<i64, String> = HashMap::new();
-    if !wanted.is_empty() {
-        let ids = serde_json::to_string(&wanted.iter().collect::<Vec<_>>())
+    let mut blobs: HashMap<i64, String> = HashMap::with_capacity(uses.len());
+    if !uses.is_empty() {
+        let ids = serde_json::to_string(&uses.keys().collect::<Vec<_>>())
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
         let mut stmt = conn.prepare_cached(
             "SELECT id, content FROM content_blobs WHERE id IN (SELECT value FROM json_each(?1))",
@@ -503,21 +577,44 @@ fn resolve_rows<'a>(
         let result = match parsed {
             None => Ok(Resolved::Stored(text)),
             Some(Err(err)) => Err(err),
-            Some(Ok(mut root)) => substitute(&mut root, &blobs).map(|()| Resolved::Value(root)),
+            Some(Ok(mut root)) => {
+                substitute(&mut root, &mut blobs, &mut uses).map(|()| Resolved::Value(root))
+            }
         };
         out.push(result);
     }
     Ok(out)
 }
 
-fn substitute(root: &mut Value, blobs: &HashMap<i64, String>) -> Result<(), ContentError> {
+/// Replaces the references of `root` by their content. `uses` counts the
+/// references of all rows not substituted yet; a blob's last reference moves
+/// its content out of `blobs`, earlier ones copy it.
+fn substitute(
+    root: &mut Value,
+    blobs: &mut HashMap<i64, String>,
+    uses: &mut HashMap<i64, usize>,
+) -> Result<(), ContentError> {
     walk(root, &mut |value, slot| {
         if let Some(id) = reference_of(value, slot) {
             let id = id?;
-            let content = blobs.get(&id).ok_or(ContentError::MissingBlob(id))?;
+            let last = match uses.get_mut(&id) {
+                Some(left) => {
+                    *left = left.saturating_sub(1);
+                    *left == 0
+                }
+                None => false,
+            };
             *value = match slot {
-                Slot::Text => Value::String(content.clone()),
-                Slot::Tool => serde_json::from_str(content).map_err(ContentError::Decode)?,
+                Slot::Text if last => {
+                    Value::String(blobs.remove(&id).ok_or(ContentError::MissingBlob(id))?)
+                }
+                Slot::Text => {
+                    Value::String(blobs.get(&id).ok_or(ContentError::MissingBlob(id))?.clone())
+                }
+                Slot::Tool => {
+                    let content = blobs.get(&id).ok_or(ContentError::MissingBlob(id))?;
+                    serde_json::from_str(content).map_err(ContentError::Decode)?
+                }
             };
         } else if slot == Slot::Text
             && let Value::String(text) = value
@@ -871,6 +968,95 @@ mod tests {
             assert_eq!(stored(&conn, id).contains("qmt-blob:"), shared);
             assert_eq!(read_back(&conn, id), part);
         }
+    }
+
+    #[test]
+    fn projection_events_share_only_from_the_spec_bound() {
+        let conn = db();
+        let event = |kind: &str, text: &str| {
+            serde_json::to_string(
+                &json!({"type": kind, "data": {"progress_entry": {"content": text}}}),
+            )
+            .unwrap()
+        };
+        let mid = "p".repeat(SHARE_ALWAYS_BYTES - 1);
+        let large = "p".repeat(SHARE_ALWAYS_BYTES);
+        for kind in PROJECTION_EVENTS {
+            let interned = intern(&conn, &event(kind, &mid)).unwrap();
+            assert!(interned.blob_ids.is_empty(), "{kind} below the bound");
+            assert_eq!(interned.text, event(kind, &mid));
+            let interned = intern(&conn, &event(kind, &large)).unwrap();
+            assert_eq!(interned.blob_ids.len(), 1, "{kind} at the bound");
+        }
+        // Other events keep the lower threshold.
+        let interned = intern(&conn, &event("tool_call_end", &mid)).unwrap();
+        assert_eq!(interned.blob_ids.len(), 1);
+        // A leading U+001E is still escaped in a projection event.
+        let escaped = format!("{ESC}short");
+        let text = event("progress_recorded", &escaped);
+        let interned = intern(&conn, &text).unwrap();
+        assert_ne!(interned.text, text);
+        let back = resolve(&conn, &interned.text, false).unwrap().unwrap();
+        assert_eq!(back, text);
+    }
+
+    #[test]
+    fn repeated_references_resolve_in_every_row_and_place() {
+        let conn = db();
+        let long = "r".repeat(SHARE_MIN_BYTES * 2);
+        let twice = serde_json::to_string(&json!({
+            "type": "text", "data": {"content": long, "copy": [long, {"again": long}]}
+        }))
+        .unwrap();
+        let ids: Vec<i64> = (0..3).map(|_| store_part(&conn, &twice)).collect();
+        assert_eq!(blob_count(&conn), 1);
+        let texts: Vec<String> = ids.iter().map(|id| stored(&conn, *id)).collect();
+        let refs: Vec<(&str, bool)> = texts.iter().map(|text| (text.as_str(), false)).collect();
+        let want: Value = serde_json::from_str(&twice).unwrap();
+        for got in decode_rows::<Value>(&conn, &refs).unwrap() {
+            assert_eq!(got.unwrap(), want);
+        }
+        for got in resolve_many(&conn, &refs).unwrap() {
+            assert_eq!(got.unwrap(), twice);
+        }
+    }
+
+    #[test]
+    fn a_failed_row_does_not_break_the_others() {
+        let conn = db();
+        let long = "f".repeat(SHARE_MIN_BYTES);
+        let good = store_part(&conn, &text_part(&long));
+        let good_text = stored(&conn, good);
+        // Stored form whose reference names a blob that does not exist.
+        let bad_text = text_part(&format!("{BLOB_PREFIX}999999"));
+        let bad_ref = good_text.replace("qmt-blob:", "qmt-blob:x");
+        let refs = [
+            (bad_text.as_str(), false),
+            (bad_ref.as_str(), false),
+            (good_text.as_str(), false),
+            (good_text.as_str(), false),
+        ];
+        let got = decode_rows::<Value>(&conn, &refs).unwrap();
+        assert!(matches!(got[0], Err(ContentError::MissingBlob(999_999))));
+        assert!(matches!(got[1], Err(ContentError::BadReference(_))));
+        let want: Value = serde_json::from_str(&text_part(&long)).unwrap();
+        assert_eq!(got[2].as_ref().unwrap(), &want);
+        assert_eq!(got[3].as_ref().unwrap(), &want);
+    }
+
+    #[test]
+    fn interning_known_content_writes_nothing_to_the_blob() {
+        let conn = db();
+        let long = "k".repeat(SHARE_MIN_BYTES);
+        store_part(&conn, &text_part(&long));
+        let changes = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT total_changes()", [], |r| r.get(0))
+                .unwrap()
+        };
+        let before = changes(&conn);
+        let interned = intern(&conn, &text_part(&long)).unwrap();
+        assert_eq!(interned.blob_ids.len(), 1);
+        assert_eq!(changes(&conn), before, "a hit is a read only");
     }
 
     #[test]

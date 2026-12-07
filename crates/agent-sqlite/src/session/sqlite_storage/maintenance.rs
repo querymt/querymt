@@ -72,7 +72,10 @@ impl Shared {
         Arc::new(Self {
             notify: Notify::new(),
             stop: AtomicBool::new(false),
-            last_optimize: Mutex::new(None),
+            // The first `PRAGMA optimize` waits a full interval: run at open,
+            // it would record the statistics of a nearly empty database (a
+            // new one), and SQLite would plan with them until the next run.
+            last_optimize: Mutex::new(Some(Instant::now())),
             compact_failed: Mutex::new(None),
             idle_waits: std::sync::atomic::AtomicU64::new(0),
             task_steps: std::sync::atomic::AtomicU64::new(0),
@@ -369,7 +372,12 @@ pub(super) fn step(
 
     let mut last = last_optimize.lock();
     if last.is_none_or(|at| at.elapsed() >= OPTIMIZE_EVERY) {
-        conn.execute_batch("PRAGMA optimize")?;
+        // 0x10000: check every table, not only those this connection has
+        // queried since it opened; 0x02: analyze the tables whose row count
+        // changed enough. A plain `optimize` leaves the statistics of a
+        // table that grew tenfold in place when this connection did not
+        // touch it.
+        conn.execute_batch("PRAGMA optimize=0x10002")?;
         *last = Some(Instant::now());
     }
     Ok(MaintenanceState::Idle)

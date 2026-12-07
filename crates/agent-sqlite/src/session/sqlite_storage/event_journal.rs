@@ -1314,9 +1314,9 @@ fn decode_positioned(
         .iter()
         .map(|row| (row.payload_json.as_str(), plain.event(row.stream_seq)))
         .collect();
-    let resolved = content_store::resolve_many(conn, &texts)?;
+    let decoded = content_store::decode_rows::<AgentEventKind>(conn, &texts)?;
     let mut kinds = Vec::with_capacity(raw.len());
-    for (row, resolved) in raw.iter().zip(resolved) {
+    for (row, decoded) in raw.iter().zip(decoded) {
         let corrupt = |source: Box<dyn std::error::Error + Send + Sync + 'static>| {
             rusqlite::Error::FromSqlConversionFailure(
                 6,
@@ -1327,9 +1327,11 @@ fn decode_positioned(
                 }),
             )
         };
-        let text = resolved.map_err(|err| corrupt(Box::new(err)))?;
-        let kind: AgentEventKind =
-            serde_json::from_str(&text).map_err(|err| corrupt(Box::new(err)))?;
+        let kind = decoded.map_err(|err| match err {
+            // A payload that does not decode keeps the serde error as source.
+            content_store::ContentError::Decode(err) => corrupt(Box::new(err)),
+            other => corrupt(Box::new(other)),
+        })?;
         kinds.push(kind);
     }
     for (row, kind) in raw.into_iter().zip(kinds) {

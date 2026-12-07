@@ -601,6 +601,13 @@ impl ViewStore for SqliteStorage {
                 // `?1` is the LIMIT pushed into SQL when there is no predicate
                 // filter (predicates still require in-memory evaluation); -1
                 // means no limit.
+                //
+                // Every per-session lookup is a correlated scalar subquery on
+                // a key, so the plan does not depend on table statistics:
+                // statistics recorded while `sessions` was nearly empty made
+                // SQLite scan the whole table once per listed session for the
+                // parent join and the fork count. `INDEXED BY` pins the fork
+                // count to the parent index for the same reason.
                 let sql = format!(
                     r#"
                 SELECT
@@ -611,31 +618,32 @@ impl ViewStore for SqliteStorage {
                     s.created_at,
                     s.updated_at,
                     s.parent_session_id,
-                    parent.public_id,
+                    (SELECT parent.public_id FROM sessions parent
+                        WHERE parent.id = s.parent_session_id
+                    )                                            AS parent_public_id,
                     s.fork_origin,
                     s.session_kind,
-                    i.summary                                    AS initial_intent,
+                    (SELECT i.summary FROM intent_snapshots i
+                        WHERE i.session_id = s.id
+                        ORDER BY i.id LIMIT 1
+                    )                                            AS initial_intent,
                     EXISTS(
                         SELECT 1 FROM tasks t
                         WHERE t.session_id = s.id AND t.kind = 'recurring'
                     )                                            AS is_recurring,
-                    (SELECT COUNT(*) FROM sessions c
+                    (SELECT COUNT(*) FROM sessions c INDEXED BY idx_sessions_parent
                         WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}
                     )                                            AS fork_count
                 FROM sessions s
-                LEFT JOIN intent_snapshots i
-                    ON i.id = (
-                        SELECT MIN(id) FROM intent_snapshots
-                        WHERE session_id = s.id
-                    )
-                LEFT JOIN sessions parent ON parent.id = s.parent_session_id
                 WHERE {lifecycle_where}
                 ORDER BY s.updated_at DESC
                 LIMIT ?1
                 "#
                 );
 
-                let mut stmt = conn.prepare(&sql)?;
+                // The lifecycle filter has a few fixed forms, so the cache
+                // holds a statement per form.
+                let mut stmt = conn.prepare_cached(&sql)?;
                 let rows = stmt.query_map(
                     params![sql_limit.map(|limit| limit as i64).unwrap_or(-1)],
                     |row| {
@@ -1495,7 +1503,7 @@ impl ViewStore for SqliteStorage {
             let ids_json = serde_json::to_string(&session_ids)
                 .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
 
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare_cached(
                 r#"
                 SELECT
                     s.public_id,
@@ -1525,7 +1533,7 @@ impl ViewStore for SqliteStorage {
             // The newest finished model request of each listed session: one row
             // per session from the partial index on that kind. The kind must be
             // a SQL literal for SQLite to use the partial index.
-            let mut stmt = conn.prepare(&latest_finish_reason_sql())?;
+            let mut stmt = conn.prepare_cached(&latest_finish_reason_sql())?;
             let rows = stmt.query_map(params![ids_json], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
             })?;

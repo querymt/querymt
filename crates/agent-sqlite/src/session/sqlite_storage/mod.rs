@@ -347,27 +347,4 @@ impl SqliteStorage {
             other => other,
         })
     }
-
-    /// Helper: Resolve message public_id → internal i64
-    pub(super) async fn resolve_message_internal_id(
-        &self,
-        message_public_id: &str,
-    ) -> SessionResult<i64> {
-        let message_public_id_owned = message_public_id.to_string();
-        let error_value = message_public_id_owned.clone();
-        self.run_blocking(move |conn| {
-            conn.query_row(
-                "SELECT id FROM messages WHERE public_id = ?",
-                rusqlite::params![message_public_id_owned],
-                |row| row.get(0),
-            )
-        })
-        .await
-        .map_err(|err| match err {
-            ref e @ SessionError::Database(_) if e.is_no_rows() => {
-                SessionError::InvalidOperation(format!("Message not found: {}", error_value))
-            }
-            other => other,
-        })
-    }
 }
