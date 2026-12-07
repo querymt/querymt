@@ -150,6 +150,10 @@ pub(super) enum PaletteTarget {
     ShowTools(SessionKey),
     /// "Text and fonts…": Settings > Appearance, where the Text card is.
     TextSettings,
+    /// "Join mesh…": the Join dialog over the current page (design D10).
+    JoinMesh,
+    /// "Invite machine…": the Invite dialog, only with mesh on.
+    InviteMachine,
 }
 
 /// What the palette's search lists, set by its first character.
@@ -725,6 +729,16 @@ impl QmtApp {
                 super::session_tools::open_tools_sheet(self.store.clone(), key, window, cx);
                 return;
             }
+            PaletteTarget::JoinMesh => {
+                self.open_join_dialog(cx);
+                return;
+            }
+            PaletteTarget::InviteMachine => {
+                if let Some(agent) = self.store.read(cx).primary_agent() {
+                    self.open_invite_dialog(&agent, cx);
+                }
+                return;
+            }
             PaletteTarget::ToggleSidebar => self.toggle_sidebar(cx),
             PaletteTarget::RunSetup => return self.open_setup(None, cx),
             PaletteTarget::Page(page) => self.go(page, cx),
@@ -1173,6 +1187,27 @@ impl QmtApp {
                     PaletteTarget::ShowTools(key),
                 )
                 .keywords(["mcp", "servers", "inventory"]),
+            );
+        }
+        actions.push(
+            PaletteEntry::new("Join mesh…", IconName::Ticket, PaletteTarget::JoinMesh)
+                .keywords(["invite", "link", "machine", "qmt"]),
+        );
+        let mesh_on = {
+            let store = self.store.read(cx);
+            store
+                .primary_agent()
+                .and_then(|a| store.runtime(&a))
+                .is_some_and(|rt| rt.feature("mesh"))
+        };
+        if mesh_on {
+            actions.push(
+                PaletteEntry::new(
+                    "Invite machine…",
+                    IconName::Plus,
+                    PaletteTarget::InviteMachine,
+                )
+                .keywords(["join", "link", "qr", "mesh"]),
             );
         }
         actions.push(
@@ -1940,7 +1975,9 @@ mod tests {
                         | PaletteTarget::SchedulePrompt
                         | PaletteTarget::ScheduleCurrentSession
                         | PaletteTarget::ShowTools(_)
-                        | PaletteTarget::RunSetup,
+                        | PaletteTarget::RunSetup
+                        | PaletteTarget::JoinMesh
+                        | PaletteTarget::InviteMachine,
                         "Actions",
                     ) => {}
                     (PaletteTarget::SelectTheme, "Actions") => {
@@ -4101,5 +4138,36 @@ mod tests {
         }
         let per_build = started.elapsed() / runs;
         println!("session scope, 5000 sessions, 3 words: {per_build:?} per build and filter");
+    }
+
+    #[gpui_kit::test]
+    fn join_mesh_opens_from_any_page(cx: &mut TestAppContext) {
+        let r = rig(cx, Page::Sessions, None, |_| {});
+        let all = groups(cx, &r);
+        assert!(entry_labels(&all, "Actions").contains(&"Join mesh\u{2026}".to_string()));
+        pick(cx, &r, PaletteTarget::JoinMesh);
+        let store = r.app.read_with(cx, |app, _| app.store.clone());
+        assert!(store.read_with(cx, |s, _| s.join_flow().is_some()));
+        // Over the current page: the page did not change.
+        assert_eq!(r.app.read_with(cx, |app, _| app.page), Page::Sessions);
+    }
+
+    #[gpui_kit::test]
+    fn invite_machine_is_hidden_with_mesh_off(cx: &mut TestAppContext) {
+        let off = rig(cx, Page::Sessions, None, |_| {});
+        assert!(
+            !entry_labels(&groups(cx, &off), "Actions")
+                .contains(&"Invite machine\u{2026}".to_string())
+        );
+        let on = rig(cx, Page::Sessions, None, |store| {
+            store.runtime_mut_for_test("test-agent").capabilities =
+                Some(json!({ "features": { "mesh": true } }));
+        });
+        assert!(
+            entry_labels(&groups(cx, &on), "Actions")
+                .contains(&"Invite machine\u{2026}".to_string())
+        );
+        pick(cx, &on, PaletteTarget::InviteMachine);
+        assert!(on.app.read_with(cx, |app, _| app.invite_form));
     }
 }

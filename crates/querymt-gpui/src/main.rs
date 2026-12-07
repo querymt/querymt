@@ -57,6 +57,11 @@ struct CliArgs {
     /// Open a specific page at startup (overrides QMT_PAGE).
     #[arg(long, value_name = "PAGE")]
     page: Option<String>,
+
+    /// An invite link (`qmt://mesh/join/…`) to open in the Join dialog. The
+    /// operating system passes it when a link is opened.
+    #[arg(value_name = "LINK")]
+    link: Option<String>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -68,6 +73,16 @@ fn main() {
     let args = CliArgs::parse();
     let quick = args.quick;
     let panel_enabled = store::persisted_quick_prefs().enabled;
+    // A link goes to the running instance, whether or not the panel is on;
+    // with none running this launch keeps it until its window exists.
+    if let Some(link) = &args.link
+        && quick::instance::forward(
+            &quick::instance::Endpoint::for_user(),
+            quick::instance::Command::Join(link.clone()),
+        )
+    {
+        return;
+    }
     if panel_enabled {
         let command = if quick {
             quick::instance::Command::Quick
@@ -80,6 +95,15 @@ fn main() {
     }
     telemetry::init(usage_data::persisted_effective());
     let app = gpui_kit::application().with_assets(AppAssets(gpui_kit::assets::AllAssets));
+    // macOS hands a link to the running process instead of a second launch.
+    app.on_open_urls(|urls| {
+        for url in urls.into_iter().filter(|u| u.starts_with("qmt:")) {
+            quick::links::submit(url);
+        }
+    });
+    if let Some(link) = args.link.clone() {
+        quick::links::submit(link);
+    }
     run(app, args, quick && panel_enabled);
 }
 
@@ -101,6 +125,18 @@ mod cli_tests {
         assert!(args.quick);
         assert_eq!(args.agent.as_deref(), Some("localhost:3030"));
         assert_eq!(args.page.as_deref(), Some("sessions"));
+    }
+
+    #[test]
+    fn takes_one_invite_link_as_a_positional_argument() {
+        let args = CliArgs::try_parse_from(["querymt-gpui", "qmt://mesh/join/ABCDEFGH"]).unwrap();
+        assert_eq!(args.link.as_deref(), Some("qmt://mesh/join/ABCDEFGH"));
+        assert!(
+            CliArgs::try_parse_from(["querymt-gpui"])
+                .unwrap()
+                .link
+                .is_none()
+        );
     }
 
     #[test]

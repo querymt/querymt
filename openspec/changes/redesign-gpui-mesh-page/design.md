@@ -37,6 +37,8 @@ Constraints: the app builds for native and wasm32; `qmt://` handling and process
 
 `AgentsStore` owns `JoinFlow` (like `mesh_switch`), with states `Editing { text, preview }`, `ConfirmRestart { sessions }`, `Restarting`, `Connecting { inviter_label }`, `Joined { outcome }`, `Failed { reason, message }`. The dialog is a pure projection of it, so the page button, palette, link receiver and film harness all call `store.open_join(text, cx)`.
 
+As built, `JoinFlow { agent, text, preview, stage, pending_link, restarted }` holds the link and its preview as fields that survive every stage, and `JoinStage::{Editing, ConfirmRestart { sessions }, Restarting, Connecting, Joined, Failed(JoinFailure)}` carries the state of the diagram below; the inviter label is derived from the preview (`JoinFlow::inviter_name`) and the failure is typed (`JoinFailure`, with the agent's message only for `Other`) (DEV-1).
+
 *Why*: the join crosses a restart of the agent (the connection, and with it any view-held request, is replaced), and a link can arrive while the page is not shown. A view-held state would be lost on navigation. *Alternative*: state in `QmtApp` like `invite_form`: rejected for those two reasons.
 
 ```mermaid
@@ -72,7 +74,7 @@ stateDiagram-v2
 
 ### D5. Machines list is a view over data the store already has
 
-Rows come from the existing `access::peer_ids(rt)` + `rt.mesh_nodes` + `rt.sharing` (`mesh_sharing.rs render_sharing_nodes`). `peer_row` loses its inline editor and the include `Switch`; it keeps the name, online chip, active count and the two-direction summary, and opens the dialog. For agents without mesh access v1 (`!mesh_access_supported`) the sheet shows only the include switch and the "can't choose what each peer may use" note, replacing the old no-sharing card.
+Rows come from the existing `access::peer_ids(rt)` + `rt.mesh_nodes` + `rt.sharing` (`mesh_sharing.rs render_sharing_nodes`). `peer_row` loses its inline editor and the include `Switch`; it keeps the name, online chip, active count and the two-direction summary, and opens the dialog. For agents without mesh access v1 (`!mesh_access_supported`) the sheet shows only the include switch and the "can't choose what each peer may use" note, replacing the old no-sharing card; the dialog keeps its fixed size (D6) there too, so most of it stays empty (DEV-9).
 
 ### D6. Machine dialog: reuse the sharing panel body
 
@@ -88,12 +90,12 @@ Rows come from the existing `access::peer_ids(rt)` + `rt.mesh_nodes` + `rt.shari
 
 ### D8. Leave mesh needs a mesh id the app can name
 
-`querymt/mesh/status` already returns `scopes: [{kind, id}]` (`MeshScopeInfo`). The status line shows joined scopes (`kind == "iroh"`); `Leave mesh` is a menu on each. The agent method calls `leave_iroh_scope`, persists via `mark_left`, and the existing `nodesChanged` broadcast is reused. A hosted mesh has no Leave command.
+`querymt/mesh/status` already returns `scopes: [{kind, id}]` (`MeshScopeInfo`). The status line shows joined scopes (`kind == "iroh"`); `Leave mesh` is a menu on each. The agent method calls `leave_iroh_scope`, persists via `mark_left`, and the existing `nodesChanged` broadcast is reused. A hosted mesh has no Leave command. The scope carries no name in the agent contract, so the app names a joined mesh by an optional `name`/`mesh_name` on the scope when the agent sends one, else the mesh name remembered from a join in this app run (`AgentRuntime::mesh_names`, from the `join` result), else the shortened mesh id; one row per joined mesh under the status line holds the `Leave mesh` menu (DEV-2, DEV-5).
 
 ### D9. `qmt://` links: OS registration, then the existing instance socket
 
-- **Registration**: macOS `CFBundleURLTypes` in `scripts/package/macos.sh`'s Info.plist; Linux `MimeType=x-scheme-handler/qmt;` and `%u` in the `.desktop` file from `scripts/package/linux.sh`; Windows `HKCU\Software\Classes\qmt` keys in `packaging/windows/installer.nsi`.
-- **Delivery**: `Command` in `quick/instance.rs` gains `Join(String)` (wire: `join <url>`). A second launch with a URL argument calls `forward`; the first instance sends a `Signal::Join` to the app, which calls `store.open_join`. macOS delivers URLs to the running process through the application delegate rather than argv: GPUI's `on_open_urls` is used there and feeds the same `open_join`. With no instance running, the URL argument (or the first `on_open_urls` call) is held and applied once the window exists.
+- **Registration**: macOS `CFBundleURLTypes` in `scripts/package/macos.sh`'s Info.plist; Linux `MimeType=x-scheme-handler/qmt;` and `%U` in `packaging/linux/querymt-gpui.desktop`, which `scripts/package/linux.sh` copies and checks for that line (DEV-4); Windows `HKCU\Software\Classes\qmt` keys in `packaging/windows/installer.nsi`.
+- **Delivery**: `Command` in `quick/instance.rs` gains `Join(String)` (wire: `join <url>`). The instance socket listens whenever the app runs (not only with the quick panel enabled), so a link reaches the running app either way; a plain second launch without a link behaves as before (DEV-3). A second launch with a URL argument calls `forward`; the first instance sends a `Signal::Join` to the app, which calls `store.open_join`. macOS delivers URLs to the running process through the application delegate rather than argv: GPUI's `on_open_urls` is used there and feeds the same `open_join`. With no instance running, the URL argument (or the first `on_open_urls` call) is held and applied once the window exists.
 - **CLI**: `CliArgs` accepts one optional positional `qmt://…` argument.
 - **Privacy**: logs print only `qmt://mesh/join/…` without the token.
 
@@ -105,7 +107,7 @@ Added in `ui/keys.rs` beside the existing page entries; `Invite machine…` is b
 
 ### D11. Filmability
 
-All new controls get `test_support` ids behind `#[cfg(test)]` (see the demo skill's `making-filmable.md`). The harness gains: `world.clipboard` (text placed on the fake clipboard before frame 0), `[world.mesh.invite]` (the invite a link opens: `mesh_name`, `inviter`, `expires_in`, `join_delay`, `join_error`; with it the scene's `nodes` are reported only after the join), `[[world.mesh.invites]]` (invites the agent lists as usable), `world.mesh.created_url` (the link `createInvite` answers with), `[world.mesh.share]` (the scripted agent offers mesh access, with these providers and models to share), and a scripted `leave` answer. Production code is unchanged: all of it is test-only or reached through the app's real handlers.
+All new controls get `test_support` ids behind `#[cfg(test)]` (see the demo skill's `making-filmable.md`). The harness gains: `world.clipboard` (text placed on the fake clipboard before frame 0), `[world.mesh.invite]` (the invite a link opens: `mesh_name`, `inviter`, `expires_in`, `join_delay`, `join_error`; with it the scene's `nodes` are reported only after the join), `[[world.mesh.invites]]` (invites the agent lists as usable), `world.mesh.created_url` (the link `createInvite` answers with), `[world.mesh.share]` (the scripted agent offers mesh access, with these providers and models to share), and a scripted `leave` answer. A scripted `join_error` is a message only (the harness reply has no error data), so the app reads it by its words like an older agent; the `reason` path is covered by store tests (DEV-7). Production code is unchanged: all of it is test-only or reached through the app's real handlers.
 
 ## Risks / Trade-offs
 

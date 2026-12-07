@@ -61,6 +61,11 @@ if [ -n "$QMTCODE" ]; then
   mkdir -p "$APPDIR/usr/lib/querymt-gpui"
   install -m 755 "$QMTCODE" "$APPDIR/usr/lib/querymt-gpui/qmtcode"
 fi
+# The desktop file registers the app for qmt:// invite links (MimeType
+# x-scheme-handler/qmt, and %U in Exec passes the link); a package without it
+# would silently stop opening links.
+grep -q 'x-scheme-handler/qmt' packaging/linux/querymt-gpui.desktop \
+  || { echo "querymt-gpui.desktop lacks x-scheme-handler/qmt" >&2; exit 1; }
 cp packaging/linux/querymt-gpui.desktop "$APPDIR/querymt-gpui.desktop"
 cp packaging/linux/querymt-gpui.desktop "$APPDIR/usr/share/applications/"
 cp packaging/icons/icon.png "$APPDIR/querymt-gpui.png"

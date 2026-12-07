@@ -22,8 +22,13 @@ pub const LINK_PREFIX: &str = "qmt://mesh/join/";
 /// The agent's methods, as `querymt/capabilities` lists them.
 pub const INSPECT: &str = "querymt/mesh/inspectInvite";
 
+/// `querymt/mesh/leave`, as `querymt/capabilities` lists it.
+pub const LEAVE: &str = "querymt/mesh/leave";
+
 /// How long the inviter gets to answer a join.
-const JOIN_TIMEOUT: Duration = Duration::from_secs(45);
+pub(crate) const JOIN_TIMEOUT: Duration = Duration::from_secs(45);
+/// A pasted link is checked once typing has paused for this long.
+pub(crate) const INSPECT_DEBOUNCE: Duration = Duration::from_millis(300);
 
 /// What the agent says about an invite, without joining it.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +67,8 @@ pub enum JoinFailure {
     /// Revoked or used up: asking again for the same link cannot work.
     InviteInvalid,
     InviteExpired,
+    /// The agent runs without mesh (`mesh_not_running`).
+    MeshNotRunning,
     TimedOut,
     Other(String),
 }
@@ -70,6 +77,27 @@ impl JoinFailure {
     /// Whether the same link may be tried again.
     pub fn retryable(&self) -> bool {
         !matches!(self, Self::InviteInvalid | Self::InviteExpired)
+    }
+
+    /// What the agent said, from the error's `data.reason` (design D4); an
+    /// agent that sends only a message is read by its words.
+    pub(crate) fn from_error(error: &crate::rpc::RpcError) -> Self {
+        let raw = error.raw();
+        let message = raw
+            .and_then(|r| r.get("message"))
+            .and_then(Value::as_str)
+            .map_or_else(|| error.to_string(), str::to_owned);
+        let reason = raw
+            .and_then(|r| r.pointer("/data/reason"))
+            .and_then(Value::as_str);
+        match reason {
+            Some("inviter_unreachable") => Self::InviterUnreachable,
+            Some("invite_revoked" | "invite_consumed") => Self::InviteInvalid,
+            Some("invite_expired") => Self::InviteExpired,
+            Some("mesh_not_running") => Self::MeshNotRunning,
+            Some(_) => Self::Other(message),
+            None => classify(&message),
+        }
     }
 }
 
@@ -99,6 +127,8 @@ pub struct JoinFlow {
     pub restarted: bool,
     /// Which send an answer or the timeout belongs to.
     attempt: u64,
+    /// The preview request waiting for typing to pause (dropped = cancelled).
+    check: Option<Task<()>>,
 }
 
 /// Whether `text` could be an invite: the link form, or a long bare token of
@@ -199,7 +229,7 @@ impl AgentsStore {
         if let Some(flow) = &mut self.join {
             if let Some(link) = link.filter(|l| l.trim() != flow.text.trim()) {
                 if flow.text.trim().is_empty() && flow.stage == JoinStage::Editing {
-                    self.set_join_text(link, cx);
+                    self.change_join_text(link, false, cx);
                 } else {
                     flow.pending_link = Some(link);
                     cx.notify();
@@ -208,6 +238,10 @@ impl AgentsStore {
             return;
         }
         let Some(agent) = self.primary_agent() else {
+            // No agent to ask yet (the app is starting): keep the link.
+            if link.is_some() {
+                self.waiting_link = link;
+            }
             return;
         };
         self.join = Some(JoinFlow {
@@ -218,11 +252,31 @@ impl AgentsStore {
             pending_link: None,
             restarted: false,
             attempt: 0,
+            check: None,
         });
         if let Some(link) = link {
-            self.set_join_text(link, cx);
+            // Offered whole (clipboard, `qmt://` link): no typing to wait out.
+            self.change_join_text(link, false, cx);
         }
         cx.notify();
+    }
+
+    /// The user chose the link that arrived meanwhile over the one in the
+    /// field: it replaces it and is previewed (never joined).
+    pub fn use_pending_link(&mut self, cx: &mut Context<Self>) {
+        let Some(link) = self.join.as_mut().and_then(|f| f.pending_link.take()) else {
+            return;
+        };
+        self.change_join_text(link, false, cx);
+        cx.notify();
+    }
+
+    /// The user kept the link in the field: the one that arrived is dropped.
+    pub fn keep_current_link(&mut self, cx: &mut Context<Self>) {
+        if let Some(flow) = &mut self.join {
+            flow.pending_link = None;
+            cx.notify();
+        }
     }
 
     /// Close the dialog. A join in flight is not cancelled (the agent goes
@@ -245,8 +299,13 @@ impl AgentsStore {
         true
     }
 
-    /// The link field changed: check what it holds.
+    /// The link field changed (typing or pasting): check what it holds. A
+    /// link of the right shape is previewed once typing paused for 300 ms.
     pub fn set_join_text(&mut self, text: String, cx: &mut Context<Self>) {
+        self.change_join_text(text, true, cx);
+    }
+
+    fn change_join_text(&mut self, text: String, debounce: bool, cx: &mut Context<Self>) {
         let Some(flow) = &mut self.join else {
             return;
         };
@@ -258,6 +317,7 @@ impl AgentsStore {
         }
         flow.text = text.clone();
         flow.stage = JoinStage::Editing;
+        flow.check = None;
         let trimmed = text.trim().to_owned();
         if trimmed.is_empty() {
             flow.preview = Preview::Idle;
@@ -265,10 +325,20 @@ impl AgentsStore {
             flow.preview = Preview::Rejected("This is not a QueryMT invite link.".into());
         } else {
             let agent = flow.agent.clone();
-            if self.join_supports(&agent, INSPECT) {
+            if !self.join_supports(&agent, INSPECT) {
+                if let Some(flow) = &mut self.join {
+                    flow.preview = Preview::Blind;
+                }
+            } else if debounce {
+                if let Some(flow) = &mut self.join {
+                    flow.preview = Preview::Checking;
+                    flow.check = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(INSPECT_DEBOUNCE).await;
+                        let _ = this.update(cx, |s, cx| s.inspect_join(agent, trimmed, cx));
+                    }));
+                }
+            } else {
                 self.inspect_join(agent, trimmed, cx);
-            } else if let Some(flow) = &mut self.join {
-                flow.preview = Preview::Blind;
             }
         }
         cx.notify();
@@ -276,6 +346,10 @@ impl AgentsStore {
 
     fn inspect_join(&mut self, agent: String, text: String, cx: &mut Context<Self>) {
         let Some(rpc) = self.runtime.get(&agent).and_then(|rt| rt.rpc.clone()) else {
+            if let Some(flow) = &mut self.join {
+                flow.preview = Preview::Rejected("The agent is not connected.".into());
+                cx.notify();
+            }
             return;
         };
         if let Some(flow) = &mut self.join {
@@ -384,6 +458,11 @@ impl AgentsStore {
     /// The agent is connected again and knows what it can do (called at the
     /// end of connecting): a join that waited for the restart goes on.
     pub(super) fn join_after_connect(&mut self, id: &str, cx: &mut Context<Self>) {
+        // A link that came in before any agent was connected.
+        if self.waiting_link.is_some() && self.primary_agent().is_some() {
+            let link = self.waiting_link.take();
+            self.open_join(link, cx);
+        }
         let waiting = self
             .join
             .as_ref()
@@ -435,7 +514,7 @@ impl AgentsStore {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = rpc
-                .request("_querymt/mesh/join", json!({ "invite": text }))
+                .request_detailed("_querymt/mesh/join", json!({ "invite": text }))
                 .await;
             let _ = this.update(cx, |s, cx| s.join_answered(attempt, result, cx));
         })
@@ -452,7 +531,7 @@ impl AgentsStore {
     fn join_answered(
         &mut self,
         attempt: u64,
-        result: Result<Value, String>,
+        result: Result<Value, crate::rpc::RpcError>,
         cx: &mut Context<Self>,
     ) {
         let Some(flow) = &self.join else {
@@ -479,14 +558,74 @@ impl AgentsStore {
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
                 };
+                if let (Some(id), Some(name)) = (
+                    v.get("mesh_id").and_then(Value::as_str),
+                    joined.mesh_name.clone().filter(|n| !n.is_empty()),
+                ) && let Some(rt) = self.runtime.get_mut(&agent)
+                {
+                    rt.mesh_names.insert(id.to_owned(), name);
+                }
                 self.set_join_stage(JoinStage::Joined(joined), cx);
                 // The peers of the new mesh: no waiting for a notification.
                 self.refresh_extras(&agent, cx);
             }
-            Err(message) => {
-                self.join_failed(attempt, classify(&message), cx);
+            Err(error) => {
+                self.join_failed(attempt, JoinFailure::from_error(&error), cx);
             }
         }
+    }
+
+    /// The meshes this agent joined (not the ones it hosts), as the status
+    /// lists them, with the name to show for each.
+    pub fn joined_meshes(&self, agent: &str) -> Vec<(String, String)> {
+        let Some(rt) = self.runtime.get(agent) else {
+            return Vec::new();
+        };
+        rt.mesh
+            .iter()
+            .flat_map(|m| m.scopes.iter())
+            .filter(|s| s.kind == "iroh")
+            .map(|s| {
+                let name = s
+                    .name
+                    .clone()
+                    .filter(|n| !n.is_empty())
+                    .or_else(|| rt.mesh_names.get(&s.id).cloned())
+                    .unwrap_or_else(|| crate::util::short_peer(&s.id));
+                (s.id.clone(), name)
+            })
+            .collect()
+    }
+
+    /// `Leave mesh` may be offered: the agent advertises it.
+    pub fn can_leave_mesh(&self, agent: &str) -> bool {
+        self.join_supports(agent, LEAVE)
+    }
+
+    /// Leave the joined mesh `mesh_id`; on success the mesh and its peers
+    /// are read again, on failure the reason shows and the mesh stays.
+    pub fn leave_mesh(&mut self, agent: &str, mesh_id: &str, cx: &mut Context<Self>) {
+        if !self.can_leave_mesh(agent) {
+            return;
+        }
+        let mesh = mesh_id.to_owned();
+        self.ext(
+            agent,
+            &format!("leave:{mesh_id}"),
+            "_querymt/mesh/leave",
+            json!({ "mesh_id": mesh_id }),
+            cx,
+            move |s, id, res, cx| {
+                if res.is_err() {
+                    // The reason shows on the page; the mesh stays.
+                    return;
+                }
+                if let Some(rt) = s.runtime.get_mut(id) {
+                    rt.mesh_names.remove(&mesh);
+                }
+                s.refresh_extras(id, cx);
+            },
+        );
     }
 
     fn join_failed(&mut self, attempt: u64, failure: JoinFailure, cx: &mut Context<Self>) {
@@ -502,8 +641,131 @@ impl AgentsStore {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use serde_json::{Value, json};
+
     // Not `super::*`: that would bring the kit's `test` macro over `#[test]`.
-    use super::{JoinFailure, LINK_PREFIX, classify, looks_like_invite};
+    use super::{
+        INSPECT, INSPECT_DEBOUNCE, JOIN_TIMEOUT, JoinFailure, JoinStage, LEAVE, LINK_PREFIX,
+        Preview, classify, looks_like_invite,
+    };
+    use crate::rpc::RpcClient;
+    use crate::store::mesh_toggle::MeshSwitch;
+    use crate::store::{AgentsStore, ConnState, Endpoint, automations};
+
+    const AGENT: &str = "test-agent";
+
+    fn link(tail: char) -> String {
+        format!("{LINK_PREFIX}{}", tail.to_string().repeat(48))
+    }
+
+    struct Rig {
+        store: Entity<AgentsStore>,
+        rpc: Rc<RpcClient>,
+        requests: async_channel::Receiver<String>,
+    }
+
+    /// The bundled agent running `command`, connected over the fake
+    /// connector, advertising `methods` and reporting mesh as `mesh`.
+    fn rig(cx: &mut TestAppContext, command: &str, methods: &[&str], mesh: bool) -> Rig {
+        crate::local_agent::hide_qmtcode_for_test();
+        let mut store = automations::schedule_ui_fixture();
+        store.mesh_switch = MeshSwitch::new(true);
+        store.configs[0].endpoint = Endpoint::Process {
+            command: command.to_owned(),
+        };
+        let (rpc, requests) = store.rpc_for_test(AGENT);
+        let rt = store.runtime_mut_for_test(AGENT);
+        rt.state = ConnState::Connected;
+        rt.capabilities = Some(json!({ "methods": methods, "features": { "mesh": mesh } }));
+        let store = cx.new(|_| store);
+        Rig {
+            store,
+            rpc,
+            requests,
+        }
+    }
+
+    /// A mesh-on agent that can preview.
+    fn previewing(cx: &mut TestAppContext) -> Rig {
+        rig(cx, "qmtcode --acp --mesh", &[INSPECT], true)
+    }
+
+    fn sent(r: &Rig) -> Vec<Value> {
+        std::iter::from_fn(|| r.requests.try_recv().ok())
+            .map(|m| serde_json::from_str(&m).unwrap())
+            .collect()
+    }
+
+    fn only(r: &Rig, method: &str) -> Value {
+        let mut all = sent(r);
+        assert_eq!(all.len(), 1, "one request: {all:?}");
+        let request = all.remove(0);
+        assert_eq!(request["method"], method);
+        request
+    }
+
+    fn reply(r: &Rig, request: &Value, result: Value) {
+        r.rpc
+            .handle(&json!({ "id": request["id"], "result": result }).to_string());
+    }
+
+    fn refuse(r: &Rig, request: &Value, message: &str, reason: Option<&str>) {
+        let data = reason.map_or(Value::Null, |reason| json!({ "reason": reason }));
+        r.rpc.handle(
+            &json!({ "id": request["id"], "error": {
+                "code": -32000, "message": message, "data": data
+            }})
+            .to_string(),
+        );
+    }
+
+    fn open(cx: &mut TestAppContext, r: &Rig, text: Option<String>) {
+        r.store.update(cx, |s, cx| s.open_join(text, cx));
+    }
+
+    fn stage(cx: &TestAppContext, r: &Rig) -> JoinStage {
+        r.store
+            .read_with(cx, |s, _| s.join_flow().expect("a join flow").stage.clone())
+    }
+
+    fn preview(cx: &TestAppContext, r: &Rig) -> Preview {
+        r.store.read_with(cx, |s, _| {
+            s.join_flow().expect("a join flow").preview.clone()
+        })
+    }
+
+    fn can_join(cx: &TestAppContext, r: &Rig) -> bool {
+        r.store
+            .read_with(cx, |s, _| s.join_flow().expect("a join flow").can_join())
+    }
+
+    fn press_join(cx: &mut TestAppContext, r: &Rig) {
+        r.store.update(cx, |s, cx| s.start_join(cx));
+        cx.run_until_parked();
+    }
+
+    /// The preview request, answered with `result`.
+    fn preview_answered(cx: &mut TestAppContext, r: &Rig, text: &str, result: Value) {
+        r.store
+            .update(cx, |s, cx| s.set_join_text(text.to_owned(), cx));
+        cx.run_until_parked();
+        assert!(r.requests.try_recv().is_err(), "nothing before the pause");
+        cx.executor().advance_clock(INSPECT_DEBOUNCE);
+        cx.run_until_parked();
+        let request = only(r, "_querymt/mesh/inspectInvite");
+        assert_eq!(request["params"]["invite"], text);
+        reply(r, &request, result);
+        cx.run_until_parked();
+    }
+
+    fn studio() -> Value {
+        json!({ "mesh_name": "studio.local", "inviter_peer_id": "12D3KooWinviter0000",
+                "expires_at": 0, "expired": false, "already_joined": false })
+    }
 
     #[test]
     fn only_invite_shaped_text_is_checked() {
@@ -526,5 +788,530 @@ mod tests {
         assert_eq!(classify("boom"), JoinFailure::Other("boom".into()));
         assert!(JoinFailure::TimedOut.retryable());
         assert!(!JoinFailure::InviteInvalid.retryable());
+    }
+
+    #[gpui_kit::test]
+    fn an_agent_without_preview_joins_blind(cx: &mut TestAppContext) {
+        let r = rig(cx, "qmtcode --acp --mesh", &[], true);
+        open(cx, &r, None);
+        r.store.update(cx, |s, cx| s.set_join_text(link('A'), cx));
+        cx.run_until_parked();
+        // Accepted as it is: no preview was asked for, `Join` is enabled.
+        assert_eq!(preview(cx, &r), Preview::Blind);
+        assert!(can_join(cx, &r));
+        cx.executor().advance_clock(INSPECT_DEBOUNCE);
+        cx.run_until_parked();
+        assert!(r.requests.try_recv().is_err());
+        press_join(cx, &r);
+        let join = only(&r, "_querymt/mesh/join");
+        assert_eq!(join["params"]["invite"], link('A'));
+        assert_eq!(stage(cx, &r), JoinStage::Connecting);
+    }
+
+    #[gpui_kit::test]
+    fn pasting_a_non_invite_disables_join(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        r.store.update(cx, |s, cx| {
+            s.set_join_text("https://example.com".into(), cx)
+        });
+        cx.executor().advance_clock(INSPECT_DEBOUNCE);
+        cx.run_until_parked();
+        assert_eq!(
+            preview(cx, &r),
+            Preview::Rejected("This is not a QueryMT invite link.".into())
+        );
+        assert!(!can_join(cx, &r));
+        press_join(cx, &r);
+        assert!(r.requests.try_recv().is_err(), "nothing was sent");
+    }
+
+    #[gpui_kit::test]
+    fn typing_is_previewed_once_after_the_pause(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        for end in [20, 30, 49] {
+            let text: String = link('B')
+                .chars()
+                .take(LINK_PREFIX.len() + end - 16)
+                .collect();
+            r.store.update(cx, |s, cx| s.set_join_text(text, cx));
+            cx.executor().advance_clock(INSPECT_DEBOUNCE / 2);
+            cx.run_until_parked();
+        }
+        assert!(r.requests.try_recv().is_err(), "still typing");
+        cx.executor().advance_clock(INSPECT_DEBOUNCE);
+        cx.run_until_parked();
+        assert_eq!(sent(&r).len(), 1, "one preview for the last text");
+    }
+
+    #[gpui_kit::test]
+    fn an_expired_preview_blocks_join(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        let mut expired = studio();
+        expired["expired"] = json!(true);
+        preview_answered(cx, &r, &link('A'), expired);
+        assert!(matches!(preview(cx, &r), Preview::Ready(p) if p.expired));
+        assert!(!can_join(cx, &r));
+        press_join(cx, &r);
+        assert!(r.requests.try_recv().is_err());
+    }
+
+    #[gpui_kit::test]
+    fn an_already_joined_preview_offers_show_mesh(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        let mut joined = studio();
+        joined["already_joined"] = json!(true);
+        preview_answered(cx, &r, &link('A'), joined);
+        assert!(matches!(preview(cx, &r), Preview::Ready(p) if p.already_joined));
+        assert!(!can_join(cx, &r), "Show mesh replaces Join");
+        press_join(cx, &r);
+        assert!(r.requests.try_recv().is_err());
+    }
+
+    #[gpui_kit::test]
+    fn a_clipboard_link_is_previewed_without_joining(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, Some(link('A')));
+        cx.run_until_parked();
+        let request = only(&r, "_querymt/mesh/inspectInvite");
+        reply(&r, &request, studio());
+        cx.run_until_parked();
+        assert!(
+            matches!(preview(cx, &r), Preview::Ready(p) if p.mesh_name.as_deref() == Some("studio.local"))
+        );
+        assert_eq!(stage(cx, &r), JoinStage::Editing);
+        assert!(r.requests.try_recv().is_err(), "no join request");
+    }
+
+    #[gpui_kit::test]
+    fn joining_with_mesh_on_walks_the_steps(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        assert!(can_join(cx, &r));
+        press_join(cx, &r);
+        let join = only(&r, "_querymt/mesh/join");
+        assert_eq!(stage(cx, &r), JoinStage::Connecting);
+        // Not pressable twice.
+        assert!(!can_join(cx, &r));
+        press_join(cx, &r);
+        assert!(r.requests.try_recv().is_err());
+        reply(
+            &r,
+            &join,
+            json!({ "joined": true, "mesh_id": "mesh-1", "mesh_name": "studio.local",
+                    "inviter_peer_id": "12D3KooWinviter0000", "already_joined": false }),
+        );
+        cx.run_until_parked();
+        match stage(cx, &r) {
+            JoinStage::Joined(j) => {
+                assert_eq!(j.mesh_name.as_deref(), Some("studio.local"));
+                assert_eq!(j.inviter, "12D3KooWinviter0000");
+            }
+            other => panic!("joined, not {other:?}"),
+        }
+        // The peers of the new mesh are read at once.
+        assert_eq!(sent(&r)[0]["method"], "_querymt/mesh/status");
+    }
+
+    #[gpui_kit::test]
+    fn joining_from_the_off_state_restarts_first(cx: &mut TestAppContext) {
+        let r = rig(cx, "qmtcode --acp", &[], false);
+        open(cx, &r, None);
+        r.store.update(cx, |s, cx| s.set_join_text(link('A'), cx));
+        cx.run_until_parked();
+        press_join(cx, &r);
+        assert_eq!(stage(cx, &r), JoinStage::Restarting);
+        assert!(
+            r.store
+                .read_with(cx, |s, _| s.join_flow().unwrap().restarted)
+        );
+        r.store.read_with(cx, |s, _| match &s.configs[0].endpoint {
+            Endpoint::Process { command } => assert_eq!(command, "qmtcode --acp --mesh"),
+            other => panic!("a process agent, not {other:?}"),
+        });
+        assert!(r.requests.try_recv().is_err(), "nothing is joined yet");
+        // The agent is back with mesh: the join goes on by itself.
+        let back = {
+            let store = r.store.clone();
+            store.update(cx, |s, cx| {
+                let (rpc, requests) = s.rpc_for_test(AGENT);
+                let rt = s.runtime_mut_for_test(AGENT);
+                rt.state = ConnState::Connected;
+                rt.capabilities = Some(json!({ "features": { "mesh": true } }));
+                s.join_after_connect(AGENT, cx);
+                Rig {
+                    store: store.clone(),
+                    rpc,
+                    requests,
+                }
+            })
+        };
+        cx.run_until_parked();
+        let join = only(&back, "_querymt/mesh/join");
+        assert_eq!(join["params"]["invite"], link('A'));
+        assert_eq!(stage(cx, &back), JoinStage::Connecting);
+    }
+
+    #[gpui_kit::test]
+    fn joining_with_open_sessions_asks_before_restarting(cx: &mut TestAppContext) {
+        let r = rig(cx, "qmtcode --acp", &[], false);
+        let _sessions: Vec<_> = ["s1", "s2"]
+            .into_iter()
+            .map(|id| {
+                r.store.update(cx, |s, cx| {
+                    s.open(
+                        crate::session::open::SessionRef {
+                            key: crate::session::open::SessionKey::new(AGENT, id),
+                            cwd: "/w".into(),
+                            title: id.into(),
+                        },
+                        cx,
+                    )
+                })
+            })
+            .collect();
+        open(cx, &r, Some(link('A')));
+        press_join(cx, &r);
+        assert_eq!(stage(cx, &r), JoinStage::ConfirmRestart { sessions: 2 });
+        r.store.read_with(cx, |s, _| match &s.configs[0].endpoint {
+            Endpoint::Process { command } => assert_eq!(command, "qmtcode --acp"),
+            other => panic!("a process agent, not {other:?}"),
+        });
+        // Declined: back to the link, nothing restarted.
+        r.store.update(cx, |s, cx| s.cancel_join_restart(cx));
+        assert_eq!(stage(cx, &r), JoinStage::Editing);
+        press_join(cx, &r);
+        r.store.update(cx, |s, cx| s.confirm_join_restart(cx));
+        cx.run_until_parked();
+        assert_eq!(stage(cx, &r), JoinStage::Restarting);
+        r.store.read_with(cx, |s, _| match &s.configs[0].endpoint {
+            Endpoint::Process { command } => assert_eq!(command, "qmtcode --acp --mesh"),
+            other => panic!("a process agent, not {other:?}"),
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_unreachable_inviter_keeps_the_link(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        press_join(cx, &r);
+        let join = only(&r, "_querymt/mesh/join");
+        refuse(&r, &join, "dial failed", Some("inviter_unreachable"));
+        cx.run_until_parked();
+        assert_eq!(
+            stage(cx, &r),
+            JoinStage::Failed(JoinFailure::InviterUnreachable)
+        );
+        r.store.read_with(cx, |s, _| {
+            assert_eq!(s.join_flow().unwrap().text, link('A'));
+        });
+        assert!(JoinFailure::InviterUnreachable.retryable());
+        // Try again sends the same link.
+        r.store.update(cx, |s, cx| s.retry_join(cx));
+        cx.run_until_parked();
+        let again = only(&r, "_querymt/mesh/join");
+        assert_eq!(again["params"]["invite"], link('A'));
+    }
+
+    #[gpui_kit::test]
+    fn a_revoked_invite_offers_no_retry(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        for reason in ["invite_revoked", "invite_consumed"] {
+            press_join(cx, &r);
+            let join = only(&r, "_querymt/mesh/join");
+            refuse(&r, &join, "no", Some(reason));
+            cx.run_until_parked();
+            let JoinStage::Failed(failure) = stage(cx, &r) else {
+                panic!("failed");
+            };
+            assert_eq!(failure, JoinFailure::InviteInvalid);
+            assert!(!failure.retryable());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_older_agent_is_read_by_its_message(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        press_join(cx, &r);
+        let join = only(&r, "_querymt/mesh/join");
+        refuse(&r, &join, "something odd", None);
+        cx.run_until_parked();
+        assert_eq!(
+            stage(cx, &r),
+            JoinStage::Failed(JoinFailure::Other("something odd".into()))
+        );
+        press_join(cx, &r);
+        let join = only(&r, "_querymt/mesh/join");
+        refuse(&r, &join, "mesh is off", Some("mesh_not_running"));
+        cx.run_until_parked();
+        assert_eq!(
+            stage(cx, &r),
+            JoinStage::Failed(JoinFailure::MeshNotRunning)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_silent_inviter_times_out_after_45_seconds(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        press_join(cx, &r);
+        let _join = only(&r, "_querymt/mesh/join");
+        cx.executor()
+            .advance_clock(JOIN_TIMEOUT - Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(stage(cx, &r), JoinStage::Connecting);
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        assert_eq!(stage(cx, &r), JoinStage::Failed(JoinFailure::TimedOut));
+        assert!(JoinFailure::TimedOut.retryable());
+        r.store.read_with(cx, |s, _| {
+            assert_eq!(s.join_flow().unwrap().text, link('A'), "the link is kept");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_link_during_a_join_waits(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        press_join(cx, &r);
+        let join = only(&r, "_querymt/mesh/join");
+        open(cx, &r, Some(link('B')));
+        cx.run_until_parked();
+        r.store.read_with(cx, |s, _| {
+            let flow = s.join_flow().unwrap();
+            assert_eq!(flow.text, link('A'), "the running join is not touched");
+            assert_eq!(flow.pending_link.as_deref(), Some(link('B').as_str()));
+        });
+        assert_eq!(stage(cx, &r), JoinStage::Connecting);
+        assert!(
+            r.requests.try_recv().is_err(),
+            "nothing sent for the new link"
+        );
+        reply(
+            &r,
+            &join,
+            json!({ "joined": true, "mesh_name": "studio.local" }),
+        );
+        cx.run_until_parked();
+        let _ = sent(&r);
+        // Closing the finished dialog offers the waiting link, joins nothing.
+        r.store.update(cx, |s, cx| s.close_join(cx));
+        cx.run_until_parked();
+        r.store.read_with(cx, |s, _| {
+            assert_eq!(s.join_flow().unwrap().text, link('B'));
+        });
+        assert_eq!(stage(cx, &r), JoinStage::Editing);
+        assert!(sent(&r).iter().all(|m| m["method"] != "_querymt/mesh/join"));
+    }
+
+    #[gpui_kit::test]
+    fn a_second_link_is_offered_not_applied(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        open(cx, &r, Some(link('B')));
+        cx.run_until_parked();
+        r.store.read_with(cx, |s, _| {
+            let flow = s.join_flow().unwrap();
+            assert_eq!(flow.text, link('A'), "A is still the link");
+            assert_eq!(flow.pending_link.as_deref(), Some(link('B').as_str()));
+        });
+        assert!(sent(&r).is_empty(), "nothing is joined or checked");
+        // Choosing B replaces A and previews it.
+        r.store.update(cx, |s, cx| s.use_pending_link(cx));
+        cx.run_until_parked();
+        r.store.read_with(cx, |s, _| {
+            let flow = s.join_flow().unwrap();
+            assert_eq!(flow.text, link('B'));
+            assert!(flow.pending_link.is_none());
+        });
+        assert_eq!(
+            only(&r, "_querymt/mesh/inspectInvite")["params"]["invite"],
+            link('B')
+        );
+    }
+
+    #[gpui_kit::test]
+    fn peers_appear_after_the_join(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        press_join(cx, &r);
+        let join = only(&r, "_querymt/mesh/join");
+        reply(
+            &r,
+            &join,
+            json!({ "joined": true, "mesh_name": "studio.local" }),
+        );
+        cx.run_until_parked();
+        // The re-read after the answer.
+        let status = sent(&r).remove(0);
+        reply(&r, &status, json!({ "enabled": true }));
+        cx.run_until_parked();
+        let _ = sent(&r);
+        // The agent then reports its peers and says so.
+        let generation = r
+            .store
+            .read_with(cx, |s, _| s.runtime(AGENT).unwrap().generation);
+        r.store.update(cx, |s, cx| {
+            s.on_incoming(
+                AGENT,
+                generation,
+                crate::rpc::Incoming::Notification {
+                    method: "querymt/mesh/joined".into(),
+                    params: json!({}),
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        let status = only_first(&r, "_querymt/mesh/status");
+        reply(&r, &status, json!({ "enabled": true }));
+        cx.run_until_parked();
+        let nodes = only_first(&r, "_querymt/mesh/nodes");
+        reply(
+            &r,
+            &nodes,
+            json!({ "nodes": [
+                { "id": "p1", "label": "thor" }, { "id": "p2", "label": "odin" }
+            ]}),
+        );
+        cx.run_until_parked();
+        let invites = only_first(&r, "_querymt/mesh/listInvites");
+        reply(&r, &invites, json!({ "invites": [] }));
+        cx.run_until_parked();
+        r.store.read_with(cx, |s, _| {
+            let labels: Vec<_> = s
+                .runtime(AGENT)
+                .unwrap()
+                .mesh_nodes
+                .iter()
+                .map(|n| n.label.clone())
+                .collect();
+            assert_eq!(labels, ["odin", "thor"]);
+        });
+    }
+
+    /// The first pending request, which must be `method`.
+    fn only_first(r: &Rig, method: &str) -> Value {
+        let request: Value =
+            serde_json::from_str(&r.requests.try_recv().expect("a request")).unwrap();
+        assert_eq!(request["method"], method);
+        request
+    }
+
+    #[gpui_kit::test]
+    fn leaving_sends_the_mesh_id_and_rereads(cx: &mut TestAppContext) {
+        let r = rig(cx, "qmtcode --acp --mesh", &[LEAVE], true);
+        r.store.update(cx, |s, _| {
+            s.runtime_mut_for_test(AGENT).mesh = Some(crate::store::MeshStatus {
+                enabled: true,
+                scopes: vec![
+                    crate::store::MeshScope {
+                        kind: "iroh".into(),
+                        id: "mesh-1".into(),
+                        name: None,
+                    },
+                    crate::store::MeshScope {
+                        kind: "hosted".into(),
+                        id: "own".into(),
+                        name: None,
+                    },
+                ],
+                ..Default::default()
+            });
+            s.runtime_mut_for_test(AGENT)
+                .mesh_names
+                .insert("mesh-1".into(), "studio".into());
+        });
+        assert_eq!(
+            r.store.read_with(cx, |s, _| s.joined_meshes(AGENT)),
+            [("mesh-1".to_owned(), "studio".to_owned())],
+            "only joined meshes can be left"
+        );
+        r.store
+            .update(cx, |s, cx| s.leave_mesh(AGENT, "mesh-1", cx));
+        cx.run_until_parked();
+        let leave = only(&r, "_querymt/mesh/leave");
+        assert_eq!(leave["params"], json!({ "mesh_id": "mesh-1" }));
+        reply(&r, &leave, json!({ "left": true }));
+        cx.run_until_parked();
+        assert_eq!(sent(&r)[0]["method"], "_querymt/mesh/status", "re-read");
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_leave_keeps_the_mesh_and_says_why(cx: &mut TestAppContext) {
+        let r = rig(cx, "qmtcode --acp --mesh", &[LEAVE], true);
+        r.store
+            .update(cx, |s, cx| s.leave_mesh(AGENT, "mesh-1", cx));
+        cx.run_until_parked();
+        let leave = only(&r, "_querymt/mesh/leave");
+        refuse(&r, &leave, "not allowed", None);
+        cx.run_until_parked();
+        assert!(sent(&r).is_empty(), "no re-read");
+        r.store.read_with(cx, |s, _| {
+            assert!(s.runtime(AGENT).unwrap().action_error.is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn no_leave_without_the_capability(cx: &mut TestAppContext) {
+        let r = rig(cx, "qmtcode --acp --mesh", &[INSPECT], true);
+        assert!(!r.store.read_with(cx, |s, _| s.can_leave_mesh(AGENT)));
+        r.store
+            .update(cx, |s, cx| s.leave_mesh(AGENT, "mesh-1", cx));
+        cx.run_until_parked();
+        assert!(sent(&r).is_empty(), "an older agent is not asked");
+    }
+
+    #[gpui_kit::test]
+    fn an_unknown_qmt_link_is_reported(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, Some("qmt://something/else".into()));
+        cx.run_until_parked();
+        r.store.read_with(cx, |s, _| {
+            assert_eq!(s.join_flow().unwrap().text, "qmt://something/else");
+        });
+        assert_eq!(
+            preview(cx, &r),
+            Preview::Rejected("This is not a QueryMT invite link.".into())
+        );
+        assert!(!can_join(cx, &r));
+        // Not passed to the agent, not even for a preview.
+        cx.executor().advance_clock(INSPECT_DEBOUNCE);
+        cx.run_until_parked();
+        assert!(sent(&r).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_link_before_any_agent_waits_for_one(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        r.store.update(cx, |s, _| {
+            s.runtime_mut_for_test(AGENT).state = ConnState::Connecting;
+        });
+        open(cx, &r, Some(link('A')));
+        assert!(r.store.read_with(cx, |s, _| s.join_flow().is_none()));
+        r.store.update(cx, |s, cx| {
+            s.runtime_mut_for_test(AGENT).state = ConnState::Connected;
+            s.join_after_connect(AGENT, cx);
+        });
+        cx.run_until_parked();
+        r.store.read_with(cx, |s, _| {
+            assert_eq!(s.join_flow().unwrap().text, link('A'));
+        });
+        assert_eq!(stage(cx, &r), JoinStage::Editing, "offered, not joined");
     }
 }

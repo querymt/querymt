@@ -46,10 +46,29 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
 - Pages are mostly one file each (`start.rs`, `sessions.rs`, `agents.rs`, `settings.rs`,
   `automations.rs`, `mesh.rs`, `workspaces.rs`, `setup.rs`, `inbox.rs`). Dialogs are the
   app's own centred modals. `src/ui/kit.rs` holds small shared presentational helpers.
-- The Mesh page can turn mesh on or off for the agent the app bundles (`qmtcode --acp`):
-  the button rewrites its command line and restarts it, confirming first when sessions of
-  that agent are open. Only the bundled copy and only the plain command line the app
-  writes itself; see [agent-connection.md](agent-connection.md#the-mesh-switch-of-the-bundled-agent).
+- **Mesh page** (`ui/mesh.rs`, organised around machines, not counters; OpenSpec change
+  `redesign-gpui-mesh-page`). *Mesh off*: two equal choices, `Start a mesh` (turns mesh on:
+  rewrites the bundled agent's command line and restarts it, confirming first when sessions
+  of that agent are open) and `Join a mesh` (opens the Join dialog; mesh stays off until a
+  link is joined). Only the bundled copy with the plain command line the app writes itself
+  gets the choices; for any other command line the page says mesh is set there. See
+  [agent-connection.md](agent-connection.md#the-mesh-switch-of-the-bundled-agent). *Mesh on*,
+  in order: a status card (this machine's host name, Online/Offline, the actions `Invite
+  machine` and `Join with invite`, one row per joined mesh with a menu holding `Leave mesh`
+  when the agent advertises `querymt/mesh/leave`, and a collapsible `Connection details`
+  row: peer ID with copy, transport, known peers, each relay labelled "reachable" or
+  "unreachable" in words); `Machines` (with the `Show remote sessions` switch; "No machine
+  has joined yet" when empty); `Pending invites` only while some invite can still be used
+  (a row: mesh name, uses, time left; revoke asks first and then shows a busy state;
+  selecting a row created in this app run shows its link again). Dialogs are centred modals
+  drawn by `QmtApp` and driven by the store: the Join dialog (`ui/mesh_join.rs`, a
+  projection of `JoinFlow`), the Invite dialog (`ui/mesh_invite.rs`: expiry, `Create
+  invite`, then link + QR + `Copy link`), the machine dialog (`ui/mesh_sharing.rs
+  render_machine_modal`: fixed 600x640, no animation, `Show their sessions`, the sharing
+  editor), and `MeshAction` confirmations (revoke, leave). Escape closes the top layer only
+  (`close_topmost` order: confirmations, Join, Invite, models dialog, quota editor, machine
+  dialog); closing a machine dialog keeps unsaved drafts and returns focus to its row.
+  The palette has `Join mesh…` (any page) and `Invite machine…` (mesh on only).
 - Test-only hooks for the film harness ([development.md](development.md)):
   `QmtApp::show_session_for_test` and `show_page_for_test` (opens a `Page` the way the
   sidebar does, through `go`), and `findable`, which makes the sidebar's Mesh entry

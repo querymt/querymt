@@ -102,8 +102,13 @@ pub(super) struct SharingPage {
     /// The limit editor was drawn this frame (else it closes: its peer was
     /// closed, or its limit is not shown any more).
     edit_drawn: std::cell::Cell<bool>,
-    /// The expanded peer.
+    /// The peer whose dialog is open.
     open: Option<String>,
+    /// Focus of each machine row, so closing its dialog returns to it.
+    rows: std::cell::RefCell<HashMap<String, FocusHandle>>,
+    /// A dialog was closed: the row of this peer takes the focus at the
+    /// next frame.
+    refocus: Option<String>,
     drafts: HashMap<String, GrantDraft>,
     busy: HashSet<(String, Op)>,
     errors: HashMap<(String, Op), String>,
@@ -129,6 +134,8 @@ impl SharingPage {
             epoch: 0,
             edit_drawn: std::cell::Cell::new(false),
             open: None,
+            rows: Default::default(),
+            refocus: None,
             drafts: HashMap::new(),
             busy: HashSet::new(),
             errors: HashMap::new(),
@@ -176,33 +183,70 @@ impl SharingPage {
     }
 
     /// The machine sheet shows `peer`.
-    pub(super) fn open_sheet(&mut self, peer: &str) {
+    pub(super) fn open_machine(&mut self, peer: &str) {
         self.open = Some(peer.to_owned());
     }
 
     /// A row was pressed: its sheet opens, or closes when it was open.
-    pub(super) fn toggle_sheet(&mut self, peer: &str) {
+    pub(super) fn toggle_machine(&mut self, peer: &str) {
         self.open = (self.open.as_deref() != Some(peer)).then(|| peer.to_owned());
-    }
-
-    pub(super) fn sheet_open(&self) -> bool {
-        self.open.is_some()
     }
 
     /// Escape, after the editors above it: the sheet closes. Whether it was
     /// open.
-    pub(super) fn close_sheet(&mut self) -> bool {
-        self.open.take().is_some()
+    pub(super) fn close_machine(&mut self) -> bool {
+        let open = self.open.take();
+        let closed = open.is_some();
+        if open.is_some() {
+            self.refocus = open;
+        }
+        closed
     }
 
-    /// The models dialog or a limit editor is open.
+    /// A layer of the machine dialog is open: the models dialog, a limit
+    /// editor, or the dialog itself.
     pub(super) fn editor_open(&self) -> bool {
-        self.models_modal.is_some() || self.edit.is_some()
+        self.models_modal.is_some() || self.edit.is_some() || self.open.is_some()
     }
 
-    /// Escape: close the model picker, else the limit editor.
+    /// Escape closes the topmost layer only (design D6): the models dialog,
+    /// else the limit editor, else the machine dialog. A draft survives.
     pub(super) fn close_editor(&mut self) -> bool {
-        self.models_modal.take().is_some() || self.edit.take().is_some()
+        self.models_modal.take().is_some() || self.edit.take().is_some() || self.close_machine()
+    }
+
+    /// The dialog of a machine was closed: its row takes the focus back,
+    /// when that row is still listed (`listed`). Shared by both lists.
+    pub(super) fn restore_row_focus(
+        &mut self,
+        listed: impl Fn(&str) -> bool,
+        window: &mut Window,
+        cx: &mut Context<QmtApp>,
+    ) {
+        if let Some(peer) = self.refocus.take()
+            && listed(&peer)
+        {
+            self.row_focus(&peer, cx).focus(window, cx);
+        }
+    }
+
+    /// The focus handle of the row of `peer`.
+    pub(super) fn row_focus(&self, peer: &str, cx: &mut Context<QmtApp>) -> FocusHandle {
+        self.rows
+            .borrow_mut()
+            .entry(peer.to_owned())
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_for_test(&self) -> Option<String> {
+        self.open.clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn row_focus_for_test(&self, peer: &str, cx: &mut Context<QmtApp>) -> FocusHandle {
+        self.row_focus(peer, cx)
     }
 
     /// Follow what `agent` now has saved: drafts rebase or show a change
@@ -680,6 +724,9 @@ impl QmtApp {
             .collect();
         let sharing_map = rt.sharing.clone();
         self.sharing.sync(agent, &sharing_map);
+        // The dialog of a machine was closed: its row takes the focus back.
+        self.sharing
+            .restore_row_focus(|id| peers.iter().any(|p| p.id == id), _window, cx);
 
         if peers.is_empty() {
             self.sharing.edit = None;
@@ -687,7 +734,8 @@ impl QmtApp {
                 .p_4()
                 .text_sm()
                 .text_color(p.muted)
-                .child("No peers yet. Invite a machine to join this mesh, then choose what it may use here.")
+                .debug_selector(|| "mesh-no-machines".into())
+                .child("No machine has joined yet. Invite one, or join another mesh with an invite link.")
                 .into_any_element();
         }
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -751,8 +799,14 @@ impl QmtApp {
         };
         let id = peer.id.clone();
         let a = agent.to_string();
+        let row_focus = self.sharing.row_focus(&peer.id, cx);
         kit::card_row(first, p)
             .id(kit::keyed("peer", peer.id.clone()))
+            .track_focus(&row_focus)
+            .debug_selector({
+                let id = peer.id.clone();
+                move || format!("peer-row-{id}")
+            })
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .when(open, |el| el.bg(hover))
@@ -782,15 +836,24 @@ impl QmtApp {
                             .gap_2()
                             .flex_wrap()
                             .child(div().text_sm().font_semibold().child(peer.name.clone()))
-                            .child(if !peer.online {
-                                kit::icon_chip(IconName::WifiOff, "Offline", p)
-                            } else if peer.active_sessions > 0 {
-                                kit::tone_chip(
-                                    format!("{} active", peer.active_sessions),
-                                    p.success,
-                                )
-                            } else {
-                                kit::chip("idle", p)
+                            .child({
+                                let (state, chip) = if !peer.online {
+                                    ("offline", kit::icon_chip(IconName::WifiOff, "Offline", p))
+                                } else if peer.active_sessions > 0 {
+                                    (
+                                        "active",
+                                        kit::tone_chip(
+                                            format!("{} active", peer.active_sessions),
+                                            p.success,
+                                        ),
+                                    )
+                                } else {
+                                    ("idle", kit::chip("idle", p))
+                                };
+                                let id = peer.id.clone();
+                                div()
+                                    .debug_selector(move || format!("peer-{state}-{id}"))
+                                    .child(chip)
                             })
                             // What the peer may use here (You → peer), led by
                             // the same arrow as that direction.
@@ -825,7 +888,16 @@ impl QmtApp {
                                         })
                                 })
                             })
-                            .when(unsaved, |el| el.child(kit::chip("Unsaved changes", p))),
+                            .when(unsaved, |el| {
+                                el.child(
+                                    div()
+                                        .debug_selector({
+                                            let id = peer.id.clone();
+                                            move || format!("peer-unsaved-{id}")
+                                        })
+                                        .child(kit::chip("Unsaved changes", p)),
+                                )
+                            }),
                     )
                     .child(
                         h_flex()
@@ -910,23 +982,36 @@ impl QmtApp {
                     .flex_1()
                     .min_w_0()
                     .child(div().text_sm().font_semibold().child("Show their sessions"))
-                    .child(div().text_xs().text_color(p.muted).child(if show_remote {
-                        format!("Sessions of {} appear in Sessions.", peer.name)
-                    } else {
-                        "Turn on Show remote sessions first.".to_string()
-                    })),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .when(!show_remote, |el| {
+                                el.debug_selector(|| "machine-sessions-disabled-reason".into())
+                            })
+                            .child(if show_remote {
+                                format!("Sessions of {} appear in Sessions.", peer.name)
+                            } else {
+                                "Turn on Show remote sessions first.".to_string()
+                            }),
+                    ),
             )
             .child(
-                Switch::new("sheet-include")
-                    .when(show_remote, |s| s.cursor_pointer())
-                    .checked(included)
-                    .small()
-                    .disabled(!show_remote)
-                    .on_click(cx.listener(move |this, v: &bool, _, cx| {
-                        let v = *v;
-                        this.store
-                            .update(cx, |s, cx| s.set_remote_session_peer(&include_id, v, cx));
-                    })),
+                div()
+                    .debug_selector(|| "machine-show-sessions".into())
+                    .child(
+                        Switch::new("sheet-include")
+                            .when(show_remote, |s| s.cursor_pointer())
+                            .checked(included)
+                            .small()
+                            .disabled(!show_remote)
+                            .on_click(cx.listener(move |this, v: &bool, _, cx| {
+                                let v = *v;
+                                this.store.update(cx, |s, cx| {
+                                    s.set_remote_session_peer(&include_id, v, cx)
+                                });
+                            })),
+                    ),
             );
 
         let body = if managed {
@@ -949,6 +1034,7 @@ impl QmtApp {
 
         let name = peer.name.clone();
         let card = v_flex()
+            .debug_selector(|| "machine-dialog".into())
             .w(px(MODAL_W))
             // Fixed height, so choosing Custom (which adds controls) does not
             // grow the card and move it: the body scrolls instead.
@@ -990,7 +1076,7 @@ impl QmtApp {
                     .child(
                         kit::flat_icon_btn("machine-modal-close", IconName::X, "Close", &p)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.sharing.close_sheet();
+                                this.sharing.close_machine();
                                 cx.notify();
                             })),
                     ),
@@ -3561,5 +3647,214 @@ mod tests {
         let mut early = Hold::new(2);
         assert!(!early.follow(Some(&quota(10, 0, "d1")), 1));
         assert!(early.follow(Some(&quota(10, 0, "d1")), 2));
+    }
+
+    // ---- the machine dialog (redesign-gpui-mesh-page 4.1, 4.2)
+
+    fn bounds(
+        h: &Harness,
+        cx: &mut gpui_kit::TestAppContext,
+        id: &'static str,
+    ) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        gpui_kit::VisualTestContext::from_window(h.handle, cx).debug_bounds(id)
+    }
+
+    fn close_top(h: &Harness, cx: &mut gpui_kit::TestAppContext) -> bool {
+        cx.update(|cx| h.app.update(cx, |app, cx| app.close_topmost(cx)))
+    }
+
+    /// The page with the machine dialog closed (the harness opens it).
+    fn closed(h: &Harness, cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| h.app.update(cx, |app, _| app.sharing.open = None));
+        h.render(cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_machine_opens_in_a_dialog_and_escape_returns_focus(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let h = harness(cx);
+        closed(&h, cx);
+        assert!(bounds(&h, cx, "machine-dialog").is_none());
+        let row = bounds(&h, cx, "peer-row-peer-a-id").expect("the machine's row");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(h.handle, cx);
+        vcx.simulate_click(row.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        h.render(cx);
+        // The dialog is over the page; the list keeps its row.
+        assert!(bounds(&h, cx, "machine-dialog").is_some());
+        assert!(bounds(&h, cx, "peer-row-peer-a-id").is_some());
+        assert!(close_top(&h, cx), "Escape closes the dialog");
+        h.render(cx);
+        assert!(bounds(&h, cx, "machine-dialog").is_none());
+        assert!(bounds(&h, cx, "peer-row-peer-a-id").is_some());
+        let focused = cx
+            .update_window(h.handle, |_, window, cx| {
+                h.app.update(cx, |app, cx| {
+                    app.sharing
+                        .row_focus_for_test("peer-a-id", cx)
+                        .is_focused(window)
+                })
+            })
+            .unwrap();
+        assert!(focused, "focus is back on the row");
+    }
+
+    #[gpui_kit::test]
+    fn a_plain_machine_row_gets_the_focus_back(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let h = harness(cx);
+        // An agent without mesh access v1: the plain list.
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, _| {
+                    let rt = s.runtime_mut_for_test("test-agent");
+                    rt.capabilities = Some(json!({ "features": { "mesh": true } }));
+                    if !rt.mesh_nodes.iter().any(|n| n.id == "peer-a-id") {
+                        rt.mesh_nodes.push(crate::store::MeshNode {
+                            id: "peer-a-id".into(),
+                            label: "thor".into(),
+                            active_sessions: 0,
+                            capabilities: Vec::new(),
+                            transport: String::new(),
+                        });
+                    }
+                });
+                app.sharing.open_machine("peer-a-id");
+            })
+        });
+        h.render(cx);
+        assert!(close_top(&h, cx), "Escape closes the dialog");
+        h.render(cx);
+        let focused = cx
+            .update_window(h.handle, |_, window, cx| {
+                h.app.update(cx, |app, cx| {
+                    app.sharing
+                        .row_focus_for_test("peer-a-id", cx)
+                        .is_focused(window)
+                })
+            })
+            .unwrap();
+        assert!(focused, "focus is back on the plain row");
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_only_the_top_layer(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update(|cx| {
+            h.app.update(cx, |app, _| {
+                app.mesh_action = Some(super::super::mesh::MeshAction::Revoke {
+                    agent: "test-agent".into(),
+                    invite_id: "i1".into(),
+                    name: "studio.local".into(),
+                });
+                app.sharing.models_modal = Some(("peer-a-id".into(), "codex".into()));
+            })
+        });
+        let open = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| h.app.read(cx).sharing.open.is_some())
+        };
+        // The confirmation closes first, and only it.
+        assert!(close_top(&h, cx));
+        assert!(cx.update(|cx| h.app.read(cx).mesh_action.is_none()));
+        assert!(open(cx) && cx.update(|cx| h.app.read(cx).sharing.models_modal.is_some()));
+        // Then the models dialog, then the machine dialog.
+        assert!(close_top(&h, cx));
+        assert!(cx.update(|cx| h.app.read(cx).sharing.models_modal.is_none()));
+        assert!(open(cx));
+        assert!(close_top(&h, cx));
+        assert!(!open(cx));
+    }
+
+    #[gpui_kit::test]
+    fn show_their_sessions_includes_the_peer(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.store
+                    .update(cx, |s, cx| s.set_show_remote_sessions(true, cx))
+            })
+        });
+        h.render(cx);
+        assert!(bounds(&h, cx, "machine-sessions-disabled-reason").is_none());
+        let switch = bounds(&h, cx, "machine-show-sessions").expect("the switch");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(h.handle, cx);
+        vcx.simulate_click(switch.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        let included = cx.update(|cx| {
+            h.app
+                .read(cx)
+                .store
+                .read(cx)
+                .prefs
+                .remote_session_peers
+                .contains(&"peer-a-id".to_string())
+        });
+        assert!(included);
+    }
+
+    #[gpui_kit::test]
+    fn their_sessions_switch_says_why_it_is_disabled(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.store
+                    .update(cx, |s, cx| s.set_show_remote_sessions(false, cx))
+            })
+        });
+        h.render(cx);
+        assert!(bounds(&h, cx, "machine-sessions-disabled-reason").is_some());
+        let switch = bounds(&h, cx, "machine-show-sessions").expect("the switch");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(h.handle, cx);
+        vcx.simulate_click(switch.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        let included = cx.update(|cx| {
+            h.app
+                .read(cx)
+                .store
+                .read(cx)
+                .prefs
+                .remote_session_peers
+                .is_empty()
+        });
+        assert!(included, "a disabled switch changes nothing");
+    }
+
+    #[gpui_kit::test]
+    fn an_unsaved_draft_survives_closing_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.edit_draft("peer-a-id", cx, |d| d.set_mode("full"));
+            })
+        });
+        h.render(cx);
+        assert!(close_top(&h, cx));
+        h.render(cx);
+        assert!(bounds(&h, cx, "machine-dialog").is_none());
+        assert!(cx.update(|cx| h.app.read(cx).sharing.drafts.contains_key("peer-a-id")));
+        assert!(
+            bounds(&h, cx, "peer-unsaved-peer-a-id").is_some(),
+            "the row says it has unsaved changes"
+        );
+        // Reopened: the draft is still there.
+        cx.update(|cx| {
+            h.app
+                .update(cx, |app, _| app.sharing.open_machine("peer-a-id"))
+        });
+        h.render(cx);
+        assert!(cx.update(|cx| h.app.read(cx).sharing.drafts["peer-a-id"].can_save()));
+    }
+
+    #[gpui_kit::test]
+    fn choosing_custom_does_not_move_the_machine_dialog(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        let before = bounds(&h, cx, "machine-dialog").expect("the dialog");
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.edit_draft("peer-a-id", cx, |d| d.set_mode("custom"));
+            })
+        });
+        h.render(cx);
+        assert_eq!(bounds(&h, cx, "machine-dialog"), Some(before));
     }
 }

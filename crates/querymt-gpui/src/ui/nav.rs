@@ -668,7 +668,6 @@ impl QmtApp {
             || self.automation_overlay_open()
             || (self.page == Page::Settings && self.method_menu.is_some())
             || (self.page == Page::Mesh && self.sharing.editor_open())
-            || (self.page == Page::Mesh && self.sharing.sheet_open())
     }
 
     /// Give up on a session still to be opened: going elsewhere is a new

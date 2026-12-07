@@ -40,7 +40,9 @@ read the store and hold open sessions.
 5. **UI** (`src/ui/*.rs`): `QmtApp` root view with pages, and `SessionPane`, the one
    session surface reused by the main window and the quick panel. See [ui.md](ui.md).
 6. **Quick panel** (`src/quick/`, native only): floating HUD chat summoned by a global
-   shortcut, tray icon, single-instance socket. See [quick-panel.md](quick-panel.md).
+   shortcut, tray icon, single-instance socket, and `qmt://` invite links delivered to the
+   running app (the Join dialog; see [agent-connection.md](agent-connection.md) for the flow).
+   See [quick-panel.md](quick-panel.md).
 
 Beside the stack: **theme and typography** (`src/theme/`, see [ui.md](ui.md)), and
 **self-update** (`src/update/`, `src/store/updates.rs`, `src/ui/updates.rs`, native only;

@@ -72,6 +72,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <!-- qmt:// invite links open the app (redesign-gpui-mesh-page). -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>QueryMT invite link</string>
+      <key>CFBundleURLSchemes</key>
+      <array><string>qmt</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST

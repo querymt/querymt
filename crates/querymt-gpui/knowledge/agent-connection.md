@@ -179,6 +179,51 @@ agent lose their live connection, so the page confirms the restart first
 (`open_session_count`, `ui/mesh.rs` → the dialog in `ui/agents.rs`). Native only: the
 browser starts no processes.
 
+## Joining and leaving a mesh
+
+`store/mesh_join.rs` owns the join flow of the Mesh page, the palette and `qmt://` links
+(OpenSpec change `redesign-gpui-mesh-page`). `AgentsStore::join: Option<JoinFlow>` is the
+whole state; the Join dialog (`ui/mesh_join.rs`) only projects it, so the flow survives the
+agent restart and page changes. `JoinFlow { agent, text, preview, stage, pending_link,
+restarted }`; `JoinStage::{Editing, ConfirmRestart { sessions }, Restarting, Connecting,
+Joined(Joined), Failed(JoinFailure)}`; `Preview::{Idle, Checking, Ready(InvitePreview),
+Rejected, Blind}`; `JoinFailure::{InviterUnreachable, InviteInvalid, InviteExpired,
+MeshNotRunning, TimedOut, Other(message)}`.
+
+- `open_join(link)` opens the flow on the primary agent. A link that arrives while another
+  is edited or joined is held as `pending_link` (`use_pending_link` / `keep_current_link`
+  choose); nothing is joined without `start_join`.
+- `set_join_text` (typing) checks `looks_like_invite` first (`qmt://mesh/join/…` or a bare
+  token of 40+ URL-safe characters), then waits `INSPECT_DEBOUNCE` (300 ms) and calls
+  `_querymt/mesh/inspectInvite` `{ invite }`. A link handed over whole (clipboard, `qmt://`)
+  is checked at once. The answer fields are `mesh_name`, `inviter_peer_id`, `expires_at`,
+  `expired`, `already_joined`. **Older agent**: when `querymt/mesh/inspectInvite` is not in
+  `supports_method`, an invite-shaped link is `Preview::Blind` and joins without details.
+- `start_join`: mesh on sends `_querymt/mesh/join` `{ invite }` (stage `Connecting`, 45 s
+  `JOIN_TIMEOUT` → `TimedOut`). Mesh off on the bundled agent goes through
+  `set_mesh_enabled(.., true)` (design D2): `ConfirmRestart` when sessions are open, then
+  `Restarting`; `join_after_connect` (end of `connect`) sends the join once the agent is
+  back with `features.mesh`. A custom command line fails with a message instead.
+- Failures are read from the error's `data.reason` (`inviter_unreachable`,
+  `invite_revoked`/`invite_consumed`, `invite_expired`, `mesh_not_running`, `other`) with
+  `JoinFailure::from_error`; an **older agent** that sends only a message is classified by
+  its words (`classify`). `InviteInvalid` and `InviteExpired` are not retryable.
+- On success the flow stores the mesh name by id (`AgentRuntime::mesh_names`) and calls
+  `refresh_extras`; `querymt/mesh/joined` re-reads the mesh too (`mesh_live.rs`), so the
+  Machines list fills without a manual refresh.
+- **Leave**: `joined_meshes(agent)` lists the `iroh` scopes of `MeshStatus::scopes`
+  (`querymt/mesh/status` `scopes: [{ kind, id }]`); `can_leave_mesh` is true only when
+  `querymt/mesh/leave` is advertised (an **older agent** gets no `Leave mesh`).
+  `leave_mesh(agent, mesh_id)` sends `_querymt/mesh/leave` `{ mesh_id }` and re-reads; a
+  failure goes to `action_error` and the mesh stays.
+- **Invites**: `create_invite_here` sends `{ ttl, max_uses: 1, mesh_name: <hostname> }`.
+  Its failure is `AgentRuntime::invite_error` (the Invite dialog), not `action_error` (the
+  page banner). `invite_links` keeps the link of each invite created in this app session
+  so a pending row can show it again (`show_invite_link`).
+
+Tests use `rpc_for_test` (the fake connector: requests arrive on a channel, answers go
+through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllable clock.
+
 ## Files
 
 | File | Purpose |
@@ -193,6 +238,7 @@ browser starts no processes.
 | `../src/store/plans.rs` | Plans (todo lists) of listed sessions without opening them. |
 | `../src/store/pins.rs` | Live pin changes from other clients. |
 | `../src/store/mesh_live.rs` | Mesh join/peer-expired handling. |
+| `../src/store/mesh_join.rs` | The `JoinFlow` state machine (preview, restart, join, failures), `leave_mesh` and the joined-mesh list. |
 | `../src/store/mesh_toggle.rs` | The Mesh page's mesh switch of the bundled agent: `--mesh` in the command line, and the restart it needs. |
 | `../src/store/mcp_notice.rs` | MCP servers a session had to skip, with the agent's `kind` (sign-in missing, connect failed, remote session). |
 | `../src/store/mcp_servers.rs` | The user's saved MCP servers, the agent's connectors, the servers attached to each session, and the `McpSnapshot` an open session builds its `mcpServers` from. See [mcp-servers.md](mcp-servers.md). |

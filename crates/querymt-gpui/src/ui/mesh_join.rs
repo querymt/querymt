@@ -83,6 +83,9 @@ fn failure_text(failure: &JoinFailure, name: &str) -> String {
         JoinFailure::TimedOut => {
             format!("{name} did not answer. Check that it is online, then try again.")
         }
+        JoinFailure::MeshNotRunning => {
+            "Mesh is not running on this agent. Turn it on, then try again.".to_string()
+        }
         JoinFailure::Other(message) => message.clone(),
     }
 }
@@ -95,6 +98,17 @@ impl QmtApp {
 
     /// Escape: close the dialog. Whether it was open.
     pub(super) fn close_join_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        // The restart question is the top layer: Escape answers "no" and
+        // the dialog stays with its link.
+        let confirming = self
+            .store
+            .read(cx)
+            .join_flow()
+            .is_some_and(|f| matches!(f.stage, JoinStage::ConfirmRestart { .. }));
+        if confirming {
+            self.store.update(cx, |s, cx| s.cancel_join_restart(cx));
+            return true;
+        }
         self.store.update(cx, |s, cx| s.close_join(cx))
     }
 
@@ -131,7 +145,7 @@ impl QmtApp {
         });
         self.go(Page::Mesh, cx);
         if !inviter.is_empty() {
-            self.sharing.open_sheet(&inviter);
+            self.sharing.open_machine(&inviter);
         }
         cx.notify();
     }
@@ -149,12 +163,19 @@ impl QmtApp {
         let (preview, stage) = (flow.preview.clone(), flow.stage.clone());
         let inviter_name = flow.inviter_name();
         let restarted = flow.restarted;
+        let pending_link = flow.pending_link.clone();
         let can_join = flow.can_join();
         let agent_name = store
             .config(&agent)
             .map_or_else(|| "the agent".to_string(), |c| c.name.clone());
         let rt = store.runtime(&agent);
         let mesh_on = rt.is_some_and(|rt| rt.feature("mesh"));
+        // Only the bundled agent restarts with mesh from here (never in the
+        // browser, which starts no processes).
+        #[cfg(not(target_family = "wasm"))]
+        let can_restart = store.mesh_switch_state(&agent) == Some(false);
+        #[cfg(target_family = "wasm")]
+        let can_restart = false;
         let hostname = rt
             .and_then(|rt| rt.mesh.as_ref())
             .and_then(|m| m.hostname.clone());
@@ -258,6 +279,22 @@ impl QmtApp {
                 let card = card
                     .child(div().text_lg().font_semibold().child(title))
                     .child(steps);
+                // `Start without mesh` after a restart that failed (native only:
+                // the browser restarts nothing).
+                #[cfg(not(target_family = "wasm"))]
+                let undo = Some({
+                    let agent = agent.clone();
+                    kit::button("join-restart-undo")
+                        .label("Start without mesh")
+                        .debug_selector(|| "join-restart-undo".into())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_join_dialog(cx);
+                            this.store
+                                .update(cx, |s, cx| s.set_mesh_enabled(&agent, false, cx));
+                        }))
+                });
+                #[cfg(target_family = "wasm")]
+                let undo: Option<Div> = None;
                 if let Some(reason) = restart_failure {
                     card.child(
                         div()
@@ -274,6 +311,7 @@ impl QmtApp {
                                     this.close_join_dialog(cx);
                                 }),
                             ))
+                            .children(undo)
                             .child(
                                 kit::button("join-retry")
                                     .primary()
@@ -296,6 +334,7 @@ impl QmtApp {
                             .child(findable_button(
                                 "join-next-access-target",
                                 kit::button("join-next-access")
+                                    .debug_selector(|| "join-next-access".into())
                                     .label("Choose what they can use")
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.join_next(false, cx)),
@@ -304,6 +343,7 @@ impl QmtApp {
                             .child(findable_button(
                                 "join-next-sessions-target",
                                 kit::button("join-next-sessions")
+                                    .debug_selector(|| "join-next-sessions".into())
                                     .primary()
                                     .label("Show their sessions")
                                     .on_click(
@@ -372,6 +412,7 @@ impl QmtApp {
                         };
                         Some(
                             v_flex()
+                                .debug_selector(|| "join-preview".into())
                                 .gap_2()
                                 .p_3()
                                 .rounded(px(10.))
@@ -429,19 +470,60 @@ impl QmtApp {
                         .child(Input::new(&self.join_input)),
                 )
                 .children(preview_view)
+                .children(pending_link.map(|new| {
+                    let (_, surface) = kit::subtle(&p);
+                    let mono = kit::mono_family(cx);
+                    let shown = |label: &'static str, text: String| {
+                        v_flex().gap_0p5().child(div().text_xs().text_color(p.muted).child(label)).child(
+                            div()
+                                .text_xs()
+                                .font_family(mono.clone())
+                                .truncate()
+                                .child(text),
+                        )
+                    };
+                    v_flex()
+                        .gap_2()
+                        .p_3()
+                        .rounded(px(10.))
+                        .bg(surface)
+                        .debug_selector(|| "join-pending-link".into())
+                        .child(div().text_sm().font_medium().child("Another invite link arrived"))
+                        .child(shown("In the field", text.clone()))
+                        .child(shown("New", new))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(kit::button("join-keep-link").label("Keep current").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.store.update(cx, |s, cx| s.keep_current_link(cx));
+                                    }),
+                                ))
+                                .child(kit::button("join-use-new-link").label("Use the new link").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.store.update(cx, |s, cx| s.use_pending_link(cx));
+                                    }),
+                                )),
+                        )
+                }))
                 .children(failure.as_ref().map(|f| {
                     h_flex()
                         .gap_2()
                         .items_start()
                         .text_sm()
                         .text_color(p.danger)
+                        .debug_selector(|| "join-failure".into())
                         .child(kit::icon(IconName::CircleAlert, 15., p.danger))
                         .child(div().flex_1().min_w_0().child(failure_text(f, &inviter_name)))
                 }))
                 .when(!mesh_on && !already, |el| {
-                    el.child(div().text_xs().text_color(p.dim).child(format!(
-                        "Mesh is off on this machine. Joining turns it on and restarts {agent_name}."
-                    )))
+                    el.child(div().text_xs().text_color(p.dim).child(if can_restart {
+                        format!(
+                            "Mesh is off on this machine. Joining turns it on and restarts {agent_name}."
+                        )
+                    } else {
+                        format!("Mesh is off on {agent_name}. Turn it on where it runs, then join.")
+                    }))
                 })
                 .child(
                     h_flex()
@@ -467,6 +549,7 @@ impl QmtApp {
                             findable_button(
                                 "join-submit-target",
                                 kit::button("join-submit")
+                                    .debug_selector(|| "join-submit".into())
                                     .primary()
                                     .label(join_label)
                                     .disabled(!can_join)
@@ -480,5 +563,278 @@ impl QmtApp {
         };
         let _ = busy;
         Some(self.centered(modal_scrim("scrim-join", radii, &p), card, cx))
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AnyWindowHandle, AppContext as _, ClipboardItem, Entity, TestAppContext};
+    use serde_json::{Value, json};
+
+    use super::super::{Page, QmtApp};
+    use crate::store::MeshStatus;
+    use crate::store::mesh_join::{JoinStage, LINK_PREFIX};
+
+    const PEER: &str = "peer-a-id";
+
+    struct Rig {
+        handle: AnyWindowHandle,
+        app: Entity<QmtApp>,
+        rpc: std::rc::Rc<crate::rpc::RpcClient>,
+        requests: async_channel::Receiver<String>,
+    }
+
+    fn link() -> String {
+        format!("{LINK_PREFIX}{}", "A".repeat(48))
+    }
+
+    /// The Sessions page of a mesh-on agent that can preview invites.
+    fn rig(cx: &mut TestAppContext) -> Rig {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(crate::theme::Appearance::builtin(true), cx);
+        });
+        let mut store = crate::store::automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test("test-agent");
+        let rt = store.runtime_mut_for_test("test-agent");
+        rt.state = crate::store::ConnState::Connected;
+        rt.capabilities = Some(json!({
+            "features": { "mesh": true },
+            "methods": [crate::store::mesh_join::INSPECT],
+        }));
+        rt.mesh = Some(MeshStatus {
+            enabled: true,
+            hostname: Some("studio.local".into()),
+            ..Default::default()
+        });
+        let (handle, app) = cx.update(|cx| {
+            let store = cx.new(|_| store);
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| QmtApp::new(store, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            app.update(cx, |app, cx| app.go(Page::Sessions, cx));
+            window.render_frame(cx);
+        })
+        .unwrap();
+        Rig {
+            handle,
+            app,
+            rpc,
+            requests,
+        }
+    }
+
+    fn render(cx: &mut TestAppContext, r: &Rig) {
+        cx.run_until_parked();
+        cx.update_window(r.handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    }
+
+    fn drawn(cx: &mut TestAppContext, r: &Rig, id: &'static str) -> bool {
+        gpui_kit::VisualTestContext::from_window(r.handle, cx)
+            .debug_bounds(id)
+            .is_some()
+    }
+
+    fn click(cx: &mut TestAppContext, r: &Rig, id: &'static str) {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(r.handle, cx);
+        let at = vcx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} is drawn"))
+            .center();
+        vcx.simulate_click(at, gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.render_frame(cx));
+    }
+
+    fn requests(r: &Rig) -> Vec<Value> {
+        std::iter::from_fn(|| r.requests.try_recv().ok())
+            .map(|m| serde_json::from_str(&m).unwrap())
+            .filter(|m: &Value| {
+                m["method"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("mesh/inspect") || m.contains("mesh/join"))
+            })
+            .collect()
+    }
+
+    fn reply(cx: &mut TestAppContext, r: &Rig, request: &Value, result: Value) {
+        r.rpc
+            .handle(&json!({ "id": request["id"], "result": result }).to_string());
+        render(cx, r);
+    }
+
+    fn stage(cx: &mut TestAppContext, r: &Rig) -> Option<JoinStage> {
+        cx.update(|cx| {
+            r.app
+                .read(cx)
+                .store
+                .read(cx)
+                .join_flow()
+                .map(|f| f.stage.clone())
+        })
+    }
+
+    fn preview_reply() -> Value {
+        json!({ "mesh_name": "studio.local", "inviter_peer_id": PEER,
+                "expires_at": 0, "expired": false, "already_joined": false })
+    }
+
+    /// Open the dialog from the clipboard, preview answered.
+    fn previewed(cx: &mut TestAppContext) -> Rig {
+        let r = rig(cx);
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(link())));
+        cx.update(|cx| r.app.update(cx, |app, cx| app.open_join_dialog(cx)));
+        render(cx, &r);
+        let asked = requests(&r);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["method"], "_querymt/mesh/inspectInvite");
+        reply(cx, &r, &asked[0], preview_reply());
+        r
+    }
+
+    #[gpui_kit::test]
+    fn mesh_join_a_clipboard_link_is_offered_not_used(cx: &mut TestAppContext) {
+        let r = previewed(cx);
+        let text = cx.update(|cx| {
+            r.app
+                .read(cx)
+                .store
+                .read(cx)
+                .join_flow()
+                .map(|f| f.text.clone())
+        });
+        assert_eq!(
+            text.as_deref(),
+            Some(link().as_str()),
+            "the field holds the link"
+        );
+        assert!(
+            drawn(cx, &r, "join-preview"),
+            "mesh name, inviter and expiry"
+        );
+        assert_eq!(stage(cx, &r), Some(JoinStage::Editing));
+        assert!(requests(&r).is_empty(), "no join request has been sent");
+    }
+
+    #[gpui_kit::test]
+    fn mesh_join_enter_joins_like_the_button(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::InputEvent;
+        let r = previewed(cx);
+        // Enter in the field is the same path as pressing `Join`.
+        cx.update(|cx| {
+            r.app.update(cx, |app, cx| {
+                app.join_input.update(cx, |_, cx| {
+                    cx.emit(InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    })
+                })
+            })
+        });
+        render(cx, &r);
+        assert_eq!(stage(cx, &r), Some(JoinStage::Connecting));
+        let sent = requests(&r);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["method"], "_querymt/mesh/join");
+        assert_eq!(sent[0]["params"]["invite"], link());
+    }
+
+    #[gpui_kit::test]
+    fn mesh_join_escape_answers_the_restart_question_first(cx: &mut TestAppContext) {
+        let r = previewed(cx);
+        cx.update(|cx| {
+            r.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| {
+                    if let Some(flow) = s.join.as_mut() {
+                        flow.stage = JoinStage::ConfirmRestart { sessions: 2 };
+                    }
+                    cx.notify();
+                })
+            })
+        });
+        // The question closes; the dialog stays with its link.
+        assert!(cx.update(|cx| r.app.update(cx, |app, cx| app.close_topmost(cx))));
+        assert_eq!(stage(cx, &r), Some(JoinStage::Editing));
+        // Then the dialog itself.
+        assert!(cx.update(|cx| r.app.update(cx, |app, cx| app.close_topmost(cx))));
+        assert_eq!(stage(cx, &r), None);
+    }
+
+    #[gpui_kit::test]
+    fn mesh_join_the_next_step_opens_the_inviter_dialog(cx: &mut TestAppContext) {
+        let r = previewed(cx);
+        click(cx, &r, "join-submit");
+        let join = requests(&r).remove(0);
+        reply(
+            cx,
+            &r,
+            &join,
+            json!({ "joined": true, "mesh_name": "studio.local", "inviter_peer_id": PEER }),
+        );
+        assert!(drawn(cx, &r, "join-next-access"));
+        assert!(drawn(cx, &r, "join-next-sessions"));
+        click(cx, &r, "join-next-access");
+        assert_eq!(cx.update(|cx| r.app.read(cx).page), Page::Mesh);
+        assert_eq!(
+            cx.update(|cx| r.app.read(cx).sharing.open_for_test()),
+            Some(PEER.to_string()),
+            "the inviter's dialog is open"
+        );
+        assert_eq!(stage(cx, &r), None, "the Join dialog is closed");
+    }
+
+    /// The web build has no mesh switch (`mesh_switch` unavailable): a pasted
+    /// link is previewed and joined as in the native app.
+    #[gpui_kit::test]
+    fn mesh_join_the_web_build_joins_a_pasted_link(cx: &mut TestAppContext) {
+        let r = rig(cx);
+        cx.update(|cx| {
+            r.app.read(cx).store.clone().update(cx, |s, _| {
+                s.mesh_switch = crate::store::mesh_toggle::MeshSwitch::new(false);
+            })
+        });
+        // Pasted, not offered from the clipboard.
+        cx.update(|cx| r.app.update(cx, |app, cx| app.open_join_dialog(cx)));
+        cx.update(|cx| {
+            r.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| s.set_join_text(link(), cx))
+            })
+        });
+        cx.executor()
+            .advance_clock(crate::store::mesh_join::INSPECT_DEBOUNCE);
+        render(cx, &r);
+        let asked = requests(&r);
+        assert_eq!(asked[0]["method"], "_querymt/mesh/inspectInvite");
+        reply(cx, &r, &asked[0], preview_reply());
+        assert!(drawn(cx, &r, "join-preview"));
+        click(cx, &r, "join-submit");
+        let sent = requests(&r);
+        assert_eq!(
+            sent[0]["method"], "_querymt/mesh/join",
+            "no restart in between"
+        );
+        assert_eq!(stage(cx, &r), Some(JoinStage::Connecting));
+    }
+
+    #[gpui_kit::test]
+    fn mesh_join_a_failure_keeps_the_link_and_offers_try_again(cx: &mut TestAppContext) {
+        let r = previewed(cx);
+        click(cx, &r, "join-submit");
+        let join = requests(&r).remove(0);
+        r.rpc.handle(
+            &json!({ "id": join["id"], "error": { "code": -32000, "message": "dial failed",
+                "data": { "reason": "inviter_unreachable" } } })
+            .to_string(),
+        );
+        render(cx, &r);
+        assert!(drawn(cx, &r, "join-failure"));
+        assert!(drawn(cx, &r, "join-submit"), "Try again is the same button");
+        click(cx, &r, "join-submit");
+        assert_eq!(requests(&r)[0]["params"]["invite"], link());
     }
 }

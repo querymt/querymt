@@ -164,6 +164,20 @@ pub(super) struct MeshCfg {
     /// providers to choose from.
     #[serde(default)]
     pub share: Option<MeshShareCfg>,
+    /// Meshes this machine already joined (`scopes` of the status). With
+    /// any, or with an `invite`, the agent advertises `querymt/mesh/leave`
+    /// and answers it.
+    #[serde(default)]
+    pub joined: Vec<JoinedMeshCfg>,
+}
+
+/// A mesh this machine joined, as the status lists it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct JoinedMeshCfg {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// What an agent with mesh access offers to share.
@@ -1121,6 +1135,43 @@ end = true
         let mesh = r.scene.world.mesh.expect("mesh");
         assert_eq!(mesh.restart_delay, 1.5);
         assert_eq!(mesh.nodes[0].transport, "iroh");
+    }
+
+    /// The keys of the join, invite, share and leave scripts parse, with
+    /// their defaults, and a typo in them is refused.
+    #[test]
+    fn the_mesh_join_invite_share_and_leave_keys_parse() {
+        let end = "[[step]]\nat = 1.0\nend = true";
+        let r = parse(
+            &with_steps(&format!(
+                "[world]\nclipboard = \"qmt://mesh/join/ABCDEFGH\"\nprocess = \"qmtcode --acp\"\n\
+                 [world.mesh]\ncreated_url = \"qmt://mesh/join/NEWNEWNEW\"\n\
+                 joined = [{{ id = \"m1\", name = \"studio\" }}]\n\
+                 invites = [{{ id = \"i1\", mesh_name = \"studio.local\" }}]\n\
+                 [world.mesh.invite]\nmesh_name = \"studio\"\ninviter = \"n1\"\njoin_error = \"dial failed\"\n\
+                 [world.mesh.share]\nproviders = [{{ id = \"llama-cpp\", models = [\"a\", \"b\"] }}]\n{end}"
+            )),
+            None,
+        )
+        .unwrap();
+        let world = r.scene.world;
+        assert_eq!(world.clipboard.as_deref(), Some("qmt://mesh/join/ABCDEFGH"));
+        let mesh = world.mesh.expect("mesh");
+        assert_eq!(
+            mesh.created_url.as_deref(),
+            Some("qmt://mesh/join/NEWNEWNEW")
+        );
+        assert_eq!(mesh.joined[0].id, "m1");
+        assert_eq!(mesh.invites[0].max_uses, 1, "a single-use default");
+        assert_eq!(mesh.invites[0].expires_in, 86_460.0);
+        let invite = mesh.invite.expect("invite");
+        assert_eq!(invite.join_delay, 1.5);
+        assert_eq!(invite.join_error.as_deref(), Some("dial failed"));
+        assert_eq!(mesh.share.expect("share").providers[0].models.len(), 2);
+        let e = err(&with_steps(&format!(
+            "[world]\nprocess = \"qmtcode --acp\"\n[world.mesh]\njoind = []\n{end}"
+        )));
+        assert!(e.contains("joind"), "{e}");
     }
 
     #[test]

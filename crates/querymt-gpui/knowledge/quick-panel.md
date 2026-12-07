@@ -69,6 +69,20 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   saved preference otherwise.
 - `src/quick/instance.rs`: one instance per user on a local socket. A later start sends
   `Command::Quick` (`--quick`) or `Command::Show` and exits.
+  **Invite links**: a launch with a positional `qmt://mesh/join/…` argument (`CliArgs::link`)
+  sends `Command::Join(link)` (wire `join <url>`, one line) whether or not the panel is on, and
+  exits when an instance took it; the instance listens whenever the host runs, not only with
+  the panel enabled. The listener turns it into `Signal::Join`, and `QuickHost::open_link`
+  brings the main window forward (reopening it) and calls `AgentsStore::open_join`, which
+  only fills the Join dialog in: nothing is joined or restarted until `Join` is pressed. With
+  no instance running the launch keeps its link in `quick/links.rs` until the host exists
+  (`links::submit` / `attach`); with no agent connected yet the store keeps it as
+  `waiting_link` until one is. macOS delivers links to the running process, not argv:
+  `Application::on_open_urls` feeds the same `links::submit`. Logs show `links::redacted`
+  (scheme and path prefix, no token). An unknown `qmt://` link opens the dialog with its
+  text and the reason, and is never passed to an agent. OS registration of the scheme lives in
+  the packaging (`scripts/package/macos.sh` `CFBundleURLTypes`, the `.desktop` file's
+  `x-scheme-handler/qmt`, `packaging/windows/installer.nsi` `Software\Classes\qmt`).
 - `src/quick/tray.rs`: Open QueryMT, Quick panel, Quit (ksni on Linux, no GTK). With the
   panel enabled the app uses `QuitMode::Explicit`, so closing the main window does not quit.
   On Linux a tray activation token is passed to `xdg_activation_v1` so the compositor
@@ -213,7 +227,8 @@ in `compact_tests` of `src/ui/session_view.rs`, `overlay_fill` in `src/ui/kit.rs
 | `../src/quick/mod.rs` | `QuickHost`, `QuickState`, `Picks` (no model), show/hide/toggle, release timer, enable/disable. |
 | `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers (sheets, `set_sheet`), the session list's keys (Cmd/Ctrl+P, Cmd/Ctrl+1…8), `swap_model`, sizing. |
 | `../src/quick/hotkey.rs` | Global shortcut backends, shortcut recording, and recognizing the held shortcut (`is_shortcut`, `held_shortcut`). |
-| `../src/quick/instance.rs` | Single instance socket and `--quick` forwarding. |
+| `../src/quick/instance.rs` | Single instance socket, `--quick` and `qmt://` link forwarding. |
+| `../src/quick/links.rs` | Links held until the host exists, delivery as `Signal::Join`, token-free logging. |
 | `../src/quick/tray.rs` | Tray icon (16 px artwork, `packaging/icons/tray.png`) and its menu. |
 | `../src/quick/hud.rs` | The panel's own HUD palette, light or dark like the app, and its contrast tests (including the dock's text over `chip`). |
 | `../src/quick/activity.rs` | Session activity tracker for the edge light. |

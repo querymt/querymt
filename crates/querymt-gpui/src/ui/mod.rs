@@ -311,6 +311,8 @@ pub struct QmtApp {
     /// confirm the restart (native only: the browser starts no processes).
     #[cfg(not(target_family = "wasm"))]
     confirm_mesh: Option<mesh::MeshConfirm>,
+    /// Mesh page: a revoke or a leave waiting for its confirmation.
+    mesh_action: Option<mesh::MeshAction>,
     settings_tab: SettingsTab,
     /// Settings is recording the quick panel's shortcut: the next key
     /// combination becomes it.
@@ -623,6 +625,7 @@ impl QmtApp {
             sharing,
             #[cfg(not(target_family = "wasm"))]
             confirm_mesh: None,
+            mesh_action: None,
             settings_tab,
             #[cfg(not(target_family = "wasm"))]
             quick_recording: false,
@@ -834,7 +837,6 @@ impl QmtApp {
             || self.details.take().is_some()
             || self.close_workspace_overlay()
             || (self.page == Page::Mesh && self.sharing.close_editor())
-            || (self.page == Page::Mesh && self.sharing.close_sheet())
         {
             return true;
         }
@@ -1426,6 +1428,7 @@ impl Render for QmtApp {
             })
             .or_else(|| self.render_automation_overlay(radii, cx))
             .or_else(|| self.render_workspace_overlay(radii, cx))
+            .or_else(|| self.render_mesh_action(radii, cx))
             .or_else(|| self.render_join_dialog(radii, window, cx))
             .or_else(|| self.render_invite_dialog(radii, cx))
             .or_else(|| self.render_overlay(radii, cx));

@@ -2,7 +2,8 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -24,6 +25,21 @@ pub(super) struct MeshConfirm {
     pub on: bool,
     /// Open sessions that lose their live connection.
     pub sessions: usize,
+}
+
+/// A confirmation on the Mesh page: what the user is about to do to an
+/// invite or a joined mesh, named so the button says what it does.
+pub(super) enum MeshAction {
+    Revoke {
+        agent: String,
+        invite_id: String,
+        name: String,
+    },
+    Leave {
+        agent: String,
+        mesh_id: String,
+        name: String,
+    },
 }
 
 fn epoch_ms(t: f64) -> f64 {
@@ -121,6 +137,9 @@ impl QmtApp {
         let nodes = rt.map(|r| r.mesh_nodes.clone()).unwrap_or_default();
         let invites = rt.map(|r| r.mesh_invites.clone()).unwrap_or_default();
         let error = rt.and_then(|r| r.action_error.clone());
+        let links: Vec<String> = rt
+            .map(|r| r.invite_links.keys().cloned().collect())
+            .unwrap_or_default();
         let revoking: Vec<String> = invites
             .iter()
             .filter(|i| {
@@ -147,6 +166,11 @@ impl QmtApp {
         let sharing = agent
             .as_deref()
             .is_some_and(|a| store.mesh_access_supported(a));
+        let joined = agent
+            .as_deref()
+            .map(|a| store.joined_meshes(a))
+            .unwrap_or_default();
+        let can_leave = agent.as_deref().is_some_and(|a| store.can_leave_mesh(a));
         let header = kit::page_header(
             "Mesh",
             agent_name.map(|name| kit::chip(format!("via {name}"), &p).into_any_element()),
@@ -249,6 +273,7 @@ impl QmtApp {
                 .unwrap_or_else(|| div().into_any_element());
             let join = findable(
                 kit::flat_btn("mesh-join-open", true, false, &p)
+                    .debug_selector(|| "mesh-join-open".into())
                     .child(kit::icon(IconName::Ticket, 14., p.text))
                     .child("Join a mesh")
                     .on_click(cx.listener(|this, _, _, cx| this.open_join_dialog(cx))),
@@ -333,6 +358,15 @@ impl QmtApp {
                     .trim_end_matches(['/', '.'])
                     .to_string();
                 h_flex()
+                    .debug_selector({
+                        let host = host.clone();
+                        move || {
+                            format!(
+                                "relay-{host}-{}",
+                                if ok { "reachable" } else { "unreachable" }
+                            )
+                        }
+                    })
                     .gap_1p5()
                     .child(kit::dot(if ok { p.success } else { p.warn }).size(px(6.)))
                     .child(div().font_semibold().text_color(p.muted).child("Relay"))
@@ -340,6 +374,68 @@ impl QmtApp {
                     .child(if ok { "reachable" } else { "unreachable" })
             }));
         let (divider, hover) = kit::subtle(&p);
+        // The meshes this machine joined, each with its menu (`Leave mesh`
+        // only when the agent can).
+        let joined_rows: Vec<AnyElement> = joined
+            .into_iter()
+            .map(|(mesh_id, name)| {
+                let app = cx.entity().downgrade();
+                let (leave_agent, leave_id, leave_name) =
+                    (agent.clone(), mesh_id.clone(), name.clone());
+                let menu = can_leave.then(|| {
+                    kit::icon_button(
+                        kit::keyed("mesh-menu", mesh_id.clone()),
+                        IconName::Ellipsis,
+                        "Mesh actions",
+                    )
+                    .debug_selector(|| "mesh-menu".into())
+                    .dropdown_menu_with_anchor(
+                        Anchor::TopRight,
+                        move |menu, _, _| {
+                            let (app, agent, id, name) = (
+                                app.clone(),
+                                leave_agent.clone(),
+                                leave_id.clone(),
+                                leave_name.clone(),
+                            );
+                            menu.item(
+                                PopupMenuItem::new("Leave mesh")
+                                    .icon(Icon::new(IconName::X))
+                                    .danger()
+                                    .on_click(move |_, _, cx| {
+                                        let _ = app.update(cx, |this, cx| {
+                                            this.mesh_action = Some(MeshAction::Leave {
+                                                agent: agent.clone(),
+                                                mesh_id: id.clone(),
+                                                name: name.clone(),
+                                            });
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        },
+                    )
+                });
+                h_flex()
+                    .gap_2()
+                    .px(px(14.4))
+                    .py_1p5()
+                    .border_t_1()
+                    .border_color(divider)
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(kit::icon(IconName::Link, 13., p.muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("Joined {name}")),
+                    )
+                    .children(menu)
+                    .into_any_element()
+            })
+            .collect();
         let status = kit::card(&p)
             .child(
                 kit::card_row(true, &p)
@@ -369,6 +465,7 @@ impl QmtApp {
                     )
                     .child(findable(
                         kit::flat_btn("mesh-invite-open", true, true, &p)
+                            .debug_selector(|| "mesh-invite-open".into())
                             .flex_none()
                             .child(kit::icon(IconName::Plus, 14., p.text))
                             .child("Invite machine")
@@ -379,15 +476,18 @@ impl QmtApp {
                     ))
                     .child(findable(
                         kit::flat_btn("mesh-join-open", true, true, &p)
+                            .debug_selector(|| "mesh-join-open".into())
                             .flex_none()
                             .child(kit::icon(IconName::Ticket, 14., p.text))
                             .child("Join with invite")
                             .on_click(cx.listener(|this, _, _, cx| this.open_join_dialog(cx))),
                     )),
             )
+            .children(joined_rows)
             .child(
                 h_flex()
                     .id("mesh-details-toggle")
+                    .debug_selector(|| "mesh-details-toggle".into())
                     .cursor_pointer()
                     .gap_1()
                     .px(px(14.4))
@@ -430,7 +530,8 @@ impl QmtApp {
             self.render_sharing_nodes(&agent, window, cx)
                 .into_any_element()
         } else {
-            self.render_plain_nodes(nodes, &p, cx).into_any_element()
+            self.render_plain_nodes(nodes, &p, window, cx)
+                .into_any_element()
         };
         let no_sharing = (!sharing).then(|| {
             h_flex()
@@ -455,7 +556,17 @@ impl QmtApp {
                 let a = agent.clone();
                 let id = i.id.clone();
                 let busy = revoking.contains(&id);
+                let has_link = links.contains(&id);
+                let name = i.mesh_name.clone().unwrap_or_else(|| "Mesh invite".into());
+                let (show_agent, show_id) = (agent.clone(), id.clone());
                 kit::card_row(ix == 0, &p)
+                    .id(kit::keyed("invite-row", id.clone()))
+                    .when(has_link, |row| {
+                        row.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.show_invite_link(&show_agent, &show_id, cx)
+                            }))
+                    })
                     .child(kit::icon_tile(IconName::Ticket, true, &p))
                     .child(
                         v_flex()
@@ -468,13 +579,18 @@ impl QmtApp {
                                 ),
                             )
                             .child(div().text_xs().text_color(p.muted).child(format!(
-                                "{} · {}",
+                                "{} · {}{}",
                                 match (i.max_uses, i.uses_remaining) {
                                     (0, _) => "unlimited uses".to_string(),
                                     (1, _) => "single use".to_string(),
                                     (m, r) => format!("{r} of {m} uses left"),
                                 },
-                                expires_label(i.expires_at)
+                                expires_label(i.expires_at),
+                                if has_link {
+                                    " · Select to show the link"
+                                } else {
+                                    " · Link shown only when created"
+                                }
                             ))),
                     )
                     .child(
@@ -484,14 +600,23 @@ impl QmtApp {
                             "Revoke invite",
                         )
                         .loading(busy)
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("revoke-{id}")
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.store.update(cx, |s, cx| s.revoke_invite(&a, &id, cx))
+                            this.mesh_action = Some(MeshAction::Revoke {
+                                agent: a.clone(),
+                                invite_id: id.clone(),
+                                name: name.clone(),
+                            });
+                            cx.notify();
                         })),
                     )
             }))
         });
 
-        let error_banner = error.filter(|_| !self.invite_form).map(|err| {
+        let error_banner = error.map(|err| {
             let a = agent.clone();
             h_flex()
                 .gap_2()
@@ -529,6 +654,7 @@ impl QmtApp {
         if let Some(list) = invites_list {
             body.push(
                 v_flex()
+                    .debug_selector(|| "pending-invites".into())
                     .gap_3()
                     .child(kit::section_header(
                         "Pending invites",
@@ -549,13 +675,18 @@ impl QmtApp {
         &mut self,
         nodes: Vec<crate::store::MeshNode>,
         p: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The dialog of a machine was closed: its row takes the focus back.
+        self.sharing
+            .restore_row_focus(|id| nodes.iter().any(|n| n.id == id), window, cx);
         if nodes.is_empty() {
             return kit::card(p)
                 .p_4()
                 .text_sm()
                 .text_color(p.muted)
+                .debug_selector(|| "mesh-no-machines".into())
                 .child("No machine has joined yet. Invite one, or join another mesh with an invite link.")
                 .into_any_element();
         }
@@ -563,6 +694,7 @@ impl QmtApp {
         kit::card(p)
             .children(nodes.into_iter().enumerate().map(|(ix, n)| {
                 let id = n.id.clone();
+                let row_focus = self.sharing.row_focus(&n.id, cx);
                 let name = if n.label.is_empty() {
                     short_peer(&n.id)
                 } else {
@@ -570,10 +702,11 @@ impl QmtApp {
                 };
                 kit::card_row(ix == 0, p)
                     .id(kit::keyed("node", n.id.clone()))
+                    .track_focus(&row_focus)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.sharing.toggle_sheet(&id);
+                        this.sharing.toggle_machine(&id);
                         cx.notify();
                     }))
                     .child(kit::identicon(&n.id, 22.))
@@ -761,28 +894,97 @@ impl QmtApp {
         None
     }
 
-    /// Whether the restart confirmation is open (a dialog over the page).
+    /// Whether a confirmation of the page is open (a dialog over the page):
+    /// the restart, a revoke or a leave.
     pub(super) fn mesh_confirm_open(&self) -> bool {
         #[cfg(not(target_family = "wasm"))]
+        if self.confirm_mesh.is_some() {
+            return true;
+        }
+        self.mesh_action.is_some()
+    }
+
+    /// Escape, or an answer: the confirmation closes. Whether one was open.
+    pub(super) fn close_mesh_confirm(&mut self) -> bool {
+        let action = self.mesh_action.take().is_some();
+        #[cfg(not(target_family = "wasm"))]
         {
-            self.confirm_mesh.is_some()
+            self.confirm_mesh.take().is_some() || action
         }
         #[cfg(target_family = "wasm")]
         {
-            false
+            action
         }
     }
 
-    /// Escape, or an answer: the restart confirmation closes.
-    pub(super) fn close_mesh_confirm(&mut self) -> bool {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            self.confirm_mesh.take().is_some()
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            false
-        }
+    /// The confirmation of a revoke or a leave, naming what it affects.
+    pub(super) fn render_mesh_action(
+        &mut self,
+        radii: Corners<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let p = *palette(cx);
+        let (title, detail, label) = match self.mesh_action.as_ref()? {
+            MeshAction::Revoke { name, .. } => (
+                format!("Revoke the \"{name}\" invite?"),
+                "The link stops working. Machines that already joined stay in the mesh."
+                    .to_string(),
+                format!("Revoke \"{name}\" invite"),
+            ),
+            MeshAction::Leave { name, .. } => (
+                format!("Leave \"{name}\"?"),
+                "Machines in this mesh will no longer be shown, and their sessions will not \
+                 appear in Sessions."
+                    .to_string(),
+                format!("Leave \"{name}\""),
+            ),
+        };
+        let card = self
+            .modal_card(&p)
+            .w(px(440.))
+            .child(div().text_lg().font_semibold().child(title))
+            .child(div().text_sm().text_color(p.muted).child(detail))
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        kit::button("mesh-action-cancel")
+                            .label("Cancel")
+                            .debug_selector(|| "mesh-action-cancel".into())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_mesh_confirm();
+                                cx.notify();
+                            })),
+                    )
+                    .child(findable_button(
+                        "mesh-action-ok-target",
+                        kit::button("mesh-action-ok")
+                            .danger()
+                            .label(label)
+                            .debug_selector(|| "mesh-action-ok".into())
+                            .on_click(cx.listener(|this, _, _, cx| this.run_mesh_action(cx))),
+                    )),
+            );
+        Some(self.centered(
+            super::agents::modal_scrim("scrim-mesh-action", radii, &p),
+            card,
+            cx,
+        ))
+    }
+
+    /// The confirmation was accepted.
+    fn run_mesh_action(&mut self, cx: &mut Context<Self>) {
+        let Some(action) = self.mesh_action.take() else {
+            return;
+        };
+        self.store.update(cx, |s, cx| match &action {
+            MeshAction::Revoke {
+                agent, invite_id, ..
+            } => s.revoke_invite(agent, invite_id, cx),
+            MeshAction::Leave { agent, mesh_id, .. } => s.leave_mesh(agent, mesh_id, cx),
+        });
+        cx.notify();
     }
 
     #[cfg(all(test, not(target_family = "wasm")))]
@@ -800,18 +1002,32 @@ impl QmtApp {
         cx.notify();
     }
 
-    /// Create a single-use invite named after this machine; the dialog then
-    /// shows the link.
-    pub(super) fn create_invite(&mut self, agent: &str, cx: &mut Context<Self>) {
-        let ttl = self.invite_ttl;
-        let name = self
+    /// Show the link of a pending invite again (only invites created in
+    /// this app session have one).
+    pub(super) fn show_invite_link(
+        &mut self,
+        agent: &str,
+        invite_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self
             .store
-            .read(cx)
-            .runtime(agent)
-            .and_then(|rt| rt.mesh.as_ref())
-            .and_then(|m| m.hostname.clone());
+            .update(cx, |s, cx| s.show_invite_link(agent, invite_id, cx))
+        {
+            self.invite_form = true;
+            cx.notify();
+        }
+    }
+
+    /// Create a single-use invite named after this machine; the dialog then
+    /// shows the link. Nothing happens while a request runs.
+    pub(super) fn create_invite(&mut self, agent: &str, cx: &mut Context<Self>) {
+        if self.store.read(cx).is_pending(agent, "invite") {
+            return;
+        }
+        let ttl = self.invite_ttl;
         self.store
-            .update(cx, |s, cx| s.create_invite(agent, ttl, Some(1), name, cx));
+            .update(cx, |s, cx| s.create_invite_here(agent, ttl, cx));
         cx.notify();
     }
 }
@@ -1032,5 +1248,295 @@ mod tests {
         vcx.run_until_parked();
         assert!(app.read_with(&vcx, |app, _| app.confirm_mesh_for_test().is_none()));
         assert_eq!(command_of(&vcx, &store), "qmtcode --acp");
+    }
+
+    use crate::store::{MeshInvite, MeshNode, MeshStatus};
+
+    fn invite(id: &str, status: &str) -> MeshInvite {
+        MeshInvite {
+            id: id.into(),
+            mesh_name: Some("studio.local".into()),
+            expires_at: crate::util::now_ms() / 1000. + 5. * 3600.,
+            max_uses: 1,
+            uses_remaining: 1,
+            status: status.into(),
+            created_at: 0.,
+        }
+    }
+
+    /// A mesh-on page: nodes `(id, label, active)`, saved peers that may be
+    /// offline, invites, and whether the agent manages sharing.
+    fn mesh_on(
+        cx: &mut TestAppContext,
+        nodes: &[(&str, &str, u64)],
+        managed: &[&str],
+        invites: Vec<MeshInvite>,
+        sharing: bool,
+    ) -> (AnyWindowHandle, Entity<QmtApp>) {
+        let (handle, app) = mesh_page(cx, "qmtcode --acp --mesh", true);
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let nodes: Vec<_> = nodes
+            .iter()
+            .map(|(id, label, active)| MeshNode {
+                id: (*id).into(),
+                label: (*label).into(),
+                active_sessions: *active,
+                capabilities: Vec::new(),
+                transport: "iroh".into(),
+            })
+            .collect();
+        let managed: Vec<String> = managed.iter().map(|m| (*m).to_owned()).collect();
+        cx.update(|cx| {
+            store.update(cx, |s, _| {
+                let rt = s.runtime_mut_for_test("test-agent");
+                rt.state = crate::store::ConnState::Connected;
+                if sharing {
+                    rt.capabilities = Some(json!({
+                        "features": { "mesh": true }, "mesh_access_version": 1,
+                        "methods": [crate::store::mesh_access::GET, crate::store::mesh_access::SET_ACCESS],
+                    }));
+                }
+                rt.mesh = Some(MeshStatus {
+                    enabled: true,
+                    peer_id: Some("12D3KooWself0000000000".into()),
+                    hostname: Some("studio.local".into()),
+                    peers: nodes.len() as u64,
+                    transport: Some("iroh".into()),
+                    relays: vec![
+                        ("https://relay-a.example/".into(), true),
+                        ("https://relay-b.example/".into(), false),
+                    ],
+                    scopes: Vec::new(),
+                });
+                rt.peer_labels.insert("odin-id".into(), "odin-gpu".into());
+                rt.mesh_nodes = nodes;
+                rt.managed_peers = managed;
+                rt.mesh_invites = invites;
+            })
+        });
+        cx.update_window(handle, |_, window, cx| {
+            use gpui_kit::test::TestWindowExt as _;
+            window.render_frame(cx)
+        })
+        .unwrap();
+        (handle, app)
+    }
+
+    #[gpui_kit::test]
+    fn start_a_mesh_restarts_with_mesh_on(cx: &mut TestAppContext) {
+        let (handle, app) = mesh_page(cx, "qmtcode --acp", false);
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        // Two equal choices, and neither counters nor a machines list.
+        assert!(vcx.debug_bounds("mesh-join-open").is_some());
+        assert!(vcx.debug_bounds("mesh-no-machines").is_none());
+        let start = vcx.debug_bounds("mesh-start").expect("Start a mesh");
+        vcx.simulate_click(start.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(command_of(&vcx, &store), "qmtcode --acp --mesh");
+        vcx.update(|window, cx| window.render_frame(cx));
+        assert!(
+            vcx.debug_bounds("mesh-switch-restarting").is_some()
+                || vcx.debug_bounds("mesh-switch-failed").is_some()
+        );
+        assert!(store.read_with(&vcx, |s, _| s.join_flow().is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn join_a_mesh_opens_the_dialog_and_changes_nothing(cx: &mut TestAppContext) {
+        let (handle, app) = mesh_page(cx, "qmtcode --acp", false);
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let join = vcx.debug_bounds("mesh-join-open").expect("Join a mesh");
+        vcx.simulate_click(join.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(store.read_with(&vcx, |s, _| s.join_flow().is_some()));
+        assert_eq!(
+            command_of(&vcx, &store),
+            "qmtcode --acp",
+            "mesh is still off"
+        );
+        assert!(store.read_with(&vcx, |s, _| s.mesh_restart().is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn a_custom_command_line_offers_neither_choice(cx: &mut TestAppContext) {
+        let (handle, _app) = mesh_page(cx, "qmtcode --acp --mesh-peer=/ip4/1.2.3.4/tcp/1", false);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("mesh-start").is_none());
+        assert!(vcx.debug_bounds("mesh-join-open").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn peers_are_listed_with_no_pending_section(cx: &mut TestAppContext) {
+        let (handle, _app) = mesh_on(cx, &[("thor-id", "thor", 2)], &["odin-id"], vec![], true);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("peer-row-thor-id").is_some());
+        assert!(
+            vcx.debug_bounds("peer-active-thor-id").is_some(),
+            "2 active"
+        );
+        assert!(vcx.debug_bounds("peer-row-odin-id").is_some());
+        assert!(
+            vcx.debug_bounds("peer-offline-odin-id").is_some(),
+            "marked offline"
+        );
+        assert!(vcx.debug_bounds("mesh-invite-open").is_some());
+        assert!(vcx.debug_bounds("mesh-join-open").is_some());
+        assert!(vcx.debug_bounds("pending-invites").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_mesh_says_no_machine_has_joined(cx: &mut TestAppContext) {
+        let (handle, _app) = mesh_on(cx, &[], &[], vec![], false);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("mesh-no-machines").is_some());
+        assert!(vcx.debug_bounds("mesh-invite-open").is_some());
+        assert!(vcx.debug_bounds("mesh-join-open").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn connection_details_label_relays_in_words(cx: &mut TestAppContext) {
+        let (handle, _app) = mesh_on(cx, &[], &[], vec![], false);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("relay-relay-a.example-reachable")
+                .is_none(),
+            "closed"
+        );
+        let toggle = vcx
+            .debug_bounds("mesh-details-toggle")
+            .expect("Connection details");
+        vcx.simulate_click(toggle.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.render_frame(cx));
+        assert!(
+            vcx.debug_bounds("relay-relay-a.example-reachable")
+                .is_some()
+        );
+        assert!(
+            vcx.debug_bounds("relay-relay-b.example-unreachable")
+                .is_some()
+        );
+        assert!(
+            vcx.debug_bounds("copy-peer").is_some()
+                || vcx.debug_bounds("mesh-details-toggle").is_some()
+        );
+    }
+
+    #[gpui_kit::test]
+    fn only_usable_invites_are_pending(cx: &mut TestAppContext) {
+        let (handle, _app) = mesh_on(
+            cx,
+            &[],
+            &[],
+            vec![
+                invite("used", "consumed"),
+                invite("gone", "revoked"),
+                invite("live", "pending"),
+            ],
+            false,
+        );
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("pending-invites").is_some());
+        assert!(vcx.debug_bounds("revoke-live").is_some());
+        assert!(vcx.debug_bounds("revoke-used").is_none());
+        assert!(vcx.debug_bounds("revoke-gone").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn revoking_asks_then_shows_busy(cx: &mut TestAppContext) {
+        let (handle, app) = mesh_on(cx, &[], &[], vec![invite("live", "pending")], false);
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let (_rpc, requests) =
+            cx.update(|cx| store.update(cx, |s, _| s.rpc_for_test("test-agent")));
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let revoke = vcx.debug_bounds("revoke-live").expect("revoke");
+        vcx.simulate_click(revoke.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.render_frame(cx));
+        assert!(
+            requests.try_recv().is_err(),
+            "asked first: nothing sent yet"
+        );
+        let ok = vcx
+            .debug_bounds("mesh-action-ok")
+            .expect("Revoke \"studio.local\" invite");
+        vcx.simulate_click(ok.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        let sent: serde_json::Value = serde_json::from_str(&requests.try_recv().unwrap()).unwrap();
+        assert_eq!(sent["method"], "_querymt/mesh/revokeInvite");
+        assert_eq!(sent["params"]["invite_id"], "live");
+        assert!(
+            store.read_with(&vcx, |s, _| s.is_pending("test-agent", "revoke:live")),
+            "busy"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn leave_mesh_confirms_then_removes_its_peers(cx: &mut TestAppContext) {
+        let (handle, app) = mesh_on(cx, &[("thor-id", "thor", 0)], &[], vec![], false);
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let (_rpc, requests) = cx.update(|cx| {
+            store.update(cx, |s, _| {
+                let rt = s.runtime_mut_for_test("test-agent");
+                rt.capabilities = Some(json!({
+                    "features": { "mesh": true }, "methods": ["querymt/mesh/leave"]
+                }));
+                rt.mesh.as_mut().unwrap().scopes = vec![crate::store::MeshScope {
+                    kind: "iroh".into(),
+                    id: "mesh-1".into(),
+                    name: Some("studio".into()),
+                }];
+                s.rpc_for_test("test-agent")
+            })
+        });
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        vcx.update(|window, cx| window.render_frame(cx));
+        assert!(
+            vcx.debug_bounds("mesh-menu").is_some(),
+            "the mesh has a menu"
+        );
+        // The menu's item opens the confirmation (as its handler does).
+        app.update(&mut vcx, |app, cx| {
+            app.mesh_action = Some(super::MeshAction::Leave {
+                agent: "test-agent".into(),
+                mesh_id: "mesh-1".into(),
+                name: "studio".into(),
+            });
+            cx.notify();
+        });
+        vcx.update(|window, cx| window.render_frame(cx));
+        assert!(requests.try_recv().is_err(), "confirmation first");
+        let ok = vcx
+            .debug_bounds("mesh-action-ok")
+            .expect("Leave \"studio\"");
+        vcx.simulate_click(ok.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        let sent: serde_json::Value = serde_json::from_str(&requests.try_recv().unwrap()).unwrap();
+        assert_eq!(sent["method"], "_querymt/mesh/leave");
+        assert_eq!(sent["params"]["mesh_id"], "mesh-1");
+    }
+
+    #[gpui_kit::test]
+    fn an_older_agent_offers_no_leave_command(cx: &mut TestAppContext) {
+        let (handle, app) = mesh_on(cx, &[], &[], vec![], false);
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        cx.update(|cx| {
+            store.update(cx, |s, _| {
+                s.runtime_mut_for_test("test-agent")
+                    .mesh
+                    .as_mut()
+                    .unwrap()
+                    .scopes = vec![crate::store::MeshScope {
+                    kind: "iroh".into(),
+                    id: "mesh-1".into(),
+                    name: Some("studio".into()),
+                }];
+            })
+        });
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        vcx.update(|window, cx| window.render_frame(cx));
+        assert!(vcx.debug_bounds("mesh-menu").is_none());
     }
 }

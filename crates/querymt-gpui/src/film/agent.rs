@@ -39,6 +39,8 @@ pub(super) struct MeshWorld {
     pub cfg: MeshCfg,
     pub joined: bool,
     created: Vec<Value>,
+    /// Meshes the scene's machine left.
+    left: Vec<String>,
     /// What this machine shares with each peer: `(revision, grant, quotas)`.
     access: std::collections::HashMap<String, (u64, Value, Vec<Value>)>,
 }
@@ -54,6 +56,7 @@ impl MeshWorld {
             cfg,
             joined: false,
             created: Vec::new(),
+            left: Vec::new(),
             access: Default::default(),
         }
     }
@@ -134,11 +137,37 @@ impl MeshWorld {
         if self.cfg.invite.is_some() {
             methods.push("querymt/mesh/inspectInvite");
         }
+        if self.cfg.invite.is_some() || !self.cfg.joined.is_empty() {
+            methods.push("querymt/mesh/leave");
+        }
         methods
     }
 
+    /// The meshes of the status: the ones the scene starts in, and the one
+    /// the scene's invite led to, minus the ones left.
+    fn scopes(&self) -> Vec<Value> {
+        let mut scopes: Vec<(String, Option<String>)> = self
+            .cfg
+            .joined
+            .iter()
+            .map(|m| (m.id.clone(), m.name.clone()))
+            .collect();
+        if self.joined
+            && let Some(invite) = &self.cfg.invite
+        {
+            scopes.push(("scene-mesh".into(), invite.mesh_name.clone()));
+        }
+        scopes
+            .into_iter()
+            .filter(|(id, _)| !self.left.contains(id))
+            .map(|(id, name)| json!({ "kind": "iroh", "id": id, "name": name }))
+            .collect()
+    }
+
     fn nodes(&self, on: bool) -> Vec<&super::scene::MeshNodeCfg> {
-        let known = self.cfg.invite.is_none() || self.joined;
+        // After leaving every joined mesh, its peers are gone.
+        let all_left = !self.left.is_empty() && self.scopes().is_empty();
+        let known = (self.cfg.invite.is_none() || self.joined) && !all_left;
         if on && known {
             self.cfg.nodes.iter().collect()
         } else {
@@ -201,6 +230,7 @@ impl MeshWorld {
                     "peer_id": on.then(|| m.peer_id.clone()).flatten(),
                     "hostname": on.then(|| m.hostname.clone()).flatten(),
                     "known_peer_count": self.nodes(on).len(),
+                    "scopes": self.scopes(),
                     "transport": on.then(|| m.transport.clone()),
                     "iroh": { "relays": m.relays.iter().filter(|_| on)
                         .map(|url| json!({ "url": url, "connected": true }))
@@ -273,6 +303,18 @@ impl MeshWorld {
                     body,
                     delay: invite.join_delay,
                 })
+            }
+            "_querymt/mesh/leave" => {
+                let id = request["params"]["mesh_id"].as_str().unwrap_or_default();
+                let member = self.scopes().iter().any(|s| s["id"] == id);
+                if member && id == "scene-mesh" {
+                    // The invite's mesh: out of it, so it can be joined again
+                    // and its preview no longer says "already joined".
+                    self.joined = false;
+                } else if member {
+                    self.left.push(id.to_owned());
+                }
+                Reply::ok(json!({ "left": member }))
             }
             "_querymt/mesh/createInvite" => {
                 if !on {
@@ -654,9 +696,80 @@ mod tests {
         world.joined = true;
         let nodes = ask(&mut world, "_querymt/mesh/nodes").body.unwrap();
         assert_eq!(nodes["nodes"][0]["label"], "thor");
+        // Leaving it takes its peers away, and the same invite can be
+        // previewed and joined again.
+        let left = world
+            .answer(
+                true,
+                &request(1, "_querymt/mesh/leave", json!({ "mesh_id": "scene-mesh" })),
+            )
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!(left, json!({ "left": true }));
+        let nodes = ask(&mut world, "_querymt/mesh/nodes").body.unwrap();
+        assert!(nodes["nodes"].as_array().unwrap().is_empty());
+        let preview = ask(&mut world, "_querymt/mesh/inspectInvite").body.unwrap();
+        assert_eq!(preview["already_joined"], false);
+        world.joined = true;
+        let nodes = ask(&mut world, "_querymt/mesh/nodes").body.unwrap();
+        assert_eq!(nodes["nodes"][0]["label"], "thor");
         // Mesh off: the agent cannot join.
         let off = world.answer(false, &request(1, "_querymt/mesh/join", json!({})));
         assert_eq!(off.unwrap().body, Err("mesh not running".into()));
+    }
+
+    #[test]
+    fn leaving_a_scripted_mesh_removes_it_and_its_peers() {
+        let mesh: MeshCfg = serde_json::from_value(json!({
+            "peer_id": "p1",
+            "nodes": [{ "id": "n1", "label": "thor" }],
+            "joined": [{ "id": "m1", "name": "studio" }, { "id": "m2" }],
+        }))
+        .unwrap();
+        let mut world = MeshWorld::new(mesh);
+        let ask = |world: &mut MeshWorld, method: &str, params: Value| {
+            world
+                .answer(true, &request(1, method, params))
+                .expect("a mesh request")
+                .body
+                .expect("without an error")
+        };
+        assert!(
+            world.methods().contains(&"querymt/mesh/leave"),
+            "advertised when the scene has joined meshes"
+        );
+        let status = ask(&mut world, "_querymt/mesh/status", json!({}));
+        assert_eq!(
+            status["scopes"][0],
+            json!({ "kind": "iroh", "id": "m1", "name": "studio" })
+        );
+        // Not a member: nothing changes.
+        let none = ask(
+            &mut world,
+            "_querymt/mesh/leave",
+            json!({ "mesh_id": "zz" }),
+        );
+        assert_eq!(none, json!({ "left": false }));
+        let one = ask(
+            &mut world,
+            "_querymt/mesh/leave",
+            json!({ "mesh_id": "m1" }),
+        );
+        assert_eq!(one, json!({ "left": true }));
+        let status = ask(&mut world, "_querymt/mesh/status", json!({}));
+        assert_eq!(status["scopes"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            status["known_peer_count"], 1,
+            "the other mesh keeps its peers"
+        );
+        ask(
+            &mut world,
+            "_querymt/mesh/leave",
+            json!({ "mesh_id": "m2" }),
+        );
+        let nodes = ask(&mut world, "_querymt/mesh/nodes", json!({}));
+        assert!(nodes["nodes"].as_array().unwrap().is_empty());
     }
 
     #[test]
