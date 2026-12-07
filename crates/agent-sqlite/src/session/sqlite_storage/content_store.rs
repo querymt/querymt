@@ -1072,8 +1072,8 @@ mod tests {
         let texts: Vec<String> = rows.iter().map(|(id, _)| stored(&conn, *id)).collect();
         let refs: Vec<(&str, bool)> = texts.iter().map(|text| (text.as_str(), false)).collect();
         let resolved = resolve_many(&conn, &refs).unwrap();
-        for ((_, want), got) in rows.iter().zip(resolved) {
-            assert_eq!(got.unwrap().as_ref(), want);
+        for ((id, want), got) in rows.iter().zip(resolved) {
+            assert_eq!(got.unwrap(), want.as_str(), "row {id} batched");
         }
         // Deleting every row removes every blob.
         conn.execute("DELETE FROM message_parts", []).unwrap();
