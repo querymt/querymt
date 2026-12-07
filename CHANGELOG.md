@@ -27,6 +27,20 @@
   copy of the database file taken before the upgrade; there is no down
   migration.
 
+- **Session database: large content is stored once, space is returned, and
+  deleting a session removes everything it owns.** Text of 256 bytes or more in
+  stored message parts and journal events, and each stored tool definition, is
+  kept once per database however many parts, events and forks contain it
+  (`content_blobs`). Existing rows are converted in the background in bounded
+  steps; sessions stay usable meanwhile. The first open after upgrading also
+  switches the file to incremental vacuum with a one-time `VACUUM`, which needs
+  free disk space of up to twice the database (a failure is logged and retried
+  on the next open); freed pages are then returned in steps, and the
+  write-ahead log is limited to 64 MiB. Twelve redundant indexes are dropped.
+  Deleting a session now also removes its journal, cost records
+  (`llm_request_end` accounting events) included. See
+  `docs/docs/agent/session-storage.md`.
+
 - **BREAKING (Rust API, `querymt-agent-core`): `EventJournal::max_session_seq`
   returns `SessionResult<i64>` instead of `i64`.** A failed read of the highest
   stored event number is reported to the caller and no longer replaced by `0`;

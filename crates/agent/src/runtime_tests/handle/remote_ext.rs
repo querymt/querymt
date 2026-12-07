@@ -1854,7 +1854,49 @@ async fn test_querymt_remote_create_session_without_attach_returns_structured_re
 #[cfg(feature = "remote")]
 #[tokio::test]
 async fn test_querymt_remote_dismiss_session_returns_structured_result() {
+    use crate::session::store::RemoteSessionBookmark;
     let f = RealStorageHandleFixture::new().await;
+
+    // This node holds a bookmark and a relayed copy of the session's events.
+    f.storage
+        .session_store()
+        .save_remote_session_bookmark(&RemoteSessionBookmark {
+            session_id: "remote-session-1".into(),
+            node_id: "owner-node".into(),
+            peer_label: "owner".into(),
+            cwd: None,
+            created_at: 1_700_000_000,
+            title: None,
+            fork_origin: None,
+        })
+        .await
+        .unwrap();
+    f.handle
+        .config
+        .event_sink
+        .persist_durable_from_source(
+            "remote-session-1",
+            crate::events::AgentEventKind::RunStarted {
+                run_id: "r1".into(),
+                origin: "interactive".into(),
+            },
+            Some("owner".into()),
+            "owner-node".into(),
+            1,
+            None,
+        )
+        .await
+        .unwrap();
+    let journal = f.storage.event_journal();
+    assert_eq!(
+        journal
+            .load_session_stream("remote-session-1", None, None)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "the relayed copy exists before the dismissal"
+    );
 
     let dismissed = ext_method_json(
         &f.handle,
@@ -1865,6 +1907,16 @@ async fn test_querymt_remote_dismiss_session_returns_structured_result() {
 
     assert_eq!(dismissed["success"], true);
     assert_eq!(dismissed["session_id"], "remote-session-1");
+
+    // Dismissing removes this node's copy: the event stream is empty.
+    assert!(
+        journal
+            .load_session_stream("remote-session-1", None, None)
+            .await
+            .unwrap()
+            .is_empty(),
+        "the dismissed session's event stream is empty"
+    );
 }
 
 #[cfg(feature = "remote")]

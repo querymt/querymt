@@ -634,9 +634,12 @@ mod tests {
         assert_eq!(seqs, expected, "fanout order must equal session_seq order");
     }
 
-    #[tokio::test]
-    async fn ephemeral_waits_only_for_earlier_durable() {
-        let (stream, fanout) = make_stream("s-eph").await;
+    /// Durable(1), ephemeral(2), ephemeral(3) emitted back to back reach the
+    /// fanout in production order.
+    async fn assert_ephemeral_waits_only_for_earlier_durable(
+        stream: &SessionEventStream,
+        fanout: &EventFanout,
+    ) {
         let mut rx = fanout.subscribe();
         // durable(1), ephemeral(2), ephemeral(3) emitted back to back.
         stream.emit(stored(1));
@@ -654,8 +657,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ephemeral_without_pending_durable_publishes_inline() {
-        let (stream, fanout) = make_stream("s-inline").await;
+    async fn ephemeral_waits_only_for_earlier_durable() {
+        let (stream, fanout) = make_stream("s-eph").await;
+        assert_ephemeral_waits_only_for_earlier_durable(&stream, &fanout).await;
+    }
+
+    /// With no durable event pending, an ephemeral event is published before
+    /// `emit` returns.
+    async fn assert_ephemeral_without_pending_durable_publishes_inline(
+        stream: &SessionEventStream,
+        fanout: &EventFanout,
+    ) {
         let mut rx = fanout.subscribe();
         // A new stream holds events until its writer resolves the base; inline
         // publication applies once it is resolved.
@@ -667,13 +679,146 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn emit_persisted_returns_after_publication() {
-        let (stream, fanout) = make_stream("s-persisted").await;
+    async fn ephemeral_without_pending_durable_publishes_inline() {
+        let (stream, fanout) = make_stream("s-inline").await;
+        assert_ephemeral_without_pending_durable_publishes_inline(&stream, &fanout).await;
+    }
+
+    /// A durable event is published by the time its `emit_persisted` returns.
+    async fn assert_emit_persisted_returns_after_publication(
+        stream: &SessionEventStream,
+        fanout: &EventFanout,
+    ) {
         let mut rx = fanout.subscribe();
         let persisted = stream.emit_persisted(stored(1)).await.unwrap();
         assert_eq!(persisted.session_seq, 1);
         let envelope = rx.try_recv().expect("already published when awaited");
         assert_eq!(envelope.session_seq(), 1);
+    }
+
+    #[tokio::test]
+    async fn emit_persisted_returns_after_publication() {
+        let (stream, fanout) = make_stream("s-persisted").await;
+        assert_emit_persisted_returns_after_publication(&stream, &fanout).await;
+    }
+
+    fn events_converted(storage: &SqliteStorage) -> (i64, i64) {
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        let value = |key: &str| -> i64 {
+            conn.query_row(
+                "SELECT value FROM storage_maintenance WHERE key = ?1",
+                [key],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        (value("events_done"), value("events_target"))
+    }
+
+    /// Task 8.5: the latency assertions above hold while the background
+    /// conversion of 10,000 unconverted events is running on the same
+    /// connection (design D7: steps of at most 200 rows, 50 ms apart).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn streaming_latency_holds_during_conversion() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.db");
+        {
+            // Events as the previous version stored them: plain text, below
+            // the conversion target.
+            let storage = SqliteStorage::connect_without_maintenance_task(path.clone())
+                .await
+                .unwrap();
+            let conn = storage.conn_for_test();
+            let mut conn = conn.lock();
+            let tx = conn.transaction().unwrap();
+            tx.execute(
+                "INSERT INTO journal_sessions (public_id) VALUES ('s-converting')",
+                [],
+            )
+            .unwrap();
+            {
+                let mut insert = tx
+                    .prepare(
+                        "INSERT INTO event_journal \
+                         (session_ref, session_seq, timestamp, kind, event_id, payload_json) \
+                         VALUES (1, ?1, 0, 'assistant_message_stored', randomblob(16), ?2)",
+                    )
+                    .unwrap();
+                for n in 0..10_000i64 {
+                    let payload = serde_json::to_string(&AgentEventKind::AssistantMessageStored {
+                        content: format!("{n} {}", "unconverted ".repeat(200)),
+                        thinking: None,
+                        reasoning_parts: Vec::new(),
+                        message_id: None,
+                    })
+                    .unwrap();
+                    insert.execute(rusqlite::params![n + 1, payload]).unwrap();
+                }
+            }
+            tx.execute_batch(
+                "UPDATE storage_maintenance SET value = 0 WHERE key = 'events_done';
+                 UPDATE storage_maintenance SET value = (SELECT MAX(stream_seq) FROM event_journal)
+                     WHERE key = 'events_target';",
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+
+        // Opening starts the background task.
+        let storage = Arc::new(SqliteStorage::connect(path).await.unwrap());
+        let (done, target) = events_converted(&storage);
+        assert_eq!(target, 10_000);
+        assert!(done < target, "conversion has not finished at the start");
+
+        let started = std::time::Instant::now();
+        for n in 0..3 {
+            let fanout = Arc::new(EventFanout::new());
+            let stream = SessionEventStream::new(
+                &format!("s-latency-{n}"),
+                storage.event_journal(),
+                fanout.clone(),
+            );
+            assert_ephemeral_waits_only_for_earlier_durable(&stream, &fanout).await;
+            let fanout = Arc::new(EventFanout::new());
+            let stream = SessionEventStream::new(
+                &format!("s-inline-{n}"),
+                storage.event_journal(),
+                fanout.clone(),
+            );
+            assert_ephemeral_without_pending_durable_publishes_inline(&stream, &fanout).await;
+            let fanout = Arc::new(EventFanout::new());
+            let stream = SessionEventStream::new(
+                &format!("s-persisted-{n}"),
+                storage.event_journal(),
+                fanout.clone(),
+            );
+            assert_emit_persisted_returns_after_publication(&stream, &fanout).await;
+        }
+        let elapsed = started.elapsed();
+        let (done_after, _) = events_converted(&storage);
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "latency checks took {elapsed:?} during conversion"
+        );
+        assert!(
+            done_after > done || done_after == target,
+            "conversion was running"
+        );
+
+        // Conversion finishes and leaves the shared content consistent.
+        let started = std::time::Instant::now();
+        while events_converted(&storage).0 < target {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(60),
+                "conversion did not finish"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            storage.verify_content_store().await.unwrap(),
+            Vec::<String>::new()
+        );
     }
 
     #[tokio::test]

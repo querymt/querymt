@@ -2,7 +2,7 @@ use crate::error::{SqliteResultExt, session_db_error};
 use async_trait::async_trait;
 use querymt::LLMParams;
 use querymt::chat::ChatRole;
-use rusqlite::{OptionalExtension, params, params_from_iter};
+use rusqlite::{OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -36,7 +36,10 @@ use std::collections::{HashMap, HashSet};
 
 use super::SqliteStorage;
 use super::content_store;
-use super::row_parsers::{parse_llm_config_row, parse_llm_params};
+use super::row_parsers::{
+    parse_bookmark_row, parse_custom_model_row, parse_llm_config_row, parse_llm_params,
+    parse_revert_state_row,
+};
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::session::prompt_records::UserPromptRecord;
 use tracing::Instrument;
@@ -53,22 +56,20 @@ enum CutOutcome<T> {
 /// shared content) is a serialization error on column `column` that names the
 /// part row `part_id` (design D4).
 fn decode_part(
-    resolved: Result<std::borrow::Cow<'_, str>, content_store::ContentError>,
+    decoded: Result<MessagePart, content_store::ContentError>,
     column: usize,
     part_id: i64,
 ) -> Result<MessagePart, rusqlite::Error> {
-    let fail = |source: Box<dyn std::error::Error + Send + Sync + 'static>| {
+    decoded.map_err(|err| {
         rusqlite::Error::FromSqlConversionFailure(
             column,
             rusqlite::types::Type::Text,
             Box::new(crate::error::CorruptStoredRow {
                 what: format!("message part {part_id}"),
-                source,
+                source: Box::new(err),
             }),
         )
-    };
-    let text = resolved.map_err(|err| fail(Box::new(err)))?;
-    serde_json::from_str(&text).map_err(|err| fail(Box::new(err)))
+    })
 }
 
 /// Messages of a session in history order. `id` is insertion order, so it
@@ -411,35 +412,32 @@ impl SessionStore for SqliteStorage {
         let session_ids = session_ids.to_vec();
         self.run_blocking_session(move |conn| {
             let mut lifecycles = HashMap::with_capacity(session_ids.len());
-            for chunk in session_ids.chunks(500) {
-                let placeholders = std::iter::repeat_n("?", chunk.len())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                let mut stmt = conn
-                    .prepare(&format!(
-                        "SELECT s.public_id, l.resolved_at, l.archived_at
+            let ids = serde_json::to_string(&session_ids)
+                .map_err(|e| SessionError::SerializationError(e.to_string()))?;
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT s.public_id, l.resolved_at, l.archived_at
                      FROM sessions s LEFT JOIN session_lifecycle l ON l.session_id = s.id
-                     WHERE s.public_id IN ({placeholders})"
-                    ))
-                    .db()?;
-                let rows = stmt
-                    .query_map(params_from_iter(chunk.iter()), |row| {
-                        let session_id: String = row.get(0)?;
-                        let resolved_at: Option<String> = row.get(1)?;
-                        let archived_at: Option<String> = row.get(2)?;
-                        Ok(SessionLifecycle {
-                            session_id,
-                            resolved: resolved_at.is_some(),
-                            archived: archived_at.is_some(),
-                            resolved_at,
-                            archived_at,
-                        })
+                     WHERE s.public_id IN (SELECT value FROM json_each(?1))",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map(params![ids], |row| {
+                    let session_id: String = row.get(0)?;
+                    let resolved_at: Option<String> = row.get(1)?;
+                    let archived_at: Option<String> = row.get(2)?;
+                    Ok(SessionLifecycle {
+                        session_id,
+                        resolved: resolved_at.is_some(),
+                        archived: archived_at.is_some(),
+                        resolved_at,
+                        archived_at,
                     })
-                    .db()?;
-                for row in rows {
-                    let lifecycle = row.db()?;
-                    lifecycles.insert(lifecycle.session_id.clone(), lifecycle);
-                }
+                })
+                .db()?;
+            for row in rows {
+                let lifecycle = row.db()?;
+                lifecycles.insert(lifecycle.session_id.clone(), lifecycle);
             }
             if let Some(missing_id) = session_ids.iter().find(|id| !lifecycles.contains_key(*id)) {
                 return Err(SessionError::SessionNotFound(missing_id.clone()));
@@ -522,32 +520,29 @@ impl SessionStore for SqliteStorage {
         let session_ids = session_ids.to_vec();
         self.run_blocking_session(move |conn| {
             let mut pins = HashMap::with_capacity(session_ids.len());
-            for chunk in session_ids.chunks(500) {
-                let placeholders = std::iter::repeat_n("?", chunk.len())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                let mut stmt = conn
-                    .prepare(&format!(
-                        "SELECT s.public_id, p.pinned_at
+            let ids = serde_json::to_string(&session_ids)
+                .map_err(|e| SessionError::SerializationError(e.to_string()))?;
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT s.public_id, p.pinned_at
                      FROM sessions s LEFT JOIN session_pins p ON p.session_id = s.id
-                     WHERE s.public_id IN ({placeholders})"
-                    ))
-                    .db()?;
-                let rows = stmt
-                    .query_map(params_from_iter(chunk.iter()), |row| {
-                        let session_id: String = row.get(0)?;
-                        let pinned_at: Option<String> = row.get(1)?;
-                        Ok(querymt_agent_core::session::store::SessionPin {
-                            session_id,
-                            pinned: pinned_at.is_some(),
-                            pinned_at,
-                        })
+                     WHERE s.public_id IN (SELECT value FROM json_each(?1))",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map(params![ids], |row| {
+                    let session_id: String = row.get(0)?;
+                    let pinned_at: Option<String> = row.get(1)?;
+                    Ok(querymt_agent_core::session::store::SessionPin {
+                        session_id,
+                        pinned: pinned_at.is_some(),
+                        pinned_at,
                     })
-                    .db()?;
-                for row in rows {
-                    let pin = row.db()?;
-                    pins.insert(pin.session_id.clone(), pin);
-                }
+                })
+                .db()?;
+            for row in rows {
+                let pin = row.db()?;
+                pins.insert(pin.session_id.clone(), pin);
             }
             if let Some(missing_id) = session_ids.iter().find(|id| !pins.contains_key(*id)) {
                 return Err(SessionError::SessionNotFound(missing_id.clone()));
@@ -582,7 +577,9 @@ impl SessionStore for SqliteStorage {
 
     async fn delete_session(&self, session_id: &str) -> SessionResult<()> {
         let repo = SqliteSessionRepository::new(self.conn.clone());
-        repo.delete_session(session_id).await
+        let result = repo.delete_session(session_id).await;
+        self.wake_maintenance();
+        result
     }
 
     async fn get_history(&self, session_id: &str) -> SessionResult<Vec<AgentMessage>> {
@@ -608,7 +605,7 @@ impl SessionStore for SqliteStorage {
                     let conn: &rusqlite::Connection = conn;
                     content_store::in_snapshot(conn, || {
                         // 1. Fetch Messages with public_id and internal parent_message_id
-                        let mut stmt = conn.prepare(HISTORY_MESSAGES_SQL)?;
+                        let mut stmt = conn.prepare_cached(HISTORY_MESSAGES_SQL)?;
 
                         // Build a map: internal_id → public_id for parent resolution
                         let mut id_map: std::collections::HashMap<i64, String> =
@@ -701,7 +698,7 @@ impl SessionStore for SqliteStorage {
                             .iter()
                             .map(|(_, text, id)| (text.as_str(), plain.part(*id)))
                             .collect();
-                        let resolved = content_store::resolve_many(conn, &texts)?;
+                        let resolved = content_store::decode_parts(conn, &texts)?;
 
                         // Group parts by message internal_id, then convert to public_id
                         let mut parts_map: std::collections::HashMap<String, Vec<MessagePart>> =
@@ -783,7 +780,7 @@ impl SessionStore for SqliteStorage {
                         .iter()
                         .map(|(_, _, _, text, id)| (text.as_str(), plain.part(*id)))
                         .collect();
-                    let resolved = content_store::resolve_many(conn, &texts)?;
+                    let resolved = content_store::decode_parts(conn, &texts)?;
                     let mut records = Vec::new();
                     let mut rows_read = 0usize;
                     let mut bytes = 0usize;
@@ -850,8 +847,10 @@ impl SessionStore for SqliteStorage {
             };
 
             // Insert message with public_id and internal session_id/parent_message_id
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO messages (public_id, session_id, role, created_at, parent_message_id, source_provider, source_model) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )?
+            .execute(
                 params![
                     msg.id,
                     session_internal_id,
@@ -886,8 +885,8 @@ impl SessionStore for SqliteStorage {
             }
 
             // Update session with internal ID
-            tx.execute(
-                "UPDATE sessions SET updated_at = ? WHERE id = ?",
+            tx.prepare_cached("UPDATE sessions SET updated_at = ? WHERE id = ?")?
+            .execute(
                 params![OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default(), session_internal_id],
             )?;
 
@@ -2071,36 +2070,7 @@ impl SessionStore for SqliteStorage {
             let mut stmt = conn.prepare(
                 "SELECT provider, model_id, display_name, config_json, source_type, source_ref, family, quant, created_at, updated_at FROM custom_models WHERE provider = ? ORDER BY updated_at DESC",
             )?;
-            let rows = stmt.query_map(params![provider], |row| {
-                let config_json: String = row.get(3)?;
-                let parsed_json = serde_json::from_str(&config_json).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        3,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    )
-                })?;
-                let created_at: Option<OffsetDateTime> = row
-                    .get::<_, String>(8)
-                    .ok()
-                    .and_then(|s| OffsetDateTime::parse(&s, &time::format_description::well_known::Rfc3339).ok());
-                let updated_at: Option<OffsetDateTime> = row
-                    .get::<_, String>(9)
-                    .ok()
-                    .and_then(|s| OffsetDateTime::parse(&s, &time::format_description::well_known::Rfc3339).ok());
-                Ok(CustomModel {
-                    provider: row.get(0)?,
-                    model_id: row.get(1)?,
-                    display_name: row.get(2)?,
-                    config_json: parsed_json,
-                    source_type: row.get(4)?,
-                    source_ref: row.get(5)?,
-                    family: row.get(6)?,
-                    quant: row.get(7)?,
-                    created_at,
-                    updated_at,
-                })
-            })?;
+            let rows = stmt.query_map(params![provider], parse_custom_model_row)?;
             rows.collect::<Result<Vec<_>, _>>()
         })
         .await
@@ -2117,36 +2087,7 @@ impl SessionStore for SqliteStorage {
             conn.query_row(
                 "SELECT provider, model_id, display_name, config_json, source_type, source_ref, family, quant, created_at, updated_at FROM custom_models WHERE provider = ? AND model_id = ?",
                 params![provider, model_id],
-                |row| {
-                    let config_json: String = row.get(3)?;
-                    let parsed_json = serde_json::from_str(&config_json).map_err(|e| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            3,
-                            rusqlite::types::Type::Text,
-                            Box::new(e),
-                        )
-                    })?;
-                    let created_at: Option<OffsetDateTime> = row
-                        .get::<_, String>(8)
-                        .ok()
-                        .and_then(|s| OffsetDateTime::parse(&s, &time::format_description::well_known::Rfc3339).ok());
-                    let updated_at: Option<OffsetDateTime> = row
-                        .get::<_, String>(9)
-                        .ok()
-                        .and_then(|s| OffsetDateTime::parse(&s, &time::format_description::well_known::Rfc3339).ok());
-                    Ok(CustomModel {
-                        provider: row.get(0)?,
-                        model_id: row.get(1)?,
-                        display_name: row.get(2)?,
-                        config_json: parsed_json,
-                        source_type: row.get(4)?,
-                        source_ref: row.get(5)?,
-                        family: row.get(6)?,
-                        quant: row.get(7)?,
-                        created_at,
-                        updated_at,
-                    })
-                },
+                parse_custom_model_row,
             )
             .optional()
         })
@@ -2708,31 +2649,7 @@ impl SessionStore for SqliteStorage {
             conn.query_row(
                 "SELECT public_id, message_id, snapshot_id, backend_id, workspace_root, created_at, restore_failed FROM revert_states WHERE session_id = ? ORDER BY id DESC LIMIT 1",
                 params![session_internal_id],
-                |row| {
-                    let public_id: String = row.get(0)?;
-                    let message_id: String = row.get(1)?;
-                    let snapshot_id = querymt_agent_core::snapshot_id::SnapshotId::from(row.get::<_, String>(2)?);
-                    let backend_id: String = row.get(3)?;
-                    let workspace_root: Option<String> = row.get(4)?;
-                    let created_at_str: String = row.get(5)?;
-                    let restore_failed: bool = row.get(6)?;
-                    let created_at = OffsetDateTime::parse(
-                        &created_at_str,
-                        &time::format_description::well_known::Rfc3339,
-                    )
-                    .unwrap_or_else(|_| OffsetDateTime::now_utc());
-
-                    Ok(RevertState {
-                        public_id,
-                        session_id: session_id_str.clone(),
-                        message_id,
-                        snapshot_id,
-                        backend_id,
-                        workspace_root: workspace_root.map(PathBuf::from),
-                        restore_failed,
-                        created_at,
-                    })
-                },
+                |row| parse_revert_state_row(row, 0, &session_id_str),
             )
             .optional()
         })
@@ -2774,36 +2691,7 @@ impl SessionStore for SqliteStorage {
                 .query_row(
                     "SELECT id, public_id, message_id, snapshot_id, backend_id, workspace_root, created_at, restore_failed FROM revert_states WHERE session_id = ? ORDER BY id DESC LIMIT 1",
                     params![session_internal_id],
-                    |row| {
-                        let id: i64 = row.get(0)?;
-                        let public_id: String = row.get(1)?;
-                        let message_id: String = row.get(2)?;
-                        let snapshot_id =
-                            querymt_agent_core::snapshot_id::SnapshotId::from(row.get::<_, String>(3)?);
-                        let backend_id: String = row.get(4)?;
-                        let workspace_root: Option<String> = row.get(5)?;
-                        let created_at_str: String = row.get(6)?;
-                        let restore_failed: bool = row.get(7)?;
-                        let created_at = OffsetDateTime::parse(
-                            &created_at_str,
-                            &time::format_description::well_known::Rfc3339,
-                        )
-                        .unwrap_or_else(|_| OffsetDateTime::now_utc());
-
-                        Ok((
-                            id,
-                            RevertState {
-                                public_id,
-                                session_id: session_id_str.clone(),
-                                message_id,
-                                snapshot_id,
-                                backend_id,
-                                workspace_root: workspace_root.map(PathBuf::from),
-                                restore_failed,
-                                created_at,
-                            },
-                        ))
-                    },
+                    |row| Ok((row.get::<_, i64>(0)?, parse_revert_state_row(row, 1, &session_id_str)?)),
                 )
                 .optional()?;
 
@@ -2828,29 +2716,7 @@ impl SessionStore for SqliteStorage {
                 "SELECT public_id, message_id, snapshot_id, backend_id, workspace_root, created_at, restore_failed FROM revert_states WHERE session_id = ? ORDER BY id ASC",
             )?;
             let rows = stmt.query_map(params![session_internal_id], |row| {
-                let public_id: String = row.get(0)?;
-                let message_id: String = row.get(1)?;
-                let snapshot_id = querymt_agent_core::snapshot_id::SnapshotId::from(row.get::<_, String>(2)?);
-                let backend_id: String = row.get(3)?;
-                let workspace_root: Option<String> = row.get(4)?;
-                let created_at_str: String = row.get(5)?;
-                let restore_failed: bool = row.get(6)?;
-                let created_at = OffsetDateTime::parse(
-                    &created_at_str,
-                    &time::format_description::well_known::Rfc3339,
-                )
-                .unwrap_or_else(|_| OffsetDateTime::now_utc());
-
-                Ok(RevertState {
-                    public_id,
-                    session_id: session_id_str.clone(),
-                    message_id,
-                    snapshot_id,
-                    backend_id,
-                    workspace_root: workspace_root.map(PathBuf::from),
-                    restore_failed,
-                    created_at,
-                })
+                parse_revert_state_row(row, 0, &session_id_str)
             })?;
 
             rows.collect::<Result<Vec<_>, rusqlite::Error>>()
@@ -2924,6 +2790,7 @@ impl SessionStore for SqliteStorage {
                 Ok(CutOutcome::Done(deleted))
             })
             .await?;
+        self.wake_maintenance();
         match outcome {
             CutOutcome::Done(deleted) => Ok(deleted),
             CutOutcome::SessionMissing => {
@@ -3019,7 +2886,7 @@ impl SessionStore for SqliteStorage {
             let mut stmt = conn
                 .prepare(
                     "SELECT ids.value, s.public_id, s.name, s.cwd, s.fork_origin,
-                        b.node_id, b.peer_label, b.cwd, b.created_at, b.title, b.fork_origin
+                        b.session_id, b.node_id, b.peer_label, b.cwd, b.created_at, b.title, b.fork_origin
                  FROM json_each(?1) ids
                  LEFT JOIN sessions s ON s.public_id = ids.value
                  LEFT JOIN remote_session_bookmarks b ON b.session_id = ids.value",
@@ -3038,19 +2905,8 @@ impl SessionStore for SqliteStorage {
                 } else {
                     None
                 };
-                let bookmark = if let Some(node_id) = row.get(5).db()? {
-                    Some(RemoteSessionBookmark {
-                        session_id: id.clone(),
-                        node_id,
-                        peer_label: row.get(6).db()?,
-                        cwd: row.get(7).db()?,
-                        created_at: row.get(8).db()?,
-                        title: row.get(9).db()?,
-                        fork_origin: row
-                            .get::<_, Option<String>>(10)
-                            .db()?
-                            .and_then(|v| v.parse().ok()),
-                    })
+                let bookmark = if row.get::<_, Option<String>>(5).db()?.is_some() {
+                    Some(parse_bookmark_row(row, 5).db()?)
                 } else {
                     None
                 };
@@ -3075,58 +2931,47 @@ impl SessionStore for SqliteStorage {
         let session_ids = session_ids.to_vec();
         self.run_blocking_session(move |conn| {
             let mut locations = HashMap::with_capacity(session_ids.len());
-            for chunk in session_ids.chunks(400) {
-                let placeholders = vec!["?"; chunk.len()].join(", ");
-                let tx = conn.transaction().db()?;
-                let local_ids = {
-                    let sql = format!(
-                        "SELECT public_id FROM sessions WHERE public_id IN ({placeholders})"
-                    );
-                    let mut stmt = tx.prepare(&sql).db()?;
-                    stmt.query_map(params_from_iter(chunk.iter().map(String::as_str)), |row| {
-                        row.get::<_, String>(0)
-                    })
+            let ids = serde_json::to_string(&session_ids)
+                .map_err(|e| SessionError::SerializationError(e.to_string()))?;
+            // One transaction: both lookups see the same state.
+            let tx = conn.transaction().db()?;
+            let local_ids = {
+                let mut stmt = tx
+                    .prepare_cached(
+                        "SELECT public_id FROM sessions
+                         WHERE public_id IN (SELECT value FROM json_each(?1))",
+                    )
+                    .db()?;
+                stmt.query_map(params![ids], |row| row.get::<_, String>(0))
                     .db()?
                     .collect::<Result<HashSet<_>, _>>()
                     .db()?
-                };
-                let bookmarks = {
-                    let sql = format!(
+            };
+            let bookmarks = {
+                let mut stmt = tx
+                    .prepare_cached(
                         "SELECT session_id, node_id, peer_label, cwd, created_at, title, fork_origin
-                         FROM remote_session_bookmarks WHERE session_id IN ({placeholders})"
-                    );
-                    let mut stmt = tx.prepare(&sql).db()?;
-                    let rows = stmt
-                        .query_map(params_from_iter(chunk.iter().map(String::as_str)), |row| {
-                            Ok(RemoteSessionBookmark {
-                                session_id: row.get(0)?,
-                                node_id: row.get(1)?,
-                                peer_label: row.get(2)?,
-                                cwd: row.get(3)?,
-                                created_at: row.get(4)?,
-                                title: row.get(5)?,
-                                fork_origin: row
-                                    .get::<_, Option<String>>(6)?
-                                    .and_then(|origin| origin.parse().ok()),
-                            })
-                        })
-                        .db()?;
-                    rows.collect::<Result<Vec<_>, _>>()
-                        .db()?
-                        .into_iter()
-                        .map(|bookmark| (bookmark.session_id.clone(), bookmark))
-                        .collect::<HashMap<_, _>>()
-                };
-
-                for session_id in chunk {
-                    let location = querymt_agent_core::session::location::classify_session_location(
-                        local_ids.contains(session_id),
-                        bookmarks.get(session_id).cloned(),
-                    );
-                    locations.insert(session_id.clone(), location);
-                }
-                tx.commit().db()?;
+                         FROM remote_session_bookmarks
+                         WHERE session_id IN (SELECT value FROM json_each(?1))",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map(params![ids], |row| parse_bookmark_row(row, 0))
+                    .db()?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .db()?
+                    .into_iter()
+                    .map(|bookmark| (bookmark.session_id.clone(), bookmark))
+                    .collect::<HashMap<_, _>>()
+            };
+            for session_id in &session_ids {
+                let location = querymt_agent_core::session::location::classify_session_location(
+                    local_ids.contains(session_id),
+                    bookmarks.get(session_id).cloned(),
+                );
+                locations.insert(session_id.clone(), location);
             }
+            tx.commit().db()?;
             Ok(locations)
         })
         .await
@@ -3140,19 +2985,7 @@ impl SessionStore for SqliteStorage {
                  ORDER BY created_at DESC",
             )?;
             let rows = stmt
-                .query_map([], |row| {
-                    Ok(RemoteSessionBookmark {
-                        session_id: row.get(0)?,
-                        node_id: row.get(1)?,
-                        peer_label: row.get(2)?,
-                        cwd: row.get(3)?,
-                        created_at: row.get(4)?,
-                        title: row.get(5)?,
-                        fork_origin: row
-                            .get::<_, Option<String>>(6)?
-                            .and_then(|origin| origin.parse().ok()),
-                    })
-                })?
+                .query_map([], |row| parse_bookmark_row(row, 0))?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
@@ -3170,19 +3003,7 @@ impl SessionStore for SqliteStorage {
                  FROM remote_session_bookmarks
                  WHERE session_id = ?1",
                 params![sid],
-                |row| {
-                    Ok(RemoteSessionBookmark {
-                        session_id: row.get(0)?,
-                        node_id: row.get(1)?,
-                        peer_label: row.get(2)?,
-                        cwd: row.get(3)?,
-                        created_at: row.get(4)?,
-                        title: row.get(5)?,
-                        fork_origin: row
-                            .get::<_, Option<String>>(6)?
-                            .and_then(|origin| origin.parse().ok()),
-                    })
-                },
+                |row| parse_bookmark_row(row, 0),
             )
             .optional()
         })
@@ -3194,23 +3015,27 @@ impl SessionStore for SqliteStorage {
         // One transaction: the bookmark and, unless a local session has this
         // id, this node's copy of the session (journal and per-session rows).
         // The owner node's data is not touched.
-        self.run_blocking(move |conn| {
-            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            tx.execute(
-                "DELETE FROM remote_session_bookmarks WHERE session_id = ?1",
-                params![sid],
-            )?;
-            let local: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sessions WHERE public_id = ?1)",
-                params![sid],
-                |row| row.get(0),
-            )?;
-            if !local {
-                super::remove_session_journal_state(&tx, &sid)?;
-            }
-            tx.commit()?;
-            Ok(())
-        })
-        .await
+        let result = self
+            .run_blocking(move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                tx.execute(
+                    "DELETE FROM remote_session_bookmarks WHERE session_id = ?1",
+                    params![sid],
+                )?;
+                let local: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sessions WHERE public_id = ?1)",
+                    params![sid],
+                    |row| row.get(0),
+                )?;
+                if !local {
+                    super::remove_session_journal_state(&tx, &sid)?;
+                }
+                tx.commit()?;
+                Ok(())
+            })
+            .await;
+        self.wake_maintenance();
+        result
     }
 }

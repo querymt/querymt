@@ -30,6 +30,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
+use querymt_agent_core::model::MessagePart;
 use rusqlite::{Connection, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -419,6 +420,45 @@ pub(super) fn resolve_many<'a>(
     conn: &Connection,
     stored: &[(&'a str, bool)],
 ) -> Result<Vec<Result<Cow<'a, str>, ContentError>>, rusqlite::Error> {
+    Ok(resolve_rows(conn, stored)?
+        .into_iter()
+        .map(|row| match row {
+            Ok(Resolved::Stored(text)) => Ok(Cow::Borrowed(text)),
+            Ok(Resolved::Value(root)) => serde_json::to_string(&root)
+                .map(Cow::Owned)
+                .map_err(ContentError::Decode),
+            Err(err) => Err(err),
+        })
+        .collect())
+}
+
+/// Like [`resolve_many`], but deserializes each row into a [`MessagePart`]. A row that
+/// held references is deserialized from the substituted value directly, so
+/// its (possibly very large) texts are not serialized and parsed again.
+pub(super) fn decode_parts(
+    conn: &Connection,
+    stored: &[(&str, bool)],
+) -> Result<Vec<Result<MessagePart, ContentError>>, rusqlite::Error> {
+    Ok(resolve_rows(conn, stored)?
+        .into_iter()
+        .map(|row| match row? {
+            Resolved::Stored(text) => serde_json::from_str(text).map_err(ContentError::Decode),
+            Resolved::Value(root) => serde_json::from_value(root).map_err(ContentError::Decode),
+        })
+        .collect())
+}
+
+/// A row after substitution: its stored text (nothing to resolve) or the
+/// substituted value.
+enum Resolved<'a> {
+    Stored(&'a str),
+    Value(Value),
+}
+
+fn resolve_rows<'a>(
+    conn: &Connection,
+    stored: &[(&'a str, bool)],
+) -> Result<Vec<Result<Resolved<'a>, ContentError>>, rusqlite::Error> {
     let mut parsed: Vec<Option<Result<Value, ContentError>>> = Vec::with_capacity(stored.len());
     let mut wanted = BTreeSet::new();
     for (text, plain) in stored {
@@ -461,11 +501,9 @@ pub(super) fn resolve_many<'a>(
     let mut out = Vec::with_capacity(stored.len());
     for ((text, _), parsed) in stored.iter().zip(parsed) {
         let result = match parsed {
-            None => Ok(Cow::Borrowed(*text)),
+            None => Ok(Resolved::Stored(text)),
             Some(Err(err)) => Err(err),
-            Some(Ok(mut root)) => substitute(&mut root, &blobs)
-                .and_then(|()| serde_json::to_string(&root).map_err(ContentError::Decode))
-                .map(Cow::Owned),
+            Some(Ok(mut root)) => substitute(&mut root, &blobs).map(|()| Resolved::Value(root)),
         };
         out.push(result);
     }

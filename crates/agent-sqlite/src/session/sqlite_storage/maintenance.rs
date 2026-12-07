@@ -1,0 +1,330 @@
+//! Background maintenance of a session database (design D7): converting rows
+//! written before the content store existed, and returning free pages to the
+//! file system.
+//!
+//! [`step`] is one bounded unit of work in one transaction. The conversion
+//! visits only rows in `(done, target]` of `storage_maintenance`: those hold
+//! plain text (design D4), every row above the target was written by
+//! `content_store::intern` and must never be interned again. The row update
+//! and the advance of the cursor are one transaction, so readers, which use
+//! the same bounds, never see a converted row flagged plain or the reverse.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::Weak;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+use rusqlite::{Connection, TransactionBehavior, params};
+use tokio::sync::Notify;
+
+use super::content_store;
+
+/// Rows converted by one step, at most.
+const STEP_ROWS: i64 = 200;
+/// Stored text converted by one step, at most (a step always takes one row,
+/// however long it is).
+const STEP_BYTES: usize = 4 * 1024 * 1024;
+/// Pages returned by one incremental vacuum step.
+const VACUUM_PAGES: i64 = 2000;
+/// Pause between two steps while work is pending.
+const STEP_PAUSE: Duration = Duration::from_millis(50);
+/// Sleep of an idle task that is not woken by a delete or rewind.
+const IDLE_SLEEP: Duration = Duration::from_secs(600);
+/// Wait before a failed step is tried again.
+const RETRY_SLEEP: Duration = Duration::from_secs(60);
+/// `PRAGMA optimize` runs at most this often.
+const OPTIMIZE_EVERY: Duration = Duration::from_secs(3600);
+
+/// Result of one maintenance step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaintenanceState {
+    /// More work remains; call again.
+    Pending,
+    /// Nothing is left to convert or return.
+    Idle,
+}
+
+/// State shared between the storage and its background task.
+pub(super) struct Shared {
+    notify: Notify,
+    stop: AtomicBool,
+    last_optimize: Mutex<Option<Instant>>,
+}
+
+impl Shared {
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            notify: Notify::new(),
+            stop: AtomicBool::new(false),
+            last_optimize: Mutex::new(None),
+        })
+    }
+
+    /// Wakes the background task: a delete or rewind freed pages.
+    pub(super) fn wake(&self) {
+        self.notify.notify_one();
+    }
+
+    pub(super) fn last_optimize(&self) -> &Mutex<Option<Instant>> {
+        &self.last_optimize
+    }
+}
+
+/// Owned by every clone of the storage through an `Arc`; when the last clone
+/// goes the background task is told to end.
+pub(super) struct Guard {
+    pub(super) shared: Arc<Shared>,
+    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl Guard {
+    pub(super) fn new(shared: Arc<Shared>) -> Self {
+        Self {
+            shared,
+            task: Mutex::new(None),
+        }
+    }
+
+    pub(super) fn set_task(&self, task: tokio::task::JoinHandle<()>) {
+        *self.task.lock() = Some(task);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn take_task(&self) -> Option<tokio::task::JoinHandle<()>> {
+        self.task.lock().take()
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        self.shared.notify.notify_one();
+    }
+}
+
+fn state_value(conn: &Connection, key: &str) -> Result<i64, rusqlite::Error> {
+    conn.prepare_cached("SELECT value FROM storage_maintenance WHERE key = ?1")?
+        .query_row([key], |row| row.get(0))
+}
+
+fn set_state(conn: &Connection, key: &str, value: i64) -> Result<(), rusqlite::Error> {
+    conn.prepare_cached("UPDATE storage_maintenance SET value = ?2 WHERE key = ?1")?
+        .execute(params![key, value])?;
+    Ok(())
+}
+
+/// Which table a conversion pass works on.
+struct Table {
+    /// Name of the cursor keys: `parts` or `events`.
+    prefix: &'static str,
+    select: &'static str,
+    update: &'static str,
+    link: fn(&Connection, i64, &[i64]) -> Result<(), rusqlite::Error>,
+}
+
+const PARTS: Table = Table {
+    prefix: "parts",
+    select: "SELECT id, content_json FROM message_parts \
+             WHERE id > ?1 AND id <= ?2 ORDER BY id LIMIT ?3",
+    update: "UPDATE message_parts SET content_json = ?1 WHERE id = ?2",
+    link: content_store::link_part,
+};
+
+const EVENTS: Table = Table {
+    prefix: "events",
+    select: "SELECT stream_seq, payload_json FROM event_journal \
+             WHERE stream_seq > ?1 AND stream_seq <= ?2 ORDER BY stream_seq LIMIT ?3",
+    update: "UPDATE event_journal SET payload_json = ?1 WHERE stream_seq = ?2",
+    link: content_store::link_event,
+};
+
+/// Converts one batch of `table`. Returns whether the table had rows left to
+/// visit (and so whether the step did any conversion work).
+fn convert(conn: &mut Connection, table: &Table) -> Result<bool, rusqlite::Error> {
+    let done_key = format!("{}_done", table.prefix);
+    let target_key = format!("{}_target", table.prefix);
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let done = state_value(&tx, &done_key)?;
+    let target = state_value(&tx, &target_key)?;
+    if done >= target {
+        return Ok(false);
+    }
+
+    let mut rows: Vec<(i64, String)> = Vec::new();
+    let mut bytes = 0usize;
+    let mut cut = false;
+    {
+        let mut stmt = tx.prepare_cached(table.select)?;
+        let mut cursor = stmt.query(params![done, target, STEP_ROWS])?;
+        while let Some(row) = cursor.next()? {
+            let id: i64 = row.get(0)?;
+            let text: String = row.get(1)?;
+            // A row that would take the batch over the limit waits for the
+            // next step, unless it is the first.
+            if !rows.is_empty() && bytes + text.len() > STEP_BYTES {
+                cut = true;
+                break;
+            }
+            bytes += text.len();
+            rows.push((id, text));
+            if bytes >= STEP_BYTES {
+                cut = true;
+                break;
+            }
+        }
+    }
+
+    for (id, text) in &rows {
+        let interned = content_store::intern(&tx, text)?;
+        if interned.text != *text {
+            tx.prepare_cached(table.update)?
+                .execute(params![interned.text, id])?;
+        }
+        (table.link)(&tx, *id, &interned.blob_ids)?;
+    }
+
+    // A batch that ended before the row or byte limit saw every row left.
+    let exhausted = !cut && (rows.len() as i64) < STEP_ROWS;
+    let new_done = match rows.last() {
+        Some((id, _)) if !exhausted => *id,
+        _ => target,
+    };
+    set_state(&tx, &done_key, new_done)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+fn free_pages(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    conn.query_row("PRAGMA freelist_count", [], |row| row.get(0))
+}
+
+/// One bounded unit of maintenance (design D7): a batch of part conversion,
+/// else a batch of event conversion, else an incremental vacuum step and, at
+/// most once an hour, `PRAGMA optimize`.
+pub(super) fn step(
+    conn: &mut Connection,
+    last_optimize: &Mutex<Option<Instant>>,
+) -> Result<MaintenanceState, rusqlite::Error> {
+    if content_store::exists(conn)? && (convert(conn, &PARTS)? || convert(conn, &EVENTS)?) {
+        return Ok(MaintenanceState::Pending);
+    }
+
+    let free = free_pages(conn)?;
+    if free > 0 {
+        // The pragma returns one row per page it frees: it must be stepped
+        // to the end, one step frees a single page.
+        let mut vacuum = conn.prepare(&format!("PRAGMA incremental_vacuum({VACUUM_PAGES})"))?;
+        let mut rows = vacuum.query([])?;
+        while rows.next()?.is_some() {}
+        drop(rows);
+        drop(vacuum);
+        // Move the shortened file out of the log; never waits for readers.
+        let _ = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()));
+        let left = free_pages(conn)?;
+        // A database that is not in incremental mode frees nothing: idle.
+        if left > 0 && left < free {
+            return Ok(MaintenanceState::Pending);
+        }
+    }
+
+    let mut last = last_optimize.lock();
+    if last.is_none_or(|at| at.elapsed() >= OPTIMIZE_EVERY) {
+        conn.execute_batch("PRAGMA optimize")?;
+        *last = Some(Instant::now());
+    }
+    Ok(MaintenanceState::Idle)
+}
+
+/// Switches a file database to `auto_vacuum = INCREMENTAL`, which an existing
+/// database only adopts through a full `VACUUM` (design D7). A failure (the
+/// file is open elsewhere, the disk is full) is logged and not fatal: the
+/// database stays usable and the next open tries again.
+pub(super) fn adopt_incremental_vacuum(conn: &Connection, path: &Path) {
+    let mode: i64 = match conn.query_row("PRAGMA auto_vacuum", [], |row| row.get(0)) {
+        Ok(mode) => mode,
+        Err(err) => {
+            log::warn!("cannot read SQLite auto_vacuum mode: {err}");
+            return;
+        }
+    };
+    if mode == 2 {
+        return;
+    }
+    let size = || std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    let before = size();
+    log::info!(
+        "session database {} ({} bytes) is switched to incremental vacuum with a one-time VACUUM; \
+         it needs free disk space up to twice its size, and builds before this upgrade cannot \
+         open the result (restore a copy taken before the upgrade to roll back)",
+        path.display(),
+        before
+    );
+    let started = Instant::now();
+    let result = conn
+        .execute_batch("PRAGMA auto_vacuum = INCREMENTAL")
+        .and_then(|()| conn.execute_batch("VACUUM"));
+    match result {
+        Ok(()) => {
+            // Keep the file size honest: the vacuumed copy sits in the log
+            // until it is checkpointed.
+            let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+            log::info!(
+                "VACUUM of {} took {:?}: {} bytes before, {} bytes after",
+                path.display(),
+                started.elapsed(),
+                before,
+                size()
+            );
+        }
+        Err(err) => {
+            // A log grown by the failed attempt is cut back to
+            // `journal_size_limit` when it next restarts.
+            log::warn!(
+                "VACUUM of {} failed after {:?}: {err}; the database stays usable and the next \
+                 open tries again",
+                path.display(),
+                started.elapsed()
+            );
+        }
+    }
+}
+
+/// The background task: calls [`step`] with a pause while work is pending,
+/// otherwise sleeps until woken by a delete or rewind, or for ten minutes. It
+/// holds only a `Weak` to the connection and ends when the storage is dropped.
+pub(super) fn spawn(
+    conn: Weak<Mutex<Connection>>,
+    shared: Arc<Shared>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            if shared.stop.load(Ordering::SeqCst) {
+                return;
+            }
+            let Some(strong) = conn.upgrade() else {
+                return;
+            };
+            let for_step = Arc::clone(&shared);
+            let outcome = super::blocking::with_conn_sqlite(&strong, move |conn| {
+                step(conn, for_step.last_optimize())
+            })
+            .await;
+            drop(strong);
+            if shared.stop.load(Ordering::SeqCst) {
+                return;
+            }
+            match outcome {
+                Ok(MaintenanceState::Pending) => tokio::time::sleep(STEP_PAUSE).await,
+                Ok(MaintenanceState::Idle) => {
+                    let _ = tokio::time::timeout(IDLE_SLEEP, shared.notify.notified()).await;
+                }
+                Err(err) => {
+                    log::warn!("session database maintenance step failed: {err}");
+                    let _ = tokio::time::timeout(RETRY_SLEEP, shared.notify.notified()).await;
+                }
+            }
+        }
+    })
+}

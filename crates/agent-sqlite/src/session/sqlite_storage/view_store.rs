@@ -597,77 +597,42 @@ impl ViewStore for SqliteStorage {
 
         let raw_rows: Vec<RawRow> = self
             .run_blocking(move |conn| {
-                // Build query with optional LIMIT pushed into SQL when there is
-                // no predicate filter (predicates still require in-memory eval).
-                let sql = if let Some(_limit) = sql_limit {
-                    format!(
-                        r#"
-                        SELECT
-                            s.id,
-                            s.public_id,
-                            s.name,
-                            s.cwd,
-                            s.created_at,
-                            s.updated_at,
-                            s.parent_session_id,
-                            parent.public_id,
-                            s.fork_origin,
-                            s.session_kind,
-                            i.summary                                    AS initial_intent,
-                            EXISTS(
-                                SELECT 1 FROM tasks t
-                                WHERE t.session_id = s.id AND t.kind = 'recurring'
-                            )                                            AS is_recurring,
-                            (SELECT COUNT(*) FROM sessions c
-                                WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}
-                            )                                            AS fork_count
-                        FROM sessions s
-                        LEFT JOIN intent_snapshots i
-                            ON i.id = (
-                                SELECT MIN(id) FROM intent_snapshots
-                                WHERE session_id = s.id
-                            )
-                        LEFT JOIN sessions parent ON parent.id = s.parent_session_id
-                        WHERE {lifecycle_where}
-                        ORDER BY s.updated_at DESC
-                        LIMIT ?1
-                        "#
+                // `?1` is the LIMIT pushed into SQL when there is no predicate
+                // filter (predicates still require in-memory evaluation); -1
+                // means no limit.
+                let sql = format!(
+                    r#"
+                SELECT
+                    s.id,
+                    s.public_id,
+                    s.name,
+                    s.cwd,
+                    s.created_at,
+                    s.updated_at,
+                    s.parent_session_id,
+                    parent.public_id,
+                    s.fork_origin,
+                    s.session_kind,
+                    i.summary                                    AS initial_intent,
+                    EXISTS(
+                        SELECT 1 FROM tasks t
+                        WHERE t.session_id = s.id AND t.kind = 'recurring'
+                    )                                            AS is_recurring,
+                    (SELECT COUNT(*) FROM sessions c
+                        WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}
+                    )                                            AS fork_count
+                FROM sessions s
+                LEFT JOIN intent_snapshots i
+                    ON i.id = (
+                        SELECT MIN(id) FROM intent_snapshots
+                        WHERE session_id = s.id
                     )
-                } else {
-                    format!(
-                        r#"
-                    SELECT
-                        s.id,
-                        s.public_id,
-                        s.name,
-                        s.cwd,
-                        s.created_at,
-                        s.updated_at,
-                        s.parent_session_id,
-                        parent.public_id,
-                        s.fork_origin,
-                        s.session_kind,
-                        i.summary                                    AS initial_intent,
-                        EXISTS(
-                            SELECT 1 FROM tasks t
-                            WHERE t.session_id = s.id AND t.kind = 'recurring'
-                        )                                            AS is_recurring,
-                        (SELECT COUNT(*) FROM sessions c
-                            WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}
-                        )                                            AS fork_count
-                    FROM sessions s
-                    LEFT JOIN intent_snapshots i
-                        ON i.id = (
-                            SELECT MIN(id) FROM intent_snapshots
-                            WHERE session_id = s.id
-                        )
-                    LEFT JOIN sessions parent ON parent.id = s.parent_session_id
-                    WHERE {lifecycle_where}
-                    ORDER BY s.updated_at DESC
-                    LIMIT ?1
-                    "#
-                    )
-                };
+                LEFT JOIN sessions parent ON parent.id = s.parent_session_id
+                WHERE {lifecycle_where}
+                ORDER BY s.updated_at DESC
+                LIMIT ?1
+                "#
+                );
 
                 let mut stmt = conn.prepare(&sql)?;
                 let rows = stmt.query_map(

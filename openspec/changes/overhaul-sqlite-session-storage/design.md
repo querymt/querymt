@@ -259,8 +259,8 @@ Alternative: convert inside the migration. Rejected: it would parse every stored
 - `mark_tool_results_compacted` becomes one `UPDATE message_parts SET content_json = json_set(content_json, '$.data.compacted_at', ?now)` filtered by session, `part_type = 'tool_result'`, the call id (guarded by `CASE WHEN json_valid(content_json)`), and `compacted_at` being null.
 - `insert_batch` wraps each event in a savepoint, so one rejected event rolls back alone instead of forcing the batch to be redone one transaction per event.
 - Statement cache capacity is raised to 64 and `prepare_cached` is used in `insert_journal_event`, `add_message`, `get_history` and the content store.
-- One row mapper each for `RevertState`, `RemoteSessionBookmark` and `CustomModel` in `row_parsers.rs`; id lists are passed with `json_each` everywhere; the duplicated SQL branch in `get_session_list_view_with_lifecycle` is removed; `SqliteKnowledgeStore::run_blocking` calls `blocking::with_conn`.
-- Migration `0047` drops ten indexes after checking, per index, that a unique constraint or a longer index on the same leading columns exists: `idx_sessions_public_id`, `idx_tasks_public_id`, `idx_delegations_public_id`, `idx_messages_public_id`, `idx_session_execution_configs_session`, `idx_dotagents_automation_bindings_session`, `idx_intent_session`, `idx_llm_configs_provider_model`, `idx_knowledge_entries_scope`, `idx_knowledge_consolidations_scope`. An index whose cover is missing is kept and reported.
+- One row mapper each for `RevertState`, `RemoteSessionBookmark` and `CustomModel` in `row_parsers.rs`; id lists are passed with `json_each` everywhere; the duplicated SQL branch in `get_session_list_view_with_lifecycle` is removed; `SqliteKnowledgeStore::run_blocking` calls `blocking::with_conn_as`, the form of `blocking::with_conn` that is generic over the error type (`with_conn` is a call of it with `SessionError::TaskFailed`), so one spawn-and-lock helper remains (DEV-8).
+- Migration `0047` drops twelve indexes after checking, per index, that a unique constraint or a longer index on the same leading columns exists: `idx_sessions_public_id`, `idx_tasks_public_id`, `idx_delegations_public_id`, `idx_messages_public_id`, `idx_session_execution_configs_session`, `idx_dotagents_automation_bindings_session`, `idx_intent_session`, `idx_llm_configs_provider_model`, `idx_knowledge_entries_scope`, `idx_knowledge_consolidations_scope`, `idx_progress_session` (covered by `idx_progress_kind(session_id, kind)`) and `idx_custom_models_provider` (covered by `UNIQUE(provider, model_id)`); the last two were found by `upgraded_schema_equals_fresh_schema` (DEV-7). An index whose cover is missing is kept and reported.
 
 ### D9. Read speed is left as it is
 
@@ -287,7 +287,7 @@ Found in review and deferred, in the order to look at if session loads become sl
 ## Risks / Trade-offs
 
 - [The first open after upgrade copies the whole journal and then runs `VACUUM`; on a multi-gigabyte database this can take minutes] → Log the start, the database size and the duration of both; the 300 s wait in D2 keeps a second process from failing meanwhile. Task 5.6 measured it on a 1.00 GiB generated database (253,000 events of about 4 KiB, macOS, local SSD): migrations 8.2 s, then `VACUUM` 4.0 s, file 1.97 GiB before and 0.97 GiB after `VACUUM`. The copy needs room for about twice the journal until `VACUUM` returns it.
-- [`VACUUM` needs free disk space about equal to the database] → Its failure is not fatal; the database stays usable in its previous size and the next open retries.
+- [`VACUUM` needs free disk space of up to twice the database: a temporary copy, then the copy written back through the write-ahead log] → Its failure is not fatal; the database stays usable in its previous size and the next open retries.
 - [An older build cannot open an upgraded database] → Marked **BREAKING** with a CHANGELOG entry; rollback is restoring a copy of the file taken before the upgrade. The first-open log line says so.
 - [A bug in `intern` or `resolve` would corrupt stored history] → Property test over generated parts and events (random strings around the threshold, control characters, reference look-alikes); `content_store::verify` runs at the end of every content-store test; conversion is checked by comparing every session's decoded history and events before and after.
 - [Reads of shared rows cost a `Value` parse and a blob fetch] → Batched per history read, skipped for rows without references. Task 7.7 compares `get_history` on the `session-prompt-records` / "Large tool output does not slow prompt records" fixture and must stay within its 250 ms bound.
@@ -311,7 +311,7 @@ Five `Atomic` migrations appended to `MIGRATIONS`, each a no-op on a schema that
 | `0044_event_journal_rekey` | Creates `journal_sessions`, builds the new `event_journal` by `INSERT ... SELECT`, drops the old table and `event_journal_seq`, creates the indexes, seeds `sqlite_sequence` | `event_journal` already has `session_ref` |
 | `0045_content_store` | Creates `content_blobs`, both link tables, their triggers and `storage_maintenance` with the conversion targets, on fresh and old databases alike (DEV-6) | never: every statement is `IF NOT EXISTS` / `OR IGNORE`, and on a fresh database the targets are 0 |
 | `0046_sessions_fts_rebuild` | Recreates `sessions_fts` and its triggers, repopulates | `sessions_fts` is already `contentless_delete` |
-| `0047_drop_redundant_indexes` | Drops the ten indexes after the cover check | the indexes are absent |
+| `0047_drop_redundant_indexes` | Drops the twelve indexes of D8 after the cover check | the indexes are absent |
 
 The cleanup runs first so the rebuild does not copy rows it would then delete.
 

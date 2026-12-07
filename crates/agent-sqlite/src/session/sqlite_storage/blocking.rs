@@ -21,13 +21,28 @@ where
     F: FnOnce(&mut Connection) -> SessionResult<R> + Send + 'static,
     R: Send + 'static,
 {
+    with_conn_as(conn, f, SessionError::TaskFailed).await
+}
+
+/// [`with_conn`] for callers with their own error type: `join_error` turns a
+/// panicked or cancelled task into it.
+pub(crate) async fn with_conn_as<F, R, E>(
+    conn: &Arc<Mutex<Connection>>,
+    f: F,
+    join_error: impl FnOnce(tokio::task::JoinError) -> E,
+) -> Result<R, E>
+where
+    F: FnOnce(&mut Connection) -> Result<R, E> + Send + 'static,
+    R: Send + 'static,
+    E: Send + 'static,
+{
     let conn = Arc::clone(conn);
     tokio::task::spawn_blocking(move || {
         let mut guard = conn.lock();
         f(&mut guard)
     })
     .await
-    .map_err(SessionError::TaskFailed)?
+    .map_err(join_error)?
 }
 
 /// Like [`with_conn`] for closures that return a plain `rusqlite::Result`.

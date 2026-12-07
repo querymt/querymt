@@ -484,7 +484,7 @@ impl EventJournal for SqliteStorage {
         let session_id = session_id.to_string();
         let before_seq = before_seq.unwrap_or(i64::MAX);
 
-        blocking::with_conn_sqlite(&self.conn, move |conn| {
+        let result = blocking::with_conn_sqlite(&self.conn, move |conn| {
             // Conversation-tail deletion must not erase incurred spend or the
             // evidence that generation happened without an accounting basis:
             // * attempt start/settlement records are the accounting ledger;
@@ -535,7 +535,9 @@ impl EventJournal for SqliteStorage {
             tx.commit()?;
             Ok(deleted)
         })
-        .await
+        .await;
+        self.wake_maintenance();
+        result
     }
 
     async fn history_epoch(&self, session_id: &str) -> SessionResult<u64> {
@@ -824,7 +826,7 @@ impl EventJournal for SqliteStorage {
     ) -> SessionResult<usize> {
         let session_id = session_id.to_owned();
         let source_node_id = source_node_id.to_owned();
-        blocking::with_conn(&self.conn, move |conn| {
+        let result = blocking::with_conn(&self.conn, move |conn| {
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).db()?;
             let deleted = tx.execute(
                 "DELETE FROM event_journal \
@@ -851,7 +853,9 @@ impl EventJournal for SqliteStorage {
             tx.commit().db()?;
             Ok(deleted)
         })
-        .await
+        .await;
+        self.wake_maintenance();
+        result
     }
 
     async fn max_stream_seq(&self, session_id: &str) -> SessionResult<i64> {

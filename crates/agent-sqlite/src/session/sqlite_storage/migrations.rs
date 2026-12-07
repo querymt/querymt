@@ -256,6 +256,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         version: "0046_sessions_fts_rebuild",
         apply: MigrationFn::Atomic(migration_0046_sessions_fts_rebuild),
     },
+    Migration {
+        version: "0047_drop_redundant_indexes",
+        apply: MigrationFn::Atomic(migration_0047_drop_redundant_indexes),
+    },
 ];
 
 /// Remove the journal events and per-session state that sessions deleted in the
@@ -474,6 +478,140 @@ fn migration_0046_sessions_fts_rebuild(tx: &Transaction) -> Result<(), rusqlite:
                           WHERE i.session_id = s.id ORDER BY i.id ASC LIMIT 1), '')
          FROM sessions s;",
     )
+}
+
+/// Indexes that only repeat a unique constraint or the leading columns of a
+/// longer index of the same table: every write maintains them and no query
+/// needs them (design D8).
+const REDUNDANT_INDEXES: [&str; 12] = [
+    "idx_sessions_public_id",
+    "idx_tasks_public_id",
+    "idx_delegations_public_id",
+    "idx_messages_public_id",
+    "idx_session_execution_configs_session",
+    "idx_dotagents_automation_bindings_session",
+    "idx_intent_session",
+    "idx_llm_configs_provider_model",
+    "idx_knowledge_entries_scope",
+    "idx_knowledge_consolidations_scope",
+    // Not in the list of design D8: found by `upgraded_schema_equals_fresh_schema`
+    // (DEV-7). `idx_progress_kind` starts with the same column;
+    // `UNIQUE(provider, model_id)` of `custom_models` starts with `provider`.
+    "idx_progress_session",
+    "idx_custom_models_provider",
+];
+
+/// Key columns of an index, in order, with their collations; `None` when a
+/// column is an expression.
+fn index_key(
+    tx: &Transaction,
+    index: &str,
+) -> Result<Option<Vec<(String, String)>>, rusqlite::Error> {
+    let mut stmt =
+        tx.prepare("SELECT name, coll FROM pragma_index_xinfo(?1) WHERE key = 1 ORDER BY seqno")?;
+    let rows = stmt.query_map([index], |row| {
+        Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut key = Vec::new();
+    for row in rows {
+        let (name, coll) = row?;
+        match name {
+            Some(name) => key.push((name, coll)),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(key))
+}
+
+/// What makes `index` redundant: another index or constraint of its table
+/// that starts with the same columns (and, for a unique index, is unique over
+/// exactly those columns). `None` when nothing does.
+fn index_cover(
+    tx: &Transaction,
+    table: &str,
+    index: &str,
+) -> Result<Option<String>, rusqlite::Error> {
+    let (unique, partial): (i64, i64) = tx.query_row(
+        "SELECT \"unique\", partial FROM pragma_index_list(?1) WHERE name = ?2",
+        [table, index],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let Some(key) = index_key(tx, index)? else {
+        return Ok(None);
+    };
+    if partial != 0 || key.is_empty() {
+        return Ok(None);
+    }
+    let others: Vec<(String, i64, i64)> = {
+        let mut stmt = tx.prepare(
+            "SELECT name, \"unique\", partial FROM pragma_index_list(?1) WHERE name <> ?2",
+        )?;
+        stmt.query_map([table, index], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<_, _>>()?
+    };
+    for (other, other_unique, other_partial) in others {
+        if other_partial != 0 {
+            continue;
+        }
+        let Some(other_key) = index_key(tx, &other)? else {
+            continue;
+        };
+        let covers = if unique != 0 {
+            other_unique != 0 && other_key == key
+        } else {
+            other_key.len() >= key.len() && other_key[..key.len()] == key[..]
+        };
+        if covers {
+            return Ok(Some(other));
+        }
+    }
+    // A single `INTEGER PRIMARY KEY` column is the rowid, which has no index
+    // entry of its own.
+    if key.len() == 1 {
+        let (pk, kind): (i64, String) = tx.query_row(
+            "SELECT pk, type FROM pragma_table_info(?1) WHERE name = ?2",
+            [table, key[0].0.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let pk_columns: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE pk > 0",
+            [table],
+            |row| row.get(0),
+        )?;
+        if pk == 1 && pk_columns == 1 && kind.eq_ignore_ascii_case("INTEGER") {
+            return Ok(Some("rowid".to_string()));
+        }
+    }
+    Ok(None)
+}
+
+/// Drops the indexes of [`REDUNDANT_INDEXES`], each after checking that its
+/// cover exists (design D8). An index whose cover is missing is kept and
+/// reported in the log. No-op when the indexes are absent.
+fn migration_0047_drop_redundant_indexes(tx: &Transaction) -> Result<(), rusqlite::Error> {
+    for index in REDUNDANT_INDEXES {
+        let table: Option<String> = tx
+            .query_row(
+                "SELECT tbl_name FROM sqlite_master \
+                 WHERE type = 'index' AND name = ?1 AND sql IS NOT NULL",
+                [index],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(table) = table else { continue };
+        match index_cover(tx, &table, index)? {
+            Some(cover) => {
+                log::debug!("dropping index {index} on {table}, covered by {cover}");
+                tx.execute_batch(&format!("DROP INDEX \"{index}\";"))?;
+            }
+            None => log::warn!(
+                "keeping index {index} on {table}: no unique constraint or longer index covers it"
+            ),
+        }
+    }
+    Ok(())
 }
 
 /// Record which delegation published each retained result, so a result
