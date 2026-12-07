@@ -224,6 +224,8 @@ fn map_invite_record(record: &crate::agent::remote::invite::InviteRecord) -> Mes
 }
 
 pub async fn status(agent: &LocalAgentHandle) -> MeshStatusInfo {
+    #[cfg(not(feature = "remote"))]
+    let _ = agent;
     #[cfg(feature = "remote")]
     {
         if let Some(mesh) = agent.mesh() {

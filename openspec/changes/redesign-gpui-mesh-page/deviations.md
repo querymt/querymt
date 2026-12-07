@@ -79,3 +79,66 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: accepted. The fixed size is required by the spec ("keeps its size") and D6; design.md D5 notes the empty area for agents without mesh access v1.
+
+## DEV-10: Join tests check the reason mapping, not a real two-node dial
+- Ref: tasks 1.2; spec mesh-invite-acp / Inviter unreachable, Revoked invite, Already joined
+- Planned: join failures exercised end to end.
+- Implemented: `join_reports_inviter_unreachable` and `join_reports_revoked_invite` build the real `AdmissionError` / `InviteStore` revoke + `admit_peer` and check the `reason` mapping; `joining_twice_notifies_once` pre-seeds membership so neither call notifies (the first-join notification path is unchanged).
+- Why: a real dial needs a network and takes up to 15 s.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted; a real dial needs network and up to 15 s; noted in task 1.2.
+
+## DEV-11: Leave tests do not check peer lists
+- Ref: tasks 1.3; spec mesh-invite-acp / Leave one of two meshes
+- Planned: after leaving one mesh, the peers of the other remain listed.
+- Implemented: `leaving_one_mesh_keeps_the_other` checks the status scopes and the saved state, plus a reload of the saved file into a fresh store standing in for a restart (a second runtime cannot boot in-process: "swarm already bootstrapped").
+- Why: `querymt/mesh/nodes` only lists peers under active scopes (`remote_nodes.rs:123`).
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted; noted in task 1.3.
+
+## DEV-12: Hosted meshes cannot be left
+- Ref: tasks 1.3; spec mesh-invite-acp / Leave
+- Planned: `querymt/mesh/leave` removes the named mesh.
+- Implemented: `leave` returns `left: false` where the role is Host or Both, and when the mesh is off.
+- Why: the spec says leaving SHALL NOT remove meshes the agent hosts.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted; follows "SHALL NOT remove meshes the agent hosts"; noted in task 1.3.
+
+## DEV-13: Mesh-off `already_joined` reads the default mesh state file
+- Ref: tasks 1.1; spec mesh-invite-acp / Preview with mesh off, Already joined
+- Planned: `inspectInvite` reports `already_joined` with mesh off.
+- Implemented: reads the default `~/.qmt/mesh_state.json` (respects `QMT_CONFIG_DIR`) via the read-only `MeshStateStore::peek_active_mesh_ids`; an agent with a custom identity file would not see its own state file.
+- Why: it is the same file the agent uses with no identity file (`mesh_bootstrap.rs:90`).
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted; noted in task 1.1.
+
+## DEV-14: `inspectInvite` field names
+- Ref: tasks 1.1; spec mesh-invite-acp
+- Planned: the spec names no exact fields.
+- Implemented: `mesh_name`, `inviter_peer_id`, `expires_at`, `expired`, `already_joined`.
+- Why: the spec leaves the names open; these match the other mesh methods.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted.
+
+## DEV-15: Pre-existing clippy failures fixed in this change
+- Ref: task 9.1
+- Planned: per-package checks pass with `-D warnings` for the changed packages and their dependents.
+- Implemented: pre-existing clippy failures were fixed with minimal local changes and no behaviour change, by cfg-gating code to the features that use it (remote, oauth) rather than blanket allows. `querymt-remote`: `invite.rs` (`sample_grant`), `node_id.rs` (tests module), `provider_transport.rs` (`MESH_MESSAGE_SIZE_MAXIMUM`), and `required-features = ["kameo-mesh"]` for the `share_openai` example in `Cargo.toml`. `querymt-agent-runtime`: `session_registry.rs`, `delegation/root.rs`, `agent/protocol.rs` (`SkippedMcpKind` import, `start_mcp_server`), `agent/mcp.rs` (`with_secret_backend`), `agent/remote/tests.rs`, `agent/handle/core.rs`, `agent/handle/mcp_resume_tests.rs`, `agent/load_telemetry.rs`, `agent/session_actor.rs` (`is_local_node`), `session/load_snapshot.rs`, `session/provider.rs`, `dotagents/target_registry_tests.rs`, and the unused `agent` in `control/mesh.rs` `status` without `remote`.
+- Why: 9.1 requires strict `-D warnings` passes.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted; user decision for 9.1: "Fix them in this change". Reviewed: the changes are cfg gates and one equivalent rewrite (`is_local_node`: `node == "local"`, or with `remote` the mesh peer id equals `node`, as before). With `remote` (every CI clippy and test feature set of test-agent.yml) and with `--all-features` (test-querymt-remote.yml) the compiled code is unchanged; without those features only dead or test-only code is removed.
+
+## DEV-16: `querymt-mobile-ffi` is not checked with `-D warnings`; downstream Python crates are linted with `--no-deps`
+- Ref: task 9.1
+- Planned: per-package checks for every package downstream of `querymt-remote` and `querymt-agent-runtime`, strictly with `-D warnings`.
+- Implemented: `querymt-mobile-ffi` fails `cargo clippy --all-targets -- -D warnings` with about 45 errors that exist without this change (17 missing `# Safety` docs in `lib.rs`; Android-only storage items in `storage.rs` that are dead on a host build; a few others). They were not fixed. The Python crates `querymt-py` and `querymt-agent-py` pass with `cargo clippy --no-deps` (with `PYO3_PYTHON=/opt/homebrew/bin/python3`, because the default interpreter is 3.9 and the crates need 3.10); without `--no-deps` the run stops on warnings in the unrelated provider crates `qmt-google` and `qmt-deepseek`, which are not downstream of this change.
+- Why: CI states that the mobile crate is deliberately not built yet ("under heavy development"), and fixing it is a large change to an unrelated crate. The provider crates are dependencies of the Python crates, not part of the mesh change.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. `querymt-mobile-ffi`: user decision (the crate is unstable and CI does not build it). Python crates: `--no-deps` lints exactly the packages 9.1 names (`cargo tree -i querymt-remote` / `-i querymt-agent-runtime` list `querymt-agent`, `querymt-agent-py`, `querymt-agent-runtime`, `querymt-mobile-ffi`, `querymt-py`, `querymt-remote`); `qmt-google` and `qmt-deepseek` are dependencies, not dependents, so their pre-existing warnings are outside 9.1 and outside decision (a), which covers the packages 9.1 checks. The Python 3.10+ interpreter is an environment requirement of PyO3, not a code change. tasks.md 9.1 records both exceptions.

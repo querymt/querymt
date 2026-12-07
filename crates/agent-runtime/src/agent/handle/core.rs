@@ -78,7 +78,10 @@ impl LocalAgentHandle {
         #[cfg(feature = "remote")]
         let (remote_disconnect_tx, mut remote_disconnect_rx) =
             tokio::sync::mpsc::unbounded_channel();
+        #[cfg(feature = "remote")]
         let mut registry_inner = SessionRegistry::new(config.clone());
+        #[cfg(not(feature = "remote"))]
+        let registry_inner = SessionRegistry::new(config.clone());
         #[cfg(feature = "remote")]
         registry_inner.set_remote_disconnect_tx(remote_disconnect_tx);
         #[cfg(feature = "remote")]

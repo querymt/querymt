@@ -25,7 +25,7 @@ Scenario labels are `<capability> / <Scenario name>` from the delta specs; the s
 ## 4. Machine dialog
 
 - [x] 4.1 Add the layered Escape order (models dialog, quota editor, machine dialog) to `SharingPage::editor_open`/`close_editor` and `QmtApp`, before moving any rows. Cover `desktop-mesh-page / Escape closes the top layer only` (`escape_closes_only_the_top_layer`). Verify with `cargo nextest run -p querymt-gpui --bins -E 'test(/escape_closes/)'`.
-- [x] 4.2 Move `sharing_panel` into a centered modal dialog (fixed size, no animation) owned by `SharingPage.open`; slim `peer_row` to name, state, summary; add `Show their sessions` and the disabled reason; add the no-sharing-v1 sheet body (D5, D6). Cover `desktop-mesh-page / Open and close a machine` (`a_machine_opens_in_a_dialog_and_escape_returns_focus`), `desktop-mesh-page / Switch sessions from the sheet` (`show_their_sessions_includes_the_peer`), `desktop-mesh-page / Unsaved sharing draft survives closing` (`an_unsaved_draft_survives_closing_the_dialog`) and `desktop-mesh-page / Global switch off` (`their_sessions_switch_says_why_it_is_disabled`). Run the existing `mesh_sharing` tests unchanged apart from opening the sheet first. Verify with `cargo nextest run -p querymt-gpui --bins -E 'test(/mesh_sharing|machine_dialog|dialog/)'`.
+- [x] 4.2 Move `sharing_panel` into a centered modal dialog (fixed size, no animation) owned by `SharingPage.open`; slim `peer_row` to name, state, summary; add `Show their sessions` and the disabled reason; add the no-sharing-v1 sheet body (D5, D6). Cover `desktop-mesh-page / Open and close a machine` (`a_machine_opens_in_a_dialog_and_escape_returns_focus`), `desktop-mesh-page / Switch sessions from the dialog` (`show_their_sessions_includes_the_peer`), `desktop-mesh-page / Choosing Custom does not move the dialog` (`choosing_custom_does_not_move_the_machine_dialog`), `desktop-mesh-page / Unsaved sharing draft survives closing` (`an_unsaved_draft_survives_closing_the_dialog`) and `desktop-mesh-page / Global switch off` (`their_sessions_switch_says_why_it_is_disabled`). Run the existing `mesh_sharing` tests unchanged apart from opening the sheet first. Verify with `cargo nextest run -p querymt-gpui --bins -E 'test(/mesh_sharing|machine_dialog|dialog/)'`.
 
 ## 5. Invite dialog
 
@@ -52,8 +52,8 @@ Scenario labels are `<capability> / <Scenario name>` from the delta specs; the s
 
 ## 9. Integration
 
-- [ ] 9.1 Run the per-package checks for `querymt-remote`, `querymt-agent-runtime`, `querymt-agent` (`--features remote`) and `querymt-gpui` (native and `wasm32-unknown-unknown` check), and the downstream packages from `cargo tree -i querymt-remote` and `cargo tree -i querymt-agent-runtime`. Verify all pass with `-D warnings`.
-- [ ] 9.2 Run `openspec validate redesign-gpui-mesh-page --strict` and verify it passes; confirm every scenario in the three delta specs appears in a task above.
+- [x] 9.1 Run the per-package checks for `querymt-remote`, `querymt-agent-runtime`, `querymt-agent` (`--features remote`) and `querymt-gpui` (native and `wasm32-unknown-unknown` check), and the downstream packages from `cargo tree -i querymt-remote` and `cargo tree -i querymt-agent-runtime`. Verify all pass with `-D warnings`. Exceptions (DEV-16): `querymt-mobile-ffi` is not linted (unstable, not built by CI; only fmt and tests run); `querymt-py` and `querymt-agent-py` are linted with `--no-deps` and a Python 3.10+ `PYO3_PYTHON`.
+- [x] 9.2 Run `openspec validate redesign-gpui-mesh-page --strict` and verify it passes; confirm every scenario in the three delta specs appears in a task above.
 
 ## Workflow follow-up
 

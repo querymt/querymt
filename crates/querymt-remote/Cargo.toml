@@ -54,3 +54,8 @@ unused_dependencies = "allow"
 iroh-relay = { version = "1.3", default-features = false, features = ["server", "tls-ring"] }
 iroh = { version = "1.3", default-features = false, features = ["tls-ring"] }
 qmt-openai = { path = "../providers/openai", default-features = false, features = ["api"] }
+
+# The example registers a provider share on a mesh runtime, which needs the mesh transport.
+[[example]]
+name = "share_openai"
+required-features = ["kameo-mesh"]

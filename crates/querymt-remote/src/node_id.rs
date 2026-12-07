@@ -72,7 +72,7 @@ impl<'de> Deserialize<'de> for NodeId {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "kameo-mesh"))]
 mod tests {
     use super::*;
 

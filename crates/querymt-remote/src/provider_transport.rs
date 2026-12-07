@@ -1,7 +1,7 @@
 use querymt::error::{LLMError, TransportErrorKind};
 
 // Keep this aligned with every mesh receiver config and the provider preflight.
-#[cfg(any(feature = "kameo-mesh", test))]
+#[cfg(feature = "kameo-mesh")]
 pub(crate) const MESH_MESSAGE_SIZE_MAXIMUM: u64 = 50 * 1024 * 1024;
 /// Map a kameo remote send error into a provider-pipeline [`LLMError`].
 ///

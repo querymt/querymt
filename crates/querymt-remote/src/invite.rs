@@ -739,6 +739,7 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    #[cfg(feature = "kameo-mesh")]
     fn sample_grant(expires_at: u64, max_uses: u32) -> InviteGrant {
         InviteGrant {
             version: 3,
