@@ -1,0 +1,38 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: A failed sequence read is not replaced by zero
+When reading the highest stored event number of a session fails, opening that session's event stream SHALL fail with the storage error. QueryMT SHALL NOT continue as if the session had no stored events.
+
+#### Scenario: Stream open fails when the highest number cannot be read
+- **WHEN** a session has stored events up to number N and reading its highest stored number fails with a database error
+- **THEN** opening the session's event stream returns that database error
+- **AND** no event numbered N or lower is emitted for the session
+
+#### Scenario: Stream opens normally after the failure clears
+- **WHEN** the same session's event stream is opened again and the read succeeds
+- **THEN** the first event emitted on the stream is numbered N + 1
+
+### Requirement: An undecodable stored event is identified
+When a stored event cannot be decoded, the read that encountered it SHALL fail with a serialization error that names the session and the event's global number, and that keeps the decode error as its source.
+
+#### Scenario: Corrupt event names itself
+- **WHEN** a session's event stream is read and the event with global number 42 holds content that cannot be decoded
+- **THEN** the read returns a serialization error whose message contains the session id and the number 42
+- **AND** the error's source chain includes the decode error
+
+### Requirement: Marking tool results compacted reads only the named results
+Marking tool results as compacted SHALL change exactly the stored results whose call ids are named and that are not already marked, SHALL report how many it changed, and SHALL NOT fail because another tool result of the session cannot be decoded.
+
+#### Scenario: Only named results are marked
+- **WHEN** two of a session's five tool results are named to be marked compacted
+- **THEN** the operation reports 2 and exactly those two results carry a compaction time
+
+#### Scenario: Already marked results are not counted again
+- **WHEN** the same two call ids are named a second time
+- **THEN** the operation reports 0 and their compaction times are unchanged
+
+#### Scenario: Unrelated corrupt result does not fail marking
+- **WHEN** a session holds a tool result whose content cannot be decoded and a different tool result is named to be marked compacted
+- **THEN** the operation reports 1 and the named result carries a compaction time
