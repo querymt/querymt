@@ -2802,6 +2802,45 @@ impl SessionStore for SqliteStorage {
         }
     }
 
+    async fn delete_message(&self, session_id: &str, message_id: &str) -> SessionResult<bool> {
+        let session_public_id = session_id.to_string();
+        let message_public_id = message_id.to_string();
+
+        let deleted = self
+            .run_blocking(move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                // Only the named message of this session; no ordering is used.
+                let Some(message_internal_id) = tx
+                    .query_row(
+                        "SELECT m.id FROM messages m
+                         JOIN sessions s ON s.id = m.session_id
+                         WHERE s.public_id = ?1 AND m.public_id = ?2",
+                        params![session_public_id, message_public_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?
+                else {
+                    return Ok(false);
+                };
+                tx.execute(
+                    "DELETE FROM message_parts WHERE message_id = ?1",
+                    params![message_internal_id],
+                )?;
+                tx.execute(
+                    "DELETE FROM messages WHERE id = ?1",
+                    params![message_internal_id],
+                )?;
+                tx.commit()?;
+                Ok(true)
+            })
+            .await?;
+        if deleted {
+            self.wake_maintenance();
+        }
+        Ok(deleted)
+    }
+
     async fn mark_tool_results_compacted(
         &self,
         session_id: &str,

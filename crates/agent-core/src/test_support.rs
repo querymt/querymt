@@ -221,6 +221,7 @@ mock! {
             session_id: &str,
             message_id: &str,
         ) -> SessionResult<usize>;
+        async fn delete_message(&self, session_id: &str, message_id: &str) -> SessionResult<bool>;
         async fn mark_tool_results_compacted(
             &self,
             session_id: &str,

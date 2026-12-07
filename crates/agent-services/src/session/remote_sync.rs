@@ -12,11 +12,12 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 use parking_lot::Mutex;
-use tokio::sync::{Mutex as AsyncMutex, OnceCell, watch};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell, OwnedMutexGuard, watch};
 
-use crate::session::error::SessionResult;
+use crate::session::error::{SessionError, SessionResult};
 use crate::session::projection::EventJournal;
 use crate::session::ranges::RangeSet;
 
@@ -69,8 +70,14 @@ pub struct RemoteSyncState {
     journal: Arc<dyn EventJournal>,
     inner: Mutex<Inner>,
     hydrated: OnceCell<()>,
-    /// Serialises epoch checks, persistence and coverage updates of chunks.
-    apply: AsyncMutex<()>,
+    /// Serialises hydration, epoch checks, persistence and coverage updates.
+    /// Shared by every state of the session, including the replacements of a
+    /// state dropped by [`RemoteSyncRegistry::forget_locked`], so an old
+    /// state can never write while a replacement hydrates.
+    apply: Arc<AsyncMutex<()>>,
+    /// Set once this state was dropped from the registry (its stored copy is
+    /// being deleted). Checked under `apply` before every journal write.
+    superseded: AtomicBool,
     /// Serialises opens (first sync / incremental sync) so a load racing the
     /// attach backfill waits for it instead of transferring the same range.
     open: AsyncMutex<()>,
@@ -81,14 +88,20 @@ pub struct RemoteSyncState {
 }
 
 impl RemoteSyncState {
-    fn new(session_id: &str, node_id: &str, journal: Arc<dyn EventJournal>) -> Self {
+    fn new(
+        session_id: &str,
+        node_id: &str,
+        journal: Arc<dyn EventJournal>,
+        apply: Arc<AsyncMutex<()>>,
+    ) -> Self {
         Self {
             session_id: session_id.to_string(),
             node_id: node_id.to_string(),
             journal,
             inner: Mutex::new(Inner::default()),
             hydrated: OnceCell::new(),
-            apply: AsyncMutex::new(()),
+            apply,
+            superseded: AtomicBool::new(false),
             open: AsyncMutex::new(()),
             changed: watch::channel(0).0,
             requests: Default::default(),
@@ -120,10 +133,30 @@ impl RemoteSyncState {
         )
     }
 
-    /// Load persisted coverage, cursor and epoch (once).
+    /// True once the registry dropped this state; it writes nothing more.
+    pub fn is_superseded(&self) -> bool {
+        self.superseded.load(AtomicOrdering::SeqCst)
+    }
+
+    /// Fails when the state was superseded. The caller holds `apply`.
+    fn ensure_current(&self) -> SessionResult<()> {
+        if self.is_superseded() {
+            return Err(SessionError::Other(format!(
+                "sync state of remote session {} was discarded with its local copy",
+                self.session_id
+            )));
+        }
+        Ok(())
+    }
+
+    /// Load persisted coverage, cursor and epoch (once). Runs under the
+    /// session's apply lock, so it never observes a deletion or an old
+    /// state's write half done.
     pub async fn hydrate(&self) -> SessionResult<()> {
         self.hydrated
             .get_or_try_init(|| async {
+                let _apply = self.apply.lock().await;
+                self.ensure_current()?;
                 let cursor = self
                     .journal
                     .remote_sync_cursor(&self.session_id, &self.node_id)
@@ -233,6 +266,11 @@ impl RemoteSyncState {
     /// on-demand request is pending, so a user waiting for older history is
     /// never starved by the fill re-claiming every released range.
     pub fn claim_fill(&self, start: i64, end: i64) -> Claim {
+        // A superseded state's fill stops instead of fetching for a copy
+        // that is being deleted.
+        if self.is_superseded() {
+            return Claim::Covered;
+        }
         if self.inner.lock().demand > 0 {
             return Claim::Busy;
         }
@@ -284,6 +322,9 @@ impl RemoteSyncState {
     /// Compare a chunk's epoch with the stored one. The caller holds the
     /// [`Self::lock_apply`] guard.
     pub async fn check_epoch(&self, chunk_epoch: u64) -> SessionResult<EpochCheck> {
+        // Under the apply guard: once this passes, the caller's persistence
+        // and coverage update finish before any supersede can take effect.
+        self.ensure_current()?;
         let (stored, has_data) = {
             let inner = self.inner.lock();
             (inner.epoch, !inner.coverage.is_empty())
@@ -318,6 +359,7 @@ impl RemoteSyncState {
 
     /// As [`Self::reset_local_copy`]; the caller holds the apply guard.
     pub async fn reset_local_copy_locked(&self, epoch: u64) -> SessionResult<()> {
+        self.ensure_current()?;
         self.journal
             .reset_remote_source(&self.session_id, &self.node_id)
             .await?;
@@ -338,6 +380,7 @@ impl RemoteSyncState {
     /// caller holds the [`Self::lock_apply`] guard and has persisted the
     /// chunk's events.
     pub async fn mark_covered(&self, start: i64, end: i64, tip: i64) -> SessionResult<()> {
+        self.ensure_current()?;
         if start <= end {
             self.journal
                 .add_remote_coverage(&self.session_id, &self.node_id, start, end)
@@ -377,6 +420,9 @@ impl RemoteSyncState {
         // Decide only after taking the apply lock: an epoch reset or a fetch
         // may have changed the state while this call waited.
         let _guard = self.apply.lock().await;
+        if self.is_superseded() {
+            return Ok(());
+        }
         let range = {
             let inner = self.inner.lock();
             let max = inner.coverage.max_end().unwrap_or(0);
@@ -435,28 +481,77 @@ impl Drop for DemandGuard {
 #[derive(Default)]
 pub struct RemoteSyncRegistry {
     states: Mutex<HashMap<(String, String), Arc<RemoteSyncState>>>,
+    /// One apply lock per session, shared by its current and superseded
+    /// states.
+    locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
 }
 
 impl RemoteSyncRegistry {
+    /// The apply lock shared by every state of `session_id`, created once
+    /// and kept across [`Self::forget_locked`].
+    fn session_lock(&self, session_id: &str) -> Arc<AsyncMutex<()>> {
+        self.locks
+            .lock()
+            .entry(session_id.to_string())
+            .or_default()
+            .clone()
+    }
+
     pub fn state(
         &self,
         session_id: &str,
         node_id: &str,
         journal: &Arc<dyn EventJournal>,
     ) -> Arc<RemoteSyncState> {
+        let lock = self.session_lock(session_id);
         self.states
             .lock()
             .entry((session_id.to_string(), node_id.to_string()))
-            .or_insert_with(|| Arc::new(RemoteSyncState::new(session_id, node_id, journal.clone())))
+            .or_insert_with(|| {
+                Arc::new(RemoteSyncState::new(
+                    session_id,
+                    node_id,
+                    journal.clone(),
+                    lock,
+                ))
+            })
             .clone()
     }
 
-    /// Drops the cached state of every owner node of `session_id`, so the
-    /// next attachment hydrates from storage again. For after this node's
-    /// copy of the session was deleted.
-    pub fn forget(&self, session_id: &str) {
-        self.states.lock().retain(|(sid, _), _| sid != session_id);
+    /// Wait for in-flight hydrations and chunk applications of `session_id`
+    /// and block new ones until the returned lock drops. Take it before
+    /// deleting this node's copy of the session, then call
+    /// [`Self::forget_locked`] once the copy is gone.
+    pub async fn lock_session(&self, session_id: &str) -> RemoteSyncLock {
+        RemoteSyncLock {
+            session_id: session_id.to_string(),
+            _guard: self.session_lock(session_id).lock_owned().await,
+        }
     }
+
+    /// Drops the cached state of every owner node of the locked session, so
+    /// the next attachment hydrates from storage again (after the lock is
+    /// released). The dropped states are superseded: whoever still holds
+    /// one (a running fill) writes nothing more to the shared source.
+    pub fn forget_locked(&self, lock: &RemoteSyncLock) {
+        let session_id = lock.session_id.as_str();
+        self.states.lock().retain(|(sid, _), state| {
+            if sid != session_id {
+                return true;
+            }
+            state.superseded.store(true, AtomicOrdering::SeqCst);
+            let mut inner = state.inner.lock();
+            state.bump(&mut inner);
+            false
+        });
+    }
+}
+
+/// Holds a session's remote-sync apply lock; see
+/// [`RemoteSyncRegistry::lock_session`].
+pub struct RemoteSyncLock {
+    session_id: String,
+    _guard: OwnedMutexGuard<()>,
 }
 
 #[cfg(test)]
@@ -485,10 +580,13 @@ mod tests {
         state.mark_covered(1, 20, 20).await.unwrap();
         let other = registry.state("s2", "node-a", &journal);
 
-        // Dismissal deletes the stored copy, then the cache is dropped.
+        // Dismissal locks the session, deletes the stored copy, then drops
+        // the cache.
+        let lock = registry.lock_session("s1").await;
         storage.remove_remote_session_bookmark("s1").await.unwrap();
         assert!(state.has_data(), "the cached state still claims coverage");
-        registry.forget("s1");
+        registry.forget_locked(&lock);
+        drop(lock);
 
         let fresh = registry.state("s1", "node-a", &journal);
         assert!(!Arc::ptr_eq(&fresh, &state));
@@ -503,6 +601,56 @@ mod tests {
             &registry.state("s2", "node-a", &journal),
             &other
         ));
+    }
+
+    #[tokio::test]
+    async fn superseded_state_cannot_write_or_reset_the_shared_source() {
+        use querymt_agent_core::session::store::SessionStore as _;
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let journal = storage.event_journal();
+        let registry = RemoteSyncRegistry::default();
+        let old = registry.state("s1", "node-a", &journal);
+        old.hydrate().await.unwrap();
+
+        // An in-flight application holds the apply lock: the delete waits.
+        let apply = old.lock_apply().await;
+        let locking = registry.lock_session("s1");
+        tokio::pin!(locking);
+        assert!(
+            futures_util::poll!(locking.as_mut()).is_pending(),
+            "deletion waits for the running application"
+        );
+        old.mark_covered(1, 10, 10).await.unwrap();
+        drop(apply);
+        let lock = locking.await;
+        storage.remove_remote_session_bookmark("s1").await.unwrap();
+        registry.forget_locked(&lock);
+
+        // The replacement cannot hydrate until the deletion is done.
+        let fresh = registry.state("s1", "node-a", &journal);
+        assert!(!Arc::ptr_eq(&fresh, &old));
+        {
+            let hydrating = fresh.hydrate();
+            tokio::pin!(hydrating);
+            assert!(futures_util::poll!(hydrating.as_mut()).is_pending());
+            drop(lock);
+            hydrating.await.unwrap();
+        }
+        assert!(!fresh.has_data());
+
+        // The superseded state neither records coverage nor resets the source.
+        fresh.mark_covered(1, 5, 5).await.unwrap();
+        assert!(old.is_superseded());
+        assert_eq!(old.claim_fill(1, 100), Claim::Covered, "its fill stops");
+        assert!(old.mark_covered(20, 30, 30).await.is_err());
+        assert!(old.reset_local_copy().await.is_err());
+        assert!(old.check_epoch(7).await.is_err());
+        old.note_live(40).await.unwrap();
+        assert_eq!(
+            journal.remote_coverage("s1", "node-a").await.unwrap(),
+            vec![(1, 5)],
+            "only the replacement's coverage is stored"
+        );
     }
 
     #[tokio::test]

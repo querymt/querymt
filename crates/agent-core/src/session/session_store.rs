@@ -730,6 +730,11 @@ pub trait SessionStore: Send + Sync {
         message_id: &str,
     ) -> SessionResult<usize>;
 
+    /// Delete exactly the message `message_id` of `session_id` (and its
+    /// parts), whatever its position in history. Returns `false` when the
+    /// session holds no such message.
+    async fn delete_message(&self, session_id: &str, message_id: &str) -> SessionResult<bool>;
+
     // Compaction methods
 
     /// Mark tool results as compacted (pruned) by their call IDs.

@@ -74,11 +74,22 @@ impl EventSink {
         self.remote_syncs.state(session_id, node_id, &self.journal)
     }
 
+    /// Lock the remote sync of `session_id` before deleting its local copy:
+    /// waits for in-flight chunk applications and holds off hydration until
+    /// the lock drops.
+    pub async fn lock_remote_sync(
+        &self,
+        session_id: &str,
+    ) -> crate::session::remote_sync::RemoteSyncLock {
+        self.remote_syncs.lock_session(session_id).await
+    }
+
     /// Discard the cached sync state of a remote session whose local copy
-    /// was deleted, so a later attachment requests and backfills its history
-    /// instead of trusting coverage that no longer exists.
-    pub fn forget_remote_sync(&self, session_id: &str) {
-        self.remote_syncs.forget(session_id);
+    /// was deleted (under `lock`), so a later attachment requests and
+    /// backfills its history instead of trusting coverage that no longer
+    /// exists. Tasks still holding the old state write nothing more.
+    pub fn forget_remote_sync(&self, lock: &crate::session::remote_sync::RemoteSyncLock) {
+        self.remote_syncs.forget_locked(lock);
     }
 
     /// The session's shared accounting projection, hydrated from the journal

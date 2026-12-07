@@ -4345,6 +4345,53 @@ async fn journal_batch_append_keeps_order_and_isolates_failures() {
     assert_eq!(journal.max_session_seq("s1").await.unwrap(), 5);
 }
 
+/// A batch blocked by another writer waits one busy timeout for its start and
+/// one for all its single-event fallbacks together, not one per event; the
+/// events it could not write are answered with a transient busy error.
+#[tokio::test]
+async fn blocked_journal_batch_bounds_its_lock_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sessions.db");
+    let storage = SqliteStorage::connect(path.clone()).await.unwrap();
+    let timeout = std::time::Duration::from_millis(100);
+    storage
+        .conn_for_test()
+        .lock()
+        .busy_timeout(timeout)
+        .unwrap();
+    let blocker = rusqlite::Connection::open(&path).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+    let journal: &dyn EventJournal = &storage;
+    let batch: Vec<NewDurableEvent> = (1..=20)
+        .map(|seq| {
+            let mut event = new_durable("s1", AgentEventKind::Cancelled);
+            event.session_seq = Some(seq);
+            event
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let results = journal.append_durable_batch(&batch).await;
+    let elapsed = started.elapsed();
+    // Per-event waits would take 21 timeouts (2.1 s).
+    assert!(elapsed < timeout * 8, "waited {elapsed:?}");
+    assert_eq!(results.len(), 20);
+    for result in &results {
+        let err = result.as_ref().unwrap_err();
+        assert!(err.is_transient(), "busy, not a hard failure: {err}");
+    }
+
+    blocker.execute_batch("ROLLBACK;").unwrap();
+    // The connection's own busy timeout is restored.
+    let restored: i64 = storage
+        .conn_for_test()
+        .lock()
+        .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+        .unwrap();
+    assert_eq!(restored, 100);
+    assert!(journal.append_durable_batch(&batch).await[0].is_ok());
+}
+
 #[tokio::test]
 async fn journal_relayed_events_keep_host_session_seq_and_dedup() {
     let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
@@ -8161,6 +8208,39 @@ mod history_cuts {
             vec!["m1 part 0", "m2 part 0"],
             "m2 was stored last but sits before m3 in history order"
         );
+    }
+
+    #[tokio::test]
+    async fn delete_message_removes_only_the_named_message() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        // m2 is stored last but is older than m3..m5 by timestamp.
+        let session = out_of_order_messages(&storage).await;
+        assert!(
+            storage
+                .delete_message(&session.public_id, "m2")
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            texts(&storage, &session.public_id).await,
+            vec!["m1 part 0", "m3 part 0", "m4 part 0", "m5 part 0"],
+            "messages with later timestamps are kept"
+        );
+        let other = new_session(&storage).await;
+        assert!(
+            !storage
+                .delete_message(&other.public_id, "m3")
+                .await
+                .unwrap(),
+            "another session's message is not removed"
+        );
+        assert!(
+            !storage
+                .delete_message(&session.public_id, "m2")
+                .await
+                .unwrap()
+        );
+        assert_eq!(texts(&storage, &session.public_id).await.len(), 4);
     }
 
     #[tokio::test]

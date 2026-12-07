@@ -1046,7 +1046,8 @@ fn insert_batch(
     let begin = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate);
     // Nothing of the batch is written yet: when another connection held the
     // write lock past the busy timeout, each event gets its own transaction
-    // (and its own wait) instead of the batch failing.
+    // instead of the batch failing. Those transactions share one busy
+    // timeout between them (see `insert_one_by_one`).
     let busy = match &begin {
         Err(err)
             if matches!(
@@ -1061,10 +1062,7 @@ fn insert_batch(
     if let Some(err) = busy {
         drop(begin);
         log::debug!("journal batch could not start, writing events one by one: {err}");
-        return events
-            .iter()
-            .map(|event| insert_single_transactional(conn, event))
-            .collect();
+        return insert_one_by_one(conn, events);
     }
     let mut tx = match begin {
         Ok(tx) => tx,
@@ -1097,6 +1095,51 @@ fn insert_batch(
         Ok(()) => results,
         Err(err) => failed_batch(events.len(), err),
     }
+}
+
+/// Writes each event in its own transaction after a batch could not start.
+///
+/// Waiting for the write lock is bounded across all of them by one busy
+/// timeout of the connection, not one per event, so a batch blocked by another
+/// connection returns within about two busy timeouts (the failed batch start
+/// plus this budget). Once the budget is spent, the remaining events are not
+/// attempted: each is answered with an `SQLITE_BUSY` database error (transient,
+/// nothing stored), so the caller can retry or report them like any other
+/// busy write. The connection's busy timeout is restored afterwards.
+fn insert_one_by_one(
+    conn: &mut rusqlite::Connection,
+    events: &[NewDurableEvent],
+) -> Vec<SessionResult<DurableEvent>> {
+    let budget = conn
+        .pragma_query_value(None, "busy_timeout", |row| row.get::<_, i64>(0))
+        .map(|ms| std::time::Duration::from_millis(ms.max(0) as u64))
+        .unwrap_or(std::time::Duration::from_secs(5));
+    let deadline = std::time::Instant::now() + budget;
+    let mut results = Vec::with_capacity(events.len());
+    for event in events {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            results.push(Err(busy_budget_spent()));
+            continue;
+        }
+        if let Err(err) = conn.busy_timeout(remaining) {
+            results.push(Err(session_db_error(err)));
+            continue;
+        }
+        results.push(insert_single_transactional(conn, event));
+    }
+    if let Err(err) = conn.busy_timeout(budget) {
+        log::warn!("could not restore the journal busy timeout: {err}");
+    }
+    results
+}
+
+/// The error of an event not attempted because its batch spent its lock wait.
+fn busy_budget_spent() -> SessionError {
+    session_db_error(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+        Some("journal write lock not acquired within the batch's busy timeout".into()),
+    ))
 }
 
 /// Every event of a batch failed together with `err`; the first slot keeps the

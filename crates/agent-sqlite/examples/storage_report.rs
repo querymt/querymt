@@ -5,10 +5,12 @@
 //! cargo run -p querymt-agent-sqlite --example storage_report -- <path/to/sessions.db>
 //! ```
 //!
-//! The database is opened without migrations (`connect_with_options(path,
-//! false)`) and `PRAGMA query_only = ON`, so nothing is written. Run it on a
-//! copy (`sqlite3 -readonly sessions.db ".backup copy.db"`) when the original
-//! is in use. It prints:
+//! Sections 1-5 read the file through a raw read-only connection (`PRAGMA
+//! query_only = ON`), without migrations or schema checks, so any journal
+//! shape can be measured as it is. Section 6 opens the storage (still without
+//! migrations) only when the database already has a content store. Run it on
+//! a copy (`sqlite3 -readonly sessions.db ".backup copy.db"`) when the
+//! original is in use. It prints:
 //!
 //! 1. bytes per table and index (`dbstat`);
 //! 2. bytes by event `kind` and by message part type;
@@ -410,9 +412,21 @@ fn section_duplicated(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Section 6: the content store, when the database has one.
-async fn section_content_store(storage: &SqliteStorage) {
+/// Section 6: the content store, when the database has one. Only such a
+/// database (migration `0045` or later) is opened as storage.
+async fn section_content_store(path: PathBuf, has_store: bool) {
     println!("\n== 6. Shared content ==");
+    if !has_store {
+        println!("  no content store (database not upgraded yet)");
+        return;
+    }
+    let storage = match SqliteStorage::connect_with_options(path, false).await {
+        Ok(storage) => storage,
+        Err(err) => {
+            println!("  cannot open the content store: {err}");
+            return;
+        }
+    };
     match storage.content_store_stats().await {
         Ok(stats) => {
             println!(
@@ -432,9 +446,6 @@ async fn section_content_store(storage: &SqliteStorage) {
                 Err(err) => println!("  verify failed: {err}"),
             }
         }
-        Err(err) if err.to_string().contains("no such table") => {
-            println!("  no content store (database not upgraded yet)")
-        }
         Err(err) => println!("  content store statistics failed: {err}"),
     }
 }
@@ -452,16 +463,19 @@ async fn main() {
     let file_bytes = std::fs::metadata(&path)
         .map(|m| m.len() as i64)
         .unwrap_or(0);
-    let storage = match SqliteStorage::connect_with_options(path.clone(), false).await {
-        Ok(storage) => storage,
+    // A raw read-only connection: unlike `SqliteStorage`, it does not require
+    // the re-keyed journal, so databases of every journal shape are measured.
+    let conn = match Connection::open_with_flags(
+        &path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) {
+        Ok(conn) => conn,
         Err(err) => {
             eprintln!("cannot open {}: {err}", path.display());
             std::process::exit(1);
         }
     };
-    let handle = storage.conn();
-    let result = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
-        let conn = handle.lock();
+    let result = tokio::task::spawn_blocking(move || -> rusqlite::Result<bool> {
         conn.execute_batch("PRAGMA query_only = ON;")?;
         section_sizes(&conn, file_bytes)?;
         section_kinds(&conn)?;
@@ -469,11 +483,16 @@ async fn main() {
         section_sharing(&strings, part_rows, event_rows);
         section_tools(&tools);
         section_duplicated(&conn)?;
-        Ok(())
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+             WHERE type = 'table' AND name = 'content_blobs')",
+            [],
+            |row| row.get(0),
+        )
     })
     .await;
     match result {
-        Ok(Ok(())) => section_content_store(&storage).await,
+        Ok(Ok(has_store)) => section_content_store(path, has_store).await,
         Ok(Err(err)) => {
             eprintln!("report failed: {err}");
             std::process::exit(1);

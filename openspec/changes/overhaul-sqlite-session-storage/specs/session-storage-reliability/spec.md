@@ -12,8 +12,8 @@ When reading the highest stored event number of a session fails, that session's 
 - **AND** a subscriber of the session receives no event from that stream
 
 #### Scenario: Stream opens normally after the failure clears
-- **WHEN** the same session's event stream is opened again and the read succeeds
-- **THEN** the first event emitted on the stream is numbered N + 1
+- **WHEN** the same session's event stream is opened again and the read succeeds, where N is the highest stored event number and F is the session's floor: the highest event number already issued for the session, including numbers issued by retired streams (for example to ephemeral events) that were never stored
+- **THEN** the first event emitted on the stream is numbered max(N, F) + 1
 
 ### Requirement: An undecodable stored event is identified
 When a stored event cannot be decoded, the read that encountered it SHALL fail with a serialization error that names the session and the event's global number, and that keeps the decode error as its source.

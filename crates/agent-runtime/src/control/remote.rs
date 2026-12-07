@@ -324,6 +324,14 @@ pub async fn dismiss_remote_session(
             .await;
 
         let store = agent.config.provider.history_store();
+        // Held across the deletion: no sync of this session writes coverage
+        // or rows meanwhile, and no replacement state hydrates half-deleted
+        // storage.
+        let sync_lock = agent
+            .config
+            .event_sink
+            .lock_remote_sync(&request.session_id)
+            .await;
         store
             .remove_remote_session_bookmark(&request.session_id)
             .await
@@ -335,11 +343,9 @@ pub async fn dismiss_remote_session(
         // check fails, forgetting is the safe choice: it costs a re-hydration.
         let local = matches!(store.get_session(&request.session_id).await, Ok(Some(_)));
         if !local {
-            agent
-                .config
-                .event_sink
-                .forget_remote_sync(&request.session_id);
+            agent.config.event_sink.forget_remote_sync(&sync_lock);
         }
+        drop(sync_lock);
 
         Ok(RemoteSessionDismissInfo {
             success: true,

@@ -39,7 +39,10 @@
 -- listing several violations gets one cause: the first rule below that matches.
 --
 -- The script only reads the database: all working tables are TEMP tables.
--- Run it with `sqlite3 -readonly`.
+-- Run it with `sqlite3 -readonly` from a POSIX shell: tables that only exist
+-- from migration 0045 on (`content_blobs`, `storage_maintenance`) are read
+-- through SQL generated after checking that they exist, passed through a
+-- temporary file (`$TMPDIR` or /tmp) that is removed again.
 
 .print '== parameters =='
 SELECT :start AS window_start_inclusive,
@@ -51,6 +54,15 @@ DROP TABLE IF EXISTS temp.tfr_calls_all;
 DROP TABLE IF EXISTS temp.tfr_results;
 DROP TABLE IF EXISTS temp.tfr_paired;
 DROP TABLE IF EXISTS temp.tfr_classified;
+DROP TABLE IF EXISTS temp.tfr_raw;
+DROP TABLE IF EXISTS temp.tfr_refs;
+DROP TABLE IF EXISTS temp.tfr_state;
+DROP TABLE IF EXISTS temp.tfr_blobs;
+
+-- One read snapshot for the rows, the conversion state and the shared
+-- content, so background conversion cannot change an encoding decision while
+-- the report reads.
+BEGIN;
 
 -- All calls in the database (not window-filtered) so call-ID reuse across the
 -- window boundary cannot misattribute a result. seq orders calls and results on one
@@ -85,34 +97,82 @@ CREATE INDEX temp.tfr_calls_all_ix ON tfr_calls_all (sid, call_id, seq);
 -- part holds a reference (char(30) || 'qmt-blob:' || id); a short text that
 -- starts with char(30) is stored with one more char(30). Both are resolved
 -- before classification. Rows the background conversion has not reached yet
--- hold their text as written and are read as is.
-CREATE TEMP TABLE tfr_results AS
-WITH raw AS (
-    SELECT mp.id * 1000 AS seq,
-           m.session_id AS sid,
-           json_extract(mp.content_json, '$.data.call_id') AS call_id,
-           COALESCE(json_extract(mp.content_json, '$.data.is_error'), 0) AS is_error,
-           CASE WHEN json_extract(mp.content_json, '$.data.is_error') = 1
-                THEN json_extract(mp.content_json, '$.data.content[0].text') END AS stored
-    FROM message_parts mp
-    JOIN messages m ON m.id = mp.message_id
-    WHERE mp.part_type = 'tool_result'
+-- (part ids in (parts_done, parts_target] of `storage_maintenance`) hold
+-- their text as written and are read as is, whatever it starts with.
+CREATE TEMP TABLE tfr_raw AS
+SELECT mp.id AS part_id,
+       mp.id * 1000 AS seq,
+       m.session_id AS sid,
+       json_extract(mp.content_json, '$.data.call_id') AS call_id,
+       COALESCE(json_extract(mp.content_json, '$.data.is_error'), 0) AS is_error,
+       CASE WHEN json_extract(mp.content_json, '$.data.is_error') = 1
+            THEN json_extract(mp.content_json, '$.data.content[0].text') END AS stored
+FROM message_parts mp
+JOIN messages m ON m.id = mp.message_id
+WHERE mp.part_type = 'tool_result';
+
+-- Shared content ids referenced by failed results (plain rows included; their
+-- look-alikes are never resolved below).
+CREATE TEMP TABLE tfr_refs AS
+SELECT DISTINCT CAST(substr(stored, 11) AS INTEGER) AS ref
+FROM tfr_raw
+WHERE stored LIKE char(30) || 'qmt-blob:%';
+
+CREATE TEMP TABLE tfr_state (key TEXT PRIMARY KEY, value INTEGER);
+CREATE TEMP TABLE tfr_blobs (id INTEGER PRIMARY KEY, content TEXT);
+
+-- A statement naming a missing table fails when it is prepared, so the reads
+-- of `storage_maintenance` and `content_blobs` are generated only for the
+-- tables that exist. The markers keep the generated SQL intact in any output
+-- mode (-column, -list, -csv, -box, ...); it contains no quotes.
+.once '|sed -n "s/.*@@tfr@@\(.*\)@@tfr@@.*/\1/p" > "${TMPDIR:-/tmp}/qmt-tfr-$PPID.sql"'
+SELECT '@@tfr@@' || stmt || '@@tfr@@' AS tfr_guard
+FROM (
+    SELECT 1 AS ord,
+           'INSERT INTO temp.tfr_state SELECT key, value FROM main.storage_maintenance;' AS stmt
+    WHERE EXISTS (SELECT 1 FROM main.sqlite_master
+                  WHERE type = 'table' AND name = 'storage_maintenance')
+    UNION ALL
+    SELECT 2,
+           'INSERT INTO temp.tfr_blobs SELECT id, content FROM main.content_blobs WHERE id IN (SELECT ref FROM temp.tfr_refs);'
+    WHERE EXISTS (SELECT 1 FROM main.sqlite_master
+                  WHERE type = 'table' AND name = 'content_blobs')
 )
-SELECT seq,
-       sid,
-       call_id,
-       is_error,
+ORDER BY ord;
+.read '|f="${TMPDIR:-/tmp}/qmt-tfr-$PPID.sql"; cat "$f"; rm -f "$f"'
+
+-- Plain rows as `content_store::PlainRows` defines them: without
+-- `storage_maintenance` every row is plain; with it, rows in (done, target].
+CREATE TEMP TABLE tfr_results AS
+WITH bounds AS (
+    SELECT CASE WHEN has_state THEN COALESCE((SELECT value FROM temp.tfr_state
+                                              WHERE key = 'parts_done'), 0)
+                ELSE 0 END AS done,
+           CASE WHEN has_state THEN COALESCE((SELECT value FROM temp.tfr_state
+                                              WHERE key = 'parts_target'), 0)
+                ELSE 9223372036854775807 END AS target
+    FROM (SELECT EXISTS (SELECT 1 FROM main.sqlite_master
+                         WHERE type = 'table' AND name = 'storage_maintenance') AS has_state)
+)
+SELECT r.seq,
+       r.sid,
+       r.call_id,
+       r.is_error,
        CASE
-           WHEN stored LIKE char(30) || 'qmt-blob:%'
-               THEN COALESCE((SELECT b.content FROM content_blobs b
-                              WHERE b.id = CAST(substr(stored, 11) AS INTEGER)),
-                             stored)
-           WHEN substr(stored, 1, 2) = char(30) || char(30)
-               THEN substr(stored, 2)
-           ELSE stored
+           WHEN r.part_id > b.done AND r.part_id <= b.target
+               THEN r.stored
+           WHEN r.stored LIKE char(30) || 'qmt-blob:%'
+               THEN COALESCE((SELECT t.content FROM temp.tfr_blobs t
+                              WHERE t.id = CAST(substr(r.stored, 11) AS INTEGER)),
+                             r.stored)
+           WHEN substr(r.stored, 1, 2) = char(30) || char(30)
+               THEN substr(r.stored, 2)
+           ELSE r.stored
        END AS err_text
-FROM raw;
+FROM tfr_raw r, bounds b;
 CREATE INDEX temp.tfr_results_ix ON tfr_results (sid, call_id, seq);
+
+COMMIT;
 
 -- One row per in-window call, at most one paired result.
 CREATE TEMP TABLE tfr_paired AS

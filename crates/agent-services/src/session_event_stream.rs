@@ -55,6 +55,10 @@ struct State {
     next_publish: i64,
     /// Completed slots that cannot be published yet, keyed by sequence.
     ready: BTreeMap<i64, Slot>,
+    /// The base could not be read: nothing is ever published, so nothing is
+    /// held in `ready` either. Set under this lock together with
+    /// [`Shared::failed`].
+    failed: bool,
 }
 
 impl State {
@@ -186,6 +190,7 @@ impl SessionEventStream {
                 next_seq: 1,
                 next_publish: 1,
                 ready: BTreeMap::new(),
+                failed: false,
             }),
             floor,
             base_tx,
@@ -336,6 +341,10 @@ impl SessionEventStream {
         let absolute = state.base.is_some();
         let seq = state.next_seq;
         state.next_seq += 1;
+        if state.failed {
+            // A failed stream never publishes: do not hold the event.
+            return (seq, false);
+        }
         let envelope = EventEnvelope::Ephemeral(EphemeralEvent {
             session_id: self.shared.session_id.clone(),
             session_seq: seq,
@@ -423,7 +432,14 @@ async fn fail_stream(
         "cannot open the event stream of session {}: {err}",
         shared.session_id
     );
-    shared.failed.store(true, AtomicOrdering::SeqCst);
+    {
+        // Under the state lock, so no ephemeral emit can add a slot after
+        // the held ones are dropped.
+        let mut state = shared.state.lock();
+        state.failed = true;
+        state.ready.clear();
+        shared.failed.store(true, AtomicOrdering::SeqCst);
+    }
     // Wake tasks waiting for the base; the failed stream never publishes.
     shared.base_tx.send_replace(Some(shared.floor));
 
@@ -1094,6 +1110,31 @@ mod tests {
         stream.emit(stored(4));
         stream.flush().await;
         assert_eq!(stream.resolved_tip().await, 0);
+    }
+
+    /// Ephemeral events emitted before or after the open failed are dropped,
+    /// not held forever for a publication that never comes.
+    #[tokio::test]
+    async fn failed_stream_holds_no_ephemeral_events() {
+        let (_storage, journal) = failing_max_setup().await;
+        let fanout = Arc::new(EventFanout::new());
+        let mut rx = fanout.subscribe();
+        let stream = SessionEventStream::new("s-open", journal, fanout);
+        stream.emit_ephemeral(delta(1));
+        stream.flush().await;
+        assert!(stream.is_failed());
+        assert!(
+            stream.shared.state.lock().ready.is_empty(),
+            "slots held before the failure are dropped"
+        );
+        for n in 0..10 {
+            stream.emit_ephemeral(delta(n));
+        }
+        assert!(
+            stream.shared.state.lock().ready.is_empty(),
+            "later ephemeral events are not held"
+        );
+        assert!(rx.try_recv().is_err(), "nothing is published");
     }
 
     /// The sink replaces a failed stream on the next ordinary use, without a

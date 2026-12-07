@@ -4745,12 +4745,12 @@ async fn execute_prompt_inner_unboxed(
         .await
     {
         // The prompt fails, so its stored user message must not stay behind:
-        // a retry would store it a second time. It is the last message of the
-        // session (this run is its only writer).
+        // a retry would store it a second time. Only that message is removed,
+        // by id, so no other message is touched whatever its timestamp.
         if let Err(cleanup) = config
             .provider
             .history_store()
-            .delete_messages_after(&session_id, &message_id)
+            .delete_message(&session_id, &message_id)
             .await
         {
             warn!(
