@@ -13,6 +13,7 @@
 //! | `tests.rs`         | Integration tests                                   |
 
 pub(crate) mod blocking;
+mod content_store;
 mod event_journal;
 mod migrations;
 mod row_parsers;
@@ -31,6 +32,7 @@ use std::sync::Arc;
 
 use querymt_agent_core::session::error::{SessionError, SessionResult};
 
+pub use content_store::ContentStats;
 use migrations::apply_migrations;
 
 /// Switch file databases to WAL with `synchronous=NORMAL`.
@@ -199,6 +201,18 @@ impl SqliteStorage {
             conn: Arc::new(Mutex::new(conn)),
             run_lease_root,
         })
+    }
+
+    /// Checks the content store invariant (every reference has a link row,
+    /// every link row a reference, no blob is unlinked, every hash matches)
+    /// and returns the problems found; empty when it holds.
+    pub async fn verify_content_store(&self) -> SessionResult<Vec<String>> {
+        self.run_blocking(|conn| content_store::verify(conn)).await
+    }
+
+    /// Entries, bytes and references of the content store.
+    pub async fn content_store_stats(&self) -> SessionResult<ContentStats> {
+        self.run_blocking(|conn| content_store::stats(conn)).await
     }
 
     pub(super) async fn run_blocking<F, R>(&self, f: F) -> SessionResult<R>

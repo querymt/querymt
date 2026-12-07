@@ -25,7 +25,7 @@ Constraints:
 
 - Migrations are forward-only and released ones are not edited (openspec/config.yaml). The user approved one exception for this change: `migration_0026_pending_fork_isolation` (D2).
 - `session-prompt-records` requires forks to hold their own messages and events, a 64 MiB page cache, and specific message indexes. `llm-cost-accounting` excludes full session deletion from its retention guarantee, so removing cost events on delete conflicts with no existing requirement.
-- The stored JSON shape of parts and events is read by SQL in several places (`json_extract` of `$.data.run_id`, `$.data.delegation_id`, `$.data.tool_name`, `$.data.finish_reason`, `$.data.accounting`, `$.data.call_id`). Those fields are short and must stay inline.
+- The stored JSON shape of parts and events is read by SQL in several places (`json_extract` of `$.data.run_id`, `$.data.delegation_id`, `$.data.tool_name`, `$.data.finish_reason`, `$.data.accounting`, `$.data.call_id`, and `$.data.provider` and `$.data.model` in `get_recent_models_view`). Those fields are short and must stay inline.
 
 Verified while planning, against in-memory SQLite with the proposed DDL: cascade deletes fire the link-table triggers and remove content exactly when its last reference goes; `AUTOINCREMENT` does not reuse numbers; a `contentless_delete=1` FTS5 table drops old tokens on `INSERT OR REPLACE` and `DELETE`; the range read plans as `MERGE (UNION ALL)` over two partial indexes with no temporary sort; partial indexes on one `kind` are used only when the kind is a literal in the SQL text.
 
@@ -151,13 +151,15 @@ Write path (`intern`), run inside the same write transaction as the row:
 
 1. Serialize the part or event as today. If the text is shorter than `SHARE_MIN_BYTES`, does not contain `"\u001e`, and is not a `tool_baseline` part, a `tool_change` part or a `tools_available` event, store it unchanged. Most events take this path and pay nothing.
 2. Otherwise parse to `serde_json::Value` and walk it. Each string of `SHARE_MIN_BYTES` or more is replaced by the reference string `U+001E` + `qmt-blob:` + decimal id. A string that itself starts with `U+001E` gets one more `U+001E` prepended, so no stored text can be mistaken for a reference.
-   The fields that SQL compares are never replaced, whatever their length, so a long value cannot hide from a `json_extract`: `$.data.call_id`, `$.data.run_id`, `$.data.delegation_id`, `$.data.tool_name`, `$.data.finish_reason`, and every string inside `$.data.accounting`. They always stay inline.
+   The fields that SQL compares are never replaced, whatever their length, so a long value cannot hide from a `json_extract`: `$.data.call_id`, `$.data.run_id`, `$.data.delegation_id`, `$.data.tool_name`, `$.data.finish_reason`, `$.data.provider`, `$.data.model`, and every string inside `$.data.accounting`. They always stay inline, unescaped.
 3. Tool definitions are shared one element at a time, whatever their size: each element of `$.data.tools` in a `tool_baseline` part and in a `tools_available` event, and each element of `$.data.added` in a `tool_change` part, is serialized compactly and replaced by `U+001E` + `qmt-json:` + id. All three hold `querymt::chat::Tool` values serialized by the same code, so equal definitions give equal text and one entry. A repeated `tools_available` event then costs its references and link rows, about 50 bytes per tool by the estimate below, in place of the definitions.
 4. Blob ids come from `INSERT INTO content_blobs(hash, content) VALUES (?1, ?2) ON CONFLICT(hash) DO UPDATE SET hash = excluded.hash RETURNING id`. One link row is written per distinct blob per part or event.
 
-Read path (`resolve`): if the stored text does not contain `\u001e`, deserialize it directly as today. Otherwise parse to `Value`, collect reference ids, fetch them in one `SELECT ... WHERE id IN (SELECT value FROM json_each(?1))` per batch of rows, substitute (`qmt-blob` as a string, `qmt-json` as a parsed value), strip one leading `U+001E` from escaped strings, then `from_value`.
+Rows written before the content store and not yet converted hold plain text, in which a string may start with `U+001E` without having been escaped. They are exactly the rows with `parts_done < id <= parts_target` (events: `events_done < stream_seq <= events_target`), because every later row takes an id above the target and conversion advances the cursor in the transaction that rewrites the row. Readers load these bounds (`content_store::PlainRows`) and pass each row's flag to `resolve`, which returns a plain row as stored; `verify` skips plain rows. A fork copies a plain part by interning its text into the new row (the copy's id is above the target). It resolves, rewrites (`inherited`, `workspace_root`) and interns again every `turn_snapshot_start` and `turn_snapshot_patch` part, and copies every other part as its stored text and link rows. Copied events are resolved, re-pointed at the fork's messages and interned again; an event whose shared content is missing fails the fork with an error naming the event.
 
-A reference whose blob is missing is a serialization error naming the row; it is never replaced by empty text.
+Read path (`resolve`): if the row is plain or the stored text does not contain `\u001e`, deserialize it directly as today. Otherwise parse to `Value`, collect reference ids, fetch them in one `SELECT ... WHERE id IN (SELECT value FROM json_each(?1))` per batch of rows, substitute (`qmt-blob` as a string, `qmt-json` as a parsed value), strip one leading `U+001E` from escaped strings, then `from_value`.
+
+A reference whose blob is missing is a serialization error naming the row; it is never replaced by empty text. A read selects its rows and fetches their blobs in one read snapshot (a savepoint), so a concurrent delete by another connection cannot remove a blob between the two. Journal reads resolve and decode their rows in batches of 256, one blob query per batch. `preview_tail` counts each linked blob in its budget at its size as a JSON string (`json_quote`), escapes included.
 
 Why references are strings: a field keeps its JSON type, so `json_extract` on the short fields listed under Context keeps working, and `json_set` (used by D8 for `compacted_at`) preserves references untouched.
 
@@ -233,11 +235,11 @@ Table `storage_maintenance(key TEXT PRIMARY KEY, value INTEGER NOT NULL)` holds 
 
 `SqliteStorage::maintenance_step()` does one bounded unit in one transaction and reports `Pending` or `Idle`:
 
-1. If parts remain: take up to 200 rows or 4 MiB of `content_json` above `parts_done`, intern each, update the row and its links, advance `parts_done`.
-2. Else if events remain: the same for `event_journal`.
+1. If parts remain: take up to 200 rows or 4 MiB of `content_json` with `parts_done < id <= parts_target`, intern each, update the row and its links, advance `parts_done`. Rows above the target were written by `intern` and are never selected.
+2. Else if events remain: the same for `event_journal`, with `events_done < stream_seq <= events_target`.
 3. Else: `PRAGMA incremental_vacuum(2000)` if the free list is not empty, and `PRAGMA optimize` at most once an hour.
 
-A row converted twice would be harmless (interning an already shared row is a no-op), but the cursor makes each row visited once.
+A row must never be interned twice: `intern` takes plain text, and applied to stored form it would escape the references and escaped strings again. The cursor makes each row visited once, and the update of a row and the advance of `parts_done` / `events_done` past it happen in one transaction, so readers (which use the same bounds, D4) never see a converted row flagged plain or the reverse.
 
 `SqliteStorage::connect` spawns one background task for file databases opened with `migrate = true`. It holds a `Weak` to the connection, calls `maintenance_step` with a 50 ms pause while `Pending`, and otherwise sleeps until notified by a delete or rewind, or for ten minutes. It ends when the storage is dropped. In-memory databases and `migrate = false` get no task; tests call `run_maintenance_to_completion()`.
 
@@ -284,7 +286,7 @@ Found in review and deferred, in the order to look at if session loads become sl
 
 ## Risks / Trade-offs
 
-- [The first open after upgrade copies the whole journal and then runs `VACUUM`; on a multi-gigabyte database this can take minutes] → Log the start, the database size and the duration of both; the 300 s wait in D2 keeps a second process from failing meanwhile. Task 5.6 measures the time on a 1 GiB generated database and records it.
+- [The first open after upgrade copies the whole journal and then runs `VACUUM`; on a multi-gigabyte database this can take minutes] → Log the start, the database size and the duration of both; the 300 s wait in D2 keeps a second process from failing meanwhile. Task 5.6 measured it on a 1.00 GiB generated database (253,000 events of about 4 KiB, macOS, local SSD): migrations 8.2 s, then `VACUUM` 4.0 s, file 1.97 GiB before and 0.97 GiB after `VACUUM`. The copy needs room for about twice the journal until `VACUUM` returns it.
 - [`VACUUM` needs free disk space about equal to the database] → Its failure is not fatal; the database stays usable in its previous size and the next open retries.
 - [An older build cannot open an upgraded database] → Marked **BREAKING** with a CHANGELOG entry; rollback is restoring a copy of the file taken before the upgrade. The first-open log line says so.
 - [A bug in `intern` or `resolve` would corrupt stored history] → Property test over generated parts and events (random strings around the threshold, control characters, reference look-alikes); `content_store::verify` runs at the end of every content-store test; conversion is checked by comparing every session's decoded history and events before and after.
@@ -296,18 +298,18 @@ Found in review and deferred, in the order to look at if session loads become sl
 - [Deleting and recreating a session id resets its history epoch to 0] → A peer holding a copy from before the deletion could treat it as current. Only tests and imports reuse ids; noted in the delete documentation.
 - [Raw SQL in tests and tools outside the crate reads the old journal columns] → `crates/agent/benches/event_emit.rs`, `crates/agent/src/runtime_tests/remote_session_actor_ref.rs`, `crates/agent-runtime/src/session/load_snapshot.rs` and `crates/agent-runtime/src/acp/stdio.rs` are updated in group 10.
 - [The cleanup of earlier deletions is conservative] → Relayed events of an id with neither a session nor a bookmark are kept by `0043`, although a dismissal from now on removes them. Planning did not establish that every relayed session in use has a bookmark (for example sessions run by a remote delegate), so the migration does not treat a missing bookmark as proof of dismissal.
-- [A remote sync that is already running when a session is dismissed can write after the dismissal] → `dismiss_remote_session` stops the relay attachment before removing the bookmark, but a history page or backfill request already in flight still calls `append_durable_from_source` and `advance_remote_sync_cursor`, which recreate the `journal_sessions` row, events and cursor for the dismissed id. Not fixed by refusing writes without a bookmark, because relayed sessions without a bookmark exist (see the cleanup risk below). Known gap; the leftover is an orphan that the next dismissal or a later cleanup removes. Task 5.8 decides whether the dismissal waits for in-flight syncs of that id.
+- [A remote sync that is already running when a session is dismissed can write after the dismissal] → `dismiss_remote_session` stops the relay attachment before removing the bookmark, but a history page or backfill request already in flight still calls `append_durable_from_source` and `advance_remote_sync_cursor`, which recreate the `journal_sessions` row, events and cursor for the dismissed id. Not fixed by refusing writes without a bookmark, because relayed sessions without a bookmark exist (see the cleanup risk below). Known gap, accepted by the user (task 5.8): the dismissal does not wait for in-flight syncs and the runtime sync code is unchanged; the leftover is an orphan that the next dismissal or a later cleanup removes.
 - [Dismissing a remote session now discards its local copy] → Attaching again transfers the history from the owner again. If the owner is gone, the copy cannot be recovered. Called out in CHANGELOG.
 
 ## Migration Plan
 
-Five `Atomic` migrations appended to `MIGRATIONS`, each a no-op on a schema that `init_schema` already created in final form (except `0044`, which always converts the journal that `init_schema` still creates in the old shape, DEV-3):
+Five `Atomic` migrations appended to `MIGRATIONS`, each a no-op on a schema that `init_schema` already created in final form (except `0044`, which always converts the journal that `init_schema` still creates in the old shape, DEV-3, and `0045`, which always creates the content store, DEV-6):
 
 | Version | Does | No-op when |
 |---|---|---|
 | `0043_remove_deleted_session_leftovers` | Deletes journal rows, sidecar rows and profile bindings of ids with no `sessions` row and no bookmark, where no row of that id has `source_node_id` set | nothing matches |
 | `0044_event_journal_rekey` | Creates `journal_sessions`, builds the new `event_journal` by `INSERT ... SELECT`, drops the old table and `event_journal_seq`, creates the indexes, seeds `sqlite_sequence` | `event_journal` already has `session_ref` |
-| `0045_content_store` | Creates `content_blobs`, both link tables, their triggers and `storage_maintenance` with the conversion targets | `content_blobs` exists |
+| `0045_content_store` | Creates `content_blobs`, both link tables, their triggers and `storage_maintenance` with the conversion targets, on fresh and old databases alike (DEV-6) | never: every statement is `IF NOT EXISTS` / `OR IGNORE`, and on a fresh database the targets are 0 |
 | `0046_sessions_fts_rebuild` | Recreates `sessions_fts` and its triggers, repopulates | `sessions_fts` is already `contentless_delete` |
 | `0047_drop_redundant_indexes` | Drops the ten indexes after the cover check | the indexes are absent |
 
@@ -315,7 +317,7 @@ The cleanup runs first so the rebuild does not copy rows it would then delete.
 
 Released before the change was complete: `0043`, `0044` and `0046`, exactly as written by the first coder (`0044` converting fresh databases too, see DEV-3), were applied to the user's live database by a build of the work in progress. The user chose to roll forward. These three are frozen like every other released migration: their SQL and behaviour are not edited, and any later fix goes into a new migration or works with a database that already has them. Databases in the field therefore record `0046` without `0045`; the runner decides per version whether a step is recorded (not by the highest version), so `0045` is applied on the next open after it is added (`missing_lower_version_is_applied_after_a_higher_one`).
 
-`init_schema` is updated to the final schema in the same change, except the event journal (D3, DEV-3), and `tests/fixtures/schema_0001_baseline.sql` stays as it is. `legacy_baseline_upgrade_matches_fresh_install` and `existing_database_opens_after_crate_split` must pass unchanged in intent; their raw SQL on journal columns is updated.
+`init_schema` is updated to the final schema in the same change, except the event journal (D3, DEV-3) and the content store tables, which `0045` creates after `0044` has rebuilt the journal that `event_blobs` references (DEV-6), and `tests/fixtures/schema_0001_baseline.sql` stays as it is. `legacy_baseline_upgrade_matches_fresh_install` and `existing_database_opens_after_crate_split` must pass unchanged in intent; their raw SQL on journal columns is updated.
 
 After migrations, on the same open: `auto_vacuum` switch and one `VACUUM` (D7). Afterwards, in the background: content conversion, then incremental vacuum.
 

@@ -31,6 +31,45 @@ use std::collections::HashMap;
 
 use super::SqliteStorage;
 
+/// Newest finished model request per listed session (`?1` is a JSON array of
+/// session ids). The kind is a SQL literal so SQLite uses the partial index
+/// `idx_event_journal_request_end`; a bound parameter would prevent that.
+pub(super) fn latest_finish_reason_sql() -> String {
+    format!(
+        "SELECT j.public_id, \
+                (SELECT json_extract(e.payload_json, '$.data.finish_reason') \
+                 FROM event_journal e \
+                 WHERE e.session_ref = j.id AND e.kind = '{kind}' \
+                 ORDER BY e.stream_seq DESC LIMIT 1) AS finish_reason \
+         FROM journal_sessions j \
+         WHERE j.public_id IN (SELECT value FROM json_each(?1))",
+        kind = querymt_agent_core::events::AgentEventKind::LLM_REQUEST_END_TAG,
+    )
+}
+
+/// Model selections per workspace, newest first. The kind is a SQL literal so
+/// SQLite reads `idx_event_journal_provider_changed` and no other journal rows.
+/// The payload is adjacently tagged (`tag = "type"`, `content = "data"`), so
+/// the variant fields sit under `$.data.*`; `timestamp` is in seconds.
+pub(super) fn recent_models_sql() -> String {
+    format!(
+        "SELECT s.cwd, \
+                json_extract(e.payload_json, '$.data.provider') AS provider, \
+                json_extract(e.payload_json, '$.data.model') AS model, \
+                MAX(e.timestamp) AS last_used_ts, \
+                COUNT(*) AS use_count \
+         FROM event_journal e \
+         JOIN journal_sessions j ON j.id = e.session_ref \
+         JOIN sessions s ON s.public_id = j.public_id \
+         WHERE e.kind = '{kind}' \
+           AND provider IS NOT NULL \
+           AND model IS NOT NULL \
+         GROUP BY s.cwd, provider, model \
+         ORDER BY last_used_ts DESC, MAX(e.stream_seq) DESC",
+        kind = querymt_agent_core::events::AgentEventKind::PROVIDER_CHANGED_TAG,
+    )
+}
+
 /// Truncate a session title / intent summary to at most 80 bytes (UTF-8-safe).
 fn truncate_title(summary: String) -> String {
     querymt_agent_core::session::projection::truncate_with_ellipsis(&summary, 80)
@@ -1520,18 +1559,7 @@ impl ViewStore for SqliteStorage {
             // The newest finished model request of each listed session: one row
             // per session from the partial index on that kind. The kind must be
             // a SQL literal for SQLite to use the partial index.
-            let mut stmt = conn.prepare(&format!(
-                r#"
-                SELECT j.public_id,
-                       (SELECT json_extract(e.payload_json, '$.data.finish_reason')
-                        FROM event_journal e
-                        WHERE e.session_ref = j.id AND e.kind = '{kind}'
-                        ORDER BY e.stream_seq DESC LIMIT 1) AS finish_reason
-                FROM journal_sessions j
-                WHERE j.public_id IN (SELECT value FROM json_each(?1))
-                "#,
-                kind = querymt_agent_core::events::AgentEventKind::LLM_REQUEST_END_TAG,
-            ))?;
+            let mut stmt = conn.prepare(&latest_finish_reason_sql())?;
             let rows = stmt.query_map(params![ids_json], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
             })?;
@@ -1722,25 +1750,7 @@ impl ViewStore for SqliteStorage {
                     // (tag="type", content="data"), so variant payload is under $.data.*
                     // The kind is a SQL literal so SQLite reads the partial index
                     // `idx_event_journal_provider_changed` and no other journal rows.
-                    let mut stmt = conn.prepare(&format!(
-                        r#"
-                SELECT
-                    s.cwd,
-                    json_extract(e.payload_json, '$.data.provider') as provider,
-                    json_extract(e.payload_json, '$.data.model') as model,
-                    MAX(e.timestamp) as last_used_ts,
-                    COUNT(*) as use_count
-                FROM event_journal e
-                JOIN journal_sessions j ON j.id = e.session_ref
-                JOIN sessions s ON s.public_id = j.public_id
-                WHERE e.kind = '{kind}'
-                  AND provider IS NOT NULL
-                  AND model IS NOT NULL
-                GROUP BY s.cwd, provider, model
-                ORDER BY last_used_ts DESC
-                "#,
-                        kind = querymt_agent_core::events::AgentEventKind::PROVIDER_CHANGED_TAG,
-                    ))?;
+                    let mut stmt = conn.prepare(&recent_models_sql())?;
 
                     let rows = stmt.query_map([], |row| {
                         Ok((

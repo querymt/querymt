@@ -8459,3 +8459,2526 @@ mod session_search {
         assert!(matches!(err, SessionError::Database(_)), "{err:?}");
     }
 }
+
+/// The old-shape journal helpers shared by the upgrade scenarios: a database
+/// that has every step before the journal cleanup (`0043`) applied.
+mod journal_upgrade {
+    use super::*;
+    use crate::session::sqlite_storage::migrations::apply_migration_list;
+
+    const NOW: &str = "2026-01-01T00:00:00Z";
+
+    /// Brings `conn` to the state just before `0043`: the old journal table
+    /// with its counter, no `journal_sessions`.
+    fn make_old(conn: &mut Connection) {
+        conn.execute("PRAGMA foreign_keys = ON;", []).unwrap();
+        conn.execute_batch(LEGACY_BASELINE_SCHEMA).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (
+                 version TEXT PRIMARY KEY,
+                 applied_at INTEGER NOT NULL
+             );
+             INSERT INTO schema_migrations (version, applied_at) VALUES ('0001_initial_reset', 0);",
+        )
+        .unwrap();
+        let cut = MIGRATIONS
+            .iter()
+            .position(|m| m.version == "0043_remove_deleted_session_leftovers")
+            .unwrap();
+        apply_migration_list(conn, &MIGRATIONS[..cut]).unwrap();
+    }
+
+    fn old_database() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        make_old(&mut conn);
+        conn
+    }
+
+    /// One row of the old journal.
+    struct OldEvent<'a> {
+        event_id: &'a str,
+        stream_seq: i64,
+        session: &'a str,
+        session_seq: Option<i64>,
+        timestamp: i64,
+        /// `(source_node, source_node_id, source_seq)` of a relayed event.
+        relayed: Option<(&'a str, &'a str, i64)>,
+    }
+
+    impl<'a> OldEvent<'a> {
+        fn local(event_id: &'a str, stream_seq: i64, session: &'a str) -> Self {
+            Self {
+                event_id,
+                stream_seq,
+                session,
+                session_seq: None,
+                timestamp: 100 + stream_seq,
+                relayed: None,
+            }
+        }
+    }
+
+    fn insert_old(conn: &Connection, e: &OldEvent) {
+        let kind = AgentEventKind::Cancelled;
+        let (node, node_id, source_seq) = match e.relayed {
+            Some((n, id, s)) => (Some(n), Some(id), Some(s)),
+            None => (None, None, None),
+        };
+        conn.execute(
+            "INSERT INTO event_journal \
+             (event_id, stream_seq, session_id, session_seq, timestamp, origin, source_node, \
+              source_node_id, source_seq, kind, payload_json) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            rusqlite::params![
+                e.event_id,
+                e.stream_seq,
+                e.session,
+                e.session_seq,
+                e.timestamp,
+                if e.relayed.is_some() {
+                    "remote"
+                } else {
+                    "local"
+                },
+                node,
+                node_id,
+                source_seq,
+                kind.tag(),
+                serde_json::to_string(&kind).unwrap(),
+            ],
+        )
+        .unwrap();
+    }
+
+    fn set_counter(conn: &Connection, next_seq: i64) {
+        conn.execute("UPDATE event_journal_seq SET next_seq = ?1", [next_seq])
+            .unwrap();
+    }
+
+    fn insert_session(conn: &Connection, public_id: &str) {
+        conn.execute(
+            "INSERT INTO sessions (public_id, created_at, updated_at) VALUES (?1, ?2, ?2)",
+            rusqlite::params![public_id, NOW],
+        )
+        .unwrap();
+    }
+
+    fn insert_bookmark(conn: &Connection, session_id: &str) {
+        conn.execute(
+            "INSERT INTO remote_session_bookmarks (session_id, node_id, peer_label, created_at) \
+             VALUES (?1, 'node-a', 'peer', 1)",
+            [session_id],
+        )
+        .unwrap();
+    }
+
+    fn events_of(conn: &Connection, session: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM event_journal e \
+             JOIN journal_sessions j ON j.id = e.session_ref WHERE j.public_id = ?1",
+            [session],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn rows_of(conn: &Connection, table: &str, session: &str) -> i64 {
+        conn.query_row(
+            &format!("SELECT COUNT(*) FROM {table} WHERE session_id = ?1"),
+            [session],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn journal_of_a_previously_deleted_session_is_removed() {
+        let mut conn = old_database();
+        insert_session(&conn, "alive");
+        insert_old(&conn, &OldEvent::local("alive-1", 1, "alive"));
+        for n in 0..100 {
+            insert_old(&conn, &OldEvent::local(&format!("gone-{n}"), 2 + n, "gone"));
+        }
+        conn.execute(
+            "INSERT INTO profile_bindings (session_id, profile_id) VALUES ('gone', 'p1')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO event_journal_history_epoch (session_id, epoch) VALUES ('gone', 2)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO remote_session_sync (session_id, source_node_id, source_seq) \
+             VALUES ('gone', 'node-a', 3)",
+            [],
+        )
+        .unwrap();
+        apply_migrations(&mut conn).unwrap();
+
+        assert_eq!(events_of(&conn, "gone"), 0);
+        assert_eq!(rows_of(&conn, "profile_bindings", "gone"), 0);
+        assert_eq!(rows_of(&conn, "event_journal_history_epoch", "gone"), 0);
+        assert_eq!(rows_of(&conn, "remote_session_sync", "gone"), 0);
+        assert_eq!(events_of(&conn, "alive"), 1);
+    }
+
+    fn relayed_old(conn: &Connection, session: &str, count: i64) {
+        for n in 1..=count {
+            insert_old(
+                conn,
+                &OldEvent {
+                    event_id: &format!("{session}-r{n}"),
+                    stream_seq: n,
+                    session,
+                    session_seq: Some(n),
+                    timestamp: 100 + n,
+                    relayed: Some(("peer", "node-a", n)),
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn bookmarked_remote_session_is_kept() {
+        let mut conn = old_database();
+        relayed_old(&conn, "rem", 5);
+        insert_bookmark(&conn, "rem");
+        apply_migrations(&mut conn).unwrap();
+        assert_eq!(events_of(&conn, "rem"), 5);
+    }
+
+    #[test]
+    fn relayed_events_without_a_bookmark_are_kept() {
+        let mut conn = old_database();
+        relayed_old(&conn, "rem", 5);
+        apply_migrations(&mut conn).unwrap();
+        assert_eq!(events_of(&conn, "rem"), 5);
+    }
+
+    #[test]
+    fn existing_session_is_kept_by_the_cleanup() {
+        let mut conn = old_database();
+        insert_session(&conn, "alive");
+        for n in 1..=7 {
+            insert_old(&conn, &OldEvent::local(&format!("e{n}"), n, "alive"));
+        }
+        apply_migrations(&mut conn).unwrap();
+        let order: Vec<i64> = conn
+            .prepare(
+                "SELECT stream_seq FROM event_journal e \
+                 JOIN journal_sessions j ON j.id = e.session_ref \
+                 WHERE j.public_id = 'alive' ORDER BY stream_seq",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(order, (1..=7).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn content_store_is_added_to_a_database_that_recorded_0046_without_0045() {
+        // The shape of a released database: `0043`, `0044` and `0046` applied.
+        let mut conn = old_database();
+        insert_session(&conn, "s1");
+        for n in 1..=3 {
+            insert_old(&conn, &OldEvent::local(&format!("e{n}"), n, "s1"));
+        }
+        let skip_0045: Vec<_> = MIGRATIONS
+            .iter()
+            .filter(|m| m.version != "0045_content_store")
+            .collect();
+        let cut = MIGRATIONS
+            .iter()
+            .position(|m| m.version == "0043_remove_deleted_session_leftovers")
+            .unwrap();
+        for migration in skip_0045.iter().filter(|m| {
+            MIGRATIONS
+                .iter()
+                .position(|x| x.version == m.version)
+                .unwrap()
+                >= cut
+        }) {
+            let tx = conn.transaction().unwrap();
+            let crate::session::sqlite_storage::migrations::MigrationFn::Atomic(apply) =
+                migration.apply
+            else {
+                panic!("expected an atomic step");
+            };
+            apply(&tx).unwrap();
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
+                [migration.version],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let has = |conn: &Connection, table: &str| -> bool {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = ?1)",
+                [table],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert!(!has(&conn, "content_blobs"));
+
+        apply_migrations(&mut conn).unwrap();
+
+        for table in [
+            "content_blobs",
+            "message_part_blobs",
+            "event_blobs",
+            "storage_maintenance",
+        ] {
+            assert!(has(&conn, table), "{table}");
+        }
+        let target: i64 = conn
+            .query_row(
+                "SELECT value FROM storage_maintenance WHERE key = 'events_target'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(target, 3);
+        assert_eq!(events_of(&conn, "s1"), 3);
+    }
+
+    /// Generates an old-shape journal of about 1 GiB, upgrades it and runs
+    /// `VACUUM`, printing both durations (task 5.6). Gated: it needs several
+    /// GiB of temporary disk space and minutes of time.
+    #[test]
+    #[ignore = "set QMT_RUN_UPGRADE_TIMING=1 and run with --run-ignored only"]
+    fn upgrade_time_on_a_one_gib_journal() {
+        if std::env::var("QMT_RUN_UPGRADE_TIMING").as_deref() != Ok("1") {
+            eprintln!("QMT_RUN_UPGRADE_TIMING is not 1: skipped");
+            return;
+        }
+        use std::time::Instant;
+        const ROWS: i64 = 253_000;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.db");
+        let mut conn = Connection::open(&path).unwrap();
+        conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))
+            .unwrap();
+        make_old(&mut conn);
+        let started = Instant::now();
+        conn.execute_batch(&format!(
+            "BEGIN;
+             WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 199)
+             INSERT INTO sessions (public_id, created_at, updated_at)
+             SELECT 'session-' || i, '{NOW}', '{NOW}' FROM n;
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {ROWS})
+             INSERT INTO event_journal
+                 (event_id, stream_seq, session_id, session_seq, timestamp, origin, kind, payload_json)
+             SELECT printf('%08x-0000-4000-8000-%012x', i, i), i, 'session-' || (i % 200),
+                    i / 200 + 1, 1700000000 + i, 'local', 'cancelled',
+                    '{{\"type\":\"cancelled\",\"pad\":\"' || hex(randomblob(1000)) || '\"}}'
+             FROM n;
+             UPDATE event_journal_seq SET next_seq = {ROWS} + 1;
+             COMMIT;"
+        ))
+        .unwrap();
+        let size = |path: &std::path::Path| {
+            std::fs::metadata(path).unwrap().len() as f64 / 1_073_741_824.0
+        };
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        eprintln!(
+            "generated {ROWS} events, {:.2} GiB, in {:.1?}",
+            size(&path),
+            started.elapsed()
+        );
+
+        let started = Instant::now();
+        apply_migrations(&mut conn).unwrap();
+        let migration = started.elapsed();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        let after_migration = size(&path);
+
+        let started = Instant::now();
+        conn.execute_batch("VACUUM;").unwrap();
+        let vacuum = started.elapsed();
+        eprintln!(
+            "UPGRADE-TIMING migration {migration:.1?} (file {after_migration:.2} GiB), \
+             VACUUM {vacuum:.1?} (file {:.2} GiB)",
+            size(&path)
+        );
+    }
+
+    /// A file database in the old shape, opened through `connect`.
+    async fn upgraded(seed: impl FnOnce(&Connection)) -> (SqliteStorage, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            make_old(&mut conn);
+            seed(&conn);
+        }
+        let storage = SqliteStorage::connect(path).await.unwrap();
+        (storage, dir)
+    }
+
+    #[tokio::test]
+    async fn journal_survives_the_upgrade() {
+        let uuid_a = "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
+        let uuid_b = "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
+        let (storage, _dir) = upgraded(|conn| {
+            insert_session(conn, "s1");
+            insert_session(conn, "s2");
+            let mut local = OldEvent::local(uuid_a, 1, "s1");
+            local.session_seq = Some(1);
+            insert_old(conn, &local);
+            // Not a UUID: kept as text.
+            insert_old(conn, &OldEvent::local("evt-2", 2, "s1"));
+            insert_old(conn, &OldEvent::local(uuid_b, 3, "s2"));
+            insert_old(
+                conn,
+                &OldEvent {
+                    event_id: "relayed-4",
+                    stream_seq: 4,
+                    session: "s1",
+                    session_seq: Some(1),
+                    timestamp: 777,
+                    relayed: Some(("peer-x", "node-a", 9)),
+                },
+            );
+            let mut later = OldEvent::local("evt-5", 5, "s1");
+            later.session_seq = Some(2);
+            insert_old(conn, &later);
+            set_counter(conn, 6);
+        })
+        .await;
+
+        let s1 = storage.load_session_stream("s1", None, None).await.unwrap();
+        let shape: Vec<_> = s1
+            .iter()
+            .map(|e| {
+                (
+                    e.event_id.clone(),
+                    e.stream_seq,
+                    e.session_seq,
+                    e.timestamp,
+                    matches!(e.origin, EventOrigin::Remote),
+                    e.source_node.clone(),
+                    e.kind.tag(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                (uuid_a.to_string(), 1, 1, 101, false, None, "cancelled"),
+                ("evt-2".to_string(), 2, 0, 102, false, None, "cancelled"),
+                (
+                    "relayed-4".to_string(),
+                    4,
+                    1,
+                    777,
+                    true,
+                    Some("peer-x".to_string()),
+                    "cancelled"
+                ),
+                ("evt-5".to_string(), 5, 2, 105, false, None, "cancelled"),
+            ]
+        );
+        let s2 = storage.load_session_stream("s2", None, None).await.unwrap();
+        assert_eq!(s2.len(), 1);
+        assert_eq!(s2[0].event_id, uuid_b);
+        assert_eq!(s2[0].session_id, "s2");
+        // The stored id is the 16-byte form for UUIDs and text otherwise.
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        let types: Vec<String> = conn
+            .prepare("SELECT typeof(event_id) FROM event_journal ORDER BY stream_seq")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(types, ["blob", "text", "blob", "text", "text"]);
+    }
+
+    #[tokio::test]
+    async fn remote_sync_progress_survives_the_upgrade() {
+        let (storage, _dir) = upgraded(|conn| {
+            relayed_old(conn, "rem", 3);
+            insert_bookmark(conn, "rem");
+            conn.execute(
+                "INSERT INTO remote_session_sync (session_id, source_node_id, source_seq, complete) \
+                 VALUES ('rem', 'node-a', 3, 0)",
+                [],
+            )
+            .unwrap();
+            set_counter(conn, 4);
+        })
+        .await;
+
+        let mut again = new_durable("rem", AgentEventKind::Cancelled);
+        again.origin = EventOrigin::Remote;
+        again.source_node = Some("peer".into());
+        again.source_node_id = Some("node-a".into());
+        again.source_seq = Some(2);
+        assert!(
+            storage
+                .append_durable_from_source(&again)
+                .await
+                .unwrap()
+                .is_none(),
+            "a redelivered event is a duplicate"
+        );
+        assert_eq!(
+            storage.remote_sync_cursor("rem", "node-a").await.unwrap(),
+            Some(3)
+        );
+        assert_eq!(
+            storage.latest_source_seq("rem", "node-a").await.unwrap(),
+            Some(3)
+        );
+        assert_eq!(
+            storage
+                .load_session_stream("rem", None, None)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+
+    #[tokio::test]
+    async fn numbering_continues_past_deleted_events() {
+        let (storage, _dir) = upgraded(|conn| {
+            insert_session(conn, "s1");
+            for n in 1..=7 {
+                insert_old(conn, &OldEvent::local(&format!("e{n}"), n, "s1"));
+            }
+            // Ten numbers were issued; the three newest events were removed.
+            set_counter(conn, 11);
+        })
+        .await;
+        let appended = storage
+            .append_durable(&new_durable("s1", AgentEventKind::Cancelled))
+            .await
+            .unwrap();
+        assert!(appended.stream_seq > 10, "got {}", appended.stream_seq);
+    }
+}
+
+/// Index-served recovery reads and latest-per-session lookups
+/// (`session-event-stream`, `recent-model-usage`).
+mod journal_queries {
+    use super::*;
+    use crate::session::sqlite_storage::event_journal::{
+        LATEST_SOURCE_SEQ_SQL, LOAD_SESSION_RANGE_SQL,
+    };
+    use crate::session::sqlite_storage::view_store::{latest_finish_reason_sql, recent_models_sql};
+    use querymt::chat::FinishReason;
+
+    /// `EXPLAIN QUERY PLAN` with the first parameter bound as text and the
+    /// rest as integers.
+    fn plan(conn: &Connection, sql: &str, params: usize) -> Vec<String> {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let values: Vec<rusqlite::types::Value> = (0..params)
+            .map(|n| match n {
+                0 => rusqlite::types::Value::Text("s1".into()),
+                _ => rusqlite::types::Value::Integer(n as i64),
+            })
+            .collect();
+        stmt.query_map(rusqlite::params_from_iter(values), |row| {
+            row.get::<_, String>(3)
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    }
+
+    fn sequenced(session: &str, seq: i64) -> NewDurableEvent {
+        let mut event = new_durable(session, AgentEventKind::Cancelled);
+        event.session_seq = Some(seq);
+        event
+    }
+
+    fn relayed(session: &str, seq: i64, source_seq: i64) -> NewDurableEvent {
+        let mut event = sequenced(session, seq);
+        event.origin = EventOrigin::Remote;
+        event.source_node = Some("peer".into());
+        event.source_node_id = Some("node-a".into());
+        event.source_seq = Some(source_seq);
+        event
+    }
+
+    fn provider_changed(session: &str, provider: &str, model: &str) -> NewDurableEvent {
+        new_durable(
+            session,
+            AgentEventKind::ProviderChanged {
+                provider: provider.into(),
+                model: model.into(),
+                config_id: 1,
+                context_limit: None,
+                provider_node_id: None,
+            },
+        )
+    }
+
+    fn request_end(finish: FinishReason) -> AgentEventKind {
+        serde_json::from_value(serde_json::json!({
+            "type": "llm_request_end",
+            "data": {
+                "usage": null,
+                "tool_calls": 0,
+                "finish_reason": finish,
+                "cost_usd": null,
+                "cumulative_cost_usd": null,
+                "context_tokens": 0,
+                "metrics": {"steps": 0, "turns": 0},
+            }
+        }))
+        .unwrap()
+    }
+
+    async fn session_in(storage: &SqliteStorage, cwd: &str) -> String {
+        storage
+            .create_session(None, Some(cwd.into()), None, None)
+            .await
+            .unwrap()
+            .public_id
+    }
+
+    #[tokio::test]
+    async fn range_read_uses_the_per_session_order_indexes() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        let steps = plan(&conn, LOAD_SESSION_RANGE_SQL, 3);
+        assert!(
+            steps
+                .iter()
+                .any(|s| s.contains("idx_event_journal_session_order")),
+            "plan: {steps:?}"
+        );
+        assert!(
+            steps
+                .iter()
+                .any(|s| s.contains("idx_event_journal_relayed_order")),
+            "plan: {steps:?}"
+        );
+        assert!(
+            steps.iter().any(|s| s.contains("MERGE (UNION ALL)")),
+            "the two ordered branches are merged, plan: {steps:?}"
+        );
+        for index in [
+            "idx_event_journal_session_order",
+            "idx_event_journal_relayed_order",
+        ] {
+            assert!(
+                steps.iter().any(|s| s.contains(index)
+                    && s.contains("session_ref=? AND session_seq>? AND session_seq<?")),
+                "{index} is searched by session and number range, plan: {steps:?}"
+            );
+        }
+        assert!(
+            !steps.iter().any(|s| s.contains("TEMP B-TREE")),
+            "no temporary sort, plan: {steps:?}"
+        );
+        assert!(
+            !steps
+                .iter()
+                .any(|s| s.contains("idx_event_journal_session_seq")),
+            "no search bounded by session alone, plan: {steps:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn range_read_returns_local_and_relayed_events_in_order() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        // Local numbers 1, 3, 5 and relayed numbers 2, 4, 6, stored interleaved.
+        for event in [
+            sequenced("s1", 5),
+            relayed("s1", 2, 20),
+            sequenced("s1", 1),
+            relayed("s1", 6, 60),
+            sequenced("s1", 3),
+            relayed("s1", 4, 40),
+        ] {
+            if event.source_node_id.is_some() {
+                storage.append_durable_from_source(&event).await.unwrap();
+            } else {
+                storage.append_durable(&event).await.unwrap();
+            }
+        }
+        storage.append_durable(&sequenced("s2", 2)).await.unwrap();
+        let events = storage.load_session_range("s1", 0, None).await.unwrap();
+        let numbers: Vec<i64> = events.iter().map(|e| e.session_seq).collect();
+        assert_eq!(numbers, [1, 2, 3, 4, 5, 6]);
+        assert!(events.iter().all(|e| e.session_id == "s1"));
+        let bounded = storage.load_session_range("s1", 1, Some(4)).await.unwrap();
+        let numbers: Vec<i64> = bounded.iter().map(|e| e.session_seq).collect();
+        assert_eq!(numbers, [2, 3, 4]);
+    }
+
+    #[tokio::test]
+    async fn highest_remote_number_is_read_from_the_source_index() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        let steps = plan(&conn, LATEST_SOURCE_SEQ_SQL, 2);
+        assert!(
+            steps
+                .iter()
+                .any(|s| s.contains("idx_event_journal_source_identity")),
+            "plan: {steps:?}"
+        );
+        assert!(
+            !steps
+                .iter()
+                .any(|s| s.contains("idx_event_journal_session_seq") || s.starts_with("SCAN")),
+            "no other row of the session is read, plan: {steps:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn latest_finish_reason_reads_one_row_per_listed_session() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let conn = storage.conn_for_test();
+        {
+            let conn = conn.lock();
+            let steps = plan(&conn, &latest_finish_reason_sql(), 1);
+            assert!(
+                steps
+                    .iter()
+                    .any(|s| s.contains("idx_event_journal_request_end")),
+                "plan: {steps:?}"
+            );
+            assert!(
+                !steps.iter().any(|s| s.contains("TEMP B-TREE")),
+                "stops after the newest row without a sort, plan: {steps:?}"
+            );
+            assert!(
+                !steps
+                    .iter()
+                    .any(|s| s.contains("idx_event_journal_session_seq")),
+                "plan: {steps:?}"
+            );
+        }
+
+        // Behaviour: the newest finished request decides, per session.
+        let a = session_in(&storage, "/w").await;
+        let b = session_in(&storage, "/w").await;
+        let none = session_in(&storage, "/w").await;
+        for (session, finish) in [
+            (&a, FinishReason::Length),
+            (&b, FinishReason::Error),
+            (&a, FinishReason::Stop),
+        ] {
+            storage
+                .append_durable(&new_durable(session, request_end(finish)))
+                .await
+                .unwrap();
+        }
+        storage
+            .append_durable(&new_durable(&a, AgentEventKind::Cancelled))
+            .await
+            .unwrap();
+        let view: &dyn ViewStore = &storage;
+        let stats = view
+            .get_session_list_meta_stats(&[a.clone(), b.clone(), none.clone()])
+            .await
+            .unwrap();
+        assert_eq!(stats[&a].last_finish_reason, Some(FinishReason::Stop));
+        assert_eq!(stats[&b].last_finish_reason, Some(FinishReason::Error));
+        assert_eq!(stats[&none].last_finish_reason, None);
+    }
+
+    #[tokio::test]
+    async fn model_selections_are_read_from_their_own_index() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        let steps = plan(&conn, &recent_models_sql(), 0);
+        assert!(
+            steps
+                .iter()
+                .any(|s| s.contains("idx_event_journal_provider_changed")),
+            "plan: {steps:?}"
+        );
+        assert!(
+            !steps
+                .iter()
+                .any(|s| s.contains("idx_event_journal_session_seq")),
+            "no other journal rows are read, plan: {steps:?}"
+        );
+        assert!(
+            !steps.iter().any(|s| s.contains("event_journal")
+                && s.starts_with("SCAN")
+                && !s.contains("idx_event_journal_provider_changed")),
+            "plan: {steps:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn pairs_are_ordered_by_latest_selection() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let s1 = session_in(&storage, "/w").await;
+        let s2 = session_in(&storage, "/w").await;
+        for (session, model) in [(&s1, "a"), (&s2, "b"), (&s1, "a")] {
+            storage
+                .append_durable(&provider_changed(session, "p", model))
+                .await
+                .unwrap();
+        }
+        let view: &dyn ViewStore = &storage;
+        let report = view.get_recent_models_view(10).await.unwrap();
+        let models: Vec<&str> = report.by_workspace[&Some("/w".to_string())]
+            .iter()
+            .map(|e| e.model.as_str())
+            .collect();
+        assert_eq!(models, ["a", "b"]);
+    }
+
+    #[tokio::test]
+    async fn limit_applies_per_workspace() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let w1 = session_in(&storage, "/w1").await;
+        let w2 = session_in(&storage, "/w2").await;
+        for model in ["a", "b", "c"] {
+            storage
+                .append_durable(&provider_changed(&w1, "p", model))
+                .await
+                .unwrap();
+        }
+        storage
+            .append_durable(&provider_changed(&w2, "p", "z"))
+            .await
+            .unwrap();
+        let view: &dyn ViewStore = &storage;
+        let report = view.get_recent_models_view(2).await.unwrap();
+        let models: Vec<&str> = report.by_workspace[&Some("/w1".to_string())]
+            .iter()
+            .map(|e| e.model.as_str())
+            .collect();
+        assert_eq!(models, ["c", "b"]);
+        assert_eq!(report.by_workspace[&Some("/w2".to_string())].len(), 1);
+    }
+
+    #[tokio::test]
+    async fn no_selections_yields_an_empty_report() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        session_in(&storage, "/w").await;
+        let view: &dyn ViewStore = &storage;
+        let report = view.get_recent_models_view(10).await.unwrap();
+        assert!(report.by_workspace.is_empty());
+    }
+
+    #[tokio::test]
+    async fn last_used_time_is_the_selection_time() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let s = session_in(&storage, "/w").await;
+        storage
+            .append_durable(&provider_changed(&s, "p", "m"))
+            .await
+            .unwrap();
+        let view: &dyn ViewStore = &storage;
+        let report = view.get_recent_models_view(10).await.unwrap();
+        let entry = &report.by_workspace[&Some("/w".to_string())][0];
+        let age = (time::OffsetDateTime::now_utc() - entry.last_used).whole_seconds();
+        assert!((0..=5).contains(&age), "last used {age} s ago");
+    }
+
+    #[tokio::test]
+    async fn use_count_counts_selections() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let s1 = session_in(&storage, "/w").await;
+        let s2 = session_in(&storage, "/w").await;
+        for session in [&s1, &s2, &s1] {
+            storage
+                .append_durable(&provider_changed(session, "p", "m"))
+                .await
+                .unwrap();
+        }
+        let view: &dyn ViewStore = &storage;
+        let report = view.get_recent_models_view(10).await.unwrap();
+        let entries = &report.by_workspace[&Some("/w".to_string())];
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].use_count, 3);
+    }
+}
+
+/// Deleting a session and dismissing a remote session (`session-deletion`).
+mod session_deletion {
+    use super::*;
+    use querymt_agent_core::session::error::SessionError;
+
+    fn text_message(session: &str, id: &str, created_at: i64) -> AgentMessage {
+        stored_message(
+            session,
+            id,
+            ChatRole::User,
+            vec![MessagePart::Text {
+                content: format!("text of {id}"),
+            }],
+            created_at,
+        )
+    }
+
+    async fn session_with_events(storage: &SqliteStorage, events: usize) -> String {
+        let id = new_session_id(storage).await;
+        storage
+            .add_message(&id, text_message(&id, &format!("m-{id}"), 1))
+            .await
+            .unwrap();
+        for n in 1..=events {
+            let mut event = new_durable(&id, AgentEventKind::Cancelled);
+            event.session_seq = Some(n as i64);
+            storage.append_durable(&event).await.unwrap();
+        }
+        id
+    }
+
+    /// A stored attempt and a settlement of `session` (the journal row must
+    /// exist already).
+    fn add_cost_rows(storage: &SqliteStorage, session: &str) {
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        for kind in ["llm_attempt_started", "llm_attempt_settled"] {
+            let rows = conn
+                .execute(
+                    "INSERT INTO event_journal \
+                     (session_ref, timestamp, origin, kind, event_id, payload_json) \
+                     SELECT id, 1, 'local', ?2, randomblob(16), ?3 \
+                     FROM journal_sessions WHERE public_id = ?1",
+                    rusqlite::params![
+                        session,
+                        kind,
+                        serde_json::to_string(&AgentEventKind::Cancelled).unwrap()
+                    ],
+                )
+                .unwrap();
+            assert_eq!(rows, 1);
+        }
+    }
+
+    fn cost_rows(storage: &SqliteStorage, session: &str) -> i64 {
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        conn.query_row(
+            "SELECT COUNT(*) FROM event_journal e \
+             JOIN journal_sessions j ON j.id = e.session_ref \
+             WHERE j.public_id = ?1 AND e.kind IN ('llm_attempt_started', 'llm_attempt_settled')",
+            [session],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn count(storage: &SqliteStorage, sql: &str, id: &str) -> i64 {
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        conn.query_row(sql, [id], |r| r.get(0)).unwrap()
+    }
+
+    /// Makes removing a journal session fail, as a full disk or a locked
+    /// file would.
+    fn fail_journal_deletes(storage: &SqliteStorage) {
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER fail_journal_sessions_delete BEFORE DELETE ON journal_sessions \
+             BEGIN SELECT RAISE(ABORT, 'journal delete failed'); END;",
+        )
+        .unwrap();
+    }
+
+    fn bookmark(session: &str) -> RemoteSessionBookmark {
+        RemoteSessionBookmark {
+            session_id: session.to_string(),
+            node_id: "node-a".into(),
+            peer_label: "peer".into(),
+            cwd: None,
+            created_at: 1,
+            title: None,
+            fork_origin: None,
+        }
+    }
+
+    async fn relay(storage: &SqliteStorage, session: &str, seq: i64) -> bool {
+        let mut event = new_durable(session, AgentEventKind::Cancelled);
+        event.origin = EventOrigin::Remote;
+        event.source_node = Some("peer".into());
+        event.source_node_id = Some("node-a".into());
+        event.source_seq = Some(seq);
+        event.session_seq = Some(seq);
+        storage
+            .append_durable_from_source(&event)
+            .await
+            .unwrap()
+            .is_some()
+    }
+
+    #[tokio::test]
+    async fn deleted_session_leaves_no_journal_events() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let doomed = session_with_events(&storage, 200).await;
+        let kept = session_with_events(&storage, 3).await;
+        assert_eq!(
+            storage
+                .load_session_stream(&doomed, None, None)
+                .await
+                .unwrap()
+                .len(),
+            200
+        );
+        storage.delete_session(&doomed).await.unwrap();
+        assert!(
+            storage
+                .load_session_stream(&doomed, None, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let global = storage.load_global_stream(None, None).await.unwrap();
+        assert!(global.iter().all(|e| e.session_id != doomed));
+        assert_eq!(global.len(), 3);
+        assert_eq!(
+            storage
+                .load_session_stream(&kept, None, None)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+
+    #[tokio::test]
+    async fn deleted_session_leaves_no_cost_records() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let doomed = session_with_events(&storage, 2).await;
+        add_cost_rows(&storage, &doomed);
+        assert_eq!(cost_rows(&storage, &doomed), 2);
+        storage.delete_session(&doomed).await.unwrap();
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        let left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM event_journal \
+                 WHERE kind IN ('llm_attempt_started', 'llm_attempt_settled')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[tokio::test]
+    async fn deleted_session_leaves_no_per_session_state() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let id = session_with_events(&storage, 5).await;
+        storage.set_profile_binding(&id, "profile-1").await.unwrap();
+        // A rewind bumps the history epoch.
+        storage
+            .delete_session_events_range(&id, 4, None)
+            .await
+            .unwrap();
+        storage
+            .advance_remote_sync_cursor(&id, "node-a", 7, false)
+            .await
+            .unwrap();
+        assert_eq!(storage.history_epoch(&id).await.unwrap(), 1);
+
+        storage.delete_session(&id).await.unwrap();
+
+        assert_eq!(
+            count(
+                &storage,
+                "SELECT COUNT(*) FROM profile_bindings WHERE session_id = ?1",
+                &id
+            ),
+            0
+        );
+        assert_eq!(
+            count(
+                &storage,
+                "SELECT COUNT(*) FROM event_journal_history_epoch WHERE session_id = ?1",
+                &id
+            ),
+            0
+        );
+        assert_eq!(
+            count(
+                &storage,
+                "SELECT COUNT(*) FROM remote_session_sync WHERE session_id = ?1",
+                &id
+            ),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn other_sessions_are_untouched_by_a_delete() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let doomed = session_with_events(&storage, 4).await;
+        let kept = session_with_events(&storage, 6).await;
+        add_cost_rows(&storage, &doomed);
+        add_cost_rows(&storage, &kept);
+        let before_events = storage
+            .load_session_stream(&kept, None, None)
+            .await
+            .unwrap();
+        let before_history = storage.get_history(&kept).await.unwrap();
+
+        storage.delete_session(&doomed).await.unwrap();
+
+        let after_events = storage
+            .load_session_stream(&kept, None, None)
+            .await
+            .unwrap();
+        let ids = |events: &[DurableEvent]| -> Vec<(String, i64, i64)> {
+            events
+                .iter()
+                .map(|e| (e.event_id.clone(), e.stream_seq, e.session_seq))
+                .collect()
+        };
+        assert_eq!(ids(&after_events), ids(&before_events));
+        assert_eq!(after_events.len(), 8, "six events and two cost rows");
+        let after_history = storage.get_history(&kept).await.unwrap();
+        assert_eq!(after_history.len(), before_history.len());
+        assert_eq!(after_history[0].id, before_history[0].id);
+        assert_eq!(cost_rows(&storage, &kept), 2);
+    }
+
+    #[tokio::test]
+    async fn recreated_session_id_starts_with_an_empty_journal() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let id = session_with_events(&storage, 30).await;
+        storage.delete_session(&id).await.unwrap();
+        {
+            let conn = storage.conn_for_test();
+            let conn = conn.lock();
+            conn.execute(
+                "INSERT INTO sessions (public_id, created_at, updated_at) \
+                 VALUES (?1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [&id],
+            )
+            .unwrap();
+        }
+        let mut event = new_durable(&id, AgentEventKind::Cancelled);
+        event.session_seq = Some(1);
+        storage.append_durable(&event).await.unwrap();
+        let stream = storage.load_session_stream(&id, None, None).await.unwrap();
+        assert_eq!(stream.len(), 1);
+        assert_eq!(stream[0].session_seq, 1);
+        assert_eq!(storage.max_session_seq(&id).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn failed_delete_keeps_the_session() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let id = session_with_events(&storage, 10).await;
+        storage.set_profile_binding(&id, "profile-1").await.unwrap();
+        fail_journal_deletes(&storage);
+
+        let err = storage.delete_session(&id).await.unwrap_err();
+        assert!(matches!(err, SessionError::Database(_)), "{err:?}");
+
+        assert!(storage.get_session(&id).await.unwrap().is_some());
+        assert_eq!(storage.get_history(&id).await.unwrap().len(), 1);
+        assert_eq!(
+            storage
+                .load_session_stream(&id, None, None)
+                .await
+                .unwrap()
+                .len(),
+            10
+        );
+        assert_eq!(
+            count(
+                &storage,
+                "SELECT COUNT(*) FROM profile_bindings WHERE session_id = ?1",
+                &id
+            ),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_session_id_is_not_found() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let kept = session_with_events(&storage, 3).await;
+        // Events of an id that has no session row are left alone as well.
+        storage
+            .append_durable(&new_durable("ghost", AgentEventKind::Cancelled))
+            .await
+            .unwrap();
+        let err = storage.delete_session("ghost").await.unwrap_err();
+        assert!(
+            matches!(&err, SessionError::SessionNotFound(id) if id == "ghost"),
+            "{err:?}"
+        );
+        assert_eq!(
+            storage
+                .load_session_stream("ghost", None, None)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(storage.get_history(&kept).await.unwrap().len(), 1);
+        assert_eq!(
+            storage
+                .load_session_stream(&kept, None, None)
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+
+    #[tokio::test]
+    async fn deleted_sessions_selection_disappears() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let id = storage
+            .create_session(None, Some("/w".into()), None, None)
+            .await
+            .unwrap()
+            .public_id;
+        storage
+            .append_durable(&new_durable(
+                &id,
+                AgentEventKind::ProviderChanged {
+                    provider: "p".into(),
+                    model: "m".into(),
+                    config_id: 1,
+                    context_limit: None,
+                    provider_node_id: None,
+                },
+            ))
+            .await
+            .unwrap();
+        let view: &dyn ViewStore = &storage;
+        assert_eq!(
+            view.get_recent_models_view(10)
+                .await
+                .unwrap()
+                .by_workspace
+                .len(),
+            1
+        );
+        storage.delete_session(&id).await.unwrap();
+        assert!(
+            view.get_recent_models_view(10)
+                .await
+                .unwrap()
+                .by_workspace
+                .is_empty()
+        );
+    }
+
+    /// A bookmarked remote session with relayed events and all sync state.
+    async fn attached_remote(storage: &SqliteStorage, session: &str, events: i64) {
+        storage
+            .save_remote_session_bookmark(&bookmark(session))
+            .await
+            .unwrap();
+        for seq in 1..=events {
+            assert!(relay(storage, session, seq).await);
+        }
+        storage
+            .advance_remote_sync_cursor(session, "node-a", events, true)
+            .await
+            .unwrap();
+        storage
+            .add_remote_coverage(session, "node-a", 1, events)
+            .await
+            .unwrap();
+        storage
+            .set_remote_history_epoch(session, "node-a", 3)
+            .await
+            .unwrap();
+        storage
+            .set_profile_binding(session, "profile-1")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn dismissed_remote_session_leaves_no_local_copy() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        attached_remote(&storage, "rem", 100).await;
+        let other = session_with_events(&storage, 2).await;
+
+        storage.remove_remote_session_bookmark("rem").await.unwrap();
+
+        assert!(
+            storage
+                .load_session_stream("rem", None, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            storage
+                .get_remote_session_bookmark("rem")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            storage.remote_sync_cursor("rem", "node-a").await.unwrap(),
+            None
+        );
+        assert!(
+            storage
+                .remote_coverage("rem", "node-a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            storage.remote_history_epoch("rem", "node-a").await.unwrap(),
+            None
+        );
+        assert_eq!(storage.history_epoch("rem").await.unwrap(), 0);
+        assert_eq!(
+            count(
+                &storage,
+                "SELECT COUNT(*) FROM profile_bindings WHERE session_id = ?1",
+                "rem"
+            ),
+            0
+        );
+        assert_eq!(
+            storage
+                .load_session_stream(&other, None, None)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn attaching_again_transfers_the_history_again() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        attached_remote(&storage, "rem", 5).await;
+        storage.remove_remote_session_bookmark("rem").await.unwrap();
+
+        storage
+            .save_remote_session_bookmark(&bookmark("rem"))
+            .await
+            .unwrap();
+        assert_eq!(
+            storage.remote_sync_cursor("rem", "node-a").await.unwrap(),
+            None,
+            "sync progress starts from zero"
+        );
+        assert_eq!(
+            storage.latest_source_seq("rem", "node-a").await.unwrap(),
+            None
+        );
+        for seq in 1..=5 {
+            assert!(relay(&storage, "rem", seq).await, "event {seq} is stored");
+        }
+        assert!(!relay(&storage, "rem", 5).await, "and only once");
+        assert_eq!(
+            storage
+                .load_session_stream("rem", None, None)
+                .await
+                .unwrap()
+                .len(),
+            5
+        );
+    }
+
+    #[tokio::test]
+    async fn removing_a_bookmark_keeps_a_local_sessions_history() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let id = session_with_events(&storage, 50).await;
+        storage
+            .save_remote_session_bookmark(&bookmark(&id))
+            .await
+            .unwrap();
+        let before = storage.get_history(&id).await.unwrap();
+
+        storage.remove_remote_session_bookmark(&id).await.unwrap();
+
+        assert!(
+            storage
+                .get_remote_session_bookmark(&id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            storage
+                .load_session_stream(&id, None, None)
+                .await
+                .unwrap()
+                .len(),
+            50
+        );
+        let after = storage.get_history(&id).await.unwrap();
+        assert_eq!(after.len(), before.len());
+        assert_eq!(after[0].id, before[0].id);
+    }
+
+    #[tokio::test]
+    async fn failed_dismissal_keeps_the_bookmark() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        attached_remote(&storage, "rem", 20).await;
+        fail_journal_deletes(&storage);
+
+        let err = storage
+            .remove_remote_session_bookmark("rem")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SessionError::Database(_)), "{err:?}");
+
+        assert!(
+            storage
+                .get_remote_session_bookmark("rem")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            storage
+                .load_session_stream("rem", None, None)
+                .await
+                .unwrap()
+                .len(),
+            20
+        );
+        assert_eq!(
+            storage.remote_sync_cursor("rem", "node-a").await.unwrap(),
+            Some(20)
+        );
+    }
+}
+
+/// Shared content in parts, events and forks (`session-storage-footprint`).
+mod content_sharing {
+    use super::*;
+    use querymt::ToolCall;
+    use querymt::chat::{FunctionTool, Tool, ToolResultPart};
+    use querymt_agent_core::session::domain::ForkOrigin;
+    use querymt_agent_core::session::error::SessionError;
+
+    /// ASCII text of `len` bytes that starts with `tag`.
+    fn long_text(tag: &str, len: usize) -> String {
+        let mut text = format!("{tag} ");
+        while text.len() < len {
+            text.push_str("lorem ipsum dolor ");
+        }
+        text.truncate(len);
+        text
+    }
+
+    async fn storage() -> SqliteStorage {
+        SqliteStorage::connect(":memory:".into()).await.unwrap()
+    }
+
+    fn scalar(storage: &SqliteStorage, sql: &str, arg: &str) -> i64 {
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        conn.query_row(sql, [arg], |r| r.get(0)).unwrap()
+    }
+
+    /// Shared entries whose content is exactly `text`.
+    fn blob_copies(storage: &SqliteStorage, text: &str) -> i64 {
+        scalar(
+            storage,
+            "SELECT COUNT(*) FROM content_blobs WHERE content = ?1",
+            text,
+        )
+    }
+
+    /// Parts and events that hold `marker` in their own text.
+    fn inline_rows(storage: &SqliteStorage, marker: &str) -> i64 {
+        scalar(
+            storage,
+            "SELECT (SELECT COUNT(*) FROM message_parts WHERE instr(content_json, ?1) > 0) \
+                  + (SELECT COUNT(*) FROM event_journal WHERE instr(payload_json, ?1) > 0)",
+            marker,
+        )
+    }
+
+    fn blob_total(storage: &SqliteStorage) -> i64 {
+        scalar(
+            storage,
+            "SELECT COUNT(*) FROM content_blobs WHERE ?1 = ?1",
+            "x",
+        )
+    }
+
+    async fn assert_store_is_consistent(storage: &SqliteStorage) {
+        assert_eq!(
+            storage.verify_content_store().await.unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    async fn emit(storage: &SqliteStorage, session: &str, kind: AgentEventKind) {
+        storage
+            .append_durable(&new_durable(session, kind))
+            .await
+            .unwrap();
+    }
+
+    fn tool_use(call_id: &str, arguments: &str) -> MessagePart {
+        MessagePart::ToolUse(ToolCall {
+            id: call_id.into(),
+            call_type: "function".into(),
+            function: querymt::FunctionCall {
+                name: "read".into(),
+                arguments: arguments.into(),
+            },
+        })
+    }
+
+    fn tool_result(call_id: &str, arguments: Option<&str>, result: &str) -> MessagePart {
+        MessagePart::ToolResult {
+            call_id: call_id.into(),
+            content: vec![ToolResultPart::text(result)],
+            is_error: false,
+            tool_name: Some("read".into()),
+            tool_arguments: arguments.map(str::to_string),
+            compacted_at: None,
+        }
+    }
+
+    fn tool(n: usize, description: &str) -> Tool {
+        Tool {
+            tool_type: "function".into(),
+            function: FunctionTool {
+                name: format!("tool_{n:02}"),
+                description: description.to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                }),
+                strict: None,
+            },
+        }
+    }
+
+    fn tools(count: usize) -> Vec<Tool> {
+        (0..count).map(|n| tool(n, &format!("tool {n}"))).collect()
+    }
+
+    fn tools_available(tools: &[Tool]) -> AgentEventKind {
+        AgentEventKind::ToolsAvailable {
+            tools: tools.to_vec(),
+            tools_hash: querymt_agent_core::hash::RapidHash::new(b"tools"),
+        }
+    }
+
+    async fn store_tool_list(storage: &SqliteStorage, session: &str, tools: Vec<Tool>) {
+        storage
+            .add_message(
+                session,
+                stored_message(
+                    session,
+                    &format!("baseline-{session}"),
+                    ChatRole::User,
+                    vec![MessagePart::ToolBaseline {
+                        tools,
+                        origin: "p/m".into(),
+                    }],
+                    1,
+                ),
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn stored_tools(storage: &SqliteStorage, session: &str) -> Vec<Tool> {
+        for message in storage.get_history(session).await.unwrap() {
+            for part in message.parts {
+                if let MessagePart::ToolBaseline { tools, .. } = part {
+                    return tools;
+                }
+            }
+        }
+        panic!("no tool list stored for {session}");
+    }
+
+    #[tokio::test]
+    async fn tool_call_content_is_shared_between_parts_and_events() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        let arguments =
+            serde_json::to_string(&serde_json::json!({"note": long_text("ARGSMARK", 4096)}))
+                .unwrap();
+        let result = long_text("RESULTMARK", 100 * 1024);
+        storage
+            .add_message(
+                &session,
+                stored_message(
+                    &session,
+                    "call-msg",
+                    ChatRole::Assistant,
+                    vec![tool_use("c1", &arguments)],
+                    1,
+                ),
+            )
+            .await
+            .unwrap();
+        storage
+            .add_message(
+                &session,
+                stored_message(
+                    &session,
+                    "result-msg",
+                    ChatRole::User,
+                    vec![tool_result("c1", Some(&arguments), &result)],
+                    2,
+                ),
+            )
+            .await
+            .unwrap();
+        emit(
+            &storage,
+            &session,
+            AgentEventKind::ToolCallStart {
+                tool_call_id: "c1".into(),
+                tool_name: "read".into(),
+                arguments: arguments.clone(),
+            },
+        )
+        .await;
+        emit(
+            &storage,
+            &session,
+            AgentEventKind::ToolCallEnd {
+                tool_call_id: "c1".into(),
+                tool_name: "read".into(),
+                is_error: false,
+                result: result.clone(),
+            },
+        )
+        .await;
+
+        assert_eq!(blob_copies(&storage, &arguments), 1);
+        assert_eq!(blob_copies(&storage, &result), 1);
+        assert_eq!(inline_rows(&storage, "ARGSMARK"), 0);
+        assert_eq!(inline_rows(&storage, "RESULTMARK"), 0);
+        assert_store_is_consistent(&storage).await;
+
+        // Both read back unchanged.
+        let history = storage.get_history(&session).await.unwrap();
+        match &history[0].parts[0] {
+            MessagePart::ToolUse(call) => assert_eq!(call.function.arguments, arguments),
+            other => panic!("{other:?}"),
+        }
+        match &history[1].parts[0] {
+            MessagePart::ToolResult {
+                content,
+                tool_arguments,
+                ..
+            } => {
+                assert_eq!(tool_arguments.as_deref(), Some(arguments.as_str()));
+                assert_eq!(content, &vec![ToolResultPart::text(result.as_str())]);
+            }
+            other => panic!("{other:?}"),
+        }
+        let events = storage
+            .load_session_stream(&session, None, None)
+            .await
+            .unwrap();
+        assert!(matches!(&events[0].kind,
+            AgentEventKind::ToolCallStart { arguments: a, .. } if *a == arguments));
+        assert!(matches!(&events[1].kind,
+            AgentEventKind::ToolCallEnd { result: r, .. } if *r == result));
+    }
+
+    #[tokio::test]
+    async fn differently_written_arguments_are_stored_separately() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        let value = serde_json::json!({"note": long_text("ARGSMARK", 4096)});
+        let indented = serde_json::to_string_pretty(&value).unwrap();
+        let compact = serde_json::to_string(&value).unwrap();
+        assert_ne!(indented, compact);
+        storage
+            .add_message(
+                &session,
+                stored_message(
+                    &session,
+                    "call-msg",
+                    ChatRole::Assistant,
+                    vec![tool_use("c1", &indented)],
+                    1,
+                ),
+            )
+            .await
+            .unwrap();
+        emit(
+            &storage,
+            &session,
+            AgentEventKind::ToolCallStart {
+                tool_call_id: "c1".into(),
+                tool_name: "read".into(),
+                arguments: compact.clone(),
+            },
+        )
+        .await;
+        assert_eq!(blob_copies(&storage, &indented), 1);
+        assert_eq!(blob_copies(&storage, &compact), 1);
+        let history = storage.get_history(&session).await.unwrap();
+        match &history[0].parts[0] {
+            MessagePart::ToolUse(call) => assert_eq!(call.function.arguments, indented),
+            other => panic!("{other:?}"),
+        }
+        let events = storage
+            .load_session_stream(&session, None, None)
+            .await
+            .unwrap();
+        assert!(matches!(&events[0].kind,
+            AgentEventKind::ToolCallStart { arguments: a, .. } if *a == compact));
+        assert_store_is_consistent(&storage).await;
+    }
+
+    #[tokio::test]
+    async fn assistant_reply_is_shared_between_its_part_and_its_event() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        let reply = long_text("REPLYMARK", 8 * 1024);
+        storage
+            .add_message(
+                &session,
+                stored_message(
+                    &session,
+                    "a1",
+                    ChatRole::Assistant,
+                    vec![MessagePart::Text {
+                        content: reply.clone(),
+                    }],
+                    1,
+                ),
+            )
+            .await
+            .unwrap();
+        emit(
+            &storage,
+            &session,
+            AgentEventKind::AssistantMessageStored {
+                content: reply.clone(),
+                thinking: None,
+                reasoning_parts: Vec::new(),
+                message_id: Some("a1".into()),
+            },
+        )
+        .await;
+        assert_eq!(blob_copies(&storage, &reply), 1);
+        assert_eq!(blob_total(&storage), 1);
+        assert_eq!(inline_rows(&storage, "REPLYMARK"), 0);
+        assert_store_is_consistent(&storage).await;
+    }
+
+    /// Source session: prompt, an assistant reply with its event, and `results`
+    /// tool results of `size` bytes each (distinct texts).
+    async fn source_with_results(
+        storage: &SqliteStorage,
+        results: usize,
+        size: usize,
+    ) -> (String, Vec<String>) {
+        let session = new_session_id(storage).await;
+        let mut messages = vec![prompt_message(&session, "p1", "hello", 1)];
+        let mut texts = Vec::new();
+        for n in 0..results {
+            let text = long_text(&format!("RESULT{n}MARK"), size);
+            messages.push(stored_message(
+                &session,
+                &format!("r{n}"),
+                ChatRole::User,
+                vec![tool_result(&format!("call-{n}"), None, &text)],
+                2 + n as i64,
+            ));
+            texts.push(text);
+        }
+        let reply = long_text("REPLYMARK", 4096);
+        messages.push(stored_message(
+            &session,
+            "last",
+            ChatRole::Assistant,
+            vec![MessagePart::Text {
+                content: reply.clone(),
+            }],
+            100,
+        ));
+        store_all(storage, &session, messages).await;
+        emit(
+            storage,
+            &session,
+            AgentEventKind::AssistantMessageStored {
+                content: reply,
+                thinking: None,
+                reasoning_parts: Vec::new(),
+                message_id: Some("last".into()),
+            },
+        )
+        .await;
+        (session, texts)
+    }
+
+    fn file_size(path: &std::path::Path) -> u64 {
+        std::fs::metadata(path).unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn fork_adds_no_content_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fork.db");
+        let storage = SqliteStorage::connect(path.clone()).await.unwrap();
+        let (source, _) = source_with_results(&storage, 10, 1024 * 1024).await;
+        let checkpoint = |storage: &SqliteStorage| {
+            let conn = storage.conn_for_test();
+            let conn = conn.lock();
+            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+                .unwrap();
+        };
+        checkpoint(&storage);
+        let before = file_size(&path);
+        let blobs_before = storage.content_store_stats().await.unwrap();
+
+        let fork = storage
+            .fork_session(&source, "last", ForkOrigin::User)
+            .await
+            .unwrap();
+
+        checkpoint(&storage);
+        let grown = file_size(&path).saturating_sub(before);
+        assert!(grown < 1024 * 1024, "the file grew by {grown} bytes");
+        let blobs_after = storage.content_store_stats().await.unwrap();
+        assert_eq!(blobs_after.entries, blobs_before.entries);
+        assert_eq!(blobs_after.bytes, blobs_before.bytes);
+        assert!(blobs_after.references > blobs_before.references);
+
+        let parts = |history: Vec<AgentMessage>| -> Vec<Vec<MessagePart>> {
+            history.into_iter().map(|m| m.parts).collect()
+        };
+        assert_eq!(
+            parts(storage.get_history(&fork).await.unwrap()),
+            parts(storage.get_history(&source).await.unwrap())
+        );
+        assert_store_is_consistent(&storage).await;
+    }
+
+    #[tokio::test]
+    async fn deleting_the_source_keeps_the_fork_readable() {
+        let storage = storage().await;
+        let (source, texts) = source_with_results(&storage, 3, 4096).await;
+        let fork = storage
+            .fork_session(&source, "last", ForkOrigin::User)
+            .await
+            .unwrap();
+        let history = storage.get_history(&fork).await.unwrap();
+        let events = storage
+            .load_session_stream(&fork, None, None)
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 1);
+
+        storage.delete_session(&source).await.unwrap();
+
+        let after = storage.get_history(&fork).await.unwrap();
+        assert_eq!(after.len(), history.len());
+        for (a, b) in after.iter().zip(&history) {
+            assert_eq!(a.parts, b.parts);
+        }
+        let after_events = storage
+            .load_session_stream(&fork, None, None)
+            .await
+            .unwrap();
+        assert_eq!(after_events.len(), 1);
+        assert_eq!(
+            format!("{:?}", after_events[0].kind),
+            format!("{:?}", events[0].kind)
+        );
+        for text in &texts {
+            assert_eq!(blob_copies(&storage, text), 1, "kept for the fork");
+        }
+        assert_store_is_consistent(&storage).await;
+    }
+
+    #[tokio::test]
+    async fn marking_results_compacted_in_a_fork_leaves_the_source_unchanged() {
+        let storage = storage().await;
+        let (source, texts) = source_with_results(&storage, 2, 4096).await;
+        let fork = storage
+            .fork_session(&source, "last", ForkOrigin::User)
+            .await
+            .unwrap();
+        let marked = storage
+            .mark_tool_results_compacted(&fork, &["call-0".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(marked, 1);
+
+        let result_of = |history: &[AgentMessage], call: &str| {
+            history
+                .iter()
+                .flat_map(|m| m.parts.iter())
+                .find_map(|part| match part {
+                    MessagePart::ToolResult {
+                        call_id,
+                        content,
+                        compacted_at,
+                        ..
+                    } if call_id == call => Some((content.clone(), *compacted_at)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let source_history = storage.get_history(&source).await.unwrap();
+        let fork_history = storage.get_history(&fork).await.unwrap();
+        let (source_content, source_mark) = result_of(&source_history, "call-0");
+        let (fork_content, fork_mark) = result_of(&fork_history, "call-0");
+        assert_eq!(source_mark, None);
+        assert!(fork_mark.is_some());
+        assert_eq!(
+            source_content,
+            vec![ToolResultPart::text(texts[0].as_str())]
+        );
+        assert_eq!(fork_content, source_content);
+        assert_store_is_consistent(&storage).await;
+    }
+
+    /// Writes a database with shared content to `QMT_REPORT_DB` for a manual
+    /// run of the `storage_report` example (task 7.6). Gated, writes nothing
+    /// otherwise.
+    #[tokio::test]
+    async fn report_fixture_database() {
+        let Ok(path) = std::env::var("QMT_REPORT_DB") else {
+            return;
+        };
+        let storage = SqliteStorage::connect(path.into()).await.unwrap();
+        let (source, _) = source_with_results(&storage, 3, 8192).await;
+        storage
+            .fork_session(&source, "last", ForkOrigin::User)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn two_sessions_with_the_same_tools_share_their_definitions() {
+        let storage = storage().await;
+        let a = new_session_id(&storage).await;
+        let b = new_session_id(&storage).await;
+        store_tool_list(&storage, &a, tools(30)).await;
+        store_tool_list(&storage, &b, tools(30)).await;
+        assert_eq!(blob_total(&storage), 30);
+        assert_eq!(stored_tools(&storage, &a).await, tools(30));
+        assert_eq!(stored_tools(&storage, &b).await, tools(30));
+        assert_store_is_consistent(&storage).await;
+    }
+
+    #[tokio::test]
+    async fn a_changed_definition_is_stored_separately() {
+        let storage = storage().await;
+        let a = new_session_id(&storage).await;
+        let b = new_session_id(&storage).await;
+        let mut changed = tools(30);
+        changed[7] = tool(7, "a different description");
+        store_tool_list(&storage, &a, tools(30)).await;
+        store_tool_list(&storage, &b, changed.clone()).await;
+        assert_eq!(blob_total(&storage), 31);
+        assert_eq!(stored_tools(&storage, &a).await, tools(30));
+        assert_eq!(stored_tools(&storage, &b).await, changed);
+        assert_store_is_consistent(&storage).await;
+    }
+
+    #[tokio::test]
+    async fn reloading_a_session_stores_no_further_definitions() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        for _ in 0..5 {
+            emit(&storage, &session, tools_available(&tools(30))).await;
+        }
+        assert_eq!(blob_total(&storage), 30);
+        let events = storage
+            .load_session_stream(&session, None, None)
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 5);
+        for event in events {
+            match event.kind {
+                AgentEventKind::ToolsAvailable { tools: read, .. } => {
+                    assert_eq!(read, tools(30));
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_store_is_consistent(&storage).await;
+    }
+
+    #[tokio::test]
+    async fn tool_list_and_tools_available_event_share_definitions() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        store_tool_list(&storage, &session, tools(30)).await;
+        emit(&storage, &session, tools_available(&tools(30))).await;
+        assert_eq!(blob_total(&storage), 30);
+        assert_store_is_consistent(&storage).await;
+    }
+
+    #[tokio::test]
+    async fn last_reference_removes_the_content() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        let result = long_text("RESULTMARK", 100 * 1024);
+        storage
+            .add_message(
+                &session,
+                stored_message(
+                    &session,
+                    "r1",
+                    ChatRole::User,
+                    vec![tool_result("c1", None, &result)],
+                    1,
+                ),
+            )
+            .await
+            .unwrap();
+        emit(
+            &storage,
+            &session,
+            AgentEventKind::ToolCallEnd {
+                tool_call_id: "c1".into(),
+                tool_name: "read".into(),
+                is_error: false,
+                result: result.clone(),
+            },
+        )
+        .await;
+        assert_eq!(blob_copies(&storage, &result), 1);
+        storage.delete_session(&session).await.unwrap();
+        assert_eq!(blob_copies(&storage, &result), 0);
+        assert_eq!(blob_total(&storage), 0);
+        assert_store_is_consistent(&storage).await;
+    }
+
+    #[tokio::test]
+    async fn content_with_a_remaining_reference_is_kept() {
+        let storage = storage().await;
+        let (source, texts) = source_with_results(&storage, 2, 4096).await;
+        let fork = storage
+            .fork_session(&source, "last", ForkOrigin::User)
+            .await
+            .unwrap();
+        // Rewind the source past both tool results.
+        storage.delete_messages_after(&source, "r0").await.unwrap();
+        let ids: Vec<String> = storage
+            .get_history(&source)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, vec!["p1".to_string()]);
+
+        let history = storage.get_history(&fork).await.unwrap();
+        for text in &texts {
+            assert_eq!(blob_copies(&storage, text), 1);
+            assert!(history.iter().flat_map(|m| &m.parts).any(|part| matches!(
+                part,
+                MessagePart::ToolResult { content, .. }
+                    if content == &vec![ToolResultPart::text(text.as_str())]
+            )));
+        }
+        assert_store_is_consistent(&storage).await;
+    }
+
+    /// Rows written before the content store (ids up to the conversion
+    /// target, not yet converted) hold plain text. A string in them that
+    /// starts with `U+001E`, or has the form of a reference, reads back as
+    /// written, before conversion and in a fork of the session.
+    #[tokio::test]
+    async fn unconverted_rows_read_back_exactly() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        // `jq --seq` output starts with U+001E; the second looks like a reference.
+        let record = "\u{1e}{\"a\":1}".to_string();
+        let lookalike = "\u{1e}qmt-blob:1".to_string();
+        store_all(
+            &storage,
+            &session,
+            vec![
+                prompt_message(&session, "p1", &record, 1),
+                stored_message(
+                    &session,
+                    "r1",
+                    ChatRole::User,
+                    vec![tool_result("c1", None, &lookalike)],
+                    2,
+                ),
+                stored_message(
+                    &session,
+                    "last",
+                    ChatRole::Assistant,
+                    vec![MessagePart::Text {
+                        content: lookalike.clone(),
+                    }],
+                    3,
+                ),
+            ],
+        )
+        .await;
+        let event = AgentEventKind::AssistantMessageStored {
+            content: record.clone(),
+            thinking: Some(lookalike.clone()),
+            reasoning_parts: Vec::new(),
+            message_id: Some("last".into()),
+        };
+        emit(&storage, &session, event.clone()).await;
+        let expected_history = storage.get_history(&session).await.unwrap();
+        let expected_prompts = storage.get_user_prompts(&session, None).await.unwrap();
+
+        // Make every row look like it was written by the previous version:
+        // plain serde text, no links, at or below the conversion target.
+        {
+            let conn = storage.conn_for_test();
+            let conn = conn.lock();
+            let parts: Vec<(i64, String)> = conn
+                .prepare("SELECT id, content_json FROM message_parts")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(
+                parts
+                    .iter()
+                    .any(|(_, text)| text.contains("\\u001e\\u001e"))
+            );
+            for message in &expected_history {
+                for (n, part) in message.parts.iter().enumerate() {
+                    conn.execute(
+                        "UPDATE message_parts SET content_json = ?1 \
+                         WHERE sort_order = ?2 AND message_id = \
+                           (SELECT id FROM messages WHERE public_id = ?3)",
+                        rusqlite::params![
+                            serde_json::to_string(part).unwrap(),
+                            n as i64,
+                            message.id
+                        ],
+                    )
+                    .unwrap();
+                }
+            }
+            conn.execute(
+                "UPDATE event_journal SET payload_json = ?1",
+                [serde_json::to_string(&event).unwrap()],
+            )
+            .unwrap();
+            conn.execute_batch(
+                "DELETE FROM message_part_blobs; DELETE FROM event_blobs;
+                 UPDATE storage_maintenance SET value = (SELECT MAX(id) FROM message_parts)
+                     WHERE key = 'parts_target';
+                 UPDATE storage_maintenance SET value = (SELECT MAX(stream_seq) FROM event_journal)
+                     WHERE key = 'events_target';",
+            )
+            .unwrap();
+        }
+        // A blob with id 1 exists, so a misread reference would resolve.
+        let filler = long_text("FILLERMARK", 1024);
+        let other = new_session_id(&storage).await;
+        store_all(
+            &storage,
+            &other,
+            vec![prompt_message(&other, "o1", &filler, 1)],
+        )
+        .await;
+        assert_store_is_consistent(&storage).await;
+
+        let parts = |history: &[AgentMessage]| -> Vec<Vec<MessagePart>> {
+            history.iter().map(|m| m.parts.clone()).collect()
+        };
+        let history = storage.get_history(&session).await.unwrap();
+        assert_eq!(parts(&history), parts(&expected_history));
+        let prompts = storage.get_user_prompts(&session, None).await.unwrap();
+        assert_eq!(
+            format!(
+                "{:?}",
+                prompts.iter().map(|p| &p.blocks).collect::<Vec<_>>()
+            ),
+            format!(
+                "{:?}",
+                expected_prompts
+                    .iter()
+                    .map(|p| &p.blocks)
+                    .collect::<Vec<_>>()
+            )
+        );
+        let events = storage
+            .load_session_stream(&session, None, None)
+            .await
+            .unwrap();
+        assert_eq!(format!("{:?}", events[0].kind), format!("{event:?}"));
+
+        // The fork's copies sit above the target: they are stored in the
+        // escaped form and still read back as written.
+        let fork = storage
+            .fork_session(&session, "last", ForkOrigin::User)
+            .await
+            .unwrap();
+        assert_eq!(
+            parts(&storage.get_history(&fork).await.unwrap()),
+            parts(&expected_history)
+        );
+        let fork_events = storage
+            .load_session_stream(&fork, None, None)
+            .await
+            .unwrap();
+        match &fork_events[0].kind {
+            AgentEventKind::AssistantMessageStored {
+                content, thinking, ..
+            } => {
+                assert_eq!(content, &record);
+                assert_eq!(thinking.as_deref(), Some(lookalike.as_str()));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            parts(&storage.get_history(&session).await.unwrap()),
+            parts(&expected_history)
+        );
+        assert_store_is_consistent(&storage).await;
+    }
+
+    /// A released database records `0046` without `0045`. Opened without
+    /// migrations (read-only tools) it has no content store, and its rows read
+    /// as plain text; the next migrating open adds the store, and the same rows
+    /// still read back unchanged.
+    #[tokio::test]
+    async fn database_without_the_content_store_reads_and_upgrades() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("released.db");
+        let record = "\u{1e}{\"a\":1}".to_string();
+        let session;
+        let expected_parts;
+        {
+            let storage = SqliteStorage::connect(path.clone()).await.unwrap();
+            session = new_session_id(&storage).await;
+            store_all(
+                &storage,
+                &session,
+                vec![prompt_message(&session, "p1", &record, 1)],
+            )
+            .await;
+            emit(
+                &storage,
+                &session,
+                AgentEventKind::AssistantMessageStored {
+                    content: record.clone(),
+                    thinking: None,
+                    reasoning_parts: Vec::new(),
+                    message_id: None,
+                },
+            )
+            .await;
+            expected_parts = storage.get_history(&session).await.unwrap()[0]
+                .parts
+                .clone();
+            // Back to the released shape: plain rows, no content store.
+            let conn = storage.conn_for_test();
+            let conn = conn.lock();
+            let part: String = conn
+                .query_row("SELECT content_json FROM message_parts", [], |r| r.get(0))
+                .unwrap();
+            let event: String = conn
+                .query_row("SELECT payload_json FROM event_journal", [], |r| r.get(0))
+                .unwrap();
+            let unescape = |text: &str| text.replace("\\u001e\\u001e", "\\u001e");
+            conn.execute(
+                "UPDATE message_parts SET content_json = ?1",
+                [unescape(&part)],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE event_journal SET payload_json = ?1",
+                [unescape(&event)],
+            )
+            .unwrap();
+            conn.execute_batch(
+                "DROP TABLE message_part_blobs; DROP TABLE event_blobs;
+                 DROP TABLE content_blobs; DROP TABLE storage_maintenance;
+                 DELETE FROM schema_migrations WHERE version = '0045_content_store';",
+            )
+            .unwrap();
+        }
+        let check = |history: Vec<AgentMessage>, events: Vec<DurableEvent>| {
+            assert_eq!(history[0].parts, expected_parts);
+            match &events[0].kind {
+                AgentEventKind::AssistantMessageStored { content, .. } => {
+                    assert_eq!(content, &record)
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        {
+            let storage = SqliteStorage::connect_with_options(path.clone(), false)
+                .await
+                .unwrap();
+            check(
+                storage.get_history(&session).await.unwrap(),
+                storage
+                    .load_session_stream(&session, None, None)
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(
+                storage
+                    .get_user_prompts(&session, None)
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+            let (preview, _) = storage.preview_tail(&session).await.unwrap().unwrap();
+            assert_eq!(preview.len(), 1);
+        }
+        let storage = SqliteStorage::connect(path.clone()).await.unwrap();
+        check(
+            storage.get_history(&session).await.unwrap(),
+            storage
+                .load_session_stream(&session, None, None)
+                .await
+                .unwrap(),
+        );
+        assert_store_is_consistent(&storage).await;
+    }
+
+    /// The 2 MiB budget of `preview_tail` counts the shared content that the
+    /// read resolves into each event, not only the short stored text.
+    #[tokio::test]
+    async fn preview_tail_budget_counts_shared_content() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        for n in 0..3 {
+            emit(
+                &storage,
+                &session,
+                AgentEventKind::AssistantMessageStored {
+                    content: long_text(&format!("PREVIEW{n}MARK"), 1024 * 1024),
+                    thinking: None,
+                    reasoning_parts: Vec::new(),
+                    message_id: None,
+                },
+            )
+            .await;
+        }
+        let (events, _) = storage.preview_tail(&session).await.unwrap().unwrap();
+        let bytes: usize = events
+            .iter()
+            .map(|event| serde_json::to_string(&event.kind).unwrap().len())
+            .sum();
+        assert_eq!(events.len(), 1, "{bytes} bytes read");
+        assert!(bytes <= 2 * 1024 * 1024);
+    }
+
+    /// `provider` and `model` are read in SQL by the recent-models query, so
+    /// they stay inline whatever their length.
+    #[tokio::test]
+    async fn provider_and_model_stay_inline() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        let model = long_text("MODELMARK", 300);
+        let provider = format!("\u{1e}{}", long_text("PROVIDERMARK", 40));
+        let kind = AgentEventKind::ProviderChanged {
+            provider: provider.clone(),
+            model: model.clone(),
+            config_id: 1,
+            context_limit: None,
+            provider_node_id: None,
+        };
+        emit(&storage, &session, kind).await;
+        assert_eq!(blob_total(&storage), 0);
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        let (read_provider, read_model): (String, String) = conn
+            .query_row(
+                "SELECT json_extract(payload_json, '$.data.provider'), \
+                        json_extract(payload_json, '$.data.model') FROM event_journal",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(read_provider, provider);
+        assert_eq!(read_model, model);
+    }
+
+    /// Deletes every shared entry behind the store's back (as corruption
+    /// would), keeping the rows that reference them.
+    fn drop_all_blobs(storage: &SqliteStorage) {
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             DELETE FROM content_blobs;
+             PRAGMA foreign_keys = ON;",
+        )
+        .unwrap();
+    }
+
+    /// A part whose shared content is missing fails the read with a
+    /// serialization error that names the part row.
+    #[tokio::test]
+    async fn missing_part_content_names_the_part() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        let text = long_text("PARTMARK", 1024);
+        store_all(
+            &storage,
+            &session,
+            vec![prompt_message(&session, "p1", &text, 1)],
+        )
+        .await;
+        let part_id = scalar(
+            &storage,
+            "SELECT MAX(id) FROM message_parts WHERE ?1 = ?1",
+            "x",
+        );
+        drop_all_blobs(&storage);
+        for err in [
+            storage.get_history(&session).await.unwrap_err(),
+            storage.get_user_prompts(&session, None).await.unwrap_err(),
+        ] {
+            assert!(
+                matches!(err, SessionError::SerializationFailed { .. }),
+                "{err:?}"
+            );
+            assert!(
+                err.to_string().contains(&format!("message part {part_id}")),
+                "{err}"
+            );
+        }
+    }
+
+    /// A fork whose copied event lost its shared content fails, naming the
+    /// event, and creates no session, instead of dropping the event.
+    #[tokio::test]
+    async fn fork_fails_on_an_event_with_missing_content() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        let text = long_text("FORKMARK", 1024);
+        store_all(
+            &storage,
+            &session,
+            vec![stored_message(
+                &session,
+                "short",
+                ChatRole::User,
+                vec![MessagePart::Text {
+                    content: "hi".into(),
+                }],
+                1,
+            )],
+        )
+        .await;
+        emit(
+            &storage,
+            &session,
+            AgentEventKind::AssistantMessageStored {
+                content: text,
+                thinking: None,
+                reasoning_parts: Vec::new(),
+                message_id: Some("short".into()),
+            },
+        )
+        .await;
+        let seq = scalar(
+            &storage,
+            "SELECT MAX(stream_seq) FROM event_journal WHERE ?1 = ?1",
+            "x",
+        );
+        let sessions_before = storage.list_sessions().await.unwrap().len();
+        drop_all_blobs(&storage);
+        let err = storage
+            .fork_session(&session, "short", ForkOrigin::User)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, SessionError::SerializationFailed { .. }),
+            "{err:?}"
+        );
+        assert!(
+            err.to_string()
+                .contains(&format!("event {seq} of session {session}")),
+            "{err}"
+        );
+        assert_eq!(
+            storage.list_sessions().await.unwrap().len(),
+            sessions_before
+        );
+    }
+
+    /// Reads of more rows than one decode batch return every event, in
+    /// order, with its shared content resolved.
+    #[tokio::test]
+    async fn long_reads_resolve_every_batch() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        let count = 600;
+        for n in 0..count {
+            emit(
+                &storage,
+                &session,
+                AgentEventKind::AssistantMessageStored {
+                    content: long_text(&format!("BATCH{n:04}"), 300),
+                    thinking: None,
+                    reasoning_parts: Vec::new(),
+                    message_id: None,
+                },
+            )
+            .await;
+        }
+        let check = |events: &[DurableEvent]| {
+            assert_eq!(events.len(), count);
+            for (n, event) in events.iter().enumerate() {
+                match &event.kind {
+                    AgentEventKind::AssistantMessageStored { content, .. } => {
+                        assert_eq!(content, &long_text(&format!("BATCH{n:04}"), 300))
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+        };
+        check(
+            &storage
+                .load_session_stream(&session, None, None)
+                .await
+                .unwrap(),
+        );
+        check(&storage.load_global_stream(None, None).await.unwrap());
+        assert_store_is_consistent(&storage).await;
+    }
+
+    /// The preview budget counts shared text at its size inside the event's
+    /// JSON: a text of quotation marks takes twice its length there.
+    #[tokio::test]
+    async fn preview_tail_budget_counts_escaped_size() {
+        let storage = storage().await;
+        let session = new_session_id(&storage).await;
+        // 0.7 MiB of quotation marks: 1.4 MiB as a JSON string, so two
+        // events exceed the 2 MiB budget although their texts do not.
+        for _ in 0..2 {
+            emit(
+                &storage,
+                &session,
+                AgentEventKind::AssistantMessageStored {
+                    content: "\"".repeat(700 * 1024),
+                    thinking: None,
+                    reasoning_parts: Vec::new(),
+                    message_id: None,
+                },
+            )
+            .await;
+        }
+        let (events, _) = storage.preview_tail(&session).await.unwrap().unwrap();
+        assert_eq!(events.len(), 1);
+    }
+}

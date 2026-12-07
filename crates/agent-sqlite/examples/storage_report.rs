@@ -14,7 +14,9 @@
 //! 2. bytes by event `kind` and by message part type;
 //! 3. net saving of sharing strings at 128, 256, 512 and 1024 bytes;
 //! 4. saving of sharing tool definitions;
-//! 5. bytes of rows this change leaves duplicated.
+//! 5. bytes of rows this change leaves duplicated;
+//! 6. shared content: entries, bytes, references and the result of the
+//!    content store check (only when the database has a content store).
 //!
 //! It reads the columns `kind`, `payload_json`, `part_type` and
 //! `content_json`, which exist in the old and in the new journal shape.
@@ -408,6 +410,35 @@ fn section_duplicated(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Section 6: the content store, when the database has one.
+async fn section_content_store(storage: &SqliteStorage) {
+    println!("\n== 6. Shared content ==");
+    match storage.content_store_stats().await {
+        Ok(stats) => {
+            println!(
+                "  entries {:>10}  bytes {:>14}  references {:>10}",
+                stats.entries,
+                mib(stats.bytes as i64),
+                stats.references
+            );
+            match storage.verify_content_store().await {
+                Ok(problems) if problems.is_empty() => println!("  verify: ok"),
+                Ok(problems) => {
+                    println!("  verify: {} problems", problems.len());
+                    for problem in problems.iter().take(20) {
+                        println!("    {problem}");
+                    }
+                }
+                Err(err) => println!("  verify failed: {err}"),
+            }
+        }
+        Err(err) if err.to_string().contains("no such table") => {
+            println!("  no content store (database not upgraded yet)")
+        }
+        Err(err) => println!("  content store statistics failed: {err}"),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let Some(path) = std::env::args().nth(1).map(PathBuf::from) else {
@@ -442,7 +473,7 @@ async fn main() {
     })
     .await;
     match result {
-        Ok(Ok(())) => {}
+        Ok(Ok(())) => section_content_store(&storage).await,
         Ok(Err(err)) => {
             eprintln!("report failed: {err}");
             std::process::exit(1);

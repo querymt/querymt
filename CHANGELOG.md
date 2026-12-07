@@ -4,6 +4,29 @@
 
 ### Changed
 
+- **BREAKING: deleting a session removes its event journal and cost records.**
+  The session's events (including `llm_attempt_started`, `llm_attempt_settled`
+  and `llm_request_end` records), history epoch, remote sync state, profile
+  binding and model selections are removed in the same transaction as the
+  session; the delete either removes everything or nothing. Recreating a
+  session with a deleted id starts from an empty journal and a history epoch of
+  0. Journal data that earlier deletions left behind is removed once, on
+  upgrade, for session ids that have no session and no relayed events.
+
+- **BREAKING: dismissing a remote session removes this node's copy of it.**
+  Removing a remote session bookmark deletes the relayed events, history epoch,
+  sync progress, coverage and profile binding stored here, unless a local
+  session has the same id. Attaching again transfers the history from the owner
+  again; if the owner is gone, the copy cannot be recovered.
+
+- **BREAKING: the session database schema changes and older builds cannot open
+  an upgraded database.** The event journal is re-keyed (integer session
+  reference, rowid sequence, 16-byte event ids), the session search index is
+  rebuilt, and further steps follow. The first open after upgrading copies the
+  journal and can take minutes on a large database. To roll back, restore a
+  copy of the database file taken before the upgrade; there is no down
+  migration.
+
 - **BREAKING (Rust API, `querymt-agent-core`): `EventJournal::max_session_seq`
   returns `SessionResult<i64>` instead of `i64`.** A failed read of the highest
   stored event number is reported to the caller and no longer replaced by `0`;

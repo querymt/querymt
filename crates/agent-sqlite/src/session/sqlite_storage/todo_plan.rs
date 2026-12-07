@@ -94,17 +94,23 @@ pub(super) fn recompute_todo_plan(
         "session_id = ?1"
     };
     let mut stmt = conn.prepare(&format!(
-        "SELECT json_extract(payload_json, '$.data.arguments') \
+        "SELECT json_extract(payload_json, '$.data.arguments'), stream_seq \
          FROM event_journal \
          WHERE {session_filter} AND kind = 'tool_call_start' \
            AND json_extract(payload_json, '$.data.tool_name') \
                IN (SELECT value FROM json_each(?2)) \
          ORDER BY stream_seq DESC"
     ))?;
+    let plain = super::content_store::PlainRows::load(conn)?;
     let mut rows = stmt.query(params![public_id, tool_names])?;
     let mut entries = Vec::new();
     while let Some(row) = rows.next()? {
         let Some(arguments) = row.get::<_, Option<String>>(0)? else {
+            continue;
+        };
+        // The arguments may have been moved to the content store.
+        let plain = plain.event(row.get(1)?);
+        let Ok(arguments) = super::content_store::resolve_string(conn, &arguments, plain)? else {
             continue;
         };
         if let Some(found) = todo_entries_from_arguments(&arguments) {

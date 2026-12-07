@@ -249,6 +249,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         apply: MigrationFn::Atomic(migration_0044_event_journal_rekey),
     },
     Migration {
+        version: "0045_content_store",
+        apply: MigrationFn::Atomic(migration_0045_content_store),
+    },
+    Migration {
         version: "0046_sessions_fts_rebuild",
         apply: MigrationFn::Atomic(migration_0046_sessions_fts_rebuild),
     },
@@ -378,6 +382,63 @@ fn migration_0044_event_journal_rekey(tx: &Transaction) -> Result<(), rusqlite::
          CREATE INDEX idx_event_journal_provider_changed
              ON event_journal(session_ref, stream_seq)
              WHERE kind = 'provider_changed';",
+    )
+}
+
+/// Content store (design D4, D7): `content_blobs`, the two link tables with
+/// their cleanup triggers, and `storage_maintenance` with the conversion
+/// targets (the highest part id and journal number at upgrade time; rows
+/// written afterwards are already shared).
+///
+/// Released databases record `0046` without `0045` (DEV-5); the runner applies
+/// this step on their next open. It needs the journal of `0044` (the link table
+/// references `event_journal(stream_seq)`), which precedes it in `MIGRATIONS`.
+/// Every statement is `IF NOT EXISTS` / `OR IGNORE`, so it is a no-op where
+/// the objects exist.
+fn migration_0045_content_store(tx: &Transaction) -> Result<(), rusqlite::Error> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS content_blobs (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             hash BLOB NOT NULL UNIQUE,
+             content TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS message_part_blobs (
+             part_id INTEGER NOT NULL REFERENCES message_parts(id) ON DELETE CASCADE,
+             blob_id INTEGER NOT NULL REFERENCES content_blobs(id),
+             PRIMARY KEY (part_id, blob_id)
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS idx_message_part_blobs_blob ON message_part_blobs(blob_id);
+         CREATE TABLE IF NOT EXISTS event_blobs (
+             stream_seq INTEGER NOT NULL REFERENCES event_journal(stream_seq) ON DELETE CASCADE,
+             blob_id INTEGER NOT NULL REFERENCES content_blobs(id),
+             PRIMARY KEY (stream_seq, blob_id)
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS idx_event_blobs_blob ON event_blobs(blob_id);
+         CREATE TRIGGER IF NOT EXISTS message_part_blobs_cleanup
+         AFTER DELETE ON message_part_blobs
+         BEGIN
+             DELETE FROM content_blobs
+             WHERE id = old.blob_id
+               AND NOT EXISTS (SELECT 1 FROM message_part_blobs WHERE blob_id = old.blob_id)
+               AND NOT EXISTS (SELECT 1 FROM event_blobs WHERE blob_id = old.blob_id);
+         END;
+         CREATE TRIGGER IF NOT EXISTS event_blobs_cleanup
+         AFTER DELETE ON event_blobs
+         BEGIN
+             DELETE FROM content_blobs
+             WHERE id = old.blob_id
+               AND NOT EXISTS (SELECT 1 FROM message_part_blobs WHERE blob_id = old.blob_id)
+               AND NOT EXISTS (SELECT 1 FROM event_blobs WHERE blob_id = old.blob_id);
+         END;
+         CREATE TABLE IF NOT EXISTS storage_maintenance (
+             key TEXT PRIMARY KEY,
+             value INTEGER NOT NULL
+         );
+         INSERT OR IGNORE INTO storage_maintenance (key, value) VALUES
+             ('parts_target', COALESCE((SELECT MAX(id) FROM message_parts), 0)),
+             ('parts_done', 0),
+             ('events_target', COALESCE((SELECT MAX(stream_seq) FROM event_journal), 0)),
+             ('events_done', 0);",
     )
 }
 
