@@ -80,6 +80,36 @@ fn configure_read_cache(conn: &Connection, path: &std::path::Path) -> Result<(),
     ))
 }
 
+/// Bring a bare connection to the current schema (`init_schema` plus every
+/// migration). Tests and test helpers that open raw connections use this
+/// instead of `init_schema`, which stops at the `0001` baseline.
+#[cfg(any(test, feature = "test-support"))]
+pub fn migrate_for_test(conn: &mut Connection) -> Result<(), rusqlite::Error> {
+    apply_migrations(conn)
+}
+
+/// Remove this node's journal copy and the per-session rows of a session id
+/// (design D5): the journal (its events, and through them their content links,
+/// cascade from `journal_sessions`), history epoch, remote sync progress,
+/// coverage and epoch, and the profile binding. The caller runs it inside the
+/// transaction that removes the session or the bookmark.
+pub(crate) fn remove_session_journal_state(
+    conn: &Connection,
+    public_id: &str,
+) -> Result<(), rusqlite::Error> {
+    for sql in [
+        "DELETE FROM journal_sessions WHERE public_id = ?1",
+        "DELETE FROM event_journal_history_epoch WHERE session_id = ?1",
+        "DELETE FROM remote_session_sync WHERE session_id = ?1",
+        "DELETE FROM remote_session_coverage WHERE session_id = ?1",
+        "DELETE FROM remote_session_epoch WHERE session_id = ?1",
+        "DELETE FROM profile_bindings WHERE session_id = ?1",
+    ] {
+        conn.execute(sql, [public_id])?;
+    }
+    Ok(())
+}
+
 /// A unified SQLite storage implementation.
 ///
 /// This implementation provides all storage functionality in a single struct:

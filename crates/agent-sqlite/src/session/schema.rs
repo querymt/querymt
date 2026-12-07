@@ -71,44 +71,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
         );
 
-        -- Full-text session search index (all sessions, not just loaded pages).
-        -- The 'title' column is populated from intent_snapshots.summary so that
-        -- session titles are searchable even though the title is derived data.
-        -- Standalone FTS5 table — contentless, so delete/rebuild commands work
-        -- without requiring a content table with matching columns.
-        CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
-            public_id,
-            name,
-            cwd,
-            title,
-            content='',
-            tokenize='porter unicode61'
-        );
-
-        CREATE TRIGGER IF NOT EXISTS sessions_ai AFTER INSERT ON sessions BEGIN
-            INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
-            VALUES (
-                new.id,
-                new.public_id,
-                COALESCE(new.name, ''),
-                COALESCE(new.cwd, ''),
-                COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
-            );
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS sessions_au AFTER UPDATE ON sessions BEGIN
-            INSERT INTO sessions_fts(sessions_fts, rowid) VALUES ('delete', old.id);
-            INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
-            VALUES (
-                new.id, new.public_id, COALESCE(new.name, ''), COALESCE(new.cwd, ''),
-                COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
-            );
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS sessions_ad AFTER DELETE ON sessions BEGIN
-            INSERT INTO sessions_fts(sessions_fts, rowid) VALUES ('delete', old.id);
-        END;
-
         -- Tasks - referenced externally in UIs/APIs
         CREATE TABLE IF NOT EXISTS tasks (
             id INTEGER PRIMARY KEY,
@@ -627,6 +589,7 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         "#,
     )?;
 
+    conn.execute_batch(SESSIONS_FTS_DDL)?;
     conn.execute_batch(WORKSPACE_TABLES_DDL)?;
     ensure_workspace_provisioning_columns(conn)?;
     ensure_workspace_source_cwd(conn)?;
@@ -634,6 +597,52 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
 
     Ok(())
 }
+
+/// Full-text session search index (all sessions, not just loaded pages), its
+/// table and the three triggers that keep it current. Shared by `init_schema`
+/// and migration `0046_sessions_fts_rebuild`.
+///
+/// The `title` column is populated from `intent_snapshots.summary`, so session
+/// titles are searchable even though the title is derived data. The table is
+/// contentless with `contentless_delete=1`: a delete or an `INSERT OR REPLACE`
+/// by rowid removes the old tokens without the old column values, which a
+/// plain contentless table cannot do. `sessions_au` fires only for the
+/// indexed columns, so message activity (`updated_at`) does not touch the
+/// index.
+pub(crate) const SESSIONS_FTS_DDL: &str = r#"
+    CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
+        public_id,
+        name,
+        cwd,
+        title,
+        content='',
+        contentless_delete=1,
+        tokenize='porter unicode61'
+    );
+
+    CREATE TRIGGER IF NOT EXISTS sessions_ai AFTER INSERT ON sessions BEGIN
+        INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
+        VALUES (
+            new.id,
+            new.public_id,
+            COALESCE(new.name, ''),
+            COALESCE(new.cwd, ''),
+            COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
+        );
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS sessions_au AFTER UPDATE OF public_id, name, cwd ON sessions BEGIN
+        INSERT OR REPLACE INTO sessions_fts(rowid, public_id, name, cwd, title)
+        VALUES (
+            new.id, new.public_id, COALESCE(new.name, ''), COALESCE(new.cwd, ''),
+            COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
+        );
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS sessions_ad AFTER DELETE ON sessions BEGIN
+        DELETE FROM sessions_fts WHERE rowid = old.id;
+    END;
+"#;
 
 /// Add the ownership-handoff schema: `workspaces.handed_off_to` and the
 /// `workspace_handoffs` marker table.

@@ -840,7 +840,8 @@ mod tests {
                 .conn_for_test()
                 .lock()
                 .execute(
-                    "UPDATE event_journal SET timestamp = ?1 WHERE session_id = ?2",
+                    "UPDATE event_journal SET timestamp = ?1 \
+                     WHERE session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?2)",
                     rusqlite::params![timestamp, sid],
                 )
                 .unwrap();

@@ -81,14 +81,26 @@ pub(super) fn recompute_todo_plan(
 
     let tool_names = serde_json::to_string(&TODO_WRITE_TOOL_NAMES)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    let mut stmt = conn.prepare(
+    // Migration `0041` runs this on the journal as it was before `0044`
+    // re-keyed it, so both shapes are read.
+    let rekeyed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('event_journal') WHERE name = 'session_ref')",
+        [],
+        |row| row.get(0),
+    )?;
+    let session_filter = if rekeyed {
+        "session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1)"
+    } else {
+        "session_id = ?1"
+    };
+    let mut stmt = conn.prepare(&format!(
         "SELECT json_extract(payload_json, '$.data.arguments') \
          FROM event_journal \
-         WHERE session_id = ?1 AND kind = 'tool_call_start' \
+         WHERE {session_filter} AND kind = 'tool_call_start' \
            AND json_extract(payload_json, '$.data.tool_name') \
                IN (SELECT value FROM json_each(?2)) \
-         ORDER BY stream_seq DESC",
-    )?;
+         ORDER BY stream_seq DESC"
+    ))?;
     let mut rows = stmt.query(params![public_id, tool_names])?;
     let mut entries = Vec::new();
     while let Some(row) = rows.next()? {

@@ -36,8 +36,11 @@ pub trait EventJournal: Send + Sync {
 
     /// Highest producer `session_seq` persisted for a session (0 when none).
     /// Read once per session per process, when its event stream opens.
-    async fn max_session_seq(&self, _session_id: &str) -> i64 {
-        0
+    ///
+    /// A failed read is an error, not `0`: a stream that continued as if the
+    /// session had no events would reuse numbers the journal already holds.
+    async fn max_session_seq(&self, _session_id: &str) -> SessionResult<i64> {
+        Ok(0)
     }
 
     /// Load the durable event stream for a session, optionally starting after a cursor.

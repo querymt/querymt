@@ -2063,15 +2063,15 @@ fn delegate_assignment_migration_creates_normalized_schema_and_preserves_session
         .iter()
         .filter(|m| m.version != "0017_delegate_assignments")
     {
-        (migration.apply)(&mut conn).unwrap();
+        migration.apply_raw(&mut conn).unwrap();
     }
     conn.execute("INSERT INTO sessions (public_id, name, created_at, updated_at) VALUES ('existing', 'Keep me', '2026-09-07T00:00:00Z', '2026-09-07T00:00:00Z')", []).unwrap();
     let migration = MIGRATIONS
         .iter()
         .find(|m| m.version == "0017_delegate_assignments")
         .unwrap();
-    (migration.apply)(&mut conn).unwrap();
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
 
     for (table, expected_columns) in [
         (
@@ -2443,7 +2443,7 @@ async fn session_lifecycle_migration_upgrades_legacy_database_without_backfill()
         .iter()
         .filter(|migration| migration.version != "0022_session_lifecycle")
     {
-        (migration.apply)(&mut conn).unwrap();
+        migration.apply_raw(&mut conn).unwrap();
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
             [migration.version],
@@ -2564,8 +2564,8 @@ fn workspace_archival_migration_preserves_bindings_and_results() {
         .iter()
         .find(|m| m.version == "0025_workspace_archival")
         .unwrap();
-    (migration.apply)(&mut conn).unwrap();
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
     conn.execute(
         "UPDATE workspaces SET lifecycle = 'archived' WHERE public_id = 'parent'",
         [],
@@ -2610,7 +2610,7 @@ fn workspace_archival_migration_preserves_additive_columns() {
         .iter()
         .find(|m| m.version == "0025_workspace_archival")
         .unwrap();
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
 
     let row: (String, String, String, String) = conn
         .query_row(
@@ -2655,7 +2655,7 @@ fn workspace_source_cwd_migration_backfills_existing_rows() {
         .iter()
         .find(|m| m.version == "0029_workspace_source_cwd")
         .unwrap();
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
 
     fn source_cwd(conn: &Connection, id: &str) -> String {
         conn.query_row(
@@ -2674,7 +2674,7 @@ fn workspace_source_cwd_migration_backfills_existing_rows() {
         [],
     )
     .unwrap();
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
     assert_eq!(source_cwd(&conn, "w-root"), "/elsewhere");
 }
 
@@ -2695,9 +2695,9 @@ fn workspace_handoff_migration_upgrades_existing_database() {
         .iter()
         .find(|m| m.version == "0030_workspace_handoff")
         .unwrap();
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
     // Idempotent for fresh installs and reruns.
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
 
     let handed_off: Option<String> = conn
         .query_row(
@@ -2722,7 +2722,7 @@ fn worktree_workspace_migration_upgrades_existing_database() {
         .iter()
         .filter(|m| m.version != "0022_worktree_workspaces")
     {
-        (migration.apply)(&mut conn).unwrap();
+        migration.apply_raw(&mut conn).unwrap();
     }
 
     // Existing local session with no workspace association.
@@ -2737,9 +2737,9 @@ fn worktree_workspace_migration_upgrades_existing_database() {
         .iter()
         .find(|m| m.version == "0022_worktree_workspaces")
         .unwrap();
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
     // Idempotent on re-run.
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
     // The tables were recreated above, so re-apply the later column too.
     schema_ensure_source_cwd(&mut conn);
 
@@ -2864,7 +2864,7 @@ async fn provisioning_intent_migration_upgrades_existing_database() {
     for migration in MIGRATIONS.iter().filter(|m| {
         m.version != "0027_workspace_provisioning_intent" && m.version != "0022_worktree_workspaces"
     }) {
-        (migration.apply)(&mut conn).unwrap();
+        migration.apply_raw(&mut conn).unwrap();
     }
     conn.execute_batch("DROP TABLE workspace_results; DROP TABLE workspaces;")
         .unwrap();
@@ -2886,9 +2886,9 @@ async fn provisioning_intent_migration_upgrades_existing_database() {
         .iter()
         .find(|m| m.version == "0027_workspace_provisioning_intent")
         .unwrap();
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
     // Idempotent on re-run.
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
     // The tables were recreated from the shared DDL above, so bring in the
     // later `source_cwd` column the repository now reads.
     schema_ensure_source_cwd(&mut conn);
@@ -4289,8 +4289,8 @@ async fn journal_replay_orders_by_producer_session_seq() {
     let seqs: Vec<i64> = events.iter().map(|e| e.session_seq).collect();
     assert_eq!(seqs, vec![1, 2], "replay follows production order");
     assert!(matches!(events[0].kind, AgentEventKind::SessionCreated));
-    assert_eq!(journal.max_session_seq("s1").await, 2);
-    assert_eq!(journal.max_session_seq("other").await, 0);
+    assert_eq!(journal.max_session_seq("s1").await.unwrap(), 2);
+    assert_eq!(journal.max_session_seq("other").await.unwrap(), 0);
 }
 
 #[tokio::test]
@@ -4342,7 +4342,7 @@ async fn journal_batch_append_keeps_order_and_isolates_failures() {
     next[2].session_seq = Some(5);
     let results = journal.append_durable_batch(&next).await;
     assert!(results[0].is_ok() && results[1].is_err() && results[2].is_ok());
-    assert_eq!(journal.max_session_seq("s1").await, 5);
+    assert_eq!(journal.max_session_seq("s1").await.unwrap(), 5);
 }
 
 #[tokio::test]
@@ -4407,7 +4407,7 @@ async fn journal_relayed_session_seq_does_not_collide_with_local_numbering() {
     high.session_seq = Some(500);
     journal.append_durable_from_source(&high).await.unwrap();
     assert_eq!(
-        journal.max_session_seq("s1").await,
+        journal.max_session_seq("s1").await.unwrap(),
         1,
         "local counter ignores relayed numbers"
     );
@@ -4473,11 +4473,14 @@ async fn journal_replay_keeps_unsequenced_rows_in_their_slot() {
 fn migration_0024_backfills_local_rows_from_stream_order_and_leaves_relayed_null() {
     let mut conn = Connection::open_in_memory().unwrap();
     conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    // Only the steps before the journal rebuild: the raw SQL below writes the
+    // old journal shape.
     for migration in MIGRATIONS
         .iter()
+        .take_while(|m| m.version != "0043_remove_deleted_session_leftovers")
         .filter(|m| m.version != "0024_event_journal_session_seq")
     {
-        (migration.apply)(&mut conn).unwrap();
+        migration.apply_raw(&mut conn).unwrap();
     }
 
     let insert = |id: &str, stream_seq: i64, session: &str, origin: &str, node_id: Option<&str>| {
@@ -4499,9 +4502,9 @@ fn migration_0024_backfills_local_rows_from_stream_order_and_leaves_relayed_null
         .iter()
         .find(|m| m.version == "0024_event_journal_session_seq")
         .unwrap();
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
     // Idempotent.
-    (migration.apply)(&mut conn).unwrap();
+    migration.apply_raw(&mut conn).unwrap();
 
     let seq_of = |id: &str| -> Option<i64> {
         conn.query_row(
@@ -5958,7 +5961,7 @@ fn legacy_db_without_knowledge_junctions() -> Connection {
         .iter()
         .filter(|m| m.version != "0035_knowledge_junction_tables")
     {
-        (migration.apply)(&mut conn).unwrap();
+        migration.apply_raw(&mut conn).unwrap();
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
             [migration.version],
@@ -6040,7 +6043,7 @@ fn knowledge_junction_migration_is_idempotent_and_skips_malformed_json() {
         .iter()
         .find(|m| m.version == "0035_knowledge_junction_tables")
         .unwrap();
-    (migration.apply)(&mut conn).expect("second run");
+    migration.apply_raw(&mut conn).expect("second run");
 
     let count = |table: &str| -> i64 {
         conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
@@ -6057,7 +6060,7 @@ fn run_junction_migration_twice(mut conn: Connection) -> (i64, i64) {
         .iter()
         .find(|m| m.version == "0035_knowledge_junction_tables")
         .unwrap();
-    (migration.apply)(&mut conn).expect("second run");
+    migration.apply_raw(&mut conn).expect("second run");
     let count = |table: &str| -> i64 {
         conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
             .unwrap()
@@ -7013,11 +7016,14 @@ fn legacy_db_without_todo_plans() -> Connection {
          );",
     )
     .unwrap();
+    // Only the steps before the journal rebuild: the raw SQL below writes the
+    // old journal shape.
     for migration in MIGRATIONS
         .iter()
+        .take_while(|m| m.version != "0043_remove_deleted_session_leftovers")
         .filter(|m| m.version != "0041_session_todo_plans")
     {
-        (migration.apply)(&mut conn).unwrap();
+        migration.apply_raw(&mut conn).unwrap();
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
             [migration.version],
@@ -7575,4 +7581,881 @@ async fn every_session_listing_carries_the_todo_plan() {
         .unwrap();
     assert_eq!(pinned.len(), 1);
     assert_eq!(plan_of(pinned, &root.public_id), root_plan);
+}
+
+/// Migration runner: atomic steps, concurrent opens and re-runnable legacy
+/// steps (`session-database-upgrade`).
+mod migration_runner {
+    use super::*;
+    use crate::session::sqlite_storage::migrations::{
+        Migration, MigrationFn, apply_migration_list,
+    };
+    use rusqlite::Transaction;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn create_t_a(tx: &Transaction) -> rusqlite::Result<()> {
+        tx.execute_batch("CREATE TABLE t_a (x INTEGER);")
+    }
+
+    fn create_t_b_then_fail(tx: &Transaction) -> rusqlite::Result<()> {
+        tx.execute_batch("CREATE TABLE t_b (x INTEGER);")?;
+        Err(rusqlite::Error::InvalidQuery)
+    }
+
+    static FAIL_ONCE: AtomicBool = AtomicBool::new(true);
+
+    fn create_t_b_failing_once(tx: &Transaction) -> rusqlite::Result<()> {
+        tx.execute_batch("CREATE TABLE t_b (x INTEGER);")?;
+        if FAIL_ONCE.swap(false, Ordering::SeqCst) {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        Ok(())
+    }
+
+    const FAILING_LIST: &[Migration] = &[
+        Migration {
+            version: "9001_create_a",
+            apply: MigrationFn::Atomic(create_t_a),
+        },
+        Migration {
+            version: "9002_create_b_then_fail",
+            apply: MigrationFn::Atomic(create_t_b_then_fail),
+        },
+    ];
+
+    const FAILING_ONCE_LIST: &[Migration] = &[
+        Migration {
+            version: "9001_create_a",
+            apply: MigrationFn::Atomic(create_t_a),
+        },
+        Migration {
+            version: "9002_create_b_failing_once",
+            apply: MigrationFn::Atomic(create_t_b_failing_once),
+        },
+    ];
+
+    fn table_exists(conn: &Connection, name: &str) -> bool {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            [name],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    fn recorded(conn: &Connection, version: &str) -> bool {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?1)",
+            [version],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn step_that_fails_partway_leaves_no_trace() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let err = apply_migration_list(&mut conn, FAILING_LIST);
+        assert!(err.is_err(), "the failing step must fail the upgrade");
+        assert!(table_exists(&conn, "t_a"), "the earlier step is kept");
+        assert!(recorded(&conn, "9001_create_a"));
+        assert!(
+            !table_exists(&conn, "t_b"),
+            "the table the failing step created must be rolled back"
+        );
+        assert!(!recorded(&conn, "9002_create_b_then_fail"));
+    }
+
+    #[test]
+    fn interrupted_upgrade_completes_on_the_next_open() {
+        FAIL_ONCE.store(true, Ordering::SeqCst);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        {
+            let mut conn = Connection::open(file.path()).unwrap();
+            assert!(apply_migration_list(&mut conn, FAILING_ONCE_LIST).is_err());
+        }
+        let mut conn = Connection::open(file.path()).unwrap();
+        apply_migration_list(&mut conn, FAILING_ONCE_LIST).expect("next open completes");
+        assert!(table_exists(&conn, "t_a"));
+        assert!(table_exists(&conn, "t_b"));
+        assert!(recorded(&conn, "9002_create_b_failing_once"));
+    }
+
+    /// Released databases record `0046` without `0045` (design Migration
+    /// Plan): a step is applied when its own version is missing, whatever
+    /// higher versions are recorded.
+    #[test]
+    fn missing_lower_version_is_applied_after_a_higher_one() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (
+                 version TEXT PRIMARY KEY,
+                 applied_at INTEGER NOT NULL
+             );
+             INSERT INTO schema_migrations (version, applied_at) VALUES ('9002_create_b', 0);",
+        )
+        .unwrap();
+        const LIST: &[Migration] = &[
+            Migration {
+                version: "9001_create_a",
+                apply: MigrationFn::Atomic(create_t_a),
+            },
+            Migration {
+                version: "9002_create_b",
+                apply: MigrationFn::Atomic(create_t_b_then_fail),
+            },
+        ];
+        apply_migration_list(&mut conn, LIST).expect("the recorded step is skipped");
+        assert!(table_exists(&conn, "t_a"), "the missing lower step runs");
+        assert!(recorded(&conn, "9001_create_a"));
+        assert!(
+            !table_exists(&conn, "t_b"),
+            "the recorded step does not run"
+        );
+    }
+
+    /// Writes a database file in the shape of the `0001` baseline, in WAL mode.
+    fn seed_baseline_file(path: &std::path::Path) {
+        let conn = Connection::open(path).unwrap();
+        conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get::<_, String>(0))
+            .unwrap();
+        conn.execute_batch(LEGACY_BASELINE_SCHEMA).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (
+                 version TEXT PRIMARY KEY,
+                 applied_at INTEGER NOT NULL
+             );
+             INSERT INTO schema_migrations (version, applied_at) VALUES ('0001_initial_reset', 0);",
+        )
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_opens_race_on_an_old_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        seed_baseline_file(&path);
+
+        let (a, b) = tokio::join!(
+            SqliteStorage::connect(path.clone()),
+            SqliteStorage::connect(path.clone())
+        );
+        a.expect("first open succeeds");
+        b.expect("second open succeeds");
+
+        let conn = Connection::open(&path).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, MIGRATIONS.len() as i64);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn open_waits_for_a_running_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        seed_baseline_file(&path);
+
+        let holder = Connection::open(&path).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        let open = tokio::spawn(SqliteStorage::connect(path.clone()));
+        // The lock is released only once the open has shown it is blocked on
+        // it: still running after the default five-second busy timeout, by
+        // which an open without the migration timeout would have failed with
+        // `SQLITE_BUSY`.
+        tokio::time::sleep(std::time::Duration::from_millis(5_500)).await;
+        assert!(
+            !open.is_finished(),
+            "open returned while the other connection held its write lock"
+        );
+        holder.execute_batch("COMMIT;").unwrap();
+        drop(holder);
+
+        tokio::time::timeout(std::time::Duration::from_secs(60), open)
+            .await
+            .expect("open completes once the lock is released")
+            .unwrap()
+            .expect("open waits for the lock instead of failing with SQLITE_BUSY");
+    }
+
+    fn baseline_in_memory() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("PRAGMA foreign_keys = ON;", []).unwrap();
+        conn.execute_batch(LEGACY_BASELINE_SCHEMA).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (
+                 version TEXT PRIMARY KEY,
+                 applied_at INTEGER NOT NULL
+             );
+             INSERT INTO schema_migrations (version, applied_at) VALUES ('0001_initial_reset', 0);",
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn unrecorded_table_creating_step_is_accepted() {
+        let mut conn = baseline_in_memory();
+        apply_migrations(&mut conn).unwrap();
+        // The upgrade stopped after the step created its table, before its
+        // record was written.
+        conn.execute(
+            "DELETE FROM schema_migrations WHERE version = '0026_pending_fork_isolation'",
+            [],
+        )
+        .unwrap();
+        assert!(table_exists(&conn, "session_fork_isolation_intents"));
+        apply_migrations(&mut conn).expect("open accepts the unrecorded step");
+        assert!(recorded(&conn, "0026_pending_fork_isolation"));
+        assert!(table_exists(&conn, "session_fork_isolation_intents"));
+    }
+
+    #[test]
+    fn every_earlier_step_can_be_repeated() {
+        let legacy_steps: Vec<usize> = MIGRATIONS
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                matches!(m.apply, MigrationFn::Legacy(_)) && m.version != "0001_initial_reset"
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert!(legacy_steps.len() >= 41);
+        let mut failures = Vec::new();
+        for index in legacy_steps {
+            let step = &MIGRATIONS[index];
+            let mut conn = baseline_in_memory();
+            apply_migration_list(&mut conn, &MIGRATIONS[..=index])
+                .unwrap_or_else(|e| panic!("{} first run: {e}", step.version));
+            conn.execute(
+                "DELETE FROM schema_migrations WHERE version = ?1",
+                [step.version],
+            )
+            .unwrap();
+            if let Err(err) = apply_migration_list(&mut conn, &MIGRATIONS[..=index]) {
+                failures.push(format!("{}: {err}", step.version));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "steps that cannot be re-run (do not edit them, report to the user):\n  {}",
+            failures.join("\n  ")
+        );
+    }
+}
+
+/// Where rewind and fork cut history (`session-history-truncation`).
+mod history_cuts {
+    use super::*;
+    use querymt_agent_core::session::store::Session;
+
+    fn text_message(session: &str, id: &str, created_at: i64, parts: usize) -> AgentMessage {
+        AgentMessage {
+            id: id.into(),
+            session_id: session.into(),
+            role: ChatRole::User,
+            parts: (0..parts)
+                .map(|n| MessagePart::Text {
+                    content: format!("{id} part {n}"),
+                })
+                .collect(),
+            created_at,
+            parent_message_id: None,
+            source_provider: None,
+            source_model: None,
+        }
+    }
+
+    async fn new_session(storage: &SqliteStorage) -> Session {
+        storage
+            .create_session(None, None, None, None)
+            .await
+            .unwrap()
+    }
+
+    /// First text of every message, in history order.
+    async fn texts(storage: &SqliteStorage, session: &str) -> Vec<String> {
+        storage
+            .get_history(session)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| match &m.parts[0] {
+                MessagePart::Text { content } => content.clone(),
+                other => panic!("unexpected part {other:?}"),
+            })
+            .collect()
+    }
+
+    async fn session_count(storage: &SqliteStorage) -> i64 {
+        let conn = storage.conn_for_test();
+        let guard = conn.lock();
+        guard
+            .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// m1..m5 with created_at 1..5.
+    async fn five_messages(storage: &SqliteStorage) -> Session {
+        let session = new_session(storage).await;
+        for n in 1..=5 {
+            storage
+                .add_message(
+                    &session.public_id,
+                    text_message(&session.public_id, &format!("m{n}"), n, 1),
+                )
+                .await
+                .unwrap();
+        }
+        session
+    }
+
+    /// m1, m3, m4, m5 stored first and m2 (created second) stored last.
+    async fn out_of_order_messages(storage: &SqliteStorage) -> Session {
+        let session = new_session(storage).await;
+        for n in [1, 3, 4, 5, 2] {
+            storage
+                .add_message(
+                    &session.public_id,
+                    text_message(&session.public_id, &format!("m{n}"), n, 1),
+                )
+                .await
+                .unwrap();
+        }
+        session
+    }
+
+    #[tokio::test]
+    async fn rewind_removes_the_target_and_later_messages() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let session = five_messages(&storage).await;
+        let removed = storage
+            .delete_messages_after(&session.public_id, "m3")
+            .await
+            .unwrap();
+        assert_eq!(removed, 3);
+        assert_eq!(
+            texts(&storage, &session.public_id).await,
+            vec!["m1 part 0", "m2 part 0"]
+        );
+    }
+
+    #[tokio::test]
+    async fn rewind_follows_history_order_when_storage_order_differs() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let session = out_of_order_messages(&storage).await;
+        let removed = storage
+            .delete_messages_after(&session.public_id, "m3")
+            .await
+            .unwrap();
+        assert_eq!(removed, 3);
+        assert_eq!(
+            texts(&storage, &session.public_id).await,
+            vec!["m1 part 0", "m2 part 0"],
+            "m2 was stored last but sits before m3 in history order"
+        );
+    }
+
+    #[tokio::test]
+    async fn rewind_to_another_sessions_message_is_rejected() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let a = five_messages(&storage).await;
+        let b = new_session(&storage).await;
+        storage
+            .add_message(&b.public_id, text_message(&b.public_id, "b-only", 9, 1))
+            .await
+            .unwrap();
+        let err = storage
+            .delete_messages_after(&a.public_id, "b-only")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("b-only"), "{err}");
+        assert_eq!(texts(&storage, &a.public_id).await.len(), 5);
+        assert_eq!(texts(&storage, &b.public_id).await, vec!["b-only part 0"]);
+    }
+
+    #[tokio::test]
+    async fn unknown_message_id_is_rejected() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let session = five_messages(&storage).await;
+        let err = storage
+            .delete_messages_after(&session.public_id, "no-such-message")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("no-such-message"), "{err}");
+        assert_eq!(texts(&storage, &session.public_id).await.len(), 5);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn message_added_during_a_rewind_is_not_half_removed() {
+        for round in 0..20 {
+            let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+            let session = five_messages(&storage).await;
+            let added = text_message(&session.public_id, "added", 100, 3);
+            let rewinder = {
+                let storage = storage.clone();
+                let id = session.public_id.clone();
+                tokio::spawn(async move { storage.delete_messages_after(&id, "m3").await })
+            };
+            let adder = {
+                let storage = storage.clone();
+                let id = session.public_id.clone();
+                tokio::spawn(async move { storage.add_message(&id, added).await })
+            };
+            rewinder.await.unwrap().unwrap();
+            adder.await.unwrap().unwrap();
+
+            let conn = storage.conn_for_test();
+            let guard = conn.lock();
+            let (messages, parts): (i64, i64) = guard
+                .query_row(
+                    "SELECT (SELECT COUNT(*) FROM messages WHERE public_id = 'added'),
+                            (SELECT COUNT(*) FROM message_parts
+                             WHERE content_json LIKE '%added part %')",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert!(
+                (messages, parts) == (1, 3) || (messages, parts) == (0, 0),
+                "round {round}: added message half removed: {messages} message rows, {parts} parts"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn fork_holds_the_history_up_to_the_fork_point() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let session = five_messages(&storage).await;
+        let fork = storage
+            .fork_session_with_context(&session.public_id, "m3", ForkOrigin::User, None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            texts(&storage, &fork).await,
+            vec!["m1 part 0", "m2 part 0", "m3 part 0"]
+        );
+        assert_eq!(texts(&storage, &session.public_id).await.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn fork_follows_history_order_when_storage_order_differs() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let session = out_of_order_messages(&storage).await;
+        let fork = storage
+            .fork_session_with_context(&session.public_id, "m3", ForkOrigin::User, None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            texts(&storage, &fork).await,
+            vec!["m1 part 0", "m2 part 0", "m3 part 0"],
+            "the fork includes m2, stored last, and stops at m3"
+        );
+    }
+
+    #[tokio::test]
+    async fn fork_at_another_sessions_message_is_rejected() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let a = five_messages(&storage).await;
+        let b = new_session(&storage).await;
+        storage
+            .add_message(&b.public_id, text_message(&b.public_id, "b-only", 9, 1))
+            .await
+            .unwrap();
+        let before = session_count(&storage).await;
+        for origin in [ForkOrigin::User, ForkOrigin::Delegation] {
+            let err = storage
+                .fork_session_with_context(&a.public_id, "b-only", origin, None, None)
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("b-only"), "{err}");
+        }
+        assert_eq!(session_count(&storage).await, before, "no session created");
+    }
+}
+
+/// Reads that report failures instead of hiding them
+/// (`session-storage-reliability`).
+mod reliability {
+    use super::*;
+    use querymt_agent_core::session::error::SessionError;
+    use std::error::Error as _;
+
+    #[tokio::test]
+    async fn corrupt_event_names_itself() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let journal: &dyn EventJournal = &storage;
+        let mut stream_seqs = Vec::new();
+        for seq in 1..=3 {
+            let mut event = new_durable("s-corrupt", AgentEventKind::Cancelled);
+            event.session_seq = Some(seq);
+            stream_seqs.push(journal.append_durable(&event).await.unwrap().stream_seq);
+        }
+        let bad = stream_seqs[1];
+        {
+            let conn = storage.conn_for_test();
+            let guard = conn.lock();
+            guard
+                .execute(
+                    "UPDATE event_journal SET payload_json = '{\"type\":\"no_such_event\"}' \
+                     WHERE stream_seq = ?1",
+                    [bad],
+                )
+                .unwrap();
+        }
+        let err = journal
+            .load_session_stream("s-corrupt", None, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, SessionError::SerializationFailed { .. }),
+            "{err:?}"
+        );
+        let message = err.to_string();
+        assert!(message.contains("s-corrupt"), "{message}");
+        assert!(message.contains(&bad.to_string()), "{message}");
+        // The decode error is in the source chain.
+        let mut chain = Vec::new();
+        let mut source = err.source();
+        while let Some(current) = source {
+            chain.push(current);
+            source = current.source();
+        }
+        assert!(
+            chain
+                .iter()
+                .any(|e| e.downcast_ref::<serde_json::Error>().is_some()),
+            "source chain lacks the decode error: {chain:?}"
+        );
+    }
+
+    /// Five tool results `call-r1` .. `call-r5` in one session.
+    async fn five_results(storage: &SqliteStorage) -> String {
+        let session = new_session_id(storage).await;
+        let messages = (1..=5)
+            .map(|n| tool_result_message(&session, &format!("r{n}"), format!("out {n}"), n))
+            .collect();
+        store_all(storage, &session, messages).await;
+        session
+    }
+
+    async fn compaction_times(
+        storage: &SqliteStorage,
+        session: &str,
+    ) -> Vec<(String, Option<i64>)> {
+        storage
+            .get_history(session)
+            .await
+            .unwrap()
+            .into_iter()
+            .flat_map(|m| m.parts)
+            .filter_map(|p| match p {
+                MessagePart::ToolResult {
+                    call_id,
+                    compacted_at,
+                    ..
+                } => Some((call_id, compacted_at)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn only_named_results_are_marked() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let session = five_results(&storage).await;
+        let named = vec!["call-r2".to_string(), "call-r4".to_string()];
+        assert_eq!(
+            storage
+                .mark_tool_results_compacted(&session, &named)
+                .await
+                .unwrap(),
+            2
+        );
+        for (call_id, at) in compaction_times(&storage, &session).await {
+            assert_eq!(
+                at.is_some(),
+                named.contains(&call_id),
+                "{call_id} marked: {at:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn already_marked_results_are_not_counted_again() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let session = five_results(&storage).await;
+        let named = vec!["call-r2".to_string(), "call-r4".to_string()];
+        storage
+            .mark_tool_results_compacted(&session, &named)
+            .await
+            .unwrap();
+        let before = compaction_times(&storage, &session).await;
+        assert_eq!(
+            storage
+                .mark_tool_results_compacted(&session, &named)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(compaction_times(&storage, &session).await, before);
+    }
+
+    #[tokio::test]
+    async fn unrelated_corrupt_result_does_not_fail_marking() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let session = five_results(&storage).await;
+        {
+            let conn = storage.conn_for_test();
+            let guard = conn.lock();
+            guard
+                .execute(
+                    "UPDATE message_parts SET content_json = '{not json' WHERE id = (
+                        SELECT mp.id FROM message_parts mp
+                        JOIN messages m ON m.id = mp.message_id
+                        WHERE m.public_id = 'r1')",
+                    [],
+                )
+                .unwrap();
+        }
+        let named = vec!["call-r3".to_string()];
+        assert_eq!(
+            storage
+                .mark_tool_results_compacted(&session, &named)
+                .await
+                .unwrap(),
+            1
+        );
+        let conn = storage.conn_for_test();
+        let guard = conn.lock();
+        let marked: Option<i64> = guard
+            .query_row(
+                "SELECT json_extract(mp.content_json, '$.data.compacted_at')
+                 FROM message_parts mp JOIN messages m ON m.id = mp.message_id
+                 WHERE m.public_id = 'r3'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(marked.is_some());
+    }
+}
+
+/// Session search follows renames, moves, titles and deletes
+/// (`session-search`).
+mod session_search {
+    use super::*;
+    use crate::session::sqlite_storage::migrations::{MIGRATIONS, apply_migration_list};
+    use querymt_agent_core::session::domain::IntentSnapshot;
+    use querymt_agent_core::session::error::SessionError;
+    use querymt_agent_core::session::projection::{SessionScope, ViewStore};
+    use time::OffsetDateTime;
+
+    /// Public ids returned by a search, and the reported total.
+    async fn search(storage: &SqliteStorage, term: &str) -> (Vec<String>, usize) {
+        let view: &dyn ViewStore = storage;
+        let (groups, _, total) = view
+            .search_sessions(term.to_string(), None, 50, SessionScope::All)
+            .await
+            .unwrap();
+        let ids = groups
+            .into_iter()
+            .flat_map(|g| g.sessions)
+            .map(|s| s.session_id)
+            .collect();
+        (ids, total)
+    }
+
+    async fn named(storage: &SqliteStorage, name: &str, cwd: Option<&str>) -> String {
+        storage
+            .create_session(Some(name.into()), cwd.map(Into::into), None, None)
+            .await
+            .unwrap()
+            .public_id
+    }
+
+    #[tokio::test]
+    async fn renamed_session_is_found_by_its_new_name_only() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let id = named(&storage, "zebrafish", None).await;
+        storage
+            .set_session_name(&id, Some("quokka".into()))
+            .await
+            .unwrap();
+        assert_eq!(search(&storage, "quokka").await.0, vec![id]);
+        assert_eq!(search(&storage, "zebrafish").await, (vec![], 0));
+    }
+
+    #[tokio::test]
+    async fn session_is_found_by_its_title_once_it_has_one() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let session = storage
+            .create_session(Some("plain".into()), None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(search(&storage, "billing").await, (vec![], 0));
+        storage
+            .create_and_set_current_intent_snapshot(
+                &session.public_id,
+                IntentSnapshot {
+                    id: 0,
+                    session_id: session.id,
+                    task_id: None,
+                    summary: "migrate billing tables".to_string(),
+                    constraints: None,
+                    next_step_hint: None,
+                    revision: 1,
+                    source: "user_prompt".to_string(),
+                    source_ref: None,
+                    created_at: OffsetDateTime::now_utc(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(search(&storage, "billing").await.0, vec![session.public_id]);
+    }
+
+    #[tokio::test]
+    async fn changed_working_directory_replaces_the_old_one() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let id = named(&storage, "plain", Some("/work/alpha")).await;
+        assert_eq!(search(&storage, "alpha").await.0, vec![id.clone()]);
+        storage
+            .set_session_cwd(&id, Some("/work/beta".into()))
+            .await
+            .unwrap();
+        assert_eq!(search(&storage, "beta").await.0, vec![id]);
+        assert_eq!(search(&storage, "alpha").await, (vec![], 0));
+    }
+
+    #[tokio::test]
+    async fn deleted_session_is_not_found() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let id = named(&storage, "quokka", None).await;
+        assert_eq!(search(&storage, "quokka").await.0, vec![id.clone()]);
+        storage.delete_session(&id).await.unwrap();
+        assert_eq!(search(&storage, "quokka").await, (vec![], 0));
+    }
+
+    #[tokio::test]
+    async fn new_session_does_not_inherit_a_deleted_sessions_text() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        named(&storage, "other", None).await;
+        let quokka = named(&storage, "quokka", None).await;
+        storage.delete_session(&quokka).await.unwrap();
+        // The new session takes the deleted session's row number.
+        let heron = named(&storage, "heron", None).await;
+        assert_eq!(search(&storage, "quokka").await, (vec![], 0));
+        assert_eq!(search(&storage, "heron").await.0, vec![heron]);
+    }
+
+    #[tokio::test]
+    async fn messages_do_not_affect_matching() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let id = named(&storage, "quokka", None).await;
+        for n in 0..100 {
+            storage
+                .add_message(
+                    &id,
+                    stored_message(
+                        &id,
+                        &format!("m{n}"),
+                        ChatRole::User,
+                        vec![MessagePart::Text {
+                            content: format!("message {n}"),
+                        }],
+                        n,
+                    ),
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(search(&storage, "quokka").await, (vec![id], 1));
+        // Message text is not searchable.
+        assert_eq!(search(&storage, "message").await, (vec![], 0));
+    }
+
+    #[test]
+    fn stale_search_text_is_gone_after_upgrade() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute("PRAGMA foreign_keys = ON;", []).unwrap();
+        conn.execute_batch(LEGACY_BASELINE_SCHEMA).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (
+                 version TEXT PRIMARY KEY,
+                 applied_at INTEGER NOT NULL
+             );
+             INSERT INTO schema_migrations (version, applied_at) VALUES ('0001_initial_reset', 0);",
+        )
+        .unwrap();
+        // Everything up to the search rebuild: the old index and its triggers.
+        let rebuild = MIGRATIONS
+            .iter()
+            .position(|m| m.version == "0046_sessions_fts_rebuild")
+            .unwrap();
+        apply_migration_list(&mut conn, &MIGRATIONS[..rebuild]).unwrap();
+
+        let now = "2026-01-01T00:00:00Z";
+        for (public_id, name) in [("sess-a", "zebrafish"), ("sess-b", "heron")] {
+            conn.execute(
+                "INSERT INTO sessions (public_id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+                rusqlite::params![public_id, name, now],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "UPDATE sessions SET name = 'quokka' WHERE public_id = 'sess-a'",
+            [],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM sessions WHERE public_id = 'sess-b'", [])
+            .unwrap();
+        // The old triggers left the old text in the index.
+        let raw = |conn: &Connection, term: &str| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM sessions_fts WHERE sessions_fts MATCH ?1",
+                [term],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(raw(&conn, "zebrafish"), 1, "old index keeps stale text");
+
+        apply_migrations(&mut conn).unwrap();
+
+        let found = |conn: &Connection, term: &str| -> Vec<String> {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT s.public_id FROM sessions_fts f JOIN sessions s ON s.id = f.rowid \
+                     WHERE sessions_fts MATCH ?1",
+                )
+                .unwrap();
+            stmt.query_map([term], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(found(&conn, "quokka"), vec!["sess-a".to_string()]);
+        assert!(found(&conn, "zebrafish").is_empty());
+        assert!(found(&conn, "heron").is_empty());
+        assert_eq!(raw(&conn, "zebrafish"), 0);
+        assert_eq!(raw(&conn, "heron"), 0);
+    }
+
+    #[tokio::test]
+    async fn storage_failure_is_not_an_empty_result() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        named(&storage, "quokka", None).await;
+        storage
+            .run_blocking(|conn| conn.execute_batch("DROP TABLE sessions_fts;"))
+            .await
+            .unwrap();
+        let view: &dyn ViewStore = &storage;
+        let err = view
+            .search_sessions("quokka".to_string(), None, 20, SessionScope::All)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SessionError::Database(_)), "{err:?}");
+    }
 }

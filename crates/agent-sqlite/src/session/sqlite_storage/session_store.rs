@@ -40,6 +40,14 @@ use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::session::prompt_records::UserPromptRecord;
 use tracing::Instrument;
 
+/// Result of resolving the session and cut point inside the transaction of a
+/// rewind or fork (design D8).
+enum CutOutcome<T> {
+    Done(T),
+    SessionMissing,
+    MessageMissing(String),
+}
+
 /// Messages of a session in history order. `id` is insertion order, so it
 /// breaks ties between messages stored in the same second.
 pub(super) const HISTORY_MESSAGES_SQL: &str = "SELECT id, public_id, role, created_at, parent_message_id, source_provider, source_model FROM messages WHERE session_id = ? ORDER BY created_at, id";
@@ -202,19 +210,8 @@ fn insert_intent_snapshot(
     snapshot.id = conn.last_insert_rowid();
 
     // The title derives from the first intent; keep its search projection current.
-    let fts_row_exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sessions_fts WHERE rowid = ?)",
-        params![snapshot.session_id],
-        |row| row.get(0),
-    )?;
-    if fts_row_exists {
-        conn.execute(
-            r#"INSERT INTO sessions_fts(sessions_fts, rowid) VALUES ('delete', ?1)"#,
-            params![snapshot.session_id],
-        )?;
-    }
     conn.execute(
-        r#"INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
+        r#"INSERT OR REPLACE INTO sessions_fts(rowid, public_id, name, cwd, title)
            SELECT s.id, s.public_id, COALESCE(s.name, ''), COALESCE(s.cwd, ''),
                   COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = s.id ORDER BY i.id ASC LIMIT 1), '')
            FROM sessions s WHERE s.id = ?1"#,
@@ -978,22 +975,35 @@ impl SessionStore for SqliteStorage {
             .map(|intent| serde_json::to_string(&intent))
             .transpose()
             .map_err(|err| SessionError::InvalidOperation(err.to_string()))?;
-        // Resolve source session public_id → internal i64
-        let source_session_internal_id =
-            self.resolve_session_internal_id(source_session_id).await?;
         let source_session_public_id = source_session_id.to_string();
+        let target_message_public_id = target_message_id.to_string();
 
-        // Resolve target message public_id → internal i64
-        let target_message_internal_id =
-            self.resolve_message_internal_id(target_message_id).await?;
+        let outcome = self.run_blocking(move |conn| {
+            // The session, the fork point and the copy see one stored state.
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
-        self.run_blocking(move |conn| {
-            let tx = conn.transaction()?;
-
-            // A restricted fork point must belong to the source conversation.
-            if peer_origin_json.is_some() {
-                tx.query_row("SELECT id FROM messages WHERE id = ? AND session_id = ?", params![target_message_internal_id, source_session_internal_id], |_| Ok(()))?;
-            }
+            let Some(source_session_internal_id) = tx
+                .query_row(
+                    "SELECT id FROM sessions WHERE public_id = ?",
+                    params![source_session_public_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+            else {
+                return Ok(CutOutcome::SessionMissing);
+            };
+            // The fork point must be a message of the source session, whatever
+            // the kind of fork. It is cut at its position in history order.
+            let Some((target_message_internal_id, target_created_at)) = tx
+                .query_row(
+                    "SELECT id, created_at FROM messages WHERE public_id = ?1 AND session_id = ?2",
+                    params![target_message_public_id, source_session_internal_id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()?
+            else {
+                return Ok(CutOutcome::MessageMissing(target_message_public_id));
+            };
 
             // 1. Create New Session with UUID v7 public_id
             let new_session_public_id = Uuid::now_v7().to_string();
@@ -1038,15 +1048,14 @@ impl SessionStore for SqliteStorage {
                 )?;
             }
 
-            // 2. Identify messages to copy (up to target_message_id internal ID).
-            // Use deterministic internal-id ordering so same-second timestamps don't truncate
-            // assistant turns unpredictably.
+            // 2. Identify messages to copy: up to and including the fork point in
+            // history order, `(created_at, id)`, the order readers see.
             let messages_to_copy = {
                 let mut stmt = tx.prepare(
-                    "SELECT id, public_id, role, created_at, source_provider, source_model FROM messages WHERE session_id = ? ORDER BY id ASC"
+                    "SELECT id, public_id, role, created_at, source_provider, source_model FROM messages WHERE session_id = ?1 AND (created_at, id) <= (?2, ?3) ORDER BY created_at, id"
                 )?;
 
-                let messages: Vec<(i64, String, String, i64, Option<String>, Option<String>)> = stmt.query_map(params![source_session_internal_id], |row| {
+                let to_copy: Vec<(i64, String, String, i64, Option<String>, Option<String>)> = stmt.query_map(params![source_session_internal_id, target_created_at, target_message_internal_id], |row| {
                     Ok((
                         row.get(0)?, // internal id
                         row.get(1)?, // public_id
@@ -1056,15 +1065,6 @@ impl SessionStore for SqliteStorage {
                         row.get(5)?  // source_model
                     ))
                 })?.collect::<Result<Vec<_>, _>>()?;
-
-                let mut to_copy = Vec::new();
-                for m in messages {
-                    let msg_internal_id = m.0;
-                    to_copy.push(m);
-                    if msg_internal_id == target_message_internal_id {
-                        break;
-                    }
-                }
                 to_copy
             };
 
@@ -1075,10 +1075,10 @@ impl SessionStore for SqliteStorage {
 
             let conversational_events_to_copy: Vec<(JournalRow, AgentEventKind)> = {
                 let mut stmt = tx.prepare(
-                    "SELECT timestamp, origin, source_node, kind, payload_json \
-                     FROM event_journal \
-                     WHERE session_id = ? \
-                     ORDER BY stream_seq ASC",
+                    "SELECT e.timestamp, e.origin, e.source_node, e.kind, e.payload_json \
+                     FROM journal_sessions j CROSS JOIN event_journal e ON e.session_ref = j.id \
+                     WHERE j.public_id = ? \
+                     ORDER BY e.stream_seq ASC",
                 )?;
 
                 let rows: Vec<JournalRow> = stmt
@@ -1193,6 +1193,17 @@ impl SessionStore for SqliteStorage {
             // delegation telemetry) are intentionally excluded because replaying them in a fork can
             // create contradictory state and duplicate execution traces. The downside is inherited
             // UI telemetry before the fork point is intentionally partial.
+            let fork_journal_ref: Option<i64> = if conversational_events_to_copy.is_empty() {
+                None
+            } else {
+                Some(tx.query_row(
+                    "INSERT INTO journal_sessions (public_id) VALUES (?1) \
+                     ON CONFLICT (public_id) DO UPDATE SET public_id = excluded.public_id \
+                     RETURNING id",
+                    params![new_session_public_id],
+                    |row| row.get(0),
+                )?)
+            };
             for (index, (row, mut event_kind)) in
                 conversational_events_to_copy.into_iter().enumerate()
             {
@@ -1227,19 +1238,12 @@ impl SessionStore for SqliteStorage {
                 // Copied events are numbered 1..n so the fork's own sequencer
                 // continues after them.
                 let session_seq = index as i64 + 1;
-                let new_event_id = Uuid::now_v7().to_string();
-                let stream_seq: i64 = tx.query_row(
-                    "UPDATE event_journal_seq SET next_seq = next_seq + 1 WHERE id = 1 RETURNING next_seq - 1",
-                    [],
-                    |row| row.get(0),
-                )?;
-
+                let new_event_id = Uuid::now_v7();
                 tx.execute(
-                    "INSERT INTO event_journal (event_id, stream_seq, session_id, timestamp, origin, source_node, kind, payload_json, session_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO event_journal (event_id, session_ref, timestamp, origin, source_node, kind, payload_json, session_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     params![
                         new_event_id,
-                        stream_seq,
-                        new_session_public_id,
+                        fork_journal_ref,
                         timestamp,
                         origin,
                         source_node,
@@ -1285,9 +1289,18 @@ impl SessionStore for SqliteStorage {
             )?;
 
             tx.commit()?;
-            Ok(new_session_public_id)
+            Ok(CutOutcome::Done(new_session_public_id))
         })
-        .await
+        .await?;
+        match outcome {
+            CutOutcome::Done(id) => Ok(id),
+            CutOutcome::SessionMissing => {
+                Err(SessionError::SessionNotFound(source_session_id.to_string()))
+            }
+            CutOutcome::MessageMissing(id) => Err(SessionError::InvalidOperation(format!(
+                "Message not found: {id}"
+            ))),
+        }
     }
 
     async fn create_or_get_llm_config(&self, input: &LLMParams) -> SessionResult<LLMConfig> {
@@ -2732,32 +2745,63 @@ impl SessionStore for SqliteStorage {
         session_id: &str,
         message_id: &str,
     ) -> SessionResult<usize> {
-        let session_internal_id = self.resolve_session_internal_id(session_id).await?;
-        let message_internal_id = self.resolve_message_internal_id(message_id).await?;
+        let session_public_id = session_id.to_string();
+        let message_public_id = message_id.to_string();
 
-        self.run_blocking(move |conn| {
-            let tx = conn.transaction()?;
+        let outcome = self
+            .run_blocking(move |conn| {
+                // The check that the message belongs to the session and the
+                // removal see one stored state.
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let Some(session_internal_id) = tx
+                    .query_row(
+                        "SELECT id FROM sessions WHERE public_id = ?",
+                        params![session_public_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?
+                else {
+                    return Ok(CutOutcome::SessionMissing);
+                };
+                let Some((message_internal_id, created_at)) = tx
+                    .query_row(
+                        "SELECT id, created_at FROM messages WHERE public_id = ?1 AND session_id = ?2",
+                        params![message_public_id, session_internal_id],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                    )
+                    .optional()?
+                else {
+                    return Ok(CutOutcome::MessageMissing(message_public_id));
+                };
 
-            // Delete message_parts for the target message and everything after it.
-            // We use the internal auto-increment id (>= target) rather than
-            // created_at timestamps which can collide at second resolution.
-            tx.execute(
-                "DELETE FROM message_parts WHERE message_id IN (
-                    SELECT id FROM messages WHERE session_id = ? AND id >= ?
-                )",
-                params![session_internal_id, message_internal_id],
-            )?;
+                // The target and everything after it in history order,
+                // `(created_at, id)`, served by `idx_messages_session_order`.
+                tx.execute(
+                    "DELETE FROM message_parts WHERE message_id IN (
+                        SELECT id FROM messages
+                        WHERE session_id = ?1 AND (created_at, id) >= (?2, ?3)
+                    )",
+                    params![session_internal_id, created_at, message_internal_id],
+                )?;
+                let deleted: usize = tx.execute(
+                    "DELETE FROM messages WHERE session_id = ?1 AND (created_at, id) >= (?2, ?3)",
+                    params![session_internal_id, created_at, message_internal_id],
+                )?;
 
-            // Delete the target message and all messages after it
-            let deleted: usize = tx.execute(
-                "DELETE FROM messages WHERE session_id = ? AND id >= ?",
-                params![session_internal_id, message_internal_id],
-            )?;
-
-            tx.commit()?;
-            Ok(deleted)
-        })
-        .await
+                tx.commit()?;
+                Ok(CutOutcome::Done(deleted))
+            })
+            .await?;
+        match outcome {
+            CutOutcome::Done(deleted) => Ok(deleted),
+            CutOutcome::SessionMissing => {
+                Err(SessionError::SessionNotFound(session_id.to_string()))
+            }
+            CutOutcome::MessageMissing(id) => Err(SessionError::InvalidOperation(format!(
+                "Message not found: {id}"
+            ))),
+        }
     }
 
     async fn mark_tool_results_compacted(
@@ -2770,75 +2814,25 @@ impl SessionStore for SqliteStorage {
         }
 
         let session_internal_id = self.resolve_session_internal_id(session_id).await?;
-        let call_ids_owned: Vec<String> = call_ids.to_vec();
+        let call_ids_json = serde_json::to_string(call_ids)?;
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
+        // One statement: only the named, not yet marked results are read and
+        // rewritten. `json_valid` guards `json_extract`, so a result that
+        // cannot be decoded is skipped instead of failing the call.
         self.run_blocking(move |conn| {
-            let tx = conn.transaction()?;
-            let mut total_updated = 0;
-
-            // Get all message_parts for this session that are ToolResult type
-            // Collect into Vec first to avoid borrowing issues with stmt/tx
-            let parts_to_update: Vec<(i64, String)> = {
-                let mut stmt = tx.prepare(
-                    "SELECT mp.id, mp.content_json
-                     FROM message_parts mp
-                     INNER JOIN messages m ON mp.message_id = m.id
-                     WHERE m.session_id = ? AND mp.part_type = 'tool_result'",
-                )?;
-
-                stmt.query_map(params![session_internal_id], |row| {
-                    let part_id: i64 = row.get(0)?;
-                    let content_json: String = row.get(1)?;
-                    Ok((part_id, content_json))
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-            };
-
-            // Update each matching part
-            for (part_id, content_json) in parts_to_update {
-                // Parse the JSON to check if this is a matching call_id
-                let mut part: serde_json::Value = serde_json::from_str(&content_json)
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-
-                // Check if the call_id matches one we want to compact
-                let call_id = part
-                    .get("data")
-                    .and_then(|d| d.get("call_id"))
-                    .and_then(|v| v.as_str());
-
-                if let Some(cid) = call_id
-                    && call_ids_owned.contains(&cid.to_string())
-                {
-                    // Check if not already compacted
-                    let already_compacted = part
-                        .get("data")
-                        .and_then(|d| d.get("compacted_at"))
-                        .map(|v| !v.is_null())
-                        .unwrap_or(false);
-
-                    if !already_compacted {
-                        // Update the compacted_at field
-                        if let Some(data) = part.get_mut("data")
-                            && let Some(obj) = data.as_object_mut()
-                        {
-                            obj.insert("compacted_at".to_string(), serde_json::json!(now));
-                        }
-
-                        let updated_json = serde_json::to_string(&part)
-                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-
-                        tx.execute(
-                            "UPDATE message_parts SET content_json = ? WHERE id = ?",
-                            params![updated_json, part_id],
-                        )?;
-                        total_updated += 1;
-                    }
-                }
-            }
-
-            tx.commit()?;
-            Ok(total_updated)
+            conn.execute(
+                "UPDATE message_parts
+                 SET content_json = json_set(content_json, '$.data.compacted_at', ?1)
+                 WHERE part_type = 'tool_result'
+                   AND message_id IN (SELECT id FROM messages WHERE session_id = ?2)
+                   AND CASE WHEN json_valid(content_json)
+                       THEN json_extract(content_json, '$.data.call_id')
+                                IN (SELECT value FROM json_each(?3))
+                            AND json_extract(content_json, '$.data.compacted_at') IS NULL
+                       ELSE 0 END",
+                params![now, session_internal_id, call_ids_json],
+            )
         })
         .await
     }
@@ -3066,11 +3060,24 @@ impl SessionStore for SqliteStorage {
 
     async fn remove_remote_session_bookmark(&self, session_id: &str) -> SessionResult<()> {
         let sid = session_id.to_string();
+        // One transaction: the bookmark and, unless a local session has this
+        // id, this node's copy of the session (journal and per-session rows).
+        // The owner node's data is not touched.
         self.run_blocking(move |conn| {
-            conn.execute(
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute(
                 "DELETE FROM remote_session_bookmarks WHERE session_id = ?1",
                 params![sid],
             )?;
+            let local: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE public_id = ?1)",
+                params![sid],
+                |row| row.get(0),
+            )?;
+            if !local {
+                super::remove_session_journal_state(&tx, &sid)?;
+            }
+            tx.commit()?;
             Ok(())
         })
         .await

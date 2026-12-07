@@ -74,7 +74,7 @@ Alternatives: a lock file next to the database (new mechanism, does not help cra
 
 ### D3. Event journal re-key
 
-New shape, created by `init_schema` for fresh databases and by migration `0044` for existing ones:
+New shape, created by migration `0044` for existing and fresh databases alike. `init_schema` keeps the old journal table, because legacy steps `0015`, `0024` and `0032` run after it on a fresh database and index `event_journal(session_id, ...)`; `0044` converts the (empty) table there exactly as on an old database (DEV-3):
 
 ```sql
 CREATE TABLE journal_sessions (
@@ -151,6 +151,7 @@ Write path (`intern`), run inside the same write transaction as the row:
 
 1. Serialize the part or event as today. If the text is shorter than `SHARE_MIN_BYTES`, does not contain `"\u001e`, and is not a `tool_baseline` part, a `tool_change` part or a `tools_available` event, store it unchanged. Most events take this path and pay nothing.
 2. Otherwise parse to `serde_json::Value` and walk it. Each string of `SHARE_MIN_BYTES` or more is replaced by the reference string `U+001E` + `qmt-blob:` + decimal id. A string that itself starts with `U+001E` gets one more `U+001E` prepended, so no stored text can be mistaken for a reference.
+   The fields that SQL compares are never replaced, whatever their length, so a long value cannot hide from a `json_extract`: `$.data.call_id`, `$.data.run_id`, `$.data.delegation_id`, `$.data.tool_name`, `$.data.finish_reason`, and every string inside `$.data.accounting`. They always stay inline.
 3. Tool definitions are shared one element at a time, whatever their size: each element of `$.data.tools` in a `tool_baseline` part and in a `tools_available` event, and each element of `$.data.added` in a `tool_change` part, is serialized compactly and replaced by `U+001E` + `qmt-json:` + id. All three hold `querymt::chat::Tool` values serialized by the same code, so equal definitions give equal text and one entry. A repeated `tools_available` event then costs its references and link rows, about 50 bytes per tool by the estimate below, in place of the definitions.
 4. Blob ids come from `INSERT INTO content_blobs(hash, content) VALUES (?1, ?2) ON CONFLICT(hash) DO UPDATE SET hash = excluded.hash RETURNING id`. One link row is written per distinct blob per part or event.
 
@@ -160,7 +161,7 @@ A reference whose blob is missing is a serialization error naming the row; it is
 
 Why references are strings: a field keeps its JSON type, so `json_extract` on the short fields listed under Context keeps working, and `json_set` (used by D8 for `compacted_at`) preserves references untouched.
 
-`SHARE_MIN_BYTES` is one constant in `content_store.rs`, 1024 unless task 1.4 sets it to 256 or 512. The threshold exists because sharing has a cost. Estimated from the row shapes above, not measured: a shared entry costs about 77 bytes (row plus the unique hash index), and each reference about 48 bytes (two link-index entries plus the reference string). A text of `L` bytes held by `N` rows therefore saves `(N - 1) * L - 77 - 48 * N` bytes: sharing two copies pays above roughly 175 bytes, and a text that occurs only once costs about 125 bytes more than storing it inline. `storage_report` applies this formula to real data.
+`SHARE_MIN_BYTES` is one constant in `content_store.rs`, 256: task 1.4 chose it from the report on the user's database (5033 MiB), where the net saving was 1088.62 MiB at 256 bytes, 1059.46 MiB at 512 and 1012.70 MiB at 1024 (1082.55 MiB at 128, not eligible). The threshold exists because sharing has a cost. Estimated from the row shapes above, not measured: a shared entry costs about 77 bytes (row plus the unique hash index), and each reference about 48 bytes (two link-index entries plus the reference string). A text of `L` bytes held by `N` rows therefore saves `(N - 1) * L - 77 - 48 * N` bytes: sharing two copies pays above roughly 175 bytes, and a text that occurs only once costs about 125 bytes more than storing it inline. `storage_report` applies this formula to real data.
 
 What string and element sharing does not catch, by construction:
 
@@ -249,8 +250,8 @@ Alternative: convert inside the migration. Rejected: it would parse every stored
 ### D8. Smaller fixes
 
 - Cut points (`session-history-truncation`): `delete_messages_after` and `fork_session_with_context` resolve the session and the message inside their transaction with `SELECT id, created_at FROM messages WHERE public_id = ?1 AND session_id = ?2`, fail with `InvalidOperation("Message not found: …")` when absent, and select by `(created_at, id)` row-value comparison, which `idx_messages_session_order` serves. The peer-only ownership check in the fork becomes unconditional.
-- `EventJournal::max_session_seq` returns `SessionResult<i64>`. The trait default returns `Ok(0)`. `crates/agent-services/src/session_event_stream.rs` propagates the error from stream open. Test doubles in `agent-services`, `agent-runtime` and `agent` forward the result.
-- `parse_journal_row` returns the decode error through `rusqlite::Error::FromSqlConversionFailure` carrying the session id and `stream_seq`; `session_db_error` maps it to `SessionError::SerializationError` with the source kept.
+- `EventJournal::max_session_seq` returns `SessionResult<i64>`. The trait default returns `Ok(0)`. `crates/agent-services/src/session_event_stream.rs` propagates the error from stream open: `open` does no I/O, so the writer task marks the stream failed when the read fails; a failed stream numbers, stores and publishes nothing, answers every durable write with the storage error, reports no event tip (`resolved_tip` and `emit_ephemeral_seq` return `0`), counts as idle for retirement, and `EventSink::session_stream` replaces it on the next use, continuing after its floor (DEV-1). A producer that still holds the failed handle gets errors until it asks the sink again; producers take the handle per operation. Test doubles in `agent-services`, `agent-runtime` and `agent` forward the result.
+- `parse_journal_row` returns the decode error through `rusqlite::Error::FromSqlConversionFailure` carrying the session id and `stream_seq`; `session_db_error` maps it to `SessionError::SerializationFailed { message, source }`, a variant added next to `SerializationError(String)` so the source is kept without changing the existing variant's shape (DEV-2).
 - `get_recent_models_view` drops the `/ 1000`; `timestamp` is seconds.
 - `get_session_list_meta_stats` reads the newest `llm_request_end` row per listed session with a correlated `ORDER BY stream_seq DESC LIMIT 1`, and passes ids with `json_each`.
 - `mark_tool_results_compacted` becomes one `UPDATE message_parts SET content_json = json_set(content_json, '$.data.compacted_at', ?now)` filtered by session, `part_type = 'tool_result'`, the call id (guarded by `CASE WHEN json_valid(content_json)`), and `compacted_at` being null.
@@ -295,11 +296,12 @@ Found in review and deferred, in the order to look at if session loads become sl
 - [Deleting and recreating a session id resets its history epoch to 0] → A peer holding a copy from before the deletion could treat it as current. Only tests and imports reuse ids; noted in the delete documentation.
 - [Raw SQL in tests and tools outside the crate reads the old journal columns] → `crates/agent/benches/event_emit.rs`, `crates/agent/src/runtime_tests/remote_session_actor_ref.rs`, `crates/agent-runtime/src/session/load_snapshot.rs` and `crates/agent-runtime/src/acp/stdio.rs` are updated in group 10.
 - [The cleanup of earlier deletions is conservative] → Relayed events of an id with neither a session nor a bookmark are kept by `0043`, although a dismissal from now on removes them. Planning did not establish that every relayed session in use has a bookmark (for example sessions run by a remote delegate), so the migration does not treat a missing bookmark as proof of dismissal.
+- [A remote sync that is already running when a session is dismissed can write after the dismissal] → `dismiss_remote_session` stops the relay attachment before removing the bookmark, but a history page or backfill request already in flight still calls `append_durable_from_source` and `advance_remote_sync_cursor`, which recreate the `journal_sessions` row, events and cursor for the dismissed id. Not fixed by refusing writes without a bookmark, because relayed sessions without a bookmark exist (see the cleanup risk below). Known gap; the leftover is an orphan that the next dismissal or a later cleanup removes. Task 5.8 decides whether the dismissal waits for in-flight syncs of that id.
 - [Dismissing a remote session now discards its local copy] → Attaching again transfers the history from the owner again. If the owner is gone, the copy cannot be recovered. Called out in CHANGELOG.
 
 ## Migration Plan
 
-Five `Atomic` migrations appended to `MIGRATIONS`, each a no-op on a schema that `init_schema` already created in final form:
+Five `Atomic` migrations appended to `MIGRATIONS`, each a no-op on a schema that `init_schema` already created in final form (except `0044`, which always converts the journal that `init_schema` still creates in the old shape, DEV-3):
 
 | Version | Does | No-op when |
 |---|---|---|
@@ -311,7 +313,9 @@ Five `Atomic` migrations appended to `MIGRATIONS`, each a no-op on a schema that
 
 The cleanup runs first so the rebuild does not copy rows it would then delete.
 
-`init_schema` is updated to the final schema in the same change, and `tests/fixtures/schema_0001_baseline.sql` stays as it is. `legacy_baseline_upgrade_matches_fresh_install` and `existing_database_opens_after_crate_split` must pass unchanged in intent; their raw SQL on journal columns is updated.
+Released before the change was complete: `0043`, `0044` and `0046`, exactly as written by the first coder (`0044` converting fresh databases too, see DEV-3), were applied to the user's live database by a build of the work in progress. The user chose to roll forward. These three are frozen like every other released migration: their SQL and behaviour are not edited, and any later fix goes into a new migration or works with a database that already has them. Databases in the field therefore record `0046` without `0045`; the runner decides per version whether a step is recorded (not by the highest version), so `0045` is applied on the next open after it is added (`missing_lower_version_is_applied_after_a_higher_one`).
+
+`init_schema` is updated to the final schema in the same change, except the event journal (D3, DEV-3), and `tests/fixtures/schema_0001_baseline.sql` stays as it is. `legacy_baseline_upgrade_matches_fresh_install` and `existing_database_opens_after_crate_split` must pass unchanged in intent; their raw SQL on journal columns is updated.
 
 After migrations, on the same open: `auto_vacuum` switch and one `VACUUM` (D7). Afterwards, in the background: content conversion, then incremental vacuum.
 

@@ -256,7 +256,7 @@ impl crate::session::projection::EventJournal for AnnouncementRejectingJournal {
         }
         self.0.append_durable(event).await
     }
-    async fn max_session_seq(&self, session_id: &str) -> i64 {
+    async fn max_session_seq(&self, session_id: &str) -> crate::session::error::SessionResult<i64> {
         self.0.max_session_seq(session_id).await
     }
     async fn load_session_stream(

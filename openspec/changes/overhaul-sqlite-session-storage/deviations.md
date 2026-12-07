@@ -1,0 +1,46 @@
+# Deviations
+
+## DEV-1: Stream open failure is reported through the writes, not through a fallible open
+- Ref: tasks.md 3.3; design D8 ("`session_event_stream.rs` propagates the error from stream open"); session-storage-reliability / "A failed sequence read is not replaced by zero"
+- Planned: propagate the `max_session_seq` error "from stream open".
+- Implemented: `SessionEventStream::open`/`new` do no I/O and are called from many synchronous sites (the base is read by the writer task), so their signatures are unchanged. When the read fails the writer marks the stream failed (`SessionEventStream::is_failed`), publishes nothing, and answers every durable write with the storage error (the first with the original `SessionError`, later ones with a `SessionError::Database` of the same kind carrying the message). `EventSink::session_stream` replaces a failed stream on the next use, continuing after the failed stream's floor. Tasks waiting for the base are woken instead of hanging. Ephemeral events emitted on a failed stream are held and never published.
+- Why: making `open` async and fallible would change roughly 40 call sites in four crates for the same observable result (the open attempt returns the error, nothing is numbered or published, a later open starts at N + 1).
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. The scenarios' observable outcomes hold (the first awaited use returns the database error, nothing is numbered, stored or published, the next stream starts at N + 1). Review completed the failure state: a failed stream counts as idle so `retire_session_stream` releases it (`failed_stream_is_retired_and_replaced`), its retired tip is its floor, and both `emit_ephemeral_seq` and `resolved_tip` return `0`, so a prompt reply carries no event tip that is never published (`failed_stream_reports_no_ephemeral_tip`). A producer that keeps the failed handle gets errors until it asks the sink again; production producers take the handle per operation (`main_attempt_operation`, `compaction_ledger`, the per-prompt handle in `session_actor`), so they recover on their next operation. design.md D8 updated.
+
+## DEV-2: Undecodable stored event uses a new `SessionError::SerializationFailed` variant
+- Ref: tasks.md 3.4; design D8 (`session_db_error` maps it to `SessionError::SerializationError` "with the source kept"); session-storage-reliability / "Corrupt event names itself"
+- Planned: a `SessionError::SerializationError` that keeps the decode error as its source.
+- Implemented: `SessionError::SerializationError(String)` has no place for a source, and changing its shape would break every constructor and match on it. A new variant `SessionError::SerializationFailed { message, source }` (core, `#[non_exhaustive]` enum) carries the message naming the session and `stream_seq` and the decode error as source; `parse_journal_row` raises it through `rusqlite::Error::FromSqlConversionFailure` and `session_db_error` maps it. `SerializationError(String)` is unchanged. `LLMError` conversion handles the new variant like the old one.
+- Why: keeps the public enum source-compatible while giving the scenario's source chain.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. The requirement asks for a serialization error with the decode error as source, which the new variant gives (`corrupt_event_names_itself`); the existing variant is unchanged. design.md D8 updated.
+
+## DEV-3: `init_schema` keeps the old journal shape; `0044` converts fresh databases too
+- Ref: tasks.md 5.2; design D3 and Migration Plan ("`init_schema` is updated to the final schema", `0044` "no-op when `event_journal` already has `session_ref`")
+- Planned: `init_schema` creates the D3 journal; `0044` is a no-op on a fresh database.
+- Implemented: `init_schema` still creates the old `event_journal` and `event_journal_seq`; `0044_event_journal_rekey` converts the (empty) table on a fresh database exactly as on an old one, and keeps its `session_ref` guard. Fresh and upgraded databases therefore end in the same schema.
+- Why: legacy steps `0015`, `0024` and `0032` run after `init_schema` on a fresh database and create indexes on `event_journal(session_id, ...)`; they cannot be edited (only `0026` may be), and would fail on the new shape. Same reason `todo_plan::recompute_todo_plan` (called by legacy `0041`) reads both journal shapes.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. No spec requirement depends on `init_schema` creating the final journal; fresh and upgraded databases end in the same schema. `0044` is also released (see DEV-5), so this shape is now fixed. design.md D3 and Migration Plan updated.
+
+## DEV-4: Test connections use the migrated schema
+- Ref: tasks.md 5.3/5.7; proposal "`test-support` helpers updated"
+- Planned: not specified beyond updating helpers.
+- Implemented: `sqlite_storage::migrate_for_test` (cfg test / `test-support`) runs `init_schema` plus all migrations; `test_support::sqlite_conn_with_schema` and `session/repo_tests.rs` `open_db` use it instead of `init_schema`, because `delete_session` now touches `journal_sessions` and the sidecar tables that `init_schema` alone does not create. Two legacy-migration tests (`migration_0024_backfills_...`, `todo_plan_migration_backfills_...`) now build their pre-upgrade database from the steps before `0043`, because their raw SQL writes the old journal shape.
+- Why: needed for the delete path and `0044`.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. Follows from DEV-3 (the final journal exists only after the migrations) and matches the proposal's "`test-support` helpers updated". The two legacy tests still assert what they did; only their pre-upgrade fixture stops before `0043`.
+
+## DEV-5: Migrations `0043`, `0044` and `0046` are released and frozen
+- Ref: design Migration Plan; openspec/config.yaml (released migrations are not edited)
+- Planned: the change's migrations are released with the finished change.
+- Implemented: a build of this work in progress ran `0043_remove_deleted_session_leftovers`, `0044_event_journal_rekey` and `0046_sessions_fts_rebuild`, exactly as they stand now, on the user's live database. The user chose to roll forward. The three are frozen: their SQL and behaviour are not edited; a later fix goes into a new migration or must work on a database that already has them. Databases in the field record `0046` without `0045`; the runner checks each version on its own, so `0045` is applied on the next open once it exists (`missing_lower_version_is_applied_after_a_higher_one`).
+- Why: decided by the user after the migrations ran on the live database.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted on the user's decision; design.md Migration Plan records it.

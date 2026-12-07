@@ -223,19 +223,31 @@ impl SessionRepository for SqliteSessionRepository {
         .await
     }
 
+    /// One transaction: the session row (its messages, parts, tasks, plan and
+    /// revert states cascade), then the journal copy and per-session rows
+    /// (`remove_session_journal_state`). `SessionNotFound` is decided by the
+    /// first statement, before anything else is removed.
     async fn delete_session(&self, session_id: &str) -> SessionResult<()> {
         let session_id = session_id.to_string();
-        let session_id_for_delete = session_id.clone();
-        let affected = self
+        let id_for_delete = session_id.clone();
+        let found = self
             .run_blocking(move |conn| {
-                conn.execute(
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let affected = tx.execute(
                     "DELETE FROM sessions WHERE public_id = ?",
-                    params![session_id_for_delete],
-                )
+                    params![id_for_delete],
+                )?;
+                if affected == 0 {
+                    return Ok(false);
+                }
+                crate::session::sqlite_storage::remove_session_journal_state(&tx, &id_for_delete)?;
+                tx.commit()?;
+                Ok(true)
             })
             .await?;
 
-        if affected == 0 {
+        if !found {
             return Err(SessionError::SessionNotFound(session_id));
         }
         Ok(())

@@ -191,7 +191,7 @@ pub(crate) mod tests {
             }
             self.inner.append_durable(event).await
         }
-        async fn max_session_seq(&self, s: &str) -> i64 {
+        async fn max_session_seq(&self, s: &str) -> SessionResult<i64> {
             self.inner.max_session_seq(s).await
         }
         async fn load_session_stream(

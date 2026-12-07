@@ -399,7 +399,7 @@ struct SplitCtx {
 }
 
 /// Persist one batch of durable events in a single transaction. Mirrors the
-/// crate's journal insert (global `stream_seq` allocation) for comparison.
+/// crate's journal insert (session key, rowid `stream_seq`) for comparison.
 fn insert_batch(
     conn: &mut rusqlite::Connection,
     session_id: &str,
@@ -408,14 +408,17 @@ fn insert_batch(
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut persisted = Vec::with_capacity(kinds.len());
     {
-        let mut next_seq = tx.prepare_cached(
-            "UPDATE event_journal_seq SET next_seq = next_seq + 1 WHERE id = 1 \
-             RETURNING next_seq - 1",
-        )?;
+        let session_ref: i64 = tx
+            .prepare_cached(
+                "INSERT INTO journal_sessions (public_id) VALUES (?1) \
+                 ON CONFLICT (public_id) DO UPDATE SET public_id = excluded.public_id \
+                 RETURNING id",
+            )?
+            .query_row([session_id], |row| row.get(0))?;
         let mut insert = tx.prepare_cached(
             "INSERT INTO event_journal \
-             (event_id, stream_seq, session_id, timestamp, origin, kind, payload_json) \
-             VALUES (?, ?, ?, ?, 'local', ?, ?)",
+             (event_id, session_ref, timestamp, origin, kind, payload_json) \
+             VALUES (?, ?, ?, 'local', ?, ?)",
         )?;
         for kind in kinds {
             let value = serde_json::to_value(kind)
@@ -426,12 +429,18 @@ fn insert_batch(
                 .unwrap_or("unknown")
                 .to_string();
             let payload = value.to_string();
-            let stream_seq: i64 = next_seq.query_row([], |row| row.get(0))?;
-            let event_id = uuid::Uuid::now_v7().to_string();
+            let event_uuid = uuid::Uuid::now_v7();
             let timestamp = time::OffsetDateTime::now_utc().unix_timestamp();
+            // `event_id` is the 16-byte UUID; `stream_seq` is the rowid.
             insert.execute(rusqlite::params![
-                event_id, stream_seq, session_id, timestamp, tag, payload
+                event_uuid.as_bytes().as_slice(),
+                session_ref,
+                timestamp,
+                tag,
+                payload
             ])?;
+            let stream_seq = tx.last_insert_rowid();
+            let event_id = event_uuid.hyphenated().to_string();
             persisted.push(DurableEvent {
                 session_seq: 0,
                 event_id,

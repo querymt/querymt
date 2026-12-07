@@ -115,7 +115,9 @@ impl EventSink {
     /// scheduler) share this handle, so they share one `session_seq` counter.
     /// Must be called inside a Tokio runtime.
     pub fn session_stream(&self, session_id: &str) -> Arc<SessionEventStream> {
-        if let Some(stream) = self.streams.lock().live.get(session_id) {
+        if let Some(stream) = self.streams.lock().live.get(session_id)
+            && !stream.is_failed()
+        {
             return stream.clone();
         }
 
@@ -124,10 +126,19 @@ impl EventSink {
         // ephemeral events of a previous stream.
         let mut registry = self.streams.lock();
         // A concurrent caller may have created the stream meanwhile.
-        if let Some(stream) = registry.live.get(session_id) {
+        if let Some(stream) = registry.live.get(session_id)
+            && !stream.is_failed()
+        {
             return stream.clone();
         }
-        let retired_tip = registry.retired_tips.remove(session_id).unwrap_or(0);
+        // A stream that could not read the journal's highest number is
+        // replaced; the replacement continues after the failed stream's floor.
+        let failed_floor = registry.live.remove(session_id).map(|s| s.floor());
+        let retired_tip = registry
+            .retired_tips
+            .remove(session_id)
+            .unwrap_or(0)
+            .max(failed_floor.unwrap_or(0));
         let stream = SessionEventStream::open(
             session_id,
             self.journal.clone(),
@@ -169,7 +180,7 @@ impl EventSink {
             registry.live.remove(session_id);
             registry
                 .retired_tips
-                .insert(session_id.to_string(), stream.tip());
+                .insert(session_id.to_string(), stream.retired_tip());
         }
         released
     }

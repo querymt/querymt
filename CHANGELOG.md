@@ -4,6 +4,19 @@
 
 ### Changed
 
+- **BREAKING (Rust API, `querymt-agent-core`): `EventJournal::max_session_seq`
+  returns `SessionResult<i64>` instead of `i64`.** A failed read of the highest
+  stored event number is reported to the caller and no longer replaced by `0`;
+  a session event stream that cannot read it fails its writes with the storage
+  error and is replaced on the next use. Implementers of `EventJournal` (and
+  forwarding test doubles) must return `Ok(..)`.
+
+- **Rewind and fork reject a message id of another session and cut history in
+  history order.** `delete_messages_after` and `fork_session_with_context` fail
+  with `Message not found: <id>` when the message is not in the session (fork
+  used to check this only for peer forks), and cut at the message's position in
+  `(created_at, id)` order instead of insertion order.
+
 - **BREAKING (display only): QueryMT Desktop shows `/worktree` replies as
   cards and colours other JSON command output.** `/worktree` replies are drawn
   as tables, state badges, file lists and alerts instead of indented JSON, and

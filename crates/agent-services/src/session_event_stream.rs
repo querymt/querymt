@@ -30,6 +30,7 @@ use querymt_agent_core::events::{
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// Most durable events the writer persists in one transaction.
@@ -112,6 +113,10 @@ struct Shared {
     floor: i64,
     /// Publishes the resolved base to async waiters.
     base_tx: watch::Sender<Option<i64>>,
+    /// Set when the journal's highest number could not be read. A failed
+    /// stream publishes nothing and fails every durable write with that
+    /// error; the registry replaces it on the next use.
+    failed: AtomicBool,
 }
 
 /// Messages to a session's writer task, processed strictly in order.
@@ -184,10 +189,23 @@ impl SessionEventStream {
             }),
             floor,
             base_tx,
+            failed: AtomicBool::new(false),
         });
         let (writer, rx) = mpsc::unbounded_channel();
         tokio::spawn(run_writer(shared.clone(), rx));
         Arc::new(Self { shared, writer })
+    }
+
+    /// True when the stream could not read the journal's highest number
+    /// (`session-storage-reliability` / "A failed sequence read is not
+    /// replaced by zero"). Such a stream emits nothing; open a new one.
+    pub fn is_failed(&self) -> bool {
+        self.shared.failed.load(AtomicOrdering::SeqCst)
+    }
+
+    /// The lowest number this stream may use: a retired stream's tip.
+    pub(crate) fn floor(&self) -> i64 {
+        self.shared.floor
     }
 
     /// The session this stream orders.
@@ -206,10 +224,11 @@ impl SessionEventStream {
     }
 
     /// Like [`Self::tip`], but waits until the base is resolved so the value
-    /// is absolute.
+    /// is absolute. Returns `0` (nothing to wait for) when the stream failed
+    /// to open: its numbers stay relative and are never published.
     pub async fn resolved_tip(&self) -> i64 {
         self.resolved_base().await;
-        self.tip()
+        if self.is_failed() { 0 } else { self.tip() }
     }
 
     /// Last `session_seq` assigned so far (`0` when nothing was emitted).
@@ -234,10 +253,26 @@ impl SessionEventStream {
         }
     }
 
-    /// True when every assigned number has been published or skipped.
+    /// True when every assigned number has been published or skipped. A
+    /// failed stream never publishes and has nothing left to do, so it is
+    /// idle once its queued writes have been answered (`flush`).
     pub(crate) fn is_idle(&self) -> bool {
+        if self.is_failed() {
+            return true;
+        }
         let state = self.shared.state.lock();
         state.next_publish == state.next_seq
+    }
+
+    /// Highest number a later stream of this session must continue after:
+    /// the tip, or the floor for a failed stream (its numbers were never
+    /// resolved, persisted or published).
+    pub(crate) fn retired_tip(&self) -> i64 {
+        if self.is_failed() {
+            self.shared.floor
+        } else {
+            self.tip()
+        }
     }
 
     /// Highest `session_seq` already published to the fanout (`0` when none).
@@ -283,14 +318,15 @@ impl SessionEventStream {
     /// Like [`Self::emit_ephemeral`], returning the assigned absolute
     /// `session_seq` so a prompt response can wait for the event
     /// (`with_event_tip`). Waits for the stream's base when it is not yet
-    /// resolved.
+    /// resolved. Returns `0` (nothing to wait for) when the stream failed to
+    /// open: its events are never published.
     pub async fn emit_ephemeral_seq(&self, kind: AgentEventKind) -> i64 {
         let (seq, absolute) = self.emit_ephemeral_numbered(kind);
         if absolute {
-            seq
-        } else {
-            seq + self.resolved_base().await
+            return seq;
         }
+        let base = self.resolved_base().await;
+        if self.is_failed() { 0 } else { seq + base }
     }
 
     /// Emits and returns `(seq, absolute)`; `seq` is relative to the base
@@ -361,15 +397,76 @@ impl SessionEventStream {
     }
 }
 
+/// Error handed to the writes of a failed stream after the first, which gets
+/// the original error. Keeps the message and the database error kind.
+#[derive(Debug)]
+struct StreamOpenFailed(String);
+
+impl std::fmt::Display for StreamOpenFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StreamOpenFailed {}
+
+/// The journal's highest number could not be read: continuing from zero would
+/// reuse numbers the journal already holds. Nothing is numbered, persisted or
+/// published; every write is answered with the storage error until the stream
+/// is dropped.
+async fn fail_stream(
+    shared: &Shared,
+    mut rx: mpsc::UnboundedReceiver<WriterMsg>,
+    err: SessionError,
+) {
+    log::error!(
+        "cannot open the event stream of session {}: {err}",
+        shared.session_id
+    );
+    shared.failed.store(true, AtomicOrdering::SeqCst);
+    // Wake tasks waiting for the base; the failed stream never publishes.
+    shared.base_tx.send_replace(Some(shared.floor));
+
+    let message = format!(
+        "event stream of session {} could not read its highest event number: {err}",
+        shared.session_id
+    );
+    let kind = match &err {
+        SessionError::Database(db) => Some(db.kind()),
+        _ => None,
+    };
+    let mut original = Some(err);
+    while let Some(msg) = rx.recv().await {
+        match msg {
+            WriterMsg::Write(write) => {
+                let error = original.take().unwrap_or_else(|| match kind {
+                    Some(kind) => SessionError::Database(crate::session::error::DbError::new(
+                        StreamOpenFailed(message.clone()),
+                        kind,
+                    )),
+                    None => SessionError::Other(message.clone()),
+                });
+                if let Some(reply) = write.reply {
+                    let _ = reply.send(Err(error));
+                }
+            }
+            WriterMsg::Flush(ack) => {
+                let _ = ack.send(());
+            }
+        }
+    }
+}
+
 async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterMsg>) {
     // Resolve the base off the emitting threads, before anything is persisted
     // or published. Events queued meanwhile carry relative numbers.
-    let base = shared
-        .journal
-        .max_session_seq(&shared.session_id)
-        .await
-        .max(0)
-        .max(shared.floor);
+    let base = match shared.journal.max_session_seq(&shared.session_id).await {
+        Ok(highest) => highest.max(0).max(shared.floor),
+        Err(err) => {
+            fail_stream(&shared, rx, err).await;
+            return;
+        }
+    };
     shared.state.lock().resolve(base, &shared.fanout);
     shared.base_tx.send_replace(Some(base));
 
@@ -681,5 +778,215 @@ mod tests {
         let a = rx.recv().await.unwrap();
         let b = rx.recv().await.unwrap();
         assert_eq!((a.session_seq(), b.session_seq()), (2, 3));
+    }
+
+    /// Journal double whose first read of the highest number fails.
+    struct FailFirstMax {
+        inner: Arc<dyn EventJournal>,
+        failed: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl EventJournal for FailFirstMax {
+        async fn append_durable(&self, event: &NewDurableEvent) -> SessionResult<DurableEvent> {
+            self.inner.append_durable(event).await
+        }
+        async fn max_session_seq(&self, s: &str) -> SessionResult<i64> {
+            if !self.failed.swap(true, Ordering::SeqCst) {
+                return Err(SessionError::Database(crate::session::error::DbError::new(
+                    std::io::Error::other("disk I/O error"),
+                    crate::session::error::DbErrorKind::Other,
+                )));
+            }
+            self.inner.max_session_seq(s).await
+        }
+        async fn load_session_stream(
+            &self,
+            s: &str,
+            a: Option<i64>,
+            l: Option<usize>,
+        ) -> SessionResult<Vec<DurableEvent>> {
+            self.inner.load_session_stream(s, a, l).await
+        }
+        async fn load_global_stream(
+            &self,
+            a: Option<i64>,
+            l: Option<usize>,
+        ) -> SessionResult<Vec<DurableEvent>> {
+            self.inner.load_global_stream(a, l).await
+        }
+        async fn delete_session_events_range(
+            &self,
+            s: &str,
+            f: i64,
+            b: Option<i64>,
+        ) -> SessionResult<usize> {
+            self.inner.delete_session_events_range(s, f, b).await
+        }
+        async fn append_durable_from_source(
+            &self,
+            e: &NewDurableEvent,
+        ) -> SessionResult<Option<DurableEvent>> {
+            self.inner.append_durable_from_source(e).await
+        }
+        async fn latest_source_seq(&self, s: &str, n: &str) -> SessionResult<Option<i64>> {
+            self.inner.latest_source_seq(s, n).await
+        }
+        async fn remote_sync_cursor(&self, s: &str, n: &str) -> SessionResult<Option<i64>> {
+            self.inner.remote_sync_cursor(s, n).await
+        }
+        async fn advance_remote_sync_cursor(
+            &self,
+            s: &str,
+            n: &str,
+            q: i64,
+            c: bool,
+        ) -> SessionResult<()> {
+            self.inner.advance_remote_sync_cursor(s, n, q, c).await
+        }
+        async fn load_remote_session_stream(
+            &self,
+            s: &str,
+            n: &str,
+        ) -> SessionResult<Vec<DurableEvent>> {
+            self.inner.load_remote_session_stream(s, n).await
+        }
+        async fn max_stream_seq(&self, s: &str) -> SessionResult<i64> {
+            self.inner.max_stream_seq(s).await
+        }
+    }
+
+    /// A session with three stored events (numbers 1 to 3) and a journal whose
+    /// first read of the highest number fails.
+    async fn failing_max_setup() -> (Arc<SqliteStorage>, Arc<dyn EventJournal>) {
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let seed = SessionEventStream::new(
+            "s-open",
+            storage.event_journal(),
+            Arc::new(EventFanout::new()),
+        );
+        for n in 1..=3 {
+            seed.emit_persisted(stored(n)).await.unwrap();
+        }
+        let journal: Arc<dyn EventJournal> = Arc::new(FailFirstMax {
+            inner: storage.event_journal(),
+            failed: AtomicBool::new(false),
+        });
+        (storage, journal)
+    }
+
+    #[tokio::test]
+    async fn stream_open_fails_when_the_highest_number_cannot_be_read() {
+        let (storage, journal) = failing_max_setup().await;
+        let fanout = Arc::new(EventFanout::new());
+        let mut rx = fanout.subscribe();
+        let stream = SessionEventStream::new("s-open", journal, fanout);
+
+        let err = stream.emit_persisted(stored(4)).await.unwrap_err();
+        assert!(
+            matches!(err, SessionError::Database(_)),
+            "the storage error is returned, got {err:?}"
+        );
+        assert!(err.to_string().contains("disk I/O error"), "{err}");
+        assert!(stream.is_failed());
+        // Nothing is numbered, stored or published by the failed stream.
+        stream.flush().await;
+        assert!(rx.try_recv().is_err(), "no event is emitted");
+        let stored_events = storage
+            .event_journal()
+            .load_session_stream("s-open", None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            stored_events
+                .iter()
+                .map(|e| e.session_seq)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        // Later writes on the same failed stream fail too, still as database errors.
+        let again = stream.emit_persisted(stored(5)).await.unwrap_err();
+        assert!(matches!(again, SessionError::Database(_)), "{again:?}");
+    }
+
+    #[tokio::test]
+    async fn stream_opens_normally_after_the_failure_clears() {
+        let (_storage, journal) = failing_max_setup().await;
+        let failed =
+            SessionEventStream::new("s-open", journal.clone(), Arc::new(EventFanout::new()));
+        assert!(failed.emit_persisted(stored(4)).await.is_err());
+
+        let fanout = Arc::new(EventFanout::new());
+        let mut rx = fanout.subscribe();
+        let reopened = SessionEventStream::new("s-open", journal, fanout);
+        let event = reopened.emit_persisted(stored(4)).await.unwrap();
+        assert_eq!(event.session_seq, 4, "first event is numbered N + 1");
+        assert_eq!(rx.recv().await.unwrap().session_seq(), 4);
+    }
+
+    /// A prompt response must not wait for an ephemeral event that a failed
+    /// stream never publishes.
+    #[tokio::test]
+    async fn failed_stream_reports_no_ephemeral_tip() {
+        let (_storage, journal) = failing_max_setup().await;
+        let stream = SessionEventStream::new("s-open", journal, Arc::new(EventFanout::new()));
+        let tip = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.emit_ephemeral_seq(delta(1)),
+        )
+        .await
+        .expect("the tip is returned once the open has failed");
+        assert!(stream.is_failed());
+        assert_eq!(tip, 0, "no tip to wait for on a failed stream");
+        // The run's tip (`with_event_tip` in the prompt reply) is not a
+        // relative number that is never published either.
+        stream.emit(stored(4));
+        stream.flush().await;
+        assert_eq!(stream.resolved_tip().await, 0);
+    }
+
+    /// The sink replaces a failed stream on the next ordinary use, without a
+    /// retirement, once the read succeeds again.
+    #[tokio::test]
+    async fn sink_replaces_a_failed_stream_on_next_use() {
+        let (_storage, journal) = failing_max_setup().await;
+        let sink = crate::event_sink::EventSink::new(journal, Arc::new(EventFanout::new()));
+        let failed = sink.session_stream("s-open");
+        assert!(failed.emit_persisted(stored(4)).await.is_err());
+
+        let next = sink.session_stream("s-open");
+        assert!(
+            !Arc::ptr_eq(&failed, &next),
+            "the failed stream is replaced"
+        );
+        let event = next.emit_persisted(stored(4)).await.unwrap();
+        assert_eq!(event.session_seq, 4, "numbering continues after N");
+        assert!(Arc::ptr_eq(&next, &sink.session_stream("s-open")));
+        assert_eq!(sink.session_stream_count(), 1);
+    }
+
+    /// A failed stream is released when its session retires, and the next
+    /// stream continues after the journal's highest number.
+    #[tokio::test]
+    async fn failed_stream_is_retired_and_replaced() {
+        let (_storage, journal) = failing_max_setup().await;
+        let sink = crate::event_sink::EventSink::new(journal, Arc::new(EventFanout::new()));
+        let failed = sink.session_stream("s-open");
+        assert!(failed.emit_persisted(stored(4)).await.is_err());
+        failed.emit(stored(5));
+        drop(failed);
+
+        assert!(
+            sink.retire_session_stream("s-open").await,
+            "the failed stream is released"
+        );
+        assert_eq!(sink.session_stream_count(), 0);
+
+        let event = sink
+            .session_stream("s-open")
+            .emit_persisted(stored(4))
+            .await
+            .unwrap();
+        assert_eq!(event.session_seq, 4, "numbering continues after N");
     }
 }

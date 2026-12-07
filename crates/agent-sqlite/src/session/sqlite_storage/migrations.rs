@@ -10,202 +10,410 @@
 //! - `legacy_baseline_upgrade_matches_fresh_install` (tests.rs) enforces this by
 //!   comparing a legacy-baseline upgrade against a fresh install.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use time::OffsetDateTime;
 
 use crate::session::schema;
 
-pub(super) type MigrationFn = fn(&mut Connection) -> Result<(), rusqlite::Error>;
+/// How a migration step is applied.
+///
+/// `Legacy` steps (`0001`-`0042`) take the bare connection and are never
+/// edited, so they cannot be made atomic with their record; the runner only
+/// narrows the races around them. `Atomic` steps run, and are recorded in
+/// `schema_migrations`, inside one `BEGIN IMMEDIATE` transaction, so an
+/// interrupted step leaves no trace and two processes serialize on SQLite's
+/// write lock.
+#[derive(Clone, Copy)]
+pub(super) enum MigrationFn {
+    Legacy(fn(&mut Connection) -> Result<(), rusqlite::Error>),
+    Atomic(fn(&Transaction) -> Result<(), rusqlite::Error>),
+}
 
 pub(super) struct Migration {
     pub(super) version: &'static str,
     pub(super) apply: MigrationFn,
 }
 
+impl Migration {
+    /// Runs the step without recording it (tests). An `Atomic` step runs in a
+    /// transaction that is committed.
+    #[cfg(test)]
+    pub(super) fn apply_raw(&self, conn: &mut Connection) -> Result<(), rusqlite::Error> {
+        match self.apply {
+            MigrationFn::Legacy(f) => f(conn),
+            MigrationFn::Atomic(f) => {
+                let tx = conn.transaction()?;
+                f(&tx)?;
+                tx.commit()
+            }
+        }
+    }
+}
+
+/// Busy timeout held while migrations run: a second process waits for a long
+/// step instead of failing with `SQLITE_BUSY`.
+const MIGRATION_BUSY_TIMEOUT: Duration = Duration::from_secs(300);
+/// rusqlite's default busy timeout, restored once migrations are done.
+const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         version: "0001_initial_reset",
-        apply: migration_0001_initial_reset,
+        apply: MigrationFn::Legacy(migration_0001_initial_reset),
     },
     Migration {
         version: "0002_drop_legacy_events",
-        apply: migration_0002_drop_legacy_events,
+        apply: MigrationFn::Legacy(migration_0002_drop_legacy_events),
     },
     Migration {
         version: "0003_message_source_model",
-        apply: migration_0003_message_source_model,
+        apply: MigrationFn::Legacy(migration_0003_message_source_model),
     },
     Migration {
         version: "0004_add_session_kind",
-        apply: migration_0004_add_session_kind,
+        apply: MigrationFn::Legacy(migration_0004_add_session_kind),
     },
     Migration {
         version: "0005_add_scheduler_and_knowledge_tables",
-        apply: migration_0005_add_scheduler_and_knowledge_tables,
+        apply: MigrationFn::Legacy(migration_0005_add_scheduler_and_knowledge_tables),
     },
     Migration {
         version: "0006_add_knowledge_fts5",
-        apply: migration_0006_add_knowledge_fts5,
+        apply: MigrationFn::Legacy(migration_0006_add_knowledge_fts5),
     },
     Migration {
         version: "0007_intent_session_id_index",
-        apply: migration_0007_intent_session_id_index,
+        apply: MigrationFn::Legacy(migration_0007_intent_session_id_index),
     },
     Migration {
         version: "0008_remote_session_bookmarks",
-        apply: migration_0008_remote_session_bookmarks,
+        apply: MigrationFn::Legacy(migration_0008_remote_session_bookmarks),
     },
     Migration {
         version: "0009_sessions_browse_and_search_indexes",
-        apply: migration_0009_sessions_browse_and_search_indexes,
+        apply: MigrationFn::Legacy(migration_0009_sessions_browse_and_search_indexes),
     },
     Migration {
         version: "0010_profile_bindings",
-        apply: migration_0010_profile_bindings,
+        apply: MigrationFn::Legacy(migration_0010_profile_bindings),
     },
     Migration {
         version: "0011_session_runtime_bindings",
-        apply: migration_0011_session_runtime_bindings,
+        apply: MigrationFn::Legacy(migration_0011_session_runtime_bindings),
     },
     Migration {
         version: "0012_task_and_intent_revisions",
-        apply: migration_0012_task_and_intent_revisions,
+        apply: MigrationFn::Legacy(migration_0012_task_and_intent_revisions),
     },
     Migration {
         version: "0013_session_provider_locks",
-        apply: migration_0013_session_provider_locks,
+        apply: MigrationFn::Legacy(migration_0013_session_provider_locks),
     },
     Migration {
         version: "0014_session_control",
-        apply: migration_0014_session_control,
+        apply: MigrationFn::Legacy(migration_0014_session_control),
     },
     Migration {
         version: "0015_event_source_identity",
-        apply: migration_0015_event_source_identity,
+        apply: MigrationFn::Legacy(migration_0015_event_source_identity),
     },
     Migration {
         version: "0016_remote_sync_progress",
-        apply: migration_0016_remote_sync_progress,
+        apply: MigrationFn::Legacy(migration_0016_remote_sync_progress),
     },
     Migration {
         version: "0017_delegate_assignments",
-        apply: migration_0017_delegate_assignments,
+        apply: MigrationFn::Legacy(migration_0017_delegate_assignments),
     },
     Migration {
         version: "0018_dotagents_task_state",
-        apply: migration_0018_dotagents_task_state,
+        apply: MigrationFn::Legacy(migration_0018_dotagents_task_state),
     },
     Migration {
         version: "0019_dotagents_memory_source",
-        apply: migration_0019_dotagents_memory_source,
+        apply: MigrationFn::Legacy(migration_0019_dotagents_memory_source),
     },
     Migration {
         version: "0020_dotagents_automation_bindings",
-        apply: migration_0020_dotagents_automation_bindings,
+        apply: MigrationFn::Legacy(migration_0020_dotagents_automation_bindings),
     },
     Migration {
         version: "0021_normalize_session_cwd_slashes",
-        apply: migration_0021_normalize_session_cwd_slashes,
+        apply: MigrationFn::Legacy(migration_0021_normalize_session_cwd_slashes),
     },
     Migration {
         version: "0022_session_lifecycle",
-        apply: migration_0022_session_lifecycle,
+        apply: MigrationFn::Legacy(migration_0022_session_lifecycle),
     },
     Migration {
         version: "0023_session_pins",
-        apply: migration_0023_session_pins,
+        apply: MigrationFn::Legacy(migration_0023_session_pins),
     },
     Migration {
         version: "0024_event_journal_session_seq",
-        apply: migration_0024_event_journal_session_seq,
+        apply: MigrationFn::Legacy(migration_0024_event_journal_session_seq),
     },
     Migration {
         version: "0022_worktree_workspaces",
-        apply: migration_0022_worktree_workspaces,
+        apply: MigrationFn::Legacy(migration_0022_worktree_workspaces),
     },
     Migration {
         version: "0023_revert_workspace_provenance",
-        apply: migration_0023_revert_workspace_provenance,
+        apply: MigrationFn::Legacy(migration_0023_revert_workspace_provenance),
     },
     Migration {
         version: "0024_delegation_isolation",
-        apply: migration_0024_delegation_isolation,
+        apply: MigrationFn::Legacy(migration_0024_delegation_isolation),
     },
     Migration {
         version: "0025_workspace_archival",
-        apply: migration_0025_workspace_archival,
+        apply: MigrationFn::Legacy(migration_0025_workspace_archival),
     },
     Migration {
         version: "0026_pending_fork_isolation",
-        apply: migration_0026_pending_fork_isolation,
+        apply: MigrationFn::Legacy(migration_0026_pending_fork_isolation),
     },
     Migration {
         version: "0027_workspace_provisioning_intent",
-        apply: migration_0027_workspace_provisioning_intent,
+        apply: MigrationFn::Legacy(migration_0027_workspace_provisioning_intent),
     },
     Migration {
         version: "0028_workspace_result_captured_head",
-        apply: migration_0028_workspace_result_captured_head,
+        apply: MigrationFn::Legacy(migration_0028_workspace_result_captured_head),
     },
     Migration {
         version: "0029_workspace_source_cwd",
-        apply: migration_0029_workspace_source_cwd,
+        apply: MigrationFn::Legacy(migration_0029_workspace_source_cwd),
     },
     Migration {
         version: "0030_workspace_handoff",
-        apply: migration_0030_workspace_handoff,
+        apply: MigrationFn::Legacy(migration_0030_workspace_handoff),
     },
     Migration {
         version: "0031_workspace_handoff_keeps_marker",
-        apply: migration_0031_workspace_handoff_keeps_marker,
+        apply: MigrationFn::Legacy(migration_0031_workspace_handoff_keeps_marker),
     },
     Migration {
         version: "0032_event_journal_run_lifecycle_index",
-        apply: migration_0032_event_journal_run_lifecycle_index,
+        apply: MigrationFn::Legacy(migration_0032_event_journal_run_lifecycle_index),
     },
     Migration {
         version: "0033_event_journal_history_epoch",
-        apply: migration_0033_event_journal_history_epoch,
+        apply: MigrationFn::Legacy(migration_0033_event_journal_history_epoch),
     },
     Migration {
         version: "0034_remote_session_coverage",
-        apply: migration_0034_remote_session_coverage,
+        apply: MigrationFn::Legacy(migration_0034_remote_session_coverage),
     },
     Migration {
         version: "0035_knowledge_junction_tables",
-        apply: migration_0035_knowledge_junction_tables,
+        apply: MigrationFn::Legacy(migration_0035_knowledge_junction_tables),
     },
     Migration {
         version: "0036_revert_restore_failed",
-        apply: migration_0036_revert_restore_failed,
+        apply: MigrationFn::Legacy(migration_0036_revert_restore_failed),
     },
     Migration {
         version: "0037_session_message_read_indexes",
-        apply: migration_0037_session_message_read_indexes,
+        apply: MigrationFn::Legacy(migration_0037_session_message_read_indexes),
     },
     Migration {
         version: "0038_remote_bookmark_fork_origin",
-        apply: migration_0038_remote_bookmark_fork_origin,
+        apply: MigrationFn::Legacy(migration_0038_remote_bookmark_fork_origin),
     },
     Migration {
         version: "0039_delegation_origin",
-        apply: migration_0039_delegation_origin,
+        apply: MigrationFn::Legacy(migration_0039_delegation_origin),
     },
     Migration {
         version: "0040_peer_session_origin",
-        apply: migration_0040_peer_session_origin,
+        apply: MigrationFn::Legacy(migration_0040_peer_session_origin),
     },
     Migration {
         version: "0041_session_todo_plans",
-        apply: migration_0041_session_todo_plans,
+        apply: MigrationFn::Legacy(migration_0041_session_todo_plans),
     },
     Migration {
         version: "0042_workspace_result_publisher",
-        apply: migration_0042_workspace_result_publisher,
+        apply: MigrationFn::Legacy(migration_0042_workspace_result_publisher),
+    },
+    Migration {
+        version: "0043_remove_deleted_session_leftovers",
+        apply: MigrationFn::Atomic(migration_0043_remove_deleted_session_leftovers),
+    },
+    Migration {
+        version: "0044_event_journal_rekey",
+        apply: MigrationFn::Atomic(migration_0044_event_journal_rekey),
+    },
+    Migration {
+        version: "0046_sessions_fts_rebuild",
+        apply: MigrationFn::Atomic(migration_0046_sessions_fts_rebuild),
     },
 ];
+
+/// Remove the journal events and per-session state that sessions deleted in the
+/// past left behind (`session-deletion` / "Leftovers of earlier deletions are
+/// removed once").
+///
+/// An id qualifies when it has no `sessions` row and no remote bookmark and no
+/// journal event of it was relayed from another node (`source_node_id` set).
+/// Relayed events of an id without a bookmark are kept: planning did not
+/// establish that every relayed session in use has a bookmark. Runs before the
+/// journal rebuild so that does not copy rows it would then delete. No-op when
+/// nothing matches.
+fn migration_0043_remove_deleted_session_leftovers(
+    tx: &Transaction,
+) -> Result<(), rusqlite::Error> {
+    tx.execute_batch(
+        "CREATE TEMP TABLE _leftover_session_ids (session_id TEXT PRIMARY KEY);
+         INSERT OR IGNORE INTO _leftover_session_ids
+         SELECT id FROM (
+             SELECT session_id AS id FROM event_journal
+             UNION SELECT session_id FROM event_journal_history_epoch
+             UNION SELECT session_id FROM remote_session_sync
+             UNION SELECT session_id FROM remote_session_coverage
+             UNION SELECT session_id FROM remote_session_epoch
+             UNION SELECT session_id FROM profile_bindings
+         )
+         WHERE id NOT IN (SELECT public_id FROM sessions)
+           AND id NOT IN (SELECT session_id FROM remote_session_bookmarks)
+           AND id NOT IN (SELECT session_id FROM event_journal WHERE source_node_id IS NOT NULL);
+         DELETE FROM event_journal WHERE session_id IN (SELECT session_id FROM _leftover_session_ids);
+         DELETE FROM event_journal_history_epoch WHERE session_id IN (SELECT session_id FROM _leftover_session_ids);
+         DELETE FROM remote_session_sync WHERE session_id IN (SELECT session_id FROM _leftover_session_ids);
+         DELETE FROM remote_session_coverage WHERE session_id IN (SELECT session_id FROM _leftover_session_ids);
+         DELETE FROM remote_session_epoch WHERE session_id IN (SELECT session_id FROM _leftover_session_ids);
+         DELETE FROM profile_bindings WHERE session_id IN (SELECT session_id FROM _leftover_session_ids);
+         DROP TABLE _leftover_session_ids;",
+    )
+}
+
+/// Rebuild `event_journal` keyed by an integer session reference and with the
+/// global sequence as its rowid (design D3).
+///
+/// Legacy steps `0015`, `0024` and `0032` create indexes on
+/// `event_journal(session_id, ...)`, so a fresh database still builds the old
+/// table in `init_schema` and those steps, and this step converts it (an empty
+/// copy). `event_id` becomes the 16-byte UUID; an id that is not a canonical
+/// lowercase UUID is kept as text, which the reader returns unchanged.
+/// `sqlite_sequence` is seeded from the old counter so the numbers of deleted
+/// events are not issued again. No-op when `event_journal` already has
+/// `session_ref`.
+fn migration_0044_event_journal_rekey(tx: &Transaction) -> Result<(), rusqlite::Error> {
+    let rekeyed: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('event_journal') WHERE name = 'session_ref')",
+        [],
+        |row| row.get(0),
+    )?;
+    if rekeyed {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "CREATE TABLE journal_sessions (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             public_id TEXT NOT NULL UNIQUE
+         );
+         INSERT INTO journal_sessions (public_id)
+         SELECT DISTINCT session_id FROM event_journal ORDER BY session_id;
+
+         CREATE TABLE event_journal_new (
+             stream_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+             session_ref INTEGER NOT NULL REFERENCES journal_sessions(id) ON DELETE CASCADE,
+             session_seq INTEGER,
+             timestamp INTEGER NOT NULL,
+             origin TEXT NOT NULL DEFAULT 'local',
+             source_node TEXT,
+             source_node_id TEXT,
+             source_seq INTEGER,
+             kind TEXT NOT NULL,
+             event_id BLOB NOT NULL,
+             payload_json TEXT NOT NULL
+         );
+         INSERT INTO event_journal_new
+             (stream_seq, session_ref, session_seq, timestamp, origin, source_node,
+              source_node_id, source_seq, kind, event_id, payload_json)
+         SELECT e.stream_seq, j.id, e.session_seq, e.timestamp, e.origin, e.source_node,
+                e.source_node_id, e.source_seq, e.kind,
+                CASE WHEN length(e.event_id) = 36
+                          AND lower(e.event_id) = e.event_id
+                          AND unhex(replace(e.event_id, '-', '')) IS NOT NULL
+                          AND length(unhex(replace(e.event_id, '-', ''))) = 16
+                     THEN unhex(replace(e.event_id, '-', ''))
+                     ELSE e.event_id END,
+                e.payload_json
+         FROM event_journal e JOIN journal_sessions j ON j.public_id = e.session_id
+         ORDER BY e.stream_seq;
+
+         DROP TABLE event_journal;
+         ALTER TABLE event_journal_new RENAME TO event_journal;
+
+         INSERT INTO sqlite_sequence (name, seq)
+         SELECT 'event_journal', 0
+         WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'event_journal');
+         UPDATE sqlite_sequence
+         SET seq = MAX(seq, COALESCE((SELECT next_seq - 1 FROM event_journal_seq WHERE id = 1), 0))
+         WHERE name = 'event_journal';
+         DROP TABLE IF EXISTS event_journal_seq;
+
+         CREATE INDEX idx_event_journal_session_seq
+             ON event_journal(session_ref, stream_seq);
+         CREATE UNIQUE INDEX idx_event_journal_session_order
+             ON event_journal(session_ref, session_seq)
+             WHERE session_seq IS NOT NULL AND source_node_id IS NULL;
+         CREATE INDEX idx_event_journal_relayed_order
+             ON event_journal(session_ref, session_seq)
+             WHERE session_seq IS NOT NULL AND source_node_id IS NOT NULL;
+         CREATE UNIQUE INDEX idx_event_journal_source_identity
+             ON event_journal(session_ref, source_node_id, source_seq)
+             WHERE source_node_id IS NOT NULL AND source_seq IS NOT NULL;
+         CREATE INDEX idx_event_journal_run_lifecycle
+             ON event_journal(session_ref, stream_seq)
+             WHERE kind IN ('run_started', 'run_completed');
+         CREATE INDEX idx_event_journal_request_end
+             ON event_journal(session_ref, stream_seq)
+             WHERE kind = 'llm_request_end';
+         CREATE INDEX idx_event_journal_provider_changed
+             ON event_journal(session_ref, stream_seq)
+             WHERE kind = 'provider_changed';",
+    )
+}
+
+/// Rebuild the session search index so it follows renames, moves and deletes
+/// (design D6). The old index was contentless without `contentless_delete`,
+/// and its triggers issued `'delete'` without the old column values, which
+/// removes nothing: renamed and deleted sessions stayed searchable, and a new
+/// session reusing a deleted rowid inherited its text. The table and triggers
+/// are dropped, recreated from `schema::SESSIONS_FTS_DDL` and repopulated.
+/// No-op when the index already is `contentless_delete`.
+fn migration_0046_sessions_fts_rebuild(tx: &Transaction) -> Result<(), rusqlite::Error> {
+    let current: Option<String> = tx
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions_fts'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if current.is_some_and(|sql| sql.contains("contentless_delete")) {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "DROP TRIGGER IF EXISTS sessions_ai;
+         DROP TRIGGER IF EXISTS sessions_au;
+         DROP TRIGGER IF EXISTS sessions_ad;
+         DROP TABLE IF EXISTS sessions_fts;",
+    )?;
+    tx.execute_batch(schema::SESSIONS_FTS_DDL)?;
+    tx.execute_batch(
+        "INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
+         SELECT s.id, s.public_id, COALESCE(s.name, ''), COALESCE(s.cwd, ''),
+                COALESCE((SELECT i.summary FROM intent_snapshots i
+                          WHERE i.session_id = s.id ORDER BY i.id ASC LIMIT 1), '')
+         FROM sessions s;",
+    )
+}
 
 /// Record which delegation published each retained result, so a result
 /// published by a delegation that ran by handoff is accepted on that run's
@@ -473,9 +681,13 @@ fn migration_0029_workspace_source_cwd(conn: &mut Connection) -> Result<(), rusq
     schema::ensure_workspace_source_cwd(conn)
 }
 
+/// `CREATE TABLE IF NOT EXISTS` so a database whose upgrade stopped between this
+/// step and its `schema_migrations` record opens again. This is the one
+/// released migration edited by `overhaul-sqlite-session-storage` (design D2,
+/// approved by the user); the resulting schema is unchanged.
 fn migration_0026_pending_fork_isolation(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
-        "CREATE TABLE session_fork_isolation_intents (\n            session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,\n            intent_json TEXT NOT NULL\n        );",
+        "CREATE TABLE IF NOT EXISTS session_fork_isolation_intents (\n            session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,\n            intent_json TEXT NOT NULL\n        );",
     )
 }
 
@@ -801,6 +1013,27 @@ fn migration_0017_delegate_assignments(conn: &mut Connection) -> Result<(), rusq
 }
 
 pub(super) fn apply_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
+    apply_migration_list(conn, MIGRATIONS)
+}
+
+/// Applies `migrations` in order (design D2).
+///
+/// The busy timeout is raised to 300 s for the duration and restored to 5 s
+/// afterwards, also when a step fails.
+pub(super) fn apply_migration_list(
+    conn: &mut Connection,
+    migrations: &[Migration],
+) -> Result<(), rusqlite::Error> {
+    conn.busy_timeout(MIGRATION_BUSY_TIMEOUT)?;
+    let result = run_migration_list(conn, migrations);
+    let restored = conn.busy_timeout(DEFAULT_BUSY_TIMEOUT);
+    result.and(restored)
+}
+
+fn run_migration_list(
+    conn: &mut Connection,
+    migrations: &[Migration],
+) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         r#"
             CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -810,23 +1043,55 @@ pub(super) fn apply_migrations(conn: &mut Connection) -> Result<(), rusqlite::Er
         "#,
     )?;
 
-    let applied = load_applied_migrations(conn)?;
-
-    for migration in MIGRATIONS {
-        if applied.contains(migration.version) {
-            continue;
+    for migration in migrations {
+        match migration.apply {
+            MigrationFn::Atomic(apply) => {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                // Re-read inside the write lock: the loser of a race sees the
+                // step as done.
+                if is_applied(&tx, migration.version)? {
+                    continue;
+                }
+                apply(&tx)?;
+                record_migration(&tx, migration.version)?;
+                tx.commit()?;
+            }
+            MigrationFn::Legacy(apply) => {
+                // Re-read before each step to narrow the race with another
+                // process that is upgrading the same file.
+                if is_applied(conn, migration.version)? {
+                    continue;
+                }
+                if let Err(err) = apply(conn) {
+                    // A step that raced with another process can fail on the
+                    // objects the winner just created. If the winner has
+                    // recorded it, the step is done.
+                    if is_applied(conn, migration.version).unwrap_or(false) {
+                        continue;
+                    }
+                    return Err(err);
+                }
+                record_migration(conn, migration.version)?;
+            }
         }
-
-        (migration.apply)(conn)?;
-        conn.execute(
-            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-            params![
-                migration.version,
-                OffsetDateTime::now_utc().unix_timestamp()
-            ],
-        )?;
     }
 
+    Ok(())
+}
+
+fn is_applied(conn: &Connection, version: &str) -> Result<bool, rusqlite::Error> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?1)",
+        [version],
+        |row| row.get(0),
+    )
+}
+
+fn record_migration(conn: &Connection, version: &str) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+        params![version, OffsetDateTime::now_utc().unix_timestamp()],
+    )?;
     Ok(())
 }
 
@@ -840,12 +1105,6 @@ fn migration_0016_remote_sync_progress(conn: &mut Connection) -> Result<(), rusq
             PRIMARY KEY (session_id, source_node_id)
         );",
     )
-}
-
-fn load_applied_migrations(conn: &Connection) -> Result<HashSet<String>, rusqlite::Error> {
-    let mut stmt = conn.prepare("SELECT version FROM schema_migrations")?;
-    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-    rows.collect()
 }
 
 fn migration_0001_initial_reset(conn: &mut Connection) -> Result<(), rusqlite::Error> {
