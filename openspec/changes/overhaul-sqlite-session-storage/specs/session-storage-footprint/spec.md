@@ -108,6 +108,21 @@ A session database written before shared content existed SHALL be converted in b
 - **WHEN** a message is added and an event is appended between two conversion steps
 - **THEN** both are present and unchanged after conversion completes
 
+### Requirement: Converted database is compacted once
+When content conversion has finished and there was something to convert, the database SHALL be compacted by one full `VACUUM`, recorded durably so that it runs once per database; it MAY run once more only if the process stops after the `VACUUM` and before its record is written. A failure SHALL NOT be fatal and SHALL NOT be recorded; it SHALL be logged with its duration and tried again later, never in a loop without pause. A successful run SHALL log the size before and after and the duration.
+
+#### Scenario: Converted database is compacted once
+- **WHEN** conversion of a database finishes with free pages left and maintenance continues, and maintenance is then run again and the database is reopened
+- **THEN** exactly one `VACUUM` runs after the last conversion step, the database has fewer pages than before it and no free pages, every session reads back unchanged, and no further `VACUUM` runs
+
+#### Scenario: Fresh database skips the compaction
+- **WHEN** maintenance runs on a database whose conversion targets are 0
+- **THEN** the compaction is recorded as done and no `VACUUM` runs
+
+#### Scenario: Failed compaction is retried
+- **WHEN** the `VACUUM` after conversion fails because another connection holds the write lock
+- **THEN** the database is unchanged and the compaction is not recorded, the background task does not try again within its pause, and a later maintenance run or open that finds the lock gone runs the `VACUUM` once
+
 ### Requirement: Freed space is returned to the file system
 Space freed by deleting sessions, by rewinding and by upgrading SHALL be returned to the file system in bounded steps without user action. A database created by an earlier version SHALL gain this behaviour after it is upgraded.
 

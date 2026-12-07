@@ -11849,6 +11849,179 @@ mod maintenance_tests {
         drop(open(&path).await);
         assert_eq!(schema_version(&path), opened, "no VACUUM on a later open");
     }
+
+    /// A file database whose rows are in the previous version's shape (so
+    /// conversion has work), with no background task.
+    async fn unconverted_file_database(path: &Path) -> (SqliteStorage, Vec<String>) {
+        let storage = open(path).await;
+        let session = fill(&storage, 3).await;
+        let sessions = vec![session];
+        demote(&storage, &sessions).await;
+        (storage, sessions)
+    }
+
+    /// Steps until both conversion cursors have reached their targets, but
+    /// not past it: the next step is the post-conversion `VACUUM`.
+    async fn convert_only(storage: &SqliteStorage) {
+        while state(storage, "parts_done") < state(storage, "parts_target")
+            || state(storage, "events_done") < state(storage, "events_target")
+        {
+            storage.maintenance_step().await.unwrap();
+        }
+    }
+
+    /// `PRAGMA optimize` can raise the schema cookie too (it may run
+    /// `ANALYZE`); marking it as just run keeps the cookie a signal of
+    /// `VACUUM` only.
+    fn suppress_optimize(storage: &SqliteStorage) {
+        *storage.maintenance.shared.last_optimize().lock() = Some(std::time::Instant::now());
+    }
+
+    fn compacted(storage: &SqliteStorage) -> Option<i64> {
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        conn.query_row(
+            "SELECT value FROM storage_maintenance WHERE key = 'compacted_after_conversion'",
+            [],
+            |r| r.get(0),
+        )
+        .ok()
+    }
+
+    /// The full `VACUUM` after conversion runs once, shrinks the database,
+    /// and runs no more: not in later steps, not after a reopen.
+    #[tokio::test]
+    async fn converted_database_is_compacted_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.db");
+        let (storage, sessions) = unconverted_file_database(&path).await;
+        let expected = snapshot(&storage, &sessions).await;
+
+        convert_only(&storage).await;
+        suppress_optimize(&storage);
+        let pages = pragma(&storage, "page_count");
+        let free = pragma(&storage, "freelist_count");
+        assert!(free > 0, "conversion left free pages");
+        let version = schema_version(&path);
+
+        storage.maintenance_step().await.unwrap();
+        assert_eq!(compacted(&storage), Some(1));
+        assert!(
+            schema_version(&path) > version,
+            "a VACUUM ran (it raises the schema cookie)"
+        );
+        assert!(
+            pragma(&storage, "page_count") < pages,
+            "page count dropped from {pages}"
+        );
+        assert_eq!(pragma(&storage, "freelist_count"), 0);
+        assert_eq!(pragma(&storage, "auto_vacuum"), 2, "mode is kept");
+        assert_eq!(snapshot(&storage, &sessions).await, expected);
+        assert_consistent(&storage).await;
+
+        let done = schema_version(&path);
+        storage.run_maintenance_to_completion().await.unwrap();
+        assert_eq!(schema_version(&path), done, "no second VACUUM");
+        drop(storage);
+        let storage = open(&path).await;
+        suppress_optimize(&storage);
+        storage.run_maintenance_to_completion().await.unwrap();
+        assert_eq!(schema_version(&path), done, "no VACUUM after a reopen");
+        assert_eq!(compacted(&storage), Some(1));
+    }
+
+    /// A database with nothing to convert is marked done without a `VACUUM`.
+    #[tokio::test]
+    async fn fresh_database_skips_the_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.db");
+        let storage = open(&path).await;
+        let session = new_session_id(&storage).await;
+        storage
+            .add_message(&session, prompt_message(&session, "p", "hello", 1))
+            .await
+            .unwrap();
+        assert_eq!(state(&storage, "parts_target"), 0);
+        assert_eq!(state(&storage, "events_target"), 0);
+        assert_eq!(compacted(&storage), None);
+        suppress_optimize(&storage);
+        let version = schema_version(&path);
+
+        storage.run_maintenance_to_completion().await.unwrap();
+        assert_eq!(compacted(&storage), Some(1), "marked done");
+        assert_eq!(schema_version(&path), version, "no VACUUM ran");
+    }
+
+    /// Holds the write lock of the file on another connection so that a
+    /// `VACUUM` of `storage` fails with `SQLITE_BUSY`.
+    fn block_writes(storage: &SqliteStorage, path: &Path) -> Connection {
+        storage
+            .conn_for_test()
+            .lock()
+            .busy_timeout(Duration::from_millis(100))
+            .unwrap();
+        let blocker = Connection::open(path).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        blocker
+    }
+
+    /// A failed `VACUUM` is not fatal and is not recorded; the background
+    /// task does not try again within its pause, an explicit run does.
+    #[tokio::test]
+    async fn failed_compaction_is_not_fatal_and_is_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.db");
+        let (storage, sessions) = unconverted_file_database(&path).await;
+        let expected = snapshot(&storage, &sessions).await;
+        convert_only(&storage).await;
+        suppress_optimize(&storage);
+        let pages = pragma(&storage, "page_count");
+        let version = schema_version(&path);
+
+        let blocker = block_writes(&storage, &path);
+        // The step may report the busy database from its later work; what
+        // counts is that the database is as it was and the key is unset.
+        let _ = storage.maintenance_step().await;
+        assert_eq!(compacted(&storage), None, "a failed VACUUM is not recorded");
+        assert_eq!(schema_version(&path), version);
+        assert_eq!(pragma(&storage, "page_count"), pages);
+        blocker.execute_batch("ROLLBACK;").unwrap();
+        drop(blocker);
+
+        // The lock is gone, but the pause of the step function still holds.
+        storage.maintenance_step().await.unwrap();
+        assert_eq!(compacted(&storage), None, "no hot retry within the pause");
+        assert_eq!(schema_version(&path), version);
+
+        // An explicit run retries at once.
+        storage.run_maintenance_to_completion().await.unwrap();
+        assert_eq!(compacted(&storage), Some(1));
+        assert!(schema_version(&path) > version);
+        assert!(pragma(&storage, "page_count") < pages);
+        assert_eq!(snapshot(&storage, &sessions).await, expected);
+        assert_consistent(&storage).await;
+    }
+
+    /// A failed `VACUUM` is tried again by the next open.
+    #[tokio::test]
+    async fn failed_compaction_is_retried_on_the_next_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.db");
+        let (storage, _) = unconverted_file_database(&path).await;
+        convert_only(&storage).await;
+        let blocker = block_writes(&storage, &path);
+        let _ = storage.maintenance_step().await;
+        assert_eq!(compacted(&storage), None);
+        blocker.execute_batch("ROLLBACK;").unwrap();
+        drop(blocker);
+        drop(storage);
+
+        let storage = open(&path).await;
+        let version = schema_version(&path);
+        storage.maintenance_step().await.unwrap();
+        assert_eq!(compacted(&storage), Some(1));
+        assert!(schema_version(&path) > version);
+    }
     /// Writes two databases for a manual run of the `storage_report` example
     /// (task 10.6) into `QMT_REPORT_DIR`: `before.db`, 500 tool calls of 51 KB
     /// as the previous version stored them (result in the part and in the

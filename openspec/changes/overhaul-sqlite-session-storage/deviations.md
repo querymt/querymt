@@ -71,3 +71,12 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: accepted. The intent of D8 (one spawn-and-lock helper instead of a copy in the knowledge store) is met: `with_conn` is a call of `with_conn_as`, the knowledge store calls `with_conn_as` with its own join-error mapping and keeps its message. No requirement concerns this helper. design.md D8 now names `blocking::with_conn_as`.
+
+## DEV-9: An idle conversion pass reads its cursor before taking the write lock
+- Ref: tasks.md 8.8; design D7 (`maintenance_step`: "does one bounded unit in one transaction")
+- Planned: not specified; `convert` opened `BEGIN IMMEDIATE` on every call, also when the cursor was already at its target.
+- Implemented: `convert` first reads `*_done` and `*_target` without a transaction and returns at once when nothing is left; only then does it open the transaction (and re-reads inside it). Behaviour with work left is unchanged.
+- Why: with the new compaction branch behind conversion, an idle step on a busy database failed at `BEGIN IMMEDIATE` before the compaction was tried, and every idle cycle took the write lock for nothing. Found by `failed_compaction_is_not_fatal_and_is_retried`.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. The early return needs no lock to be safe: `*_target` is fixed by the migration and `*_done` only grows, so `done >= target` read outside a transaction stays true, and a stale "work left" is caught by the re-read inside `BEGIN IMMEDIATE`, which still decides what is converted. A row is therefore still visited once and its update and the cursor advance are still one transaction (D7); only the no-op path changed. design.md D7 ("Compaction after conversion", last bullet) records it.

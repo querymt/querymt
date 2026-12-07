@@ -223,8 +223,14 @@ impl SqliteStorage {
                     conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
                 }
                 configure_journal_durability(&conn, &db_path)?;
+                let migrating = std::time::Instant::now();
                 apply_migrations(&mut conn)?;
                 if !in_memory {
+                    log::info!(
+                        "migrations of {} took {:?}",
+                        db_path.display(),
+                        migrating.elapsed()
+                    );
                     maintenance::adopt_incremental_vacuum(&conn, &db_path);
                 }
             }
@@ -251,12 +257,15 @@ impl SqliteStorage {
     /// conversion, else an incremental vacuum step.
     pub async fn maintenance_step(&self) -> SessionResult<MaintenanceState> {
         let shared = self.maintenance.shared.clone();
-        self.run_blocking(move |conn| maintenance::step(conn, shared.last_optimize()))
+        self.run_blocking(move |conn| maintenance::step(conn, &shared))
             .await
     }
 
-    /// Calls [`Self::maintenance_step`] until nothing is left.
+    /// Calls [`Self::maintenance_step`] until nothing is left. Being an
+    /// explicit request, it also retries a failed post-conversion `VACUUM`
+    /// at once instead of waiting out the background task's pause.
     pub async fn run_maintenance_to_completion(&self) -> SessionResult<()> {
+        self.maintenance.shared.clear_compact_failure();
         while self.maintenance_step().await? == MaintenanceState::Pending {}
         Ok(())
     }

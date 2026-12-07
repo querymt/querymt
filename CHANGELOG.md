@@ -35,8 +35,10 @@
   steps; sessions stay usable meanwhile. The first open after upgrading also
   switches the file to incremental vacuum with a one-time `VACUUM`, which needs
   free disk space of up to twice the database (a failure is logged and retried
-  on the next open); freed pages are then returned in steps, and the
-  write-ahead log is limited to 64 MiB. Twelve redundant indexes are dropped.
+  on the next open); once content conversion has finished a second one-time
+  full `VACUUM` compacts the converted database (same free-space need, blocks
+  the database while it runs, retried after a failure); freed pages are then
+  returned in steps, and the write-ahead log is limited to 64 MiB. Twelve redundant indexes are dropped.
   Deleting a session now also removes its journal, cost records
   (`llm_request_end` accounting events) included. See
   `docs/docs/agent/session-storage.md`.

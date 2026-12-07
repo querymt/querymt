@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use tokio::sync::Notify;
 
 use super::content_store;
@@ -36,6 +36,12 @@ const IDLE_SLEEP: Duration = Duration::from_secs(600);
 const RETRY_SLEEP: Duration = Duration::from_secs(60);
 /// `PRAGMA optimize` runs at most this often.
 const OPTIMIZE_EVERY: Duration = Duration::from_secs(3600);
+/// A failed post-conversion `VACUUM` is not tried again by the background
+/// task before this much time has passed (a later open tries it at once).
+const COMPACT_RETRY: Duration = Duration::from_secs(3600);
+/// Key in `storage_maintenance` that records the post-conversion `VACUUM`
+/// (value 1 once it ran, or was not needed).
+const COMPACTED_KEY: &str = "compacted_after_conversion";
 
 /// Result of one maintenance step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +57,8 @@ pub(super) struct Shared {
     notify: Notify,
     stop: AtomicBool,
     last_optimize: Mutex<Option<Instant>>,
+    /// When the post-conversion `VACUUM` last failed in this process.
+    compact_failed: Mutex<Option<Instant>>,
 }
 
 impl Shared {
@@ -59,7 +67,14 @@ impl Shared {
             notify: Notify::new(),
             stop: AtomicBool::new(false),
             last_optimize: Mutex::new(None),
+            compact_failed: Mutex::new(None),
         })
+    }
+
+    /// Forgets a failed post-conversion `VACUUM`, so the next step tries it
+    /// again (an explicit request to run maintenance to completion).
+    pub(super) fn clear_compact_failure(&self) {
+        *self.compact_failed.lock() = None;
     }
 
     /// Wakes the background task: a delete or rewind freed pages.
@@ -145,6 +160,11 @@ const EVENTS: Table = Table {
 fn convert(conn: &mut Connection, table: &Table) -> Result<bool, rusqlite::Error> {
     let done_key = format!("{}_done", table.prefix);
     let target_key = format!("{}_target", table.prefix);
+    // A table with nothing left must not take the write lock: every idle
+    // cycle passes here.
+    if state_value(conn, &done_key)? >= state_value(conn, &target_key)? {
+        return Ok(false);
+    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let done = state_value(&tx, &done_key)?;
     let target = state_value(&tx, &target_key)?;
@@ -200,15 +220,115 @@ fn free_pages(conn: &Connection) -> Result<i64, rusqlite::Error> {
     conn.query_row("PRAGMA freelist_count", [], |row| row.get(0))
 }
 
+/// Logical size of the database: pages in use plus free pages.
+fn database_bytes(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    let pages: i64 = conn.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+    let page_size: i64 = conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+    Ok(pages * page_size)
+}
+
+fn mark_compacted(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.prepare_cached(
+        "INSERT INTO storage_maintenance (key, value) VALUES (?1, 1) \
+         ON CONFLICT(key) DO UPDATE SET value = 1",
+    )?
+    .execute([COMPACTED_KEY])?;
+    Ok(())
+}
+
+/// The one-time full `VACUUM` after content conversion (design D7).
+///
+/// Incremental vacuum returns free pages but leaves half-empty B-tree pages:
+/// rows that shrank when their text moved into the content store keep their
+/// pages. A full `VACUUM` rebuilds every table and index compactly. It runs
+/// once, when both conversion cursors have reached their targets, and
+/// `storage_maintenance` records that it ran. A database with nothing to
+/// convert (both targets 0: a fresh one) and an in-memory database are marked
+/// done without running it.
+///
+/// It needs free disk space of up to twice the database and blocks the
+/// connection while it runs. A failure (busy, disk full) is a warning with the
+/// duration, is not an error, and leaves the key unset: the background task
+/// tries again after [`COMPACT_RETRY`], and every later open tries again.
+fn compact_once(conn: &Connection, shared: &Shared) -> Result<(), rusqlite::Error> {
+    let recorded: Option<i64> = conn
+        .query_row(
+            "SELECT value FROM storage_maintenance WHERE key = ?1",
+            [COMPACTED_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if recorded == Some(1) {
+        return Ok(());
+    }
+    let converted =
+        state_value(conn, "parts_target")? > 0 || state_value(conn, "events_target")? > 0;
+    let file: Option<String> = conn
+        .query_row(
+            "SELECT file FROM pragma_database_list WHERE name = 'main'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let file = file.unwrap_or_default();
+    if !converted || file.is_empty() {
+        return mark_compacted(conn);
+    }
+    if shared
+        .compact_failed
+        .lock()
+        .is_some_and(|at| at.elapsed() < COMPACT_RETRY)
+    {
+        return Ok(());
+    }
+
+    let before = database_bytes(conn)?;
+    let free_before = free_pages(conn)?;
+    log::info!(
+        "content conversion of {file} is finished; running a one-time VACUUM to compact it \
+         ({before} bytes, {free_before} free pages). It needs free disk space up to twice the \
+         database size and blocks the database until it ends."
+    );
+    let started = Instant::now();
+    match conn.execute_batch("VACUUM") {
+        Ok(()) => {
+            // The vacuumed copy sits in the log until it is checkpointed.
+            let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+            let after = database_bytes(conn)?;
+            log::info!(
+                "VACUUM of {file} after conversion took {:?}: {before} bytes before, {after} \
+                 bytes after",
+                started.elapsed()
+            );
+            mark_compacted(conn)
+        }
+        Err(err) => {
+            log::warn!(
+                "VACUUM of {file} after conversion failed after {:?}: {err}; the database stays \
+                 usable and the next maintenance cycle or open tries again",
+                started.elapsed()
+            );
+            *shared.compact_failed.lock() = Some(Instant::now());
+            Ok(())
+        }
+    }
+}
+
 /// One bounded unit of maintenance (design D7): a batch of part conversion,
-/// else a batch of event conversion, else an incremental vacuum step and, at
-/// most once an hour, `PRAGMA optimize`.
+/// else a batch of event conversion, else the one-time `VACUUM` after
+/// conversion, else an incremental vacuum step and, at most once an hour,
+/// `PRAGMA optimize`.
 pub(super) fn step(
     conn: &mut Connection,
-    last_optimize: &Mutex<Option<Instant>>,
+    shared: &Shared,
 ) -> Result<MaintenanceState, rusqlite::Error> {
-    if content_store::exists(conn)? && (convert(conn, &PARTS)? || convert(conn, &EVENTS)?) {
-        return Ok(MaintenanceState::Pending);
+    let last_optimize = shared.last_optimize();
+    if content_store::exists(conn)? {
+        if convert(conn, &PARTS)? || convert(conn, &EVENTS)? {
+            return Ok(MaintenanceState::Pending);
+        }
+        compact_once(conn, shared)?;
     }
 
     let free = free_pages(conn)?;
@@ -307,10 +427,8 @@ pub(super) fn spawn(
                 return;
             };
             let for_step = Arc::clone(&shared);
-            let outcome = super::blocking::with_conn_sqlite(&strong, move |conn| {
-                step(conn, for_step.last_optimize())
-            })
-            .await;
+            let outcome =
+                super::blocking::with_conn_sqlite(&strong, move |conn| step(conn, &for_step)).await;
             drop(strong);
             if shared.stop.load(Ordering::SeqCst) {
                 return;
