@@ -142,3 +142,12 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: accepted. `querymt-mobile-ffi`: user decision (the crate is unstable and CI does not build it). Python crates: `--no-deps` lints exactly the packages 9.1 names (`cargo tree -i querymt-remote` / `-i querymt-agent-runtime` list `querymt-agent`, `querymt-agent-py`, `querymt-agent-runtime`, `querymt-mobile-ffi`, `querymt-py`, `querymt-remote`); `qmt-google` and `qmt-deepseek` are dependencies, not dependents, so their pre-existing warnings are outside 9.1 and outside decision (a), which covers the packages 9.1 checks. The Python 3.10+ interpreter is an environment requirement of PyO3, not a code change. tasks.md 9.1 records both exceptions.
+
+## DEV-17: Hosted meshes were offered `Leave mesh`; status scopes now carry a `role`
+- Ref: design.md D8; spec desktop-mesh-page / Leave mesh; spec mesh-invite-acp / Leave a joined mesh
+- Planned: the status area lists the meshes the user joined, with `Leave mesh`; a hosted mesh has no Leave command (D8).
+- Implemented (found in the whole-change review): creating an invite stores the hosted mesh as an Active entry (`upsert_hosted_mesh`), so `querymt/mesh/status` listed it as an `iroh` scope and the app showed "Joined <name>" with a `Leave mesh` that the agent answers with `left: false`. The store test stood in for a hosted mesh with `kind: "hosted"`, a shape the agent never sends. Fixed: `MeshScopeInfo` gains an optional `role` (`member`, `host`, `both`, read from the mesh state store; omitted when unknown), and `joined_meshes` keeps only `member` scopes (every `iroh` scope when an older agent sends no role). Tests: `leaving_one_mesh_keeps_the_other` asserts the roles; `leaving_sends_the_mesh_id_and_rereads` uses the real shapes (hosted, both, lan).
+- Why: D8 and the spec only list joined meshes; the agent contract had no way to tell them apart.
+- Contradicts a requirement or design decision: no (the change follows D8; the new field is additive)
+- Status: resolved
+- Ruling: resolved. Code now follows D8; design.md D8, proposal.md (wire shapes) and knowledge/agent-connection.md record the `role` field.

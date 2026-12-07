@@ -38,7 +38,8 @@ impl QmtApp {
         if !std::mem::take(&mut self.invite_form) {
             return false;
         }
-        if let Some(agent) = self.store.read(cx).primary_agent() {
+        let agent = self.invite_agent.take();
+        if let Some(agent) = agent.or_else(|| self.store.read(cx).primary_agent()) {
             self.store.update(cx, |s, cx| {
                 s.dismiss_invite(&agent, cx);
                 s.clear_invite_error(&agent, cx);
@@ -57,7 +58,10 @@ impl QmtApp {
         }
         let p = *palette(cx);
         let store = self.store.read(cx);
-        let agent = store.primary_agent()?;
+        let agent = self
+            .invite_agent
+            .clone()
+            .or_else(|| store.primary_agent())?;
         let creating = store.is_pending(&agent, "invite");
         let rt = store.runtime(&agent);
         let url = rt.and_then(|rt| rt.last_invite.clone());

@@ -212,7 +212,9 @@ MeshNotRunning, TimedOut, Other(message)}`.
   `refresh_extras`; `querymt/mesh/joined` re-reads the mesh too (`mesh_live.rs`), so the
   Machines list fills without a manual refresh.
 - **Leave**: `joined_meshes(agent)` lists the `iroh` scopes of `MeshStatus::scopes`
-  (`querymt/mesh/status` `scopes: [{ kind, id }]`); `can_leave_mesh` is true only when
+  (`querymt/mesh/status` `scopes: [{ kind, id, role? }]`) whose `role` is `member`; a
+  mesh this agent hosts (`host`, `both`: creating an invite makes one) cannot be left and
+  is not listed. An agent that sends no `role` gets every `iroh` scope. `can_leave_mesh` is true only when
   `querymt/mesh/leave` is advertised (an **older agent** gets no `Leave mesh`).
   `leave_mesh(agent, mesh_id)` sends `_querymt/mesh/leave` `{ mesh_id }` and re-reads; a
   failure goes to `action_error` and the mesh stays.

@@ -521,6 +521,9 @@ pub struct MeshScope {
     pub id: String,
     /// A name the agent gave it, when it did.
     pub name: Option<String>,
+    /// This agent's part in it (`member`, `host` or `both`), when the agent
+    /// says: only a `member` mesh can be left.
+    pub role: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -6085,6 +6088,7 @@ async fn load_extras(
                                     kind: text(s, "kind")?,
                                     id: text(s, "id")?,
                                     name: text(s, "name").or_else(|| text(s, "mesh_name")),
+                                    role: text(s, "role"),
                                 })
                             })
                             .collect(),

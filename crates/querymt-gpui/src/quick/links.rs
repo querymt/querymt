@@ -36,7 +36,9 @@ pub(crate) fn attach(signals: Sender<Signal>) {
 
 /// `link` as it may be logged: scheme and path prefix, never the token.
 pub(crate) fn redacted(link: &str) -> String {
+    // A query or fragment may carry the token too: never log past them.
     let link = link.trim();
+    let link = link.split(['?', '#']).next().unwrap_or("");
     match link.strip_prefix("qmt://") {
         Some(rest) => {
             let mut parts = rest.splitn(3, '/');
@@ -63,5 +65,7 @@ mod tests {
         assert_eq!(redacted("qmt://something/else"), "qmt://something/else/…");
         assert_eq!(redacted("https://example.com/x?t=1"), "<not a qmt link>");
         assert!(!redacted("qmt://mesh/join/SECRETTOKEN123").contains("SECRET"));
+        assert!(!redacted("qmt://mesh/join?t=SECRETTOKEN123").contains("SECRET"));
+        assert!(!redacted("qmt://mesh#SECRETTOKEN123").contains("SECRET"));
     }
 }

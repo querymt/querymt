@@ -144,7 +144,10 @@ impl QmtApp {
             }
         });
         self.go(Page::Mesh, cx);
-        if !inviter.is_empty() {
+        // The Mesh page shows the primary agent: open the inviter only on the
+        // agent that joined, never on another one's machine list.
+        let same_agent = self.store.read(cx).primary_agent().as_deref() == Some(agent.as_str());
+        if !inviter.is_empty() && same_agent {
             self.sharing.open_machine(&inviter);
         }
         cx.notify();
@@ -180,7 +183,12 @@ impl QmtApp {
             .and_then(|rt| rt.mesh.as_ref())
             .and_then(|m| m.hostname.clone());
         #[cfg(not(target_family = "wasm"))]
-        let restart_failure = store.mesh_restart().and_then(|(_, failure)| failure);
+        // Only this flow's own restart: another agent's failed restart is not
+        // this join's business.
+        let restart_failure = store
+            .mesh_restart()
+            .filter(|(restart, _)| restart.agent == agent && stage == JoinStage::Restarting)
+            .and_then(|(_, failure)| failure);
         #[cfg(target_family = "wasm")]
         let restart_failure: Option<String> = None;
 

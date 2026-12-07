@@ -508,7 +508,10 @@ impl AgentsStore {
             cx.notify();
             return;
         };
-        flow.attempt += 1;
+        // Unique across flows: a reply or timeout of a closed dialog's join
+        // must not land on the next dialog's join.
+        static ATTEMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        flow.attempt = ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let attempt = flow.attempt;
         flow.stage = JoinStage::Connecting;
         cx.notify();
@@ -584,7 +587,9 @@ impl AgentsStore {
         rt.mesh
             .iter()
             .flat_map(|m| m.scopes.iter())
-            .filter(|s| s.kind == "iroh")
+            // A mesh this agent hosts (role `host` or `both`) cannot be left;
+            // an agent that sends no role lists every iroh scope.
+            .filter(|s| s.kind == "iroh" && s.role.as_deref().is_none_or(|r| r == "member"))
             .map(|s| {
                 let name = s
                     .name
@@ -918,6 +923,42 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_closed_dialogs_join_does_not_land_on_the_next_one(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        press_join(cx, &r);
+        let first = only(&r, "_querymt/mesh/join");
+        // Closed while connecting; later a new dialog joins another link.
+        r.store.update(cx, |s, cx| s.close_join(cx));
+        cx.executor().advance_clock(Duration::from_secs(10));
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('B'), studio());
+        press_join(cx, &r);
+        let _second = only(&r, "_querymt/mesh/join");
+        reply(
+            &r,
+            &first,
+            json!({ "joined": true, "mesh_id": "mesh-1", "mesh_name": "studio.local",
+                    "inviter_peer_id": "12D3KooWinviter0000", "already_joined": false }),
+        );
+        cx.run_until_parked();
+        assert_eq!(
+            stage(cx, &r),
+            JoinStage::Connecting,
+            "not the first join's answer"
+        );
+        // Nor its timeout (due 10 s before the second join's own).
+        cx.executor()
+            .advance_clock(JOIN_TIMEOUT - Duration::from_secs(5));
+        cx.run_until_parked();
+        assert_eq!(stage(cx, &r), JoinStage::Connecting);
+        cx.executor().advance_clock(Duration::from_secs(6));
+        cx.run_until_parked();
+        assert_eq!(stage(cx, &r), JoinStage::Failed(JoinFailure::TimedOut));
+    }
+
+    #[gpui_kit::test]
     fn joining_from_the_off_state_restarts_first(cx: &mut TestAppContext) {
         let r = rig(cx, "qmtcode --acp", &[], false);
         open(cx, &r, None);
@@ -1224,11 +1265,27 @@ mod tests {
                         kind: "iroh".into(),
                         id: "mesh-1".into(),
                         name: None,
+                        role: Some("member".into()),
                     },
+                    // As the agent lists them: a mesh it hosts (created by
+                    // an invite) or both hosts and joined is an iroh scope.
                     crate::store::MeshScope {
-                        kind: "hosted".into(),
+                        kind: "iroh".into(),
                         id: "own".into(),
                         name: None,
+                        role: Some("host".into()),
+                    },
+                    crate::store::MeshScope {
+                        kind: "iroh".into(),
+                        id: "both".into(),
+                        name: None,
+                        role: Some("both".into()),
+                    },
+                    crate::store::MeshScope {
+                        kind: "lan".into(),
+                        id: "lan".into(),
+                        name: None,
+                        role: None,
                     },
                 ],
                 ..Default::default()

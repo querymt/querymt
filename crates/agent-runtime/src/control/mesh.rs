@@ -8,6 +8,10 @@ use typeshare::typeshare;
 pub struct MeshScopeInfo {
     pub kind: String,
     pub id: String,
+    /// This agent's part in an iroh mesh: `member` (joined, can be left with
+    /// `querymt/mesh/leave`), `host` or `both`. Absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 #[typeshare]
@@ -242,9 +246,20 @@ pub async fn status(agent: &LocalAgentHandle) -> MeshStatusInfo {
                     crate::agent::remote::MeshScopeId::Lan { lan_id, .. } => MeshScopeInfo {
                         kind: "lan".to_string(),
                         id: lan_id,
+                        role: None,
                     },
                     crate::agent::remote::MeshScopeId::Iroh { mesh_id } => MeshScopeInfo {
                         kind: "iroh".to_string(),
+                        role: runtime.mesh_state_store().and_then(|store| {
+                            store.read().get(&mesh_id).map(|entry| {
+                                match entry.role {
+                                    crate::agent::remote::MeshLocalRole::Host => "host",
+                                    crate::agent::remote::MeshLocalRole::Member => "member",
+                                    crate::agent::remote::MeshLocalRole::Both => "both",
+                                }
+                                .to_string()
+                            })
+                        }),
                         id: mesh_id,
                     },
                 })
@@ -957,6 +972,23 @@ mod tests {
         assert_eq!(
             scopes(status(&agent).await),
             ["a:one", "b:two", "host:mine"]
+        );
+        // The status tells joined meshes (which can be left) from hosted ones.
+        let mut roles: Vec<_> = status(&agent)
+            .await
+            .scopes
+            .into_iter()
+            .filter(|s| s.kind == "iroh")
+            .map(|s| (s.id, s.role))
+            .collect();
+        roles.sort();
+        assert_eq!(
+            roles,
+            [
+                ("a:one".to_string(), Some("member".to_string())),
+                ("b:two".to_string(), Some("member".to_string())),
+                ("host:mine".to_string(), Some("host".to_string())),
+            ]
         );
 
         let left = leave(

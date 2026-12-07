@@ -345,10 +345,11 @@ Section "Install"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
 
   ; qmt:// invite links open the app (per user, for this scheme only).
+  ; `--` ends the options: a link with a stray quote cannot add any.
   WriteRegStr HKCU "Software\Classes\qmt" "" "URL:QueryMT invite link"
   WriteRegStr HKCU "Software\Classes\qmt" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\qmt\DefaultIcon" "" "$INSTDIR\${APP_EXE},0"
-  WriteRegStr HKCU "Software\Classes\qmt\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
+  WriteRegStr HKCU "Software\Classes\qmt\shell\open\command" "" '"$INSTDIR\${APP_EXE}" -- "%1"'
 
   ; Self-update: start the new version.
   ${If} $IsUpdate == 1

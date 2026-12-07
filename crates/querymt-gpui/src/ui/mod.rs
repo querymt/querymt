@@ -298,6 +298,9 @@ pub struct QmtApp {
     header_press_claimed: bool,
     /// The Invite dialog is open.
     invite_form: bool,
+    /// The agent the Invite dialog was opened for: it keeps showing and
+    /// acting on that agent even if another one becomes primary.
+    invite_agent: Option<String>,
     invite_ttl: &'static str,
     /// Join dialog: the link field, and the text it last showed (so a link
     /// that arrives from elsewhere is written into it once).
@@ -618,6 +621,7 @@ impl QmtApp {
             header_drag: false,
             header_press_claimed: false,
             invite_form: false,
+            invite_agent: None,
             invite_ttl: "24h",
             join_input,
             join_seen: String::new(),

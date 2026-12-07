@@ -160,7 +160,7 @@ impl MeshWorld {
         scopes
             .into_iter()
             .filter(|(id, _)| !self.left.contains(id))
-            .map(|(id, name)| json!({ "kind": "iroh", "id": id, "name": name }))
+            .map(|(id, name)| json!({ "kind": "iroh", "id": id, "name": name, "role": "member" }))
             .collect()
     }
 
@@ -742,7 +742,7 @@ mod tests {
         let status = ask(&mut world, "_querymt/mesh/status", json!({}));
         assert_eq!(
             status["scopes"][0],
-            json!({ "kind": "iroh", "id": "m1", "name": "studio" })
+            json!({ "kind": "iroh", "id": "m1", "name": "studio", "role": "member" })
         );
         // Not a member: nothing changes.
         let none = ask(

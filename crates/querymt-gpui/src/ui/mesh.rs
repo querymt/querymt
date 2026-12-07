@@ -999,6 +999,7 @@ impl QmtApp {
     pub(super) fn open_invite_dialog(&mut self, agent: &str, cx: &mut Context<Self>) {
         self.store.update(cx, |s, cx| s.dismiss_invite(agent, cx));
         self.invite_form = true;
+        self.invite_agent = Some(agent.to_owned());
         cx.notify();
     }
 
@@ -1015,6 +1016,7 @@ impl QmtApp {
             .update(cx, |s, cx| s.show_invite_link(agent, invite_id, cx))
         {
             self.invite_form = true;
+            self.invite_agent = Some(agent.to_owned());
             cx.notify();
         }
     }
@@ -1487,6 +1489,7 @@ mod tests {
                     kind: "iroh".into(),
                     id: "mesh-1".into(),
                     name: Some("studio".into()),
+                    role: Some("member".into()),
                 }];
                 s.rpc_for_test("test-agent")
             })
@@ -1532,6 +1535,7 @@ mod tests {
                     kind: "iroh".into(),
                     id: "mesh-1".into(),
                     name: Some("studio".into()),
+                    role: Some("member".into()),
                 }];
             })
         });

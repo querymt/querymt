@@ -137,6 +137,17 @@ mod cli_tests {
                 .link
                 .is_none()
         );
+        // The Windows handler runs `querymt-gpui.exe -- "%1"`: after `--`
+        // a link is only ever the link, and a link broken into several
+        // words by a stray quote cannot add options such as `--agent`.
+        let args =
+            CliArgs::try_parse_from(["querymt-gpui", "--", "qmt://mesh/join/ABCDEFGH"]).unwrap();
+        assert_eq!(args.link.as_deref(), Some("qmt://mesh/join/ABCDEFGH"));
+        assert!(args.agent.is_none());
+        assert!(
+            CliArgs::try_parse_from(["querymt-gpui", "--", "qmt://x", "--agent", "evil:3030"])
+                .is_err()
+        );
     }
 
     #[test]
