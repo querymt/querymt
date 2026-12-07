@@ -14,6 +14,10 @@
 //! open (their own log lines); content conversion; the `VACUUM` after
 //! conversion and the incremental vacuum; the digest after. The digests of
 //! the sample (the decoded history and events of each session) must be equal.
+//!
+//! The "before" digest reads through the current readers without migrations,
+//! so the copy must already have the re-keyed journal (`0044`, as the
+//! released databases do); a database from before `0044` fails in that phase.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};

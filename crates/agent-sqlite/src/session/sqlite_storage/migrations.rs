@@ -1245,6 +1245,12 @@ fn run_migration_list(
     for migration in migrations {
         match migration.apply {
             MigrationFn::Atomic(apply) => {
+                // A recorded step stays recorded: skip it without taking the
+                // write lock, so opening a current database never waits for
+                // another process's writes.
+                if is_applied(conn, migration.version)? {
+                    continue;
+                }
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 // Re-read inside the write lock: the loser of a race sees the
                 // step as done.

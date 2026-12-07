@@ -11,7 +11,8 @@
   session; the delete either removes everything or nothing. Recreating a
   session with a deleted id starts from an empty journal and a history epoch of
   0. Journal data that earlier deletions left behind is removed once, on
-  upgrade, for session ids that have no session and no relayed events.
+  upgrade, for session ids that have no session, no remote session bookmark
+  and no relayed events.
 
 - **BREAKING: dismissing a remote session removes this node's copy of it.**
   Removing a remote session bookmark deletes the relayed events, history epoch,
@@ -27,8 +28,8 @@
   copy of the database file taken before the upgrade; there is no down
   migration.
 
-- **Session database: large content is stored once, space is returned, and
-  deleting a session removes everything it owns.** Text of 256 bytes or more in
+- **Session database: large content is stored once and space is returned.**
+  Text of 256 bytes or more in
   stored message parts and journal events, and each stored tool definition, is
   kept once per database however many parts, events and forks contain it
   (`content_blobs`). Existing rows are converted in the background in bounded
@@ -38,10 +39,8 @@
   on the next open); once content conversion has finished a second one-time
   full `VACUUM` compacts the converted database (same free-space need, blocks
   the database while it runs, retried after a failure); freed pages are then
-  returned in steps, and the write-ahead log is limited to 64 MiB. Twelve redundant indexes are dropped.
-  Deleting a session now also removes its journal, cost records
-  (`llm_request_end` accounting events) included. See
-  `docs/docs/agent/session-storage.md`.
+  returned in steps, and the write-ahead log is limited to 64 MiB. Twelve
+  redundant indexes are dropped. See `docs/docs/agent/session-storage.md`.
 
 - **BREAKING (Rust API, `querymt-agent-core`): `EventJournal::max_session_seq`
   returns `SessionResult<i64>` instead of `i64`.** A failed read of the highest

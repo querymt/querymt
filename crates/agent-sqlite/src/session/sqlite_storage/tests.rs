@@ -7365,6 +7365,46 @@ async fn batch_fallback_appends_each_event_atomically_with_its_plan() {
 }
 
 #[tokio::test]
+async fn batch_stops_when_sqlite_rolls_back_the_whole_transaction() {
+    let (storage, session) = storage_with_session().await;
+    let journal: &dyn EventJournal = &storage;
+    let conn = storage.conn_for_test();
+    let count = |conn: &rusqlite::Connection| -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM event_journal", [], |r| r.get(0))
+            .unwrap()
+    };
+    let before = count(&conn.lock());
+    // The second insert of the batch rolls back the whole transaction, as
+    // disk-full or I/O errors can. The third would then fit again.
+    conn.lock()
+        .execute_batch(&format!(
+            "CREATE TRIGGER test_rollback_batch BEFORE INSERT ON event_journal \
+             WHEN (SELECT COUNT(*) FROM event_journal) > {before} \
+             BEGIN SELECT RAISE(ROLLBACK, 'test rollback'); END;"
+        ))
+        .unwrap();
+
+    let results = journal
+        .append_durable_batch(&[
+            new_durable(&session, AgentEventKind::Cancelled),
+            new_durable(&session, AgentEventKind::Cancelled),
+            new_durable(&session, AgentEventKind::Cancelled),
+        ])
+        .await;
+
+    assert_eq!(results.len(), 3);
+    assert!(
+        results.iter().all(Result::is_err),
+        "nothing of a rolled-back batch is reported stored: {results:?}"
+    );
+    assert_eq!(
+        count(&conn.lock()),
+        before,
+        "no event of the batch commits on its own after the rollback"
+    );
+}
+
+#[tokio::test]
 async fn view_store_reports_the_current_plans_of_the_asked_sessions_only() {
     let (storage, with_plan) = storage_with_session().await;
     let emptied = storage

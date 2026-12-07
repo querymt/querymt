@@ -1053,7 +1053,13 @@ fn insert_batch(
             savepoint.commit().map_err(session_db_error)?;
             Ok(inserted)
         })();
-        results.push(result);
+        match result {
+            // Some errors (disk full, I/O, `RAISE(ROLLBACK)`) make SQLite roll
+            // back the whole transaction. Nothing of the batch is stored then,
+            // and a further savepoint would start and commit on its own.
+            Err(err) if tx.is_autocommit() => return failed_batch_with(events.len(), err),
+            other => results.push(other),
+        }
     }
     match tx.commit() {
         Ok(()) => results,
@@ -1064,7 +1070,10 @@ fn insert_batch(
 /// Every event of a batch failed together with `err`; the first slot keeps the
 /// typed error and the others carry its rendered chain.
 fn failed_batch(count: usize, err: rusqlite::Error) -> Vec<SessionResult<DurableEvent>> {
-    let first = session_db_error(err);
+    failed_batch_with(count, session_db_error(err))
+}
+
+fn failed_batch_with(count: usize, first: SessionError) -> Vec<SessionResult<DurableEvent>> {
     let message = first.to_string();
     let mut first = Some(first);
     (0..count)
