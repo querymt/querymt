@@ -29,6 +29,8 @@
 //! [`resolve_many`] for callers that need the text), which take such a row
 //! exactly as stored. Every other row is in stored form.
 
+mod decode;
+
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
@@ -221,13 +223,28 @@ enum Slot {
 
 /// The `$.data` key that holds tool definitions, by the record's `type`.
 fn tool_key(root: &Value) -> Option<&'static str> {
-    match root.get("type").and_then(Value::as_str) {
+    root.get("type")
+        .and_then(Value::as_str)
+        .and_then(tool_key_of_tag)
+}
+
+/// The `$.data` key that holds tool definitions for the record type `tag`.
+fn tool_key_of_tag(tag: &str) -> Option<&'static str> {
+    match tag {
         // Parts are tagged with their variant name (`ToolBaseline`), events
         // with their snake_case tag (`tools_available`).
-        Some("ToolBaseline") | Some("tool_baseline") | Some("tools_available") => Some("tools"),
-        Some("ToolChange") | Some("tool_change") => Some("added"),
+        "ToolBaseline" | "tool_baseline" | "tools_available" => Some("tools"),
+        "ToolChange" | "tool_change" => Some("added"),
         _ => None,
     }
+}
+
+/// The type tag of a serialized record, read from the text: the adjacently
+/// tagged serde form puts it first. `None` when the text does not start with
+/// it, or when the tag holds an escape (its text is then not its value).
+fn record_tag(text: &str) -> Option<&str> {
+    let (tag, _) = text.strip_prefix("{\"type\":\"")?.split_once('"')?;
+    (!tag.contains('\\')).then_some(tag)
 }
 
 /// Cheap check on serialized text: tool records start with their type tag
@@ -249,11 +266,7 @@ fn is_tool_record(text: &str) -> bool {
 /// event. Reads the type tag, which the adjacently tagged serde form puts
 /// first.
 fn share_min_bytes(text: &str) -> usize {
-    let tag = text
-        .strip_prefix("{\"type\":\"")
-        .and_then(|rest| rest.split_once('"'))
-        .map(|(tag, _)| tag);
-    match tag {
+    match record_tag(text) {
         Some(tag) if PROJECTION_EVENTS.contains(&tag) => SHARE_ALWAYS_BYTES,
         _ => SHARE_MIN_BYTES,
     }
@@ -507,20 +520,128 @@ pub(super) fn resolve_many<'a>(
 }
 
 /// Like [`resolve_many`], but deserializes each row into `T` (a message part
-/// or an event kind). A row that held references is deserialized from the
-/// substituted value directly (design D4), so its (possibly very large)
-/// texts are not serialized and parsed again.
+/// or an event kind), with the same result.
+///
+/// A row that holds references is deserialized from its stored text in one
+/// pass, the content of each reference handed to `T` in place of the
+/// reference ([`decode::Decoder`]); the content of all rows is fetched with
+/// one query. A row the decoder cannot decode the same way as the reference
+/// path takes that path ([`resolve_rows`], then `from_value`), which also
+/// reports every error.
 pub(super) fn decode_rows<T: DeserializeOwned>(
     conn: &Connection,
     stored: &[(&str, bool)],
-) -> Result<Vec<Result<T, ContentError>>, rusqlite::Error> {
-    Ok(resolve_rows(conn, stored)?
-        .into_iter()
-        .map(|row| match row? {
-            Resolved::Stored(text) => serde_json::from_str(text).map_err(ContentError::Decode),
-            Resolved::Value(root) => serde_json::from_value(root).map_err(ContentError::Decode),
+) -> Result<DecodedRows<T>, rusqlite::Error> {
+    decode_rows_counted(conn, stored).map(|(rows, _)| rows)
+}
+
+/// The rows [`decode_rows`] decoded, in input order. An iterator rather than
+/// a vector, so the caller moves each decoded value once more at most: an
+/// event kind is several hundred bytes, and moving a few thousand of them
+/// through intermediate vectors showed in the read profile.
+pub(super) type DecodedRows<T> = std::iter::Map<
+    std::vec::IntoIter<Option<Result<T, ContentError>>>,
+    fn(Option<Result<T, ContentError>>) -> Result<T, ContentError>,
+>;
+
+fn decoded_row<T>(row: Option<Result<T, ContentError>>) -> Result<T, ContentError> {
+    row.expect("every row is decoded by one of the paths")
+}
+
+/// [`decode_rows`], and how many rows took the reference path.
+fn decode_rows_counted<T: DeserializeOwned>(
+    conn: &Connection,
+    stored: &[(&str, bool)],
+) -> Result<(DecodedRows<T>, usize), rusqlite::Error> {
+    /// How a row is decoded.
+    enum Plan {
+        /// Nothing to resolve: deserialized as stored.
+        Stored,
+        /// By the decoder.
+        Typed {
+            tool_key: Option<&'static str>,
+            escaped: usize,
+        },
+        /// By the reference path.
+        Reference,
+    }
+
+    let mut uses: HashMap<i64, usize> = HashMap::new();
+    let plans: Vec<Plan> = stored
+        .iter()
+        .map(|(text, plain)| {
+            if *plain || !text.contains(ESCAPED_MARK) {
+                return Plan::Stored;
+            }
+            match record_tag(text) {
+                Some(tag) => Plan::Typed {
+                    tool_key: tool_key_of_tag(tag),
+                    escaped: decode::scan(text, &mut uses),
+                },
+                None => Plan::Reference,
+            }
         })
-        .collect())
+        .collect();
+    let blobs = fetch_blobs(conn, uses.keys().copied())?;
+    let decoder = decode::Decoder::new(blobs, uses);
+
+    let mut out: Vec<Option<Result<T, ContentError>>> = Vec::with_capacity(stored.len());
+    let mut fallback = Vec::new();
+    for (index, ((text, _), plan)) in stored.iter().zip(plans).enumerate() {
+        let decoded = match plan {
+            Plan::Stored => Some(serde_json::from_str(text).map_err(ContentError::Decode)),
+            Plan::Typed { tool_key, escaped } => decoder.decode(text, tool_key, escaped).map(Ok),
+            Plan::Reference => None,
+        };
+        if decoded.is_none() {
+            fallback.push(index);
+        }
+        out.push(decoded);
+    }
+    drop(decoder);
+
+    let fallbacks = fallback.len();
+    if !fallback.is_empty() {
+        let rows: Vec<(&str, bool)> = fallback.iter().map(|&index| stored[index]).collect();
+        for (index, row) in fallback.into_iter().zip(resolve_rows(conn, &rows)?) {
+            out[index] = Some(match row {
+                Ok(Resolved::Stored(text)) => {
+                    serde_json::from_str(text).map_err(ContentError::Decode)
+                }
+                Ok(Resolved::Value(root)) => {
+                    serde_json::from_value(root).map_err(ContentError::Decode)
+                }
+                Err(err) => Err(err),
+            });
+        }
+    }
+    let rows = out.into_iter().map(decoded_row as fn(_) -> _);
+    Ok((rows, fallbacks))
+}
+
+/// The content of the blobs `ids`, with one query. An id without a blob is
+/// left out; the reader that needs it reports it missing.
+fn fetch_blobs(
+    conn: &Connection,
+    ids: impl ExactSizeIterator<Item = i64>,
+) -> Result<HashMap<i64, String>, rusqlite::Error> {
+    let mut blobs = HashMap::with_capacity(ids.len());
+    if ids.len() == 0 {
+        return Ok(blobs);
+    }
+    let ids = serde_json::to_string(&ids.collect::<Vec<_>>())
+        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, content FROM content_blobs WHERE id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let rows = stmt.query_map([ids], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (id, content) = row?;
+        blobs.insert(id, content);
+    }
+    Ok(blobs)
 }
 
 /// A row after substitution: its stored text (nothing to resolve) or the
@@ -556,21 +677,7 @@ fn resolve_rows<'a>(
         }
     }
 
-    let mut blobs: HashMap<i64, String> = HashMap::with_capacity(uses.len());
-    if !uses.is_empty() {
-        let ids = serde_json::to_string(&uses.keys().collect::<Vec<_>>())
-            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT id, content FROM content_blobs WHERE id IN (SELECT value FROM json_each(?1))",
-        )?;
-        let rows = stmt.query_map([ids], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (id, content) = row?;
-            blobs.insert(id, content);
-        }
-    }
+    let mut blobs = fetch_blobs(conn, uses.keys().copied())?;
 
     let mut out = Vec::with_capacity(stored.len());
     for ((text, _), parsed) in stored.iter().zip(parsed) {
@@ -1036,7 +1143,7 @@ mod tests {
             (good_text.as_str(), false),
             (good_text.as_str(), false),
         ];
-        let got = decode_rows::<Value>(&conn, &refs).unwrap();
+        let got: Vec<_> = decode_rows::<Value>(&conn, &refs).unwrap().collect();
         assert!(matches!(got[0], Err(ContentError::MissingBlob(999_999))));
         assert!(matches!(got[1], Err(ContentError::BadReference(_))));
         let want: Value = serde_json::from_str(&text_part(&long)).unwrap();
@@ -1057,6 +1164,204 @@ mod tests {
         let interned = intern(&conn, &text_part(&long)).unwrap();
         assert_eq!(interned.blob_ids.len(), 1);
         assert_eq!(changes(&conn), before, "a hit is a read only");
+    }
+
+    /// Stores each text as a part and decodes all of them in one batch.
+    fn store_and_decode<T: DeserializeOwned>(
+        conn: &Connection,
+        texts: &[String],
+    ) -> (Vec<Result<T, ContentError>>, usize) {
+        let stored_texts: Vec<String> = texts
+            .iter()
+            .map(|text| stored(conn, store_part(conn, text)))
+            .collect();
+        let refs: Vec<(&str, bool)> = stored_texts
+            .iter()
+            .map(|text| (text.as_str(), false))
+            .collect();
+        let (rows, fallbacks) = decode_rows_counted(conn, &refs).unwrap();
+        (rows.collect(), fallbacks)
+    }
+
+    fn tool(name: &str, description: &str) -> Value {
+        json!({"type": "function", "function": {
+            "name": name,
+            "description": description,
+            "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+        }})
+    }
+
+    #[test]
+    fn typed_parts_decode_in_one_pass() {
+        use querymt_agent_core::model::MessagePart;
+        let conn = db();
+        let long = "result line\n".repeat(100);
+        let parts: Vec<MessagePart> = [
+            json!({"type": "Text", "data": {"content": long}}),
+            json!({"type": "ToolResult", "data": {
+                "call_id": "call-1",
+                "content": [
+                    {"type": "text", "text": long},
+                    {"type": "text", "text": format!("{ESC}short")},
+                ],
+                "is_error": false,
+                "tool_name": "read_tool",
+                "tool_arguments": format!("{{\"path\":\"{}\"}}", "p".repeat(300)),
+            }}),
+            json!({"type": "ToolBaseline", "data": {
+                "tools": [tool("a", "first"), tool("b", &"d".repeat(400))],
+                "origin": "provider/model",
+            }}),
+            json!({"type": "ToolChange", "data": {
+                "added": [tool("c", "third")],
+                "removed": ["a"],
+            }}),
+            json!({"type": "Text", "data": {"content": "short, stored as is"}}),
+        ]
+        .into_iter()
+        .map(|value| serde_json::from_value(value).unwrap())
+        .collect();
+        let texts: Vec<String> = parts
+            .iter()
+            .map(|part| serde_json::to_string(part).unwrap())
+            .collect();
+        let (decoded, fallbacks) = store_and_decode::<MessagePart>(&conn, &texts);
+        assert_eq!(fallbacks, 0);
+        for (want, got) in parts.iter().zip(decoded) {
+            assert_eq!(&got.unwrap(), want);
+        }
+    }
+
+    #[test]
+    fn typed_events_decode_in_one_pass() {
+        use querymt_agent_core::events::AgentEventKind;
+        let conn = db();
+        let long = "x".repeat(SHARE_MIN_BYTES * 4);
+        let events: Vec<AgentEventKind> = [
+            json!({"type": "tool_call_end", "data": {
+                "tool_call_id": "call-1", "tool_name": "shell", "is_error": false, "result": long,
+            }}),
+            json!({"type": "assistant_message_stored", "data": {
+                "content": long, "thinking": format!("{ESC}{long}"), "message_id": "m-1",
+            }}),
+            json!({"type": "assistant_message_stored", "data": {"content": long}}),
+            json!({"type": "tools_available", "data": {
+                "tools": [tool("a", "first"), tool("b", "second")], "tools_hash": "7",
+            }}),
+        ]
+        .into_iter()
+        .map(|value| serde_json::from_value(value).unwrap())
+        .collect();
+        let texts: Vec<String> = events
+            .iter()
+            .map(|event| serde_json::to_string(event).unwrap())
+            .collect();
+        let (decoded, fallbacks) = store_and_decode::<AgentEventKind>(&conn, &texts);
+        assert_eq!(fallbacks, 0);
+        for (want, got) in events.iter().zip(decoded) {
+            assert_eq!(
+                serde_json::to_value(got.unwrap()).unwrap(),
+                serde_json::to_value(want).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn rows_the_decoder_cannot_follow_take_the_reference_path() {
+        let conn = db();
+        let long = "y".repeat(SHARE_MIN_BYTES);
+        let escaped = format!("{ESC}{BLOB_PREFIX}1");
+        let texts = [
+            // A protected member that starts with U+001E is not touched.
+            serde_json::to_string(&json!({"type": "tool_call_end", "data": {
+                "call_id": escaped, "result": long,
+            }}))
+            .unwrap(),
+            // `data` before `type`: the tool list member is not known in time.
+            serde_json::to_string(&json!({"data": {"content": long}, "type": "text"})).unwrap(),
+            // A map key that starts with U+001E.
+            serde_json::to_string(
+                &json!({"type": "text", "data": {"content": long, escaped.clone(): 1}}),
+            )
+            .unwrap(),
+        ];
+        let (decoded, fallbacks) = store_and_decode::<Value>(&conn, &texts);
+        assert_eq!(fallbacks, texts.len());
+        for (want, got) in texts.iter().zip(decoded) {
+            let want: Value = serde_json::from_str(want).unwrap();
+            assert_eq!(got.unwrap(), want);
+        }
+        // A field the target type ignores is not walked: the row takes the
+        // reference path and decodes the same.
+        #[derive(serde::Deserialize, PartialEq, Debug)]
+        #[serde(tag = "type", content = "data")]
+        enum Narrow {
+            #[serde(rename = "text")]
+            Text { content: String },
+        }
+        let text = serde_json::to_string(
+            &json!({"type": "text", "data": {"content": long, "dropped": long}}),
+        )
+        .unwrap();
+        let (decoded, fallbacks) = store_and_decode::<Narrow>(&conn, &[text]);
+        assert_eq!(fallbacks, 1);
+        assert_eq!(
+            decoded.into_iter().next().unwrap().unwrap(),
+            Narrow::Text { content: long }
+        );
+    }
+
+    #[test]
+    fn decoding_a_row_with_a_missing_blob_names_it() {
+        let conn = db();
+        let id = store_part(&conn, &text_part(&"m".repeat(400)));
+        let text = stored(&conn, id);
+        conn.execute("PRAGMA foreign_keys = OFF;", []).unwrap();
+        conn.execute("DELETE FROM content_blobs", []).unwrap();
+        let (decoded, _) = decode_rows_counted::<Value>(&conn, &[(text.as_str(), false)]).unwrap();
+        let err = decoded.into_iter().next().unwrap().unwrap_err();
+        assert!(matches!(err, ContentError::MissingBlob(_)), "{err}");
+    }
+
+    #[test]
+    fn a_compacted_part_keeps_the_one_pass_decoding() {
+        use querymt_agent_core::model::MessagePart;
+        let conn = db();
+        let long = "z".repeat(SHARE_MIN_BYTES * 2);
+        let part: MessagePart = serde_json::from_value(json!({"type": "ToolResult", "data": {
+            "call_id": "call-1",
+            "content": [{"type": "text", "text": long}],
+            "is_error": false,
+            "tool_name": "shell",
+            "tool_arguments": null,
+        }}))
+        .unwrap();
+        let id = store_part(&conn, &serde_json::to_string(&part).unwrap());
+        // The statement `mark_tool_results_compacted` runs.
+        conn.execute(
+            "UPDATE message_parts SET content_json = json_set(content_json, '$.data.compacted_at', 9) \
+             WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+        let text = stored(&conn, id);
+        assert!(
+            text.contains(ESCAPED_MARK),
+            "SQLite keeps the escape: {text}"
+        );
+        let (decoded, fallbacks) =
+            decode_rows_counted::<MessagePart>(&conn, &[(text.as_str(), false)]).unwrap();
+        assert_eq!(fallbacks, 0);
+        let MessagePart::ToolResult {
+            content,
+            compacted_at,
+            ..
+        } = decoded.into_iter().next().unwrap().unwrap()
+        else {
+            panic!("not a tool result");
+        };
+        assert_eq!(compacted_at, Some(9));
+        assert_eq!(content[0].as_text(), Some(long.as_str()));
     }
 
     #[test]
@@ -1140,14 +1445,20 @@ mod tests {
     }
 
     /// Deterministic generator (xorshift) for the property test.
-    struct Rng(u64);
+    struct Rng {
+        state: u64,
+        /// Also generates what makes the typed decoder fall back: protected
+        /// members that start with `U+001E`, and `"` followed by `U+001E`
+        /// inside strings.
+        adversarial: bool,
+    }
 
     impl Rng {
         fn next(&mut self) -> u64 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            self.0
+            self.state ^= self.state << 13;
+            self.state ^= self.state >> 7;
+            self.state ^= self.state << 17;
+            self.state
         }
 
         fn below(&mut self, n: u64) -> u64 {
@@ -1163,9 +1474,13 @@ mod tests {
                 2 => self.below(700) as usize,
                 _ => self.below(4097) as usize,
             };
-            let alphabet: Vec<char> = "abc xyz\n\t\"\\é€😀\u{0}\u{1}\u{1e}\u{1f}"
-                .chars()
-                .collect();
+            let alphabet: Vec<char> = if self.adversarial {
+                "abc xyz\n\t\"\\é€😀\u{0}\u{1}\u{1e}\u{1f}"
+            } else {
+                "abc xyz\n\t\\é€😀\u{0}\u{1}\u{1e}\u{1f}"
+            }
+            .chars()
+            .collect();
             let mut out = String::new();
             match self.below(6) {
                 0 => out.push(ESC),
@@ -1208,7 +1523,12 @@ mod tests {
             }
             for name in PROTECTED {
                 if self.below(3) == 0 {
-                    data.insert(name.to_string(), Value::String(self.string()));
+                    let value = if self.adversarial {
+                        self.string()
+                    } else {
+                        format!("{name}-{}", self.below(1000))
+                    };
+                    data.insert(name.to_string(), Value::String(value));
                 }
             }
             let kind = match self.below(5) {
@@ -1237,8 +1557,20 @@ mod tests {
 
     #[test]
     fn intern_then_resolve_returns_the_input() {
+        intern_then_resolve(true);
+    }
+
+    #[test]
+    fn typed_decoder_decodes_every_ordinary_row_itself() {
+        intern_then_resolve(false);
+    }
+
+    fn intern_then_resolve(adversarial: bool) {
         let conn = db();
-        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut rng = Rng {
+            state: 0x9E37_79B9_7F4A_7C15,
+            adversarial,
+        };
         let mut rows = Vec::new();
         for _ in 0..400 {
             let text = rng.record();
@@ -1260,6 +1592,26 @@ mod tests {
         let resolved = resolve_many(&conn, &refs).unwrap();
         for ((id, want), got) in rows.iter().zip(resolved) {
             assert_eq!(got.unwrap(), want.as_str(), "row {id} batched");
+        }
+        // The typed decoder gives the same values. Without the adversarial
+        // inputs it decodes every row itself; with them, it decodes some.
+        let (decoded, fallbacks) = decode_rows_counted::<Value>(&conn, &refs).unwrap();
+        for ((id, want), got) in rows.iter().zip(decoded) {
+            let want: Value = serde_json::from_str(want).unwrap();
+            assert_eq!(got.unwrap(), want, "row {id} decoded");
+        }
+        let with_marks = texts
+            .iter()
+            .filter(|text| text.contains(ESCAPED_MARK))
+            .count();
+        if adversarial {
+            assert!(
+                fallbacks < with_marks,
+                "all {with_marks} rows took the reference path"
+            );
+        } else {
+            assert!(with_marks > 100, "{with_marks} rows hold references");
+            assert_eq!(fallbacks, 0, "of {with_marks} rows");
         }
         // Deleting every row removes every blob.
         conn.execute("DELETE FROM message_parts", []).unwrap();

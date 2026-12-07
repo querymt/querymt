@@ -389,14 +389,13 @@ impl EventJournal for SqliteStorage {
                     );
                     let mut stmt = conn.prepare_cached(&sql).db()?;
                     let take = i64::try_from(take).unwrap_or(i64::MAX);
-                    let rows =
-                        query_positioned(conn, &mut stmt, params![session, node, lo, hi, take])
-                            .db()?;
-                    let mut out = Vec::new();
-                    for (position, event) in rows {
-                        out.push((position.unwrap_or(0), event));
-                    }
-                    Ok(out)
+                    query_positioned(
+                        conn,
+                        &mut stmt,
+                        params![session, node, lo, hi, take],
+                        |position, event| Some((position.unwrap_or(0), event)),
+                    )
+                    .db()
                 };
                 let mut out: Vec<(i64, DurableEvent)> = Vec::new();
                 match direction {
@@ -724,21 +723,17 @@ impl EventJournal for SqliteStorage {
                      ORDER BY CASE WHEN e.source_seq IS NULL THEN 0 ELSE 1 END, e.source_seq, e.stream_seq"
                 ))
                 .db()?;
-            let rows = query_positioned(
+            query_positioned(
                 conn,
                 &mut stmt,
                 params![session_id, source_node_id, include_legacy],
+                |source_seq, event| match source_seq {
+                    Some(seq) if covered.contains(seq) => Some((seq, event)),
+                    Some(_) => None,
+                    None => Some((event.stream_seq, event)),
+                },
             )
-            .db()?;
-            let mut history = Vec::new();
-            for (source_seq, event) in rows {
-                match source_seq {
-                    Some(seq) if covered.contains(seq) => history.push((seq, event)),
-                    Some(_) => {}
-                    None => history.push((event.stream_seq, event)),
-                }
-            }
-            Ok(history)
+            .db()
         })
         .await
     }
@@ -1262,13 +1257,17 @@ fn read_raw(row: &rusqlite::Row) -> Result<RawEvent, rusqlite::Error> {
 const DECODE_BATCH: usize = 256;
 
 /// Reads and decodes the rows of `stmt` with their extra column 8, in one
-/// read snapshot. Rows are decoded in batches of [`DECODE_BATCH`], resolving
-/// the shared content of each batch with one query.
-fn query_positioned<P: rusqlite::Params>(
+/// read snapshot, and keeps what `emit` makes of each row (position and
+/// event) in order. Rows are decoded in batches of [`DECODE_BATCH`],
+/// resolving the shared content of each batch with one query. Each event is
+/// handed to `emit` as it is built, so callers that reshape or filter the
+/// rows do not copy every event through another vector.
+fn query_positioned<P: rusqlite::Params, O>(
     conn: &rusqlite::Connection,
     stmt: &mut rusqlite::Statement,
     params: P,
-) -> Result<Vec<(Option<i64>, DurableEvent)>, rusqlite::Error> {
+    mut emit: impl FnMut(Option<i64>, DurableEvent) -> Option<O>,
+) -> Result<Vec<O>, rusqlite::Error> {
     content_store::in_snapshot(conn, || {
         let plain = content_store::PlainRows::load(conn)?;
         let mut out = Vec::new();
@@ -1277,10 +1276,16 @@ fn query_positioned<P: rusqlite::Params>(
         while let Some(row) = rows.next()? {
             batch.push(read_raw(row)?);
             if batch.len() == DECODE_BATCH {
-                decode_positioned(conn, &plain, std::mem::take(&mut batch), &mut out)?;
+                decode_positioned(
+                    conn,
+                    &plain,
+                    std::mem::take(&mut batch),
+                    &mut out,
+                    &mut emit,
+                )?;
             }
         }
-        decode_positioned(conn, &plain, batch, &mut out)?;
+        decode_positioned(conn, &plain, batch, &mut out, &mut emit)?;
         Ok(out)
     })
 }
@@ -1292,20 +1297,18 @@ fn query_events<P: rusqlite::Params>(
     stmt: &mut rusqlite::Statement,
     params: P,
 ) -> Result<Vec<DurableEvent>, rusqlite::Error> {
-    Ok(query_positioned(conn, stmt, params)?
-        .into_iter()
-        .map(|(_, event)| event)
-        .collect())
+    query_positioned(conn, stmt, params, |_, event| Some(event))
 }
 
-/// Decodes raw rows into `out`, resolving their shared content with one query.
-/// A payload that cannot be decoded, or whose shared content is missing, fails
-/// with an error naming the session and `stream_seq`.
-fn decode_positioned(
+/// Decodes raw rows into `out` through `emit`, resolving their shared content
+/// with one query. A payload that cannot be decoded, or whose shared content
+/// is missing, fails with an error naming the session and `stream_seq`.
+fn decode_positioned<O>(
     conn: &rusqlite::Connection,
     plain: &content_store::PlainRows,
     raw: Vec<RawEvent>,
-    out: &mut Vec<(Option<i64>, DurableEvent)>,
+    out: &mut Vec<O>,
+    emit: &mut impl FnMut(Option<i64>, DurableEvent) -> Option<O>,
 ) -> Result<(), rusqlite::Error> {
     if raw.is_empty() {
         return Ok(());
@@ -1315,9 +1318,15 @@ fn decode_positioned(
         .map(|row| (row.payload_json.as_str(), plain.event(row.stream_seq)))
         .collect();
     let decoded = content_store::decode_rows::<AgentEventKind>(conn, &texts)?;
-    let mut kinds = Vec::with_capacity(raw.len());
-    for (row, decoded) in raw.iter().zip(decoded) {
-        let corrupt = |source: Box<dyn std::error::Error + Send + Sync + 'static>| {
+    drop(texts);
+    out.reserve(raw.len());
+    for (row, decoded) in raw.into_iter().zip(decoded) {
+        let kind = decoded.map_err(|err| {
+            let source: Box<dyn std::error::Error + Send + Sync + 'static> = match err {
+                // A payload that does not decode keeps the serde error as source.
+                content_store::ContentError::Decode(err) => Box::new(err),
+                other => Box::new(other),
+            };
             rusqlite::Error::FromSqlConversionFailure(
                 6,
                 rusqlite::types::Type::Text,
@@ -1326,28 +1335,20 @@ fn decode_positioned(
                     source,
                 }),
             )
-        };
-        let kind = decoded.map_err(|err| match err {
-            // A payload that does not decode keeps the serde error as source.
-            content_store::ContentError::Decode(err) => corrupt(Box::new(err)),
-            other => corrupt(Box::new(other)),
         })?;
-        kinds.push(kind);
-    }
-    for (row, kind) in raw.into_iter().zip(kinds) {
-        out.push((
-            row.position,
-            DurableEvent {
-                event_id: row.event_id,
-                stream_seq: row.stream_seq,
-                session_seq: row.session_seq,
-                session_id: row.session_id,
-                timestamp: row.timestamp,
-                origin: row.origin,
-                source_node: row.source_node,
-                kind,
-            },
-        ));
+        let event = DurableEvent {
+            event_id: row.event_id,
+            stream_seq: row.stream_seq,
+            session_seq: row.session_seq,
+            session_id: row.session_id,
+            timestamp: row.timestamp,
+            origin: row.origin,
+            source_node: row.source_node,
+            kind,
+        };
+        if let Some(item) = emit(row.position, event) {
+            out.push(item);
+        }
     }
     Ok(())
 }
