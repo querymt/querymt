@@ -1328,8 +1328,29 @@ pub fn replay_agent_events_materialized<I>(
 where
     I: IntoIterator<Item = AgentEvent>,
 {
+    replay_agent_events_with_title_state(session_id, events, user_prompts, *capabilities, None)
+}
+
+pub(crate) fn replay_agent_events_with_title_state<I>(
+    session_id: &str,
+    events: I,
+    user_prompts: &HashMap<String, Vec<ContentBlock>>,
+    capabilities: AcpSessionUpdateCapabilities,
+    title_state: Option<crate::session::store::SessionTitleState>,
+) -> Vec<crate::acp::protocol::SessionNotification>
+where
+    I: IntoIterator<Item = AgentEvent>,
+{
     let events: Vec<AgentEvent> = events.into_iter().collect();
-    let materialized = materialize_replay_state(&events, *capabilities);
+    let mut materialized = materialize_replay_state(&events, capabilities);
+    // Keep the existing contract (a patch only when the journal has one), but
+    // replace the folded journal values with the persisted, authoritative row.
+    if materialized.metadata_touched
+        && let Some(state) = title_state
+    {
+        materialized.metadata_title = Some(state.title);
+        materialized.metadata_updated_at = Some(state.updated_at);
+    }
     let mut notifications = Vec::new();
     let session = crate::acp::protocol::SessionId::from(session_id.to_string());
     let push = |update: SessionUpdate, notifications: &mut Vec<_>| {

@@ -197,6 +197,7 @@ pub(crate) enum OpenSessionEvent {
     /// (`None` when the load failed).
     Loaded {
         skipped_mcp: Option<Vec<SkippedMcp>>,
+        title: Option<LoadedTitle>,
     },
     /// The `session/load` request left out attached servers whose secrets
     /// could not be read (the list may be empty: all were readable).
@@ -216,6 +217,12 @@ pub(crate) enum OpenSessionEvent {
     Cancelled,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct LoadedTitle {
+    pub(crate) value: Option<String>,
+    pub(crate) updated_at: Option<String>,
+}
+
 /// One open session: its transcript state and the link to its agent. Shared
 /// by every surface that shows it, and closed when the last handle drops.
 pub(crate) struct OpenSession {
@@ -228,6 +235,7 @@ pub(crate) struct OpenSession {
     /// Bumped by every load: a load whose servers were still being built
     /// when a newer one started (a reload, a reconnect) sends nothing.
     load_seq: u64,
+    title_patch_seq: u64,
     /// `view.running()` at the last [`Self::note_run_state`].
     was_running: bool,
     /// The model (selection key) this session last had in each mode (mode
@@ -295,6 +303,7 @@ impl OpenSession {
             link,
             mcp,
             load_seq: 0,
+            title_patch_seq: 0,
             mode_models: HashMap::new(),
             model_wanted: None,
             model_inflight: None,
@@ -379,6 +388,14 @@ impl OpenSession {
 
     // ---- feeding -----------------------------------------------------------
 
+    /// Mark the patch on arrival so an overlapping load cannot replace it
+    /// even if the notification is still queued.
+    pub(crate) fn queue_title_patch(&mut self, params: &Value, cx: &mut Context<Self>) {
+        self.title_patch_seq += 1;
+        self.view.queue_session_update(params);
+        self.schedule_flush(cx);
+    }
+
     /// Apply the queued inputs once, a frame from now: a burst of chunks is
     /// one batch, one change report and one repaint (design D6). Prompt,
     /// history and load actions feed at once, which flushes the queue first,
@@ -426,6 +443,7 @@ impl OpenSession {
         let mcp = self.mcp.clone();
         self.load_seq += 1;
         let load_seq = self.load_seq;
+        let title_patch_seq = self.title_patch_seq;
         let agent_line = self.link.agent_line.clone();
         let load_span = tracing::info_span!(
             "session.open",
@@ -477,8 +495,25 @@ impl OpenSession {
                     }
                     let mut job = None;
                     let mut skipped = None;
+                    let mut title = None;
                     match result {
-                        Ok(v) => {
+                        Ok(mut v) => {
+                            if o.title_patch_seq != title_patch_seq
+                                && let Some(meta) =
+                                    v.get_mut("_meta").and_then(Value::as_object_mut)
+                            {
+                                meta.remove("title");
+                            }
+                            title = v
+                                .pointer("/_meta/title")
+                                .filter(|v| v.is_null() || v.is_string())
+                                .map(|value| LoadedTitle {
+                                    value: value.as_str().map(str::to_owned),
+                                    updated_at: v
+                                        .pointer("/_meta/updatedAt")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned),
+                                });
                             skipped = Some(mcp_notice::from_response(&v));
                             // The core takes the whole response (its snapshot, run
                             // state, history window and options). A large one is
@@ -513,14 +548,16 @@ impl OpenSession {
                             ));
                         }
                     }
-                    if job.is_none() {
-                        o.finish_loaded(&load_span, skipped.take(), cx);
+                    if let Some(job) = job {
+                        Some((job, skipped, title))
+                    } else {
+                        o.finish_loaded(&load_span, skipped, title, cx);
+                        None
                     }
-                    job.map(|job| (job, skipped))
                 })
                 .ok()
                 .flatten();
-            if let Some((job, skipped)) = job {
+            if let Some((job, skipped, title)) = job {
                 let hydrated = cx
                     .background_executor()
                     .spawn(async move { job.hydrate() })
@@ -531,7 +568,8 @@ impl OpenSession {
                     }
                     o.view.loading = false;
                     o.view.finish_load(hydrated);
-                    o.finish_loaded(&load_span, skipped, cx);
+                    let title = title.filter(|_| o.title_patch_seq == title_patch_seq);
+                    o.finish_loaded(&load_span, skipped, title, cx);
                 });
             }
             load_span.record("session.apply_ms", now_ms() - apply_started);
@@ -544,6 +582,7 @@ impl OpenSession {
         &mut self,
         span: &tracing::Span,
         skipped_mcp: Option<Vec<SkippedMcp>>,
+        title: Option<LoadedTitle>,
         cx: &mut Context<Self>,
     ) {
         span.record("session.items", self.view.items.len());
@@ -552,7 +591,7 @@ impl OpenSession {
         }
         self.refresh_undo_stack(cx);
         self.note_run_state(cx);
-        cx.emit(OpenSessionEvent::Loaded { skipped_mcp });
+        cx.emit(OpenSessionEvent::Loaded { skipped_mcp, title });
         cx.notify();
     }
 

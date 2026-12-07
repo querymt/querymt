@@ -114,21 +114,24 @@ impl ControlChange {
 }
 
 impl LocalAgentHandle {
-    /// Persists a session title and emits `session_info_update` metadata only
-    /// after persistence succeeds. `None` explicitly clears the title. Returns
-    /// the persisted RFC 3339 last-activity timestamp.
+    /// Sets or clears the manual override. Returns the persisted activity time.
     pub async fn set_session_title(
         &self,
         session_id: &str,
         title: Option<String>,
     ) -> Result<String, Error> {
-        let updated_at = self
-            .config
-            .provider
-            .history_store()
+        let store = self.config.provider.history_store();
+        if store.supports_session_titles() {
+            return Ok(self
+                .set_manual_session_title(session_id, title)
+                .await
+                .map_err(AgentError::from)?
+                .updated_at);
+        }
+        let updated_at = store
             .set_session_name(session_id, title.clone())
             .await
-            .map_err(|error| Error::from(crate::error::AgentError::from(error)))?;
+            .map_err(AgentError::from)?;
         self.emit_event(
             session_id,
             querymt_agent_core::events::AgentEventKind::SessionMetadataUpdated {
@@ -139,6 +142,46 @@ impl LocalAgentHandle {
         Ok(updated_at)
     }
 
+    pub(crate) async fn set_manual_session_title(
+        &self,
+        session_id: &str,
+        title: Option<String>,
+    ) -> crate::session::error::SessionResult<crate::session::store::SessionTitleState> {
+        let mutation = self
+            .config
+            .provider
+            .history_store()
+            .set_manual_session_title(session_id, title)
+            .await?;
+        self.config
+            .publish_session_title_mutation(session_id, &mutation);
+        Ok(mutation.state)
+    }
+}
+
+impl AgentConfig {
+    pub(crate) fn publish_session_title_mutation(
+        &self,
+        session_id: &str,
+        mutation: &crate::session::store::SessionTitleMutation,
+    ) {
+        let title = mutation.title_changed.then(|| mutation.state.title.clone());
+        let updated_at = mutation
+            .activity_changed
+            .then(|| mutation.state.updated_at.clone());
+        if title.is_some() || updated_at.is_some() {
+            self.emit_event(
+                session_id,
+                querymt_agent_core::events::AgentEventKind::SessionMetadataUpdated {
+                    title,
+                    updated_at,
+                },
+            );
+        }
+    }
+}
+
+impl LocalAgentHandle {
     /// Apply `change` to the session, wherever it lives. A remote session
     /// that is not attached (its owner was unreachable when it was opened) is
     /// connected first, and a stale attachment is replaced once. Returns the

@@ -6,7 +6,7 @@ use crate::session::repo_decision::SqliteDecisionRepository;
 use crate::session::repo_delegation::SqliteDelegationRepository;
 use crate::session::repo_intent::SqliteIntentRepository;
 use crate::session::repo_progress::SqliteProgressRepository;
-use crate::session::repo_session::SqliteSessionRepository;
+use crate::session::repo_session::{SqliteSessionRepository, project_session_title};
 use crate::session::repo_task::SqliteTaskRepository;
 use querymt::chat::FinishReason;
 use querymt_agent_core::events::AgentEvent;
@@ -31,11 +31,6 @@ use std::collections::HashMap;
 
 use super::SqliteStorage;
 
-/// Truncate a session title / intent summary to at most 80 bytes (UTF-8-safe).
-fn truncate_title(summary: String) -> String {
-    querymt_agent_core::session::projection::truncate_with_ellipsis(&summary, 80)
-}
-
 fn parse_rfc3339_option(raw: Option<String>) -> Option<OffsetDateTime> {
     raw.and_then(|value| {
         time::OffsetDateTime::parse(&value, &time::format_description::well_known::Rfc3339).ok()
@@ -49,7 +44,7 @@ fn map_session_list_item_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sessio
         workspace: None,
         name: row.get(1)?,
         cwd: row.get(2)?,
-        title: row.get::<_, Option<String>>(9)?.map(truncate_title),
+        title: project_session_title(row.get(9)?, row.get(10)?),
         created_at: parse_rfc3339_option(row.get(3)?),
         updated_at: parse_rfc3339_option(row.get(4)?),
         parent_session_id: row.get(5)?,
@@ -539,7 +534,7 @@ impl ViewStore for SqliteStorage {
             parent_session_public_id: Option<String>,
             fork_origin: Option<String>,
             session_kind: Option<String>,
-            initial_intent: Option<String>,
+            title: Option<String>,
             is_recurring: bool,
             fork_count: usize,
         }
@@ -574,7 +569,8 @@ impl ViewStore for SqliteStorage {
                             parent.public_id,
                             s.fork_origin,
                             s.session_kind,
-                            i.summary                                    AS initial_intent,
+                            st.title,
+                            st.is_fallback,
                             EXISTS(
                                 SELECT 1 FROM tasks t
                                 WHERE t.session_id = s.id AND t.kind = 'recurring'
@@ -583,11 +579,7 @@ impl ViewStore for SqliteStorage {
                                 WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}
                             )                                            AS fork_count
                         FROM sessions s
-                        LEFT JOIN intent_snapshots i
-                            ON i.id = (
-                                SELECT MIN(id) FROM intent_snapshots
-                                WHERE session_id = s.id
-                            )
+                        JOIN session_titles st ON st.id = s.id
                         LEFT JOIN sessions parent ON parent.id = s.parent_session_id
                         WHERE {lifecycle_where}
                         ORDER BY s.updated_at DESC
@@ -608,7 +600,8 @@ impl ViewStore for SqliteStorage {
                         parent.public_id,
                         s.fork_origin,
                         s.session_kind,
-                        i.summary                                    AS initial_intent,
+                        st.title,
+                        st.is_fallback,
                         EXISTS(
                             SELECT 1 FROM tasks t
                             WHERE t.session_id = s.id AND t.kind = 'recurring'
@@ -617,11 +610,7 @@ impl ViewStore for SqliteStorage {
                             WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}
                         )                                            AS fork_count
                     FROM sessions s
-                    LEFT JOIN intent_snapshots i
-                        ON i.id = (
-                            SELECT MIN(id) FROM intent_snapshots
-                            WHERE session_id = s.id
-                        )
+                    JOIN session_titles st ON st.id = s.id
                     LEFT JOIN sessions parent ON parent.id = s.parent_session_id
                     WHERE {lifecycle_where}
                     ORDER BY s.updated_at DESC
@@ -645,9 +634,9 @@ impl ViewStore for SqliteStorage {
                             parent_session_public_id: row.get(7)?,
                             fork_origin: row.get(8)?,
                             session_kind: row.get(9)?,
-                            initial_intent: row.get(10)?,
-                            is_recurring: row.get::<_, i64>(11)? != 0,
-                            fork_count: row.get::<_, i64>(12)? as usize,
+                            title: project_session_title(row.get(10)?, row.get(11)?),
+                            is_recurring: row.get::<_, i64>(12)? != 0,
+                            fork_count: row.get::<_, i64>(13)? as usize,
                         })
                     },
                 )?;
@@ -720,7 +709,7 @@ impl ViewStore for SqliteStorage {
         let mut items = Vec::with_capacity(raw_rows.len());
 
         for row in raw_rows {
-            let title = row.initial_intent.map(truncate_title);
+            let title = row.title;
 
             let parent_session_id = row.parent_session_public_id;
 
@@ -973,11 +962,10 @@ impl ViewStore for SqliteStorage {
                             s.fork_origin,
                             s.session_kind,
                             (SELECT COUNT(*) FROM sessions c WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}),
-                            i.summary
+                            st.title, st.is_fallback
                         FROM sessions s
                         LEFT JOIN sessions p ON p.id = s.parent_session_id
-                        LEFT JOIN intent_snapshots i
-                            ON i.id = (SELECT MIN(id) FROM intent_snapshots WHERE session_id = s.id)
+                        JOIN session_titles st ON st.id = s.id
                         WHERE {group_key} = ?1 AND {}
                         ORDER BY s.updated_at DESC
                         LIMIT ?2
@@ -997,11 +985,10 @@ impl ViewStore for SqliteStorage {
                             s.fork_origin,
                             s.session_kind,
                             (SELECT COUNT(*) FROM sessions c WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}),
-                            i.summary
+                            st.title, st.is_fallback
                         FROM sessions s
                         LEFT JOIN sessions p ON p.id = s.parent_session_id
-                        LEFT JOIN intent_snapshots i
-                            ON i.id = (SELECT MIN(id) FROM intent_snapshots WHERE session_id = s.id)
+                        JOIN session_titles st ON st.id = s.id
                         WHERE s.cwd IS NULL AND {}
                         ORDER BY s.updated_at DESC
                         LIMIT ?1
@@ -1140,11 +1127,10 @@ impl ViewStore for SqliteStorage {
                         s.fork_origin,
                         s.session_kind,
                         (SELECT COUNT(*) FROM sessions c WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}),
-                        i.summary
+                        st.title, st.is_fallback
                     FROM sessions s
                     LEFT JOIN sessions p ON p.id = s.parent_session_id
-                    LEFT JOIN intent_snapshots i
-                        ON i.id = (SELECT MIN(id) FROM intent_snapshots WHERE session_id = s.id)
+                    JOIN session_titles st ON st.id = s.id
                     WHERE {group_key} = ?1 AND {}
                     ORDER BY s.updated_at DESC
                     LIMIT ?2 OFFSET ?3
@@ -1164,11 +1150,10 @@ impl ViewStore for SqliteStorage {
                         s.fork_origin,
                         s.session_kind,
                         (SELECT COUNT(*) FROM sessions c WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}),
-                        i.summary
+                        st.title, st.is_fallback
                     FROM sessions s
                     LEFT JOIN sessions p ON p.id = s.parent_session_id
-                    LEFT JOIN intent_snapshots i
-                        ON i.id = (SELECT MIN(id) FROM intent_snapshots WHERE session_id = s.id)
+                    JOIN session_titles st ON st.id = s.id
                     WHERE s.cwd IS NULL AND {}
                     ORDER BY s.updated_at DESC
                     LIMIT ?1 OFFSET ?2
@@ -1284,11 +1269,10 @@ impl ViewStore for SqliteStorage {
                     s.fork_origin,
                     s.session_kind,
                     (SELECT COUNT(*) FROM sessions c WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}),
-                    i.summary
+                    st.title, st.is_fallback
                 FROM sessions s
                 LEFT JOIN sessions p ON p.id = s.parent_session_id
-                LEFT JOIN intent_snapshots i
-                    ON i.id = (SELECT MIN(id) FROM intent_snapshots WHERE session_id = s.id)
+                JOIN session_titles st ON st.id = s.id
                 WHERE s.parent_session_id = ?1 AND s.fork_origin IN {VISIBLE_FORK_ORIGINS} AND {lifecycle_where}
                 ORDER BY s.updated_at DESC
                 LIMIT ?2 OFFSET ?3
@@ -1411,12 +1395,11 @@ impl ViewStore for SqliteStorage {
                             WHERE t.session_id = s.id AND t.kind = 'recurring'
                         ) THEN 'recurring' ELSE s.session_kind END,
                         (SELECT COUNT(*) FROM sessions c WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}),
-                        i.summary
+                        st.title, st.is_fallback
                     FROM sessions s
                     LEFT JOIN session_pins sp ON sp.session_id = s.id
                     LEFT JOIN sessions p ON p.id = s.parent_session_id
-                    LEFT JOIN intent_snapshots i
-                        ON i.id = (SELECT MIN(id) FROM intent_snapshots WHERE session_id = s.id)
+                    JOIN session_titles st ON st.id = s.id
                     WHERE {group_key} = ?1 AND {}
                     ORDER BY {}
                     LIMIT ?2 OFFSET ?3
@@ -1440,12 +1423,11 @@ impl ViewStore for SqliteStorage {
                             WHERE t.session_id = s.id AND t.kind = 'recurring'
                         ) THEN 'recurring' ELSE s.session_kind END,
                         (SELECT COUNT(*) FROM sessions c WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}),
-                        i.summary
+                        st.title, st.is_fallback
                     FROM sessions s
                     LEFT JOIN session_pins sp ON sp.session_id = s.id
                     LEFT JOIN sessions p ON p.id = s.parent_session_id
-                    LEFT JOIN intent_snapshots i
-                        ON i.id = (SELECT MIN(id) FROM intent_snapshots WHERE session_id = s.id)
+                    JOIN session_titles st ON st.id = s.id
                     WHERE {}
                     ORDER BY {}
                     LIMIT ?1 OFFSET ?2
@@ -1644,12 +1626,11 @@ impl ViewStore for SqliteStorage {
                     s.fork_origin,
                     s.session_kind,
                     (SELECT COUNT(*) FROM sessions c WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}),
-                    i.summary
+                    st.title, st.is_fallback
                 FROM sessions_fts f
                 JOIN sessions s ON s.id = f.rowid
                 LEFT JOIN sessions p ON p.id = s.parent_session_id
-                LEFT JOIN intent_snapshots i
-                    ON i.id = (SELECT MIN(id) FROM intent_snapshots WHERE session_id = s.id)
+                JOIN session_titles st ON st.id = s.id
                 WHERE sessions_fts MATCH ?1 AND {}
                 ORDER BY bm25(sessions_fts), s.updated_at DESC
                 LIMIT ?2 OFFSET ?3

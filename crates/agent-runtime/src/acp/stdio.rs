@@ -227,12 +227,22 @@ pub async fn replay_loaded_session_with_cut(
     let actorless = session_ref_missing;
     let event_count = events.len();
     let cut = crate::acp::delivery::LoadCut::from_events(&events);
+    let store = agent.config.provider.history_store();
+    let title_state = if store.supports_session_titles() {
+        store
+            .get_session_title_state(session_id)
+            .await
+            .map_err(crate::error::AgentError::from)?
+    } else {
+        None
+    };
     let mut notifications = async {
-        crate::acp::shared::replay_agent_events_materialized(
+        crate::acp::shared::replay_agent_events_with_title_state(
             session_id,
             events,
             &prompt_blocks,
-            capabilities,
+            *capabilities,
+            title_state,
         )
     }
     .instrument(info_span!("acp.replay.translate", session.id = %session_id))
@@ -2297,6 +2307,97 @@ mod stdio_tests {
                 forwarder.abort();
             }
         }
+    }
+
+    #[tokio::test]
+    async fn effective_title_patch_agrees_with_subsequent_reads() {
+        use crate::acp::protocol::{ListSessionsRequest, MaybeUndefined};
+        use crate::send_agent::SendAgent;
+        use querymt_agent_core::events::AgentEventKind;
+
+        let mut rig = LoadRig::new().await;
+        rig.start_forwarder();
+        let (_response, hold, cut) = rig.load().await;
+        hold.release_with(cut, rig.fixture.config.event_sink.fanout());
+        rig.stashed.clear();
+        let agent = rig.fixture.handle.clone();
+        let session_id = rig.session_id.clone();
+        let id = session_id.as_str();
+        let store = rig.fixture.config.provider.history_store();
+        let session = store.get_session(id).await.unwrap().unwrap();
+        store
+            .create_and_set_current_intent_snapshot(
+                id,
+                crate::session::domain::IntentSnapshot {
+                    id: 0,
+                    session_id: session.id,
+                    task_id: None,
+                    summary: "Build a scheduler".into(),
+                    constraints: None,
+                    next_step_hint: None,
+                    revision: 1,
+                    source: "user_prompt".into(),
+                    source_ref: None,
+                    created_at: time::OffsetDateTime::now_utc(),
+                },
+            )
+            .await
+            .unwrap();
+        agent
+            .set_session_title(id, Some("Manual title".into()))
+            .await
+            .unwrap();
+        let updated_at = agent.set_session_title(id, None).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if let ClientBridgeMessage::Notification(notice) =
+                    rig.bridge_rx.recv().await.unwrap()
+                    && let SessionUpdate::SessionInfoUpdate(info) = notice.update
+                    && info.title == MaybeUndefined::Value("Build a scheduler".into())
+                {
+                    assert_eq!(info.updated_at, MaybeUndefined::Value(updated_at.clone()));
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        let list = agent
+            .list_sessions(ListSessionsRequest::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            list.sessions
+                .iter()
+                .find(|row| row.session_id.to_string() == id)
+                .unwrap()
+                .title
+                .as_deref(),
+            Some("Build a scheduler")
+        );
+        // Force disagreement with the journal to exercise the read authority.
+        agent
+            .config
+            .emit_event_persisted(
+                id,
+                AgentEventKind::SessionMetadataUpdated {
+                    title: Some(Some("Stale journal title".into())),
+                    updated_at: None,
+                },
+            )
+            .await
+            .unwrap();
+        let (response, hold, cut) = rig.load().await;
+        hold.release_with(cut, rig.fixture.config.event_sink.fanout());
+        let meta = response.meta.unwrap();
+        assert_eq!(meta["title"], "Build a scheduler");
+        assert_eq!(meta["updatedAt"], updated_at);
+        assert!(rig.stashed.iter().any(|message| matches!(message,
+            ClientBridgeMessage::Notification(notice)
+                if matches!(&notice.update, SessionUpdate::SessionInfoUpdate(info)
+                    if info.title == MaybeUndefined::Value("Build a scheduler".into()))
+        )));
     }
 
     #[tokio::test]

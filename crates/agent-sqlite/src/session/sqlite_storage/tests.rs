@@ -4934,6 +4934,117 @@ async fn search_sessions_filters_by_scope() {
 // ViewStore — get_recent_models_view tests
 // ══════════════════════════════════════════════════════════════════════
 
+#[tokio::test]
+async fn manual_edit_and_reset_preserve_the_generated_title() {
+    use querymt_agent_core::session::domain::IntentSnapshot;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("titles.sqlite");
+    let storage = SqliteStorage::connect(path.clone()).await.unwrap();
+    let session = storage
+        .create_session(None, None, None, None)
+        .await
+        .unwrap();
+    let id = &session.public_id;
+    let intent = storage
+        .create_and_set_current_intent_snapshot(
+            id,
+            IntentSnapshot {
+                id: 0,
+                session_id: session.id,
+                task_id: None,
+                summary: "Investigate the scheduler".into(),
+                constraints: None,
+                next_step_hint: None,
+                revision: 1,
+                source: "user_prompt".into(),
+                source_ref: None,
+                created_at: time::OffsetDateTime::now_utc(),
+            },
+        )
+        .await
+        .unwrap();
+
+    use querymt_agent_core::session::store::GeneratedTitleMode;
+
+    assert_title_projection(&storage, id, "Investigate the scheduler", "scheduler").await;
+    let baseline = storage.get_session_title_state(id).await.unwrap().unwrap();
+    let revision = storage
+        .claim_automatic_session_title(id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(revision, baseline.revision);
+    let generated = "Generated blueberry";
+    let committed = storage
+        .commit_generated_session_title(
+            id,
+            revision,
+            generated.into(),
+            GeneratedTitleMode::Automatic,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(committed.state.updated_at, baseline.updated_at);
+
+    storage
+        .set_session_name(id, Some("Manual tangerine".into()))
+        .await
+        .unwrap();
+    assert_title_projection(&storage, id, "Manual tangerine", "tangerine").await;
+    assert_eq!(
+        storage
+            .search_sessions("blueberry".into(), None, 10, SessionScope::Root)
+            .await
+            .unwrap()
+            .2,
+        0
+    );
+
+    storage.set_session_name(id, None).await.unwrap();
+    drop(storage);
+    let storage = SqliteStorage::connect(path).await.unwrap();
+    assert_title_projection(&storage, id, generated, "blueberry").await;
+    assert_eq!(
+        storage.claim_automatic_session_title(id).await.unwrap(),
+        None
+    );
+    for stale in ["tangerine", "scheduler"] {
+        assert_eq!(
+            storage
+                .search_sessions(stale.into(), None, 10, SessionScope::Root)
+                .await
+                .unwrap()
+                .2,
+            0
+        );
+    }
+    let after = storage
+        .get_initial_intent_snapshot(id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((after.id, after.summary), (intent.id, intent.summary));
+}
+
+async fn assert_title_projection(storage: &SqliteStorage, id: &str, title: &str, term: &str) {
+    let state = storage.get_session_title_state(id).await.unwrap().unwrap();
+    assert_eq!(state.title.as_deref(), Some(title));
+    let (items, _, _) = storage
+        .list_session_items(None, None, 10, SessionScope::Root)
+        .await
+        .unwrap();
+    assert_eq!(items[0].title.as_deref(), Some(title));
+    let (groups, _, total) = storage
+        .search_sessions(term.into(), None, 10, SessionScope::Root)
+        .await
+        .unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(groups[0].sessions[0].session_id, id);
+    assert_eq!(groups[0].sessions[0].title.as_deref(), Some(title));
+}
+
 fn set_session_updated_at(storage: &SqliteStorage, session_id: &str, updated_at: &str) {
     let conn = storage.conn_for_test();
     conn.lock()
@@ -5883,7 +5994,48 @@ fn legacy_baseline_upgrade_matches_fresh_install() {
              INSERT INTO schema_migrations (version, applied_at) VALUES ('0001_initial_reset', 0);",
         )
         .unwrap();
+    legacy
+        .execute_batch(
+            "INSERT INTO sessions(id, public_id, name, created_at, updated_at) VALUES
+             (1, 'legacy-named', 'Legacy marigold', '2025-01-01T00:00:00Z', '2025-01-02T00:00:00Z'),
+             (2, 'legacy-unnamed', NULL, '2025-01-01T00:00:00Z', '2025-01-02T00:00:00Z');
+         INSERT INTO intent_snapshots(session_id, summary, created_at)
+             VALUES (2, 'Preserved fallback', '2025-01-01T00:00:00Z');",
+        )
+        .unwrap();
     apply_migrations(&mut legacy).expect("upgrade legacy baseline");
+    for (id, name, title, term) in [
+        (1, Some("Legacy marigold"), "Legacy marigold", "marigold"),
+        (2, None, "Preserved fallback", "fallback"),
+    ] {
+        let metadata: (Option<String>, String, bool, String) = legacy
+            .query_row(
+                "SELECT s.name, s.updated_at, s.automatic_title_claimed, t.title
+             FROM sessions s JOIN session_titles t ON t.id = s.id WHERE s.id = ?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            metadata,
+            (
+                name.map(str::to_owned),
+                "2025-01-02T00:00:00Z".to_owned(),
+                true,
+                title.to_owned()
+            )
+        );
+        assert_eq!(
+            legacy
+                .query_row(
+                    "SELECT rowid FROM sessions_fts WHERE sessions_fts MATCH ?",
+                    [term],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            id
+        );
+    }
 
     let mut fresh = Connection::open_in_memory().unwrap();
     fresh.execute("PRAGMA foreign_keys = ON;", []).unwrap();

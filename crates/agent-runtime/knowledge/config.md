@@ -105,6 +105,17 @@ to the configured part count first, so those parts neither select vars nor rende
   selects a `repo_knowledge_*` tool requires `[quorum.repository_knowledge] enabled = true`.
   These checks make the mistake surface at load rather than at the first delegation.
 
+## Session title model
+
+`AgentSettings::session_title` (`single.rs`) is optional. Its provider and model
+are required non-blank strings, `automatic` defaults to true, and optional
+`reasoning_effort` uses the shared `querymt::chat::ReasoningEffort` enum. The
+facade's `Agent::builder_from_config_with_dotagents` passes these settings through
+`AgentConfigBuilder` into the owning `AgentConfig`. The title model is resolved
+lazily via `AgentConfig::build_session_title_provider` using the local-only
+provider snapshot; only registry configuration and credentials apply, not the
+session's chat parameters or API-key override.
+
 ## Path anchoring
 
 Only for file sources, relative paths are resolved against the config file's directory

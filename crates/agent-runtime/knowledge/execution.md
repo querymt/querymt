@@ -4,7 +4,7 @@ title: Agent execution loop
 description: The execution stages, tool-call lifecycle, parallel waves, LLM retry and compaction trigger behind one prompt turn.
 tags: execution, stages, tool-calls, retry, compaction
 knowledge_paths: ["crates/agent-runtime/src/agent/execution/**"]
-knowledge_sources: ["crates/agent-runtime/src/agent/execution/stage.rs", "crates/agent-runtime/src/agent/execution/turn.rs", "crates/agent-runtime/src/agent/execution/transitions.rs", "crates/agent-runtime/src/agent/execution/tool_calls.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/agent/execution/error.rs", "crates/agent-runtime/src/agent/execution/wave_plan.rs", "crates/agent-runtime/src/agent/execution/llm_retry.rs", "crates/agent-runtime/src/agent/execution/maintenance.rs", "crates/agent-runtime/src/session/provider.rs"]
+knowledge_sources: ["crates/agent-runtime/src/agent/execution/stage.rs", "crates/agent-runtime/src/agent/execution/turn.rs", "crates/agent-runtime/src/agent/execution/transitions.rs", "crates/agent-runtime/src/agent/execution/tool_calls.rs", "crates/agent-runtime/src/agent/execution/wait.rs", "crates/agent-runtime/src/agent/execution/error.rs", "crates/agent-runtime/src/agent/execution/wave_plan.rs", "crates/agent-runtime/src/agent/execution/llm_retry.rs", "crates/agent-runtime/src/agent/execution/maintenance.rs", "crates/agent-runtime/src/session/provider.rs", "crates/agent-runtime/src/agent/session_title.rs"]
 ---
 
 # Agent execution loop
@@ -79,6 +79,34 @@ The labels that events and hooks carry are enums deriving `strum::IntoStaticStr`
 
 Source: `crates/agent-runtime/src/agent/execution/stage.rs`, `crates/agent-runtime/src/agent/execution/error.rs`,
 `crates/agent-runtime/src/agent/execution/transitions.rs`.
+
+## Auxiliary title requests
+
+`TitleJob` (`crates/agent-runtime/src/agent/session_title.rs`) resolves only the configured
+owner-local provider/model and makes one tool-free call with a fixed instruction and bounded
+conversation text. The title snapshot is built with an internal `max_tokens` build parameter
+(`CONFIG_MAX_TOKENS`); where the provider advertises a per-request cap, the request sets a
+tighter cap for non-reasoning models. Codex and providers that drop the build parameter
+without applying a request-level cap rely on the deadline and title validation instead.
+Both paths apply an explicit title `reasoning_effort` only if the provider advertises per-request
+support; a provider rejection fails the attempt without retry. Omission leaves the title model's
+default in effect, and the chat provider's parameters are not changed. It has a 15-second deadline and takes a per-session slot
+plus a process-wide permit, not a run lease. `PromptFinished` starts automatic work after sending
+the prompt reply and persisting successful completion. It carries only bounded text from that
+local interactive root turn and its original accounting cycle, not the next turn or a history
+query. The job claims the one-shot in storage before inference and commits only at the claimed
+revision; the automatic commit does not change activity time. If no title slot is free when
+the turn finishes, it still spends the claim and dispatches nothing, so a later turn never
+generates instead.
+
+The shared ACP title handlers in `crates/agent-runtime/src/agent/handle/ext_session_ops.rs`
+reject remote bookmarks and location conflicts before selecting the owning profile.
+Manual edits use no model. Regeneration starts a maintenance accounting cycle from bounded
+recent history without loading a session actor. It holds the title job slot until the
+revision-checked replacement commits; only that commit clears the manual override and can
+publish a metadata patch. A `session_title` attempt settles before title validation and never
+produces a main-response step or contributes to context occupancy. The title service does not
+add messages or invoke turn hooks or middleware.
 
 ## Run slot
 
