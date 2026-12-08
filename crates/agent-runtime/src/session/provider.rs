@@ -2311,6 +2311,7 @@ pub mod tests {
         assert!(!replays(None));
     }
 
+    #[cfg(feature = "remote")]
     fn snapshot_of(provider: MockProvider) -> ProviderSnapshot {
         ProviderSnapshot {
             provider: Arc::new(provider),

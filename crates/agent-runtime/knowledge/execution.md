@@ -188,7 +188,10 @@ against its own configuration where it can.
 
 Skipped results of a batch that steering interrupted are committed before the steering that
 skipped them (`commit_steering` with the results as `preceding`), so the stored order is the
-sent order. The run does not reload its history when it completes: it already holds what a
+sent order. `commit_steering` persists the steering `PromptReceived` event with the per-block
+`UserPromptBlock` events as ephemeral announcements (`emit_event_persisted_announced`): they take
+the sequence numbers right before it and are published only once it is persisted, so a failed write
+publishes no prompt blocks. The run does not reload its history when it completes: it already holds what a
 load would give it. `TurnStack::stopped` drops what the middleware queued while consulted
 when none of them recovers, so the loop and the test rigs share that rule.
 

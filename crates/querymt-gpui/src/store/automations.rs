@@ -480,6 +480,8 @@ pub(crate) fn schedule_ui_fixture() -> AgentsStore {
         #[cfg(not(target_family = "wasm"))]
         exiting: Default::default(),
         first_run: false,
+        join: None,
+        waiting_links: Vec::new(),
     }
 }
 

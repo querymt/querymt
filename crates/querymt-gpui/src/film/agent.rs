@@ -6,6 +6,341 @@ use serde_json::{Value, json};
 
 use super::scene::{MeshCfg, NotifySpec, SessionCfg, ToolCall};
 
+/// How the fake agent answers one request: a result or an error message,
+/// after `delay` seconds; `joins` once that join has gone through.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Reply {
+    pub body: Result<Value, String>,
+    pub delay: f64,
+    pub joins: bool,
+}
+
+impl Reply {
+    fn ok(value: Value) -> Option<Self> {
+        Some(Self {
+            body: Ok(value),
+            delay: 0.0,
+            joins: false,
+        })
+    }
+
+    fn err(message: &str) -> Option<Self> {
+        Some(Self {
+            body: Err(message.to_owned()),
+            delay: 0.0,
+            joins: false,
+        })
+    }
+}
+
+/// The mesh of a scene as the agent keeps it: what it reports, whether this
+/// machine has joined the scene's invite yet, and the invites it created.
+pub(super) struct MeshWorld {
+    pub cfg: MeshCfg,
+    pub joined: bool,
+    created: Vec<Value>,
+    /// Meshes the scene's machine left.
+    left: Vec<String>,
+    /// What this machine shares with each peer: `(revision, grant, quotas)`.
+    access: std::collections::HashMap<String, (u64, Value, Vec<Value>)>,
+}
+
+/// Epoch seconds, the clock the app compares expiry times with.
+fn epoch_secs() -> f64 {
+    crate::util::now_ms() / 1000.0
+}
+
+impl MeshWorld {
+    pub(super) fn new(cfg: MeshCfg) -> Self {
+        Self {
+            cfg,
+            joined: false,
+            created: Vec::new(),
+            left: Vec::new(),
+            access: Default::default(),
+        }
+    }
+
+    /// What `querymt/capabilities` says: the methods, and mesh access when
+    /// the scene shares.
+    pub(super) fn capabilities(&self, on: bool) -> Value {
+        let mut methods: Vec<&str> = self.methods();
+        let mut caps = json!({ "features": { "mesh": on } });
+        if self.cfg.share.is_some() {
+            methods.extend([
+                "querymt/mesh/getPeerAccess",
+                "querymt/mesh/setPeerAccess",
+                "querymt/mesh/setPeerQuota",
+                "querymt/mesh/resetPeerQuota",
+            ]);
+            caps["mesh_access_version"] = json!(1);
+            caps["notifications"] = json!(["querymt/mesh/peerAccessChanged"]);
+        }
+        caps["methods"] = json!(methods);
+        caps
+    }
+
+    /// One peer's access as `getPeerAccess` and the writes answer it.
+    fn peer_access(&self, peer: &str, with_rest: bool) -> Value {
+        let (revision, grant, quotas) =
+            self.access
+                .get(peer)
+                .cloned()
+                .unwrap_or((0, json!({ "mode": "none" }), Vec::new()));
+        let mut out = json!({
+            "version": 1,
+            "peer_id": peer,
+            "outgoing": {
+                "revision": format!("r{revision}"),
+                "grant": grant,
+                "quotas": quotas,
+                "source": { "kind": "explicit", "defaults": [] },
+            },
+        });
+        if with_rest && let Some(share) = &self.cfg.share {
+            out["incoming"] = json!({
+                "status": "granted",
+                "effective": {
+                    "mode": "custom", "sessions": true, "filesystem": false, "shell": false,
+                    "providers": share.providers.iter().take(1)
+                        .map(|p| json!({ "provider_id": p.id, "models": { "mode": "all" } }))
+                        .collect::<Vec<_>>(),
+                },
+                "quotas": [],
+            });
+            out["shareable_catalog"] = json!(
+                share
+                    .providers
+                    .iter()
+                    .map(|p| json!({
+                        "provider_id": p.id,
+                        "models": p.models.iter().map(|m| json!({
+                            "model_id": m, "finite_quota_supported": true,
+                        })).collect::<Vec<_>>(),
+                    }))
+                    .collect::<Vec<_>>()
+            );
+        }
+        out
+    }
+
+    /// The methods this agent lists in its capabilities.
+    pub(super) fn methods(&self) -> Vec<&'static str> {
+        let mut methods = vec![
+            "querymt/mesh/status",
+            "querymt/mesh/nodes",
+            "querymt/mesh/listInvites",
+            "querymt/mesh/createInvite",
+            "querymt/mesh/revokeInvite",
+            "querymt/mesh/join",
+        ];
+        if self.cfg.invite.is_some() {
+            methods.push("querymt/mesh/inspectInvite");
+        }
+        if self.cfg.invite.is_some() || !self.cfg.joined.is_empty() {
+            methods.push("querymt/mesh/leave");
+        }
+        methods
+    }
+
+    /// The meshes of the status: the ones the scene starts in, and the one
+    /// the scene's invite led to, minus the ones left.
+    fn scopes(&self) -> Vec<Value> {
+        let mut scopes: Vec<(String, Option<String>)> = self
+            .cfg
+            .joined
+            .iter()
+            .map(|m| (m.id.clone(), m.name.clone()))
+            .collect();
+        if self.joined
+            && let Some(invite) = &self.cfg.invite
+        {
+            scopes.push(("scene-mesh".into(), invite.mesh_name.clone()));
+        }
+        scopes
+            .into_iter()
+            .filter(|(id, _)| !self.left.contains(id))
+            .map(|(id, name)| json!({ "kind": "iroh", "id": id, "name": name, "role": "member" }))
+            .collect()
+    }
+
+    fn nodes(&self, on: bool) -> Vec<&super::scene::MeshNodeCfg> {
+        // After leaving every joined mesh, its peers are gone.
+        let all_left = !self.left.is_empty() && self.scopes().is_empty();
+        let known = (self.cfg.invite.is_none() || self.joined) && !all_left;
+        if on && known {
+            self.cfg.nodes.iter().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// What the agent answers a mesh request with; `on`: it runs with
+    /// `--mesh`. `None` for a request that is not about the mesh.
+    pub(super) fn answer(&mut self, on: bool, request: &Value) -> Option<Reply> {
+        let method = request["method"].as_str()?;
+        match method {
+            "_querymt/capabilities" => Reply::ok(self.capabilities(on)),
+            "_querymt/mesh/getPeerAccess" if self.cfg.share.is_some() => {
+                let peer = request["params"]["peer_id"].as_str().unwrap_or_default();
+                Reply::ok(self.peer_access(peer, true))
+            }
+            "_querymt/mesh/setPeerAccess" if self.cfg.share.is_some() => {
+                let params = &request["params"];
+                let peer = params["peer_id"].as_str().unwrap_or_default().to_owned();
+                let entry = self.access.entry(peer.clone()).or_insert((
+                    0,
+                    json!({ "mode": "none" }),
+                    Vec::new(),
+                ));
+                entry.0 += 1;
+                entry.1 = params["grant"].clone();
+                Reply::ok(self.peer_access(&peer, false))
+            }
+            "_querymt/mesh/setPeerQuota" if self.cfg.share.is_some() => {
+                let params = &request["params"];
+                let peer = params["peer_id"].as_str().unwrap_or_default().to_owned();
+                let limit = params["limit"].clone();
+                let quota = json!({
+                    "scope": params["scope"],
+                    "limit": limit,
+                    "active": true,
+                    "usage": {
+                        "known_tokens": "0", "estimated_tokens": "0",
+                        "has_unknown_usage": false, "reserved_tokens": "0",
+                        "available_tokens": limit["limit_tokens"],
+                        "window_started_at": "2026-12-01T00:00:00Z",
+                        "next_reset_at": "2026-12-02T00:00:00Z",
+                    },
+                });
+                let entry = self.access.entry(peer.clone()).or_insert((
+                    0,
+                    json!({ "mode": "none" }),
+                    Vec::new(),
+                ));
+                entry.0 += 1;
+                entry.2.retain(|q| q["scope"] != params["scope"]);
+                entry.2.push(quota);
+                Reply::ok(self.peer_access(&peer, false))
+            }
+            "_querymt/mesh/status" => {
+                let m = &self.cfg;
+                Reply::ok(json!({
+                    "enabled": on,
+                    "peer_id": on.then(|| m.peer_id.clone()).flatten(),
+                    "hostname": on.then(|| m.hostname.clone()).flatten(),
+                    "known_peer_count": self.nodes(on).len(),
+                    "scopes": self.scopes(),
+                    "transport": on.then(|| m.transport.clone()),
+                    "iroh": { "relays": m.relays.iter().filter(|_| on)
+                        .map(|url| json!({ "url": url, "connected": true }))
+                        .collect::<Vec<_>>() },
+                }))
+            }
+            "_querymt/mesh/nodes" => Reply::ok(json!({
+                "nodes": self.nodes(on).into_iter().map(|n| json!({
+                    "id": n.id,
+                    "label": n.label,
+                    "active_sessions": n.active_sessions,
+                    "capabilities": n.capabilities,
+                    "transport": n.transport,
+                })).collect::<Vec<_>>(),
+            })),
+            "_querymt/mesh/listInvites" => {
+                let now = epoch_secs();
+                let mut invites: Vec<Value> = self
+                    .cfg
+                    .invites
+                    .iter()
+                    .filter(|_| on)
+                    .map(|i| {
+                        json!({
+                            "invite_id": i.id,
+                            "mesh_name": i.mesh_name,
+                            "expires_at": now + i.expires_in,
+                            "max_uses": i.max_uses,
+                            "uses_remaining": i.max_uses,
+                            "status": "pending",
+                            "created_at": now,
+                        })
+                    })
+                    .collect();
+                invites.extend(self.created.iter().cloned());
+                Reply::ok(json!({ "invites": invites }))
+            }
+            "_querymt/mesh/inspectInvite" => {
+                let Some(invite) = &self.cfg.invite else {
+                    return Reply::err("invalid mesh invite");
+                };
+                Reply::ok(json!({
+                    "mesh_name": invite.mesh_name,
+                    "inviter_peer_id": invite.inviter,
+                    "expires_at": epoch_secs() + invite.expires_in,
+                    "expired": false,
+                    "already_joined": self.joined,
+                }))
+            }
+            "_querymt/mesh/join" => {
+                let Some(invite) = &self.cfg.invite else {
+                    return Reply::err("invalid mesh invite");
+                };
+                if !on {
+                    return Reply::err("mesh not running");
+                }
+                let body = match &invite.join_error {
+                    Some(message) => Err(message.clone()),
+                    None => Ok(json!({
+                        "joined": true,
+                        "peer_id": self.cfg.peer_id,
+                        "mesh_id": "scene-mesh",
+                        "mesh_name": invite.mesh_name,
+                        "inviter_peer_id": invite.inviter,
+                        "already_joined": false,
+                    })),
+                };
+                Some(Reply {
+                    joins: body.is_ok(),
+                    body,
+                    delay: invite.join_delay,
+                })
+            }
+            "_querymt/mesh/leave" => {
+                let id = request["params"]["mesh_id"].as_str().unwrap_or_default();
+                let member = self.scopes().iter().any(|s| s["id"] == id);
+                if member && id == "scene-mesh" {
+                    // The invite's mesh: out of it, so it can be joined again
+                    // and its preview no longer says "already joined".
+                    self.joined = false;
+                } else if member {
+                    self.left.push(id.to_owned());
+                }
+                Reply::ok(json!({ "left": member }))
+            }
+            "_querymt/mesh/createInvite" => {
+                if !on {
+                    return Reply::err("mesh not running");
+                }
+                let url = self.cfg.created_url.clone().unwrap_or_else(|| {
+                    "qmt://mesh/join/QMTDEMOINVITE0000000000000000000000000000000000".to_owned()
+                });
+                let name = request["params"]["mesh_name"].clone();
+                let id = format!("inv-{}", self.created.len() + 1);
+                self.created.push(json!({
+                    "invite_id": id,
+                    "mesh_name": name,
+                    "expires_at": epoch_secs() + 86_460.0,
+                    "max_uses": request["params"]["max_uses"].as_u64().unwrap_or(1),
+                    "uses_remaining": request["params"]["max_uses"].as_u64().unwrap_or(1),
+                    "status": "pending",
+                    "created_at": epoch_secs(),
+                }));
+                Reply::ok(json!({ "url": url, "invite_id": id }))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// What a scripted `qmtcode --acp [--mesh]` process answers to `request`
 /// (the bundled agent the app restarts when mesh is switched). It reports
 /// the mesh feature only when its command line has `--mesh`, as the real
@@ -17,46 +352,18 @@ use super::scene::{MeshCfg, NotifySpec, SessionCfg, ToolCall};
 /// restart is scripted by the same `stream` and `end_turn` steps.
 pub(super) fn process_answer(
     command_line: &str,
-    mesh: Option<&MeshCfg>,
+    world: Option<&mut MeshWorld>,
     sessions: &[SessionCfg],
     request: &Value,
-) -> Option<Value> {
+) -> Option<Reply> {
     let on = command_line.split_whitespace().any(|word| word == "--mesh");
-    let mesh = mesh.filter(|_| on);
-    Some(match request["method"].as_str().unwrap_or_default() {
-        "initialize" => json!({
+    match request["method"].as_str().unwrap_or_default() {
+        "initialize" => Reply::ok(json!({
             "protocolVersion": 1,
             "agentInfo": { "name": "qmtcode", "title": "qmtcode", "version": "0.1.0" },
             "agentCapabilities": {},
-        }),
-        "_querymt/capabilities" => json!({
-            "methods": [],
-            "features": { "mesh": on },
-        }),
-        "_querymt/mesh/status" => {
-            let m = mesh.cloned();
-            json!({
-                "enabled": on,
-                "peer_id": m.as_ref().and_then(|m| m.peer_id.clone()),
-                "hostname": m.as_ref().and_then(|m| m.hostname.clone()),
-                "known_peer_count": m.as_ref().map_or(0, |m| m.nodes.len()),
-                "transport": m.as_ref().map(|m| m.transport.clone()),
-                "iroh": { "relays": m.iter().flat_map(|m| m.relays.iter())
-                    .map(|url| json!({ "url": url, "connected": true }))
-                    .collect::<Vec<_>>() },
-            })
-        }
-        "_querymt/mesh/nodes" => json!({
-            "nodes": mesh.into_iter().flat_map(|m| m.nodes.iter()).map(|n| json!({
-                "id": n.id,
-                "label": n.label,
-                "active_sessions": n.active_sessions,
-                "capabilities": n.capabilities,
-                "transport": n.transport,
-            })).collect::<Vec<_>>(),
-        }),
-        "_querymt/mesh/listInvites" => json!({ "invites": [] }),
-        "session/list" => json!({
+        })),
+        "session/list" => Reply::ok(json!({
             "sessions": sessions.iter().map(|s| json!({
                 "sessionId": s.id,
                 "cwd": s.cwd,
@@ -67,9 +374,21 @@ pub(super) fn process_answer(
                     "runtimeStatus": { "phase": s.phase },
                 } },
             })).collect::<Vec<_>>(),
-        }),
-        _ => return None,
-    })
+        })),
+        method => match world {
+            Some(world) => world.answer(on, request),
+            // No mesh in the scene: the agent has none to report.
+            None => match method {
+                "_querymt/capabilities" => {
+                    Reply::ok(json!({ "methods": [], "features": { "mesh": on } }))
+                }
+                "_querymt/mesh/status" => Reply::ok(json!({ "enabled": on })),
+                "_querymt/mesh/nodes" => Reply::ok(json!({ "nodes": [] })),
+                "_querymt/mesh/listInvites" => Reply::ok(json!({ "invites": [] })),
+                _ => None,
+            },
+        },
+    }
 }
 
 /// The run id every scripted notification carries (`_meta.querymt.runId`).
@@ -293,6 +612,7 @@ mod tests {
             "nodes": [{ "id": "n1", "label": "thor", "active_sessions": 2 }],
         }))
         .unwrap();
+        let mut world = MeshWorld::new(mesh);
         let sessions = [SessionCfg {
             id: "s-1".into(),
             title: "One".into(),
@@ -300,16 +620,18 @@ mod tests {
             updated: String::new(),
             phase: "idle".into(),
         }];
-        let ask = |command: &str, method: &str| {
+        let mut ask = |command: &str, method: &str| {
             process_answer(
                 command,
-                Some(&mesh),
+                Some(&mut world),
                 &sessions,
                 &request(1, method, json!({})),
             )
             .expect("the process answers it")
+            .body
+            .expect("without an error")
         };
-        let caps =
+        let mut caps =
             |command: &str| ask(command, "_querymt/capabilities")["features"]["mesh"].clone();
         assert_eq!(caps("qmtcode --acp"), json!(false));
         assert_eq!(caps("qmtcode --acp --mesh"), json!(true));
@@ -338,11 +660,147 @@ mod tests {
         for method in ["session/prompt", "session/new", "x/y"] {
             let asked = request(1, method, json!({}));
             assert_eq!(
-                process_answer("qmtcode --acp", Some(&mesh), &sessions, &asked),
+                process_answer("qmtcode --acp", Some(&mut world), &sessions, &asked),
                 None,
                 "{method}"
             );
         }
+    }
+
+    #[test]
+    fn an_invite_is_previewed_then_joined_and_the_peers_follow() {
+        let mesh: MeshCfg = serde_json::from_value(json!({
+            "hostname": "me",
+            "peer_id": "p1",
+            "nodes": [{ "id": "n1", "label": "thor" }],
+            "invite": { "mesh_name": "studio.local", "inviter": "n1", "join_delay": 2.0 },
+        }))
+        .unwrap();
+        let mut world = MeshWorld::new(mesh);
+        let ask = |world: &mut MeshWorld, method: &str| {
+            world
+                .answer(true, &request(1, method, json!({})))
+                .expect("a mesh request")
+        };
+        // Previewing joins nothing and shows no peers yet.
+        let preview = ask(&mut world, "_querymt/mesh/inspectInvite").body.unwrap();
+        assert_eq!(preview["mesh_name"], "studio.local");
+        assert_eq!(preview["already_joined"], false);
+        let nodes = ask(&mut world, "_querymt/mesh/nodes").body.unwrap();
+        assert!(nodes["nodes"].as_array().unwrap().is_empty());
+        // The join answers after its delay and tells the world it went through.
+        let join = ask(&mut world, "_querymt/mesh/join");
+        assert_eq!(join.delay, 2.0);
+        assert!(join.joins);
+        assert_eq!(join.body.unwrap()["inviter_peer_id"], "n1");
+        world.joined = true;
+        let nodes = ask(&mut world, "_querymt/mesh/nodes").body.unwrap();
+        assert_eq!(nodes["nodes"][0]["label"], "thor");
+        // Leaving it takes its peers away, and the same invite can be
+        // previewed and joined again.
+        let left = world
+            .answer(
+                true,
+                &request(1, "_querymt/mesh/leave", json!({ "mesh_id": "scene-mesh" })),
+            )
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!(left, json!({ "left": true }));
+        let nodes = ask(&mut world, "_querymt/mesh/nodes").body.unwrap();
+        assert!(nodes["nodes"].as_array().unwrap().is_empty());
+        let preview = ask(&mut world, "_querymt/mesh/inspectInvite").body.unwrap();
+        assert_eq!(preview["already_joined"], false);
+        world.joined = true;
+        let nodes = ask(&mut world, "_querymt/mesh/nodes").body.unwrap();
+        assert_eq!(nodes["nodes"][0]["label"], "thor");
+        // Mesh off: the agent cannot join.
+        let off = world.answer(false, &request(1, "_querymt/mesh/join", json!({})));
+        assert_eq!(off.unwrap().body, Err("mesh not running".into()));
+    }
+
+    #[test]
+    fn leaving_a_scripted_mesh_removes_it_and_its_peers() {
+        let mesh: MeshCfg = serde_json::from_value(json!({
+            "peer_id": "p1",
+            "nodes": [{ "id": "n1", "label": "thor" }],
+            "joined": [{ "id": "m1", "name": "studio" }, { "id": "m2" }],
+        }))
+        .unwrap();
+        let mut world = MeshWorld::new(mesh);
+        let ask = |world: &mut MeshWorld, method: &str, params: Value| {
+            world
+                .answer(true, &request(1, method, params))
+                .expect("a mesh request")
+                .body
+                .expect("without an error")
+        };
+        assert!(
+            world.methods().contains(&"querymt/mesh/leave"),
+            "advertised when the scene has joined meshes"
+        );
+        let status = ask(&mut world, "_querymt/mesh/status", json!({}));
+        assert_eq!(
+            status["scopes"][0],
+            json!({ "kind": "iroh", "id": "m1", "name": "studio", "role": "member" })
+        );
+        // Not a member: nothing changes.
+        let none = ask(
+            &mut world,
+            "_querymt/mesh/leave",
+            json!({ "mesh_id": "zz" }),
+        );
+        assert_eq!(none, json!({ "left": false }));
+        let one = ask(
+            &mut world,
+            "_querymt/mesh/leave",
+            json!({ "mesh_id": "m1" }),
+        );
+        assert_eq!(one, json!({ "left": true }));
+        let status = ask(&mut world, "_querymt/mesh/status", json!({}));
+        assert_eq!(status["scopes"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            status["known_peer_count"], 1,
+            "the other mesh keeps its peers"
+        );
+        ask(
+            &mut world,
+            "_querymt/mesh/leave",
+            json!({ "mesh_id": "m2" }),
+        );
+        let nodes = ask(&mut world, "_querymt/mesh/nodes", json!({}));
+        assert!(nodes["nodes"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_created_invite_is_listed_with_its_name() {
+        let mesh: MeshCfg = serde_json::from_value(json!({})).unwrap();
+        let mut world = MeshWorld::new(mesh);
+        let created = world
+            .answer(
+                true,
+                &request(
+                    1,
+                    "_querymt/mesh/createInvite",
+                    json!({ "mesh_name": "studio.local", "max_uses": 1, "ttl": "24h" }),
+                ),
+            )
+            .unwrap()
+            .body
+            .unwrap();
+        assert!(
+            created["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("qmt://mesh/join/")
+        );
+        let listed = world
+            .answer(true, &request(2, "_querymt/mesh/listInvites", json!({})))
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!(listed["invites"][0]["mesh_name"], "studio.local");
+        assert_eq!(listed["invites"][0]["status"], "pending");
     }
 
     #[test]

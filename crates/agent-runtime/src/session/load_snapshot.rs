@@ -109,6 +109,7 @@ pub(crate) fn prompt_message_ids(events: &[AgentEvent]) -> Vec<String> {
 }
 
 /// Add records whose message id is not present yet, keeping message order.
+#[cfg(feature = "remote")]
 pub(crate) fn merge_prompt_records(into: &mut Vec<UserPromptRecord>, more: Vec<UserPromptRecord>) {
     let mut added = false;
     for record in more {

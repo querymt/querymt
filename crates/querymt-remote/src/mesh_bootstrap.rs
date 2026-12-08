@@ -92,10 +92,19 @@ fn state_path(
     path.map_err(|e| MeshError::SwarmError(e.to_string()))
 }
 
+/// The mesh state file a runtime started with `identity_file` uses: the
+/// default file for the default identity (or none), else the identity's own
+/// sidecar. Resolving it reads and creates nothing.
+pub fn mesh_state_path(
+    identity_file: Option<&std::path::Path>,
+) -> Result<std::path::PathBuf, MeshError> {
+    state_path(identity_file, "mesh_state.json")
+}
+
 pub(crate) fn open_mesh_state(
     identity_file: Option<&std::path::Path>,
 ) -> Result<Arc<RwLock<MeshStateStore>>, MeshError> {
-    let path = state_path(identity_file, "mesh_state.json")?;
+    let path = mesh_state_path(identity_file)?;
     MeshStateStore::shared(&path)
         .map_err(|error| MeshError::SwarmError(format!("mesh access startup: {error}")))
 }

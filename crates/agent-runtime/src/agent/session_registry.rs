@@ -16,6 +16,7 @@ use crate::agent::remote::event_relay::RemoteSessionDisconnect;
 #[cfg(feature = "remote")]
 use crate::agent::remote::scope::{MeshScopeId, scoped_event_relay, scoped_session};
 use crate::agent::session_actor::SessionActor;
+#[cfg(feature = "remote")]
 use crate::error::AgentError;
 use crate::profile_host::ProfileMetadata;
 use kameo::actor::ActorRef;

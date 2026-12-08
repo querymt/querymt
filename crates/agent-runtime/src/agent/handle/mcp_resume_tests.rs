@@ -1605,9 +1605,12 @@ mod tools_changed {
             tools_changed_for(&mut client, &session).is_empty(),
             "the first turn has no previous set"
         );
+        #[cfg(feature = "remote")]
         let SessionActorRef::Local(actor) = rig.session_ref(&session).await else {
             panic!("a local session");
         };
+        #[cfg(not(feature = "remote"))]
+        let SessionActorRef::Local(actor) = rig.session_ref(&session).await;
         actor
             .ask(crate::agent::messages::SetDeniedTools {
                 tools: vec!["shell".parse().unwrap()],

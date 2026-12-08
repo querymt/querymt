@@ -154,8 +154,11 @@ pub struct LocalAgentHandle {
     #[cfg(feature = "remote")]
     local_mesh_node_name: StdMutex<Option<String>>,
 
+    /// The identity file the mesh is configured with (`None`: the default
+    /// identity), known even while the mesh is off, so its saved state can
+    /// be read from the file a start would use.
     #[cfg(feature = "remote")]
-    published_mesh_scopes: StdMutex<std::collections::HashSet<crate::agent::remote::MeshScopeId>>,
+    mesh_identity_file: StdMutex<Option<std::path::PathBuf>>,
 
     #[cfg(feature = "remote")]
     pub remote_node_cache: Arc<RemoteNodeMetadataCache>,
@@ -167,6 +170,12 @@ pub struct LocalAgentHandle {
     pub(crate) remote_connect_gates: remote_connect::RemoteConnectGateMap,
     #[cfg(feature = "remote")]
     pub(crate) remote_connect_cooldowns: remote_connect::RemoteConnectCooldownMap,
+    /// Per-mesh single-flight gates for `join_mesh_invite`: a second join of
+    /// the same mesh (a client retrying after its own timeout) waits for the
+    /// first and then finds the mesh joined, instead of spending the invite
+    /// again.
+    #[cfg(feature = "remote")]
+    pub(crate) mesh_join_gates: remote_connect::RemoteConnectGateMap,
     /// Whether the task that marks attachments unverified after a lost
     /// connection is running.
     #[cfg(feature = "remote")]

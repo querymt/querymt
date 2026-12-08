@@ -7,7 +7,7 @@ pub mod runtime;
 #[cfg(feature = "remote")]
 pub mod runtime_config;
 pub mod types {
-    pub use super::{AgentMesh, MeshJoinOutcome, MeshSpec};
+    pub use super::{AgentMesh, MeshJoinOutcome, MeshLeaveOutcome, MeshSpec};
 }
 
 #[cfg(feature = "remote")]
@@ -52,6 +52,26 @@ pub struct MeshJoinOutcome {
     pub mesh_name: Option<String>,
     pub inviter_peer_id: String,
     pub already_joined: bool,
+}
+
+/// What leaving a joined mesh changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MeshLeaveOutcome {
+    /// Whether this call left a mesh. `false` means it did not (this node
+    /// was not a member, or had left before); a retry of the forgetting on
+    /// a mesh left before may still remove saved sharing (`forgotten_peers`).
+    pub left: bool,
+    /// The mesh runtime did not acknowledge in time that it dropped the
+    /// mesh's routes and connections. For a saved membership the leave is
+    /// saved regardless; for a mesh held without a saved membership (an
+    /// aborted join) no membership changed.
+    pub unconfirmed: bool,
+    /// Peers whose saved sharing was removed (only when asked to forget).
+    pub forgotten_peers: Vec<String>,
+    /// Peers whose saved sharing could not be removed. The intent to forget
+    /// is saved with the leave, so the agent retries them when it starts
+    /// (and leaving again with forgetting retries them at once).
+    pub failed_peers: Vec<String>,
 }
 
 #[cfg(feature = "remote")]
@@ -100,8 +120,9 @@ impl AgentMesh {
         self.agent.ensure_mesh_published(None).await
     }
 
+    /// Join the mesh of `invite`; the join publishes this agent where the
+    /// mesh holds it but it is not published yet.
     pub async fn join(&self, invite: impl AsRef<str>) -> anyhow::Result<MeshJoinOutcome> {
-        self.ensure_published().await?;
         let invite = crate::agent::remote::invite::SignedInviteGrant::decode(invite.as_ref())?;
         self.agent.join_mesh_invite(invite).await
     }

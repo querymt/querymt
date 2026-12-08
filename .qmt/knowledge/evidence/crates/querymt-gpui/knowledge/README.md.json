@@ -15,7 +15,7 @@
     },
     "row:crates/querymt-gpui/src/film/mod.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/film/mod.rs": "sha256-v1:1d47752a5217fc3525a38d6aaa0b502d8192b71b4583d95ee8e6ca80e1a33522"
+        "crates/querymt-gpui/src/film/mod.rs": "sha256-v1:444a51779243e161f475fb22459f5a0b19fc71b76aa766f374dbe4b8efe58396"
       },
       "text": "sha256-v1:af5ed0966ae23d1db78025c598785d118faabd34e1791274de072ce56abd66d2"
     },
@@ -33,7 +33,7 @@
     },
     "row:crates/querymt-gpui/src/main.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:5a7ccc5b11c136c7811bfc4fd6927c951f1310e5937212d89c4ca7dea68a3a75"
       },
       "text": "sha256-v1:08b1ce1812211b53a3d5c530f5d85515b155f579ef7467a1ef6647418af5f451"
     },
@@ -51,7 +51,7 @@
     },
     "row:crates/querymt-gpui/src/rpc_log.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/rpc_log.rs": "sha256-v1:663b762d0fbfc92760a01f39e44d69baaeedf165f5b624a7c08f4b6aef2254e1"
+        "crates/querymt-gpui/src/rpc_log.rs": "sha256-v1:2e89c5e19bd73e60b3957a76671bbf3f244c2ecc0a75b32a61d39118c518809d"
       },
       "text": "sha256-v1:96485c9ad566f5c6475fe51371d8269fcab413dd1332c2f856a5abd35fac271b"
     },
@@ -69,7 +69,7 @@
     },
     "row:crates/querymt-gpui/src/store.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/store.rs": "sha256-v1:8a119dd477fb73b3b1953ae1a7cb4e7b3eb97538ed2b7723355701e662dfabe4"
+        "crates/querymt-gpui/src/store.rs": "sha256-v1:490a54d3fb123529b19923e6f09984bd2c3301f731f049c8ab16f6166da1b746"
       },
       "text": "sha256-v1:6beafdae32664336d566dda33b069f2cd378f77f01c1c53472e5526ec5c2c9b5"
     },
@@ -117,31 +117,31 @@
     },
     "section:[\"querymt-gpui repository map\",\"Desktop parity\"]": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:5a7ccc5b11c136c7811bfc4fd6927c951f1310e5937212d89c4ca7dea68a3a75"
       },
       "text": "sha256-v1:77da7f247cfbbf3dc2b42bd72354003065abf2db6eea73ca0ba24d6a761c719a"
     },
     "section:[\"querymt-gpui repository map\",\"Layers\"]": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:5a7ccc5b11c136c7811bfc4fd6927c951f1310e5937212d89c4ca7dea68a3a75"
       },
-      "text": "sha256-v1:067755c7cd54f97ce1c6cde108b9c4c43b042a3c0e067e785394564d20f9c6f5"
+      "text": "sha256-v1:a791aa758cfa4fb24809113db5d8935ffc755f6fd66d03c0ddcfdd41d77baf2d"
     },
     "section:[\"querymt-gpui repository map\",\"Top-level files\"]": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:5a7ccc5b11c136c7811bfc4fd6927c951f1310e5937212d89c4ca7dea68a3a75"
       },
       "text": "sha256-v1:76d4ded1600cbd44fc98df8d4bcecab6b53640759f8d30a415d6281d9547e55b"
     },
     "section:[\"querymt-gpui repository map\",\"Where decisions are written down\"]": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:5a7ccc5b11c136c7811bfc4fd6927c951f1310e5937212d89c4ca7dea68a3a75"
       },
       "text": "sha256-v1:9cbdd10d2db29d103268a658eb428d9d8aa8a2f3f9e844a384d65c6d142584b7"
     },
     "section:[\"querymt-gpui repository map\"]": {
       "dependencies": {
-        "crates/querymt-gpui/src/main.rs": "sha256-v1:ed2022bec03a682777ddc3fbbf2cdc9169879e87abec2060a769809b5c2aea2c"
+        "crates/querymt-gpui/src/main.rs": "sha256-v1:5a7ccc5b11c136c7811bfc4fd6927c951f1310e5937212d89c4ca7dea68a3a75"
       },
       "text": "sha256-v1:8127729be2a70d0d6b8f1370cd6282c546247e13bd918f28d7e6ea9771a9651c"
     }

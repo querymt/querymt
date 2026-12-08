@@ -88,8 +88,26 @@ impl LocalAgentHandle {
         self.config.provider.set_mesh_fallback(enabled);
     }
 
+    /// Bring the agent's mesh presence in line with the saved state, as a
+    /// start does: publish this agent's mesh actors (and sessions) in every
+    /// scope the mesh holds, and finish forgetting a leave saved but could
+    /// not finish. Idempotent: what is published is read from the mesh's
+    /// registrations, so a call only fills in what is missing.
     #[cfg(feature = "remote")]
     pub async fn ensure_mesh_published(&self, node_name: Option<String>) -> anyhow::Result<()> {
+        let mesh = self.publish_held_mesh_scopes(node_name).await?;
+        self.resume_mesh_forgetting(&mesh).await;
+        Ok(())
+    }
+
+    /// Publish this agent in every scope the mesh holds. Unlike
+    /// [`Self::ensure_mesh_published`] it forgets nothing: a join runs it,
+    /// and must not forget the peers of the mesh it is joining again.
+    #[cfg(feature = "remote")]
+    async fn publish_held_mesh_scopes(
+        &self,
+        node_name: Option<String>,
+    ) -> anyhow::Result<crate::agent::remote::MeshHandle> {
         if node_name.is_some() {
             *self
                 .local_mesh_node_name
@@ -100,6 +118,19 @@ impl LocalAgentHandle {
         let mesh = self
             .mesh()
             .ok_or_else(|| anyhow::anyhow!("mesh not bootstrapped"))?;
+        let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
+        for scope in runtime.active_scopes() {
+            self.publish_mesh_scope(&runtime, &scope).await?;
+        }
+        Ok(mesh)
+    }
+
+    /// The local mesh actors, spawned once and published per scope.
+    #[cfg(feature = "remote")]
+    async fn local_mesh_refs(
+        &self,
+        mesh: &crate::agent::remote::MeshHandle,
+    ) -> crate::agent::remote::LocalMeshActorRefs {
         self.local_mesh_actor_refs
             .get_or_init(|| async {
                 let node_name = self
@@ -107,93 +138,146 @@ impl LocalAgentHandle {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .clone();
-                crate::agent::remote::spawn_and_register_local_mesh_actors_with_name(
-                    self, &mesh, node_name,
+                crate::agent::remote::remote_setup::spawn_local_mesh_actors_with_name(
+                    self, mesh, node_name,
                 )
                 .await
             })
-            .await;
-        Ok(())
+            .await
+            .clone()
     }
 
+    /// Publish this agent in `scope`, unless the scope is no longer held. An
+    /// iroh scope is published under its mesh's gate, in a task of its own,
+    /// so it cannot interleave with a leave of that mesh nor stop half way.
     #[cfg(feature = "remote")]
     pub async fn publish_mesh_scope(
         &self,
         runtime: &crate::agent::remote::MeshRuntimeHandle,
         scope: &crate::agent::remote::scope::MeshScopeId,
     ) -> anyhow::Result<()> {
-        self.ensure_mesh_published(None).await?;
-
-        let should_publish = self
-            .published_mesh_scopes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(scope.clone());
-        if should_publish && let Some(refs) = self.local_mesh_actor_refs.get() {
-            crate::agent::remote::register_local_mesh_actor_scope(
-                runtime.as_mesh_handle(),
-                refs,
-                scope,
-            )
-            .await;
-        }
-
-        let registrations = self.session_exports.lock().publish_scope(runtime, scope);
-        for registration in registrations {
-            let _ = registration.await;
-        }
-        Ok(())
+        let mesh = runtime.as_mesh_handle().clone();
+        let refs = self.local_mesh_refs(&mesh).await;
+        let exports = Arc::clone(&self.session_exports);
+        let gates = self.mesh_join_gates.clone();
+        let scope = scope.clone();
+        let label = scope.to_string();
+        tokio::spawn(async move {
+            let _gate = match &scope {
+                crate::agent::remote::MeshScopeId::Iroh { mesh_id } => {
+                    Some(super::remote_connect::RemoteConnectGate::acquire(&gates, mesh_id).await)
+                }
+                _ => None,
+            };
+            // A scope left meanwhile stays unpublished.
+            if mesh.active_scopes().contains(&scope) {
+                publish_scope(&mesh, &refs, &exports, &scope).await;
+            }
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("publishing mesh scope {label} stopped: {e}"))
     }
 
+    /// Record the identity file the mesh is configured with (`None`: the
+    /// default identity), whether or not the mesh runs.
+    #[cfg(feature = "remote")]
+    pub fn set_mesh_identity_file(&self, identity_file: Option<std::path::PathBuf>) {
+        *self
+            .mesh_identity_file
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = identity_file;
+    }
+
+    /// The mesh state file a mesh start with the configured identity uses.
+    #[cfg(feature = "remote")]
+    pub(crate) fn configured_mesh_state_path(&self) -> anyhow::Result<std::path::PathBuf> {
+        let identity = self
+            .mesh_identity_file
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        Ok(querymt_remote::mesh_state_path(identity.as_deref())?)
+    }
+
+    /// Whether this agent's actors are published in the iroh mesh `mesh_id`.
+    #[cfg(all(test, feature = "remote"))]
+    pub(crate) fn mesh_scope_published(&self, mesh_id: &str) -> bool {
+        self.mesh().is_some_and(|mesh| {
+            crate::agent::remote::remote_setup::local_mesh_actors_published(
+                &mesh,
+                &crate::agent::remote::MeshScopeId::Iroh {
+                    mesh_id: mesh_id.to_string(),
+                },
+            )
+        })
+    }
+
+    /// The iroh meshes this agent is in now; `None` when mesh is not running.
+    #[cfg(feature = "remote")]
+    pub(crate) fn joined_mesh_ids(&self) -> Option<Vec<String>> {
+        let runtime = crate::agent::remote::MeshRuntimeHandle::from(self.mesh()?);
+        Some(
+            runtime
+                .joined_iroh_scopes()
+                .into_iter()
+                .filter_map(|scope| match scope {
+                    crate::agent::remote::MeshScopeId::Iroh { mesh_id } => Some(mesh_id),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    /// Join the mesh of `invite` and publish this agent in it.
+    ///
+    /// The join runs to completion in a task of its own, holding the mesh's
+    /// gate: a caller that stops waiting stops waiting, not the join, and
+    /// no leave or second join of the mesh runs until it ends. A mesh joined
+    /// already is not admitted again; it is only published where missing.
     #[cfg(feature = "remote")]
     pub async fn join_mesh_invite(
         &self,
         invite: crate::agent::remote::invite::SignedInviteGrant,
     ) -> anyhow::Result<crate::api::MeshJoinOutcome> {
-        self.ensure_mesh_published(None).await?;
         let mesh = self
             .mesh()
             .ok_or_else(|| anyhow::anyhow!("mesh not bootstrapped"))?;
-        let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
         let inviter_peer_id = invite.grant.inviter_peer_id.clone();
         let mesh_name = invite.grant.mesh_name.clone();
         let mesh_id = crate::agent::remote::invite::mesh_id_for(
             &invite.grant.inviter_peer_id,
             invite.grant.mesh_name.as_deref(),
         );
-        let already_joined = runtime
-            .joined_iroh_scopes()
-            .into_iter()
-            .any(|scope| matches!(scope, crate::agent::remote::MeshScopeId::Iroh { mesh_id: ref existing } if existing == &mesh_id));
-
+        self.publish_held_mesh_scopes(None).await?;
+        let refs = self.local_mesh_refs(&mesh).await;
+        let exports = Arc::clone(&self.session_exports);
+        let gates = self.mesh_join_gates.clone();
+        let task_mesh = mesh.clone();
+        let task_mesh_id = mesh_id.clone();
+        let already_joined = tokio::spawn(async move {
+            let (mesh, mesh_id) = (task_mesh, task_mesh_id);
+            let _gate = super::remote_connect::RemoteConnectGate::acquire(&gates, &mesh_id).await;
+            let scope = crate::agent::remote::MeshScopeId::Iroh {
+                mesh_id: mesh_id.clone(),
+            };
+            let already_joined = mesh.joined_iroh_scopes().contains(&scope);
+            if already_joined {
+                // Saved as joined: hold the scope again from the saved peers
+                // (the swarm takes it idempotently), without asking the
+                // inviter, so a runtime that lost it gets it back.
+                mesh.restore_iroh_scope(&mesh_id);
+            } else {
+                // Admission joins the scope with the inviter, the saved peers
+                // and the peers the inviter named.
+                crate::api::mesh::admit_via_invite_on_runtime(&mesh, &invite).await?;
+            }
+            publish_scope(&mesh, &refs, &exports, &scope).await;
+            anyhow::Ok(already_joined)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("the join of mesh {mesh_id} stopped: {e}"))??;
         if !already_joined {
-            let mut mesh_for_admission = mesh.clone();
-            crate::api::mesh::admit_via_invite_on_runtime(&mut mesh_for_admission, &invite).await?;
-
-            let mut peers = Vec::new();
-            if let Ok(inviter_pid) = invite.grant.inviter_peer_id.parse() {
-                peers.push(inviter_pid);
-            }
-            if let Some(entry) = runtime
-                .mesh_state_store()
-                .and_then(|store| store.read().get(&mesh_id).cloned())
-            {
-                for peer in entry.known_peers.values() {
-                    if let Ok(pid) = peer.peer_id.parse() {
-                        peers.push(pid);
-                    }
-                }
-            }
-            mesh.join_iroh_scope(&mesh_id, peers);
-
-            self.set_mesh(mesh.clone());
-            self.publish_mesh_scope(
-                &crate::agent::remote::MeshRuntimeHandle::from(mesh.clone()),
-                &crate::agent::remote::MeshScopeId::Iroh {
-                    mesh_id: mesh_id.clone(),
-                },
-            )
-            .await?;
+            self.set_mesh(mesh);
         }
 
         Ok(crate::api::MeshJoinOutcome {
@@ -202,6 +286,79 @@ impl LocalAgentHandle {
             inviter_peer_id,
             already_joined,
         })
+    }
+
+    /// Leave a mesh this agent joined. Returns `left: false` when it is not
+    /// an active member, and for a mesh it hosts (leaving would drop the
+    /// invites and peers it serves). Membership is saved as left, so a
+    /// restart does not restore it.
+    ///
+    /// The leave runs to completion in a task of its own, holding the mesh's
+    /// gate (see [`Self::join_mesh_invite`]). It returns once the mesh
+    /// runtime dropped the mesh's routes and closed connections to peers
+    /// only it shared, so a listing right after no longer shows them;
+    /// `unconfirmed` when the runtime did not confirm that in time (the
+    /// saved leave stands).
+    ///
+    /// With `forget_peers`, the saved sharing of the mesh's confirmed members
+    /// that no active mesh lists, and that are not reachable on the LAN, is
+    /// removed too. The intent is saved with the leave: what cannot be
+    /// removed now is retried when the agent starts. Leaving a left mesh
+    /// again with `forget_peers` retries it at once.
+    #[cfg(feature = "remote")]
+    pub async fn leave_mesh_scope(
+        &self,
+        mesh_id: &str,
+        forget_peers: bool,
+    ) -> anyhow::Result<crate::api::MeshLeaveOutcome> {
+        let Some(mesh) = self.mesh() else {
+            return Ok(crate::api::MeshLeaveOutcome::default());
+        };
+        let gates = self.mesh_join_gates.clone();
+        let mesh_id = mesh_id.to_owned();
+        let label = mesh_id.clone();
+        tokio::spawn(async move {
+            let _gate = super::remote_connect::RemoteConnectGate::acquire(&gates, &mesh_id).await;
+            leave_mesh(&mesh, &mesh_id, forget_peers).await
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("the leave of mesh {label} stopped: {e}"))?
+    }
+
+    /// Finish the forgetting of left meshes whose leave saved it but could
+    /// not complete it (a write failed, or the agent stopped first).
+    #[cfg(feature = "remote")]
+    async fn resume_mesh_forgetting(&self, mesh: &crate::agent::remote::MeshHandle) {
+        let Some(store) = mesh.mesh_state_store().cloned() else {
+            return;
+        };
+        let pending = store.read().forget_pending_mesh_ids();
+        if pending.is_empty() {
+            return;
+        }
+        let gates = self.mesh_join_gates.clone();
+        let mesh = mesh.clone();
+        let _ = tokio::spawn(async move {
+            for mesh_id in pending {
+                let _gate =
+                    super::remote_connect::RemoteConnectGate::acquire(&gates, &mesh_id).await;
+                // A rejoin meanwhile cleared it.
+                if !store.read().forget_pending_mesh_ids().contains(&mesh_id) {
+                    continue;
+                }
+                let mut outcome = crate::api::MeshLeaveOutcome::default();
+                if let Err(error) = forget_left_mesh_peers(&mesh, &mesh_id, &mut outcome).await {
+                    log::warn!("cannot resume forgetting the peers of mesh {mesh_id}: {error}");
+                    continue;
+                }
+                log::info!(
+                    "resumed forgetting the peers of left mesh {mesh_id}: {} forgotten, {} failed",
+                    outcome.forgotten_peers.len(),
+                    outcome.failed_peers.len()
+                );
+            }
+        })
+        .await;
     }
 
     #[cfg(feature = "remote")]
@@ -439,6 +596,138 @@ impl LocalAgentHandle {
             }
         });
     }
+}
+
+/// Publish the local mesh actors and the session exports in `scope`, where
+/// the mesh does not hold them already. The caller holds the scope's gate.
+#[cfg(feature = "remote")]
+async fn publish_scope(
+    mesh: &crate::agent::remote::MeshHandle,
+    refs: &crate::agent::remote::LocalMeshActorRefs,
+    exports: &ParkingMutex<crate::agent::session_registry::SessionExports>,
+    scope: &crate::agent::remote::MeshScopeId,
+) {
+    if !crate::agent::remote::remote_setup::local_mesh_actors_published(mesh, scope) {
+        crate::agent::remote::register_local_mesh_actor_scope(mesh, refs, scope).await;
+    }
+    let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
+    let registrations = exports.lock().publish_scope(&runtime, scope);
+    for registration in registrations {
+        let _ = registration.await;
+    }
+}
+
+/// The leave of [`LocalAgentHandle::leave_mesh_scope`]; the caller holds the
+/// mesh's gate.
+#[cfg(feature = "remote")]
+async fn leave_mesh(
+    mesh: &crate::agent::remote::MeshHandle,
+    mesh_id: &str,
+    forget_peers: bool,
+) -> anyhow::Result<crate::api::MeshLeaveOutcome> {
+    use crate::agent::remote::{MeshLocalRole, MeshStatus};
+    use querymt_remote::ScopeTeardown;
+
+    let status = mesh.mesh_state_store().and_then(|store| {
+        store
+            .read()
+            .get(mesh_id)
+            .filter(|entry| entry.role == MeshLocalRole::Member)
+            .map(|entry| entry.status)
+    });
+    // Saving `Left` (with the intent to forget) and withdrawing what this
+    // agent published under the mesh happen here; when the save fails
+    // nothing changed.
+    let pending = match status {
+        Some(MeshStatus::Active) => mesh.begin_leave_iroh_scope(mesh_id, forget_peers)?,
+        // Already left: a repeated leave only forgets again.
+        Some(MeshStatus::Left) => None,
+        // A mesh the runtime holds without a saved membership (a join the
+        // inviter refused, in an older run of this code) is listed as
+        // joined and keeps its peers, but has nothing saved to mark as
+        // left. Drop it so it can be left without restarting the agent.
+        _ => mesh.begin_abort_iroh_scope_join(mesh_id),
+    };
+    let mut outcome = crate::api::MeshLeaveOutcome {
+        left: pending.is_some(),
+        ..Default::default()
+    };
+    if forget_peers && (outcome.left || status == Some(MeshStatus::Left)) {
+        forget_left_mesh_peers(mesh, mesh_id, &mut outcome).await?;
+    }
+    if let Some(pending) = pending {
+        outcome.unconfirmed = pending.wait().await == ScopeTeardown::Unconfirmed;
+    }
+    Ok(outcome)
+}
+
+/// Forget the saved sharing of the confirmed members of `mesh_id` (now
+/// left) that no active mesh lists and that are not reachable on the LAN or
+/// through another mesh, recording which were forgotten and which could not
+/// be. Peers that only an older saved list names keep their sharing: their
+/// membership cannot be established. Each check that the peer is still known
+/// only through left meshes is made in the same step as its removal, so a
+/// join meanwhile keeps it.
+///
+/// The mesh is marked for forgetting (saved) before anything is removed, and
+/// stays marked while some removal failed, so the next start retries it.
+/// When that mark cannot be saved nothing is removed and the error is
+/// returned (a leave saved before stands).
+#[cfg(feature = "remote")]
+async fn forget_left_mesh_peers(
+    mesh: &crate::agent::remote::MeshHandle,
+    mesh_id: &str,
+    outcome: &mut crate::api::MeshLeaveOutcome,
+) -> anyhow::Result<()> {
+    if let Some(state) = mesh.mesh_state_store() {
+        state.write().set_forget_pending(mesh_id, true)?;
+    }
+    let candidates = mesh
+        .mesh_state_store()
+        .map(|store| store.read().peers_only_in(mesh_id))
+        .unwrap_or_default();
+    let store = mesh.quota_store();
+    let host = querymt_remote::NodeId::from_peer_id(*mesh.peer_id());
+    let left_scope = crate::agent::remote::MeshScopeId::Iroh {
+        mesh_id: mesh_id.to_string(),
+    };
+    for peer in candidates {
+        let Ok(node) = querymt_remote::NodeId::parse(&peer) else {
+            continue;
+        };
+        if node == host {
+            continue;
+        }
+        // Still reachable on the LAN or through another mesh. A route of
+        // the left mesh itself, not torn down yet, does not count.
+        if mesh
+            .peer_route_scopes(node.as_peer_id())
+            .iter()
+            .any(|scope| scope != &left_scope)
+        {
+            continue;
+        }
+        let key = querymt_remote::peer_access::PeerGrantKey {
+            host: host.clone(),
+            peer: node,
+        };
+        match store.forget_left_mesh_peer(&key).await {
+            Ok(true) => outcome.forgotten_peers.push(peer),
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!("cannot forget the sharing of peer {peer}: {error}");
+                outcome.failed_peers.push(peer);
+            }
+        }
+    }
+    if let Some(state) = mesh.mesh_state_store()
+        && let Err(error) = state
+            .write()
+            .set_forget_pending(mesh_id, !outcome.failed_peers.is_empty())
+    {
+        log::warn!("cannot save the forgetting state of mesh {mesh_id}: {error}");
+    }
+    Ok(())
 }
 
 /// Mark attachments unverified as their owners' connections are lost (see

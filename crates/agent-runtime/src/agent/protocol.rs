@@ -556,7 +556,7 @@ fn prepare_server(
 
 /// Start one MCP server: validate, then connect. Returns the server name, the
 /// connection and whether OAuth was applied.
-#[cfg(test)]
+#[cfg(all(test, feature = "oauth"))]
 #[allow(clippy::too_many_arguments)]
 async fn start_mcp_server(
     server: &McpServer,
@@ -982,6 +982,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(feature = "oauth")]
     use querymt_agent_core::events::SkippedMcpKind;
 
     /// The warning for a failed second listing hides a client-supplied

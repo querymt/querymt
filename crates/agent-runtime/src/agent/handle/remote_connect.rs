@@ -556,7 +556,9 @@ pub(crate) struct RemoteConnectGate {
 }
 
 impl RemoteConnectGate {
-    async fn acquire(map: &RemoteConnectGateMap, session_id: &str) -> Self {
+    /// Wait for and hold the gate of `session_id` (any key: mesh joins use
+    /// the mesh ID) in `map`.
+    pub(crate) async fn acquire(map: &RemoteConnectGateMap, session_id: &str) -> Self {
         let lock = {
             let mut guard = map.lock();
             guard

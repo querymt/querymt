@@ -5,7 +5,9 @@
 //! builds the handle and, when enabled, starts the delegation service on it.
 
 use super::member::{DelegateBuildParams, MemberBuildSpec, MemberContext, build_local_member};
-use super::roster::{AgentId, AgentRoster, Member, MemberAgent, MemberOrigin, RosterSnapshot};
+#[cfg(feature = "remote")]
+use super::roster::AgentId;
+use super::roster::{AgentRoster, Member, MemberAgent, MemberOrigin, RosterSnapshot};
 use crate::agent::LocalAgentHandle;
 use crate::agent::agent_config_builder::AgentConfigBuilder;
 use crate::agent::builtin_tools::DelegateTool;

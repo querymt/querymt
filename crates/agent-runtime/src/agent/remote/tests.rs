@@ -21,6 +21,7 @@ use crate::test_utils::{
 use kameo::actor::Spawn;
 use querymt::LLMParams;
 use querymt::chat::ReasoningEffort;
+#[cfg(feature = "remote")]
 use querymt_agent_core::events::{AgentEvent, AgentEventKind, EventOrigin};
 use std::collections::HashMap;
 use std::sync::Arc;

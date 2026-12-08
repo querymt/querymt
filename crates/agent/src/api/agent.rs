@@ -192,6 +192,10 @@ pub struct AgentBuilder {
     mesh: Option<Mesh>,
     #[cfg(feature = "remote")]
     mesh_auto_fallback: bool,
+    /// The identity file the mesh is configured with, kept also while the
+    /// mesh is off so its saved state can be read from the right file.
+    #[cfg(feature = "remote")]
+    mesh_identity_file: Option<PathBuf>,
     /// Delegates whose LLM calls run on a mesh peer.
     #[cfg(feature = "remote")]
     pub(super) peer_delegates: Vec<crate::delegation::PeerRoute>,
@@ -253,6 +257,8 @@ impl AgentBuilder {
             mesh: None,
             #[cfg(feature = "remote")]
             mesh_auto_fallback: false,
+            #[cfg(feature = "remote")]
+            mesh_identity_file: None,
             #[cfg(feature = "remote")]
             peer_delegates: Vec::new(),
             max_steps_override: None,
@@ -555,6 +561,9 @@ impl AgentBuilder {
 
     #[cfg(feature = "remote")]
     pub fn mesh(mut self, mesh: Mesh) -> Self {
+        if let MeshSpec::Toml(cfg) = mesh.spec_for_internal_use() {
+            self.mesh_identity_file = cfg.identity_file.as_ref().map(PathBuf::from);
+        }
         self.mesh = if mesh.is_disabled() { None } else { Some(mesh) };
         self
     }
@@ -1201,6 +1210,11 @@ impl AgentBuilder {
 
         #[cfg(feature = "remote")]
         let mesh_node_name = self.mesh.as_ref().and_then(|mesh| mesh.node_name());
+
+        // The configured identity, also while the mesh is off: what is saved
+        // for it is read from the file a mesh start would use.
+        #[cfg(feature = "remote")]
+        handle.set_mesh_identity_file(self.mesh_identity_file.clone());
 
         #[cfg(feature = "remote")]
         if let Some(mesh_handle) = mesh_handle {
@@ -2138,6 +2152,10 @@ impl Agent {
         }
 
         #[cfg(feature = "remote")]
+        {
+            builder.mesh_identity_file = config.mesh.identity_file.as_ref().map(PathBuf::from);
+        }
+        #[cfg(feature = "remote")]
         if config.mesh.enabled {
             builder.mesh_auto_fallback = config.mesh.auto_fallback;
             builder.mesh =
@@ -2259,6 +2277,7 @@ impl Agent {
         #[cfg(feature = "remote")]
         {
             builder.mesh_auto_fallback = config.mesh.auto_fallback;
+            builder.mesh_identity_file = config.mesh.identity_file.as_ref().map(PathBuf::from);
             if config.mesh.enabled {
                 builder.mesh =
                     Some(Mesh::from_toml(config.mesh).with_remote_agents(config.remote_agents));

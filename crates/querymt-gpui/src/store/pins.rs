@@ -65,7 +65,7 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        if !rt.can_pin() || rt.pins_refresh_scheduled {
+        if !rt.can_pin() || rt.pins_refresh_scheduled == Some(rt.generation) {
             return;
         }
         // The echo of our own pin/unpin: its response settles it.
@@ -74,7 +74,7 @@ impl AgentsStore {
             return;
         }
         let Some(rpc) = rt.rpc.clone() else { return };
-        rt.pins_refresh_scheduled = true;
+        rt.pins_refresh_scheduled = Some(rt.generation);
         let (generation, id) = (rt.generation, id.to_string());
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PINS_DEBOUNCE).await;
@@ -83,7 +83,7 @@ impl AgentsStore {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
-                rt.pins_refresh_scheduled = false;
+                rt.pins_refresh_scheduled = None;
                 match listed {
                     Ok(listed) => apply_pins(rt, listed),
                     Err(err) => rt.log_warn(format!("Could not refresh pinned sessions: {err}")),

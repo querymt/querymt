@@ -248,7 +248,7 @@ impl McpConnectContext {
     }
 
     /// Use a different credential backend (tests).
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "oauth"))]
     #[doc(hidden)]
     pub fn with_secret_backend(
         mut self,

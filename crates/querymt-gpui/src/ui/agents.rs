@@ -873,80 +873,6 @@ impl QmtApp {
             return Some(self.centered(scrim("scrim-mesh-switch"), card, cx));
         }
 
-        // New mesh invite: a dialog like Add agent, not an inline form.
-        if self.invite_form
-            && let Some(agent) = self.store.read(cx).primary_agent()
-        {
-            let creating = self.store.read(cx).is_pending(&agent, "invite");
-            let ttl = self.invite_ttl;
-            let field = |label: &'static str, help: &'static str, input: AnyElement| {
-                v_flex()
-                    .gap_1()
-                    .child(div().text_sm().font_medium().child(label))
-                    .child(input)
-                    .child(div().text_xs().text_color(p.dim).child(help))
-            };
-            let card = self
-                .modal_card(&p)
-                .w(px(460.))
-                .child(
-                    v_flex()
-                        .child(div().text_lg().font_semibold().child("New invite"))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(p.muted)
-                                .child("A link another machine uses to join this mesh."),
-                        ),
-                )
-                .child(field(
-                    "Expires after",
-                    "The link stops working after this time.",
-                    kit::segment_bar(&p)
-                        .children(super::mesh::INVITE_TTLS.iter().enumerate().map(
-                            |(ix, (v, label))| {
-                                let v: &'static str = v;
-                                kit::segment(("ttl", ix), ttl == v, &p)
-                                    .flex_1()
-                                    .label(*label)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.invite_ttl = v;
-                                        cx.notify();
-                                    }))
-                            },
-                        ))
-                        .into_any_element(),
-                ))
-                .child(field(
-                    "Maximum uses",
-                    "How many machines can join with it. Leave empty for unlimited.",
-                    Input::new(&self.invite_uses).into_any_element(),
-                ))
-                .child(
-                    h_flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(
-                            kit::button("invite-cancel")
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.invite_form = false;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            kit::button("invite-create")
-                                .primary()
-                                .label("Create invite")
-                                .map(|b| kit::loading_button(b, "invite-spinner", creating, 12.))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.create_invite(&agent, cx)
-                                })),
-                        ),
-                );
-            return Some(self.centered(scrim("scrim-invite"), card, cx));
-        }
-
         if let Some(dialog) = &self.dialog {
             let websocket = dialog.websocket;
             let error = dialog.error.clone();
@@ -1068,7 +994,7 @@ impl QmtApp {
         &self,
         scrim: Stateful<Div>,
         card: Div,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         scrim
             .flex()

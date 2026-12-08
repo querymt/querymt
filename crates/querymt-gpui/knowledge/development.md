@@ -322,7 +322,36 @@ line, then `_querymt/mesh/status`, `nodes` and `listInvites` from `[world.mesh]`
 once `restart_delay` has passed since it was started. A prompt or a new session on the
 restarted agent is answered by the scene's fixture agent, so the same `stream` and `end_turn`
 steps script a turn after the restart: `Film::process_turn` remembers the open prompt's id and
-the process's channel, and the `end_turn` reply goes there. Targets for the clicks: `mesh-enable`, `mesh-disable`, `mesh-confirm-ok-target`
+the process's channel, and the `end_turn` reply goes there.
+
+The mesh page redesign (OpenSpec `redesign-gpui-mesh-page`) added these keys, all test-only:
+
+```toml
+[world]
+clipboard = "qmt://mesh/join/..."        # text on the clipboard before frame 0 (the Join dialog offers it)
+
+[world.mesh]
+created_url = "qmt://mesh/join/..."      # the link `createInvite` answers with
+joined = [{ id = "m1", name = "studio" }] # meshes already joined (`scopes` of `mesh/status`); with any
+                                          # of these or an `invite`, `querymt/mesh/leave` is advertised and answered
+invites = [{ id = "i1", mesh_name = "studio.local", expires_in = 18000, max_uses = 1 }]  # usable invites `listInvites` returns
+
+[world.mesh.invite]                      # the invite a pasted link opens: `inspectInvite` and `join` answer from it
+mesh_name = "studio"
+inviter = "12D3KooW..."
+expires_in = 86460.0                     # seconds (default 86460)
+join_delay = 1.5                         # seconds the inviter takes to answer the join (default 1.5)
+join_error = "inviter unreachable"       # fail the join with this message (read by its words, like an older agent)
+
+[world.mesh.share]                       # the agent manages mesh access v1: getPeerAccess/setPeerAccess/setPeerQuota
+providers = [{ id = "llama-cpp", models = ["a", "b"] }]
+```
+
+With an `invite`, `nodes` are reported only after the join, so peers appear after it. `leave` removes a
+mesh from `scopes` and, once none is left, the peers. Click/zoom targets (test-only ids): `mesh-invite-open`,
+`mesh-join-open`, `invite-create-target`, `invite-copy`, `join-submit-target`, `join-next-access-target`,
+`join-next-sessions-target`, `join-show-mesh-target`, `join-restart-ok-target`, `mesh-action-ok-target`
+(revoke and leave confirmations), `machine-<name>` rows. Targets for the clicks: `mesh-enable`, `mesh-disable`, `mesh-confirm-ok-target`
 (a test-only wrapper, a kit button is not found by id); the restart confirmation appears only
 when the world has an open `session`. See `demos/clips/mesh-enable/`.
 

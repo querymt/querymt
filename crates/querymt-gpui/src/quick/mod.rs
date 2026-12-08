@@ -15,6 +15,7 @@ pub(crate) mod edge_plan;
 pub(crate) mod hotkey;
 pub(crate) mod hud;
 pub(crate) mod instance;
+pub(crate) mod links;
 mod panel;
 mod tray;
 #[cfg(target_os = "linux")]
@@ -44,6 +45,9 @@ pub(crate) enum Signal {
     TogglePanel,
     /// Bring the main window forward, reopening it when closed.
     OpenMain { activation_token: Option<String> },
+    /// A `qmt://` link: bring the main window forward and open the Join
+    /// dialog with it. Nothing is joined until the user presses `Join`.
+    Join(String),
     /// End the app.
     Quit,
     /// The portal answered a request to bind `shortcut`.
@@ -203,8 +207,24 @@ impl QuickHost {
         host.update(cx, |host, cx| {
             host.listen(requests, cx);
             host.sync(cx);
+            // Links of a second launch arrive over the socket even with the
+            // panel off (tests do not bind the user's real socket).
+            #[cfg(not(test))]
+            host.ensure_listening();
         });
+        links::attach(host.read(cx).signals.clone());
         host
+    }
+
+    /// A `qmt://` link arrived: the main window comes forward (reopened when
+    /// closed) and the store opens the Join dialog with it. The link is
+    /// never logged beyond its scheme and path prefix.
+    fn open_link(&mut self, link: &str, cx: &mut Context<Self>) {
+        tracing::info!(link = %links::redacted(link), "invite link received");
+        self.show_main(None, cx);
+        let link = link.to_owned();
+        self.store
+            .update(cx, |store, cx| store.open_join(Some(link), cx));
     }
 
     /// Handle what arrives on the signal channel, one at a time.
@@ -226,6 +246,7 @@ impl QuickHost {
         match signal {
             Signal::TogglePanel => self.toggle(cx),
             Signal::OpenMain { activation_token } => self.show_main(activation_token, cx),
+            Signal::Join(link) => self.open_link(&link, cx),
             Signal::Quit => cx.quit(),
             #[cfg(target_os = "linux")]
             Signal::PortalBound { shortcut, result } => {
@@ -238,6 +259,9 @@ impl QuickHost {
             #[cfg(not(target_os = "linux"))]
             Signal::PortalBound { .. } => {}
         }
+        // Taking this signal made room: links that found the queue full go
+        // in behind the signals already queued, so they keep their order.
+        links::refill();
     }
 
     /// Make the app match the quick panel settings: the shortcut and the
@@ -271,7 +295,8 @@ impl QuickHost {
             self.hotkey = None;
             self.hotkey_error = None;
             self.tray = None;
-            self.listening = None;
+            // The socket stays: `qmt://` links reach this instance over it
+            // whether or not the panel is enabled.
         }
         cx.notify();
     }
@@ -294,12 +319,10 @@ impl QuickHost {
         }
     }
 
-    /// Listen again, if the panel is enabled, after a start that did not
-    /// happen.
+    /// Listen again after a start that did not happen (the socket listens
+    /// whether or not the panel is enabled: `qmt://` links arrive on it).
     pub(crate) fn restore_instance_socket(&mut self) {
-        if self.applied.as_ref().is_some_and(|prefs| prefs.enabled) {
-            self.ensure_listening();
-        }
+        self.ensure_listening();
     }
 
     fn register_shortcut(&mut self, prefs: &QuickPrefs, cx: &mut Context<Self>) {

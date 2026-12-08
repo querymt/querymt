@@ -9,11 +9,12 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::mesh_bootstrap::{MeshBootstrapContext, finalize_bootstrap, prepare_runtime_bootstrap};
 use crate::mesh_events::{
-    MeshConnections, attach_iroh_scope_routes, connection_route_plan, connection_transport,
-    handle_connection_closed, handle_connection_established, handle_mdns_discovered,
-    handle_mdns_expired, is_private_network_addr, log_kameo_messaging_event,
-    peer_id_from_multiaddr, reconnect_backoff_duration, refresh_mesh_state_known_peers,
-    run_re_registration_task, seed_scoped_dial_peer, should_dial_peer_command,
+    MeshConnections, apply_iroh_scope_leave, attach_iroh_scope_routes, connection_route_plan,
+    connection_transport, handle_connection_closed, handle_connection_established,
+    handle_mdns_discovered, handle_mdns_expired, is_private_network_addr,
+    log_kameo_messaging_event, peer_id_from_multiaddr, reconnect_backoff_duration, record_lan_peer,
+    refresh_mesh_state_known_peers, run_re_registration_task, seed_scoped_dial_peer,
+    should_dial_peer_command,
 };
 use crate::mesh_runtime_support::{DialReason, SwarmCommand, resolve_local_hostname};
 use crate::{
@@ -348,6 +349,19 @@ async fn bootstrap_with_store(
         .and_then(|l| l.listen.as_deref())
         .unwrap_or("/ip4/0.0.0.0/tcp/0");
 
+    // Configured scopes of meshes this node has left: the saved leave stands
+    // until an explicit join, whatever invite the configuration names.
+    let mut left_config_scopes: HashSet<String> = HashSet::new();
+    let was_left = |mesh_id: &str| {
+        mesh_state_store
+            .as_ref()
+            .is_some_and(|store| configured_mesh_was_left(&store.read(), mesh_id))
+    };
+    for scope in &config.iroh_scopes {
+        if was_left(&scope.mesh_id) {
+            left_config_scopes.insert(scope.mesh_id.clone());
+        }
+    }
     let iroh_invites: Vec<(SignedInviteGrant, String)> = if has_iroh {
         let mut invites = Vec::new();
         for scope in &config.iroh_scopes {
@@ -358,6 +372,18 @@ async fn bootstrap_with_store(
                         scope.mesh_id
                     ))
                 })?;
+                let invite_mesh_id = crate::invite::mesh_id_for(
+                    &grant.grant.inviter_peer_id,
+                    grant.grant.mesh_name.as_deref(),
+                );
+                if left_config_scopes.contains(&scope.mesh_id) || was_left(&invite_mesh_id) {
+                    log::info!(
+                        "Not reconnecting to mesh '{}': it was left (join it again to return)",
+                        scope.mesh_id
+                    );
+                    left_config_scopes.insert(scope.mesh_id.clone());
+                    continue;
+                }
                 invites.push((grant, scope.mesh_id.clone()));
             }
         }
@@ -683,20 +709,26 @@ async fn bootstrap_with_store(
                             }
                             let _ = re_register_tx.try_send(());
                         }
-                        SwarmCommand::LeaveIrohScope { mesh_id } => {
-                            routes_loop.remove_scope(&MeshScopeId::Iroh { mesh_id: mesh_id.clone() });
-                            if let Some(peers) = reconnect_targets_by_scope.remove(&mesh_id) {
-                                for pid in peers {
-                                    if let Some((other, _)) = reconnect_targets_by_scope.iter().find(|(_, peers)| peers.contains(&pid)) {
-                                        peer_iroh_scope_loop.insert(pid, MeshScopeId::Iroh { mesh_id: other.clone() });
-                                    } else {
-                                        reconnect_targets.remove(&pid);
-                                        pending_dials.remove(&pid);
-                                        reconnect_attempts.remove(&pid);
-                                        reconnect_next_due.remove(&pid);
-                                        peer_iroh_scope_loop.remove(&pid);
-                                    }
+                        SwarmCommand::LeaveIrohScope { mesh_id, completion } => {
+                            let leave = apply_iroh_scope_leave(&mesh_id, local_peer_id, &routes_loop,
+                                &peer_events_tx_loop, &mut reconnect_targets_by_scope, &mut peer_iroh_scope_loop);
+                            for pid in &leave.stop_reconnecting {
+                                reconnect_targets.remove(pid);
+                                pending_dials.remove(pid);
+                                reconnect_attempts.remove(pid);
+                                reconnect_next_due.remove(pid);
+                            }
+                            // An open connection would keep answering lookups of the
+                            // left mesh's peers; `ConnectionClosed` then expires them.
+                            for pid in leave.disconnect {
+                                if swarm.is_connected(&pid) {
+                                    let _ = swarm.disconnect_peer_id(pid);
+                                } else {
+                                    handle_connection_closed(pid, 0, &routes_loop, &known_peers_loop, &peer_events_tx_loop);
                                 }
+                            }
+                            if let Some(completion) = completion {
+                                let _ = completion.send(());
                             }
                         }
                         SwarmCommand::Sharing { peer, request, tx } => {
@@ -748,6 +780,9 @@ async fn bootstrap_with_store(
                             let remote_addr = endpoint.get_remote_address().clone();
                             let transport = connection_transport(&remote_addr);
                             connections.insert(connection_id, (peer_id, transport, remote_addr.clone()));
+                            if transport == MeshTransportKind::Lan {
+                                record_lan_peer(&mesh_state_store_loop, peer_id);
+                            }
                             if let Some(defaults) = &access_defaults
                                 && transport == MeshTransportKind::Lan
                                 && is_private_network_addr(&remote_addr)
@@ -853,8 +888,28 @@ async fn bootstrap_with_store(
         config.stream_reconnect_grace,
     );
     egress.iroh_diagnostics = diagnostics;
-    egress.set_config_scopes(config.active_scopes());
+    egress.set_config_scopes(
+        config
+            .active_scopes()
+            .into_iter()
+            .filter(|scope| match scope {
+                MeshScopeId::Iroh { mesh_id } => !left_config_scopes.contains(mesh_id),
+                _ => true,
+            })
+            .collect(),
+    );
     Ok(MeshHandle::with_policy(egress, policy))
+}
+
+/// Whether the configured mesh `mesh_id` has a saved membership that is not
+/// active (this node left it, or was removed). Startup then neither dials its
+/// inviter nor keeps a reconnect route, whichever invite is configured: the
+/// saved leave stands until an explicit join. A mesh never joined keeps the
+/// first-time behavior.
+pub(crate) fn configured_mesh_was_left(store: &crate::MeshStateStore, mesh_id: &str) -> bool {
+    store
+        .get(mesh_id)
+        .is_some_and(|entry| entry.status != crate::MeshStatus::Active)
 }
 
 #[cfg(test)]
@@ -866,6 +921,61 @@ mod tests {
     use serde::{Deserialize, Serialize};
     use std::collections::HashMap;
     use std::net::{Ipv4Addr, SocketAddrV4};
+
+    /// A configured mesh this node left is not restored at start, whichever
+    /// invite the configuration names (even one newer than the membership's):
+    /// the saved leave stands until a join. A mesh never joined, or an active
+    /// one, keeps the first-time behavior.
+    #[test]
+    fn a_configured_mesh_that_was_left_is_not_restored() {
+        let inviter = libp2p::identity::Keypair::generate_ed25519();
+        let invites_dir = tempfile::tempdir().unwrap();
+        let mut invites =
+            crate::invite::InviteStore::load_or_create(&invites_dir.path().join("i.json")).unwrap();
+        let mut invite = || {
+            invites
+                .create_invite(
+                    &inviter,
+                    &inviter.public().to_peer_id().to_string(),
+                    Some("studio".into()),
+                    Some(3600),
+                    1,
+                    Default::default(),
+                )
+                .unwrap()
+        };
+        let (configured, rejoined_with) = (invite(), invite());
+        let mesh_id = crate::invite::mesh_id_for(
+            &configured.grant.inviter_peer_id,
+            configured.grant.mesh_name.as_deref(),
+        );
+        let store = crate::MeshStateStore::in_memory();
+        assert!(
+            !configured_mesh_was_left(&store.read(), &mesh_id),
+            "first-time configuration"
+        );
+        // Joined later with another invite than the configured one.
+        let token = crate::invite::MembershipToken::issue(
+            mesh_id.clone(),
+            "me",
+            &inviter,
+            rejoined_with.grant.invite_id.clone(),
+            Default::default(),
+            0,
+        )
+        .unwrap();
+        store
+            .write()
+            .upsert_joined_mesh(token, None, vec![])
+            .unwrap();
+        assert!(!configured_mesh_was_left(&store.read(), &mesh_id), "active");
+
+        assert!(store.write().mark_left(&mesh_id).unwrap());
+        assert!(
+            configured_mesh_was_left(&store.read(), &mesh_id),
+            "the unchanged configured invite does not bring it back"
+        );
+    }
 
     #[test]
     fn only_busy_or_timed_out_trust_presentations_are_retried() {

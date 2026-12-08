@@ -150,6 +150,90 @@ pub(super) struct MeshCfg {
     /// the page shows "Turning mesh on…".
     #[serde(default = "default_restart_delay")]
     pub restart_delay: f64,
+    /// An invite this agent can preview and join. With it, `nodes` are
+    /// reported only after the join; without, always.
+    #[serde(default)]
+    pub invite: Option<MeshInviteCfg>,
+    /// Invites the agent lists as usable.
+    #[serde(default)]
+    pub invites: Vec<ListedInviteCfg>,
+    /// The link `createInvite` answers with.
+    #[serde(default)]
+    pub created_url: Option<String>,
+    /// The agent manages what each peer may use (mesh access v1), with these
+    /// providers to choose from.
+    #[serde(default)]
+    pub share: Option<MeshShareCfg>,
+    /// Meshes this machine already joined (`scopes` of the status). With
+    /// any, or with an `invite`, the agent advertises `querymt/mesh/leave`
+    /// and answers it.
+    #[serde(default)]
+    pub joined: Vec<JoinedMeshCfg>,
+}
+
+/// A mesh this machine joined, as the status lists it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct JoinedMeshCfg {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// What an agent with mesh access offers to share.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MeshShareCfg {
+    pub providers: Vec<ShareProviderCfg>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ShareProviderCfg {
+    pub id: String,
+    pub models: Vec<String>,
+}
+
+/// What an invite link opens, as the agent answers its preview and join.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MeshInviteCfg {
+    pub mesh_name: Option<String>,
+    /// The inviting peer's ID.
+    pub inviter: String,
+    /// Seconds until the invite expires.
+    #[serde(default = "default_invite_ttl")]
+    pub expires_in: f64,
+    /// Seconds the inviter takes to answer a join.
+    #[serde(default = "default_join_delay")]
+    pub join_delay: f64,
+    /// Fail the join with this message instead.
+    #[serde(default)]
+    pub join_error: Option<String>,
+}
+
+fn default_invite_ttl() -> f64 {
+    86_460.0
+}
+
+fn default_join_delay() -> f64 {
+    1.5
+}
+
+/// A usable invite in the agent's list.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ListedInviteCfg {
+    pub id: String,
+    pub mesh_name: Option<String>,
+    #[serde(default = "default_invite_ttl")]
+    pub expires_in: f64,
+    #[serde(default = "one")]
+    pub max_uses: u64,
+}
+
+fn one() -> u64 {
+    1
 }
 
 fn default_restart_delay() -> f64 {
@@ -194,6 +278,8 @@ pub(super) struct WorldCfg {
     pub sessions: Vec<SessionCfg>,
     /// Omitted: the Start page.
     pub session: Option<OpenSessionCfg>,
+    /// Text on the clipboard when the clip starts (an invite link to join).
+    pub clipboard: Option<String>,
 }
 
 /// Something to point at: an element id, or a point in logical window pixels.
@@ -1051,6 +1137,43 @@ end = true
         assert_eq!(mesh.nodes[0].transport, "iroh");
     }
 
+    /// The keys of the join, invite, share and leave scripts parse, with
+    /// their defaults, and a typo in them is refused.
+    #[test]
+    fn the_mesh_join_invite_share_and_leave_keys_parse() {
+        let end = "[[step]]\nat = 1.0\nend = true";
+        let r = parse(
+            &with_steps(&format!(
+                "[world]\nclipboard = \"qmt://mesh/join/ABCDEFGH\"\nprocess = \"qmtcode --acp\"\n\
+                 [world.mesh]\ncreated_url = \"qmt://mesh/join/NEWNEWNEW\"\n\
+                 joined = [{{ id = \"m1\", name = \"studio\" }}]\n\
+                 invites = [{{ id = \"i1\", mesh_name = \"studio.local\" }}]\n\
+                 [world.mesh.invite]\nmesh_name = \"studio\"\ninviter = \"n1\"\njoin_error = \"dial failed\"\n\
+                 [world.mesh.share]\nproviders = [{{ id = \"llama-cpp\", models = [\"a\", \"b\"] }}]\n{end}"
+            )),
+            None,
+        )
+        .unwrap();
+        let world = r.scene.world;
+        assert_eq!(world.clipboard.as_deref(), Some("qmt://mesh/join/ABCDEFGH"));
+        let mesh = world.mesh.expect("mesh");
+        assert_eq!(
+            mesh.created_url.as_deref(),
+            Some("qmt://mesh/join/NEWNEWNEW")
+        );
+        assert_eq!(mesh.joined[0].id, "m1");
+        assert_eq!(mesh.invites[0].max_uses, 1, "a single-use default");
+        assert_eq!(mesh.invites[0].expires_in, 86_460.0);
+        let invite = mesh.invite.expect("invite");
+        assert_eq!(invite.join_delay, 1.5);
+        assert_eq!(invite.join_error.as_deref(), Some("dial failed"));
+        assert_eq!(mesh.share.expect("share").providers[0].models.len(), 2);
+        let e = err(&with_steps(&format!(
+            "[world]\nprocess = \"qmtcode --acp\"\n[world.mesh]\njoind = []\n{end}"
+        )));
+        assert!(e.contains("joind"), "{e}");
+    }
+
     #[test]
     fn a_click_can_opt_out_of_the_zoom() {
         let steps = |first: &str| {
@@ -1068,9 +1191,27 @@ end = true
 
     #[test]
     fn the_demo_clip_scenes_parse() {
-        let text = include_str!("../../../../demos/clips/mesh-enable/scene.toml");
-        let r = parse(text, None).unwrap_or_else(|e| panic!("mesh-enable: {e}"));
-        assert_eq!(r.scene.name, "mesh-enable");
+        for (name, text) in [
+            (
+                "mesh-enable",
+                include_str!("../../../../demos/clips/mesh-enable/scene.toml"),
+            ),
+            (
+                "mesh-join",
+                include_str!("../../../../demos/clips/mesh-join/scene.toml"),
+            ),
+            (
+                "mesh-invite",
+                include_str!("../../../../demos/clips/mesh-invite/scene.toml"),
+            ),
+            (
+                "mesh-share",
+                include_str!("../../../../demos/clips/mesh-share/scene.toml"),
+            ),
+        ] {
+            let r = parse(text, None).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(r.scene.name, name);
+        }
     }
 
     fn scene(extra: &str) -> Scene {

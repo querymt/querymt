@@ -225,16 +225,38 @@ pub(crate) fn refresh_mesh_state_known_peers(
         let mut store = ms.write();
         for (mesh_id, peers) in peers_by_scope {
             // Keep offline members as reconnect targets, without importing LAN peers
-            // or peers from other scopes into this mesh.
-            let mut merged: HashMap<_, _> = store
-                .known_peers_for_mesh(&mesh_id)
-                .into_iter()
-                .map(|peer| (peer.peer_id.clone(), peer))
-                .collect();
-            merged.extend(peers.into_iter().map(|peer| (peer.peer_id.clone(), peer)));
-            if let Err(error) = store.update_known_peers(&mesh_id, merged.into_values().collect()) {
+            // or peers from other scopes into this mesh. Routed in its scope,
+            // these peers are confirmed members of it.
+            if let Err(error) = store.record_member_peers(&mesh_id, peers) {
                 log::warn!("Failed to persist peers for mesh {mesh_id}: {error}");
             }
+        }
+    });
+}
+
+/// Save that `peer_id` was reached over the LAN transport (see
+/// [`MeshStateStore::is_lan_peer`]), without blocking the swarm: the store
+/// is only tried here (its writers hold it while they save), and the record
+/// is made on a blocking thread. While the connection lasts, its LAN route
+/// already keeps the peer from being forgotten.
+pub(crate) fn record_lan_peer(
+    mesh_state_store: &Option<Arc<RwLock<MeshStateStore>>>,
+    peer_id: PeerId,
+) {
+    let Some(ms) = mesh_state_store.as_ref() else {
+        return;
+    };
+    let peer = peer_id.to_string();
+    if ms
+        .try_read()
+        .is_some_and(|store| !store.needs_lan_record(&peer))
+    {
+        return;
+    }
+    let ms = Arc::clone(ms);
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = ms.write().record_lan_peer(&peer) {
+            log::warn!("Failed to record LAN peer {peer}: {error}");
         }
     });
 }
@@ -399,6 +421,70 @@ pub(crate) fn seed_scoped_dial_peer(
     }
 }
 
+/// What the swarm does for the peers of a left mesh.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScopeLeave {
+    /// Peers in no other joined mesh: stop reconnecting to them.
+    pub(crate) stop_reconnecting: Vec<PeerId>,
+    /// Of those, the peers with no route left (LAN or another mesh): close
+    /// their connections, so nothing reaches them through the left mesh.
+    pub(crate) disconnect: Vec<PeerId>,
+}
+
+/// Drop the routes and reconnect scope of the left iroh mesh `mesh_id`,
+/// announcing each removed route, and say which peers to let go.
+pub(crate) fn apply_iroh_scope_leave(
+    mesh_id: &str,
+    local_peer_id: PeerId,
+    routes: &RouteTable,
+    peer_events_tx: &broadcast::Sender<PeerEvent>,
+    reconnect_targets_by_scope: &mut HashMap<String, HashSet<PeerId>>,
+    peer_iroh_scope: &mut HashMap<PeerId, MeshScopeId>,
+) -> ScopeLeave {
+    let scope = MeshScopeId::Iroh {
+        mesh_id: mesh_id.to_string(),
+    };
+    let mut dropped: HashSet<PeerId> = HashSet::new();
+    for route in routes.remove_scope(&scope) {
+        let peer_id = route.peer_id;
+        dropped.insert(peer_id);
+        let _ = peer_events_tx.send(PeerEvent::RouteRemoved { peer_id, route });
+    }
+    dropped.extend(
+        reconnect_targets_by_scope
+            .remove(mesh_id)
+            .unwrap_or_default(),
+    );
+
+    let mut leave = ScopeLeave::default();
+    for peer_id in dropped {
+        if peer_id == local_peer_id {
+            continue;
+        }
+        if let Some((other, _)) = reconnect_targets_by_scope
+            .iter()
+            .find(|(_, peers)| peers.contains(&peer_id))
+        {
+            // Still a member through another mesh: reconnect under that one.
+            peer_iroh_scope.insert(
+                peer_id,
+                MeshScopeId::Iroh {
+                    mesh_id: other.clone(),
+                },
+            );
+            continue;
+        }
+        peer_iroh_scope.remove(&peer_id);
+        leave.stop_reconnecting.push(peer_id);
+        if routes.routes_for_peer(&peer_id).is_empty() {
+            leave.disconnect.push(peer_id);
+        }
+    }
+    leave.stop_reconnecting.sort();
+    leave.disconnect.sort();
+    leave
+}
+
 pub(crate) fn log_kameo_messaging_event(event: &remote::messaging::Event) {
     match event {
         remote::messaging::Event::AskResult {
@@ -481,6 +567,71 @@ pub(crate) fn log_kameo_messaging_event(event: &remote::messaging::Event) {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn leaving_a_mesh_lets_go_only_of_peers_nothing_else_keeps() {
+        let peer = || {
+            libp2p::identity::Keypair::generate_ed25519()
+                .public()
+                .to_peer_id()
+        };
+        let (me, only_a, also_b, also_lan, never_connected) =
+            (peer(), peer(), peer(), peer(), peer());
+        let scope = |id: &str| MeshScopeId::Iroh {
+            mesh_id: id.to_string(),
+        };
+        let routes = RouteTable::new(Duration::from_secs(90));
+        let connect = |peer: PeerId, transport, scope: MeshScopeId| {
+            routes.connection_established(
+                peer,
+                transport,
+                scope,
+                format!("/p2p/{peer}").parse().unwrap(),
+                70,
+            );
+        };
+        connect(only_a, MeshTransportKind::Iroh, scope("a"));
+        connect(also_b, MeshTransportKind::Iroh, scope("a"));
+        connect(also_b, MeshTransportKind::Iroh, scope("b"));
+        connect(also_lan, MeshTransportKind::Iroh, scope("a"));
+        connect(also_lan, MeshTransportKind::Lan, MeshScopeId::lan_default());
+        let mut by_scope = HashMap::from([
+            (
+                "a".to_string(),
+                HashSet::from([me, only_a, also_b, also_lan, never_connected]),
+            ),
+            ("b".to_string(), HashSet::from([also_b])),
+        ]);
+        let mut peer_scope = HashMap::from([
+            (only_a, scope("a")),
+            (also_b, scope("a")),
+            (never_connected, scope("a")),
+        ]);
+        let (tx, mut rx) = broadcast::channel(16);
+
+        let leave = apply_iroh_scope_leave("a", me, &routes, &tx, &mut by_scope, &mut peer_scope);
+
+        let mut stop = vec![only_a, also_lan, never_connected];
+        stop.sort();
+        assert_eq!(leave.stop_reconnecting, stop);
+        let mut disconnect = vec![only_a, never_connected];
+        disconnect.sort();
+        assert_eq!(leave.disconnect, disconnect, "the LAN peer stays connected");
+        assert_eq!(peer_scope.get(&also_b), Some(&scope("b")));
+        assert!(!peer_scope.contains_key(&only_a));
+        assert!(!by_scope.contains_key("a"));
+        assert!(routes.routes_for_peer(&only_a).is_empty());
+        assert_eq!(routes.routes_for_peer(&also_b).len(), 1);
+        let mut removed = Vec::new();
+        while let Ok(PeerEvent::RouteRemoved { peer_id, route }) = rx.try_recv() {
+            assert_eq!(route.scope, scope("a"));
+            removed.push(peer_id);
+        }
+        removed.sort();
+        let mut expected = vec![only_a, also_b, also_lan];
+        expected.sort();
+        assert_eq!(removed, expected, "each removed route is announced");
+    }
 
     #[test]
     fn only_private_network_addresses_receive_lan_defaults() {

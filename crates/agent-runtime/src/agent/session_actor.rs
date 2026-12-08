@@ -1807,14 +1807,14 @@ impl SessionActor {
         let Some(node) = node else {
             return true;
         };
-        if node == "local" {
-            return true;
-        }
+        let is_local = node == "local";
         #[cfg(feature = "remote")]
-        if let Some(mesh) = &self.mesh {
-            return mesh.peer_id().to_string() == node;
-        }
-        false
+        let is_local = is_local
+            || self
+                .mesh
+                .as_ref()
+                .is_some_and(|mesh| mesh.peer_id().to_string() == node);
+        is_local
     }
 
     /// Whether a selection names the provider, model and node `current` is bound to.

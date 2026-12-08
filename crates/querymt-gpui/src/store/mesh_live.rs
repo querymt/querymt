@@ -1,6 +1,7 @@
 //! Live mesh membership (desktop `refreshMeshAvailability` on
-//! `querymt/mesh/joined` and `querymt/mesh/peerExpired`): this node joined a
-//! mesh, or a peer dropped out. Mesh status and peers are re-read, and
+//! `querymt/mesh/joined`, `querymt/mesh/left` and `querymt/mesh/peerExpired`):
+//! this node joined or left a mesh, or a peer dropped out. Mesh status and
+//! peers are re-read, and
 //! sessions too when peers' sessions are listed, so the Mesh page, the Start
 //! target list and remote sessions follow without a manual refresh.
 
@@ -11,26 +12,30 @@ use gpui_kit::*;
 use super::AgentsStore;
 
 /// Expiries and joins come in bursts as the mesh settles: coalesce.
-const MESH_DEBOUNCE: Duration = Duration::from_millis(300);
+pub(super) const MESH_DEBOUNCE: Duration = Duration::from_millis(300);
 
 /// `_querymt` prefix stripped: the notifications that change membership.
 pub(super) fn is_membership_change(method: &str) -> bool {
     matches!(
         method.trim_start_matches('_'),
-        "querymt/mesh/joined" | "querymt/mesh/peerExpired"
+        "querymt/mesh/joined" | "querymt/mesh/left" | "querymt/mesh/peerExpired"
     )
 }
 
 impl AgentsStore {
-    /// Membership of agent `id`'s mesh changed.
+    /// Membership of agent `id`'s mesh changed. Calls within the debounce
+    /// share one re-read: a leave's reply, its `mesh/left` and the
+    /// `peerExpired` of the peers it disconnected are one refresh.
     pub(super) fn on_mesh_membership_changed(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        if !rt.is_connected() || rt.mesh_refresh_scheduled {
+        // Pending for this connection only: a reconnect dropped the task of
+        // an older one, and its mark must not hold later refreshes back.
+        if !rt.is_connected() || rt.mesh_refresh_scheduled == Some(rt.generation) {
             return;
         }
-        rt.mesh_refresh_scheduled = true;
+        rt.mesh_refresh_scheduled = Some(rt.generation);
         let (generation, id) = (rt.generation, id.to_string());
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MESH_DEBOUNCE).await;
@@ -38,7 +43,7 @@ impl AgentsStore {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
-                rt.mesh_refresh_scheduled = false;
+                rt.mesh_refresh_scheduled = None;
                 s.refresh_extras(&id, cx);
                 // Peers' sessions are listed: their availability changed.
                 if !s.prefs.remote_node_ids().is_empty() {
@@ -59,6 +64,7 @@ mod tests {
     fn joins_and_expiries_change_membership() {
         assert!(is_membership_change("_querymt/mesh/peerExpired"));
         assert!(is_membership_change("querymt/mesh/joined"));
+        assert!(is_membership_change("_querymt/mesh/left"));
         // nodesChanged keeps its full refresh (it also changes models).
         assert!(!is_membership_change("_querymt/mesh/nodesChanged"));
     }

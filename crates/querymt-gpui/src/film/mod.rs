@@ -26,7 +26,7 @@ use gpui_kit::{
 };
 use serde_json::json;
 
-use self::agent::{FakeAgent, Out};
+use self::agent::{FakeAgent, MeshWorld, Out, Reply};
 use self::scene::{Action, PageName, Resolved, Scene, Step, Target, Theme, WindowName};
 use self::timing::{Canvas, Event, Mark, Timing, TrackLog};
 use self::track::{Encoder, Frame, PanelCodec};
@@ -75,8 +75,13 @@ struct Film {
     /// The scripted `qmtcode` processes the app started (a restart of the
     /// bundled agent), see [`Spawned`].
     processes: Rc<RefCell<Vec<Spawned>>>,
-    /// What a process reports once it runs with `--mesh`.
-    mesh: Option<scene::MeshCfg>,
+    /// What the agent reports about the mesh, and whether this machine has
+    /// joined the scene's invite yet.
+    world: Option<Rc<RefCell<MeshWorld>>>,
+    /// The fixture agent (before any restart) runs with `--mesh`.
+    link_on: bool,
+    /// Answers that wait for their delay: a join the inviter takes time over.
+    later: Vec<Later>,
     /// The sessions a process lists.
     sessions: Vec<scene::SessionCfg>,
     /// A prompt a scripted process received that is still open: the request
@@ -101,6 +106,17 @@ struct Spawned {
 }
 
 /// The fixture agent's end of the connection.
+/// An answer held back until `due` (film seconds).
+struct Later {
+    due: f64,
+    /// The process that asked; `None`: the fixture agent.
+    to: Option<async_channel::Sender<Inbound>>,
+    id: serde_json::Value,
+    body: Result<serde_json::Value, String>,
+    /// The join goes through when this is delivered.
+    joins: bool,
+}
+
 struct Link {
     rpc: Rc<RpcClient>,
     requests: async_channel::Receiver<String>,
@@ -186,9 +202,13 @@ fn build_store(
                     rt.agent_title = Some(title.clone());
                 }
                 if let Some(command) = &world.process {
-                    // The bundled local agent, without mesh: the Mesh page
+                    // The bundled local agent: without `--mesh` the Mesh page
                     // offers to turn it on.
-                    rt.capabilities = Some(json!({ "methods": [], "features": { "mesh": false } }));
+                    let on = command.split_whitespace().any(|word| word == "--mesh");
+                    rt.capabilities = Some(match &world.mesh {
+                        Some(mesh) => MeshWorld::new(mesh.clone()).capabilities(on),
+                        None => json!({ "methods": [], "features": { "mesh": on } }),
+                    });
                     let name = world
                         .agent_title
                         .clone()
@@ -264,6 +284,10 @@ fn open(resolved: &Resolved) -> Film {
         crate::theme::apply(scene.appearance(), cx);
         crate::ui::bind_keys(cx);
     });
+    if let Some(text) = &scene.world.clipboard {
+        let text = text.clone();
+        cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text)));
+    }
     let (store, link) = cx.update(|cx| build_store(scene, resolved.address.as_deref(), cx));
     if let Some(address) = &resolved.address {
         seed(&mut cx, &store, address);
@@ -362,7 +386,17 @@ fn open(resolved: &Resolved) -> Film {
         host,
         link,
         processes,
-        mesh: scene.world.mesh.clone(),
+        world: scene
+            .world
+            .mesh
+            .clone()
+            .map(|m| Rc::new(RefCell::new(MeshWorld::new(m)))),
+        link_on: scene
+            .world
+            .process
+            .as_deref()
+            .is_some_and(|c| c.split_whitespace().any(|w| w == "--mesh")),
+        later: Vec::new(),
         sessions: scene.world.sessions.clone(),
         process_turn: None,
         clock: 0.0,
@@ -409,17 +443,119 @@ impl Film {
         }
     }
 
+    /// Send an answer to the process that asked, or to the fixture agent's
+    /// link.
+    fn send_reply(
+        &mut self,
+        to: Option<&async_channel::Sender<Inbound>>,
+        id: &serde_json::Value,
+        body: &Result<serde_json::Value, String>,
+    ) {
+        let message = match body {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+            Err(message) => {
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": message } })
+            }
+        };
+        match to {
+            Some(sender) => {
+                let _ = sender.try_send(Inbound::Message(message.to_string()));
+            }
+            None => {
+                let link = self.link.as_ref().expect("a fixture agent");
+                link.rpc.handle(&message.to_string());
+            }
+        }
+    }
+
+    /// Tell the app the join went through (a notification, like the agent's).
+    fn send_joined(&mut self, to: Option<&async_channel::Sender<Inbound>>) {
+        let params = json!({ "peer_id": "film", "transport": "iroh" });
+        match to {
+            Some(sender) => {
+                let note = json!({
+                    "jsonrpc": "2.0",
+                    "method": "_querymt/mesh/joined",
+                    "params": params,
+                });
+                let _ = sender.try_send(Inbound::Message(note.to_string()));
+            }
+            None => self.deliver(Out::Notify {
+                method: "_querymt/mesh/joined".into(),
+                params,
+            }),
+        }
+    }
+
+    /// Hold `reply` for its delay, or send it now. A join marks the world
+    /// as joined when it is delivered.
+    fn settle(
+        &mut self,
+        to: Option<async_channel::Sender<Inbound>>,
+        id: serde_json::Value,
+        reply: Reply,
+    ) -> bool {
+        if reply.delay > 0.0 {
+            self.later.push(Later {
+                due: self.clock + reply.delay,
+                to,
+                id,
+                body: reply.body,
+                joins: reply.joins,
+            });
+            return false;
+        }
+        if reply.joins
+            && let Some(world) = &self.world
+        {
+            world.borrow_mut().joined = true;
+        }
+        self.send_reply(to.as_ref(), &id, &reply.body);
+        if reply.joins {
+            self.send_joined(to.as_ref());
+        }
+        true
+    }
+
+    /// Deliver the answers whose delay has passed. Whether any was.
+    fn flush_later(&mut self) -> bool {
+        let now = self.clock;
+        let (due, rest): (Vec<Later>, Vec<Later>) = std::mem::take(&mut self.later)
+            .into_iter()
+            .partition(|l| l.due <= now + 1e-9);
+        self.later = rest;
+        let any = !due.is_empty();
+        for held in due {
+            if held.joins
+                && let Some(world) = &self.world
+            {
+                world.borrow_mut().joined = true;
+            }
+            self.send_reply(held.to.as_ref(), &held.id, &held.body);
+            if held.joins {
+                self.send_joined(held.to.as_ref());
+            }
+        }
+        any
+    }
+
     /// Answer what the app asked the scripted processes it started. A
     /// process holds its answers until its restart delay has passed. Whether
     /// anything was answered.
     fn answer_processes(&mut self) -> bool {
-        let delay = self.mesh.as_ref().map_or(0.0, |m| m.restart_delay);
-        let mut answered = false;
+        let delay = self
+            .world
+            .as_ref()
+            .map_or(0.0, |w| w.borrow().cfg.restart_delay);
+        let mut answered = self.flush_later();
         // What the fixture agent says in answer to requests that reached a
         // process; delivered once the processes are no longer borrowed.
         let mut notifications = Vec::new();
+        // Answers that wait for their delay: `(sender, id, reply)`.
+        let mut held_back = Vec::new();
         let now = self.clock;
-        for process in self.processes.borrow_mut().iter_mut() {
+        let processes = self.processes.clone();
+        for process in processes.borrow_mut().iter_mut() {
             let born = *process.born.get_or_insert(now);
             while let Ok(text) = process.requests.try_recv() {
                 process
@@ -434,12 +570,14 @@ impl Film {
                 if request.get("id").is_none() {
                     continue;
                 }
+                let mut world = self.world.as_ref().map(|w| w.borrow_mut());
                 let handled = agent::process_answer(
                     &process.command,
-                    self.mesh.as_ref(),
+                    world.as_deref_mut(),
                     &self.sessions,
                     &request,
                 );
+                drop(world);
                 let send = |id: &serde_json::Value, result: serde_json::Value| {
                     let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
                     let _ = process
@@ -447,7 +585,9 @@ impl Film {
                         .try_send(Inbound::Message(reply.to_string()));
                 };
                 match (handled, self.link.as_mut()) {
-                    (Some(result), _) => send(&request["id"], result),
+                    (Some(reply), _) => {
+                        held_back.push((process.incoming.clone(), request["id"].clone(), reply))
+                    }
                     // Without a fixture agent nothing else is known.
                     (None, None) => send(&request["id"], json!({})),
                     // A prompt, a new session: the same turn state and
@@ -467,6 +607,9 @@ impl Film {
                 }
                 answered = true;
             }
+        }
+        for (to, id, reply) in held_back {
+            self.settle(Some(to), id, reply);
         }
         for notify in notifications {
             self.deliver(notify);
@@ -496,6 +639,15 @@ impl Film {
                 return;
             }
             for request in requests {
+                // The mesh of the scene answers its own requests.
+                let mesh_reply = self
+                    .world
+                    .as_ref()
+                    .and_then(|w| w.borrow_mut().answer(self.link_on, &request));
+                if let Some(reply) = mesh_reply {
+                    self.settle(None, request["id"].clone(), reply);
+                    continue;
+                }
                 let out = self
                     .link
                     .as_mut()

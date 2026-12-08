@@ -63,6 +63,15 @@ pub fn mesh_id_for(inviter_peer_id: &str, mesh_name: Option<&str>) -> String {
     format!("{}:{}", inviter_peer_id, mesh_name.unwrap_or("anon"))
 }
 
+/// The mesh name a [`mesh_id_for`] ID carries: `None` for an unnamed mesh
+/// (`anon`) or an ID of another shape.
+pub fn mesh_name_from_id(mesh_id: &str) -> Option<&str> {
+    mesh_id
+        .split_once(':')
+        .map(|(_, name)| name)
+        .filter(|name| !name.is_empty() && *name != "anon")
+}
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -370,6 +379,19 @@ impl SignedInviteGrant {
         }
         if self.grant.is_expired() {
             return Err(InviteError::Expired);
+        }
+        self.verify_signature()
+    }
+
+    /// Check the version and the inviter's signature, ignoring expiry. Lets a
+    /// client report an expired but genuine invite instead of rejecting it.
+    #[cfg(feature = "kameo-mesh")]
+    pub fn verify_signature(&self) -> Result<&InviteGrant, InviteError> {
+        if self.grant.version != WIRE_VERSION {
+            return Err(InviteError::InvalidToken(format!(
+                "unsupported grant version: {} (expected {WIRE_VERSION})",
+                self.grant.version
+            )));
         }
 
         let peer_id: libp2p::PeerId = self
@@ -726,6 +748,21 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    #[test]
+    fn a_mesh_id_carries_its_name() {
+        assert_eq!(
+            mesh_name_from_id(&mesh_id_for("peer", Some("studio"))),
+            Some("studio")
+        );
+        assert_eq!(
+            mesh_name_from_id(&mesh_id_for("peer", Some("a:b"))),
+            Some("a:b")
+        );
+        assert_eq!(mesh_name_from_id(&mesh_id_for("peer", None)), None);
+        assert_eq!(mesh_name_from_id("no-separator"), None);
+    }
+
+    #[cfg(feature = "kameo-mesh")]
     fn sample_grant(expires_at: u64, max_uses: u32) -> InviteGrant {
         InviteGrant {
             version: 3,

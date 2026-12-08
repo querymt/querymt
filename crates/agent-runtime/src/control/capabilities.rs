@@ -26,6 +26,10 @@ pub struct ControlTransportInfo {
 pub struct ControlFeatureInfo {
     pub mesh: bool,
     pub mesh_invites: bool,
+    /// `querymt/mesh/leave` honours `forget_peers`: it can remove the saved
+    /// sharing of the machines only the left mesh shared.
+    #[serde(default)]
+    pub mesh_leave_forget: bool,
     pub remote_sessions: bool,
     #[serde(default)]
     pub session_lifecycle: bool,
@@ -179,6 +183,8 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         methods.extend([
             "querymt/mesh/status".to_string(),
             "querymt/mesh/join".to_string(),
+            "querymt/mesh/inspectInvite".to_string(),
+            "querymt/mesh/leave".to_string(),
             "querymt/mesh/nodes".to_string(),
             "querymt/mesh/createInvite".to_string(),
             "querymt/mesh/listInvites".to_string(),
@@ -193,6 +199,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
     let mut notifications = vec![
         "querymt/mesh/nodesChanged".to_string(),
         "querymt/mesh/joined".to_string(),
+        crate::acp::shared::QMT_NOTIFICATION_MESH_LEFT.to_string(),
         "querymt/mesh/peerExpired".to_string(),
         "querymt/models/changed".to_string(),
         "querymt/schedules/changed".to_string(),
@@ -240,6 +247,7 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
         features: ControlFeatureInfo {
             mesh: cfg!(feature = "remote") && mesh_enabled,
             mesh_invites,
+            mesh_leave_forget: cfg!(feature = "remote") && mesh_enabled,
             remote_sessions: cfg!(feature = "remote"),
             session_lifecycle: agent.supports_session_lifecycle_contract(),
             session_pins,

@@ -120,6 +120,8 @@ fn ext_method_handler(method: &str) -> Option<ExtHandler> {
         "querymt/capabilities" => |h, _| Box::pin(h.handle_ext_capabilities()),
         "querymt/mesh/status" => |h, _| Box::pin(h.handle_ext_mesh_status()),
         "querymt/mesh/join" => |h, req| Box::pin(h.handle_ext_mesh_join(req)),
+        "querymt/mesh/inspectInvite" => |h, req| Box::pin(h.handle_ext_mesh_inspect_invite(req)),
+        "querymt/mesh/leave" => |h, req| Box::pin(h.handle_ext_mesh_leave(req)),
         "querymt/mesh/nodes" => |h, _| Box::pin(h.handle_ext_mesh_nodes()),
         m if super::ext_mesh::ACCESS_METHODS.contains(&m) => {
             |h, req| Box::pin(h.handle_ext_mesh_access(req))

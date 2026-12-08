@@ -19,24 +19,34 @@ use interprocess::local_socket::{
 use super::Signal;
 
 /// What a second instance asks the running one for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Toggle the quick panel (`--quick`).
     Quick,
     /// Bring the main window forward.
     Show,
+    /// Open the Join dialog with this `qmt://` link (it never joins by
+    /// itself). The text is whatever the OS handed over: the receiver decides
+    /// whether it is an invite.
+    Join(String),
 }
 
 impl Command {
-    fn wire(self) -> &'static str {
+    fn wire(&self) -> String {
         match self {
-            Self::Quick => "quick\n",
-            Self::Show => "show\n",
+            Self::Quick => "quick\n".into(),
+            Self::Show => "show\n".into(),
+            // One line: a link never contains a newline.
+            Self::Join(link) => format!("join {}\n", link.replace(['\n', '\r'], "")),
         }
     }
 
     fn parse(line: &str) -> Option<Self> {
-        match line.trim() {
+        let line = line.trim();
+        if let Some(link) = line.strip_prefix("join ") {
+            return Some(Self::Join(link.trim().to_owned()));
+        }
+        match line {
             "quick" => Some(Self::Quick),
             "show" => Some(Self::Show),
             _ => None,
@@ -49,6 +59,7 @@ impl Command {
             Self::Show => Signal::OpenMain {
                 activation_token: None,
             },
+            Self::Join(link) => Signal::Join(link),
         }
     }
 }
@@ -104,6 +115,7 @@ impl Endpoint {
 /// took the request, so this process should exit; false when no instance
 /// answers and this one should start.
 pub(crate) fn forward(endpoint: &Endpoint, command: Command) -> bool {
+    let wire = command.wire();
     let Ok(name) = endpoint.socket_name() else {
         return false;
     };
@@ -111,7 +123,7 @@ pub(crate) fn forward(endpoint: &Endpoint, command: Command) -> bool {
         return false;
     };
     stream
-        .write_all(command.wire().as_bytes())
+        .write_all(wire.as_bytes())
         .and_then(|()| stream.flush())
         .is_ok()
 }
@@ -126,6 +138,15 @@ pub(crate) struct Listening {
 
 /// Listen for commands of later instances and send them as signals.
 pub(crate) fn listen(endpoint: &Endpoint, signals: Sender<Signal>) -> io::Result<Listening> {
+    listen_with(endpoint, signals, &super::links::LINKS)
+}
+
+/// [`listen`], with the links waiting in `links`.
+fn listen_with(
+    endpoint: &Endpoint,
+    signals: Sender<Signal>,
+    links: &'static super::links::LinkQueue,
+) -> io::Result<Listening> {
     // A file left by a crashed instance would make the bind fail.
     if Stream::connect(endpoint.socket_name()?).is_err() {
         endpoint.remove_stale_file();
@@ -147,9 +168,14 @@ pub(crate) fn listen(endpoint: &Endpoint, signals: Sender<Signal>) -> io::Result
                 if BufReader::new(connection).read_line(&mut line).is_err() {
                     continue;
                 }
-                if let Some(command) = Command::parse(&line) {
+                match Command::parse(&line) {
+                    // A link is kept when the queue is full, not dropped.
+                    Some(Command::Join(link)) => links.forward(&signals, link),
                     // A full queue already holds requests for the app.
-                    let _ = signals.try_send(command.signal());
+                    Some(command) => {
+                        let _ = signals.try_send(command.signal());
+                    }
+                    None => {}
                 }
             }
         })?;
@@ -207,7 +233,7 @@ mod tests {
 
     use async_channel::Receiver;
 
-    use super::{Command, Endpoint, Signal, forward, listen};
+    use super::{Command, Endpoint, Signal, forward, listen, listen_with};
 
     fn endpoint() -> Endpoint {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -293,6 +319,37 @@ mod tests {
         assert!(forward(&endpoint, Command::Quick));
         assert!(matches!(next(&requests), Some(Signal::TogglePanel)));
         drop(listening);
+    }
+
+    #[test]
+    fn a_second_launch_forwards_the_link_and_exits() {
+        let endpoint = endpoint();
+        let link = "qmt://mesh/join/ABCDEFGH".to_string();
+        // Nobody listens: this launch is the first and keeps its link.
+        assert!(!forward(&endpoint, Command::Join(link.clone())));
+
+        let (signals, requests) = async_channel::bounded(8);
+        // Its own link queue: no other test shares what waits there.
+        let links = Box::leak(Box::new(super::super::links::LinkQueue::new()));
+        let listening = listen_with(&endpoint, signals, links).expect("listen");
+        // The link reaches the running instance, which opens its dialog; the
+        // second process has nothing left to do.
+        assert!(forward(&endpoint, Command::Join(link.clone())));
+        match next(&requests) {
+            Some(Signal::Join(received)) => assert_eq!(received, link),
+            other => panic!("a join signal, not {other:?}"),
+        }
+        drop(listening);
+    }
+
+    #[test]
+    fn a_link_is_one_line_on_the_wire() {
+        let command = Command::Join("qmt://mesh/join/A\nshow".into());
+        assert_eq!(command.wire(), "join qmt://mesh/join/Ashow\n");
+        assert_eq!(
+            Command::parse("join qmt://mesh/join/ABC\n"),
+            Some(Command::Join("qmt://mesh/join/ABC".into()))
+        );
     }
 
     #[test]

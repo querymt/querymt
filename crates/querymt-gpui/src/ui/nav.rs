@@ -661,6 +661,7 @@ impl QmtApp {
             || self.mesh_confirm_open()
             || self.dialog.is_some()
             || self.invite_form
+            || self.join_open(cx)
             || self.details.is_some()
             || self.delegates.open
             || self.workspace_overlay_open()

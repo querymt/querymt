@@ -217,51 +217,12 @@ impl LocalAgentHandle {
         // when mDNS has temporarily expired the peer's heartbeat.
         let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
         let parsed_peer_id = node_id.parse::<libp2p::PeerId>().ok();
-        let mut direct_scopes = Vec::new();
-        if let Some(peer_id) = parsed_peer_id
-            && let Some(best_route) = mesh.best_route_for_peer(&peer_id)
+        if let Some(peer_id) = &parsed_peer_id
+            && let Some(node_manager_ref) =
+                super::remote_nodes::lookup_peer_node_manager(&mesh, peer_id).await
         {
-            direct_scopes.push(best_route.scope);
-        }
-        if direct_scopes.is_empty() {
-            direct_scopes.push(crate::agent::remote::scope::MeshScopeId::lan_default());
-        }
-        for scope in runtime.active_scopes() {
-            if !direct_scopes.contains(&scope) {
-                direct_scopes.push(scope);
-            }
-        }
-
-        for scope in &direct_scopes {
-            let direct_dht_name =
-                crate::agent::remote::scope::scoped_node_manager_for_peer(scope, &node_id);
-            match runtime
-                .lookup_actor_no_retry::<RemoteNodeManager>(direct_dht_name.clone())
-                .await
-            {
-                Ok(Some(node_manager_ref))
-                    if node_manager_ref.id().peer_id() == parsed_peer_id.as_ref() =>
-                {
-                    log::debug!(
-                        "find_node_manager: fast-path DHT hit for '{}'",
-                        direct_dht_name
-                    );
-                    return Ok(node_manager_ref);
-                }
-                Ok(_) => {
-                    log::debug!(
-                        "find_node_manager: no direct DHT entry for '{}', trying next scope",
-                        direct_dht_name
-                    );
-                }
-                Err(e) => {
-                    log::debug!(
-                        "find_node_manager: direct DHT lookup error for '{}': {}, trying next scope",
-                        direct_dht_name,
-                        e
-                    );
-                }
-            }
+            log::debug!("find_node_manager: fast-path DHT hit for peer {peer_id}");
+            return Ok(node_manager_ref);
         }
 
         // ── Fallback scan: iterate all registered RemoteNodeManagers ─────────

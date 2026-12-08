@@ -7,3 +7,4 @@ Icon=querymt-gpui
 Terminal=false
 Categories=Development;
 StartupWMClass=querymt-gpui
+MimeType=x-scheme-handler/qmt;

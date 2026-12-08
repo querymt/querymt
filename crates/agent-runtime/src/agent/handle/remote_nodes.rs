@@ -83,6 +83,44 @@ impl NodeInfoProbes {
     }
 }
 
+/// The node manager `peer` registered under its per-peer name: looked up in
+/// the scope of its best route first, then the LAN scope when it has no
+/// route, then every other active scope. `None` when no scope has one that
+/// `peer` owns. One DHT lookup per scope, without retries; callers bound it.
+#[cfg(feature = "remote")]
+pub(crate) async fn lookup_peer_node_manager(
+    mesh: &crate::agent::remote::MeshHandle,
+    peer: &libp2p::PeerId,
+) -> Option<kameo::actor::RemoteActorRef<crate::agent::remote::RemoteNodeManager>> {
+    use crate::agent::remote::scope::{MeshScopeId, scoped_node_manager_for_peer};
+    use crate::agent::remote::{MeshRuntimeHandle, RemoteNodeManager};
+
+    let runtime = MeshRuntimeHandle::from(mesh.clone());
+    let mut scopes = vec![
+        mesh.best_route_for_peer(peer)
+            .map_or_else(MeshScopeId::lan_default, |route| route.scope),
+    ];
+    for scope in runtime.active_scopes() {
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+    }
+    for scope in &scopes {
+        let name = scoped_node_manager_for_peer(scope, peer);
+        match runtime
+            .lookup_actor_no_retry::<RemoteNodeManager>(name.clone())
+            .await
+        {
+            Ok(Some(manager)) if manager.id().peer_id() == Some(peer) => return Some(manager),
+            Ok(_) => log::debug!("lookup_peer_node_manager: no entry for '{name}'"),
+            Err(error) => {
+                log::debug!("lookup_peer_node_manager: lookup of '{name}' failed: {error}")
+            }
+        }
+    }
+    None
+}
+
 impl LocalAgentHandle {
     #[cfg(feature = "remote")]
     pub async fn list_remote_nodes(&self) -> Vec<crate::agent::remote::NodeInfo> {
@@ -129,30 +167,10 @@ impl LocalAgentHandle {
             local_peer_id,
         );
 
-        for scope in &scopes {
-            for peer_id in alive_peers.iter().filter(|peer| **peer != local_peer_id) {
-                let dht_name =
-                    crate::agent::remote::scope::scoped_node_manager_for_peer(scope, peer_id);
-                match runtime
-                    .lookup_actor_no_retry::<RemoteNodeManager>(dht_name.clone())
-                    .await
-                {
-                    Ok(Some(node_manager_ref))
-                        if node_manager_ref.id().peer_id() == Some(peer_id) =>
-                    {
-                        schedule(node_manager_ref, &dht_name);
-                    }
-                    Ok(_) => {
-                        log::debug!(
-                            "list_remote_nodes: per-peer DHT miss for peer {peer_id} under '{dht_name}'"
-                        );
-                    }
-                    Err(e) => {
-                        log::warn!(
-                            "list_remote_nodes: per-peer lookup error for '{dht_name}': {e}"
-                        );
-                    }
-                }
+        for peer_id in alive_peers.iter().filter(|peer| **peer != local_peer_id) {
+            match lookup_peer_node_manager(&mesh, peer_id).await {
+                Some(node_manager_ref) => schedule(node_manager_ref, "per-peer lookup"),
+                None => log::debug!("list_remote_nodes: no per-peer entry for peer {peer_id}"),
             }
         }
 
@@ -187,6 +205,16 @@ impl LocalAgentHandle {
                             "list_remote_nodes: skipping stale DHT record for peer {pid} \
                          (is_peer_alive=false, scope=iroh, dht_name='{}')",
                             dht_name
+                        );
+                        continue;
+                    }
+
+                    // A peer of a mesh this node left has no route, but its
+                    // LAN record would still answer over a connection it
+                    // opens: only a fresh route (a rejoin, or mDNS) lists it.
+                    if !is_peer_alive && mesh.is_left_mesh_peer(&pid) {
+                        log::debug!(
+                            "list_remote_nodes: skipping peer {pid} of a left mesh (dht_name='{dht_name}')"
                         );
                         continue;
                     }

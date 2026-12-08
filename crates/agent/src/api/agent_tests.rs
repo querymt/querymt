@@ -6067,3 +6067,63 @@ mod delegate_repository_knowledge {
         agent.shutdown().await;
     }
 }
+
+/// A mesh configured off keeps its identity: the invite preview reads the
+/// membership saved for that identity, not the default one's.
+#[cfg(feature = "remote")]
+#[tokio::test]
+async fn a_disabled_mesh_keeps_its_configured_identity() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let identity = dir.path().join("custom.key");
+    let key = libp2p::identity::Keypair::generate_ed25519();
+    let invite = querymt_remote::InviteStore::load_or_create(&dir.path().join("invites.json"))?
+        .create_invite(
+            &key,
+            &key.public().to_peer_id().to_string(),
+            Some("studio".into()),
+            Some(3600),
+            1,
+            Default::default(),
+        )?;
+    let mesh_id = querymt_remote::invite::mesh_id_for(
+        &invite.grant.inviter_peer_id,
+        invite.grant.mesh_name.as_deref(),
+    );
+    let token = querymt_remote::invite::MembershipToken::issue(
+        mesh_id,
+        "joiner",
+        &key,
+        "invite".to_string(),
+        Default::default(),
+        0,
+    )?;
+    querymt_remote::MeshStateStore::shared(&querymt_remote::mesh_state_path(Some(&identity))?)?
+        .write()
+        .upsert_joined_mesh(token, None, vec![])?;
+
+    let agent = agent_from_single_config(&format!(
+        r#"
+[agent]
+provider = "openai"
+model = "gpt-4o-mini"
+cwd = "{cwd}"
+
+[mesh]
+enabled = false
+identity_file = "{identity}"
+"#,
+        cwd = dir.path().display(),
+        identity = identity.display(),
+    ))
+    .await?;
+    let info = querymt_agent_runtime::control::mesh::inspect_invite(
+        &agent.handle(),
+        querymt_agent_runtime::control::mesh::InspectMeshInviteRequest {
+            invite: invite.to_url(),
+        },
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    assert!(info.already_joined);
+    Ok(())
+}
