@@ -30,6 +30,9 @@ pub enum Claim {
     Busy,
     /// The caller now owns this missing part and must [`RemoteSyncState::release`] it.
     Part(i64, i64),
+    /// The state was superseded (its stored copy is being removed): stop
+    /// without fetching or reporting completion.
+    Cancelled,
 }
 
 /// Outcome of comparing a chunk's history epoch with the stored one.
@@ -136,6 +139,30 @@ impl RemoteSyncState {
     /// True once the registry dropped this state; it writes nothing more.
     pub fn is_superseded(&self) -> bool {
         self.superseded.load(AtomicOrdering::SeqCst)
+    }
+
+    /// Owner node whose history this state tracks.
+    pub fn node_id(&self) -> &str {
+        &self.node_id
+    }
+
+    /// The session this state tracks.
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    /// Run a live append (relay or gap repair) of this state's source under
+    /// the session's apply lock, failing instead when the state was
+    /// superseded. A removal holds that lock through its commit and
+    /// supersedes the state before releasing it, so no append through an old
+    /// state can commit after the copy is gone.
+    pub async fn append_current<T>(
+        &self,
+        append: impl std::future::Future<Output = SessionResult<T>>,
+    ) -> SessionResult<T> {
+        let _apply = self.apply.lock().await;
+        self.ensure_current()?;
+        append.await
     }
 
     /// Fails when the state was superseded. The caller holds `apply`.
@@ -269,7 +296,7 @@ impl RemoteSyncState {
         // A superseded state's fill stops instead of fetching for a copy
         // that is being deleted.
         if self.is_superseded() {
-            return Claim::Covered;
+            return Claim::Cancelled;
         }
         if self.inner.lock().demand > 0 {
             return Claim::Busy;
@@ -483,7 +510,26 @@ pub struct RemoteSyncRegistry {
     states: Mutex<HashMap<(String, String), Arc<RemoteSyncState>>>,
     /// One apply lock per session, shared by its current and superseded
     /// states.
-    locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    locks: Mutex<LockMap>,
+}
+
+/// Smallest lock-map size that triggers a sweep of unowned entries.
+const LOCK_SWEEP_MIN: usize = 64;
+
+#[derive(Default)]
+struct LockMap {
+    entries: HashMap<String, Arc<AsyncMutex<()>>>,
+    /// Map size at which the next new entry first sweeps unowned ones.
+    sweep_at: usize,
+}
+
+impl LockMap {
+    /// Drop entries whose map reference is the only one left. Clones are
+    /// only taken under the map's mutex, so such an entry is unowned.
+    fn sweep(&mut self) {
+        self.entries.retain(|_, lock| Arc::strong_count(lock) > 1);
+        self.sweep_at = (self.entries.len() * 2).max(LOCK_SWEEP_MIN);
+    }
 }
 
 impl RemoteSyncRegistry {
@@ -492,13 +538,23 @@ impl RemoteSyncRegistry {
     ///
     /// Every owner (a state, a waiter of [`Self::lock_session`], a held
     /// guard) holds a clone of the `Arc`, and clones are only taken under the
-    /// map's mutex. An entry whose map reference is the only one left is
-    /// therefore unowned and is reclaimed here, so the map does not keep one
-    /// entry per deleted session.
+    /// map's mutex. Unowned entries are swept only when a new entry is
+    /// added and the map doubled since the last sweep, so lookups of existing
+    /// entries stay O(1) and the map does not keep one entry per deleted
+    /// session.
     fn session_lock(&self, session_id: &str) -> Arc<AsyncMutex<()>> {
         let mut locks = self.locks.lock();
-        locks.retain(|sid, lock| sid == session_id || Arc::strong_count(lock) > 1);
-        locks.entry(session_id.to_string()).or_default().clone()
+        if let Some(lock) = locks.entries.get(session_id) {
+            return lock.clone();
+        }
+        if locks.entries.len() >= locks.sweep_at {
+            locks.sweep();
+        }
+        locks
+            .entries
+            .entry(session_id.to_string())
+            .or_default()
+            .clone()
     }
 
     pub fn state(
@@ -507,10 +563,15 @@ impl RemoteSyncRegistry {
         node_id: &str,
         journal: &Arc<dyn EventJournal>,
     ) -> Arc<RemoteSyncState> {
+        let key = (session_id.to_string(), node_id.to_string());
+        // Cached state: no lock-map access on the live-relay path.
+        if let Some(state) = self.states.lock().get(&key) {
+            return state.clone();
+        }
         let lock = self.session_lock(session_id);
         self.states
             .lock()
-            .entry((session_id.to_string(), node_id.to_string()))
+            .entry(key)
             .or_insert_with(|| {
                 Arc::new(RemoteSyncState::new(
                     session_id,
@@ -655,7 +716,9 @@ mod tests {
         // The superseded state neither records coverage nor resets the source.
         fresh.mark_covered(1, 5, 5).await.unwrap();
         assert!(old.is_superseded());
-        assert_eq!(old.claim_fill(1, 100), Claim::Covered, "its fill stops");
+        assert_eq!(old.claim_fill(1, 100), Claim::Cancelled, "its fill stops");
+        assert_eq!(old.claim_fill(1, 5), Claim::Cancelled);
+        assert!(old.append_current(async { Ok(()) }).await.is_err());
         assert!(old.mark_covered(20, 30, 30).await.is_err());
         assert!(old.reset_local_copy().await.is_err());
         assert!(old.check_epoch(7).await.is_err());
@@ -673,7 +736,7 @@ mod tests {
         let journal = storage.event_journal();
         let registry = RemoteSyncRegistry::default();
         let entries = |registry: &RemoteSyncRegistry| {
-            let mut keys: Vec<String> = registry.locks.lock().keys().cloned().collect();
+            let mut keys: Vec<String> = registry.locks.lock().entries.keys().cloned().collect();
             keys.sort();
             keys
         };
@@ -684,12 +747,27 @@ mod tests {
         registry.forget_locked(&lock);
         drop(state);
         registry.lock_session("other").await;
-        assert_eq!(entries(&registry), vec!["gone", "other"]);
+        registry.locks.lock().sweep();
+        assert_eq!(entries(&registry), vec!["gone"]);
 
-        // Once the guard drops nothing owns it, and the next lookup reclaims it.
+        // Once the guard drops nothing owns it, and a sweep reclaims it.
         drop(lock);
         let kept = registry.state("kept", "node-a", &journal);
+        registry.locks.lock().sweep();
         assert_eq!(entries(&registry), vec!["kept"]);
+
+        // Cached lookups never sweep; new entries sweep once the map doubled.
+        for i in 0..LOCK_SWEEP_MIN - 1 {
+            drop(registry.lock_session(&format!("s{i}")).await);
+        }
+        registry.state("kept", "node-a", &journal);
+        assert_eq!(entries(&registry).len(), LOCK_SWEEP_MIN);
+        drop(registry.lock_session("new").await);
+        assert_eq!(
+            entries(&registry),
+            vec!["kept", "new"],
+            "unowned entries are reclaimed when the map grows"
+        );
 
         // A live state keeps sharing its mutex with a later lock.
         let lock = registry.lock_session("kept").await;

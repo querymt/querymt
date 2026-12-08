@@ -232,5 +232,6 @@ mock! {
         async fn get_remote_session_bookmark(&self, session_id: &str) -> SessionResult<Option<RemoteSessionBookmark>>;
         async fn list_remote_session_bookmarks(&self) -> SessionResult<Vec<RemoteSessionBookmark>>;
         async fn remove_remote_session_bookmark(&self, session_id: &str) -> SessionResult<RemoteCopyRemoval>;
+        async fn delete_session_with_remote_copy(&self, session_id: &str) -> SessionResult<()>;
     }
 }

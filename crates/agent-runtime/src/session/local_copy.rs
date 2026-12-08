@@ -23,11 +23,14 @@ pub(crate) enum StoredCopy {
 /// Runs as one spawned task: the lock stays held through the storage outcome
 /// and the cache update even when the caller stops waiting, so a cancelled
 /// request cannot release the lock while a transaction still commits, nor
-/// skip the cache update after it did. The local-session exception is the
-/// bookmark transaction's own outcome, not a separate read.
+/// skip the cache update after it did. In dismissal, the local-session
+/// exception is the bookmark transaction's own outcome, not a separate read.
 ///
-/// A delete of a session with no local row that removed a stored relayed
-/// copy succeeds: the copy it asked to delete is gone.
+/// A permanent delete removes the bookmark, session row and journal copy in
+/// one transaction. It succeeds for a relayed-only copy (no local row): the
+/// copy it asked to delete is gone; `SessionNotFound` when nothing was stored.
+/// Superseding the sync state under the lock also stops every live append
+/// through an older attachment (see `EventSink::emit_durable_from_source_current`).
 pub(crate) async fn remove_stored_copy(
     event_sink: Arc<EventSink>,
     store: Arc<dyn SessionStore>,
@@ -39,28 +42,20 @@ pub(crate) async fn remove_stored_copy(
         // finishes its chunk first and writes nothing afterwards, and a new
         // sync state hydrates only once the copy is gone.
         let lock = event_sink.lock_remote_sync(&session_id).await;
-        // The bookmark first: if that fails, nothing is removed.
-        let bookmark = store.remove_remote_session_bookmark(&session_id).await?;
-        if what == StoredCopy::Bookmark {
-            if bookmark.copy_gone() {
-                event_sink.forget_remote_sync(&lock);
-            }
-            return Ok(bookmark);
-        }
-        match store.delete_session(&session_id).await {
-            Ok(()) => {
-                event_sink.forget_deleted_session(&lock);
-                Ok(RemoteCopyRemoval::Removed)
-            }
-            Err(SessionError::SessionNotFound(_)) if bookmark == RemoteCopyRemoval::Removed => {
-                event_sink.forget_deleted_session(&lock);
-                Ok(RemoteCopyRemoval::Removed)
-            }
-            Err(err) => {
+        match what {
+            StoredCopy::Bookmark => {
+                let bookmark = store.remove_remote_session_bookmark(&session_id).await?;
                 if bookmark.copy_gone() {
                     event_sink.forget_remote_sync(&lock);
                 }
-                Err(err)
+                Ok(bookmark)
+            }
+            StoredCopy::Session => {
+                // Bookmark, session row and journal copy in one transaction:
+                // a failure removes nothing.
+                store.delete_session_with_remote_copy(&session_id).await?;
+                event_sink.forget_deleted_session(&lock);
+                Ok(RemoteCopyRemoval::Removed)
             }
         }
     })
@@ -138,6 +133,50 @@ mod tests {
 
         let missing = remove_stored_copy(sink, store, "nothing".into(), StoredCopy::Session).await;
         assert!(matches!(missing, Err(SessionError::SessionNotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn deleting_a_local_session_also_removes_its_bookmark_and_stops_relays() {
+        let (storage, sink) = setup().await;
+        let session = storage
+            .create_session(None, None, None, None)
+            .await
+            .unwrap();
+        let id = session.public_id.clone();
+        relayed_copy(&storage, &id).await;
+        // An attachment's relay holds the sync state from before the delete.
+        let relay_state = sink.remote_sync(&id, "node-a");
+        let store: Arc<dyn SessionStore> = storage.clone();
+        remove_stored_copy(sink.clone(), store, id.clone(), StoredCopy::Session)
+            .await
+            .unwrap();
+        assert!(storage.get_session(&id).await.unwrap().is_none());
+        assert!(
+            storage
+                .get_remote_session_bookmark(&id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // A late relayed append cannot recreate the deleted copy.
+        let late = sink
+            .emit_durable_from_source_current(
+                &relay_state,
+                AgentEventKind::Cancelled,
+                Some("peer".into()),
+                2,
+                Some(2),
+            )
+            .await;
+        assert!(late.is_err());
+        assert!(
+            storage
+                .load_session_stream(&id, None, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

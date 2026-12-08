@@ -792,4 +792,14 @@ pub trait SessionStore: Send + Sync {
         &self,
         session_id: &str,
     ) -> SessionResult<RemoteCopyRemoval>;
+
+    /// Permanently delete a session and this node's copy of it in one
+    /// transaction: the remote bookmark, the local session row (its messages
+    /// and other cascading rows) and the journal copy and per-session rows.
+    /// A failure removes nothing.
+    ///
+    /// Succeeds when anything was removed, including a relayed-only copy
+    /// with no local session row; `SessionNotFound` when nothing was stored
+    /// for the id.
+    async fn delete_session_with_remote_copy(&self, session_id: &str) -> SessionResult<()>;
 }

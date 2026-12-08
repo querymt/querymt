@@ -6835,7 +6835,10 @@ mod tests {
             "node-a",
             "peer-a",
         );
-        assert_eq!(resumed.fill().await.unwrap(), Some((tip - 10) as usize));
+        assert_eq!(
+            resumed.fill().await.unwrap(),
+            crate::agent::remote::event_backfill::Fill::Done((tip - 10) as usize)
+        );
         assert_eq!(rig.local_positions().await, (1..=tip).collect::<Vec<_>>());
         assert_eq!(
             rig.journal

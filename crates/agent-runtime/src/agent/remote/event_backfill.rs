@@ -39,16 +39,19 @@ use super::actor_ref::SessionActorRef;
 /// host `session_seq` is at or beyond it, so repair never overtakes the event
 /// the caller is about to deliver. `None` recovers up to the host tip.
 ///
+/// Appends go through `state` ([`EventSink::emit_durable_from_source_current`]),
+/// so nothing is persisted once that state was superseded by a removal.
+///
 /// Returns the highest source sequence now persisted.
 pub(crate) async fn recover_source_gap(
     event_sink: &EventSink,
     session_ref: &SessionActorRef,
-    session_id: &str,
-    source_node_id: &str,
+    state: &RemoteSyncState,
     peer_label: &str,
     after_source_seq: i64,
     before_session_seq: Option<i64>,
 ) -> Result<i64, crate::error::AgentError> {
+    let session_id = state.session_id();
     let mut after = after_source_seq;
     loop {
         let chunk = session_ref
@@ -73,11 +76,10 @@ pub(crate) async fn recover_source_gap(
             }
             previous = event.seq;
             event_sink
-                .emit_durable_from_source(
-                    session_id,
+                .emit_durable_from_source_current(
+                    state,
                     event.kind,
                     Some(peer_label.to_string()),
-                    source_node_id.to_string(),
                     event.seq,
                     (event.session_seq > 0).then_some(event.session_seq),
                 )
@@ -139,6 +141,17 @@ fn covered_range(req: &GetEventStreamChunk, chunk: &EventStreamChunk) -> (i64, i
         };
         (start, end)
     }
+}
+
+/// Outcome of a background fill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fill {
+    /// Every range below the owner's tip is local; newly persisted events.
+    Done(usize),
+    /// The owner rewrote its history mid-fill: resync.
+    Reset,
+    /// The sync state was superseded (its stored copy is being removed).
+    Cancelled,
 }
 
 struct Applied {
@@ -370,23 +383,23 @@ impl RemoteSync {
 
     /// Fill every uncovered range below the owner's tip, oldest first,
     /// yielding to on-demand requests. A second concurrent fill is a no-op.
-    /// `None` means the owner rewrote its history mid-fill.
-    pub(crate) async fn fill(&self) -> Result<Option<usize>, crate::error::AgentError> {
+    pub(crate) async fn fill(&self) -> Result<Fill, crate::error::AgentError> {
         self.state.hydrate().await?;
         if !self.state.try_start_fill() {
-            return Ok(Some(0));
+            return Ok(Fill::Done(0));
         }
         let result = self.fill_inner().await;
         self.state.finish_fill();
         result
     }
 
-    async fn fill_inner(&self) -> Result<Option<usize>, crate::error::AgentError> {
+    async fn fill_inner(&self) -> Result<Fill, crate::error::AgentError> {
         let mut total = 0;
         loop {
             let mut rx = self.state.subscribe();
             match self.state.claim_fill(1, self.state.tip()) {
-                Claim::Covered => return Ok(Some(total)),
+                Claim::Covered => return Ok(Fill::Done(total)),
+                Claim::Cancelled => return Ok(Fill::Cancelled),
                 Claim::Busy => {
                     let _ = tokio::time::timeout(BUSY_RECHECK, rx.changed()).await;
                 }
@@ -395,29 +408,32 @@ impl RemoteSync {
                     self.state.release(start, end);
                     match result? {
                         Some(inserted) => total += inserted,
-                        None => return Ok(None),
+                        None => return Ok(Fill::Reset),
                     }
                 }
             }
         }
     }
 
-    /// Open, then fill. Returns the number of newly persisted events.
+    /// Open, then fill. Returns the number of newly persisted events, or
+    /// `None` when the sync was cancelled because its state was superseded.
     /// `pre_guard` (a sync registered by the caller before spawning) is
     /// released once the recent window is local, before the fill starts.
     pub(crate) async fn sync_all(
         &self,
         windowed: bool,
         pre_guard: Option<SyncGuard>,
-    ) -> Result<usize, crate::error::AgentError> {
+    ) -> Result<Option<usize>, crate::error::AgentError> {
         let mut total = 0;
         let mut pre_guard = pre_guard;
         for _ in 0..3 {
             let opened = self.open(windowed).await;
             drop(pre_guard.take());
             total += opened?;
-            if let Some(filled) = self.fill().await? {
-                return Ok(total + filled);
+            match self.fill().await? {
+                Fill::Done(filled) => return Ok(Some(total + filled)),
+                Fill::Cancelled => return Ok(None),
+                Fill::Reset => {}
             }
         }
         Err(crate::error::AgentError::Internal(
@@ -438,6 +454,11 @@ impl RemoteSync {
             let mut rx = self.state.subscribe();
             match self.state.claim(start, end) {
                 Claim::Covered => return Ok(()),
+                Claim::Cancelled => {
+                    return Err(crate::error::AgentError::Internal(
+                        "remote history sync was cancelled".into(),
+                    ));
+                }
                 Claim::Busy => {
                     let _ = tokio::time::timeout(BUSY_RECHECK, rx.changed()).await;
                 }
@@ -479,7 +500,12 @@ impl RemoteSync {
             let session_id = self.session_id.as_str();
             let boundary = cursor.is_none();
             let backfilled = match self.sync_all(tail_first, pre_guard).await {
-                Ok(count) => count,
+                Ok(Some(count)) => count,
+                Ok(None) => {
+                    // The stored copy is being removed: no completion.
+                    tracing::info!(session_id, "backfill cancelled");
+                    return Ok(());
+                }
                 Err(error) => {
                     tracing::warn!(session_id, %error, "backfill unavailable; history may be stale");
                     return Err(error);

@@ -2408,11 +2408,11 @@ mod node_manager_tests {
         fixture.emit_on_owner(5).await;
         let node_id = fixture.connected.bookmark.as_ref().unwrap().node_id.clone();
         let sink = fixture.viewer.config.event_sink.clone();
+        let state = sink.remote_sync(&fixture.id, &node_id);
         let tip = crate::agent::remote::event_backfill::recover_source_gap(
             &sink,
             &fixture.connected.session_ref,
-            &fixture.id,
-            &node_id,
+            &state,
             "owner",
             0,
             None,

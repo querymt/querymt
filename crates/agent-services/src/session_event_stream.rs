@@ -121,6 +121,9 @@ struct Shared {
     /// stream publishes nothing and fails every durable write with that
     /// error; the registry replaces it on the next use.
     failed: AtomicBool,
+    /// Set when the session was permanently deleted: later writes fail
+    /// without touching the journal and nothing more is published.
+    closed: AtomicBool,
 }
 
 /// Messages to a session's writer task, processed strictly in order.
@@ -198,6 +201,7 @@ impl SessionEventStream {
             floor,
             base_tx,
             failed: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
         });
         let (writer, rx) = mpsc::unbounded_channel();
         tokio::spawn(run_writer(shared.clone(), rx));
@@ -209,6 +213,20 @@ impl SessionEventStream {
     /// replaced by zero"). Such a stream emits nothing; open a new one.
     pub fn is_failed(&self) -> bool {
         self.shared.failed.load(AtomicOrdering::SeqCst)
+    }
+
+    /// Close the stream of a permanently deleted session: every later write
+    /// fails without reaching the journal, and nothing more is published.
+    pub(crate) fn close(&self) {
+        let mut state = self.shared.state.lock();
+        self.shared.closed.store(true, AtomicOrdering::SeqCst);
+        // As for a failed stream: no ephemeral event is held or published.
+        state.failed = true;
+        state.ready.clear();
+    }
+
+    fn is_closed(&self) -> bool {
+        self.shared.closed.load(AtomicOrdering::SeqCst)
     }
 
     /// The lowest number this stream may use: a retired stream's tip.
@@ -265,7 +283,7 @@ impl SessionEventStream {
     /// failed stream never publishes and has nothing left to do, so it is
     /// idle once its queued writes have been answered (`flush`).
     pub(crate) fn is_idle(&self) -> bool {
-        if self.is_failed() {
+        if self.is_failed() || self.is_closed() {
             return true;
         }
         let state = self.shared.state.lock();
@@ -549,6 +567,22 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
             }
         }
         if queue.is_empty() {
+            for ack in flushes.drain(..) {
+                let _ = ack.send(());
+            }
+            continue;
+        }
+
+        if shared.closed.load(AtomicOrdering::SeqCst) {
+            // The session was deleted: write nothing that would recreate it.
+            for write in queue.drain(..) {
+                if let Some(reply) = write.reply {
+                    let _ = reply.send(Err(SessionError::Other(format!(
+                        "session {} was deleted",
+                        shared.session_id
+                    ))));
+                }
+            }
             for ack in flushes.drain(..) {
                 let _ = ack.send(());
             }

@@ -6,6 +6,7 @@
 //! local `EventBus`, making remote session events visible to the local dashboard
 //! and other local observers.
 
+use crate::session::remote_sync::RemoteSyncState;
 use kameo::actor::{Actor, ActorRef, WeakActorRef};
 use kameo::error::{ActorStopReason, Infallible};
 use kameo::message::{Context, Message};
@@ -42,6 +43,10 @@ pub struct EventRelayActor {
     source_label: String,
     /// Remote node identifier when known.
     remote_node_id: Option<String>,
+    /// Sync state of this attachment's session and owner node, taken when
+    /// the relay is created. Appends go through it, so once a removal of the
+    /// stored copy supersedes it this relay persists nothing more.
+    sync_state: Option<Arc<RemoteSyncState>>,
     /// Local relay actor id used to suppress stale disconnect cleanup.
     relay_actor_id: Option<u64>,
     /// Optional cleanup channel for notifying the registry owner.
@@ -122,11 +127,15 @@ impl EventRelayActor {
         remote_node_id: Option<String>,
         disconnect_tx: Option<mpsc::UnboundedSender<RemoteSessionDisconnect>>,
     ) -> Self {
+        let sync_state = remote_node_id
+            .as_deref()
+            .map(|node_id| event_sink.remote_sync(&session_id, node_id));
         Self {
             event_sink,
             session_id,
             source_label,
             remote_node_id,
+            sync_state,
             relay_actor_id: None,
             disconnect_tx,
             received: 0,
@@ -167,9 +176,10 @@ impl EventRelayActor {
     }
 
     async fn recover_from_host(&mut self, received: Option<i64>) {
-        let (Some(session_ref), Some(node_id)) = (&self.gap_source, &self.remote_node_id) else {
+        let (Some(session_ref), Some(state)) = (&self.gap_source, &self.sync_state) else {
             return;
         };
+        let node_id = state.node_id();
         let mut after = self.last_source_seq;
         if after <= 0 {
             after = self
@@ -184,8 +194,7 @@ impl EventRelayActor {
         match super::event_backfill::recover_source_gap(
             &self.event_sink,
             session_ref,
-            &self.session_id,
-            node_id,
+            state,
             &self.source_label,
             after,
             received,
@@ -307,19 +316,17 @@ impl Message<RelayedEvent> for EventRelayActor {
                 // metadata only). With identity, persistence is idempotent
                 // per `(session_id, source_node_id, source_seq)`, so overlap
                 // between the live relay and reconnect backfill is a no-op.
-                let source_node_id = self.remote_node_id.clone();
                 let source_seq = (event.seq > 0).then_some(event.seq);
                 // The host's per-session sequence is kept as-is, so one cursor
                 // describes the session on every node.
                 let host_session_seq = (event.session_seq > 0).then_some(event.session_seq);
-                let result = match (source_node_id, source_seq) {
-                    (Some(node_id), Some(seq)) => self
+                let result = match (&self.sync_state, source_seq) {
+                    (Some(state), Some(seq)) => self
                         .event_sink
-                        .emit_durable_from_source(
-                            &event.session_id,
+                        .emit_durable_from_source_current(
+                            state,
                             event.kind,
                             source_node,
-                            node_id,
                             seq,
                             host_session_seq,
                         )
@@ -351,16 +358,14 @@ impl Message<RelayedEvent> for EventRelayActor {
                 // A persisted live event extends the covered range once a sync
                 // anchored the live stream (see `RemoteSyncState::note_live`).
                 if result.is_ok()
-                    && let (Some(node_id), Some(seq)) = (&self.remote_node_id, source_seq)
+                    && let (Some(state), Some(seq)) = (&self.sync_state, source_seq)
+                    && let Err(e) = state.note_live(seq).await
                 {
-                    let state = self.event_sink.remote_sync(&self.session_id, node_id);
-                    if let Err(e) = state.note_live(seq).await {
-                        log::warn!(
-                            "EventRelayActor({}): failed to record live coverage: {}",
-                            self.source_label,
-                            e
-                        );
-                    }
+                    log::warn!(
+                        "EventRelayActor({}): failed to record live coverage: {}",
+                        self.source_label,
+                        e
+                    );
                 }
                 if let Err(e) = result {
                     log::warn!(

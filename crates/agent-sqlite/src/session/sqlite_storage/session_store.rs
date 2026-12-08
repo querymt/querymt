@@ -3117,4 +3117,33 @@ impl SessionStore for SqliteStorage {
         self.wake_maintenance();
         result
     }
+
+    async fn delete_session_with_remote_copy(&self, session_id: &str) -> SessionResult<()> {
+        let sid = session_id.to_string();
+        // One transaction: bookmark, session row (its messages, parts and
+        // other rows cascade) and this node's journal copy, or nothing.
+        let removed = self
+            .run_blocking(move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let bookmark = tx.execute(
+                    "DELETE FROM remote_session_bookmarks WHERE session_id = ?1",
+                    params![sid],
+                )?;
+                let session =
+                    tx.execute("DELETE FROM sessions WHERE public_id = ?1", params![sid])?;
+                let journal = super::remove_session_journal_state(&tx, &sid)?;
+                let removed = bookmark > 0 || session > 0 || journal;
+                if removed {
+                    tx.commit()?;
+                }
+                Ok(removed)
+            })
+            .await;
+        self.wake_maintenance();
+        if !removed? {
+            return Err(SessionError::SessionNotFound(session_id.to_string()));
+        }
+        Ok(())
+    }
 }
