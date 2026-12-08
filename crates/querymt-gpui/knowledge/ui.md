@@ -66,8 +66,9 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
   invite`, then link + QR + `Copy link`), the machine dialog (`ui/mesh_sharing.rs
   render_machine_modal`: fixed 600x640, no animation, `Show their sessions`, the sharing
   editor), and `MeshAction` confirmations (revoke, leave). Escape closes the top layer only
-  (`close_topmost` order: confirmations, Join, Invite, models dialog, quota editor, machine
-  dialog); closing a machine dialog keeps unsaved drafts and returns focus to its row.
+  (`close_topmost` order: Join, Invite, the mesh confirmations (`close_mesh_confirm`: restart
+  and `MeshAction`), then on the Mesh page the models dialog, quota editor and machine dialog
+  (`SharingPage::close_editor`)); closing a machine dialog keeps unsaved drafts and returns focus to its row.
   The palette has `Join mesh…` (any page) and `Invite machine…` (mesh on only).
 - Test-only hooks for the film harness ([development.md](development.md)):
   `QmtApp::show_session_for_test` and `show_page_for_test` (opens a `Page` the way the

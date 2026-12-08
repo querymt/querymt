@@ -31,6 +31,54 @@ entities (tasks, intents, decisions, progress, artifacts, delegations) are defin
 schedules in `crates/agent-core/src/session/domain_schedule.rs`, and they are persisted by the
 `crates/agent-sqlite/src/session/repo_*.rs` repositories.
 
+### Content store, journal keys and maintenance
+
+The SQLite backend stores long text once. `content_store.rs` moves strings of 256 bytes or more
+(`SHARE_MIN_BYTES`; 1,024 bytes, `SHARE_ALWAYS_BYTES`, in projection events) and each tool
+definition into `content_blobs`, and leaves a reference string (`U+001E` followed by `qmt-blob:` or
+`qmt-json:` and an id) in the JSON of the part or event, so the field keeps its JSON type. A row is
+valid inline or shared, so old rows convert lazily. Fields that SQL compares (`call_id`, `run_id`,
+`tool_name`, `provider`, `model`, `accounting`, ...) are never shared. Readers resolve references
+through `content_store` (`content_store/decode.rs` is a single-pass typed fast path that falls back
+to the reference path when it cannot decode a row identically).
+
+`maintenance.rs` converts rows written before the content store existed in bounded steps and
+returns free pages (the file uses `auto_vacuum = INCREMENTAL`; an existing database adopts it
+through a `VACUUM` after migrations). A background task owned by `SqliteStorage` runs it;
+`connect_without_maintenance_task` (tests) and `open_read_only` (reporting tools, no migrations
+and no task) skip it. `connect_with_options(path, false)` and `open_read_only` refuse a database
+whose journal has not been re-keyed.
+
+The event journal is keyed by `journal_sessions`: `event_journal.session_ref` points at the
+`journal_sessions` row whose `public_id` is the session id, so a session's events are read through
+that unique index and the per-session order indexes. `EventJournal::max_session_seq` returns a
+`SessionResult`, since a failed read must not look like "no events" and make the stream reuse
+numbers. A stored value that cannot be decoded is `SessionError::SerializationFailed`, which
+names the row and keeps the decode error as its source. The `sessions_fts` index is contentless with
+`contentless_delete=1` and is updated only when `public_id`, `name` or `cwd` change.
+
+### Deleting a session and its stored copy
+
+`SessionStore::delete_session` removes the session's messages, journal events (cost and accounting
+events included), history epoch, remote sync state, profile binding, todo plan and revert states in
+one transaction, and returns `SessionNotFound` before removing anything when the id is unknown.
+`remove_remote_session_bookmark` removes the bookmark and, unless a local session has the same id,
+this node's journal copy and per-session rows; it returns a `RemoteCopyRemoval`
+(`LocalSessionKept`, `Removed`, `NothingStored`). `delete_session_with_remote_copy` removes the
+bookmark, the local row and the journal copy in one transaction (`remove_session_journal_state`
+in `sqlite_storage/mod.rs`). `SessionStore::delete_message` deletes one message by id regardless of
+position. Both removal paths run through `remove_stored_copy`
+(`crates/agent-runtime/src/session/local_copy.rs`), which holds the session's remote-sync lock
+(`EventSink::lock_remote_sync`) in one spawned task, so a cancelled caller cannot release the lock
+mid-transaction. For a permanent delete it closes the ordered event stream first and reopens it
+if the delete fails; afterwards it drops the cached sync state, which also stops live appends
+through an older attachment. The remote-sync state (`crates/agent-services/src/session/remote_sync.rs`)
+supports this: `RemoteSyncRegistry::lock_session` takes the per-session apply lock,
+`forget_locked` drops the cached states and marks them superseded (`is_superseded`), a superseded
+state's `append_current` fails and `claim` returns `Claim::Cancelled`. Calling the store's
+`remove_remote_session_bookmark` directly, without this lock, has a known gap: a sync already in
+flight can write afterwards and recreate the local journal and cursor for the id.
+
 ## Three compaction layers
 
 1. **Tool output truncation** cuts one tool result before it is stored (see the tool

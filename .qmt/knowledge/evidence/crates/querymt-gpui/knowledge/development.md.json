@@ -63,7 +63,7 @@
         "crates/querymt-gpui/Cargo.toml": "sha256-v1:731cc14806edb96a8b32b447d25ac63c2cc64049aef7b7c6e1bba3cff91feb5f",
         "crates/querymt-gpui/web/build.sh": "sha256-v1:b7e2d67628da5f3c0819ae2de878fa173da598910435fcba7d0254502d2d6134"
       },
-      "text": "sha256-v1:b84be303bdefcddeb6f59e45efc3522451246a8191a7d6392bbd2cf81b511b5f"
+      "text": "sha256-v1:bfa832981567ebace87ba7888062380aed1076f81a95d1f0d4d7d82f31706d13"
     },
     "section:[\"Building, testing and changing querymt-gpui\",\"Filming demo clips\",\"The fake agent\"]": {
       "dependencies": {
