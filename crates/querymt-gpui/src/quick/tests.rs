@@ -4832,7 +4832,14 @@ mod recipe_details {
             Some("Use")
         );
         let _ = rig.sent(cx);
-        VisualTestContext::from_window(window, cx).simulate_keystrokes("cmd-i");
+        // Cmd on macOS, Ctrl elsewhere: `cmd-` is the Super key on Linux, which would make this
+        // test pass without the panel ever seeing the chord.
+        let secondary = if cx.update(|cx| cx.platform_info().is_mac()) {
+            "cmd-i"
+        } else {
+            "ctrl-i"
+        };
+        VisualTestContext::from_window(window, cx).simulate_keystrokes(secondary);
         cx.run_until_parked();
         let sent = rig.sent(cx);
         assert!(

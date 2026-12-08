@@ -1964,6 +1964,15 @@ mod tests {
         VisualTestContext::from_window(rig.handle, cx).simulate_keystrokes(keys);
     }
 
+    /// Press `key` with the platform's secondary modifier: Cmd on macOS, Ctrl elsewhere. On
+    /// Linux and Windows `cmd-` is the Super key, which the picker does not listen to, and the
+    /// input binds Ctrl+Backspace (delete to word start), not Cmd+Backspace.
+    fn secondary_key(cx: &mut TestAppContext, rig: &Rig, key: &str) {
+        let mac = cx.update(|cx| cx.platform_info().is_mac());
+        let modifier = if mac { "cmd" } else { "ctrl" };
+        keys(cx, rig, &format!("{modifier}-{key}"));
+    }
+
     /// Ids of the listed models, in order.
     fn listed(cx: &mut TestAppContext, rig: &Rig) -> Vec<String> {
         picker(cx, rig).read_with(cx, |picker, cx| {
@@ -3812,7 +3821,7 @@ mod tests {
             let direct =
                 picker(cx, &rig).update(cx, |p, cx| p.highlighted_recipe(cx).map(|(k, _)| k));
             assert_eq!(direct.as_deref(), Some(GEMMA));
-            keys(cx, &rig, "cmd-backspace");
+            secondary_key(cx, &rig, "backspace");
             assert!(sent(&rig, "recipes/cancelDownload").is_some());
             let state = rig.app.read_with(cx, |app, cx| {
                 let s = app.store.read(cx);
@@ -4554,7 +4563,7 @@ mod tests {
                 )]),
             );
             highlight(cx, &rig, QWEN);
-            keys(cx, &rig, "cmd-i");
+            secondary_key(cx, &rig, "i");
             assert!(picker(cx, &rig).read_with(cx, |p, _| p.details_shown()));
             let request = sent(&rig, "recipes/get").expect("the recipe is read");
             reply(
@@ -4585,7 +4594,7 @@ mod tests {
                 )]),
             );
             highlight(cx, &rig, QWEN);
-            keys(cx, &rig, "cmd-i");
+            secondary_key(cx, &rig, "i");
             let request = sent(&rig, "recipes/get").unwrap();
             reply(
                 cx,
@@ -4605,7 +4614,7 @@ mod tests {
         /// Open the details of the recipe row `key`; `get` is the agent's answer.
         fn open(cx: &mut TestAppContext, rig: &Rig, key: &str, get: serde_json::Value) {
             highlight(cx, rig, key);
-            keys(cx, rig, "cmd-i");
+            secondary_key(cx, rig, "i");
             let request = sent(rig, "recipes/get").expect("the recipe is read");
             reply(cx, rig, &request, get);
         }
