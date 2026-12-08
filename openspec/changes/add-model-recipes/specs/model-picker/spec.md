@@ -1,0 +1,239 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Recipes group
+Without a search, the model picker SHALL list a "Recipes" group after "Recent" and before the provider groups, when the agent lists recipes. It SHALL hold one row per recipe (not per variant): every recipe whose files are on disk, then recipes that are not downloaded and whose fit is not `no`, each part ordered by title. The group SHALL be cut and continued by a "more" line like a provider group. Without recipes there SHALL be no group.
+
+#### Scenario: Ready and downloadable recipes
+- **GIVEN** the agent lists a ready recipe "Qwen4 35B · 24 GB" and a not-downloaded recipe "Gemma 4 31B · 24 GB" that fits
+- **WHEN** the user opens the model picker
+- **THEN** a "Recipes" group lists "Qwen4 35B · 24 GB" first and "Gemma 4 31B · 24 GB" second
+
+#### Scenario: Recipe that does not fit and is not downloaded
+- **GIVEN** a not-downloaded recipe that needs two 24 GB GPUs on a machine with one
+- **WHEN** the user opens the model picker
+- **THEN** that recipe is not in the "Recipes" group
+
+#### Scenario: Ready recipe that does not fit
+- **GIVEN** a recipe whose files are on disk and whose fit is `no`
+- **WHEN** the user opens the model picker
+- **THEN** it is listed in the "Recipes" group with its fit reason
+
+#### Scenario: Agent without recipes
+- **GIVEN** an agent that lists no recipes
+- **WHEN** the user opens the model picker
+- **THEN** there is no "Recipes" group and the list is as before
+
+### Requirement: Recipe rows
+A recipe row SHALL show the recipe's title, its model file name, and its state in words: nothing extra when ready, the download size when not downloaded ("14.4 GB", or "Not downloaded" when the size is unknown), and a progress bar with the percentage while downloading. It SHALL show a badge for status `experimental` ("Experimental") and `caveats` ("Caveats"), and the fit reason when the fit is `no`. A variant's row SHALL show the title followed by the variant's name.
+
+#### Scenario: Row of a recipe that is not downloaded
+- **GIVEN** an experimental recipe of 15,408,000,000 bytes that is not downloaded
+- **WHEN** its row is shown
+- **THEN** the row shows the title, the model file name, "14.4 GB" and an "Experimental" badge
+
+#### Scenario: Row of a production recipe that is ready
+- **WHEN** the row of a ready recipe with status `production` is shown
+- **THEN** it shows the title and the model file name, with no size and no badge
+
+#### Scenario: Row of a variant
+- **GIVEN** a session whose model is variant "No thinking" of "Qwen3.8 27B · 24 GB"
+- **WHEN** the user opens the model picker
+- **THEN** the current model's row reads "Qwen3.8 27B · 24 GB · No thinking"
+
+### Requirement: Enter on a recipe row
+Enter on a highlighted recipe row, like a click on it, SHALL do what the row's state allows: pick the recipe when it is ready, start its download when it is not downloaded, and nothing while it downloads. Starting a download SHALL keep the picker open with the highlight on the row. The picker SHALL name that action for the highlighted recipe row: "Use", "Download 14.4 GB" or "Downloading 43%".
+
+#### Scenario: Pick a ready recipe
+- **GIVEN** the highlight is on a ready recipe
+- **WHEN** the user presses Enter
+- **THEN** the recipe becomes the chosen model and the picker closes
+
+#### Scenario: Start a download
+- **GIVEN** the highlight is on a recipe that is not downloaded
+- **WHEN** the user presses Enter
+- **THEN** the download starts, the row shows a progress bar, and the picker stays open
+
+#### Scenario: Enter while downloading
+- **GIVEN** the highlight is on a recipe that is downloading
+- **WHEN** the user presses Enter
+- **THEN** nothing changes
+
+### Requirement: A downloaded recipe becomes the model that was asked for
+When a download started from the picker completes, the recipe SHALL become the model of what the picker was choosing for (the session, new sessions in the mode, or the delegate), as if picked then. It SHALL NOT when the user cancelled the download, or chose another model for that target in the meantime. The download SHALL continue when the picker is closed.
+
+#### Scenario: Download completes with the picker open
+- **GIVEN** the user started a recipe's download from a session's picker
+- **WHEN** the download completes
+- **THEN** the session's model is that recipe
+
+#### Scenario: Picker closed during the download
+- **GIVEN** the user started a download from the Start page's picker and closed the picker
+- **WHEN** the download completes
+- **THEN** the recipe is the model for new sessions
+
+#### Scenario: Another model chosen meanwhile
+- **GIVEN** the user started a download from a session's picker and then picked another model for that session
+- **WHEN** the download completes
+- **THEN** the session keeps the model the user picked, and the recipe's row shows it is ready
+
+### Requirement: Cancelling a download from the picker
+A downloading recipe row SHALL have a "Cancel" button, and Cmd/Ctrl+Backspace SHALL cancel the download of the highlighted row. After a cancel the row SHALL show the recipe as not downloaded, and the recipe SHALL NOT be chosen.
+
+#### Scenario: Cancel with the keyboard
+- **GIVEN** the highlight is on a downloading recipe
+- **WHEN** the user presses Cmd/Ctrl+Backspace
+- **THEN** the download stops and the row shows the download size again
+
+#### Scenario: Cancel with the button
+- **WHEN** the user clicks "Cancel" on a downloading row
+- **THEN** the download stops and no model is chosen
+
+### Requirement: Download problems are shown on the row
+When a download cannot start or fails, the recipe's row SHALL say why, in words: "Download failed" with the cause, "Needs 15 GB free; 4 GB available" for too little disk space. While one recipe downloads, the action of other not-downloaded recipes SHALL be unavailable, with the reason naming the recipe that is downloading. Enter on a failed row SHALL start the download again.
+
+#### Scenario: Download fails
+- **WHEN** a download fails because a file no longer exists
+- **THEN** the row shows "Download failed" and the cause, and Enter on it starts the download again
+
+#### Scenario: Not enough disk space
+- **WHEN** the agent refuses a download for lack of disk space
+- **THEN** the row shows how much is needed and how much is free, and no download starts
+
+#### Scenario: Second recipe while one downloads
+- **GIVEN** "Qwen4 35B · 24 GB" is downloading
+- **WHEN** the highlight is on another recipe that is not downloaded
+- **THEN** its action reads that "Qwen4 35B · 24 GB" is downloading, and Enter does nothing
+
+### Requirement: Download result when the picker is closed
+When a download started from the picker completes or fails while the picker is closed, the app SHALL show a notification naming the recipe: that it is ready and now in use (or ready, when it was not chosen), or that the download failed with the cause.
+
+#### Scenario: Completed in the background
+- **GIVEN** the user closed the picker during a download
+- **WHEN** the download completes and the recipe becomes the session's model
+- **THEN** a notification says the recipe is ready and in use
+
+#### Scenario: Failed in the background
+- **GIVEN** the user closed the picker during a download
+- **WHEN** the download fails
+- **THEN** a notification names the recipe and the cause
+
+### Requirement: Recipes in search
+The model search SHALL match a recipe by its title, id, model file name and repository, and SHALL list matching variants as rows of their own. While searching, recipes whose fit is `no` SHALL be listed too, with the fit reason.
+
+#### Scenario: Search by model file
+- **WHEN** the user searches `UD-IQ4_XS`
+- **THEN** recipes whose model file name contains it are listed
+
+#### Scenario: Variant found by search
+- **WHEN** the user searches `qwen3.8 no thinking`
+- **THEN** the "No thinking" variant of the Qwen3.8 recipe is listed and can be picked
+
+#### Scenario: Recipe that does not fit found by search
+- **GIVEN** a not-downloaded recipe that needs two 24 GB GPUs on a machine with one
+- **WHEN** the user searches its title
+- **THEN** it is listed with its fit reason
+
+### Requirement: A pasted recipe reference shows a preview
+When the search text is an `https://` URL or a `qmt://recipe/` link, the list SHALL be replaced by a preview of that recipe: title, where it comes from, model file and repository, download size, status, fit with its reason, and caveats. While it is being read the picker SHALL say so; when it cannot be read or is invalid the picker SHALL show the cause. Nothing SHALL be saved or downloaded by showing the preview.
+
+#### Scenario: Paste a recipe URL
+- **WHEN** the user pastes `https://example.com/qwen4.toml` into the search field
+- **THEN** the picker shows "Reading recipe…" and then the recipe's preview with "From example.com"
+
+#### Scenario: Paste a recipe link
+- **WHEN** the user pastes a `qmt://recipe/…` link
+- **THEN** the picker shows the recipe's preview with its origin given as a link
+
+#### Scenario: URL is not a recipe
+- **WHEN** the pasted URL returns a web page
+- **THEN** the picker shows that the content is not a recipe, and Enter does nothing
+
+#### Scenario: Recipe sets a forbidden option
+- **WHEN** the pasted recipe sets `config.system`
+- **THEN** the picker shows an error naming `config.system`, and Enter does nothing
+
+### Requirement: Enter on a preview adds the recipe and uses it
+Enter on a valid preview SHALL save the recipe and then act as Enter on its row: pick it when its files are on disk, else start its download. The preview SHALL name that action ("Add and use", "Add and download 14.4 GB"). When a different recipe is saved under the same id, the preview SHALL say so and the action SHALL read "Replace and use" or "Replace and download 14.4 GB". A recipe that is already saved SHALL be shown as its row.
+
+#### Scenario: Add and download
+- **GIVEN** a preview of a recipe that is not saved and not downloaded
+- **WHEN** the user presses Enter
+- **THEN** the recipe is saved, its download starts, the search field is cleared and the highlight is on the recipe's row
+
+#### Scenario: Add and use
+- **GIVEN** a preview of a recipe that is not saved and whose files are on disk
+- **WHEN** the user presses Enter
+- **THEN** the recipe is saved, becomes the chosen model, and the picker closes
+
+#### Scenario: Different recipe saved under the id
+- **GIVEN** a different recipe is saved under the previewed recipe's id
+- **WHEN** the preview is shown
+- **THEN** it says a different recipe with that id is saved, and the action reads "Replace and use"
+
+#### Scenario: Recipe already saved
+- **WHEN** the user pastes the link of a recipe that is already saved unchanged
+- **THEN** the picker shows that recipe's row, and Enter acts on it
+
+### Requirement: Recipe details
+In the main window's picker, Cmd/Ctrl+I on a highlighted recipe row, or the row's details button, SHALL replace the list with the recipe's details: title, status, origin and source, model files, size and state, requirements with the fit, the options it sets, caveats and measured results. Escape SHALL return to the list with the highlight on that recipe. The quick panel's model sheet SHALL NOT offer details.
+
+#### Scenario: Open and leave details
+- **GIVEN** the highlight is on a recipe row in the main window's picker
+- **WHEN** the user presses Cmd/Ctrl+I and then Escape
+- **THEN** the details are shown, then the list again with the highlight on that recipe
+
+#### Scenario: Details list the options
+- **WHEN** the details of a recipe with `n_ctx = 262144` and `kv_cache_type_k = "q4_0"` are shown
+- **THEN** both options are listed with their values
+
+#### Scenario: Quick panel
+- **WHEN** the user presses Cmd/Ctrl+I on a recipe row in the quick panel's model sheet
+- **THEN** nothing changes
+
+### Requirement: Picking a variant in the details
+The details SHALL list the recipe itself and each variant by name, with the options the variant changes, as rows the Up and Down keys move through. Enter on one SHALL pick it when the recipe is ready, and SHALL start the download when it is not, after which that variant becomes the model that was asked for.
+
+#### Scenario: Pick a variant
+- **GIVEN** the details of a ready recipe with variant "No thinking"
+- **WHEN** the user moves to "No thinking" and presses Enter
+- **THEN** the variant becomes the chosen model and the picker closes
+
+#### Scenario: Variant lists what it changes
+- **WHEN** the details of a recipe whose variant "No thinking" sets `temperature = 0.7` and `enable_thinking = false` are shown
+- **THEN** the variant's row lists those two options
+
+### Requirement: Sharing and removing from the details
+The details SHALL offer "Copy link" (the recipe's `qmt://recipe/` link) and "Copy as TOML" (its document), each confirmed where the button is. For a saved recipe they SHALL offer "Remove", which asks in place `Remove "<title>"?` with "Remove" and "Cancel", states that downloaded files are kept, and on "Remove" deletes the saved recipe and returns to the list. A catalog recipe SHALL have no "Remove".
+
+#### Scenario: Copy the link
+- **WHEN** the user chooses "Copy link" in a recipe's details
+- **THEN** the clipboard holds the recipe's `qmt://recipe/` link and the button shows it was copied
+
+#### Scenario: Remove a saved recipe
+- **GIVEN** the details of the saved recipe "Qwen4 35B · 24 GB"
+- **WHEN** the user chooses "Remove" and confirms
+- **THEN** the recipe is removed, the list is shown, and its model file is listed as a cached file marked "Untuned"
+
+#### Scenario: Catalog recipe
+- **WHEN** the details of a catalog recipe are shown
+- **THEN** there is no "Remove" action
+
+### Requirement: A cached file covered by a recipe is listed once
+A cached GGUF file whose default recipe is listed SHALL NOT have a row of its own, in the groups or in search results. A cached GGUF file without a recipe SHALL keep its row and show an "Untuned" mark that explains, on hover or keyboard focus, that it runs with llama.cpp's defaults. The mark SHALL be shown only with agents that support recipes.
+
+#### Scenario: Covered file
+- **GIVEN** the agent lists a cached file whose default recipe is "Qwen4 35B · 24 GB"
+- **WHEN** the user opens the model picker
+- **THEN** the recipe's row is listed and the file has no row of its own
+
+#### Scenario: File without a recipe
+- **GIVEN** the agent lists a cached file without a default recipe
+- **WHEN** the user opens the model picker
+- **THEN** the file's row shows the "Untuned" mark
+
+#### Scenario: Agent without recipe support
+- **GIVEN** an agent that does not advertise the recipe methods
+- **WHEN** the user opens the model picker
+- **THEN** cached files are listed as before, without an "Untuned" mark, and a pasted URL is treated as search text
