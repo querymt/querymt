@@ -677,6 +677,11 @@ pub enum AgentEventKind {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[serde(alias = "provider_node")]
         provider_node_id: Option<String>,
+        /// The model id the session reports, when it is not `<provider>/<model>` (a recipe
+        /// is reported as `<provider>/recipe:<id>`). Absent on events written before
+        /// recipes existed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model_id: Option<String>,
     },
     ToolCallStart {
         tool_call_id: String,
@@ -1654,6 +1659,21 @@ pub fn classify_durability(kind: &AgentEventKind) -> Durability {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_changed_without_model_id_deserializes() {
+        let stored = serde_json::json!({
+            "type": "provider_changed",
+            "data": {"provider": "llama_cpp", "model": "hf:o/r:m.gguf", "config_id": 3, "context_limit": null}
+        });
+        let kind: AgentEventKind = serde_json::from_value(stored).unwrap();
+        let AgentEventKind::ProviderChanged { model_id, .. } = &kind else {
+            panic!("not a provider change");
+        };
+        assert_eq!(*model_id, None);
+        // And an absent id is not written back.
+        assert!(!serde_json::to_string(&kind).unwrap().contains("model_id"));
+    }
 
     /// One JSON value per `AgentEventKind` variant. Deserializing the value
     /// proves the variant exists; `tag()` must then equal the serde tag.

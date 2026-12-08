@@ -1881,6 +1881,7 @@ impl SessionMaterializer {
                         config_id: llm_config.id,
                         context_limit,
                         provider_node_id: None,
+                        model_id: None,
                     },
                 )
                 .await

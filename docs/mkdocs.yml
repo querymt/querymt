@@ -65,6 +65,7 @@ nav:
     - Overview: core/index.md
     - LLM Providers: core/providers.md
     - Available Providers: core/available-providers.md
+    - Model Recipes: core/recipes.md
     - Chat Interactions: core/chat.md
     - Text Completion: core/completion.md
     - Embeddings: core/embeddings.md

@@ -48,12 +48,14 @@ impl SessionConfigProjection {
                 provider,
                 model,
                 provider_node_id,
+                model_id,
                 ..
             } => {
                 self.merge([model_config_option(
                     provider,
                     model,
                     provider_node_id.as_deref(),
+                    model_id.as_deref(),
                 )]);
             }
             _ => {}
@@ -93,6 +95,7 @@ mod tests {
             config_id: 1,
             context_limit: None,
             provider_node_id: Some("nas".into()),
+            model_id: None,
         }
     }
 

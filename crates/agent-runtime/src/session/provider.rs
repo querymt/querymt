@@ -84,6 +84,8 @@ pub struct SessionProvider {
     /// provider's default lifetime. Shared by clones, like the other runtime
     /// settings, because the agent builder sets it after the provider is shared.
     cache_ttl_secs: Arc<AtomicU32>,
+    /// The recipe service of this agent, set by the agent builder. Shared by clones.
+    recipes: Arc<arc_swap::ArcSwapOption<crate::session::recipes::RecipeService>>,
     /// Agent identifier used for `{{ agent_id }}` in system prompt templates.
     /// Set at build time via `with_agent_id` so that session creation can
     /// resolve per-agent template variables.
@@ -149,6 +151,7 @@ impl SessionProvider {
             cached_provider: Arc::new(ArcSwap::from_pointee(None)),
             declarations: Arc::default(),
             cache_ttl_secs: Arc::default(),
+            recipes: Arc::default(),
             agent_id: None,
             template_vars: Arc::default(),
             #[cfg(feature = "remote")]
@@ -162,6 +165,27 @@ impl SessionProvider {
     /// provider's default). Applies to providers built after the call.
     pub fn set_cache_ttl_secs(&self, ttl_secs: u32) {
         self.cache_ttl_secs.store(ttl_secs, Ordering::Relaxed);
+    }
+
+    /// Gives the agent its recipe service (replacing an earlier one). Shared by clones.
+    pub fn set_recipes(&self, recipes: Arc<crate::session::recipes::RecipeService>) {
+        self.recipes.store(Some(recipes));
+    }
+
+    /// The recipe service, when the agent has one.
+    pub fn recipes(&self) -> Option<Arc<crate::session::recipes::RecipeService>> {
+        self.recipes.load_full()
+    }
+
+    /// The configured provider that runs `llama_cpp`, the one recipes are listed under.
+    pub fn recipe_provider_name(&self) -> Option<String> {
+        crate::session::recipes::llama_provider_name(&self.plugin_registry.list_bindings())
+    }
+
+    /// Whether `provider` and `model` are the agent's own configured model.
+    pub fn is_profile_model(&self, provider: &str, model: &str) -> bool {
+        self.initial_config.provider.as_deref() == Some(provider)
+            && self.initial_config.model.as_deref() == Some(model)
     }
 
     /// The lifetime default system cache hints request (0: provider default).
@@ -1006,6 +1030,7 @@ impl Clone for SessionProvider {
             cached_provider: Arc::clone(&self.cached_provider),
             declarations: Arc::clone(&self.declarations),
             cache_ttl_secs: Arc::clone(&self.cache_ttl_secs),
+            recipes: Arc::clone(&self.recipes),
             agent_id: self.agent_id.clone(),
             template_vars: Arc::clone(&self.template_vars),
             // Share the same Arcs/atomics so all clones see runtime updates.

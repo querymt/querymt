@@ -12,13 +12,13 @@ Notation:
 
 ## 1. Package setup
 
-- [ ] 1.1 Create `crates/recipes` (package `querymt-recipes`) with the empty modules of design D1 and the dependencies listed there (`reqwest` with `default-features = false`, features `rustls`). Add it to `members` and `default-members` in the root `Cargo.toml`. Verify `cargo check -p querymt-recipes` succeeds.
-- [ ] 1.2 Run `cargo hakari generate` and `cargo hakari manage-deps`. Verify `cargo hakari verify` passes and `cargo check -p querymt-cli` still succeeds.
-- [ ] 1.3 Verify no provider crate and not `querymt-gpui` depends on the new crate: `cargo tree -i querymt-recipes --workspace --depth 1` lists no `qmt-*` package and no `querymt-gpui`.
+- [x] 1.1 Create `crates/recipes` (package `querymt-recipes`) with the empty modules of design D1 and the dependencies listed there (`reqwest` with `default-features = false`, features `rustls`). Add it to `members` and `default-members` in the root `Cargo.toml`. Verify `cargo check -p querymt-recipes` succeeds.
+- [x] 1.2 Run `cargo hakari generate` and `cargo hakari manage-deps`. Verify `cargo hakari verify` passes and `cargo check -p querymt-cli` still succeeds.
+- [x] 1.3 Verify no provider crate and not `querymt-gpui` depends on the new crate: `cargo tree -i querymt-recipes --workspace --depth 1 -e normal,build` lists no `qmt-*` package and no `querymt-gpui`. Development dependencies are permitted (the 2.4 test needs one in `qmt-llama-cpp`).
 
 ## 2. Recipe document (`querymt-recipes`: `document`, `allowed`)
 
-- [ ] 2.1 Implement the document types, limits and identity, status, model and companion-file validation. Tests in `document::tests`. Covers:
+- [x] 2.1 Implement the document types, limits and identity, status, model and companion-file validation. Tests in `document::tests`. Covers:
   - `model-recipes / Minimal recipe is valid`, `Id with invalid characters refused`, `Newer format refused`, `Oversized document refused`;
   - `model-recipes / Caveats status without a caveat refused`, `Unknown status refused`;
   - `model-recipes / Unsupported provider refused`, `Missing model file refused`;
@@ -27,14 +27,14 @@ Notation:
   - `model-recipes / Unknown top-level key refused`.
 
   Verify with `RECIPES -E 'test(/^document::tests::/)'`.
-- [ ] 2.2 Implement the allowed option table and its checks, including value types and the nested `speculative` keys. Tests in `allowed::tests`. Covers:
+- [x] 2.2 Implement the allowed option table and its checks, including value types and the nested `speculative` keys. Tests in `allowed::tests`. Covers:
   - `model-recipes / Sampling options accepted`, `Reasoning options accepted`, `Empty config accepted`;
   - `model-recipes / Context and cache options accepted`;
   - `model-recipes / Load options accepted`, `Draft model without speculative refused`;
   - `model-recipes / System prompt refused`, `File path option refused`, `Draft model path inside speculative refused`, `Wrong value type refused`.
 
   Verify with `RECIPES -E 'test(/^allowed::tests::/)'`.
-- [ ] 2.3 Implement variants, effective options (design D3: `model`, `mmproj_path`, `shards`, `speculative.model`), model ids, `[requires]`, `[[measured]]` and the digest. Tests in `document::variant_tests`. Covers:
+- [x] 2.3 Implement variants, effective options (design D3: `model`, `mmproj_path`, `shards`, `speculative.model`), model ids, `[requires]`, `[[measured]]` and the digest. Tests in `document::variant_tests`. Covers:
   - `model-recipes / Variant replaces sampling options`, `Recipe used without a variant`, `Duplicate variant id refused`, `Unknown variant requested`;
   - `model-recipes / Model id of a recipe`, `Model id of a variant`;
   - `model-recipes / Single-card requirement`, `GPU count without memory refused`;
@@ -42,49 +42,49 @@ Notation:
   - `model-recipes / Digest follows content`.
 
   Verify with `RECIPES -E 'test(/^document::variant_tests::/)'`.
-- [ ] 2.4 Add a test to `qmt-llama-cpp` (dev-dependency on `querymt-recipes`) that builds a recipe setting every allowed key and parses its effective options as `LlamaCppConfig` (design D2). Verify with `LLAMA -E 'test(/recipe_allowed_options_parse_as_provider_config/)'`.
-- [ ] 2.5 Write `docs/docs/core/recipes.md`: what a recipe is, every field with type, default and limits, the allowed options, variants, an annotated example. Add it to `docs/mkdocs.yml`. Add a test that parses the page's example: verify with `RECIPES -E 'test(/documented_recipe_example_is_valid/)'`.
+- [x] 2.4 Add a test to `qmt-llama-cpp` (dev-dependency on `querymt-recipes`) that builds a recipe setting every allowed key and parses its effective options as `LlamaCppConfig` (design D2). Verify with `LLAMA -E 'test(/recipe_allowed_options_parse_as_provider_config/)'`.
+- [x] 2.5 Write `docs/docs/core/recipes.md`: what a recipe is, every field with type, default and limits, the allowed options, variants, an annotated example. Add it to `docs/mkdocs.yml`. Add a test that parses the page's example: verify with `RECIPES -E 'test(/documented_recipe_example_is_valid/)'`.
 
 ## 3. References, links and saved recipes (`querymt-recipes`: `reference`, `store`)
 
-- [ ] 3.1 Implement reference parsing, the `qmt://recipe/` encoding and the URL fetch behind a transport trait (HTTPS only, HTTPS-only redirects, 10-second limit, 32 KiB cap, GitHub file page rewrite). Tests in `reference::tests` with a fake transport. Covers:
+- [x] 3.1 Implement reference parsing, the `qmt://recipe/` encoding and the URL fetch behind a transport trait (HTTPS only, HTTPS-only redirects, 10-second limit, 32 KiB cap, GitHub file page rewrite). Tests in `reference::tests` with a fake transport. Covers:
   - `model-recipes / Plain HTTP refused`;
   - `model-recipes / Recipe fetched from a URL`, `GitHub file page is read as the file`, `Response is not a recipe`, `Host does not answer in time`;
   - `model-recipes / Link round trip`, `Truncated link`.
 
   Verify with `RECIPES -E 'test(/^reference::tests::/)'`.
-- [ ] 3.2 Implement saved recipes in `<config_dir>/recipes` (the folder is a parameter) and id lookup over saved recipes and catalogs. Tests in `store::tests` with a temporary folder. Covers:
+- [x] 3.2 Implement saved recipes in `<config_dir>/recipes` (the folder is a parameter) and id lookup over saved recipes and catalogs. Tests in `store::tests` with a temporary folder. Covers:
   - `model-recipes / Id found in saved recipes first`, `Unknown id`;
   - `model-recipes / Saved recipe is found by id`, `Invalid file in the folder`, `File name differs from id`;
   - `model-recipes / Different recipe with a saved id`, `Same recipe saved twice`.
 
   Verify with `RECIPES -E 'test(/^store::tests::/)'`.
-- [ ] 3.3 Document references, links and the saved-recipes folder in `docs/docs/core/recipes.md` ("Getting and sharing recipes"). Verify the page names all three reference kinds and the folder.
+- [x] 3.3 Document references, links and the saved-recipes folder in `docs/docs/core/recipes.md` ("Getting and sharing recipes"). Verify the page names all three reference kinds and the folder.
 
 ## 4. Files, covering and machine fit (`querymt-provider-common`, `querymt-recipes`: `files`, `machine`, `resolve`)
 
-- [ ] 4.1 Add `cached_hf_file` and the async `download_hf_files` (one total over all files, optional revision) to `querymt-provider-common`. Unit-test the progress totalling with a fake per-file download. Verify with `COMMON -E 'test(/download_hf_files_reports_one_total|cached_hf_file_finds_a_cached_file/)'`, then `cargo fmt -p querymt-provider-common -- --check` and `cargo clippy -p querymt-provider-common --all-targets -- -D warnings`.
-- [ ] 4.2 Implement a recipe's file list and its `ready` / `missing` state against a cache root passed in. Tests in `files::tests`. Covers `model-recipes / All files cached`, `Projector not cached`, `Later split part not cached`. Verify with `RECIPES -E 'test(/^files::tests::/)'`.
-- [ ] 4.3 Implement machine facts (RAM through `sysinfo`; GPUs on Apple silicon and through `nvidia-smi`, design D8) and the fit, with the facts passed in for tests. Tests in `machine::tests`. Covers:
+- [x] 4.1 Add `cached_hf_file` and the async `download_hf_files` (one total over all files, optional revision, optional total hint) to `querymt-provider-common`. Unit-test the progress totalling with a fake per-file download. Verify with `COMMON -E 'test(/download_hf_files_reports_one_total|cached_hf_file_finds_a_cached_file/)'`, then `cargo fmt -p querymt-provider-common -- --check` and `cargo clippy -p querymt-provider-common --all-targets -- -D warnings`.
+- [x] 4.2 Implement a recipe's file list and its `ready` / `missing` state against a cache root passed in. Tests in `files::tests`. Covers `model-recipes / All files cached`, `Projector not cached`, `Later split part not cached`. Verify with `RECIPES -E 'test(/^files::tests::/)'`.
+- [x] 4.3 Implement machine facts (RAM through `sysinfo`; GPUs on Apple silicon and through `nvidia-smi`, design D8) and the fit, with the facts passed in for tests. Tests in `machine::tests`. Covers:
   - `model-recipes / Card too small`, `Not enough cards`, `Nominal size meets the requirement`, `GPU memory cannot be read`, `Recipe without requirements`;
   - `model-recipes / Mac with enough memory`, `Mac with too little memory`, `Two-card recipe on a Mac`.
 
   Also unit-test the `nvidia-smi` output parser with two sample outputs. Verify with `RECIPES -E 'test(/^machine::tests::/)'`.
-- [ ] 4.4 Implement which cached files a recipe covers and the default recipe of a file. Tests in `resolve::tests`. Covers `model-recipes / Recipe covers a cached file`, `Other quantization is not covered`, `Fitting recipe is the default`, `Saved recipe is the default`. Verify with `RECIPES -E 'test(/^resolve::tests::/)'`.
-- [ ] 4.5 Add an ignored live test `live_download_and_cancel` that downloads a file of a few kilobytes from Hugging Face with `download_hf_files` and aborts a second download midway; it skips unless `QMT_RUN_LIVE_RECIPES=1`. Verify it is skipped in `RECIPES`, and passes with `QMT_RUN_LIVE_RECIPES=1 RECIPES --run-ignored only -E 'test(/live_download_and_cancel/)'`.
+- [x] 4.4 Implement which cached files a recipe covers and the default recipe of a file. Tests in `resolve::tests`. Covers `model-recipes / Recipe covers a cached file`, `Other quantization is not covered`, `Fitting recipe is the default`, `Saved recipe is the default`. Verify with `RECIPES -E 'test(/^resolve::tests::/)'`.
+- [x] 4.5 Add an ignored live test `live_download_and_cancel` that downloads a file of a few kilobytes from Hugging Face with `download_hf_files` and aborts a second download midway; it skips unless `QMT_RUN_LIVE_RECIPES=1`. Verify it is skipped in `RECIPES`, and passes with `QMT_RUN_LIVE_RECIPES=1 RECIPES --run-ignored only -E 'test(/live_download_and_cancel/)'`.
 
 ## 5. Catalogs (`querymt-recipes`: `catalog`)
 
-- [ ] 5.1 Implement the catalog document and per-entry validation. Tests in `catalog::tests`. Covers `model-recipe-catalogs / Catalog with two recipes`, `Newer catalog format`, `One entry sets a forbidden option`, `Duplicate id in a catalog`. Verify with `RECIPES -E 'test(/^catalog::tests::/)'`.
-- [ ] 5.2 Implement `recipes/sources.toml` (`builtin`, `[[source]]` with `name` and `url`) with default, accepted-value and rejected-value parse tests. Tests in `catalog::sources_tests`. Covers `model-recipe-catalogs / No sources file`, `Extra source after the built-in`, `Built-in catalog turned off`, `Source with a plain HTTP URL`, `Reserved source name`. Verify with `RECIPES -E 'test(/^catalog::sources_tests::/)'`.
-- [ ] 5.3 Create `recipes/catalog.json` with no recipes (`{"format":1,"name":"querymt","recipes":[]}`) and embed it. Implement cached copies, the 24-hour refresh through the transport trait, and the fallback to the embedded copy. Tests in `catalog::refresh_tests` with a fake transport and a temporary folder. Covers:
+- [x] 5.1 Implement the catalog document and per-entry validation. Tests in `catalog::tests`. Covers `model-recipe-catalogs / Catalog with two recipes`, `Newer catalog format`, `One entry sets a forbidden option`, `Duplicate id in a catalog`. Verify with `RECIPES -E 'test(/^catalog::tests::/)'`.
+- [x] 5.2 Implement `recipes/sources.toml` (`builtin`, `[[source]]` with `name` and `url`) with default, accepted-value and rejected-value parse tests. Tests in `catalog::sources_tests`. Covers `model-recipe-catalogs / No sources file`, `Extra source after the built-in`, `Built-in catalog turned off`, `Source with a plain HTTP URL`, `Reserved source name`. Verify with `RECIPES -E 'test(/^catalog::sources_tests::/)'`.
+- [x] 5.3 Create `recipes/catalog.json` with no recipes (`{"format":1,"name":"querymt","recipes":[]}`) and embed it. Implement cached copies, the 24-hour refresh through the transport trait, and the fallback to the embedded copy. Tests in `catalog::refresh_tests` with a fake transport and a temporary folder. Covers:
   - `model-recipe-catalogs / Fresh copy is not fetched`, `Stale copy is refreshed`, `Fetch fails`, `Fetched catalog is broken`;
   - `model-recipe-catalogs / First run without network`, `Fetched copy replaces the carried one`.
 
   Verify with `RECIPES -E 'test(/^catalog::refresh_tests::/)'`.
-- [ ] 5.4 Implement building a catalog from a folder, and the check against an existing file. Tests in `catalog::pack_tests`. Covers `model-recipe-catalogs / Folder with valid recipes`, `Invalid recipe fails the build`, `Same folder gives the same bytes`. Verify with `RECIPES -E 'test(/^catalog::pack_tests::/)'`.
-- [ ] 5.5 Document catalogs in `docs/docs/core/recipes.md` ("Catalogs"): the JSON document, `sources.toml` with every key, type and default, refresh and offline behaviour, how to publish one. Verify the page's `sources.toml` example parses: `RECIPES -E 'test(/documented_sources_example_parses/)'`.
-- [ ] 5.6 Run `cargo fmt -p querymt-recipes -- --check` and `cargo clippy -p querymt-recipes --all-targets -- -D warnings`. Verify both pass.
+- [x] 5.4 Implement building a catalog from a folder, and the check against an existing file. Tests in `catalog::pack_tests`. Covers `model-recipe-catalogs / Folder with valid recipes`, `Invalid recipe fails the build`, `Same folder gives the same bytes`. Verify with `RECIPES -E 'test(/^catalog::pack_tests::/)'`.
+- [x] 5.5 Document catalogs in `docs/docs/core/recipes.md` ("Catalogs"): the JSON document, `sources.toml` with every key, type and default, refresh and offline behaviour, how to publish one. Verify the page's `sources.toml` example parses: `RECIPES -E 'test(/documented_sources_example_parses/)'`.
+- [x] 5.6 Run `cargo fmt -p querymt-recipes -- --check` and `cargo clippy -p querymt-recipes --all-targets -- -D warnings`. Verify both pass.
 
 ## 6. Sampling defaults for local providers (`querymt-agent-services`, `querymt-agent-runtime`)
 
@@ -93,21 +93,21 @@ Notation:
 
 ## 7. Recipes as models in the agent (`querymt-agent-protocol-types`, `querymt-agent-runtime`)
 
-- [ ] 7.1 Add `recipe` and `default_recipe` to `ModelEntry`, and build recipe and variant entries in `enumerate_local_catalog` through a recipe resolver (`session/recipes.rs`, design D4–D6) that tests construct with a temporary recipes folder, a temporary cache root and fixed machine facts. Tests in `session::recipes::list_tests`. Covers:
+- [x] 7.1 Add `recipe` and `default_recipe` to `ModelEntry`, and build recipe and variant entries in `enumerate_local_catalog` through a recipe resolver (`session/recipes.rs`, design D4–D6) that tests construct with a temporary recipes folder, a temporary cache root and fixed machine facts. Tests in `session::recipes::list_tests`. Covers:
   - `model-recipe-sessions / Recipe with one variant`, `llama.cpp provider not configured`;
   - `model-recipe-sessions / Recipe that is not downloaded`, `Recipe that does not fit`;
   - `model-recipe-sessions / Covered cached file`, `Covering recipe lacks its projector`.
 
   Verify with `RUNTIME -E 'test(/session::recipes::list_tests::/)'`.
-- [ ] 7.2 Add `model_id` to `AgentEventKind::ProviderChanged` (optional, omitted when absent) and make `model_config_option` use the binding's model id. Add a test that an event stored without the field still deserializes. Covers `model-recipe-sessions / Model option after picking a recipe`, `Session loaded later`. Verify with `RUNTIME -E 'test(/model_option_after_picking_a_recipe|session_loaded_later/)'` and `cargo nextest run -p querymt-agent-protocol-types -E 'test(/provider_changed_without_model_id_deserializes/)'`.
-- [ ] 7.3 Resolve recipe model ids in `apply_model_selection` before the current-binding shortcut and select with explicit parameters. Tests use a recording provider factory registered as `llama_cpp` and assert the configuration it receives. Tests in `session::recipes::select_tests`. Covers:
+- [x] 7.2 Add `model_id` to `AgentEventKind::ProviderChanged` (optional, omitted when absent) and make `model_config_option` use the binding's model id. Add a test that an event stored without the field still deserializes. Covers `model-recipe-sessions / Model option after picking a recipe`, `Session loaded later`. Verify with `RUNTIME -E 'test(/model_option_after_picking_a_recipe|session_loaded_later/)'` and `cargo nextest run -p querymt-agent-protocol-types -E 'test(/provider_changed_without_model_id_deserializes/)'`.
+- [x] 7.3 Resolve recipe model ids in `apply_model_selection` before the current-binding shortcut and select with explicit parameters. Tests use a recording provider factory registered as `llama_cpp` and assert the configuration it receives; `Provider options the recipe does not set are kept` asserts the merge of a provider static configuration through `resolve_provider_config`, because a statically registered factory has no static configuration. Tests in `session::recipes::select_tests`. Covers:
   - `model-recipe-sessions / Session runs the recipe's options`, `Provider options the recipe does not set are kept`, `Variant is applied`, `Reasoning effort is kept`;
   - `model-recipe-sessions / Recipe removed while a session uses it`, `Recipe changed and picked again`;
   - `model-recipe-sessions / Weights are missing`, `Unknown recipe id`, `Recipe on another node`.
 
   Verify with `RUNTIME -E 'test(/session::recipes::select_tests::/)'`.
-- [ ] 7.4 Redirect a cached file's model id to its default recipe, except for the profile's own model. Tests in `session::recipes::cached_tests`. Covers `model-recipe-sessions / Cached file with a ready recipe`, `Cached file without a recipe`, `Profile model keeps its parameters`. Verify with `RUNTIME -E 'test(/session::recipes::cached_tests::/)'`. Update `selection_params_drops_profile_parameters_for_other_model` only if its premise changed, and verify it passes.
-- [ ] 7.5 Run `cargo check -p querymt-agent-session-core` and `cargo check -p querymt-agent-core` (both depend on the protocol types). Verify both succeed.
+- [x] 7.4 Redirect a cached file's model id to its default recipe, except for the profile's own model. Tests in `session::recipes::cached_tests`. Covers `model-recipe-sessions / Cached file with a ready recipe`, `Cached file without a recipe`, `Profile model keeps its parameters`. Verify with `RUNTIME -E 'test(/session::recipes::cached_tests::/)'`. Update `selection_params_drops_profile_parameters_for_other_model` only if its premise changed, and verify it passes.
+- [x] 7.5 Run `cargo check -p querymt-agent-session-core` and `cargo check -p querymt-agent-core` (both depend on the protocol types). Verify both succeed.
 
 ## 8. Recipe methods and downloads in the agent (`querymt-agent-runtime`)
 

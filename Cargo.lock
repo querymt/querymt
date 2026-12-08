@@ -14676,6 +14676,7 @@ dependencies = [
  "minijinja-contrib 3.1.0",
  "querymt",
  "querymt-provider-common",
+ "querymt-recipes",
  "querymt-utils",
  "regex",
  "schemars 1.2.3",
@@ -15126,6 +15127,7 @@ dependencies = [
  "querymt-agent-session-core",
  "querymt-agent-sqlite",
  "querymt-provider-common",
+ "querymt-recipes",
  "querymt-remote",
  "querymt-utils",
  "querymt-workspace-hack",
@@ -15453,6 +15455,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -15473,6 +15476,27 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid 1.29.3",
+]
+
+[[package]]
+name = "querymt-recipes"
+version = "0.6.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "fs2",
+ "querymt-provider-common",
+ "querymt-utils",
+ "querymt-workspace-hack",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sysinfo 0.39.6",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.2+spec-1.1.0",
 ]
 
 [[package]]

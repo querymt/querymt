@@ -112,6 +112,7 @@ mod session_atif_tests {
                     config_id: 1,
                     context_limit: Some(200_000),
                     provider_node_id: None,
+                    model_id: None,
                 },
             ),
             ev(

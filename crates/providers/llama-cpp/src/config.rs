@@ -1290,3 +1290,52 @@ moe_cache_mib = 4096
         }
     }
 }
+
+/// Keeps the options recipes may set (`querymt_recipes::allowed`) in step with this config.
+#[cfg(test)]
+mod recipe_tests {
+    use super::LlamaCppConfig;
+    use querymt_recipes::allowed::{self, Kind};
+    use querymt_recipes::document::Recipe;
+    use serde_json::{Value, json};
+
+    fn sample(kind: Kind) -> Value {
+        match kind {
+            Kind::Float => json!(0.5),
+            Kind::UInt => json!(1),
+            Kind::Int => json!(1),
+            Kind::Bool => json!(true),
+            Kind::Str => json!("q8_0"),
+            Kind::Enum(values) => json!(values[0]),
+            Kind::StrList => json!(["per_layer_token_embd=CPU"]),
+            Kind::Speculative => json!({"type": "mtp", "n_max": 2, "n_min": 0, "p_min": 0.5}),
+        }
+    }
+
+    #[test]
+    fn recipe_allowed_options_parse_as_provider_config() {
+        let mut config = serde_json::Map::new();
+        for (key, kind) in allowed::all_keys() {
+            config.insert((*key).to_string(), sample(*kind));
+        }
+        let config = toml::Value::try_from(json!({ "config": config })).unwrap();
+        let document = format!(
+            "format = 1\nid = \"all-options\"\ntitle = \"All options\"\n\
+             [model]\nprovider = \"llama_cpp\"\nref = \"hf:o/r:m.gguf\"\n\
+             mmproj = \"hf:o/r:mmproj.gguf\"\nshards = [\"hf:o/r:extra.gguf_file\"]\n\
+             draft = \"hf:o/r:draft.gguf\"\n{}",
+            toml::to_string(&config).unwrap()
+        );
+        let recipe = Recipe::parse(&document).unwrap();
+        let options = recipe.effective_options(None).unwrap();
+        for (key, _) in allowed::all_keys() {
+            assert!(options.contains_key(*key), "{key} is missing");
+        }
+        let parsed: LlamaCppConfig = serde_json::from_value(Value::Object(options)).unwrap();
+        assert_eq!(parsed.model, "hf:o/r:m.gguf");
+        assert_eq!(parsed.mmproj_path.as_deref(), Some("hf:o/r:mmproj.gguf"));
+        assert_eq!(parsed.shards, ["hf:o/r:extra.gguf_file"]);
+        let speculative = parsed.speculative.unwrap();
+        assert_eq!(speculative.model.as_deref(), Some("hf:o/r:draft.gguf"));
+    }
+}

@@ -444,6 +444,7 @@ impl LocalAgentHandle {
             &binding.provider,
             &binding.model,
             binding.provider_node_id.as_deref(),
+            crate::session::recipes::reported_model_id(binding),
         )
     }
 
@@ -1253,6 +1254,7 @@ impl LocalAgentHandle {
                 &model.provider,
                 &model.model,
                 model.provider_node_id.as_deref(),
+                crate::session::recipes::reported_model_id(&model),
             ));
             let mut response = LoadSessionResponse::new()
                 .modes(crate::agent::session_registry::mode_state(current_mode))

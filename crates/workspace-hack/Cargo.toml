@@ -265,7 +265,7 @@ hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 objc2 = { version = "0.6" }
-objc2-core-foundation = { version = "0.3" }
+objc2-core-foundation = { version = "0.3", features = ["CFBase"] }
 once_cell = { version = "1", default-features = false, features = ["critical-section"] }
 reqwest-594e8ee84c453af0 = { package = "reqwest", version = "0.13", default-features = false, features = ["http2"] }
 rmcp = { version = "3", default-features = false, features = ["transport-streamable-http-client-unix-socket"] }

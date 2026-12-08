@@ -570,6 +570,7 @@ mod tests {
                     config_id: 1,
                     context_limit: Some(200_000),
                     provider_node_id: None,
+                    model_id: None,
                 },
             ),
             make_event(
@@ -618,6 +619,7 @@ mod tests {
                     config_id: 1,
                     context_limit: None,
                     provider_node_id: None,
+                    model_id: None,
                 },
             ),
             make_event(
@@ -666,6 +668,7 @@ mod tests {
                     config_id: 2,
                     context_limit: None,
                     provider_node_id: None,
+                    model_id: None,
                 },
             ),
             make_event(

@@ -1146,6 +1146,8 @@ impl ModelInventory {
                         node_label: label.clone(),
                         family: entry.family,
                         quant: entry.quant,
+                        recipe: None,
+                        default_recipe: None,
                     }
                 })
                 .collect());
@@ -1271,6 +1273,8 @@ mod tests {
             node_label: None,
             family: None,
             quant: None,
+            recipe: None,
+            default_recipe: None,
         }
     }
 
@@ -1627,6 +1631,8 @@ mod tests {
                 node_label: None,
                 family: None,
                 quant: None,
+                recipe: None,
+                default_recipe: None,
             }],
             ..LocalCatalog::default()
         });
@@ -2031,6 +2037,8 @@ mod tests {
             node_label: None,
             family: None,
             quant: None,
+            recipe: None,
+            default_recipe: None,
         }];
         cloned.store_local(LocalCatalog {
             models: test_models.clone(),

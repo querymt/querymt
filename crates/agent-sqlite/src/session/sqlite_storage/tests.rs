@@ -5705,6 +5705,7 @@ async fn recent_models_view_reads_from_event_journal() {
                 config_id: 1,
                 context_limit: Some(200_000),
                 provider_node_id: None,
+                model_id: None,
             },
         })
         .await
@@ -5774,6 +5775,7 @@ async fn recent_models_view_respects_limit_per_workspace() {
                     config_id: 1,
                     context_limit: None,
                     provider_node_id: None,
+                    model_id: None,
                 },
             })
             .await

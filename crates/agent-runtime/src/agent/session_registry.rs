@@ -134,12 +134,19 @@ pub fn config_options_with_profiles(
 }
 
 /// The selected model's identity, independent of discovery/catalog availability.
+///
+/// `model_id` is the id the session reports when it is not `<provider>/<model>`: a recipe is
+/// reported as `<provider>/recipe:<id>[@<variant>]` while the binding's model is the weights.
 pub(crate) fn model_config_option(
     provider: &str,
     model: &str,
     provider_node_id: Option<&str>,
+    model_id: Option<&str>,
 ) -> SessionConfigOption {
-    let id = format!("{provider}/{model}");
+    let (id, model) = match model_id.and_then(|id| id.split_once('/')) {
+        Some((_, shown)) => (model_id.unwrap_or_default().to_string(), shown),
+        None => (format!("{provider}/{model}"), model),
+    };
     SessionConfigOption::select(
         "model",
         "Model",

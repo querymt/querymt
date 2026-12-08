@@ -41,6 +41,7 @@ typeshare.workspace = true
 querymt = { path = "../querymt", default-features = false, features = ["runtime"] }
 querymt-remote = { path = "../querymt-remote" }
 querymt-provider-common = { path = "../provider-common" }
+querymt-recipes = { path = "../recipes" }
 querymt-utils = { path = "../querymt-utils", features = ["providers", "serde", "secret-store"] }
 querymt-agent-core = { path = "../agent-core" }
 querymt-agent-index = { path = "../agent-index" }
@@ -110,6 +111,7 @@ libc = "0.2"
 rmcp = { version = "3.11", features = ["transport-streamable-http-client-unix-socket"] }
 
 [dev-dependencies]
+querymt-recipes = { path = "../recipes", features = ["test-support"] }
 querymt-remote = { path = "../querymt-remote", features = ["test-support"] }
 rusqlite = { workspace = true, features = ["uuid", "time"] }
 querymt-agent-core = { path = "../agent-core", features = ["test-support"] }

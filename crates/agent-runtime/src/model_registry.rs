@@ -25,7 +25,7 @@ const REMOTE_TTL: Duration = Duration::from_secs(60); // 1 min
 
 /// Cached model list entry with canonical identity.
 #[typeshare]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ModelEntry {
     /// Canonical internal identifier (e.g., "hf:repo:file.gguf", "file:/path/to/model.gguf", or provider-specific ID)
     pub id: String,
@@ -49,6 +49,61 @@ pub struct ModelEntry {
     /// Quantization level (e.g., "Q8_0", "Q6_K", "unknown")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quant: Option<String>,
+    /// Set when `source` is `"recipe"`: what the recipe is and its state on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<RecipeSummary>,
+    /// Set on a cached file that a ready recipe covers: the model id of its default recipe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_recipe: Option<String>,
+}
+
+/// A recipe as a model list entry carries it.
+#[typeshare]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RecipeSummary {
+    pub id: String,
+    pub title: String,
+    /// `production`, `caveats` or `experimental`.
+    pub status: String,
+    /// `saved` or `catalog:<name>`.
+    pub origin: String,
+    /// `yes`, `no` or `unknown`.
+    pub fit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_reason: Option<String>,
+    /// `ready`, `missing` or `downloading`.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[typeshare(serialized_as = "Option<number>")]
+    pub size_bytes: Option<u64>,
+    pub caveat_count: u32,
+    /// The file name of `model.ref`.
+    pub model_file: String,
+    /// Set on the entry of a variant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<RecipeVariantRef>,
+    /// Set while the recipe downloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<RecipeDownloadState>,
+}
+
+/// The variant a recipe entry stands for.
+#[typeshare]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RecipeVariantRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// How far a recipe's download is.
+#[typeshare]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RecipeDownloadState {
+    #[typeshare(serialized_as = "number")]
+    pub bytes_done: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[typeshare(serialized_as = "Option<number>")]
+    pub bytes_total: Option<u64>,
 }
 
 /// Shared model registry with dual moka caches.
@@ -250,12 +305,34 @@ pub(crate) async fn enumerate_local_catalog(config: &AgentConfig) -> LocalCatalo
             catalog.provider_errors.insert(provider_name, error);
         }
     }
+    add_recipes(config, &mut catalog.models);
     log::debug!(
         "enumerate_local_models: returning {} total models, {} provider errors",
         catalog.models.len(),
         catalog.provider_errors.len()
     );
     catalog
+}
+
+/// Mark the cached files a ready recipe covers and add the recipe entries, under the configured
+/// provider that runs `llama_cpp`. Saved recipes and catalog copies are read again.
+fn add_recipes(config: &AgentConfig, models: &mut Vec<ModelEntry>) {
+    let Some(recipes) = config.provider.recipes() else {
+        return;
+    };
+    let Some(provider) = config.provider.recipe_provider_name() else {
+        return;
+    };
+    recipes.reload();
+    for model in models.iter_mut() {
+        if model.source != "cached" || model.provider != provider {
+            continue;
+        }
+        if let Some((repo, path)) = crate::session::recipes::split_hf_model(&model.model) {
+            model.default_recipe = recipes.default_recipe_for(&provider, repo, path);
+        }
+    }
+    models.extend(recipes.entries(&provider));
 }
 
 // ── Provider-level helpers ────────────────────────────────────────────────────
@@ -311,6 +388,8 @@ async fn fetch_catalog_models(
                 node_label: None,
                 family: None,
                 quant: None,
+                recipe: None,
+                default_recipe: None,
             })
             .collect()),
         Err(err) => {
@@ -379,6 +458,8 @@ fn fetch_cached_gguf_models(
                 node_label: None,
                 family: Some(metadata.family),
                 quant: Some(metadata.quant),
+                recipe: None,
+                default_recipe: None,
             }
         })
         .collect()
@@ -409,6 +490,8 @@ async fn fetch_custom_models(config: &AgentConfig, provider: &str) -> Vec<ModelE
                 node_label: None,
                 family: m.family,
                 quant: m.quant,
+                recipe: None,
+                default_recipe: None,
             }
         })
         .collect()
@@ -512,6 +595,8 @@ async fn enumerate_remote_models(mesh: &crate::agent::remote::MeshHandle) -> Vec
                     node_label: snapshot.node.node_label.clone(),
                     family: m.family,
                     quant: m.quant,
+                    recipe: None,
+                    default_recipe: None,
                 });
             }
         }
@@ -579,6 +664,8 @@ mod tests {
                 node_label: None,
                 family: None,
                 quant: None,
+                recipe: None,
+                default_recipe: None,
             },
             ModelEntry {
                 id: "openai/model-a".into(),
@@ -590,6 +677,8 @@ mod tests {
                 node_label: None,
                 family: Some("custom-family".into()),
                 quant: None,
+                recipe: None,
+                default_recipe: None,
             },
             ModelEntry {
                 id: "llama_cpp/model-b".into(),
@@ -601,6 +690,8 @@ mod tests {
                 node_label: None,
                 family: None,
                 quant: Some("Q8_0".into()),
+                recipe: None,
+                default_recipe: None,
             },
         ];
 
@@ -624,6 +715,8 @@ mod tests {
             node_label: None,
             family: None,
             quant: None,
+            recipe: None,
+            default_recipe: None,
         };
 
         let json = serde_json::to_value(&entry).expect("serialize");
@@ -646,6 +739,8 @@ mod tests {
             node_label: Some("node-1".into()),
             family: Some("claude".into()),
             quant: None,
+            recipe: None,
+            default_recipe: None,
         };
 
         let json = serde_json::to_value(&entry).expect("serialize");

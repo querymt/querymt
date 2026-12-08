@@ -51,7 +51,7 @@ Dependencies:
 - `querymt-utils` (path, feature `providers`) for `config_dir`.
 - Crate-local: `reqwest` 0.13 (`default-features = false`, features `rustls`, as the other crates declare it), `sha2` 0.11, `toml` and `base64` from the workspace, `sysinfo` and `fs2` (both already in `Cargo.lock`), `serde`, `serde_json`, `thiserror`, `tokio` (for the async fetch and download).
 
-The crate is never a dependency of a provider crate or of `querymt-gpui`, so the `wasm32-wasip1` plugin builds and the `wasm32-unknown-unknown` app build are unaffected. It is added to the workspace `members` and `default-members`, and `cargo hakari generate` updates `querymt-workspace-hack`.
+The crate is never a normal or build dependency of a provider crate or of `querymt-gpui` (the one exception is the dev-dependency of `qmt-llama-cpp` for the D2 test, which is not linked into the plugin), so the `wasm32-wasip1` plugin builds and the `wasm32-unknown-unknown` app build are unaffected. It is added to the workspace `members` and `default-members`, and `cargo hakari generate` updates `querymt-workspace-hack`.
 
 Alternatives:
 - Put it in `querymt-provider-common`: that crate is linked into provider plugins, which need none of this.
@@ -96,14 +96,14 @@ sequenceDiagram
 - The binding's `model_id` is the recipe model id; `provider` and `model` are the configured provider and the Hugging Face reference. The stored parameters are the effective options. Nothing recipe-specific is stored, so no migration.
 - `model_config_option` takes the binding's `model_id` and uses it for the option's value and `modelEntry.id`. `AgentEventKind::ProviderChanged` gains `model_id: Option<String>` (`#[serde(default, skip_serializing_if = "Option::is_none")]`), so `config_projection` and replayed sessions report it. Old events without the field fall back to `provider/model`, as today.
 - A cached file's id is redirected to its `default_recipe` in the same place, unless the pair is the profile's own model (`selection_params` already knows that case).
-- The resolver for the model part is a small type in `querymt-agent-runtime` (`session/recipes.rs`) that owns an `Arc<RecipeSet>` and the configured provider name for the `llama_cpp` factory. It is injected into `SessionProvider`, so the session actor reaches it through `self.config.provider`.
+- The resolver for the model part is a small type in `querymt-agent-runtime` (`session/recipes.rs`) that owns an `Arc<RecipeSet>` and the configured provider name for the `llama_cpp` factory. It is injected into `SessionProvider` (an `ArcSwapOption` shared by the provider's clones, installed by `AgentConfigBuilder::new` and replaceable by tests through `set_recipes`), so the session actor reaches it through `self.config.provider`.
 
 Alternatives:
 - Keep the file's id as the model id and pass the recipe in `_meta`: two recipes for one file would be the same model to recents, per-mode picks and the current mark.
 - Resolve at every provider build: a catalog refresh would change running sessions.
 
 ### D5: Variants are separate entries in the model list
-`ModelInventory` adds one `ModelEntry` per recipe and one per variant (`recipe.variant` set). The app's recents and per-mode picks look keys up in the model list (`find_model_exact`), so a variant must be an entry to be remembered. The picker's "Recipes" group filters on `recipe.variant` being absent.
+`ModelInventory` adds one `ModelEntry` per recipe and one per variant (`recipe.variant` set). The app's recents and per-mode picks look keys up in the model list (`find_model_exact`), so a variant must be an entry to be remembered. The picker's "Recipes" group filters on `recipe.variant` being absent. The recipe's entry has the title as its `label`; a variant's entry has `<title> (<variant name>)`, so clients that show only labels can tell the entries apart. Desktop composes its rows from `recipe.title` and `recipe.variant.name`, not from the label.
 
 ### D6: Recipes join the model list in `enumerate_local_catalog`
 `enumerate_local_catalog` asks the recipe resolver for entries after the provider entries are known, and sets `default_recipe` on cached entries. `ModelEntry` gains `recipe: Option<RecipeSummary>` and `default_recipe: Option<String>` (both `skip_serializing_if`). Recipe entries are local only: `enumerate_remote_models` is unchanged, and what a node offers to peers (`provider_catalog`) keeps listing files, not recipes.
@@ -112,7 +112,7 @@ Reading saved recipes and cached catalogs is file I/O on each local refresh (`LO
 
 ### D7: The agent downloads recipe files itself, before selection
 The provider's constructor would download a missing file with no progress visible to a client and no way to cancel. So:
-- `querymt-provider-common` gains `download_hf_files(files, revision, progress) -> Result<Vec<PathBuf>>` (async, built on `download_hf_file`), which reports one total over all files, and `cached_hf_file(repo, file) -> Option<PathBuf>`.
+- `querymt-provider-common` gains `download_hf_files(files, revision, total_hint, progress) -> Result<Vec<PathBuf>>` (async, built on `download_hf_file` through the generic `download_files_with`), which reports one total over all files (`total_hint`, for example `model.size_bytes`, until every file has reported its size), and `cached_hf_file(repo, file) -> Option<PathBuf>`.
 - `querymt-agent-runtime` gains a `RecipeDownloads` service (one per agent handle): at most one running download, held as a `tokio::task::JoinHandle` plus the latest progress. Cancel aborts the task. Progress is throttled to 4 per second and sent with `ClientNotifier::notify`, like `announce_model_catalog_updates`.
 - On completion it invalidates the local model snapshot, so the entry turns `ready` and `querymt/models/changed` follows.
 - Selecting a recipe that is not `ready` fails (specs/model-recipe-sessions "Selecting a recipe that cannot be used"). The provider therefore always finds the files cached.
