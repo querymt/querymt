@@ -140,6 +140,32 @@ pub(crate) enum PickTarget {
     },
 }
 
+impl PickTarget {
+    /// Whether `self` and `other` choose for the same thing (session, mode or delegate),
+    /// whatever its model was then.
+    pub(crate) fn same_target(&self, other: &PickTarget) -> bool {
+        match (self, other) {
+            (Self::Session { session: a, .. }, Self::Session { session: b, .. }) => {
+                a.entity_id() == b.entity_id()
+            }
+            (Self::Launch { mode: a, .. }, Self::Launch { mode: b, .. }) => a == b,
+            (
+                Self::Delegate {
+                    owner: a,
+                    delegate: da,
+                    ..
+                },
+                Self::Delegate {
+                    owner: b,
+                    delegate: db,
+                    ..
+                },
+            ) => a == b && da == db,
+            _ => false,
+        }
+    }
+}
+
 /// The one pick that completes when a download does.
 #[derive(Clone)]
 pub(crate) struct PendingPick {
@@ -451,6 +477,15 @@ impl AgentsStore {
         }
     }
 
+    /// The user chose another model for `target`: the pick that waits for a download for that
+    /// same target no longer applies. A pick waiting for another target is kept. (The download
+    /// itself goes on.)
+    pub(crate) fn forget_pending_pick(&mut self, agent: &str, target: &PickTarget) {
+        if let Some(rt) = self.runtime.get_mut(agent) {
+            rt.recipes.pending.take_if(|p| p.target.same_target(target));
+        }
+    }
+
     /// Stop the download of `id` (the row's button, Cmd/Ctrl+Backspace). The recipe is not
     /// chosen.
     pub(crate) fn cancel_recipe_download(&mut self, agent: &str, id: &str, cx: &mut Context<Self>) {
@@ -571,7 +606,14 @@ impl AgentsStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{free_size_text, size_text};
+    use super::{PickTarget, RecipeNotice, free_size_text, size_text};
+    use crate::store::AgentsStore;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use serde_json::json;
+
+    const AGENT: &str = "test-agent";
+    const GEMMA: &str = "llama_cpp/recipe:gemma4";
+    const O3: &str = "openai/o3";
 
     #[test]
     fn free_space_is_rounded_down() {
@@ -585,5 +627,173 @@ mod tests {
         assert_eq!(size_text(4 << 30), "4 GB");
         assert_eq!(size_text(15 << 30), "15 GB");
         assert_eq!(size_text(800 << 20), "800 MB");
+    }
+
+    /// A store whose agent lists a recipe `gemma4` that is not downloaded, and `openai/o3`.
+    fn store(cx: &mut TestAppContext) -> Entity<AgentsStore> {
+        let mut store = crate::store::launch::models_fixture(0);
+        let (_rpc, requests) = store.rpc_for_test(AGENT);
+        std::mem::forget(requests);
+        let rt = store.runtime_mut_for_test(AGENT);
+        rt.capabilities = Some(json!({"methods": ["querymt/recipes/preview"]}));
+        rt.models
+            .extend(crate::store::parse_models(&json!({"models": [{
+                "id": GEMMA, "label": "Gemma 4", "provider": "llama_cpp", "model": "recipe:gemma4",
+                "source": "recipe",
+                "recipe": {"id": "gemma4", "title": "Gemma 4 31B", "status": "production",
+                    "origin": "saved", "fit": "yes", "state": "missing", "model_file": "g.gguf"},
+            }]})));
+        cx.update(|cx| cx.new(|_| store))
+    }
+
+    fn recipe(cx: &mut TestAppContext, store: &Entity<AgentsStore>) -> super::RecipeInfo {
+        store.read_with(cx, |s, _| {
+            s.models(AGENT)
+                .iter()
+                .find_map(crate::store::Model::recipe)
+                .unwrap()
+        })
+    }
+
+    /// Start the download of `gemma4` for new sessions in the current mode.
+    fn start(cx: &mut TestAppContext, store: &Entity<AgentsStore>) -> String {
+        let info = recipe(cx, store);
+        store.update(cx, |s, cx| {
+            let mode = s.prefs.mode().to_string();
+            let base = s.launch_model(AGENT, &mode).map(crate::store::Model::key);
+            let target = PickTarget::Launch {
+                mode: mode.clone(),
+                base,
+            };
+            assert!(s.start_recipe_download(AGENT, &info, GEMMA.into(), Some(target), cx));
+            mode
+        })
+    }
+
+    fn progress(cx: &mut TestAppContext, store: &Entity<AgentsStore>, state: &str) {
+        store.update(cx, |s, cx| {
+            s.on_recipe_progress(
+                AGENT,
+                &json!({"id": "gemma4", "state": state, "error": "disk full"}),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+    }
+
+    fn launch(cx: &mut TestAppContext, store: &Entity<AgentsStore>) -> Option<String> {
+        store.read_with(cx, |s, _| s.prefs.launch_models.get(AGENT).cloned())
+    }
+
+    #[gpui_kit::test]
+    fn completed_download_becomes_the_launch_model(cx: &mut TestAppContext) {
+        let store = store(cx);
+        start(cx, &store);
+        assert_eq!(launch(cx, &store), None, "not before it completes");
+        progress(cx, &store, "completed");
+        assert_eq!(launch(cx, &store).as_deref(), Some(GEMMA));
+        let notices = store.update(cx, |s, _| s.take_recipe_notices());
+        assert_eq!(
+            notices,
+            [RecipeNotice {
+                text: "\"Gemma 4 31B\" is ready and now in use.".into(),
+                failed: false
+            }]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn another_model_chosen_meanwhile_is_kept(cx: &mut TestAppContext) {
+        let store = store(cx);
+        let mode = start(cx, &store);
+        store.update(cx, |s, cx| {
+            s.choose_launch_model(AGENT, &mode, O3.into(), cx)
+        });
+        progress(cx, &store, "completed");
+        assert_eq!(launch(cx, &store).as_deref(), Some(O3));
+        let notices = store.update(cx, |s, _| s.take_recipe_notices());
+        assert_eq!(
+            notices[0].text, "\"Gemma 4 31B\" is ready.",
+            "ready, not in use"
+        );
+    }
+
+    /// A pick made through the picker forgets the pending one even when the model it chose is
+    /// not yet the target's (a session's model is confirmed by the agent later).
+    #[gpui_kit::test]
+    fn forgetting_the_pending_pick_keeps_the_download(cx: &mut TestAppContext) {
+        let store = store(cx);
+        let mode = start(cx, &store);
+        let target = PickTarget::Launch {
+            mode,
+            base: Some(O3.into()),
+        };
+        store.update(cx, |s, _| s.forget_pending_pick(AGENT, &target));
+        progress(cx, &store, "completed");
+        assert_eq!(launch(cx, &store), None);
+        assert_eq!(
+            store.update(cx, |s, _| s.take_recipe_notices())[0].text,
+            "\"Gemma 4 31B\" is ready."
+        );
+    }
+
+    /// A pick for another target (another mode here; another session or delegate alike) keeps
+    /// the pending pick: the recipe still becomes the model of what it was downloaded for.
+    #[gpui_kit::test]
+    fn a_pick_for_another_target_keeps_the_pending_pick(cx: &mut TestAppContext) {
+        let store = store(cx);
+        start(cx, &store);
+        let other = PickTarget::Launch {
+            mode: "some-other-mode".into(),
+            base: None,
+        };
+        store.update(cx, |s, _| s.forget_pending_pick(AGENT, &other));
+        progress(cx, &store, "completed");
+        assert_eq!(launch(cx, &store).as_deref(), Some(GEMMA));
+    }
+
+    #[gpui_kit::test]
+    fn cancelled_download_is_not_chosen(cx: &mut TestAppContext) {
+        let store = store(cx);
+        start(cx, &store);
+        store.update(cx, |s, cx| s.cancel_recipe_download(AGENT, "gemma4", cx));
+        progress(cx, &store, "completed");
+        assert_eq!(launch(cx, &store), None);
+        assert!(store.update(cx, |s, _| s.take_recipe_notices()).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn failed_download_notice_names_the_recipe_and_the_cause(cx: &mut TestAppContext) {
+        let store = store(cx);
+        start(cx, &store);
+        progress(cx, &store, "failed");
+        assert_eq!(launch(cx, &store), None);
+        assert_eq!(
+            store.update(cx, |s, _| s.take_recipe_notices()),
+            [RecipeNotice {
+                text: "Download of \"Gemma 4 31B\" failed: disk full".into(),
+                failed: true
+            }]
+        );
+        // A late completion does not choose a recipe whose download failed.
+        progress(cx, &store, "completed");
+        assert_eq!(launch(cx, &store), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_second_pending_pick_replaces_the_first(cx: &mut TestAppContext) {
+        let store = store(cx);
+        let mode = start(cx, &store);
+        let info = recipe(cx, &store);
+        // Restarted (a retry) for another target: the newest target wins.
+        store.update(cx, |s, cx| {
+            let target = PickTarget::Launch {
+                mode: mode.clone(),
+                base: s.launch_model(AGENT, &mode).map(crate::store::Model::key),
+            };
+            s.start_recipe_download(AGENT, &info, GEMMA.into(), Some(target), cx);
+        });
+        progress(cx, &store, "completed");
+        assert_eq!(launch(cx, &store).as_deref(), Some(GEMMA));
     }
 }

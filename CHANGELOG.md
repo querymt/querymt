@@ -93,6 +93,30 @@
   used to check this only for peer forks), and cut at the message's position in
   `(created_at, id)` order instead of insertion order.
 
+- **BREAKING (behavior): `qmt -p <llama.cpp provider> --model <file>` applies a
+  matching recipe.** When a saved or catalog recipe matches the model file, the
+  run uses the recipe's options and says so on stderr. Explicit flags and `-o`
+  values still win. To get the old behaviour, pass `--no-recipe`: the model then
+  runs with the provider's configuration only.
+
+- **BREAKING (ACP behavior): picking a cached GGUF file that a recipe matches
+  applies that recipe, and the session reports the recipe as its model.** The
+  `model` session config option reports the session's model id (for a recipe,
+  `<provider>/recipe:<id>`) instead of rebuilding it from provider and model.
+  To get the old behaviour, remove the saved recipe (`qmt recipes remove <id>`,
+  or "Remove" in the model picker's recipe details), so the file is a plain
+  cached file again (shown as "Untuned" in Desktop).
+
+- **BREAKING (provider behavior): no name-based sampling defaults for the
+  `llama_cpp` and `mistralrs` providers.** A model whose name contains `qwen`
+  no longer gets `temperature = 0.55, top_p = 1.0` on a local provider (nor the
+  other name-based temperature, top-p and top-k defaults). Local models start
+  from the provider's configuration, or from a recipe. To get the old values,
+  set the option explicitly (`temperature`, `top_p`, `top_k` in the provider
+  config, a `-o` flag or the session options).
+  `ModelDefaults::for_model` in `querymt-agent-services` takes the provider's
+  factory name as a new argument.
+
 - **BREAKING (display only): QueryMT Desktop shows `/worktree` replies as
   cards and colours other JSON command output.** `/worktree` replies are drawn
   as tables, state badges, file lists and alerts instead of indented JSON, and
@@ -121,6 +145,34 @@
 ### Added
 
 - **Rename local sessions.** Desktop offers **Edit title** in the sidebar, Sessions list and session header when the connected agent supports naming. Save a custom title or reset to the original default without calling a model. The ACP `_querymt/session/setTitle` extension also works on unloaded local sessions and returns the committed title and activity time. Owner-side mesh list, lookup and resume now prefer a saved name over the initial-intent title.
+
+- **Model recipes.** A recipe is one TOML document that describes one runnable
+  setup of a local GGUF model: the Hugging Face weight files, the provider
+  options to run them with (a fixed allow-list: sampling, context, KV cache,
+  speculative decoding, reasoning, load options), named variants, what the
+  machine needs, status, caveats and measured results. Recipes come from an
+  `https://` URL, a self-contained `qmt://recipe/…` link, or a catalog (a JSON
+  file of recipes; QueryMT ships one, seeded from club-3090 with attribution,
+  refreshed daily, with an embedded copy for offline use). See
+  `docs/docs/core/recipes.md`.
+  - **`qmt`:** `qmt --recipe <reference>` (`-r`) runs a prompt or a chat with a
+    recipe, asking once before it saves or downloads; `--no-recipe`, `--yes`;
+    `qmt recipes list | show | add | pull | remove | export | init | pack |
+    update | sources`.
+  - **Agent (ACP):** `querymt/models` lists recipes with their state (ready, not
+    downloaded, downloading, fits this machine); new methods
+    `querymt/recipes/preview | add | remove | get | download | cancelDownload`
+    and the notification `querymt/recipes/downloadProgress`, advertised in
+    `querymt/capabilities`. Picking a recipe whose files are missing is refused
+    with an error naming the download; sessions keep the options they were
+    given. `provider_changed` gains an optional `model_id`.
+  - **QueryMT Desktop:** a "Recipes" group in the model picker with the download
+    size or progress and the status, Enter to download (cancel with the button
+    or Cmd/Ctrl+Backspace; the recipe becomes the model that was asked for when
+    it completes), a preview when a recipe URL or link is pasted, recipe details
+    (options, variants, caveats, "Copy link", "Copy as TOML", "Remove"), and an
+    "Untuned" mark on cached files no recipe covers. Agents without recipe
+    support are unchanged.
 
 - **llama.cpp load options.** New `llama_cpp` keys: `load_mode`
   (`auto|none|mmap|mlock|mmap+mlock|dio`), `lazy_mode` (`on|auto|off`),

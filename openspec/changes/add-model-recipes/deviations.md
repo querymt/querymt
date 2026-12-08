@@ -89,3 +89,57 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: accepted. It reproduces the spec's only exact figure; the other sizes the specs quote ("15 GB", "4 GB") are round examples, not byte counts. In review, free space in "Needs … free; … available" is now rounded down (`free_size_text`), so it never reads as more than there is or as equal to a larger need. Design D12 states the rule.
+
+## DEV-CLI-1: The llama.cpp provider is found from `providers.toml` without loading plugins
+- Ref: design D11 ("the first configured provider whose factory is `llama_cpp`"), specs/model-recipe-cli "Running with a recipe"
+- Planned: the provider that runs `llama_cpp` is found through the plugin registry, as the agent does.
+- Implemented: `recipes::plan::llama_provider` reads the configured providers (`name`, and the optional `factory` key) without loading a plugin: the provider named `llama_cpp`, else the first (by name) whose `factory = "llama_cpp"`. A provider with another name and no `factory` key is not recognised, and `qmt -r` then says the llama.cpp provider is not set up.
+- Why: the registry loads plugins lazily; loading every plugin (OCI pulls, WASM compile) just to start a run is slow, and the factory name is not known without loading.
+- Contradicts a requirement or design decision: no
+- Status: resolved
+- Ruling: resolved in review. D11 decides the factory, not the name; reading only `providers.toml` missed a provider such as `name = "local"` with the llama.cpp plugin and no `factory` key, which the spec counts as a configured provider that runs `llama_cpp`. `main.rs::plan_recipe` now also takes the factory of every already loaded binding (`list_bindings`), loads the provider an explicit-model run uses anyway (so matching works for it), and, only when no llama.cpp provider is found that way, loads the providers whose factory is unknown through `PluginRegistry::get` (`learn_factories`) before reporting it is not set up. A normal run loads no extra plugin. Design D11 describes this.
+
+## DEV-CLI-2: Lint fixes in code outside the recipes work
+- Ref: tasks.md 9.7 (`cargo clippy -p querymt-cli --all-targets -- -D warnings`)
+- Planned: the check passes with the new code only.
+- Implemented: the check already failed before this change (rustc/clippy 1.100): `visualize_tool_call` unused (`utils.rs`), `&Box<dyn LLMProvider>` parameters (`chat.rs`, `embed.rs`), `large_enum_variant` on `StreamOrResponse` and `items_after_test_module` in `chat.rs`. Fixed mechanically: `#[allow(dead_code)]`, `#[allow(clippy::large_enum_variant)]`, `#[allow(clippy::items_after_test_module)]`, parameters changed to `&dyn LLMProvider` (callers pass `&*provider`). No behaviour change.
+- Why: 9.7 cannot pass otherwise.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. Mechanical lint fixes (`#[allow]`, `&Box<dyn LLMProvider>` to `&dyn LLMProvider`) with no behaviour change; checked the diff of `chat.rs`, `embed.rs`, `utils.rs`. tasks.md 9.7 notes it.
+
+## DEV-CLI-3: `--yes` is a global flag; `--recipe` conflicts with `--no-recipe`
+- Ref: tasks.md 9.1, specs/model-recipe-cli "One question before saving or downloading"
+- Planned: `--yes/-y` on `CliArgs`; nothing about `--no-recipe` together with `--recipe`.
+- Implemented: `--yes` is `global = true`, so `qmt recipes add <ref> -y` and `qmt -r <ref> -y` both work. `--recipe` together with `--no-recipe` fails with an error naming both (contradictory flags).
+- Why: the spec uses `qmt recipes pull <id> -y`; a global flag is the least code. The conflict error avoids a silent choice.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. `--yes` stays on `CliArgs` as D11 says; `global = true` is what lets the spec's `qmt recipes pull <id> -y` parse. Refusing `--recipe` with `--no-recipe` contradicts no requirement. Design D11 updated.
+
+## DEV-CLI-4: Tests of the interrupted download and the declined question assert the step outcome
+- Ref: tasks.md 9.2 (`User declines`, `Interrupted download`: "gives a non-zero result")
+- Planned: the tests assert a non-zero result.
+- Implemented: `step_tests` assert `StepOutcome::Declined` / `StepOutcome::Interrupted` (and that nothing was saved, and that the downloader was dropped); `main.rs` (`run_recipe_action`) and `commands::outcome_result` turn every outcome but `Done` into an error, hence exit status 1. The exit status itself is not tested.
+- Why: `main` is not callable from a test; the step returns the outcome as a value.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. The spec's non-zero exit is implemented (`run_recipe_action` and `commands::outcome_result` map `Declined`/`Interrupted` to an error, exit 1); the tests assert the outcome value the exit status is derived from. tasks.md 9.2 updated.
+
+## DEV-CLI-5: Converted caveats are the status note cut to 300 characters
+- Ref: specs/model-recipe-catalogs "Caveats are carried over", tasks.md 10.2
+- Planned: the entry's status note is the caveat.
+- Implemented: the note is whitespace-normalised and cut at a word boundary to the recipe limit of 300 characters, ending in `…`. The club-3090 notes are long (often over 1,000 characters), and for `llamacpp/mimo9b-single-vision` the note is a description more than a caveat. The full text stays at the `source` URL.
+- Why: a caveat of more than 300 characters is refused by the recipe parser.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. specs/model-recipes limits each caveat to 300 characters, so a longer note cannot be carried verbatim; cutting at a word boundary with `…` keeps the caveat and the full note stays at `source`. Design D10 updated.
+
+## DEV-CLI-6: Local recipe files are accepted by every reference argument
+- Ref: specs/model-recipe-cli "Running with a recipe" (a local recipe file for `--recipe` only)
+- Planned: `--recipe` accepts a local file path.
+- Implemented: `qmt recipes show|add|pull` accept a local file as well (same resolver), so `qmt recipes show recipes/x.toml` works; docs/core/recipes.md ("The built-in catalog") uses it to check a hand-written recipe.
+- Why: one resolver for all commands; no extra code.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. The spec requires a local file for `--recipe` and forbids it nowhere else; one resolver for every reference argument. Design D11 updated.

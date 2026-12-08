@@ -155,6 +155,9 @@ pub(super) struct RecipeUi {
     pub details: Option<Details>,
     /// Set by the frame: only the main window's picker offers details.
     pub details_allowed: Cell<bool>,
+    /// The row to put the highlight on once the list has it (a recipe just added: the
+    /// agent's list does not have it until it is read again).
+    pub wanted: RefCell<Option<String>>,
 }
 
 fn tag(text: &str, color: Hsla) -> Div {
@@ -200,10 +203,236 @@ fn option_text(value: &Value) -> String {
     }
 }
 
+/// What a recipe row says, in words (what `recipe_row` draws).
+pub(super) struct RowFacts {
+    pub title: String,
+    pub file: String,
+    /// The state text: the size, "Not downloaded", the failure, the disk space; none when ready
+    /// or downloading.
+    pub state: Option<String>,
+    /// "43%" (or "Downloading") while downloading.
+    pub progress: Option<String>,
+    pub badges: Vec<&'static str>,
+    pub fit_reason: Option<String>,
+}
+
+pub(super) fn row_facts(info: &RecipeInfo, state: &RowState) -> RowFacts {
+    let state_text = match state {
+        RowState::Ready | RowState::Downloading { .. } => None,
+        RowState::Missing => Some(
+            info.size_bytes
+                .map_or_else(|| "Not downloaded".to_string(), size_text),
+        ),
+        RowState::Failed(cause) => Some(format!("Download failed: {cause}")),
+        RowState::NoSpace { needed, free } => Some(format!(
+            "Needs {} free; {} available",
+            size_text(*needed),
+            free_size_text(*free)
+        )),
+    };
+    let progress = match state {
+        RowState::Downloading { done, total } => Some(match percent(*done, *total) {
+            Some(pct) => format!("{pct}%"),
+            None => "Downloading".to_string(),
+        }),
+        _ => None,
+    };
+    let badges = match info.status.as_str() {
+        "experimental" => vec!["Experimental"],
+        "caveats" => vec!["Caveats"],
+        _ => Vec::new(),
+    };
+    RowFacts {
+        title: info.row_title(),
+        file: info.model_file.clone(),
+        state: state_text,
+        progress,
+        badges,
+        fit_reason: (info.fit == "no").then(|| {
+            format!(
+                "Does not fit: {}",
+                info.fit_reason.clone().unwrap_or_default()
+            )
+        }),
+    }
+}
+
+/// The lines of a pasted recipe's preview, label and text.
+pub(super) fn preview_lines(data: &PreviewData) -> Vec<(&'static str, String)> {
+    let origin = match data.origin.as_str() {
+        "link" => "From a link".to_string(),
+        "saved" => "Saved".to_string(),
+        other => format!("From {other}"),
+    };
+    let size = data
+        .size_bytes
+        .map_or_else(|| "Not stated".to_string(), size_text);
+    let fit = match (data.fit.as_str(), &data.fit_reason) {
+        ("no", Some(reason)) => format!("Does not fit: {reason}"),
+        ("no", None) => "Does not fit".to_string(),
+        ("yes", _) => "Fits this machine".to_string(),
+        _ => "Fit unknown".to_string(),
+    };
+    let mut lines = vec![
+        ("Source", origin),
+        ("Model file", data.model_file.clone()),
+        ("Repository", data.repo.clone()),
+        ("Download size", size),
+        ("Status", data.status.clone()),
+        ("Fit", fit),
+    ];
+    lines.extend(data.caveats.iter().map(|c| ("Caveat", c.clone())));
+    lines
+}
+
+/// The note under a preview of a recipe whose id is saved with other content.
+pub(super) const CONFLICT_NOTE: &str = "A different recipe with this id is saved.";
+
+/// The facts block of the details (`querymt/recipes/get` answer), label and text.
+pub(super) fn details_lines(value: &Value) -> Vec<(&'static str, String)> {
+    let text = |ptr: &str| {
+        value
+            .pointer(ptr)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let origin = match text("/origin").as_str() {
+        "saved" => "Saved on this machine".to_string(),
+        "link" => "From a link".to_string(),
+        other => other
+            .strip_prefix("catalog:")
+            .map_or_else(|| format!("From {other}"), |name| format!("Catalog {name}")),
+    };
+    let mut files = vec![text("/recipe/model/ref")];
+    files.extend(
+        ["/recipe/model/mmproj", "/recipe/model/draft"]
+            .iter()
+            .map(|ptr| text(ptr))
+            .filter(|t| !t.is_empty()),
+    );
+    let size = value
+        .pointer("/recipe/model/size_bytes")
+        .and_then(Value::as_u64)
+        .map_or_else(|| "Not stated".to_string(), size_text);
+    let state = match text("/state").as_str() {
+        "ready" => "Ready",
+        "downloading" => "Downloading",
+        _ => "Not downloaded",
+    };
+    let fit = match (
+        text("/fit").as_str(),
+        value.get("fit_reason").and_then(Value::as_str),
+    ) {
+        ("no", Some(reason)) => format!("Does not fit: {reason}"),
+        ("no", None) => "Does not fit".to_string(),
+        ("yes", _) => "Fits this machine".to_string(),
+        _ => "Fit unknown".to_string(),
+    };
+    let mut lines = vec![("Origin", origin)];
+    let source = text("/recipe/source");
+    if !source.is_empty() {
+        lines.push(("Source", source));
+    }
+    lines.push(("Files", files.join("\n")));
+    lines.push(("Size", format!("{size} · {state}")));
+    lines.push(("Fit", fit));
+    if let Some(requires) = value.pointer("/recipe/requires").filter(|r| !r.is_null()) {
+        let mut parts = Vec::new();
+        if let Some(v) = requires.get("vram_gb").and_then(Value::as_f64) {
+            parts.push(format!("{v} GB GPU memory"));
+        }
+        if let Some(n) = requires
+            .get("gpus")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 1)
+        {
+            parts.push(format!("{n} GPUs"));
+        }
+        if let Some(v) = requires.get("ram_gb").and_then(Value::as_f64) {
+            parts.push(format!("{v} GB RAM"));
+        }
+        lines.push(("Requires", parts.join(", ")));
+    }
+    if let Some(sets) = value.pointer("/recipe/sets").and_then(Value::as_object) {
+        lines.extend(
+            sets.iter()
+                .map(|(name, v)| ("Sets", format!("{name} = {}", option_text(v)))),
+        );
+    }
+    lines.extend(
+        value
+            .pointer("/recipe/caveats")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|c| ("Caveat", c.to_string())),
+    );
+    for m in value
+        .pointer("/recipe/measured")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let mut parts = vec![
+            m.get("hardware")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        ];
+        if let Some(t) = m.get("tokens_per_second").and_then(Value::as_f64) {
+            parts.push(format!("{t} tokens/s"));
+        }
+        if let Some(v) = m.get("vram_mib").and_then(Value::as_u64) {
+            parts.push(format!("{v} MiB"));
+        }
+        lines.push(("Measured", parts.join(" · ")));
+    }
+    lines
+}
+
+/// The rows of the details the arrow keys move through: the recipe as written, then each
+/// variant with what it changes, as `(name, changes)`.
+pub(super) fn variant_changes(value: &Value) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = vec![("The recipe as written".into(), String::new())];
+    for variant in value
+        .pointer("/recipe/variants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let changes = variant
+            .get("sets")
+            .and_then(Value::as_object)
+            .map(|o| {
+                o.iter()
+                    .map(|(k, v)| format!("{k} = {}", option_text(v)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        rows.push((
+            variant
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            changes,
+        ));
+    }
+    rows
+}
+
 impl ModelPicker {
     pub(super) fn recipes_on(&self, cx: &App) -> bool {
         self.agent(cx)
             .is_some_and(|agent| self.store.read(cx).supports_recipes(&agent))
+    }
+
+    /// A cached file no recipe covers shows the "Untuned" mark (only with recipe support).
+    pub(super) fn untuned(&self, m: &Model, cx: &App) -> bool {
+        m.is_cached_file() && m.default_recipe().is_none() && self.recipes_on(cx)
     }
 
     /// The recipe info of the model with selection key `key`.
@@ -236,7 +465,7 @@ impl ModelPicker {
 
     // ---- Enter on a recipe row ---------------------------------------------------------
 
-    fn pick_target(&self, cx: &App) -> Option<PickTarget> {
+    pub(super) fn pick_target(&self, cx: &App) -> Option<PickTarget> {
         let agent = self.agent(cx)?;
         let store = self.store.read(cx);
         match self.target.as_ref()? {
@@ -505,6 +734,7 @@ impl ModelPicker {
                     // The model list has not heard of it yet: act on what the preview knew.
                     this.activate_recipe(model_id.clone(), info.clone(), cx);
                     *this.cursor.get_mut() = Some(model_id.clone());
+                    *this.recipe_ui.wanted.borrow_mut() = Some(model_id.clone());
                     cx.notify();
                 }
                 Err(e) => {
@@ -561,50 +791,27 @@ impl ModelPicker {
                         )
                         .child(div().flex_1().min_w_0().child(value))
                 };
-                let origin = match data.origin.as_str() {
-                    "link" => "From a link".to_string(),
-                    "saved" => "Saved".to_string(),
-                    other => format!("From {other}"),
-                };
-                let size = data
-                    .size_bytes
-                    .map_or_else(|| "Not stated".to_string(), size_text);
-                let fit = match (data.fit.as_str(), &data.fit_reason) {
-                    ("no", Some(reason)) => format!("Does not fit: {reason}"),
-                    ("no", None) => "Does not fit".to_string(),
-                    ("yes", _) => "Fits this machine".to_string(),
-                    _ => "Fit unknown".to_string(),
-                };
-                let mut card = v_flex()
-                    .p_3()
-                    .gap_1p5()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(div().font_semibold().truncate().child(data.title.clone()))
-                            .when(data.status == "experimental", |el| {
-                                el.child(tag("Experimental", p.warn))
-                            })
-                            .when(data.status == "caveats", |el| {
-                                el.child(tag("Caveats", p.warn))
-                            }),
-                    )
-                    .child(line("Source", origin))
-                    .child(line("Model file", data.model_file.clone()).font_family(mono.clone()))
-                    .child(line("Repository", data.repo.clone()).font_family(mono))
-                    .child(line("Download size", size))
-                    .child(line("Status", data.status.clone()))
-                    .child(line("Fit", fit));
-                for caveat in &data.caveats {
-                    card = card.child(line("Caveat", caveat.clone()));
+                let mut card = v_flex().p_3().gap_1p5().child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().font_semibold().truncate().child(data.title.clone()))
+                        .when(data.status == "experimental", |el| {
+                            el.child(tag("Experimental", p.warn))
+                        })
+                        .when(data.status == "caveats", |el| {
+                            el.child(tag("Caveats", p.warn))
+                        }),
+                );
+                for (label, content) in preview_lines(data) {
+                    let row = line(label, content);
+                    card = card.child(if matches!(label, "Model file" | "Repository") {
+                        row.font_family(mono.clone())
+                    } else {
+                        row
+                    });
                 }
                 if data.conflict {
-                    card = card.child(
-                        div()
-                            .text_xs()
-                            .text_color(p.warn)
-                            .child("A different recipe with this id is saved."),
-                    );
+                    card = card.child(div().text_xs().text_color(p.warn).child(CONFLICT_NOTE));
                 }
                 if let Some(problem) = &data.problem {
                     card = card.child(div().text_xs().text_color(p.danger).child(problem.clone()));
@@ -874,144 +1081,27 @@ impl ModelPicker {
                 .child(div().flex_1().min_w_0().child(text))
         };
         let saved = text("/origin") == "saved";
-        let origin = match text("/origin").as_str() {
-            "saved" => "Saved on this machine".to_string(),
-            "link" => "From a link".to_string(),
-            other => other
-                .strip_prefix("catalog:")
-                .map_or_else(|| format!("From {other}"), |name| format!("Catalog {name}")),
-        };
-        let source = text("/recipe/source");
-        let mut files = vec![text("/recipe/model/ref")];
-        files.extend(
-            ["/recipe/model/mmproj", "/recipe/model/draft"]
-                .iter()
-                .map(|ptr| text(ptr))
-                .filter(|t| !t.is_empty()),
+        let mut head = v_flex().p_3().gap_1p5().child(
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .font_semibold()
+                        .truncate()
+                        .child(text("/recipe/title")),
+                )
+                .child(tag(&text("/recipe/status"), p.dim)),
         );
-        let size = value
-            .pointer("/recipe/model/size_bytes")
-            .and_then(Value::as_u64)
-            .map_or_else(|| "Not stated".to_string(), size_text);
-        let state = match text("/state").as_str() {
-            "ready" => "Ready",
-            "downloading" => "Downloading",
-            _ => "Not downloaded",
-        };
-        let fit = match (
-            text("/fit").as_str(),
-            value.get("fit_reason").and_then(Value::as_str),
-        ) {
-            ("no", Some(reason)) => format!("Does not fit: {reason}"),
-            ("no", None) => "Does not fit".to_string(),
-            ("yes", _) => "Fits this machine".to_string(),
-            _ => "Fit unknown".to_string(),
-        };
-        let mut head = v_flex()
-            .p_3()
-            .gap_1p5()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .font_semibold()
-                            .truncate()
-                            .child(text("/recipe/title")),
-                    )
-                    .child(tag(&text("/recipe/status"), p.dim)),
-            )
-            .child(line("Origin", origin))
-            .when(!source.is_empty(), |el| {
-                el.child(line("Source", source.clone()))
-            })
-            .child(line("Files", files.join("\n")).font_family(mono.clone()))
-            .child(line("Size", format!("{size} · {state}")))
-            .child(line("Fit", fit));
-        if let Some(requires) = value.pointer("/recipe/requires").filter(|r| !r.is_null()) {
-            let mut parts = Vec::new();
-            if let Some(v) = requires.get("vram_gb").and_then(Value::as_f64) {
-                parts.push(format!("{v} GB GPU memory"));
-            }
-            if let Some(n) = requires
-                .get("gpus")
-                .and_then(Value::as_u64)
-                .filter(|n| *n > 1)
-            {
-                parts.push(format!("{n} GPUs"));
-            }
-            if let Some(v) = requires.get("ram_gb").and_then(Value::as_f64) {
-                parts.push(format!("{v} GB RAM"));
-            }
-            head = head.child(line("Requires", parts.join(", ")));
+        for (label, content) in details_lines(&value) {
+            let row = line(label, content);
+            head = head.child(if matches!(label, "Files" | "Sets") {
+                row.font_family(mono.clone())
+            } else {
+                row
+            });
         }
-        let sets = value
-            .pointer("/recipe/sets")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        for (name, v) in &sets {
-            head = head.child(
-                line("Sets", format!("{name} = {}", option_text(v))).font_family(mono.clone()),
-            );
-        }
-        for caveat in value
-            .pointer("/recipe/caveats")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            head = head.child(line("Caveat", caveat.to_string()));
-        }
-        for m in value
-            .pointer("/recipe/measured")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let mut parts = vec![
-                m.get("hardware")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-            ];
-            if let Some(t) = m.get("tokens_per_second").and_then(Value::as_f64) {
-                parts.push(format!("{t} tokens/s"));
-            }
-            if let Some(v) = m.get("vram_mib").and_then(Value::as_u64) {
-                parts.push(format!("{v} MiB"));
-            }
-            head = head.child(line("Measured", parts.join(" · ")));
-        }
-
         // The recipe and its variants: rows the arrow keys move through.
-        let mut rows: Vec<(String, String)> = vec![("The recipe as written".into(), String::new())];
-        for variant in value
-            .pointer("/recipe/variants")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let changes = variant
-                .get("sets")
-                .and_then(Value::as_object)
-                .map(|o| {
-                    o.iter()
-                        .map(|(k, v)| format!("{k} = {}", option_text(v)))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default();
-            rows.push((
-                variant
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                changes,
-            ));
-        }
+        let rows = variant_changes(&value);
         let hover = p.card_hover;
         let variant_rows = rows.into_iter().enumerate().map(|(ix, (name, changes))| {
             let current = ix == details.row;
@@ -1057,6 +1147,7 @@ impl ModelPicker {
             .p_3()
             .child(
                 kit::flat_btn("recipe-copy-link", true, true, p)
+                    .debug_selector(|| "recipe-copy-link".into())
                     .child(if copied == Some("link") {
                         "Link copied"
                     } else {
@@ -1066,6 +1157,7 @@ impl ModelPicker {
             )
             .child(
                 kit::flat_btn("recipe-copy-toml", true, true, p)
+                    .debug_selector(|| "recipe-copy-toml".into())
                     .child(if copied == Some("toml") {
                         "Copied"
                     } else {
@@ -1076,6 +1168,7 @@ impl ModelPicker {
             .when(saved && !details.confirm_remove, |el| {
                 el.child(
                     kit::flat_btn("recipe-remove", true, true, p)
+                        .debug_selector(|| "recipe-remove".into())
                         .child("Remove")
                         .on_click(cx.listener(|this, _, _, cx| this.ask_remove(cx))),
                 )
@@ -1101,11 +1194,13 @@ impl ModelPicker {
                         .gap_2()
                         .child(
                             kit::flat_btn("recipe-remove-confirm", true, true, p)
+                                .debug_selector(|| "recipe-remove-confirm".into())
                                 .child("Remove")
                                 .on_click(cx.listener(|this, _, _, cx| this.confirm_remove(cx))),
                         )
                         .child(
                             kit::flat_btn("recipe-remove-cancel", true, true, p)
+                                .debug_selector(|| "recipe-remove-cancel".into())
                                 .child("Cancel")
                                 .on_click(cx.listener(|this, _, _, cx| this.cancel_remove(cx))),
                         ),
@@ -1148,30 +1243,12 @@ impl ModelPicker {
         let details_ok = self.recipe_ui.details_allowed.get();
         let (cancel_id, details_key) = (info.id.clone(), key.clone());
 
-        let state_text: Option<(String, Hsla)> = match &state {
-            RowState::Ready => None,
-            RowState::Missing => Some((
-                info.size_bytes
-                    .map_or_else(|| "Not downloaded".to_string(), size_text),
-                detail_color,
-            )),
-            RowState::Failed(cause) => Some((format!("Download failed: {cause}"), p.danger)),
-            RowState::NoSpace { needed, free } => Some((
-                format!(
-                    "Needs {} free; {} available",
-                    size_text(*needed),
-                    free_size_text(*free)
-                ),
-                p.danger,
-            )),
-            RowState::Downloading { .. } => None,
-        };
-        let fit_reason = (info.fit == "no").then(|| {
-            format!(
-                "Does not fit: {}",
-                info.fit_reason.clone().unwrap_or_default()
-            )
+        let facts = row_facts(info, &state);
+        let state_text: Option<(String, Hsla)> = facts.state.map(|text| {
+            let danger = matches!(state, RowState::Failed(_) | RowState::NoSpace { .. });
+            (text, if danger { p.danger } else { detail_color })
         });
+        let fit_reason = facts.fit_reason;
 
         h_flex()
             .id(kit::keyed("model-row", row_key.clone()))
@@ -1198,17 +1275,12 @@ impl ModelPicker {
                                     .truncate()
                                     .min_w_0()
                                     .when(is_selected, |el| el.text_color(p.accent))
-                                    .child(info.row_title()),
+                                    .child(facts.title.clone()),
                             )
                             .when(is_selected, |el| {
                                 el.child(kit::icon(IconName::Check, 12., p.accent))
                             })
-                            .when(info.status == "experimental", |el| {
-                                el.child(tag("Experimental", p.warn))
-                            })
-                            .when(info.status == "caveats", |el| {
-                                el.child(tag("Caveats", p.warn))
-                            }),
+                            .children(facts.badges.iter().map(|badge| tag(badge, p.warn))),
                     )
                     .child(
                         div()
@@ -1216,7 +1288,7 @@ impl ModelPicker {
                             .text_color(p.dim)
                             .font_family(kit::mono_family(cx))
                             .truncate()
-                            .child(info.model_file.clone()),
+                            .child(facts.file),
                     )
                     .children(
                         fit_reason.map(|reason| {
@@ -1245,12 +1317,12 @@ impl ModelPicker {
                             _ => None,
                         },
                         |el, (done, total)| {
-                            el.child(h_flex().gap_2().child(progress_bar(done, total, &p)).child(
-                                match percent(done, total) {
-                                    Some(pct) => format!("{pct}%"),
-                                    None => "Downloading".to_string(),
-                                },
-                            ))
+                            el.child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(progress_bar(done, total, &p))
+                                    .child(facts.progress.clone().unwrap_or_default()),
+                            )
                             .child(
                                 kit::flat_btn(
                                     kit::keyed("recipe-cancel", row_key.clone()),
@@ -1297,6 +1369,8 @@ impl ModelPicker {
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.cursor.get_mut().as_deref() != Some(hover_key.as_str()) {
                     *this.cursor.get_mut() = Some(hover_key.clone());
+                    // The user moved the highlight: a recipe just added no longer takes it.
+                    *this.recipe_ui.wanted.get_mut() = None;
                     cx.notify();
                 }
             }))

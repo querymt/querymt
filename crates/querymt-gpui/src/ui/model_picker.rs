@@ -278,6 +278,7 @@ impl ModelPicker {
                         if std::mem::replace(&mut this.recipe_ui.seen_value, value.clone()) != value
                         {
                             *this.cursor.get_mut() = None;
+                            *this.recipe_ui.wanted.get_mut() = None;
                             this.reveal_cursor.set(true);
                         }
                         this.on_query_changed(cx);
@@ -384,6 +385,7 @@ impl ModelPicker {
         if self.open && self.leave_details(cx) {
             return true;
         }
+        *self.recipe_ui.wanted.borrow_mut() = None;
         let was = std::mem::replace(&mut self.open, false);
         if was {
             cx.notify();
@@ -395,6 +397,8 @@ impl ModelPicker {
     pub(crate) fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.query
             .update(cx, |s, cx| s.set_value(SharedString::default(), window, cx));
+        // The field's change event (if any) is not a new search by the user.
+        self.recipe_ui.seen_value.clear();
         self.restart_highlight();
     }
 
@@ -429,6 +433,14 @@ impl ModelPicker {
 
     /// [`Self::pick`] of a model that can be chosen now.
     fn pick_model(&mut self, key: String, cx: &mut Context<Self>) {
+        // Another model was chosen for this target: a download that waits to be chosen for
+        // it no longer is (a pick waiting for another session, mode or delegate is kept).
+        if let Some(agent) = self.agent(cx)
+            && let Some(target) = self.pick_target(cx)
+        {
+            self.store
+                .update(cx, |s, _| s.forget_pending_pick(&agent, &target));
+        }
         if let Some(Target::Session(session)) = self.target.clone() {
             self.store.update(cx, |s, cx| {
                 s.set_session_option(&session, "model", &key, cx)
@@ -539,6 +551,7 @@ impl ModelPicker {
         if len == 0 {
             return false;
         }
+        *self.recipe_ui.wanted.borrow_mut() = None;
         let at = self.cursor_at(&pickable, cx);
         let to = if down {
             (at + 1) % len
@@ -856,6 +869,15 @@ impl ModelPicker {
         // The list is built once per frame; the rows, the highlight and its
         // reveal all read this one copy.
         let pickable = Self::pickable_of(&groups);
+        // A recipe just added gets the highlight as soon as the list has its row.
+        let wanted = self.recipe_ui.wanted.borrow().clone();
+        if let Some(key) = wanted
+            && pickable.iter().any(|r| r.key == key)
+        {
+            *self.cursor.borrow_mut() = Some(key);
+            *self.recipe_ui.wanted.borrow_mut() = None;
+            self.reveal_cursor.set(true);
+        }
         let at = self.cursor_at(&pickable, cx);
         // The highlighted model left the list: the highlight goes back to
         // where it starts, and is brought into view like on opening.
@@ -1038,7 +1060,7 @@ impl ModelPicker {
         if let Some(info) = m.recipe() {
             return self.recipe_row(m, &info, label, shape, p, cx);
         }
-        let untuned = m.is_cached_file() && m.default_recipe().is_none() && self.recipes_on(cx);
+        let untuned = self.untuned(m, cx);
         let id = m.key();
         let RowShape {
             show_provider,
@@ -1192,6 +1214,8 @@ impl ModelPicker {
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.cursor.get_mut().as_deref() != Some(hover_key.as_str()) {
                     *this.cursor.get_mut() = Some(hover_key.clone());
+                    // The user moved the highlight: a recipe just added no longer takes it.
+                    *this.recipe_ui.wanted.get_mut() = None;
                     cx.notify();
                 }
             }))
@@ -3190,7 +3214,141 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// Entries the agent lists, without advertising the recipe methods.
+    fn add_models(entries: Vec<serde_json::Value>) -> impl FnOnce(&mut AgentsStore) {
+        move |store| {
+            let rt = store.runtime_mut_for_test("test-agent");
+            rt.models.extend(entries.into_iter().map(|raw| StoreModel {
+                id: raw["id"].as_str().unwrap().to_string(),
+                label: raw["label"].as_str().unwrap_or("m").to_string(),
+                provider: raw["provider"].as_str().unwrap().to_string(),
+                model: raw["model"].as_str().unwrap_or("m").to_string(),
+                node_id: None,
+                node: None,
+                context: None,
+                modalities: Vec::new(),
+                raw,
+            }));
+        }
+    }
+
+    /// A cached GGUF file, with the recipe that covers it when `default_recipe` is given.
+    fn cached_entry(file: &str, default_recipe: Option<&str>) -> serde_json::Value {
+        let mut entry = json!({
+            "id": format!("llama_cpp/hf:o/r:{file}"), "label": file, "provider": "llama_cpp",
+            "source": "cached",
+        });
+        if let Some(recipe) = default_recipe {
+            entry["default_recipe"] = json!(recipe);
+        }
+        entry
+    }
+
+    /// The entry of a variant of the recipe `id`.
+    fn variant_entry(
+        id: &str,
+        title: &str,
+        variant: &str,
+        name: &str,
+        state: &str,
+    ) -> serde_json::Value {
+        let mut entry = recipe_entry(
+            id,
+            title,
+            state,
+            "yes",
+            json!({"variant": {"id": variant, "name": name}}),
+        );
+        entry["id"] = json!(format!("llama_cpp/recipe:{id}#{variant}"));
+        entry["model"] = json!(format!("recipe:{id}#{variant}"));
+        entry
+    }
+
+    fn recipe_info(
+        cx: &mut TestAppContext,
+        rig: &Rig,
+        model_id: &str,
+    ) -> crate::store::recipes::RecipeInfo {
+        rig.app.read_with(cx, |app, cx| {
+            app.store
+                .read(cx)
+                .models("test-agent")
+                .iter()
+                .find(|m| m.id == model_id)
+                .and_then(StoreModel::recipe)
+                .expect("a recipe row")
+        })
+    }
+
+    fn row_state(
+        cx: &mut TestAppContext,
+        rig: &Rig,
+        model_id: &str,
+    ) -> crate::store::recipes::RowState {
+        let info = recipe_info(cx, rig, model_id);
+        rig.app.read_with(cx, |app, cx| {
+            app.store.read(cx).recipe_row_state("test-agent", &info)
+        })
+    }
+
+    /// What the recipe row of `model_id` says now.
+    fn facts(cx: &mut TestAppContext, rig: &Rig, model_id: &str) -> super::recipes::RowFacts {
+        let info = recipe_info(cx, rig, model_id);
+        let state = row_state(cx, rig, model_id);
+        super::recipes::row_facts(&info, &state)
+    }
+
+    /// The model new sessions are given (what a pick in the Start page's picker sets).
+    fn launch_choice(cx: &mut TestAppContext, rig: &Rig) -> Option<String> {
+        rig.app.read_with(cx, |app, cx| {
+            app.store
+                .read(cx)
+                .prefs
+                .launch_models
+                .get("test-agent")
+                .cloned()
+        })
+    }
+
+    /// Every request sent since the last read.
+    fn all_sent(rig: &Rig) -> Vec<String> {
+        std::iter::from_fn(|| rig.requests.try_recv().ok()).collect()
+    }
+
+    /// The notifications on screen.
+    fn notifications(cx: &mut TestAppContext, rig: &Rig) -> usize {
+        cx.run_until_parked();
+        cx.update_window(rig.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find_all("notification").len()
+        })
+        .unwrap()
+    }
+
+    /// What the agent's list says about the recipe `recipe_id` after a reload.
+    fn set_state(cx: &mut TestAppContext, rig: &Rig, recipe_id: &str, state: &str) {
+        rig.app.update(cx, |app, cx| {
+            app.store.update(cx, |s, cx| {
+                for m in &mut s.runtime_mut_for_test("test-agent").models {
+                    if m.raw.pointer("/recipe/id").and_then(|v| v.as_str()) == Some(recipe_id) {
+                        m.raw["recipe"]["state"] = json!(state);
+                    }
+                }
+                cx.notify();
+            })
+        });
+    }
+
+    fn has_element(cx: &mut TestAppContext, rig: &Rig, id: &'static str) -> bool {
+        cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        VisualTestContext::from_window(rig.handle, cx)
+            .debug_bounds(id)
+            .is_some()
+    }
+
     const QWEN: &str = "llama_cpp/recipe:qwen4";
+    const VARIANT: &str = "llama_cpp/recipe:qwen38#no-thinking";
     const GEMMA: &str = "llama_cpp/recipe:gemma4";
 
     mod recipes {
@@ -3338,6 +3496,261 @@ mod tests {
             );
             search(cx, &rig, "unsloth");
             assert!(listed(cx, &rig).iter().any(|id| id == QWEN));
+        }
+
+        #[gpui_kit::test]
+        fn row_of_a_recipe_that_is_not_downloaded(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![recipe_entry(
+                    "exp",
+                    "Exp 35B",
+                    "missing",
+                    "yes",
+                    json!({"status": "experimental", "size_bytes": 15_408_000_000u64,
+                        "model_file": "Exp-Q4.gguf"}),
+                )]),
+            );
+            let row = facts(cx, &rig, "llama_cpp/recipe:exp");
+            assert_eq!(row.title, "Exp 35B");
+            assert_eq!(row.file, "Exp-Q4.gguf");
+            assert_eq!(row.state.as_deref(), Some("14.4 GB"));
+            assert_eq!(row.badges, ["Experimental"]);
+            assert_eq!(row.progress, None);
+        }
+
+        #[gpui_kit::test]
+        fn row_of_a_recipe_of_unknown_size_says_not_downloaded(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![recipe_entry("x", "X", "missing", "yes", json!({}))]),
+            );
+            let row = facts(cx, &rig, "llama_cpp/recipe:x");
+            assert_eq!(row.state.as_deref(), Some("Not downloaded"));
+        }
+
+        #[gpui_kit::test]
+        fn row_of_a_production_recipe_that_is_ready(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![recipe_entry(
+                    "qwen4",
+                    "Qwen4 35B · 24 GB",
+                    "ready",
+                    "yes",
+                    json!({"size_bytes": 15_408_000_000u64}),
+                )]),
+            );
+            let row = facts(cx, &rig, QWEN);
+            assert_eq!(row.title, "Qwen4 35B · 24 GB");
+            assert_eq!(row.file, "qwen4.gguf");
+            assert_eq!(row.state, None, "no size");
+            assert!(row.badges.is_empty(), "no badge");
+            assert_eq!(row.progress, None);
+            assert_eq!(row.fit_reason, None);
+        }
+
+        #[gpui_kit::test]
+        fn row_of_a_variant(cx: &mut TestAppContext) {
+            let rig = rig_with(
+                cx,
+                0,
+                Page::Session,
+                with_recipes(vec![
+                    recipe_entry("qwen38", "Qwen3.8 27B · 24 GB", "ready", "yes", json!({})),
+                    variant_entry(
+                        "qwen38",
+                        "Qwen3.8 27B · 24 GB",
+                        "no-thinking",
+                        "No thinking",
+                        "ready",
+                    ),
+                ]),
+                |view| view.model = Some(VARIANT.into()),
+            );
+            assert_eq!(
+                facts(cx, &rig, VARIANT).title,
+                "Qwen3.8 27B · 24 GB · No thinking"
+            );
+            // It is the session's model, and the current model's row is listed.
+            let chosen = picker(cx, &rig).read_with(cx, |p, cx| p.selected_key_for_test(cx));
+            assert_eq!(chosen.as_deref(), Some(VARIANT));
+            assert!(listed(cx, &rig).iter().any(|id| id == VARIANT));
+        }
+
+        /// The Recipes group has one row per recipe, not per variant.
+        #[gpui_kit::test]
+        fn recipes_group_has_no_variant_rows(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![
+                    recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
+                    variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "ready"),
+                ]),
+            );
+            assert!(!listed(cx, &rig).iter().any(|id| id == VARIANT));
+        }
+
+        #[gpui_kit::test]
+        fn ready_recipe_that_does_not_fit_says_why(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![recipe_entry(
+                    "big",
+                    "Big",
+                    "ready",
+                    "no",
+                    json!({"fit_reason": "needs two 24 GB GPUs"}),
+                )]),
+            );
+            assert_eq!(
+                facts(cx, &rig, "llama_cpp/recipe:big")
+                    .fit_reason
+                    .as_deref(),
+                Some("Does not fit: needs two 24 GB GPUs")
+            );
+        }
+
+        #[gpui_kit::test]
+        fn recipe_that_does_not_fit_found_by_search(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![recipe_entry(
+                    "big",
+                    "Big Model",
+                    "missing",
+                    "no",
+                    json!({"fit_reason": "needs two 24 GB GPUs"}),
+                )]),
+            );
+            search(cx, &rig, "big model");
+            assert!(listed(cx, &rig).iter().any(|id| id.contains("recipe:big")));
+            assert_eq!(
+                facts(cx, &rig, "llama_cpp/recipe:big")
+                    .fit_reason
+                    .as_deref(),
+                Some("Does not fit: needs two 24 GB GPUs")
+            );
+        }
+
+        #[gpui_kit::test]
+        fn search_by_model_file_lists_only_matching_recipes(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![
+                    recipe_entry(
+                        "qwen4",
+                        "Alpha",
+                        "ready",
+                        "yes",
+                        json!({"model_file": "Qwen4-UD-IQ4_XS.gguf"}),
+                    ),
+                    recipe_entry(
+                        "gemma4",
+                        "Beta",
+                        "ready",
+                        "yes",
+                        json!({"model_file": "Gemma4-Q8_0.gguf"}),
+                    ),
+                ]),
+            );
+            search(cx, &rig, "UD-IQ4_XS");
+            let ids = listed(cx, &rig);
+            assert!(ids.iter().any(|id| id == QWEN));
+            assert!(!ids.iter().any(|id| id == GEMMA), "{ids:?}");
+        }
+
+        #[gpui_kit::test]
+        fn variant_found_by_search(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![
+                    recipe_entry("qwen38", "Qwen3.8 27B · 24 GB", "ready", "yes", json!({})),
+                    variant_entry(
+                        "qwen38",
+                        "Qwen3.8 27B · 24 GB",
+                        "no-thinking",
+                        "No thinking",
+                        "ready",
+                    ),
+                ]),
+            );
+            search(cx, &rig, "qwen3.8 no thinking");
+            assert_eq!(listed(cx, &rig).first().map(String::as_str), Some(VARIANT));
+            keys(cx, &rig, "enter");
+            assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
+        }
+
+        #[gpui_kit::test]
+        fn file_without_a_recipe(cx: &mut TestAppContext) {
+            let bare = cached_entry("bare.gguf", None);
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![
+                    recipe_entry("qwen4", "Qwen4", "ready", "yes", json!({})),
+                    bare.clone(),
+                    cached_entry("covered.gguf", Some(QWEN)),
+                ]),
+            );
+            let untuned = |cx: &mut TestAppContext, id: &str| {
+                picker(cx, &rig).read_with(cx, |p, cx| {
+                    let model = p
+                        .store
+                        .read(cx)
+                        .models("test-agent")
+                        .iter()
+                        .find(|m| m.id == id)
+                        .cloned()
+                        .unwrap();
+                    p.untuned(&model, cx)
+                })
+            };
+            let id = bare["id"].as_str().unwrap();
+            assert!(listed(cx, &rig).iter().any(|listed| listed == id));
+            assert!(untuned(cx, id), "the Untuned mark");
+            assert!(!untuned(cx, "llama_cpp/hf:o/r:covered.gguf"));
+        }
+
+        #[gpui_kit::test]
+        fn agent_without_recipe_support(cx: &mut TestAppContext) {
+            let bare = cached_entry("bare.gguf", None);
+            let rig = rig(cx, 0, Page::Start, add_models(vec![bare.clone()]));
+            let id = bare["id"].as_str().unwrap().to_string();
+            assert!(listed(cx, &rig).contains(&id), "listed as before");
+            let untuned = picker(cx, &rig).read_with(cx, |p, cx| {
+                let model = p
+                    .store
+                    .read(cx)
+                    .models("test-agent")
+                    .iter()
+                    .find(|m| m.id == id)
+                    .cloned()
+                    .unwrap();
+                p.untuned(&model, cx)
+            });
+            assert!(!untuned, "no mark without recipe support");
+            // A pasted URL is search text.
+            search(cx, &rig, "https://example.com/qwen4.toml");
+            assert!(!picker(cx, &rig).read_with(cx, |p, _| p.preview_shown()));
+            assert!(sent(&rig, "recipes/preview").is_none());
         }
     }
 
@@ -3545,6 +3958,213 @@ mod tests {
                     free: 4 << 30
                 }
             );
+            assert_eq!(
+                facts(cx, &rig, GEMMA).state.as_deref(),
+                Some("Needs 15 GB free; 4 GB available")
+            );
+        }
+
+        #[gpui_kit::test]
+        fn progress_is_shown_and_named(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, two());
+            highlight(cx, &rig, GEMMA);
+            keys(cx, &rig, "enter");
+            assert_eq!(facts(cx, &rig, GEMMA).progress.as_deref(), Some("0%"));
+            assert!(is_open(cx, &rig), "the picker stays open");
+            assert_eq!(highlighted(cx, &rig), GEMMA, "on the row");
+            notify(
+                cx,
+                &rig,
+                json!({"id": "gemma4", "state": "downloading", "bytes_done": 6_700_000_000u64,
+                    "bytes_total": 15_408_000_000u64}),
+            );
+            assert_eq!(facts(cx, &rig, GEMMA).progress.as_deref(), Some("43%"));
+            let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
+            assert_eq!(action.as_deref(), Some("Downloading 43%"));
+            let _ = all_sent(&rig);
+            keys(cx, &rig, "enter");
+            assert!(all_sent(&rig).is_empty(), "Enter changes nothing");
+        }
+
+        #[gpui_kit::test]
+        fn the_action_names_what_enter_does(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, two());
+            let action = |cx: &mut TestAppContext| {
+                picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx))
+            };
+            highlight(cx, &rig, QWEN);
+            assert_eq!(action(cx).as_deref(), Some("Use"));
+            highlight(cx, &rig, GEMMA);
+            assert_eq!(action(cx).as_deref(), Some("Download 14.4 GB"));
+        }
+
+        #[gpui_kit::test]
+        fn cancel_with_the_button(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, two());
+            highlight(cx, &rig, GEMMA);
+            keys(cx, &rig, "enter");
+            let _ = all_sent(&rig);
+            // The "Cancel" button's handler.
+            picker(cx, &rig).update(cx, |p, cx| p.cancel_download("gemma4".into(), cx));
+            cx.run_until_parked();
+            assert!(sent(&rig, "recipes/cancelDownload").is_some());
+            assert_eq!(
+                row_state(cx, &rig, GEMMA),
+                crate::store::recipes::RowState::Missing
+            );
+            // The agent's own report of the cancel, and a completion that raced it.
+            notify(cx, &rig, json!({"id": "gemma4", "state": "cancelled"}));
+            notify(cx, &rig, json!({"id": "gemma4", "state": "completed"}));
+            assert_eq!(launch_choice(cx, &rig), None, "no model is chosen");
+        }
+
+        #[gpui_kit::test]
+        fn download_completes_for_a_session(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Session, two());
+            highlight(cx, &rig, GEMMA);
+            keys(cx, &rig, "enter");
+            assert!(is_open(cx, &rig));
+            let _ = all_sent(&rig);
+            notify(
+                cx,
+                &rig,
+                json!({"id": "gemma4", "state": "completed", "bytes_done": 1}),
+            );
+            let set: Vec<serde_json::Value> = all_sent(&rig)
+                .iter()
+                .filter_map(|r| serde_json::from_str(r).ok())
+                .filter(|r: &serde_json::Value| r["method"] == "session/set_config_option")
+                .collect();
+            assert_eq!(set.len(), 1, "{set:?}");
+            assert_eq!(set[0]["params"]["configId"], "model");
+            assert_eq!(set[0]["params"]["value"], GEMMA);
+        }
+
+        #[gpui_kit::test]
+        fn picker_closed_during_the_download(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, two());
+            highlight(cx, &rig, GEMMA);
+            keys(cx, &rig, "enter");
+            picker(cx, &rig).update(cx, |p, cx| {
+                assert!(p.close(cx));
+            });
+            assert!(!is_open(cx, &rig));
+            notify(
+                cx,
+                &rig,
+                json!({"id": "gemma4", "state": "completed", "bytes_done": 1}),
+            );
+            assert_eq!(launch_choice(cx, &rig).as_deref(), Some(GEMMA));
+        }
+
+        #[gpui_kit::test]
+        fn another_model_chosen_meanwhile(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Session, two());
+            highlight(cx, &rig, GEMMA);
+            keys(cx, &rig, "enter");
+            // The user picks another model for the session while it downloads.
+            highlight(cx, &rig, O3);
+            keys(cx, &rig, "enter");
+            let picked = all_sent(&rig);
+            assert!(
+                picked
+                    .iter()
+                    .any(|r| r.contains("session/set_config_option") && r.contains(O3)),
+                "{picked:?}"
+            );
+            notify(
+                cx,
+                &rig,
+                json!({"id": "gemma4", "state": "completed", "bytes_done": 1}),
+            );
+            let after = all_sent(&rig);
+            assert!(
+                !after
+                    .iter()
+                    .any(|r| r.contains("session/set_config_option") && r.contains(GEMMA)),
+                "the session keeps the model the user picked: {after:?}"
+            );
+            // The row shows it is ready once the agent lists it so.
+            set_state(cx, &rig, "gemma4", "ready");
+            assert_eq!(
+                row_state(cx, &rig, GEMMA),
+                crate::store::recipes::RowState::Ready
+            );
+            assert_eq!(facts(cx, &rig, GEMMA).state, None);
+        }
+
+        #[gpui_kit::test]
+        fn download_fails(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, two());
+            highlight(cx, &rig, GEMMA);
+            keys(cx, &rig, "enter");
+            let _ = all_sent(&rig);
+            notify(
+                cx,
+                &rig,
+                json!({"id": "gemma4", "state": "failed", "error": "file no longer exists"}),
+            );
+            assert_eq!(
+                facts(cx, &rig, GEMMA).state.as_deref(),
+                Some("Download failed: file no longer exists")
+            );
+            assert_eq!(launch_choice(cx, &rig), None);
+            keys(cx, &rig, "enter");
+            assert!(
+                sent(&rig, "recipes/download").is_some(),
+                "Enter starts it again"
+            );
+        }
+
+        #[gpui_kit::test]
+        fn completed_in_the_background(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, two());
+            highlight(cx, &rig, GEMMA);
+            keys(cx, &rig, "enter");
+            picker(cx, &rig).update(cx, |p, cx| {
+                p.close(cx);
+            });
+            assert_eq!(notifications(cx, &rig), 0);
+            notify(
+                cx,
+                &rig,
+                json!({"id": "gemma4", "state": "completed", "bytes_done": 1}),
+            );
+            assert_eq!(
+                notifications(cx, &rig),
+                1,
+                "a notification says it is ready"
+            );
+        }
+
+        #[gpui_kit::test]
+        fn failed_in_the_background(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, two());
+            highlight(cx, &rig, GEMMA);
+            keys(cx, &rig, "enter");
+            picker(cx, &rig).update(cx, |p, cx| {
+                p.close(cx);
+            });
+            notify(
+                cx,
+                &rig,
+                json!({"id": "gemma4", "state": "failed", "error": "disk full"}),
+            );
+            assert_eq!(notifications(cx, &rig), 1, "a notification names the cause");
+        }
+
+        /// With the picker open the row says it, and no notification is added.
+        #[gpui_kit::test]
+        fn no_notification_with_the_picker_open(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, two());
+            highlight(cx, &rig, GEMMA);
+            keys(cx, &rig, "enter");
+            notify(
+                cx,
+                &rig,
+                json!({"id": "gemma4", "state": "failed", "error": "disk full"}),
+            );
+            assert_eq!(notifications(cx, &rig), 0);
         }
     }
 
@@ -3634,6 +4254,286 @@ mod tests {
             search(cx, &rig, URL);
             assert_eq!(preview_state(cx, &rig), None);
         }
+
+        /// The agent's `preview` answer for a recipe `id`.
+        fn answer(id: &str, state: &str, extra: serde_json::Value) -> serde_json::Value {
+            let mut v = json!({
+                "digest": "d", "origin": "example.com", "fit": "yes", "state": state,
+                "saved": false, "saved_conflict": false, "model_id": format!("llama_cpp/recipe:{id}"),
+                "recipe": {"id": id, "title": id.to_uppercase(), "status": "production",
+                    "model": {"file": format!("{id}.gguf"), "repo": "o/r", "size_bytes": 15_408_000_000u64}},
+            });
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().cloned().unwrap_or_default());
+            v
+        }
+
+        /// Type `text`, wait out the debounce and let the agent answer.
+        fn read(
+            cx: &mut TestAppContext,
+            rig: &Rig,
+            text: &str,
+            result: Result<serde_json::Value, &str>,
+        ) {
+            search(cx, rig, text);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(350));
+            cx.run_until_parked();
+            let request = sent(rig, "recipes/preview").expect("the preview is requested");
+            match result {
+                Ok(v) => reply(cx, rig, &request, v),
+                Err(message) => reply_error(
+                    cx,
+                    rig,
+                    &request,
+                    json!({"error": "invalid_recipe", "message": message}),
+                ),
+            }
+        }
+
+        fn ready_preview(
+            cx: &mut TestAppContext,
+            rig: &Rig,
+        ) -> Box<super::super::recipes::PreviewData> {
+            let Some(super::super::recipes::PreviewState::Ready(data)) = preview_state(cx, rig)
+            else {
+                panic!("expected a preview");
+            };
+            data
+        }
+
+        #[gpui_kit::test]
+        fn paste_a_recipe_link(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            read(
+                cx,
+                &rig,
+                "qmt://recipe/abc",
+                Ok(answer("qwen4", "missing", json!({"origin": "link"}))),
+            );
+            let data = ready_preview(cx, &rig);
+            let lines = super::super::recipes::preview_lines(&data);
+            assert_eq!(lines[0], ("Source", "From a link".to_string()));
+            assert!(lines.contains(&("Model file", "qwen4.gguf".to_string())));
+            assert!(lines.contains(&("Repository", "o/r".to_string())));
+            assert!(lines.contains(&("Download size", "14.4 GB".to_string())));
+            assert!(lines.contains(&("Fit", "Fits this machine".to_string())));
+            // Showing it saved and downloaded nothing.
+            assert!(sent(&rig, "recipes/add").is_none());
+            assert!(sent(&rig, "recipes/download").is_none());
+        }
+
+        #[gpui_kit::test]
+        fn preview_shows_origin_status_and_caveats(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            let mut a = answer("qwen4", "missing", json!({}));
+            a["recipe"]["status"] = json!("caveats");
+            a["recipe"]["caveats"] = json!(["Slow on 8 GB cards"]);
+            read(cx, &rig, URL, Ok(a));
+            let lines = super::super::recipes::preview_lines(&ready_preview(cx, &rig));
+            assert!(lines.contains(&("Source", "From example.com".to_string())));
+            assert!(lines.contains(&("Status", "caveats".to_string())));
+            assert!(lines.contains(&("Caveat", "Slow on 8 GB cards".to_string())));
+        }
+
+        #[gpui_kit::test]
+        fn url_is_not_a_recipe(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            read(cx, &rig, URL, Err("The content is not a recipe."));
+            assert_eq!(
+                preview_state(cx, &rig),
+                Some(super::super::recipes::PreviewState::Failed(
+                    "The content is not a recipe.".into()
+                ))
+            );
+            keys(cx, &rig, "enter");
+            assert!(sent(&rig, "recipes/add").is_none(), "Enter does nothing");
+            assert!(is_open(cx, &rig));
+        }
+
+        #[gpui_kit::test]
+        fn recipe_sets_a_forbidden_option(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            read(
+                cx,
+                &rig,
+                URL,
+                Err("sets.config.system: a recipe cannot set `config.system`"),
+            );
+            let Some(super::super::recipes::PreviewState::Failed(cause)) = preview_state(cx, &rig)
+            else {
+                panic!("expected an error");
+            };
+            assert!(cause.contains("config.system"), "{cause}");
+            keys(cx, &rig, "enter");
+            assert!(sent(&rig, "recipes/add").is_none(), "Enter does nothing");
+        }
+
+        #[gpui_kit::test]
+        fn add_and_download(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            read(cx, &rig, URL, Ok(answer("qwen4", "missing", json!({}))));
+            let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
+            assert_eq!(action.as_deref(), Some("Add and download 14.4 GB"));
+            keys(cx, &rig, "enter");
+            let add = sent(&rig, "recipes/add").expect("the recipe is saved");
+            assert!(
+                add.contains("\"digest\":\"d\"") && add.contains(URL),
+                "{add}"
+            );
+            assert!(add.contains("\"replace\":false"), "{add}");
+            reply(cx, &rig, &add, json!({"id": "qwen4"}));
+            assert!(
+                sent(&rig, "recipes/download").is_some(),
+                "its download starts"
+            );
+            picker(cx, &rig).read_with(cx, |p, cx| {
+                assert_eq!(p.query.read(cx).value().as_ref(), "", "search is cleared");
+                assert!(!p.preview_shown());
+            });
+            // A frame before the agent's list has the row does not move the highlight away
+            // for good: it is on the recipe's row once the list has it.
+            cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+            rig.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| {
+                    add_models(vec![recipe_entry(
+                        "qwen4",
+                        "QWEN4",
+                        "missing",
+                        "yes",
+                        json!({}),
+                    )])(s);
+                    cx.notify();
+                })
+            });
+            cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+            assert_eq!(highlighted(cx, &rig), QWEN, "highlight on its row");
+            assert!(is_open(cx, &rig));
+        }
+
+        /// The highlight the user moves with the mouse before the new row is listed stays
+        /// where the user put it.
+        #[gpui_kit::test]
+        fn mouse_highlight_wins_over_the_added_recipe(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            read(cx, &rig, URL, Ok(answer("qwen4", "missing", json!({}))));
+            keys(cx, &rig, "enter");
+            let add = sent(&rig, "recipes/add").expect("the recipe is saved");
+            reply(cx, &rig, &add, json!({"id": "qwen4"}));
+            let hovered = picker(cx, &rig).read_with(cx, |p, cx| p.pickable(cx)[1].key.clone());
+            let at = super::row_centre(cx, &rig, 1);
+            super::move_mouse(cx, &rig, at);
+            rig.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| {
+                    add_models(vec![recipe_entry(
+                        "qwen4",
+                        "QWEN4",
+                        "missing",
+                        "yes",
+                        json!({}),
+                    )])(s);
+                    cx.notify();
+                })
+            });
+            cx.update_window(rig.handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+            assert_eq!(highlighted(cx, &rig), hovered);
+        }
+
+        #[gpui_kit::test]
+        fn add_and_use(cx: &mut TestAppContext) {
+            // The list already has the row the agent reloads after the save.
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![recipe_entry(
+                    "qwen4",
+                    "QWEN4",
+                    "ready",
+                    "yes",
+                    json!({}),
+                )]),
+            );
+            read(cx, &rig, URL, Ok(answer("qwen4", "ready", json!({}))));
+            let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
+            assert_eq!(action.as_deref(), Some("Add and use"));
+            keys(cx, &rig, "enter");
+            let add = sent(&rig, "recipes/add").expect("the recipe is saved");
+            reply(cx, &rig, &add, json!({"id": "qwen4"}));
+            assert_eq!(launch_choice(cx, &rig).as_deref(), Some(QWEN));
+            assert!(!is_open(cx, &rig), "the picker closes");
+            assert!(sent(&rig, "recipes/download").is_none());
+        }
+
+        #[gpui_kit::test]
+        fn different_recipe_saved_under_the_id(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            read(
+                cx,
+                &rig,
+                URL,
+                Ok(answer("qwen4", "ready", json!({"saved_conflict": true}))),
+            );
+            let data = ready_preview(cx, &rig);
+            assert!(data.conflict);
+            assert_eq!(
+                super::super::recipes::CONFLICT_NOTE,
+                "A different recipe with this id is saved."
+            );
+            let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
+            assert_eq!(action.as_deref(), Some("Replace and use"));
+            keys(cx, &rig, "enter");
+            let add = sent(&rig, "recipes/add").unwrap();
+            assert!(add.contains("\"replace\":true"), "{add}");
+        }
+
+        #[gpui_kit::test]
+        fn replace_and_download_names_the_size(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, with_recipes(vec![]));
+            read(
+                cx,
+                &rig,
+                URL,
+                Ok(answer("qwen4", "missing", json!({"saved_conflict": true}))),
+            );
+            let action = picker(cx, &rig).read_with(cx, |p, cx| p.recipe_action_text(cx));
+            assert_eq!(action.as_deref(), Some("Replace and download 14.4 GB"));
+        }
+
+        #[gpui_kit::test]
+        fn recipe_already_saved(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![recipe_entry(
+                    "qwen4",
+                    "QWEN4",
+                    "ready",
+                    "yes",
+                    json!({}),
+                )]),
+            );
+            read(
+                cx,
+                &rig,
+                "qmt://recipe/abc",
+                Ok(answer("qwen4", "ready", json!({"saved": true}))),
+            );
+            // The list is not replaced: the recipe's own row is shown, and Enter acts on it.
+            assert!(!picker(cx, &rig).read_with(cx, |p, _| p.preview_shown()));
+            assert_eq!(listed(cx, &rig), [QWEN]);
+            keys(cx, &rig, "enter");
+            assert!(
+                sent(&rig, "recipes/add").is_none(),
+                "nothing is saved again"
+            );
+            assert_eq!(launch_choice(cx, &rig).as_deref(), Some(QWEN));
+        }
     }
 
     mod recipe_details {
@@ -3697,6 +4597,236 @@ mod tests {
             assert_eq!(
                 cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
                 Some("qmt://recipe/abc")
+            );
+        }
+
+        const DOCUMENT: &str = "id = \"qwen4\"";
+
+        /// Open the details of the recipe row `key`; `get` is the agent's answer.
+        fn open(cx: &mut TestAppContext, rig: &Rig, key: &str, get: serde_json::Value) {
+            highlight(cx, rig, key);
+            keys(cx, rig, "cmd-i");
+            let request = sent(rig, "recipes/get").expect("the recipe is read");
+            reply(cx, rig, &request, get);
+        }
+
+        fn get(origin: &str, recipe: serde_json::Value) -> serde_json::Value {
+            json!({"origin": origin, "state": "ready", "fit": "yes", "link": "qmt://recipe/abc",
+                "toml": DOCUMENT, "recipe": recipe})
+        }
+
+        fn lines(cx: &mut TestAppContext, rig: &Rig) -> Vec<(&'static str, String)> {
+            picker(cx, rig).read_with(cx, |p, _| {
+                match &p.recipe_ui.details.as_ref().unwrap().state {
+                    super::super::recipes::DetailsState::Ready(v) => {
+                        super::super::recipes::details_lines(v)
+                    }
+                    other => panic!("details not read: {other:?}"),
+                }
+            })
+        }
+
+        fn one_recipe() -> impl FnOnce(&mut AgentsStore) {
+            with_recipes(vec![recipe_entry(
+                "qwen4",
+                "Qwen4",
+                "ready",
+                "yes",
+                json!({}),
+            )])
+        }
+
+        #[gpui_kit::test]
+        fn details_list_the_options(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, one_recipe());
+            open(
+                cx,
+                &rig,
+                QWEN,
+                get(
+                    "saved",
+                    json!({"id": "qwen4", "title": "Qwen4", "status": "production",
+                        "model": {"ref": "hf:o/r:q.gguf"},
+                        "sets": {"n_ctx": 262144, "kv_cache_type_k": "q4_0"}, "variants": []}),
+                ),
+            );
+            let lines = lines(cx, &rig);
+            assert!(
+                lines.contains(&("Sets", "n_ctx = 262144".to_string())),
+                "{lines:?}"
+            );
+            assert!(lines.contains(&("Sets", "kv_cache_type_k = \"q4_0\"".to_string())));
+            assert!(lines.contains(&("Origin", "Saved on this machine".to_string())));
+            assert!(lines.contains(&("Size", "Not stated · Ready".to_string())));
+        }
+
+        #[gpui_kit::test]
+        fn pick_a_variant(cx: &mut TestAppContext) {
+            let rig = rig(
+                cx,
+                0,
+                Page::Start,
+                with_recipes(vec![
+                    recipe_entry("qwen38", "Qwen3.8", "ready", "yes", json!({})),
+                    variant_entry("qwen38", "Qwen3.8", "no-thinking", "No thinking", "ready"),
+                ]),
+            );
+            open(
+                cx,
+                &rig,
+                "llama_cpp/recipe:qwen38",
+                get(
+                    "saved",
+                    json!({"id": "qwen38", "title": "Qwen3.8", "status": "production", "model": {},
+                        "variants": [{"id": "no-thinking", "name": "No thinking", "sets": {"temperature": 0.7}}]}),
+                ),
+            );
+            keys(cx, &rig, "down");
+            let row =
+                picker(cx, &rig).read_with(cx, |p, _| p.recipe_ui.details.as_ref().unwrap().row);
+            assert_eq!(row, 1, "on the variant");
+            keys(cx, &rig, "enter");
+            assert_eq!(launch_choice(cx, &rig).as_deref(), Some(VARIANT));
+            assert!(!is_open(cx, &rig));
+        }
+
+        #[gpui_kit::test]
+        fn variant_lists_what_it_changes(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, one_recipe());
+            let value = get(
+                "saved",
+                json!({"id": "qwen4", "title": "Qwen4", "status": "production", "model": {},
+                    "variants": [{"id": "no-thinking", "name": "No thinking",
+                        "sets": {"temperature": 0.7, "enable_thinking": false}}]}),
+            );
+            open(cx, &rig, QWEN, value.clone());
+            let rows = super::super::recipes::variant_changes(&value);
+            assert_eq!(rows[0].0, "The recipe as written");
+            assert_eq!(rows[1].0, "No thinking");
+            assert!(rows[1].1.contains("temperature = 0.7"), "{rows:?}");
+            assert!(rows[1].1.contains("enable_thinking = false"), "{rows:?}");
+            // The picker shows the same rows from the agent's answer.
+            assert!(picker(cx, &rig).read_with(cx, |p, _| p.details_shown()));
+        }
+
+        #[gpui_kit::test]
+        fn copy_as_toml(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, one_recipe());
+            open(
+                cx,
+                &rig,
+                QWEN,
+                get(
+                    "saved",
+                    json!({"id": "qwen4", "title": "Qwen4", "model": {}, "variants": []}),
+                ),
+            );
+            picker(cx, &rig).update(cx, |p, cx| p.copy_toml(cx));
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+                Some(DOCUMENT)
+            );
+            let copied =
+                picker(cx, &rig).read_with(cx, |p, _| p.recipe_ui.details.as_ref().unwrap().copied);
+            assert_eq!(copied, Some("toml"), "the button shows it was copied");
+        }
+
+        #[gpui_kit::test]
+        fn remove_a_saved_recipe(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, one_recipe());
+            open(
+                cx,
+                &rig,
+                QWEN,
+                get(
+                    "saved",
+                    json!({"id": "qwen4", "title": "Qwen4", "model": {}, "variants": []}),
+                ),
+            );
+            assert!(has_element(cx, &rig, "recipe-remove"));
+            // "Remove" asks in place.
+            picker(cx, &rig).update(cx, |p, cx| p.ask_remove(cx));
+            assert!(has_element(cx, &rig, "recipe-remove-confirm"));
+            assert!(has_element(cx, &rig, "recipe-remove-cancel"));
+            assert!(!has_element(cx, &rig, "recipe-remove"));
+            assert!(
+                sent(&rig, "recipes/remove").is_none(),
+                "nothing is removed yet"
+            );
+            picker(cx, &rig).update(cx, |p, cx| p.confirm_remove(cx));
+            cx.run_until_parked();
+            let request = sent(&rig, "recipes/remove").expect("the recipe is removed");
+            assert!(request.contains("qwen4"), "{request}");
+            reply(cx, &rig, &request, json!({"removed": true}));
+            assert!(
+                !picker(cx, &rig).read_with(cx, |p, _| p.details_shown()),
+                "the list is shown"
+            );
+            // The agent's list after the reload: the file is a cached file without a recipe.
+            let file = cached_entry("qwen4.gguf", None);
+            let file_id = file["id"].as_str().unwrap().to_string();
+            rig.app.update(cx, |app, cx| {
+                app.store.update(cx, |s, cx| {
+                    s.runtime_mut_for_test("test-agent").models.clear();
+                    add_models(vec![file.clone()])(s);
+                    cx.notify();
+                })
+            });
+            assert!(listed(cx, &rig).contains(&file_id));
+            assert!(!listed(cx, &rig).iter().any(|id| id == QWEN));
+            let untuned = picker(cx, &rig).read_with(cx, |p, cx| {
+                let m = p
+                    .store
+                    .read(cx)
+                    .models("test-agent")
+                    .iter()
+                    .find(|m| m.id == file_id)
+                    .cloned()
+                    .unwrap();
+                p.untuned(&m, cx)
+            });
+            assert!(untuned, "marked Untuned");
+        }
+
+        #[gpui_kit::test]
+        fn cancel_the_removal(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, one_recipe());
+            open(
+                cx,
+                &rig,
+                QWEN,
+                get(
+                    "saved",
+                    json!({"id": "qwen4", "title": "Qwen4", "model": {}, "variants": []}),
+                ),
+            );
+            picker(cx, &rig).update(cx, |p, cx| p.ask_remove(cx));
+            picker(cx, &rig).update(cx, |p, cx| p.cancel_remove(cx));
+            assert!(has_element(cx, &rig, "recipe-remove"));
+            assert!(sent(&rig, "recipes/remove").is_none());
+        }
+
+        #[gpui_kit::test]
+        fn catalog_recipe(cx: &mut TestAppContext) {
+            let rig = rig(cx, 0, Page::Start, one_recipe());
+            open(
+                cx,
+                &rig,
+                QWEN,
+                get(
+                    "catalog:querymt",
+                    json!({"id": "qwen4", "title": "Qwen4", "model": {}, "variants": []}),
+                ),
+            );
+            assert!(has_element(cx, &rig, "recipe-copy-link"));
+            assert!(
+                !has_element(cx, &rig, "recipe-remove"),
+                "no Remove for a catalog recipe"
+            );
+            let lines = lines(cx, &rig);
+            assert!(
+                lines.contains(&("Origin", "Catalog querymt".to_string())),
+                "{lines:?}"
             );
         }
     }

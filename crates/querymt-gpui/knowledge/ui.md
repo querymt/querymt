@@ -431,7 +431,13 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
     for a delegate's route (`Target::Launch { delegate: Some((owner, delegate)), .. }`, set by
     `picker_target` while the delegate dialog picks), `set_delegate_route`, unless the target's
     model changed since (compared by selection key; `delegate_route_key` for a route), then
-    re-reads models. `connect` and `disconnect` reset `RecipeState`: the new connection's model
+    re-reads models. Any pick made in the picker (`pick_model`) calls `forget_pending_pick`
+    with the picker's own `PickTarget` first, which drops the pending pick only when it waits
+    for that same session, mode or delegate (`PickTarget::same_target`): a session's model is
+    only confirmed by the agent later, so the key comparison alone would miss "another model
+    chosen meanwhile". After "Add and download" the picker keeps `RecipeUi::wanted` (the new
+    row's key) until the reloaded list has the row, then puts the highlight on it; moving the
+    highlight (arrow keys or mouse), a new search or closing drops it. `connect` and `disconnect` reset `RecipeState`: the new connection's model
     list says what still downloads. `take_recipe_notices` is drained by `QmtApp`'s store
     observer, which shows a notification only when the picker is closed.
   - Picker: `Kind::Recipes` is the "Recipes" group (recipes, not variants; ready first, then

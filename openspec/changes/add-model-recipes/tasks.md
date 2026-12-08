@@ -180,14 +180,14 @@ Notation:
 
 ## 11. QueryMT Desktop (`querymt-gpui`)
 
-- [ ] 11.1 Read `recipe` and `default_recipe` from `store::Model` (accessors over `raw`), track `querymt/recipes/downloadProgress` per agent, and gate everything on `supports_method("querymt/recipes/preview")`. Add the "Recipes" group and recipe rows to `ModelPicker`, and drop covered cached rows. Tests in `src/ui/model_picker.rs` tests (`recipes` module), with a stub agent as the existing picker tests use. Covers:
+- [x] 11.1 Read `recipe` and `default_recipe` from `store::Model` (accessors over `raw`), track `querymt/recipes/downloadProgress` per agent, and gate everything on `supports_method("querymt/recipes/preview")`. Add the "Recipes" group and recipe rows to `ModelPicker`, and drop covered cached rows. Tests in `src/ui/model_picker.rs` tests (`recipes` module), with a stub agent as the existing picker tests use. Covers:
   - `model-picker / Ready and downloadable recipes`, `Recipe that does not fit and is not downloaded`, `Ready recipe that does not fit`, `Agent without recipes`;
   - `model-picker / Row of a recipe that is not downloaded`, `Row of a production recipe that is ready`, `Row of a variant`;
   - `model-picker / Covered file`, `File without a recipe`, `Agent without recipe support`;
   - `model-picker / Search by model file`, `Variant found by search`, `Recipe that does not fit found by search`.
 
   Verify with `GPUI -E 'test(/model_picker::.*recipes::/)'`.
-- [ ] 11.2 Implement Enter on a recipe row, the pending pick that completes when the download does, cancel (button and Cmd/Ctrl+Backspace, captured by the picker's search wrapper, design D12), row problems, and the notification when the picker is closed. Tests in the same picker module (`recipe_downloads`) and `src/store` tests for the pending pick. Covers:
+- [x] 11.2 Implement Enter on a recipe row, the pending pick that completes when the download does, cancel (button and Cmd/Ctrl+Backspace, captured by the picker's search wrapper, design D12), row problems, and the notification when the picker is closed. Tests in the same picker module (`recipe_downloads`) and `src/store` tests for the pending pick. Covers:
   - `model-picker / Pick a ready recipe`, `Start a download`, `Enter while downloading`;
   - `model-picker / Download completes with the picker open`, `Picker closed during the download`, `Another model chosen meanwhile`;
   - `model-picker / Cancel with the keyboard`, `Cancel with the button`;
@@ -195,28 +195,28 @@ Notation:
   - `model-picker / Completed in the background`, `Failed in the background`.
 
   Verify with `GPUI -E 'test(/recipe_downloads::/)'`.
-- [ ] 11.3 Implement the pasted-reference preview (300 ms debounce, one request at a time, a newer query drops the older answer) and Enter on it. Tests in the picker module (`recipe_preview`). Covers:
+- [x] 11.3 Implement the pasted-reference preview (300 ms debounce, one request at a time, a newer query drops the older answer) and Enter on it. Tests in the picker module (`recipe_preview`). Covers:
   - `model-picker / Paste a recipe URL`, `Paste a recipe link`, `URL is not a recipe`, `Recipe sets a forbidden option`;
   - `model-picker / Add and download`, `Add and use`, `Different recipe saved under the id`, `Recipe already saved`.
 
   Also test that the answer to an older query is not shown. Verify with `GPUI -E 'test(/recipe_preview::/)'`.
-- [ ] 11.4 Implement recipe details in the main window's picker (Cmd/Ctrl+I, the row's details button, variants as rows, "Copy link", "Copy as TOML", "Remove" with the in-place confirmation). Tests in the picker module (`recipe_details`). Covers:
+- [x] 11.4 Implement recipe details in the main window's picker (Cmd/Ctrl+I, the row's details button, variants as rows, "Copy link", "Copy as TOML", "Remove" with the in-place confirmation). Tests in the picker module (`recipe_details`). Covers:
   - `model-picker / Open and leave details`, `Details list the options`, `Quick panel`;
   - `model-picker / Pick a variant`, `Variant lists what it changes`;
   - `model-picker / Copy the link`, `Remove a saved recipe`, `Catalog recipe`.
 
-  Verify with `GPUI -E 'test(/recipe_details::/)'`.
+  `Quick panel` is tested in `quick::tests::recipe_details`, which has the quick panel's test rig. Verify with `GPUI -E 'test(/recipe_details::/)'`.
 - [ ] 11.5 Run the Design review checklist and the Accessibility checklist of the GPUI Kit Design Guides against the picker in a real window, in the light and a dark theme and at the minimum window size: every state is in words, focus returns to the search field after details and after a cancel, long titles and file names truncate without moving the state text. Record the result in the pull request. This is a manual check of rendering.
 - [x] 11.6 Update `crates/querymt-gpui/knowledge/ui.md` (model picker section: the Recipes group, preview and details states, the pending pick, what is gated on capabilities) and `knowledge/quick-panel.md` (recipes in the model sheet, no details). Verify both pages name the store fields and picker states added here.
 - [x] 11.7 Run `cargo fmt -p querymt-gpui -- --check`, `cargo cl-gpui` and `cargo check -p querymt-gpui --target wasm32-unknown-unknown`. Verify all three pass.
 
 ## 12. Integration checks
 
-- [ ] 12.1 Add `CHANGELOG.md` entries under "Unreleased": "Added" for recipes (`qmt`, agent methods, Desktop), and "Changed" with **BREAKING** for the three behaviour changes of proposal.md (matching recipe on an explicit `qmt` model, default recipe for a picked cached file, no name-based sampling defaults for local providers), each with how to get the old behaviour. Verify the three entries name `--no-recipe`, removing the recipe, and setting the option explicitly.
-- [ ] 12.2 Build and test the downstream packages: `cargo t-agent --no-run`, `cargo check -p querymt-mobile-ffi`, and `cargo check -p querymt-agent-py` with `PYO3_PYTHON` set to Python 3.10 or newer. Verify each succeeds.
-- [ ] 12.3 Run `scripts/generate-types.sh` and verify no checked-in generated file is left out of date (`git status` shows the regenerated files or nothing).
+- [x] 12.1 Add `CHANGELOG.md` entries under "Unreleased": "Added" for recipes (`qmt`, agent methods, Desktop), and "Changed" with **BREAKING** for the three behaviour changes of proposal.md (matching recipe on an explicit `qmt` model, default recipe for a picked cached file, no name-based sampling defaults for local providers), each with how to get the old behaviour. Verify the three entries name `--no-recipe`, removing the recipe, and setting the option explicitly.
+- [x] 12.2 Build and test the downstream packages: `cargo t-agent --no-run`, `cargo check -p querymt-mobile-ffi`, and `cargo check -p querymt-agent-py` with `PYO3_PYTHON` set to Python 3.10 or newer. Verify each succeeds.
+- [x] 12.3 Run `scripts/generate-types.sh` and verify no checked-in generated file is left out of date (`git status` shows the regenerated files or nothing).
 - [ ] 12.4 End to end by hand, with the agent and Desktop built from this change: paste a recipe link into the model picker on the Start page, add and download a small GGUF recipe, send a prompt, switch to a variant in the details, and copy the link back out; then run the same recipe with `qmt -r <id>`. Record the result in the pull request. This is a manual check because it downloads a model.
-- [ ] 12.5 Run `openspec validate add-model-recipes --strict` and verify it reports the change as valid.
+- [x] 12.5 Run `openspec validate add-model-recipes --strict` and verify it reports the change as valid.
 
 ## Workflow follow-up
 

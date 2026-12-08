@@ -4797,3 +4797,53 @@ fn shift_click_with_no_other_recent_model(cx: &mut TestAppContext) {
     );
     assert!(!picker_open(cx, &panel));
 }
+
+mod recipe_details {
+    use super::*;
+
+    /// model-picker / Quick panel: Cmd/Ctrl+I on a recipe row in the model sheet changes nothing.
+    #[gpui_kit::test]
+    fn quick_panel(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        cx.update(|cx| {
+            rig.store.update(cx, |s, _| {
+                let rt = s.runtime_mut_for_test("test-agent");
+                rt.capabilities = Some(json!({"methods": [
+                    "querymt/recipes/preview", "querymt/recipes/get",
+                ]}));
+                let mut recipe = model("llama_cpp/recipe:qwen4", "Qwen4");
+                recipe.raw = json!({
+                    "id": "llama_cpp/recipe:qwen4", "source": "recipe",
+                    "recipe": {"id": "qwen4", "title": "Qwen4", "status": "production",
+                        "origin": "saved", "fit": "yes", "state": "ready", "model_file": "q.gguf"},
+                });
+                rt.models = vec![recipe];
+            })
+        });
+        let (window, panel) = rig.open_panel(cx);
+        open_models(cx, window, &panel);
+        settle(cx, window);
+        let picker = panel.read_with(cx, |p, _| p.models_for_test().clone());
+        // The recipe row is highlighted: the same key opens details in the main window.
+        assert_eq!(
+            picker
+                .read_with(cx, |p, cx| p.recipe_action_text(cx))
+                .as_deref(),
+            Some("Use")
+        );
+        let _ = rig.sent(cx);
+        VisualTestContext::from_window(window, cx).simulate_keystrokes("cmd-i");
+        cx.run_until_parked();
+        let sent = rig.sent(cx);
+        assert!(
+            !sent.iter().any(|r| r["method"]
+                .as_str()
+                .is_some_and(|m| m.contains("recipes/get"))),
+            "no details are read: {sent:?}"
+        );
+        assert!(
+            picker.read_with(cx, |p, _| p.is_open()),
+            "the sheet stays as it was"
+        );
+    }
+}
