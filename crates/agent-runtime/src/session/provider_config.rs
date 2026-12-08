@@ -125,8 +125,9 @@ pub(crate) async fn resolve_provider_config(
                 .value()
                 .get("reasoning_effort")
                 .and_then(|value| serde_json::from_value(value.clone()).ok());
-            let defaults = ModelDefaults::for_model(provider_name, model, model_info.as_ref())
-                .with_reasoning_effort(effort);
+            let defaults =
+                ModelDefaults::for_model(provider_name, factory.name(), model, model_info.as_ref())
+                    .with_reasoning_effort(effort);
             // Resolve caps before applying defaults so an explicit `max_tokens`
             // is recognised as its own ceiling.
             output_caps = defaults.output_caps(builder.value());
@@ -328,13 +329,14 @@ mod tests {
     }
 
     struct DummyFactory {
+        name: &'static str,
         api_key_name: Option<String>,
         schema: &'static str,
     }
 
     impl HTTPLLMProviderFactory for DummyFactory {
         fn name(&self) -> &str {
-            "openai"
+            self.name
         }
 
         fn api_key_name(&self) -> Option<String> {
@@ -388,7 +390,18 @@ mod tests {
     ) -> Arc<dyn LLMProviderFactory> {
         Arc::new(querymt::plugin::adapters::HTTPFactoryAdapter::new(
             Arc::new(DummyFactory {
+                name: "openai",
                 api_key_name: api_key_name.map(str::to_string),
+                schema,
+            }),
+        ))
+    }
+
+    fn named_factory(name: &'static str, schema: &'static str) -> Arc<dyn LLMProviderFactory> {
+        Arc::new(querymt::plugin::adapters::HTTPFactoryAdapter::new(
+            Arc::new(DummyFactory {
+                name,
+                api_key_name: None,
                 schema,
             }),
         ))
@@ -563,6 +576,40 @@ mod tests {
         .await;
         assert!(attr(&spans[0], "gen_ai.request.reasoning.level").is_none());
         assert_private(&spans);
+    }
+
+    #[tokio::test]
+    async fn provider_with_another_configured_name() {
+        let registry = registry_with_provider("providers = []");
+        let schema = r#"{"type":"object","properties":{"model":{},"api_key":{},"temperature":{},"top_p":{},"top_k":{}}}"#;
+        for (factory_name, expect_temperature) in [("llama_cpp", false), ("openai", true)] {
+            let mut binding = binding(&registry, named_factory(factory_name, schema));
+            binding.logical_name = "local".into();
+            binding.static_config = serde_json::json!({});
+            let resolved = resolve_provider_config(
+                &binding,
+                &LLMParams::new(),
+                ProviderConfigMode::Runtime {
+                    model: "qwen-2.5-coder",
+                    params: None,
+                    api_key_override: Some("unused"),
+                    session_id: "test",
+                },
+            )
+            .await
+            .unwrap();
+            let config: serde_json::Value =
+                serde_json::from_str(&resolved.pruned_config_str).unwrap();
+            assert_eq!(
+                config.get("temperature").is_some(),
+                expect_temperature,
+                "{factory_name}: {config}"
+            );
+            if !expect_temperature {
+                assert!(config.get("top_p").is_none());
+                assert!(config.get("top_k").is_none());
+            }
+        }
     }
 
     #[tokio::test]

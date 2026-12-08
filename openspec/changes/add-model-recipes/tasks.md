@@ -88,8 +88,8 @@ Notation:
 
 ## 6. Sampling defaults for local providers (`querymt-agent-services`, `querymt-agent-runtime`)
 
-- [ ] 6.1 Give `ModelDefaults::for_model` the provider's factory name and return no name-based temperature, top-p or top-k for `llama_cpp` and `mistralrs` (design D13). Pass `binding.factory.name()` from `resolve_provider_config`. Update the existing tests in `model_heuristics.rs`. Covers `model-recipe-sessions / Local Qwen model without a recipe`, `Hosted Qwen model keeps its default` (in `querymt-agent-services`) and `model-recipe-sessions / Provider with another configured name` (in `querymt-agent-runtime`, through `resolve_provider_config` with a provider named `local` whose factory is `llama_cpp`). Verify with `SERVICES -E 'test(/local_qwen_model_without_a_recipe|hosted_qwen_model_keeps_its_default/)'` and `RUNTIME -E 'test(/provider_with_another_configured_name/)'`.
-- [ ] 6.2 Run `cargo fmt -p querymt-agent-services -- --check` and `cargo cl-services`. Verify both pass.
+- [x] 6.1 Give `ModelDefaults::for_model` the provider's factory name and return no name-based temperature, top-p or top-k for `llama_cpp` and `mistralrs` (design D13). Pass `binding.factory.name()` from `resolve_provider_config`. Update the existing tests in `model_heuristics.rs`. Covers `model-recipe-sessions / Local Qwen model without a recipe`, `Hosted Qwen model keeps its default` (in `querymt-agent-services`) and `model-recipe-sessions / Provider with another configured name` (in `querymt-agent-runtime`, through `resolve_provider_config` with a provider named `local` whose factory is `llama_cpp`). Verify with `SERVICES -E 'test(/local_qwen_model_without_a_recipe|hosted_qwen_model_keeps_its_default/)'` and `RUNTIME -E 'test(/provider_with_another_configured_name/)'`.
+- [x] 6.2 Run `cargo fmt -p querymt-agent-services -- --check` and `cargo cl-services`. Verify both pass.
 
 ## 7. Recipes as models in the agent (`querymt-agent-protocol-types`, `querymt-agent-runtime`)
 
