@@ -76,9 +76,12 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   brings the main window forward (reopening it) and calls `AgentsStore::open_join`, which
   only fills the Join dialog in: nothing is joined or restarted until `Join` is pressed. With
   no instance running the launch keeps its link in `quick/links.rs` until the host exists
-  (`links::submit` / `attach`); with no agent connected yet the store queues it in
-  `waiting_links` until one is (the first fills the dialog, the next waits in it as its
-  next link). macOS delivers links to the running process, not argv:
+  (`links::submit` / `attach`); a link that finds the bounded signal queue full is kept there
+  too (`send_or_hold`; one forwarded over the instance socket goes through `links::forward`), and `QuickHost::on_signal` opens the kept links (`links::take_held`)
+  after each signal it handles, so none is dropped and the UI thread never blocks. With no
+  agent connected yet the store queues it in `waiting_links` until one is; the dialog then
+  takes one at a time (the first fills it, the next waits in it as its next link, the rest
+  stay queued until that one is used or declined). macOS delivers links to the running process, not argv:
   `Application::on_open_urls` feeds the same `links::submit`. Logs show `links::redacted`
   (scheme and path prefix, no token). An unknown `qmt://` link opens the dialog with its
   text and the reason, and is never passed to an agent. OS registration of the scheme lives in
@@ -229,7 +232,7 @@ in `compact_tests` of `src/ui/session_view.rs`, `overlay_fill` in `src/ui/kit.rs
 | `../src/quick/panel.rs` | The panel window: bar, conversation, session/model/folder pickers (sheets, `set_sheet`), the session list's keys (Cmd/Ctrl+P, Cmd/Ctrl+1…8), `swap_model`, sizing. |
 | `../src/quick/hotkey.rs` | Global shortcut backends, shortcut recording, and recognizing the held shortcut (`is_shortcut`, `held_shortcut`). |
 | `../src/quick/instance.rs` | Single instance socket, `--quick` and `qmt://` link forwarding. |
-| `../src/quick/links.rs` | Links held until the host exists, delivery as `Signal::Join`, token-free logging. |
+| `../src/quick/links.rs` | Links held until the host exists or while the signal queue is full, delivery as `Signal::Join`, token-free logging. |
 | `../src/quick/tray.rs` | Tray icon (16 px artwork, `packaging/icons/tray.png`) and its menu. |
 | `../src/quick/hud.rs` | The panel's own HUD palette, light or dark like the app, and its contrast tests (including the dock's text over `chip`). |
 | `../src/quick/activity.rs` | Session activity tracker for the edge light. |

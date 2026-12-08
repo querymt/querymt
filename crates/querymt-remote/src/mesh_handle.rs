@@ -55,15 +55,24 @@ pub enum ScopeTeardown {
     Unconfirmed,
 }
 
-impl ScopeTeardown {
-    /// The mesh was given up (confirmed or not).
-    pub fn left(self) -> bool {
-        !matches!(self, Self::NotHeld)
-    }
-}
-
 /// How long a leave waits for the swarm to apply it.
 const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A teardown handed to the swarm: the membership change is already made,
+/// only the swarm's acknowledgement is left to wait for. Dropping it stops
+/// waiting and changes nothing.
+#[derive(Debug)]
+pub struct PendingTeardown {
+    mesh_id: String,
+    applied: tokio::sync::oneshot::Receiver<()>,
+}
+
+impl PendingTeardown {
+    /// Wait (bounded) for the swarm to acknowledge the teardown.
+    pub async fn wait(self) -> ScopeTeardown {
+        await_teardown(&self.mesh_id, self.applied).await
+    }
+}
 
 /// Wait (bounded) for the swarm to acknowledge the teardown of `mesh_id`.
 async fn await_teardown(
@@ -407,6 +416,27 @@ impl MeshEgress {
         );
     }
 
+    /// Give `peer_id` a route in the iroh mesh `mesh_id`, as a connection
+    /// admitted to it would.
+    #[cfg(any(test, feature = "kameo-mesh"))]
+    pub fn inject_iroh_route_for_test(&self, peer_id: PeerId, mesh_id: &str) {
+        self.routes.upsert_addrs(
+            peer_id,
+            crate::MeshTransportKind::Iroh,
+            MeshScopeId::Iroh {
+                mesh_id: mesh_id.to_string(),
+            },
+            [libp2p::Multiaddr::empty()],
+            70,
+        );
+    }
+
+    /// Drop every route to `peer_id`, as an expired connection does.
+    #[cfg(any(test, feature = "kameo-mesh"))]
+    pub fn drop_routes_for_test(&self, peer_id: &PeerId) {
+        self.routes.remove_peer(peer_id);
+    }
+
     pub fn subscribe_peer_events(&self) -> broadcast::Receiver<MeshEvent> {
         self.peer_events_tx.subscribe()
     }
@@ -691,34 +721,40 @@ impl MeshEgress {
     }
 
     /// Leave `mesh_id` without waiting for the swarm (see
-    /// [`Self::leave_iroh_scope_applied`]).
+    /// [`Self::begin_leave_iroh_scope`]).
     pub fn leave_iroh_scope(&self, mesh_id: &str) -> Result<bool, InviteError> {
-        self.start_leave_iroh_scope(mesh_id, None)
+        self.start_leave_iroh_scope(mesh_id, false, None)
     }
 
-    /// Leave `mesh_id` and wait (bounded) until the swarm dropped its routes
-    /// and started closing connections to peers only that mesh shared, so a
-    /// listing right after no longer shows them.
-    pub async fn leave_iroh_scope_applied(
+    /// Save `mesh_id` as left (with `forget_peers`, its members' sharing as
+    /// still to forget, in the same write) and hand its teardown to the
+    /// swarm: `None` when there was no membership to leave. Waiting on the
+    /// returned [`PendingTeardown`] is optional.
+    pub fn begin_leave_iroh_scope(
         &self,
         mesh_id: &str,
-    ) -> Result<ScopeTeardown, InviteError> {
+        forget_peers: bool,
+    ) -> Result<Option<PendingTeardown>, InviteError> {
         let (completion, applied) = tokio::sync::oneshot::channel();
-        if !self.start_leave_iroh_scope(mesh_id, Some(completion))? {
-            return Ok(ScopeTeardown::NotHeld);
+        if !self.start_leave_iroh_scope(mesh_id, forget_peers, Some(completion))? {
+            return Ok(None);
         }
-        Ok(await_teardown(mesh_id, applied).await)
+        Ok(Some(PendingTeardown {
+            mesh_id: mesh_id.to_string(),
+            applied,
+        }))
     }
 
     fn start_leave_iroh_scope(
         &self,
         mesh_id: &str,
+        forget_peers: bool,
         completion: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> Result<bool, InviteError> {
         let Some(store) = &self.mesh_state_store else {
             return Ok(false);
         };
-        let removed = store.write().mark_left(mesh_id)?;
+        let removed = store.write().mark_left_forgetting(mesh_id, forget_peers)?;
         if !removed {
             return Ok(false);
         }
@@ -751,17 +787,19 @@ impl MeshEgress {
         self.teardown_iroh_scope(mesh_id, None);
     }
 
-    /// [`Self::abort_iroh_scope_join`] for a mesh that has no saved
-    /// membership, waiting (bounded) for the swarm like
-    /// [`Self::leave_iroh_scope_applied`]. `false` when there was nothing to
-    /// undo (no such scope, or the mesh has an active saved membership).
-    pub async fn abort_iroh_scope_join_applied(&self, mesh_id: &str) -> ScopeTeardown {
+    /// [`Self::abort_iroh_scope_join`] with a teardown that can be waited
+    /// on: `None` when there was nothing to undo (no such scope, or the mesh
+    /// has an active saved membership).
+    pub fn begin_abort_iroh_scope_join(&self, mesh_id: &str) -> Option<PendingTeardown> {
         if !self.has_unsaved_iroh_scope(mesh_id) {
-            return ScopeTeardown::NotHeld;
+            return None;
         }
         let (completion, applied) = tokio::sync::oneshot::channel();
         self.teardown_iroh_scope(mesh_id, Some(completion));
-        await_teardown(mesh_id, applied).await
+        Some(PendingTeardown {
+            mesh_id: mesh_id.to_string(),
+            applied,
+        })
     }
 
     /// Drop everything the runtime holds for the iroh mesh `mesh_id`: its
@@ -808,6 +846,15 @@ impl MeshEgress {
 
     pub fn best_route_for_peer(&self, peer_id: &PeerId) -> Option<MeshRoute> {
         self.routes.best_route_for_peer(peer_id)
+    }
+
+    /// The scopes `peer_id` has a route in now (LAN, iroh meshes).
+    pub fn peer_route_scopes(&self, peer_id: &PeerId) -> Vec<MeshScopeId> {
+        self.routes
+            .routes_for_peer(peer_id)
+            .into_iter()
+            .map(|route| route.scope)
+            .collect()
     }
 
     pub fn route_peer_ids(&self) -> Vec<PeerId> {
@@ -940,6 +987,20 @@ mod tests {
     use crate::mesh_events::MeshEvent;
     use parking_lot::RwLock;
     use std::collections::HashMap;
+
+    async fn leave_applied(mesh: &MeshEgress, mesh_id: &str) -> ScopeTeardown {
+        match mesh.begin_leave_iroh_scope(mesh_id, false).unwrap() {
+            Some(pending) => pending.wait().await,
+            None => ScopeTeardown::NotHeld,
+        }
+    }
+
+    async fn abort_applied(mesh: &MeshEgress, mesh_id: &str) -> ScopeTeardown {
+        match mesh.begin_abort_iroh_scope_join(mesh_id) {
+            Some(pending) => pending.wait().await,
+            None => ScopeTeardown::NotHeld,
+        }
+    }
 
     fn test_mesh_with_stores(
         mode: MeshTransportMode,
@@ -1288,7 +1349,7 @@ mod tests {
             drop(completion);
         });
         assert_eq!(
-            mesh.leave_iroh_scope_applied(mesh_id).await.unwrap(),
+            leave_applied(&mesh, mesh_id).await,
             ScopeTeardown::Unconfirmed
         );
         swarm.await.unwrap();
@@ -1349,10 +1410,7 @@ mod tests {
             completion.send(()).unwrap();
             mesh_id
         });
-        assert_eq!(
-            mesh.leave_iroh_scope_applied(mesh_id).await.unwrap(),
-            ScopeTeardown::Applied
-        );
+        assert_eq!(leave_applied(&mesh, mesh_id).await, ScopeTeardown::Applied);
         assert_eq!(swarm.await.unwrap(), mesh_id);
         assert!(
             !mesh.has_re_register_fn(&scoped),
@@ -1415,10 +1473,7 @@ mod tests {
         });
 
         assert!(!mesh.has_unsaved_iroh_scope(mesh_id));
-        assert_eq!(
-            mesh.abort_iroh_scope_join_applied(mesh_id).await,
-            ScopeTeardown::NotHeld
-        );
+        assert_eq!(abort_applied(&mesh, mesh_id).await, ScopeTeardown::NotHeld);
         assert!(swarm_cmd_rx.try_recv().is_err(), "nothing was torn down");
         assert_eq!(mesh.joined_iroh_scopes().len(), 1);
     }
@@ -1441,10 +1496,7 @@ mod tests {
             };
             completion.send(()).unwrap();
         });
-        assert_eq!(
-            mesh.abort_iroh_scope_join_applied(mesh_id).await,
-            ScopeTeardown::Applied
-        );
+        assert_eq!(abort_applied(&mesh, mesh_id).await, ScopeTeardown::Applied);
         swarm.await.unwrap();
         assert!(!mesh.has_unsaved_iroh_scope(mesh_id));
     }

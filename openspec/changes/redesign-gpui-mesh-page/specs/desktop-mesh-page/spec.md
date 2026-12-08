@@ -198,12 +198,17 @@ When joining fails, the dialog SHALL keep the link, say what happened in plain w
 - **THEN** the dialog says studio.local did not answer, keeps the link, and offers `Try again`
 
 ### Requirement: Leave mesh
-A mesh the user joined SHALL be listed in the status area, and the page SHALL offer `Leave mesh` for it in a menu only when the agent advertises `querymt/mesh/leave`. Leaving SHALL ask for confirmation naming the mesh and what changes (its machines are no longer shown as available, their sessions leave Sessions, and machines with saved sharing stay as offline rows), then send `querymt/mesh/leave`. On success the page SHALL re-read the mesh; on failure it SHALL show the reason and keep the mesh.
+A mesh the user joined SHALL be listed in the status area, and the page SHALL offer `Leave mesh` for it in a menu only when the agent advertises `querymt/mesh/leave`. Leaving SHALL ask for confirmation naming the mesh and what changes, then send `querymt/mesh/leave`. On success the page SHALL re-read the mesh; on failure it SHALL show the reason and keep the mesh.
 
 #### Scenario: Leave after confirming
 - **GIVEN** a joined mesh `studio` and an agent that advertises `querymt/mesh/leave`
 - **WHEN** the user chooses `Leave mesh` and confirms `Leave "studio"`
-- **THEN** the agent receives `querymt/mesh/leave` for that mesh, and the Machines list no longer shows its peers as available; a peer with saved sharing stays as an offline row (its sharing is not removed)
+- **THEN** the agent receives `querymt/mesh/leave` for that mesh, and the Machines list no longer shows as available its machines that have no route left; a machine still reachable through another joined mesh (or the LAN) stays available, and a machine with saved sharing and no route stays as an offline row (its sharing is not removed)
+
+#### Scenario: The confirmation follows the forget choice
+- **GIVEN** the Leave confirmation for `studio`
+- **WHEN** it is shown without the forget choice selected, and then with it selected
+- **THEN** both say that machines only in `studio` are no longer shown as available and their sessions leave Sessions; the first says machines with saved sharing stay as offline rows, the second that machines whose sharing is forgotten are removed
 
 #### Scenario: Older agent
 - **GIVEN** an agent that does not advertise `querymt/mesh/leave`
@@ -217,6 +222,11 @@ When the agent advertises `features.mesh_leave_forget`, the Leave confirmation S
 - **GIVEN** a joined mesh `studio`, an agent that advertises `features.mesh_leave_forget`, and a machine of `studio` with saved sharing
 - **WHEN** the user ticks "Forget sharing for machines only in this mesh" and confirms `Leave "studio"`
 - **THEN** the agent receives `querymt/mesh/leave` with `forget_peers: true`, and the machines it reports as forgotten no longer appear, not even as offline
+
+#### Scenario: Forgetting that failed is reported
+- **GIVEN** a leave of `studio` with forgetting whose reply names machines in `failed_peers`
+- **WHEN** the reply comes
+- **THEN** the page says their sharing could not be forgotten and that the agent tries again when it restarts; those machines stay listed as offline, and the page offers no retry of its own
 
 #### Scenario: Agent that cannot forget
 - **GIVEN** an agent that advertises `querymt/mesh/leave` but not `features.mesh_leave_forget`

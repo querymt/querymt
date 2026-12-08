@@ -349,6 +349,9 @@ async fn bootstrap_with_store(
         .and_then(|l| l.listen.as_deref())
         .unwrap_or("/ip4/0.0.0.0/tcp/0");
 
+    // Configured scopes whose saved membership was left with this same
+    // invite: the saved leave stands until an explicit join.
+    let mut left_config_scopes: HashSet<String> = HashSet::new();
     let iroh_invites: Vec<(SignedInviteGrant, String)> = if has_iroh {
         let mut invites = Vec::new();
         for scope in &config.iroh_scopes {
@@ -359,6 +362,17 @@ async fn bootstrap_with_store(
                         scope.mesh_id
                     ))
                 })?;
+                if mesh_state_store
+                    .as_ref()
+                    .is_some_and(|store| configured_invite_was_left(&store.read(), &grant))
+                {
+                    log::info!(
+                        "Not reconnecting to mesh '{}': it was left (join it again to return)",
+                        scope.mesh_id
+                    );
+                    left_config_scopes.insert(scope.mesh_id.clone());
+                    continue;
+                }
                 invites.push((grant, scope.mesh_id.clone()));
             }
         }
@@ -860,8 +874,39 @@ async fn bootstrap_with_store(
         config.stream_reconnect_grace,
     );
     egress.iroh_diagnostics = diagnostics;
-    egress.set_config_scopes(config.active_scopes());
+    egress.set_config_scopes(
+        config
+            .active_scopes()
+            .into_iter()
+            .filter(|scope| match scope {
+                MeshScopeId::Iroh { mesh_id } => !left_config_scopes.contains(mesh_id),
+                _ => true,
+            })
+            .collect(),
+    );
     Ok(MeshHandle::with_policy(egress, policy))
+}
+
+/// Whether `grant`, configured for startup, is the invite of a membership
+/// this node has since left (or was removed from). Startup then neither dials
+/// its inviter nor keeps a reconnect route: the saved leave is authoritative
+/// until an explicit join. A mesh never joined, or a different invite than
+/// the one the membership came from, keeps the first-time behavior.
+pub(crate) fn configured_invite_was_left(
+    store: &crate::MeshStateStore,
+    grant: &SignedInviteGrant,
+) -> bool {
+    let mesh_id = crate::invite::mesh_id_for(
+        &grant.grant.inviter_peer_id,
+        grant.grant.mesh_name.as_deref(),
+    );
+    store.get(&mesh_id).is_some_and(|entry| {
+        entry.status != crate::MeshStatus::Active
+            && entry
+                .membership_token
+                .as_ref()
+                .is_none_or(|token| token.invite_id == grant.grant.invite_id)
+    })
 }
 
 #[cfg(test)]
@@ -873,6 +918,63 @@ mod tests {
     use serde::{Deserialize, Serialize};
     use std::collections::HashMap;
     use std::net::{Ipv4Addr, SocketAddrV4};
+
+    /// A configured invite of a mesh this node left is not dialed at start
+    /// (the saved leave stands until a join); a mesh never joined, an active
+    /// one, or a different invite keeps the first-time behavior.
+    #[test]
+    fn a_configured_invite_of_a_left_mesh_is_not_reconnected() {
+        let inviter = libp2p::identity::Keypair::generate_ed25519();
+        let invites_dir = tempfile::tempdir().unwrap();
+        let mut invites =
+            crate::invite::InviteStore::load_or_create(&invites_dir.path().join("i.json")).unwrap();
+        let mut invite = || {
+            invites
+                .create_invite(
+                    &inviter,
+                    &inviter.public().to_peer_id().to_string(),
+                    Some("studio".into()),
+                    Some(3600),
+                    1,
+                    Default::default(),
+                )
+                .unwrap()
+        };
+        let (joined_with, other) = (invite(), invite());
+        let mesh_id = crate::invite::mesh_id_for(
+            &joined_with.grant.inviter_peer_id,
+            joined_with.grant.mesh_name.as_deref(),
+        );
+        let store = crate::MeshStateStore::in_memory();
+        assert!(
+            !configured_invite_was_left(&store.read(), &joined_with),
+            "first-time configuration"
+        );
+        let token = crate::invite::MembershipToken::issue(
+            mesh_id.clone(),
+            "me",
+            &inviter,
+            joined_with.grant.invite_id.clone(),
+            Default::default(),
+            0,
+        )
+        .unwrap();
+        store
+            .write()
+            .upsert_joined_mesh(token, None, vec![])
+            .unwrap();
+        assert!(
+            !configured_invite_was_left(&store.read(), &joined_with),
+            "active"
+        );
+
+        assert!(store.write().mark_left(&mesh_id).unwrap());
+        assert!(configured_invite_was_left(&store.read(), &joined_with));
+        assert!(
+            !configured_invite_was_left(&store.read(), &other),
+            "a newly configured invite is a new configuration"
+        );
+    }
 
     #[test]
     fn only_busy_or_timed_out_trust_presentations_are_retried() {

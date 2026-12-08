@@ -84,17 +84,22 @@ pub struct LeaveMeshRequest {
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeshLeftInfo {
+    /// Whether this call left a mesh; `false` when it did not (a retry of the
+    /// forgetting may still name `forgotten_peers`). Only `true` sends
+    /// `querymt/mesh/left`.
     pub left: bool,
-    /// The leave is saved, but the mesh runtime did not confirm in time that
-    /// it dropped the mesh's routes and connections: its peers may still be
-    /// listed until they expire.
+    /// The mesh runtime did not acknowledge in time that it dropped the
+    /// mesh's routes and connections: its peers may still be listed until
+    /// they expire. A saved membership is left regardless; undoing a mesh held
+    /// without a saved membership changes no membership.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unconfirmed: bool,
     /// Peers whose saved sharing was removed, with `forget_peers`.
     #[serde(default)]
     pub forgotten_peers: Vec<String>,
     /// Peers whose saved sharing could not be removed, with `forget_peers`.
-    /// Leaving the same mesh again with `forget_peers` retries them.
+    /// The agent retries them when it starts; leaving the same mesh again
+    /// with `forget_peers` retries them at once.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_peers: Vec<String>,
 }
@@ -409,10 +414,16 @@ pub async fn inspect_invite(
         );
         let joined = match agent.joined_mesh_ids() {
             Some(joined) => joined,
-            // Mesh off: read the saved membership without opening (and so
-            // creating or migrating) the state file.
-            None => crate::agent::remote::mesh_state::default_mesh_state_path()
-                .and_then(|path| crate::agent::remote::MeshStateStore::peek_active_mesh_ids(&path))
+            // Mesh off: read the saved membership of the configured identity
+            // (the file a mesh start would open) without opening, and so
+            // creating or migrating, it.
+            None => agent
+                .configured_mesh_state_path()
+                .and_then(|path| {
+                    Ok(crate::agent::remote::MeshStateStore::peek_active_mesh_ids(
+                        &path,
+                    )?)
+                })
                 .unwrap_or_else(|error| {
                     log::warn!("cannot read mesh membership for invite preview: {error}");
                     Vec::new()
@@ -973,10 +984,14 @@ mod tests {
             .unwrap();
             assert!(info.already_joined);
         }
-        assert!(
-            updates.try_recv().is_err(),
-            "an idempotent join sends nothing"
-        );
+        // Publishing the agent may announce its models; no membership changed.
+        while let Ok(update) = updates.try_recv() {
+            assert_ne!(
+                update.method.as_ref(),
+                crate::acp::shared::QMT_NOTIFICATION_MESH_JOINED,
+                "an idempotent join announces no join"
+            );
+        }
     }
 
     /// A client that timed out asks again while its first join is still being
@@ -1191,13 +1206,14 @@ mod tests {
             addrs: vec![format!("/p2p/{node}")],
         };
         {
+            // As admission and the routes of each mesh record them.
             let state = mesh.mesh_state_store().unwrap();
             let mut state = state.write();
             state
-                .update_known_peers("a:one", vec![entry(&only_a), entry(&shared)])
+                .record_member_peers("a:one", vec![entry(&only_a), entry(&shared)])
                 .unwrap();
             state
-                .update_known_peers("b:two", vec![entry(&shared)])
+                .record_member_peers("b:two", vec![entry(&shared)])
                 .unwrap();
         }
         let store = mesh.quota_store();
@@ -1244,5 +1260,449 @@ mod tests {
         assert!(again.forgotten_peers.is_empty());
         assert!(again.failed_peers.is_empty());
         assert_eq!(store.managed_peers(&host).await.unwrap(), vec![shared]);
+    }
+
+    fn peer_entry(node: &querymt_remote::NodeId) -> querymt_remote::invite::PeerEntry {
+        querymt_remote::invite::PeerEntry {
+            peer_id: node.to_string(),
+            addrs: vec![format!("/p2p/{node}")],
+        }
+    }
+
+    async fn grant_full(mesh: &crate::agent::remote::MeshHandle, peer: &querymt_remote::NodeId) {
+        use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
+        let key = PeerGrantKey {
+            host: querymt_remote::NodeId::from_peer_id(*mesh.peer_id()),
+            peer: peer.clone(),
+        };
+        mesh.quota_store()
+            .replace_grant(&key, uuid::Uuid::nil(), PeerGrant::Full)
+            .await
+            .unwrap();
+    }
+
+    /// `mesh-invite-acp / A LAN peer is not a member`: a peer reached on the
+    /// LAN, and one only an older saved list of the mesh names (older
+    /// versions saved every routed peer there), keep their sharing; a
+    /// confirmed member of the mesh alone is forgotten.
+    #[tokio::test]
+    async fn leaving_does_not_forget_a_peer_that_was_never_a_member() {
+        use querymt_remote::NodeId;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, _) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
+        let mesh = agent.mesh().unwrap();
+        let host = NodeId::from_peer_id(*mesh.peer_id());
+        let member = NodeId::from_peer_id(libp2p::PeerId::random());
+        let lan_only = NodeId::from_peer_id(libp2p::PeerId::random());
+        let legacy_lan = NodeId::from_peer_id(libp2p::PeerId::random());
+        {
+            let state = mesh.mesh_state_store().unwrap();
+            let mut state = state.write();
+            state
+                .record_member_peers("a:one", vec![peer_entry(&member)])
+                .unwrap();
+            // As an older version saved it: unscoped, without member evidence.
+            let mut known = state.known_peers_for_mesh("a:one");
+            known.push(peer_entry(&legacy_lan));
+            state.update_known_peers("a:one", known).unwrap();
+        }
+        for peer in [&member, &lan_only, &legacy_lan] {
+            grant_full(&mesh, peer).await;
+        }
+
+        let left = leave(
+            &agent,
+            LeaveMeshRequest {
+                mesh_id: "a:one".into(),
+                forget_peers: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(left.left);
+        assert_eq!(left.forgotten_peers, vec![member.to_string()]);
+        let mut kept = mesh.quota_store().managed_peers(&host).await.unwrap();
+        kept.sort_by_key(|node| node.to_string());
+        let mut expected = vec![lan_only, legacy_lan];
+        expected.sort_by_key(|node| node.to_string());
+        assert_eq!(kept, expected, "never-members keep their sharing");
+    }
+
+    /// `mesh-invite-acp / Forgetting is retried`: a forget that failed is
+    /// done by the next leave with forgetting, and named then.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_forget_that_failed_is_retried_by_leaving_again() {
+        use querymt_remote::NodeId;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, _) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
+        let mesh = agent.mesh().unwrap();
+        let host = NodeId::from_peer_id(*mesh.peer_id());
+        let member = NodeId::from_peer_id(libp2p::PeerId::random());
+        mesh.mesh_state_store()
+            .unwrap()
+            .write()
+            .record_member_peers("a:one", vec![peer_entry(&member)])
+            .unwrap();
+        grant_full(&mesh, &member).await;
+        let leave_forgetting = || {
+            leave(
+                &agent,
+                LeaveMeshRequest {
+                    mesh_id: "a:one".into(),
+                    forget_peers: true,
+                },
+            )
+        };
+        let set_writable = |writable: bool| {
+            let mode = if writable { 0o755 } else { 0o555 };
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+
+        // The leave is saved; the removal of the sharing then cannot be.
+        let left = leave(
+            &agent,
+            LeaveMeshRequest {
+                mesh_id: "a:one".into(),
+                forget_peers: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(left.left);
+        set_writable(false);
+        let failed = leave_forgetting().await;
+        set_writable(true);
+        let failed = failed.unwrap();
+        assert_eq!(failed.failed_peers, vec![member.to_string()]);
+        assert!(failed.forgotten_peers.is_empty());
+        assert_eq!(
+            mesh.quota_store().managed_peers(&host).await.unwrap(),
+            vec![member.clone()],
+            "still saved"
+        );
+
+        let mut updates = agent.subscribe_ext_notifications();
+        let retried = leave_forgetting().await.unwrap();
+        assert!(!retried.left, "the mesh stays left");
+        assert_eq!(retried.forgotten_peers, vec![member.to_string()]);
+        assert!(retried.failed_peers.is_empty());
+        assert!(
+            mesh.quota_store()
+                .managed_peers(&host)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // `mesh-invite-acp / Leaving a left mesh again`: nothing was left now.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while let Ok(update) = updates.try_recv() {
+            assert_ne!(
+                update.method.as_ref(),
+                crate::acp::shared::QMT_NOTIFICATION_MESH_LEFT,
+                "only `left: true` announces a leave"
+            );
+        }
+    }
+
+    /// `mesh-invite-acp / The teardown is still pending`: a route of the left
+    /// mesh itself, not torn down yet, is no other way to reach a peer, so
+    /// the peer is forgotten at once.
+    #[tokio::test]
+    async fn a_peer_routed_only_through_the_left_mesh_is_forgotten_at_once() {
+        use querymt_remote::NodeId;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, _) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
+        let mesh = agent.mesh().unwrap();
+        let host = NodeId::from_peer_id(*mesh.peer_id());
+        let member = NodeId::from_peer_id(libp2p::PeerId::random());
+        mesh.mesh_state_store()
+            .unwrap()
+            .write()
+            .record_member_peers("a:one", vec![peer_entry(&member)])
+            .unwrap();
+        grant_full(&mesh, &member).await;
+        mesh.inject_iroh_route_for_test(*member.as_peer_id(), "a:one");
+        // The swarm gone, nothing drops the mesh's routes.
+        mesh.shutdown().await;
+
+        let left = leave(
+            &agent,
+            LeaveMeshRequest {
+                mesh_id: "a:one".into(),
+                forget_peers: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(left.left && left.unconfirmed);
+        assert_eq!(left.forgotten_peers, vec![member.to_string()]);
+        assert!(left.failed_peers.is_empty());
+        assert!(
+            mesh.quota_store()
+                .managed_peers(&host)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    /// `mesh-invite-acp / Forgetting is retried`: the intent to forget is
+    /// saved with the leave, so sharing that could not be removed then is
+    /// removed when the agent starts, without any call from a client; a
+    /// rejoin in between cancels it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_forget_that_failed_is_resumed_when_the_agent_starts() {
+        use querymt_remote::NodeId;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, _) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
+        let mesh = agent.mesh().unwrap();
+        let state = mesh.mesh_state_store().unwrap().clone();
+        let host = NodeId::from_peer_id(*mesh.peer_id());
+        let member = NodeId::from_peer_id(libp2p::PeerId::random());
+        state
+            .write()
+            .record_member_peers("a:one", vec![peer_entry(&member)])
+            .unwrap();
+        grant_full(&mesh, &member).await;
+        // The leave saves the intent; the removal itself then fails.
+        state.write().mark_left_forgetting("a:one", true).unwrap();
+        let set_writable = |writable: bool| {
+            let mode = if writable { 0o755 } else { 0o555 };
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_writable(false);
+        agent.ensure_mesh_published(None).await.unwrap();
+        set_writable(true);
+        assert_eq!(
+            state.read().forget_pending_mesh_ids(),
+            ["a:one"],
+            "kept while the removal fails"
+        );
+        assert_eq!(
+            mesh.quota_store().managed_peers(&host).await.unwrap(),
+            vec![member.clone()]
+        );
+
+        // The next start removes it, and the mark with it.
+        agent.ensure_mesh_published(None).await.unwrap();
+        assert!(
+            mesh.quota_store()
+                .managed_peers(&host)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(state.read().forget_pending_mesh_ids().is_empty());
+    }
+
+    /// A rejoin cancels a forgetting still to do: the peers are members again.
+    #[test]
+    fn a_rejoin_cancels_the_forgetting_of_a_left_mesh() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.key.mesh_state.json");
+        save_joined(&path, "a:one");
+        let store = MeshStateStore::shared(&path).unwrap();
+        assert!(store.write().mark_left_forgetting("a:one", true).unwrap());
+        assert_eq!(store.read().forget_pending_mesh_ids(), ["a:one"]);
+        let token = querymt_remote::invite::MembershipToken::issue(
+            "a:one".to_string(),
+            "joiner",
+            &key(),
+            "invite".to_string(),
+            Default::default(),
+            0,
+        )
+        .unwrap();
+        store
+            .write()
+            .upsert_joined_mesh(token, None, vec![])
+            .unwrap();
+        assert!(store.read().forget_pending_mesh_ids().is_empty());
+        // Saved too: a restart does not forget the rejoined mesh's peers.
+        let reread = std::fs::read_to_string(&path).unwrap();
+        assert!(!reread.contains("forget_pending"), "{reread}");
+    }
+
+    /// `mesh-invite-acp / The swarm does not answer`, through the API: the
+    /// reply is `left` and `unconfirmed`, the leave is saved, and (as only
+    /// `left: true` does) `querymt/mesh/left` is sent.
+    #[tokio::test]
+    async fn a_leave_the_runtime_never_confirms_is_saved_and_announced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, state_path) = agent_with_mesh(dir.path(), &["a:one", "b:two"], &[]).await;
+        let mut other_client = agent.subscribe_ext_notifications();
+        // Its swarm gone, the runtime can acknowledge no teardown.
+        agent.mesh().unwrap().shutdown().await;
+
+        let left = tokio::time::timeout(
+            Duration::from_secs(10),
+            leave(
+                &agent,
+                LeaveMeshRequest {
+                    mesh_id: "a:one".into(),
+                    forget_peers: false,
+                },
+            ),
+        )
+        .await
+        .expect("the wait is bounded")
+        .unwrap();
+        assert!(left.left);
+        assert!(left.unconfirmed);
+        let wire = serde_json::to_value(&left).unwrap();
+        assert_eq!(wire["unconfirmed"], true);
+
+        // A restart reads the leave.
+        let saved = MeshStateStore::peek_active_mesh_ids(&state_path).unwrap();
+        assert_eq!(saved, ["b:two"]);
+
+        let update = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let update = other_client.recv().await.unwrap();
+                if update.method.as_ref() == crate::acp::shared::QMT_NOTIFICATION_MESH_LEFT {
+                    break update;
+                }
+            }
+        })
+        .await
+        .expect("a mesh/left notification");
+        let params: serde_json::Value = serde_json::from_str(update.params.get()).unwrap();
+        assert_eq!(params["mesh_id"], "a:one");
+    }
+
+    /// A mesh saved as joined but not published (as an older run could
+    /// leave it) is published by the next join, without a second admission.
+    #[tokio::test]
+    async fn a_join_of_a_saved_but_unpublished_mesh_publishes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let invite = invite_named(&key(), "studio");
+        let mesh_id = mesh_id_of(&invite);
+        let (agent, state_path) = agent_with_mesh(dir.path(), &[], &[]).await;
+        // What the cancelled join did: publish this agent's actors, then save
+        // the membership, and no more.
+        agent.ensure_mesh_published(None).await.unwrap();
+        save_joined(&state_path, &mesh_id);
+        assert!(!agent.mesh_scope_published(&mesh_id));
+
+        let info = join(
+            &agent,
+            MeshJoinRequest {
+                invite: invite.to_url(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(info.already_joined, "no admission");
+        assert!(agent.mesh_scope_published(&mesh_id));
+        assert!(agent.mesh().unwrap().active_scopes().contains(
+            &crate::agent::remote::MeshScopeId::Iroh {
+                mesh_id: mesh_id.clone()
+            }
+        ));
+    }
+
+    /// The inviter accepts a single-use invite, but the membership cannot be
+    /// saved: the accepted token is kept (the membership stays inactive), and
+    /// the retry saves it without asking the inviter again, which would be
+    /// refused now that the invite is used up.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_membership_whose_save_failed_is_saved_on_retry_without_the_invite() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, state_path) = agent_with_mesh(dir.path(), &[], &[]).await;
+        agent.ensure_mesh_published(None).await.unwrap();
+        let mut mesh = agent.mesh().unwrap();
+        let invite = mesh
+            .create_invite(Some("studio".into()), None, Some(1), false)
+            .unwrap();
+        let mesh_id = mesh_id_of(&invite);
+        let scope = crate::agent::remote::MeshScopeId::Iroh {
+            mesh_id: mesh_id.clone(),
+        };
+        // This node answers its own admission, as the inviter.
+        let actor = agent
+            .local_mesh_actor_refs
+            .get()
+            .unwrap()
+            .node_manager
+            .clone();
+        let actor_name = crate::agent::remote::scope::scoped_node_manager_for_peer(
+            &scope,
+            &mesh.peer_id().to_string(),
+        );
+        mesh.register_actor(actor, actor_name.clone()).await;
+        let store = mesh.mesh_state_store().unwrap().clone();
+        let joined = |store: &MeshStateStore| {
+            store
+                .get(&mesh_id)
+                .is_some_and(|entry| entry.membership_token.is_some())
+        };
+
+        // Saves fail: the state file's place is taken by a directory.
+        std::fs::remove_file(&state_path).unwrap();
+        std::fs::create_dir(&state_path).unwrap();
+        let failed = tokio::time::timeout(
+            Duration::from_secs(10),
+            crate::api::mesh::admit_via_invite_on_runtime(&mut mesh, &invite),
+        )
+        .await
+        .unwrap();
+        assert!(failed.is_err(), "the save failed");
+        assert!(!joined(&store.read()), "no membership in memory");
+        assert!(
+            store.read().pending_admission(&mesh_id).is_some(),
+            "the accepted token is kept for the retry"
+        );
+
+        std::fs::remove_dir(&state_path).unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            crate::api::mesh::admit_via_invite_on_runtime(&mut mesh, &invite),
+        )
+        .await
+        .unwrap()
+        .expect("saved without asking the inviter again");
+        mesh.deregister_actor(&actor_name);
+        assert!(joined(&store.read()));
+        assert!(store.read().pending_admission(&mesh_id).is_none());
+        assert!(
+            MeshStateStore::peek_active_mesh_ids(&state_path)
+                .unwrap()
+                .contains(&mesh_id),
+            "saved to the file"
+        );
+    }
+
+    /// With mesh off, the preview reads the state of the configured identity
+    /// (its own file, as a mesh start would), not the default one.
+    #[tokio::test]
+    async fn preview_with_mesh_off_reads_the_configured_identitys_state() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let default_path = config_dir_for_mesh_off(config_dir.path());
+        let identity_dir = tempfile::tempdir().unwrap();
+        let identity = identity_dir.path().join("custom.key");
+        let invite = invite_named(&key(), "studio");
+        let custom_path = querymt_remote::mesh_state_path(Some(&identity)).unwrap();
+        assert_ne!(custom_path, default_path);
+        save_joined(&custom_path, &mesh_id_of(&invite));
+        let before = std::fs::read(&custom_path).unwrap();
+        let agent = mesh_off_agent().await;
+
+        assert!(
+            !inspect(&agent, &invite).await.already_joined,
+            "default identity"
+        );
+        agent.set_mesh_identity_file(Some(identity));
+        assert!(inspect(&agent, &invite).await.already_joined);
+        assert_eq!(std::fs::read(&custom_path).unwrap(), before, "read only");
+        assert!(!default_path.exists(), "the default file is not created");
     }
 }

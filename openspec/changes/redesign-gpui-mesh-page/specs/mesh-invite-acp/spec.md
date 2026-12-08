@@ -116,21 +116,42 @@ When the runtime does not confirm in time that it dropped the left mesh's routes
 - **WHEN** a client leaves A
 - **THEN** the reply has `left: true` and `unconfirmed: true`, A stays left after a restart, and `querymt/mesh/left` is sent
 
+### Requirement: The leave reply says what this call did
+`left: false` SHALL mean that the call did not leave a mesh; a retry of the forgetting may still name `forgotten_peers`. `unconfirmed` SHALL report only the missing acknowledgement of the runtime: undoing a mesh the runtime holds without a saved membership may return it too, with no membership changed.
+
+#### Scenario: Leaving a left mesh again
+- **GIVEN** an agent that left mesh A, with a peer whose sharing could not be forgotten
+- **WHEN** a client leaves A again with `forget_peers: true`
+- **THEN** the reply has `left: false` and names the peer in `forgotten_peers`, and no `querymt/mesh/left` is sent
+
 ### Requirement: Leave can forget saved sharing
-`querymt/mesh/leave` SHALL accept `forget_peers: true`, which also removes the saved sharing of the peers that belong only to the left mesh and are not reachable another way, and SHALL name them in `forgotten_peers`. `querymt/capabilities` SHALL advertise this with `features.mesh_leave_forget`.
+`querymt/mesh/leave` SHALL accept `forget_peers: true`, which also removes the saved sharing of the peers that belong only to the left mesh and are not reachable another way, and SHALL name them in `forgotten_peers`. Membership SHALL be established from evidence of that mesh (the inviter, peers it admitted, peers named at admission or routed in its scope); a peer only an older saved peer list names keeps its sharing. `querymt/capabilities` SHALL advertise this with `features.mesh_leave_forget`.
 
 #### Scenario: Leave and forget sharing
 - **GIVEN** an agent that joined meshes A and B, with saved sharing for a peer only in A and for a peer in both
 - **WHEN** a client leaves A with `forget_peers: true`
 - **THEN** `forgotten_peers` names the peer only in A, its saved sharing is gone, and the peer in both keeps its sharing
 
-### Requirement: Forgetting is checked, reported and retried
-Whether a peer still belongs only to left meshes SHALL be decided in the same step as removing its sharing, so a join that lists it meanwhile keeps it. Peers whose sharing could not be removed SHALL be named in `failed_peers` (the leave itself stands), and leaving the same mesh again with `forget_peers: true` SHALL retry them.
+### Requirement: Forgetting is checked, reported and retried by the agent
+Whether a peer still belongs only to left meshes SHALL be decided in the same step as removing its sharing, so a join that lists it meanwhile keeps it. The intent to forget SHALL be saved with the leave, in the same write. Peers whose sharing could not be removed SHALL be named in `failed_peers` (the leave itself stands), and the agent SHALL retry them when it starts, until none is left; a rejoin of the mesh SHALL cancel the retry. Leaving the same mesh again with `forget_peers: true` SHALL retry them at once. No client state SHALL be needed for the retry.
 
 #### Scenario: Forgetting is retried
 - **GIVEN** an agent that left mesh A with `forget_peers: true`, and a peer only in A whose sharing could not be removed
-- **WHEN** a client leaves A again with `forget_peers: true`
-- **THEN** the reply has `left: false`, the peer's sharing is removed and named in `forgotten_peers`, and peers forgotten before are not named again
+- **WHEN** the agent starts again
+- **THEN** the peer's sharing is removed without a call from any client
+
+#### Scenario: A rejoin cancels the retry
+- **GIVEN** an agent that left mesh A with `forget_peers: true`, with a removal still to retry
+- **WHEN** the agent joins A again before it restarts
+- **THEN** the restart does not forget A's peers
+
+### Requirement: A route of the left mesh does not hold back forgetting
+A route of the left mesh itself SHALL NOT count as another way to reach a peer: a peer routed only through it (its teardown not applied yet) SHALL be forgotten with the leave.
+
+#### Scenario: The teardown is still pending
+- **GIVEN** an agent leaving mesh A with `forget_peers: true`, whose runtime has not yet dropped A's route to a peer only in A
+- **WHEN** the reply comes
+- **THEN** the peer's sharing is removed and named in `forgotten_peers`
 
 ### Requirement: Admission names only the mesh's members
 An admission answer SHALL name as `existing_peers` only the peers the admitting node knows through that mesh, and a joining node SHALL save as the mesh's peers only those and the inviter: never its other routed peers (LAN, other meshes).
@@ -138,4 +159,12 @@ An admission answer SHALL name as `existing_peers` only the peers the admitting 
 #### Scenario: A LAN peer is not a member
 - **GIVEN** a node that reaches a peer on the LAN and joins mesh A
 - **WHEN** the admission completes
-- **THEN** the LAN peer is not saved as a peer of A, and leaving A with `forget_peers: true` does not touch its sharing
+- **THEN** the LAN peer is not saved as a peer of A, and leaving A with `forget_peers: true` does not touch its sharing, nor that of a peer only an older saved peer list of A names
+
+### Requirement: Membership changes run to completion
+A join or leave SHALL run to completion once started, whether or not its caller keeps waiting, and SHALL hold the mesh's gate throughout, so no other join or leave of that mesh interleaves with it. Whether the agent is published in a mesh SHALL be read from the mesh runtime's registrations, not from a separate record, so a join of a mesh joined already publishes whatever is missing. When the inviter accepted an admission but the membership could not be saved, the accepted membership SHALL be kept (inactive) until the agent restarts, and a retry SHALL save it without asking the inviter again.
+
+#### Scenario: The save of an accepted admission fails
+- **GIVEN** an inviter that accepted a single-use invite, and a membership save that failed
+- **WHEN** the join is retried with the same invite before the agent restarts
+- **THEN** the membership is saved without a second admission request; after a restart the invite is used up, and a new invite is needed

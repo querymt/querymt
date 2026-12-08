@@ -156,10 +156,30 @@ pub struct MeshStateEntry {
     pub membership_token: Option<MembershipToken>,
     pub admitted_peers: BTreeMap<String, MembershipToken>,
     pub known_peers: BTreeMap<String, PeerEntry>,
+    /// The peers seen in this mesh itself: named at admission or routed in
+    /// its scope. Older state lacks it, and its `known_peers` may hold LAN
+    /// peers and members of other meshes, so only these (with the admitted
+    /// peers and the inviter) count as members when sharing is forgotten.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub member_peers: BTreeSet<String>,
+    /// A left mesh whose members' saved sharing is still to be forgotten:
+    /// saved with the leave, cleared once forgotten or by a rejoin, and
+    /// retried when the agent starts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forget_pending: bool,
     pub invite_ids: Vec<String>,
     pub created_at: u64,
     pub updated_at: u64,
     pub last_connected: Option<u64>,
+}
+
+/// An admission the inviter accepted whose membership could not be saved:
+/// kept in memory so a retry saves it without spending the invite again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingAdmission {
+    pub token: MembershipToken,
+    pub name: Option<String>,
+    pub known_peers: Vec<PeerEntry>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -196,6 +216,8 @@ pub struct MeshStateStore {
     changes: broadcast::Sender<PolicyChange>,
     peer_changes: Mutex<HashMap<PeerGrantKey, broadcast::Sender<PolicyChange>>>,
     usage_changes: broadcast::Sender<PeerGrantKey>,
+    /// Accepted admissions whose save failed, by mesh ID (never saved).
+    pending_admissions: HashMap<String, PendingAdmission>,
 }
 
 impl MeshStateStore {
@@ -213,6 +235,7 @@ impl MeshStateStore {
             changes: broadcast::channel(64).0,
             peer_changes: Mutex::default(),
             usage_changes: broadcast::channel(64).0,
+            pending_admissions: HashMap::new(),
         }
     }
 
@@ -342,6 +365,8 @@ impl MeshStateStore {
                 membership_token: None,
                 admitted_peers: BTreeMap::new(),
                 known_peers: BTreeMap::new(),
+                member_peers: BTreeSet::new(),
+                forget_pending: false,
                 invite_ids: Vec::new(),
                 created_at: now,
                 updated_at: now,
@@ -364,7 +389,45 @@ impl MeshStateStore {
 
     /// Record admission to a mesh; `name` is the mesh name the invite carried
     /// (kept when the mesh already has one).
+    ///
+    /// When the save fails the membership stays as it was (not active), and
+    /// the accepted admission is kept in memory ([`Self::pending_admission`])
+    /// so a retry saves it without asking the inviter again.
     pub fn upsert_joined_mesh(
+        &mut self,
+        token: MembershipToken,
+        name: Option<String>,
+        known_peers: Vec<PeerEntry>,
+    ) -> Result<(), InviteError> {
+        let mesh_id = token.mesh_id.clone();
+        let pending = PendingAdmission {
+            token: token.clone(),
+            name: name.clone(),
+            known_peers: known_peers.clone(),
+        };
+        let result = self.write_joined_mesh(token, name, known_peers);
+        match &result {
+            Ok(()) => {
+                self.pending_admissions.remove(&mesh_id);
+            }
+            Err(_) => {
+                self.pending_admissions.insert(mesh_id, pending);
+            }
+        }
+        result
+    }
+
+    /// The accepted admission to `mesh_id` whose save failed, if any.
+    pub fn pending_admission(&self, mesh_id: &str) -> Option<&PendingAdmission> {
+        self.pending_admissions.get(mesh_id)
+    }
+
+    /// Drop the accepted admission to `mesh_id` kept for a retry.
+    pub fn discard_pending_admission(&mut self, mesh_id: &str) {
+        self.pending_admissions.remove(mesh_id);
+    }
+
+    fn write_joined_mesh(
         &mut self,
         token: MembershipToken,
         name: Option<String>,
@@ -385,6 +448,8 @@ impl MeshStateStore {
                 membership_token: None,
                 admitted_peers: BTreeMap::new(),
                 known_peers: BTreeMap::new(),
+                member_peers: BTreeSet::new(),
+                forget_pending: false,
                 invite_ids: Vec::new(),
                 created_at: now,
                 updated_at: now,
@@ -392,6 +457,7 @@ impl MeshStateStore {
             });
         entry.role = entry.role.merge(MeshLocalRole::Member);
         entry.status = MeshStatus::Active;
+        entry.forget_pending = false;
         if entry.name.is_none() {
             entry.name = name;
         }
@@ -399,6 +465,7 @@ impl MeshStateStore {
         entry.last_connected = Some(now);
         entry.updated_at = now;
         for peer in known_peers {
+            entry.member_peers.insert(peer.peer_id.clone());
             entry.known_peers.insert(peer.peer_id.clone(), peer);
         }
         self.save_or_restore(&mesh_id, previous)
@@ -443,6 +510,8 @@ impl MeshStateStore {
                 membership_token: None,
                 admitted_peers: BTreeMap::new(),
                 known_peers: BTreeMap::new(),
+                member_peers: BTreeSet::new(),
+                forget_pending: false,
                 invite_ids: Vec::new(),
                 created_at: now,
                 updated_at: now,
@@ -473,11 +542,33 @@ impl MeshStateStore {
         self.save_or_restore(mesh_id, previous)
     }
 
+    /// Add `peers`, seen in `mesh_id` itself (named by its inviter or routed
+    /// in its scope), to its known peers and record them as its members.
+    /// Peers known before stay, so offline members remain reconnect targets.
+    pub fn record_member_peers(
+        &mut self,
+        mesh_id: &str,
+        peers: Vec<PeerEntry>,
+    ) -> Result<(), InviteError> {
+        let Some(entry) = self.state.meshes.get_mut(mesh_id) else {
+            return Ok(());
+        };
+        let previous = Some(entry.clone());
+        for peer in peers {
+            entry.member_peers.insert(peer.peer_id.clone());
+            entry.known_peers.insert(peer.peer_id.clone(), peer);
+        }
+        entry.updated_at = now_secs();
+        entry.last_connected = Some(now_secs());
+        self.save_or_restore(mesh_id, previous)
+    }
+
     pub fn remove_known_peer(&mut self, mesh_id: &str, peer_id: &str) -> Result<bool, InviteError> {
         let Some(entry) = self.state.meshes.get_mut(mesh_id) else {
             return Ok(false);
         };
         let removed = entry.known_peers.remove(peer_id).is_some();
+        entry.member_peers.remove(peer_id);
         if removed {
             entry.updated_at = now_secs();
             self.save()?;
@@ -531,20 +622,52 @@ impl MeshStateStore {
     }
 
     pub fn mark_left(&mut self, mesh_id: &str) -> Result<bool, InviteError> {
+        self.mark_left_forgetting(mesh_id, false)
+    }
+
+    /// [`Self::mark_left`], saving in the same write whether the members'
+    /// sharing is to be forgotten ([`MeshStateEntry::forget_pending`]).
+    pub fn mark_left_forgetting(
+        &mut self,
+        mesh_id: &str,
+        forget_peers: bool,
+    ) -> Result<bool, InviteError> {
         let Some(entry) = self.state.meshes.get_mut(mesh_id) else {
             return Ok(false);
         };
-        let previous = (entry.status, entry.updated_at);
+        let previous = Some(entry.clone());
         entry.status = MeshStatus::Left;
+        entry.forget_pending = forget_peers;
         entry.updated_at = now_secs();
-        if let Err(error) = self.save() {
-            // Keep memory and disk in step so the caller can retry.
-            if let Some(entry) = self.state.meshes.get_mut(mesh_id) {
-                (entry.status, entry.updated_at) = previous;
-            }
-            return Err(error);
-        }
+        // Keep memory and disk in step so the caller can retry.
+        self.save_or_restore(mesh_id, previous)?;
         Ok(true)
+    }
+
+    /// Record whether the sharing of left mesh `mesh_id`'s members is still
+    /// to be forgotten. Saves only on a change; an active mesh is never
+    /// marked.
+    pub fn set_forget_pending(&mut self, mesh_id: &str, pending: bool) -> Result<(), InviteError> {
+        let Some(entry) = self.state.meshes.get_mut(mesh_id) else {
+            return Ok(());
+        };
+        let pending = pending && entry.status != MeshStatus::Active;
+        if entry.forget_pending == pending {
+            return Ok(());
+        }
+        let previous = Some(entry.clone());
+        entry.forget_pending = pending;
+        self.save_or_restore(mesh_id, previous)
+    }
+
+    /// Left meshes whose members' sharing is still to be forgotten.
+    pub fn forget_pending_mesh_ids(&self) -> Vec<String> {
+        self.state
+            .meshes
+            .values()
+            .filter(|entry| entry.forget_pending && entry.status != MeshStatus::Active)
+            .map(|entry| entry.mesh_id.clone())
+            .collect()
     }
 
     /// Every peer this node knows through `mesh_id`: peers seen in it, peers
@@ -554,6 +677,7 @@ impl MeshStateStore {
             return BTreeSet::new();
         };
         let mut peers: BTreeSet<String> = entry.known_peers.keys().cloned().collect();
+        peers.extend(entry.member_peers.iter().cloned());
         peers.extend(entry.admitted_peers.keys().cloned());
         if let Some(token) = &entry.membership_token {
             peers.insert(token.admitted_by.clone());
@@ -563,9 +687,27 @@ impl MeshStateStore {
         peers
     }
 
-    /// Peers of `mesh_id` that belong to no other active mesh.
+    /// The peers known to be members of `mesh_id` itself: those recorded as
+    /// seen in it, the peers it admitted as host, and the inviter. Unlike
+    /// [`Self::mesh_peer_ids`] this leaves out `known_peers` entries saved
+    /// by older versions, which may be LAN peers or members of other meshes.
+    pub fn member_peer_ids(&self, mesh_id: &str) -> BTreeSet<String> {
+        let Some(entry) = self.state.meshes.get(mesh_id) else {
+            return BTreeSet::new();
+        };
+        let mut peers = entry.member_peers.clone();
+        peers.extend(entry.admitted_peers.keys().cloned());
+        if let Some(token) = &entry.membership_token {
+            peers.insert(token.admitted_by.clone());
+            peers.remove(&token.peer_id);
+        }
+        peers
+    }
+
+    /// Confirmed members of `mesh_id` ([`Self::member_peer_ids`]) that no
+    /// other active mesh lists (by any evidence, old entries included).
     pub fn peers_only_in(&self, mesh_id: &str) -> BTreeSet<String> {
-        let mut peers = self.mesh_peer_ids(mesh_id);
+        let mut peers = self.member_peer_ids(mesh_id);
         for other in self.active_mesh_ids() {
             if other != mesh_id {
                 for peer in self.mesh_peer_ids(&other) {
@@ -590,6 +732,24 @@ impl MeshStateStore {
             in_inactive = true;
         }
         in_inactive
+    }
+
+    /// Whether the saved sharing of `peer_id` may be forgotten after a leave:
+    /// no active mesh lists it, and a mesh this node left confirms it as a
+    /// member ([`Self::member_peer_ids`]). A peer only an older `known_peers`
+    /// list names (perhaps a LAN peer) keeps its sharing.
+    pub fn is_forgettable_left_mesh_peer(&self, peer_id: &str) -> bool {
+        let mut confirmed = false;
+        for entry in self.state.meshes.values() {
+            if entry.status == MeshStatus::Active {
+                if self.mesh_peer_ids(&entry.mesh_id).contains(peer_id) {
+                    return false;
+                }
+            } else if self.member_peer_ids(&entry.mesh_id).contains(peer_id) {
+                confirmed = true;
+            }
+        }
+        confirmed
     }
 
     pub fn mesh_ids_for_host(&self, host_peer_id: &str) -> Vec<String> {
@@ -918,7 +1078,7 @@ impl GrantStore for MeshAccessStore {
 
     async fn forget_left_mesh_peer(&self, key: &PeerGrantKey) -> Result<bool, GrantStoreError> {
         self.forget_peer_where(key, |mesh, key| {
-            mesh.is_left_mesh_peer(&key.peer.as_peer_id().to_string())
+            mesh.is_forgettable_left_mesh_peer(&key.peer.to_string())
         })
         .await
     }
@@ -1479,7 +1639,7 @@ mod tests {
     #[tokio::test]
     async fn only_a_peer_of_left_meshes_alone_is_forgotten_on_leave() {
         let key = grant_key();
-        let peer = key.peer.as_peer_id().to_string();
+        let peer = key.peer.to_string();
         let owner = MeshStateStore::in_memory();
         let access = MeshAccessStore::new(Arc::clone(&owner));
         access
@@ -1516,6 +1676,50 @@ mod tests {
         assert!(access.managed_peers(&key.host).await.unwrap().is_empty());
     }
 
+    /// Older versions saved every routed peer (LAN ones too) in each mesh's
+    /// `known_peers`: such an entry establishes no membership, so its
+    /// sharing is not forgotten when the mesh is left.
+    #[test]
+    fn only_confirmed_members_of_a_left_mesh_are_forgettable() {
+        let mut store = MeshStateStore::new_with(MeshState::default(), None);
+        let mesh_id = "inviter-a:a";
+        store
+            .upsert_joined_mesh(
+                MembershipToken {
+                    admitted_by: "inviter-a".into(),
+                    ..sample_token(mesh_id, "me", "invite-a")
+                },
+                None,
+                vec![sample_peer("named", "/p2p/named")],
+            )
+            .unwrap();
+        store
+            .record_member_peers(mesh_id, vec![sample_peer("routed", "/p2p/routed")])
+            .unwrap();
+        let mut known = store.known_peers_for_mesh(mesh_id);
+        known.push(sample_peer("legacy-lan", "/p2p/legacy-lan"));
+        store.update_known_peers(mesh_id, known).unwrap();
+
+        let candidates: Vec<_> = store.peers_only_in(mesh_id).into_iter().collect();
+        assert_eq!(candidates, ["inviter-a", "named", "routed"]);
+        assert!(store.mesh_peer_ids(mesh_id).contains("legacy-lan"));
+        assert!(store.mark_left(mesh_id).unwrap());
+        for peer in ["inviter-a", "named", "routed"] {
+            assert!(store.is_forgettable_left_mesh_peer(peer), "{peer}");
+        }
+        assert!(!store.is_forgettable_left_mesh_peer("legacy-lan"));
+        assert!(!store.is_forgettable_left_mesh_peer("never-seen"));
+
+        // The saved field round-trips, and older state without it loads.
+        let json = serde_json::to_value(store.get(mesh_id).unwrap()).unwrap();
+        let mut old = json.clone();
+        old.as_object_mut().unwrap().remove("member_peers");
+        let old: MeshStateEntry = serde_json::from_value(old).unwrap();
+        assert!(old.member_peers.is_empty());
+        let new: MeshStateEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(&new, store.get(mesh_id).unwrap());
+    }
+
     #[test]
     fn a_failed_save_leaves_no_membership_in_memory() {
         let dir = tempdir().unwrap();
@@ -1537,6 +1741,21 @@ mod tests {
         );
         assert!(store.get(mesh_id).is_none(), "no new entry stays behind");
         assert!(store.active_mesh_ids().is_empty());
+        // The accepted admission is kept for a retry, inactive.
+        let pending = store.pending_admission(mesh_id).unwrap().clone();
+        assert_eq!(pending.token.invite_id, "invite-a");
+        assert_eq!(
+            pending.known_peers,
+            vec![sample_peer("peer-a", "/p2p/peer-a")]
+        );
+        // Once saves work again the retry saves that same token.
+        store.path = Some(dir.path().join("mesh_state.json"));
+        store
+            .upsert_joined_mesh(pending.token, pending.name, pending.known_peers)
+            .unwrap();
+        assert!(store.pending_admission(mesh_id).is_none());
+        assert_eq!(store.active_mesh_ids(), vec![mesh_id.to_string()]);
+        assert!(store.member_peer_ids(mesh_id).contains("peer-a"));
 
         // A saved left membership stays left when re-joining fails to save.
         let mut source = MeshStateStore::new_with(MeshState::default(), None);

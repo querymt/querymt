@@ -154,8 +154,11 @@ pub struct LocalAgentHandle {
     #[cfg(feature = "remote")]
     local_mesh_node_name: StdMutex<Option<String>>,
 
+    /// The identity file the mesh is configured with (`None`: the default
+    /// identity), known even while the mesh is off, so its saved state can
+    /// be read from the file a start would use.
     #[cfg(feature = "remote")]
-    published_mesh_scopes: StdMutex<std::collections::HashSet<crate::agent::remote::MeshScopeId>>,
+    mesh_identity_file: StdMutex<Option<std::path::PathBuf>>,
 
     #[cfg(feature = "remote")]
     pub remote_node_cache: Arc<RemoteNodeMetadataCache>,

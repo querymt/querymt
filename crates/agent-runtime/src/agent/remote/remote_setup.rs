@@ -5,7 +5,10 @@
 //!
 //! All functionality is feature-gated behind `#[cfg(feature = "remote")]`.
 
-use crate::agent::remote::scope::{scoped_node_manager, scoped_node_manager_for_peer};
+use crate::agent::remote::scope::{
+    scoped_node_manager, scoped_node_manager_for_peer, scoped_provider_catalog,
+    scoped_provider_host,
+};
 use crate::config::RemoteAgentConfig;
 use crate::delegation::AgentInfo;
 use crate::delegation::roster::{AgentId, Member, MemberAgent, MemberOrigin, RemoteMember};
@@ -19,6 +22,25 @@ use std::sync::Arc;
 pub struct LocalMeshActorRefs {
     pub node_manager: kameo::actor::ActorRef<crate::agent::remote::RemoteNodeManager>,
     pub provider_share: ProviderShare,
+}
+
+/// Whether the local mesh actors are published under `scope`, read from the
+/// mesh's own registrations: a leave's teardown withdraws them, so there is
+/// no separate record to keep in step.
+#[cfg(feature = "remote")]
+pub(crate) fn local_mesh_actors_published(
+    mesh: &crate::agent::remote::MeshHandle,
+    scope: &crate::agent::remote::scope::MeshScopeId,
+) -> bool {
+    let peer_id = mesh.peer_id();
+    [
+        scoped_node_manager(scope),
+        scoped_node_manager_for_peer(scope, peer_id),
+        scoped_provider_host(scope, peer_id),
+        scoped_provider_catalog(scope, peer_id),
+    ]
+    .iter()
+    .all(|name| mesh.has_re_register_fn(name))
 }
 
 #[cfg(feature = "remote")]
@@ -71,6 +93,22 @@ pub async fn spawn_and_register_local_mesh_actors_with_name(
     mesh: &crate::agent::remote::MeshHandle,
     node_name: Option<String>,
 ) -> LocalMeshActorRefs {
+    let actor_refs = spawn_local_mesh_actors_with_name(handle, mesh, node_name).await;
+    let runtime = MeshRuntimeHandle::from(mesh.clone());
+    for scope in runtime.active_scopes() {
+        register_local_mesh_actor_scope(mesh, &actor_refs, &scope).await;
+    }
+    actor_refs
+}
+
+/// Spawn the local mesh-facing actors without publishing them in any scope:
+/// the agent publishes each scope under that mesh's gate.
+#[cfg(feature = "remote")]
+pub(crate) async fn spawn_local_mesh_actors_with_name(
+    handle: &crate::agent::LocalAgentHandle,
+    mesh: &crate::agent::remote::MeshHandle,
+    node_name: Option<String>,
+) -> LocalMeshActorRefs {
     let _ = handle.model_inventory.ensure_local_refresh().await;
     use crate::agent::remote::RemoteNodeManager;
     use kameo::actor::Spawn;
@@ -107,17 +145,10 @@ pub async fn spawn_and_register_local_mesh_actors_with_name(
         mesh.peer_id().to_string(),
         node_name,
     );
-    let actor_refs = LocalMeshActorRefs {
+    LocalMeshActorRefs {
         node_manager: node_manager_ref,
         provider_share: ProviderShare::new(provider_backend, Arc::new(catalog)),
-    };
-
-    let runtime = MeshRuntimeHandle::from(mesh.clone());
-    for scope in runtime.active_scopes() {
-        register_local_mesh_actor_scope(mesh, &actor_refs, &scope).await;
     }
-
-    actor_refs
 }
 
 /// Builds the members for `[[remote_agents]]` without contacting any peer: a

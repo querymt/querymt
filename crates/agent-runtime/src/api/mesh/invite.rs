@@ -4,10 +4,13 @@ use anyhow::{Result, anyhow};
 
 use crate::agent::remote::MeshScopeId;
 
+use crate::agent::remote::admission::{AdmissionError, AdmissionSave, settle_admission_save};
+
 /// Undoes the early scope join of an admission that does not end in a saved
-/// membership: it was refused, failed, timed out, or its task was dropped.
-/// Without it the mesh stays listed as joined, and its inviter stays a
-/// reconnect target, until the agent restarts.
+/// membership: it was refused, failed or timed out. Without it the mesh stays
+/// listed as joined, and its inviter stays a reconnect target, until the
+/// agent restarts. The agent runs admissions in a task of their own, so a
+/// guard is not dropped while a save is still in flight.
 struct ScopeJoinGuard {
     mesh: Option<crate::agent::remote::MeshHandle>,
     mesh_id: String,
@@ -37,6 +40,10 @@ impl Drop for ScopeJoinGuard {
             mesh.abort_iroh_scope_join(&self.mesh_id);
         }
     }
+}
+
+async fn save_admission(save: AdmissionSave) -> Result<(), AdmissionError> {
+    settle_admission_save(save.await)
 }
 
 pub(crate) async fn admit_via_invite_on_runtime(
@@ -95,6 +102,34 @@ pub(crate) async fn admit_via_invite_on_runtime(
         mesh_id: mesh_id.clone(),
     };
 
+    // The inviter accepted an earlier attempt whose save failed: save that
+    // membership now, without asking the inviter again (a second request
+    // would spend another use of the invite, or be refused when it is used
+    // up).
+    if let Some(pending) = pending_admission(&mesh_state, &mesh_id, mesh) {
+        let peers = peer_ids_from_strings(
+            &pending
+                .known_peers
+                .iter()
+                .map(|peer| peer.peer_id.clone())
+                .collect::<Vec<_>>(),
+        );
+        let guard = (!was_member).then(|| ScopeJoinGuard::arm(mesh, &mesh_id));
+        mesh.join_iroh_scope(&mesh_id, peers);
+        let save = crate::agent::remote::admission::spawn_persist_admission(
+            mesh_state.clone(),
+            mesh_id.clone(),
+            pending.name,
+            Some(pending.token),
+            pending.known_peers,
+        );
+        save_admission(save).await?;
+        if let Some(guard) = guard {
+            guard.disarm();
+        }
+        return Ok(());
+    }
+
     // Join the target scope early so admission requests can reuse any peers we
     // already know about for the mesh, even before membership is confirmed.
     // The guard takes it back if admission does not end in a saved membership.
@@ -139,14 +174,14 @@ pub(crate) async fn admit_via_invite_on_runtime(
                 &existing_peers,
             );
             let admitted_peer_ids = peer_ids_from_strings(&existing_peers);
-            crate::agent::remote::admission::persist_admission(
+            let save = crate::agent::remote::admission::spawn_persist_admission(
                 mesh_state.clone(),
                 mesh_id.clone(),
                 invite.grant.mesh_name.clone(),
                 Some(membership_token),
                 known_peers,
-            )
-            .await?;
+            );
+            save_admission(save).await?;
             mesh.join_iroh_scope(&mesh_id, admitted_peer_ids);
         }
         AdmissionResponse::Readmitted { existing_peers } => {
@@ -157,14 +192,14 @@ pub(crate) async fn admit_via_invite_on_runtime(
                 &existing_peers,
             );
             let admitted_peer_ids = peer_ids_from_strings(&existing_peers);
-            crate::agent::remote::admission::persist_admission(
+            let save = crate::agent::remote::admission::spawn_persist_admission(
                 mesh_state.clone(),
                 mesh_id.clone(),
                 invite.grant.mesh_name.clone(),
                 None,
                 known_peers,
-            )
-            .await?;
+            );
+            save_admission(save).await?;
             mesh.join_iroh_scope(&mesh_id, admitted_peer_ids);
         }
         AdmissionResponse::Rejected { reason } => {
@@ -177,6 +212,23 @@ pub(crate) async fn admit_via_invite_on_runtime(
         guard.disarm();
     }
     Ok(())
+}
+
+/// The accepted admission to `mesh_id` kept after its save failed, when it
+/// is still usable: issued to this node and not expired (an expired one is
+/// dropped, and the invite is asked again).
+fn pending_admission(
+    mesh_state: &std::sync::Arc<parking_lot::RwLock<querymt_remote::MeshStateStore>>,
+    mesh_id: &str,
+    mesh: &crate::agent::remote::MeshHandle,
+) -> Option<querymt_remote::PendingAdmission> {
+    let local = mesh.peer_id().to_string();
+    let pending = mesh_state.read().pending_admission(mesh_id).cloned()?;
+    if pending.token.peer_id == local && !pending.token.is_expired() {
+        return Some(pending);
+    }
+    mesh_state.write().discard_pending_admission(mesh_id);
+    None
 }
 
 fn peer_ids_from_strings(existing_peers: &[String]) -> Vec<libp2p::PeerId> {

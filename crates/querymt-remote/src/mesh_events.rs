@@ -225,14 +225,9 @@ pub(crate) fn refresh_mesh_state_known_peers(
         let mut store = ms.write();
         for (mesh_id, peers) in peers_by_scope {
             // Keep offline members as reconnect targets, without importing LAN peers
-            // or peers from other scopes into this mesh.
-            let mut merged: HashMap<_, _> = store
-                .known_peers_for_mesh(&mesh_id)
-                .into_iter()
-                .map(|peer| (peer.peer_id.clone(), peer))
-                .collect();
-            merged.extend(peers.into_iter().map(|peer| (peer.peer_id.clone(), peer)));
-            if let Err(error) = store.update_known_peers(&mesh_id, merged.into_values().collect()) {
+            // or peers from other scopes into this mesh. Routed in its scope,
+            // these peers are confirmed members of it.
+            if let Err(error) = store.record_member_peers(&mesh_id, peers) {
                 log::warn!("Failed to persist peers for mesh {mesh_id}: {error}");
             }
         }

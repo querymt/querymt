@@ -183,6 +183,47 @@ mod tests {
         assert!(runtime_config_from_spec(MeshSpec::Toml(Box::new(invalid))).is_err());
     }
 
+    /// A configured mesh joined by invite has the ID its membership is saved
+    /// under, also when it is named, so leaving it reaches the configured
+    /// scope (and its inviter) too.
+    #[test]
+    fn a_configured_invite_scope_has_its_membership_id() {
+        let inviter = libp2p::identity::Keypair::generate_ed25519();
+        let dir = tempfile::tempdir().unwrap();
+        let invite =
+            querymt_remote::invite::InviteStore::load_or_create(&dir.path().join("i.json"))
+                .unwrap()
+                .create_invite(
+                    &inviter,
+                    &inviter.public().to_peer_id().to_string(),
+                    Some("studio".into()),
+                    Some(3600),
+                    1,
+                    Default::default(),
+                )
+                .unwrap();
+        let cfg: MeshTomlConfig = toml::from_str(&format!(
+            "enabled = true\n[[iroh]]\nenabled = true\nname = 'studio'\ninvite = '{}'\n",
+            invite.encode()
+        ))
+        .unwrap();
+        let runtime = runtime_config_from_spec(MeshSpec::Toml(Box::new(cfg))).unwrap();
+        assert_eq!(
+            runtime.iroh_scopes[0].mesh_id,
+            querymt_remote::invite::mesh_id_for(
+                &invite.grant.inviter_peer_id,
+                invite.grant.mesh_name.as_deref()
+            )
+        );
+        assert_eq!(runtime.iroh_scopes[0].name.as_deref(), Some("studio"));
+
+        // Without an invite, the name stays the ID.
+        let cfg: MeshTomlConfig =
+            toml::from_str("enabled = true\n[[iroh]]\nenabled = true\nname = 'studio'\n").unwrap();
+        let runtime = runtime_config_from_spec(MeshSpec::Toml(Box::new(cfg))).unwrap();
+        assert_eq!(runtime.iroh_scopes[0].mesh_id, "studio");
+    }
+
     #[test]
     fn iroh_gso_defaults_on_for_api_modes() {
         for spec in [MeshSpec::Lan, MeshSpec::Iroh, MeshSpec::Hybrid] {

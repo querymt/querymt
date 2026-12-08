@@ -56,17 +56,17 @@ pub fn from_toml_config(
             if !iroh_entry.enabled {
                 continue;
             }
-            let mesh_id = if let Some(name) = iroh_entry.name.clone() {
-                name
-            } else if let Some(invite) = iroh_entry.invite.as_ref() {
+            // A scope joined by invite has the ID its admission saves the
+            // membership under, so a leave of that mesh reaches this scope too.
+            let mesh_id = if let Some(invite) = iroh_entry.invite.as_ref() {
                 let invite_grant = crate::agent::remote::invite::SignedInviteGrant::decode(invite)
-                    .map_err(|e| {
-                        anyhow::anyhow!("invalid Iroh invite for enabled scope without a name: {e}")
-                    })?;
+                    .map_err(|e| anyhow::anyhow!("invalid Iroh invite for enabled scope: {e}"))?;
                 crate::agent::remote::invite::mesh_id_for(
                     &invite_grant.grant.inviter_peer_id,
                     invite_grant.grant.mesh_name.as_deref(),
                 )
+            } else if let Some(name) = iroh_entry.name.clone() {
+                name
             } else {
                 anyhow::bail!(
                     "enabled Iroh scope requires either 'name' or a valid 'invite' so mesh_id is stable"

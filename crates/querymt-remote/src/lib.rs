@@ -63,6 +63,8 @@ pub use iroh_diagnostics::{
     IrohTransportDiagnostics,
 };
 #[cfg(feature = "kameo-mesh")]
+pub use mesh_bootstrap::mesh_state_path;
+#[cfg(feature = "kameo-mesh")]
 pub use mesh_client::{
     KameoMeshClientTransport, MeshChatProvider, find_provider_on_mesh,
     release_session_stream_receivers, session_stream_receiver_count,
@@ -71,7 +73,9 @@ pub use mesh_config::{MeshError, MeshTransportMode};
 #[cfg(feature = "kameo-mesh")]
 pub use mesh_events::{MeshEvent, PeerEvent};
 #[cfg(feature = "kameo-mesh")]
-pub use mesh_handle::{MeshEgress, MeshHandle, ReRegisterFn, RemoteLookupError, ScopeTeardown};
+pub use mesh_handle::{
+    MeshEgress, MeshHandle, PendingTeardown, ReRegisterFn, RemoteLookupError, ScopeTeardown,
+};
 #[cfg(feature = "kameo-mesh")]
 pub use mesh_routes::{MeshRoute, RouteTable};
 #[cfg(feature = "kameo-mesh")]
@@ -81,7 +85,7 @@ pub use mesh_runtime_config::{
 };
 pub use mesh_state::{
     MeshAccessStore, MeshLocalRole, MeshState, MeshStateEntry, MeshStateStore, MeshStatus,
-    default_mesh_state_path,
+    PendingAdmission, default_mesh_state_path,
 };
 pub use names::{NODE_MANAGER, event_relay, node_manager_for_peer, provider_host, session};
 pub use node_id::NodeId;

@@ -172,7 +172,7 @@ impl LocalAgentHandle {
             #[cfg(feature = "remote")]
             local_mesh_node_name: StdMutex::new(None),
             #[cfg(feature = "remote")]
-            published_mesh_scopes: StdMutex::new(std::collections::HashSet::new()),
+            mesh_identity_file: StdMutex::new(None),
             #[cfg(feature = "remote")]
             remote_node_cache: Arc::new(RemoteNodeMetadataCache::new()),
             #[cfg(feature = "remote")]

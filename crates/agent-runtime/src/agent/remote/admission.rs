@@ -318,6 +318,7 @@ where
 
 /// Persist admission on the runtime-owned store without reloading or replacing its path.
 /// `mesh_name` is the invite's, saved with a new membership.
+#[cfg(test)]
 pub(crate) async fn persist_admission(
     store: std::sync::Arc<parking_lot::RwLock<querymt_remote::MeshStateStore>>,
     mesh_id: String,
@@ -325,23 +326,40 @@ pub(crate) async fn persist_admission(
     token: Option<querymt_remote::MembershipToken>,
     peers: Vec<PeerEntry>,
 ) -> Result<(), AdmissionError> {
+    settle_admission_save(spawn_persist_admission(store, mesh_id, mesh_name, token, peers).await)
+}
+
+/// The blocking save of an admission, as a task that runs to its end even
+/// when nobody awaits it (see [`persist_admission`]).
+pub(crate) type AdmissionSave = tokio::task::JoinHandle<Result<(), AdmissionError>>;
+
+/// Start saving an admission. The save commits whether or not the returned
+/// task is awaited, so a caller that may be cancelled keeps the handle to
+/// learn how it ended.
+pub(crate) fn spawn_persist_admission(
+    store: std::sync::Arc<parking_lot::RwLock<querymt_remote::MeshStateStore>>,
+    mesh_id: String,
+    mesh_name: Option<String>,
+    token: Option<querymt_remote::MembershipToken>,
+    peers: Vec<PeerEntry>,
+) -> AdmissionSave {
     tokio::task::spawn_blocking(move || {
         let mut store = store.write();
         if let Some(token) = token {
             store.upsert_joined_mesh(token, mesh_name, peers)
         } else {
-            let mut merged: std::collections::HashMap<_, _> = store
-                .known_peers_for_mesh(&mesh_id)
-                .into_iter()
-                .map(|peer| (peer.peer_id.clone(), peer))
-                .collect();
-            merged.extend(peers.into_iter().map(|peer| (peer.peer_id.clone(), peer)));
-            store.update_known_peers(&mesh_id, merged.into_values().collect())
+            // Named by the mesh's inviter: confirmed members of the mesh.
+            store.record_member_peers(&mesh_id, peers)
         }
         .map_err(|error| AdmissionError::Persistence(error.to_string()))
     })
-    .await
-    .map_err(|error| AdmissionError::Persistence(error.to_string()))?
+}
+
+/// How an admission save ended, a lost task counting as a failed save.
+pub(crate) fn settle_admission_save(
+    result: Result<Result<(), AdmissionError>, tokio::task::JoinError>,
+) -> Result<(), AdmissionError> {
+    result.map_err(|error| AdmissionError::Persistence(error.to_string()))?
 }
 
 pub(crate) fn admission_candidates(

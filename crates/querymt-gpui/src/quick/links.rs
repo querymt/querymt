@@ -28,11 +28,36 @@ pub(crate) fn submit(link: String) {
     }
 }
 
-/// Send `link` without blocking; keep it in `held` when the queue is full.
-/// A closed queue means the app is quitting: the link goes with it.
+/// Hand a link that arrived over the instance socket to the app on
+/// `signals`, without blocking: kept with the other waiting links when the
+/// queue is full, so it is offered with the next signal instead of dropped.
+pub(crate) fn forward(signals: &Sender<Signal>, link: String) {
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    send_or_hold(signals, link, &mut held);
+}
+
+/// Send `link` without blocking, after the links already waiting in `held`
+/// so they arrive in order; what the full queue does not take waits in
+/// `held`. A closed queue means the app is quitting: the links go with it.
 fn send_or_hold(signals: &Sender<Signal>, link: String, held: &mut Vec<String>) {
-    if let Err(TrySendError::Full(Signal::Join(link))) = signals.try_send(Signal::Join(link)) {
-        held.push(link);
+    held.push(link);
+    deliver(signals, held);
+}
+
+/// Send the waiting links, oldest first, until the queue is full.
+fn deliver(signals: &Sender<Signal>, held: &mut Vec<String>) {
+    while !held.is_empty() {
+        match signals.try_send(Signal::Join(held.remove(0))) {
+            Ok(()) => {}
+            Err(TrySendError::Full(Signal::Join(link))) => {
+                held.insert(0, link);
+                return;
+            }
+            Err(_) => {
+                held.clear();
+                return;
+            }
+        }
     }
 }
 
@@ -49,9 +74,7 @@ pub(crate) fn take_held() -> Vec<String> {
 pub(crate) fn attach(signals: Sender<Signal>) {
     let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
     let _ = SENDER.set(signals.clone());
-    for link in std::mem::take(&mut *held) {
-        send_or_hold(&signals, link, &mut held);
-    }
+    deliver(&signals, &mut held);
 }
 
 /// `link` as it may be logged: scheme and path prefix, never the token.
@@ -74,7 +97,37 @@ pub(crate) fn redacted(link: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Signal, redacted, send_or_hold};
+    use super::{HELD, Signal, forward, redacted, send_or_hold};
+
+    #[test]
+    fn a_link_forwarded_by_a_later_instance_to_a_full_queue_waits() {
+        let (signals, requests) = async_channel::bounded(1);
+        signals.try_send(Signal::TogglePanel).unwrap();
+        forward(&signals, "qmt://mesh/join/A".into());
+        let held = std::mem::take(&mut *HELD.lock().unwrap());
+        assert_eq!(
+            held,
+            vec!["qmt://mesh/join/A".to_owned()],
+            "kept, not dropped"
+        );
+        assert!(matches!(requests.try_recv(), Ok(Signal::TogglePanel)));
+    }
+
+    /// A link that arrives while older ones wait goes after them.
+    #[test]
+    fn waiting_links_keep_their_order() {
+        let (signals, requests) = async_channel::bounded(1);
+        signals.try_send(Signal::TogglePanel).unwrap();
+        let mut held = Vec::new();
+        send_or_hold(&signals, "qmt://mesh/join/A".into(), &mut held);
+        assert!(matches!(requests.try_recv(), Ok(Signal::TogglePanel)));
+        send_or_hold(&signals, "qmt://mesh/join/B".into(), &mut held);
+        assert!(
+            matches!(requests.try_recv(), Ok(Signal::Join(link)) if link == "qmt://mesh/join/A"),
+            "the older link first"
+        );
+        assert_eq!(held, vec!["qmt://mesh/join/B".to_owned()]);
+    }
 
     #[test]
     fn a_link_that_finds_the_queue_full_waits() {
@@ -94,7 +147,7 @@ mod tests {
         // A closed queue (the app quits) takes nothing more.
         drop(requests);
         send_or_hold(&signals, "qmt://mesh/join/C".into(), &mut held);
-        assert_eq!(held.len(), 1);
+        assert!(held.is_empty());
     }
 
     #[test]

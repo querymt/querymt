@@ -159,9 +159,14 @@ pub(crate) fn listen(endpoint: &Endpoint, signals: Sender<Signal>) -> io::Result
                 if BufReader::new(connection).read_line(&mut line).is_err() {
                     continue;
                 }
-                if let Some(command) = Command::parse(&line) {
+                match Command::parse(&line) {
+                    // A link is kept when the queue is full, not dropped.
+                    Some(Command::Join(link)) => super::links::forward(&signals, link),
                     // A full queue already holds requests for the app.
-                    let _ = signals.try_send(command.signal());
+                    Some(command) => {
+                        let _ = signals.try_send(command.signal());
+                    }
+                    None => {}
                 }
             }
         })?;

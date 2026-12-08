@@ -382,14 +382,6 @@ impl SessionExports {
         }
     }
 
-    /// A left scope: the mesh already withdrew its records, so the exports
-    /// stop counting themselves as published there (a re-join publishes again).
-    pub(crate) fn forget_scope(&mut self, scope: &MeshScopeId) {
-        for export in self.actors.values_mut() {
-            export.scopes.remove(scope);
-        }
-    }
-
     pub(crate) fn publish_scope(
         &mut self,
         runtime: &MeshRuntimeHandle,

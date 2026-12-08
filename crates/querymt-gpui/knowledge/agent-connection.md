@@ -192,7 +192,9 @@ MeshNotRunning, TimedOut, Other(message)}`.
 
 - `open_join(link)` opens the flow on the primary agent. A link that arrives while another
   is edited or joined is held as `pending_link` (`use_pending_link` / `keep_current_link`
-  choose); nothing is joined without `start_join`.
+  choose); one that arrives while `pending_link` is already set waits in `waiting_links`, and
+  `offer_waiting_links` hands those over one at a time once the dialog can hold one. Nothing is
+  joined without `start_join`.
 - `set_join_text` (typing) checks `looks_like_invite` first (`qmt://mesh/join/…` or a bare
   token of 40+ URL-safe characters), then waits `INSPECT_DEBOUNCE` (300 ms) and calls
   `_querymt/mesh/inspectInvite` `{ invite }`. A link handed over whole (clipboard, `qmt://`)
@@ -202,8 +204,8 @@ MeshNotRunning, TimedOut, Other(message)}`.
   `supports_method`, an invite-shaped link is `Preview::Blind` and joins without details.
 - `start_join`: mesh on sends `_querymt/mesh/join` `{ invite }` (stage `Connecting`). One task
   kept in the flow races the answer against the 45 s `JOIN_TIMEOUT` (→ `TimedOut`); the loser is
-  dropped, so a timed-out or closed join stops waiting. The agent runs one join per mesh at a
-  time, so `Try again` while the first is still admitted waits for it and answers
+  dropped, so a timed-out or closed join stops waiting. The agent runs each join to its end,
+  one per mesh at a time, so `Try again` while the first is still admitted waits for it and answers
   `already_joined`. Mesh off on the bundled agent goes through `set_mesh_enabled(.., true)`
   (design D2): `ConfirmRestart` when sessions are open, then `Restarting` once the switch has
   accepted (a refused switch fails with its reason). `join_after_connect`, called from
@@ -215,8 +217,13 @@ MeshNotRunning, TimedOut, Other(message)}`.
 - Failures are read from the error's `data.reason` (`inviter_unreachable`,
   `invite_revoked`/`invite_consumed`, `invite_expired`, `mesh_not_running`, `other`) with
   `JoinFailure::from_error`; an **older agent** that sends only a message is classified by
-  its words (`classify`). `InviteInvalid` and `InviteExpired` are not retryable. `Other`
-  shows the agent's `data.error`, not the JSON-RPC message.
+  its words (`classify`). `InviteInvalid` and `InviteExpired` are not retryable: `can_join`
+  is false after them until another link is entered. `Other` shows the agent's `data.error`,
+  not the JSON-RPC message.
+- Expiry: `InvitePreview::expired_at(now)` adds the preview's `expires_at` (seconds; `0` is no
+  deadline) to the agent's `expired`. `can_join`, `send_join` (every way to the request), the
+  restart confirmation and the restart after a failed one all check it, so an invite that ran
+  out while the dialog waited fails as `InviteExpired` instead of being sent.
 - On success the flow re-reads the mesh through `on_mesh_membership_changed`, the debounced
   re-read the agent's `querymt/mesh/joined` starts too (`mesh_live.rs`), so the Machines list
   fills without a manual refresh. A joined mesh is named by the scope's `name` (the invite's
@@ -228,15 +235,20 @@ MeshNotRunning, TimedOut, Other(message)}`.
   `querymt/mesh/leave` is advertised (an **older agent** gets no `Leave mesh`).
   `leave_mesh(agent, mesh_id, forget)` sends `_querymt/mesh/leave` `{ mesh_id }`; on success it
   re-reads through `on_mesh_membership_changed`, the same debounced re-read as the agent's
-  `querymt/mesh/left` and the disconnected peers' `peerExpired`, so one leave is one refresh. A
+  `querymt/mesh/left` and the disconnected peers' `peerExpired`, so one leave is one refresh.
+  Its pending mark (`mesh_refresh_scheduled`, like `pins_refresh_scheduled`) holds the
+  connection generation it was set for: a reconnect drops the debounce task, and a mark of an
+  older generation does not hold the next refresh back. A
   failure goes to `action_error` and the mesh stays. When the agent advertises
   `features.mesh_leave_forget` (`can_forget_on_leave`), the confirmation offers "Forget sharing for
   machines only in this mesh"; ticked, the request adds `forget_peers: true` and the reply's
   `forgotten_peers` leave `managed_peers` and `sharing` at once, so they get no offline row. Without
   it, a peer with saved sharing stays listed as offline after the leave (`mesh_access::peer_ids`).
-  Peers in `failed_peers` could not be forgotten: they stay, and `action_error` says so (leaving
-  again with forgetting retries them). `unconfirmed: true` means the agent saved the leave but its
-  runtime had not dropped the connections yet; it is logged, and the peers go as they expire.
+  Peers in `failed_peers` could not be forgotten: they stay as offline rows and `action_error`
+  says so. The app keeps no retry state and offers no retry: the agent saved the intent with the
+  leave and retries it itself when it starts (a rejoin cancels it). The confirmation's text
+  follows the forget choice. `unconfirmed: true` means the agent's runtime had
+  not dropped the connections yet; it is logged, and the peers go as they expire.
 - **Invites**: `create_invite_here` sends `{ ttl, max_uses: 1, mesh_name: <hostname> }`.
   Its failure is `AgentRuntime::invite_error` (the Invite dialog), not `action_error` (the
   page banner). `invite_links` keeps the link of each invite created in this app session
@@ -257,8 +269,8 @@ through `RpcClient::handle`) and `cx.executor().advance_clock` as the controllab
 | `../src/store/automations.rs` | ACP schedule catalog and mutations. |
 | `../src/store/sidebar.rs` | Stable, user-ordered open/pinned session lists and attention markers. |
 | `../src/store/plans.rs` | Plans (todo lists) of listed sessions without opening them. |
-| `../src/store/pins.rs` | Live pin changes from other clients. |
-| `../src/store/mesh_live.rs` | Mesh join/peer-expired handling. |
+| `../src/store/pins.rs` | Live pin changes from other clients (debounced per connection generation). |
+| `../src/store/mesh_live.rs` | Mesh joined/left/peer-expired handling: one debounced re-read per connection generation. |
 | `../src/store/mesh_join.rs` | The `JoinFlow` state machine (preview, restart, join, failures), `leave_mesh` and the joined-mesh list. |
 | `../src/store/mesh_toggle.rs` | The Mesh page's mesh switch of the bundled agent: `--mesh` in the command line, and the restart it needs. |
 | `../src/store/mcp_notice.rs` | MCP servers a session had to skip, with the agent's `kind` (sign-in missing, connect failed, remote session). |

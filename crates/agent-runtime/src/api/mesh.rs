@@ -57,15 +57,20 @@ pub struct MeshJoinOutcome {
 /// What leaving a joined mesh changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MeshLeaveOutcome {
-    /// `false` when this node was not a member of the mesh: nothing changed.
+    /// Whether this call left a mesh. `false` means it did not (this node
+    /// was not a member, or had left before); a retry of the forgetting on
+    /// a mesh left before may still remove saved sharing (`forgotten_peers`).
     pub left: bool,
-    /// The leave is saved, but the mesh runtime did not confirm it dropped
-    /// the mesh's routes and connections in time.
+    /// The mesh runtime did not acknowledge in time that it dropped the
+    /// mesh's routes and connections. For a saved membership the leave is
+    /// saved regardless; for a mesh held without a saved membership (an
+    /// aborted join) no membership changed.
     pub unconfirmed: bool,
     /// Peers whose saved sharing was removed (only when asked to forget).
     pub forgotten_peers: Vec<String>,
-    /// Peers whose saved sharing could not be removed; leaving again with
-    /// forgetting retries them.
+    /// Peers whose saved sharing could not be removed. The intent to forget
+    /// is saved with the leave, so the agent retries them when it starts
+    /// (and leaving again with forgetting retries them at once).
     pub failed_peers: Vec<String>,
 }
 

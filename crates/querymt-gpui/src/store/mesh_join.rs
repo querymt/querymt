@@ -795,10 +795,11 @@ impl AgentsStore {
                     let left = reply.get("left").and_then(Value::as_bool) != Some(false);
                     if !failed.is_empty() {
                         // Left (or left before), but some sharing is still
-                        // saved: those machines stay as offline rows.
+                        // saved: those machines stay as offline rows. The
+                        // agent saved the intent and retries on its own.
                         rt.action_error = Some(format!(
                             "The sharing of {} could not be forgotten; it stays listed as \
-                             offline. Leaving with forgetting again retries it.",
+                             offline. The agent tries again when it restarts.",
                             if failed.len() == 1 {
                                 "1 machine".to_owned()
                             } else {

@@ -933,10 +933,7 @@ impl QmtApp {
             ),
             MeshAction::Leave { name, .. } => (
                 format!("Leave \"{name}\"?"),
-                "Machines only in this mesh will no longer be shown as available, and their \
-                 sessions will not appear in Sessions. Machines you saved sharing for stay \
-                 listed as offline."
-                    .to_string(),
+                leave_detail(forget == Some(true)),
                 format!("Leave \"{name}\""),
             ),
         };
@@ -1051,6 +1048,35 @@ impl QmtApp {
         self.store
             .update(cx, |s, cx| s.create_invite_here(agent, ttl, cx));
         cx.notify();
+    }
+}
+
+/// What the Leave confirmation says changes, by the forget choice.
+fn leave_detail(forget: bool) -> String {
+    format!(
+        "Machines only in this mesh will no longer be shown as available, and their \
+         sessions will not appear in Sessions. {}",
+        if forget {
+            "Machines whose saved sharing is forgotten are removed from the list."
+        } else {
+            "Machines you saved sharing for stay listed as offline."
+        }
+    )
+}
+
+#[cfg(test)]
+mod leave_tests {
+    /// `desktop-mesh-page / The confirmation follows the forget choice`.
+    #[test]
+    fn the_leave_confirmation_follows_the_forget_choice() {
+        let (kept, forgotten) = (super::leave_detail(false), super::leave_detail(true));
+        for text in [&kept, &forgotten] {
+            assert!(text.contains("no longer be shown as available"), "{text}");
+            assert!(text.contains("Sessions"), "{text}");
+        }
+        assert!(kept.contains("stay listed as offline"));
+        assert!(!forgotten.contains("offline"));
+        assert!(forgotten.contains("removed from the list"));
     }
 }
 
