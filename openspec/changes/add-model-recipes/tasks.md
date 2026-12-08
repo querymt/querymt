@@ -8,7 +8,9 @@ Notation:
 - `CLI` = `cargo nextest run -p querymt-cli`.
 - `LLAMA` = `cargo nextest run -p qmt-llama-cpp --no-default-features --features native`.
 - `PY` = `uv run --with pytest --with pyyaml pytest scripts/recipes -q`.
-- No test downloads a model or calls a real host. HTTP, the Hugging Face cache, downloads and machine facts are passed in, so tests use fakes and temporary folders. The one live check is ignored and runs only with `QMT_RUN_LIVE_RECIPES=1`.
+- `HOST` = `cargo nextest run -p querymt --all-features`.
+- No test downloads a model or calls a real host. HTTP, the Hugging Face cache, downloads, OCI registries, signature checks and machine facts are passed in, so tests use fakes and temporary folders. The one live check is ignored and runs only with `QMT_RUN_LIVE_RECIPES=1`.
+- Groups 1 to 12 built recipes for one provider found by name. Groups 13 to 19 replace that with provider types and pinned builds (design D14, D15). Where a group 13 to 19 task says a scenario is "updated", the test of that name from groups 1 to 12 is changed to the scenario's current text.
 
 ## 1. Package setup
 
@@ -206,7 +208,7 @@ Notation:
   - `model-picker / Copy the link`, `Remove a saved recipe`, `Catalog recipe`.
 
   `Quick panel` is tested in `quick::tests::recipe_details`, which has the quick panel's test rig. Verify with `GPUI -E 'test(/recipe_details::/)'`.
-- [ ] 11.5 Run the Design review checklist and the Accessibility checklist of the GPUI Kit Design Guides against the picker in a real window, in the light and a dark theme and at the minimum window size: every state is in words, focus returns to the search field after details and after a cancel, long titles and file names truncate without moving the state text. Record the result in the pull request. This is a manual check of rendering.
+- [ ] 11.5 Run the Design review checklist and the Accessibility checklist of the GPUI Kit Design Guides against the picker in a real window, in the light and a dark theme and at the minimum window size: every state is in words (including "Not supported" and "Pinned provider"), focus returns to the search field after details, after a cancel and after the pin confirmation, long titles, file names, provider names and artifact references truncate without moving the state text. Record the result in the pull request. This is a manual check of rendering; run it after group 18.
 - [x] 11.6 Update `crates/querymt-gpui/knowledge/ui.md` (model picker section: the Recipes group, preview and details states, the pending pick, what is gated on capabilities) and `knowledge/quick-panel.md` (recipes in the model sheet, no details). Verify both pages name the store fields and picker states added here.
 - [x] 11.7 Run `cargo fmt -p querymt-gpui -- --check`, `cargo cl-gpui` and `cargo check -p querymt-gpui --target wasm32-unknown-unknown`. Verify all three pass.
 
@@ -218,8 +220,107 @@ Notation:
 - [ ] 12.4 End to end by hand, with the agent and Desktop built from this change: paste a recipe link into the model picker on the Start page, add and download a small GGUF recipe, send a prompt, switch to a variant in the details, and copy the link back out; then run the same recipe with `qmt -r <id>`. Record the result in the pull request. This is a manual check because it downloads a model.
 - [x] 12.5 Run `openspec validate add-model-recipes --strict` and verify it reports the change as valid.
 
+## 13. Provider types and pinned artifacts in the plugin host (`querymt`, `querymt-utils`)
+
+- [ ] 13.1 Spike, before anything else in groups 13 to 19: confirm that a type name with `+` works end to end. Register a static factory named `llama_cpp+probe` and resolve it through `PluginRegistry`; name it in a `factory` key of a `providers.toml`; build a profile provider lock that contains it; pass `fubar/recipe:x@v` and `llama_cpp+probe-3f2a9c1e77b0/recipe:x` through the agent's model id parser. Verify with `HOST -E 'test(/provider_type_with_build_resolves/)'` and `RUNTIME -E 'test(/model_id_with_build_type_round_trips/)'`. If `+` fails anywhere, stop and ask before choosing another separator; record the outcome under design.md Risks.
+- [ ] 13.2 Add the provider type helper to `querymt-utils`: base and build of `<base>+<build>`, with the character rules of specs/model-recipes "Recipe provider type". Check with `cargo tree -i querymt-utils --workspace --depth 1` which of `querymt-agent-services`, `querymt-agent-runtime`, `querymt-cli` and `querymt-recipes` already depend on it, and add the dependency where it is missing. Unit tests `provider_type_splits_base_and_build`, `provider_type_without_build_has_no_build`, `provider_type_rejects_empty_build`. Verify with `cargo nextest run -p querymt-utils -E 'test(/provider_type_/)'`.
+- [ ] 13.3 Give the OCI loader a signature policy per pull (design D15): the host's signer (the default, so every existing caller is unchanged), a named signer repository, or digest only, carried on `ProviderConfig` in a field that `providers.toml` cannot set. Add a signature check that fetches no artifact and answers verified, not verified or unchecked. Unit tests in the `oci` module: `pull_with_named_signer_verifies_for_that_signer`, `pull_with_digest_policy_checks_no_signature`, `default_pull_policy_is_the_host_signer`, `signature_check_is_unchecked_when_the_registry_is_unreachable`, and in the config tests `providers_toml_cannot_set_the_signature_policy`. These enable `model-recipes / Confirmed unsigned artifact loads` and `Signature no longer verifies at load`, which 15.5 covers. Verify with `HOST -E 'test(/pull_with_|default_pull_policy|signature_check_is_unchecked|providers_toml_cannot_set/)'`.
+- [ ] 13.4 Let `PluginRegistry` take and drop providers at run time (design D15): held apart from `config.providers`, visible to `resolve`, `get` and the name listings. Move the `oci://…@sha256:<64 hex>` reference check next to `ProviderConfig` and use it from `crates/agent/src/profiles.rs`. Tests `added_provider_resolves`, `added_provider_leaves_config_providers_unchanged`, `removed_provider_no_longer_resolves`. Verify with `HOST -E 'test(/added_provider_|removed_provider_/)'` and that profile pins behave as before with `cargo t-agent -E 'test(/profiles::/)'`.
+- [ ] 13.5 Run `cargo fmt -p querymt -- --check`, `cargo clippy -p querymt --all-targets --all-features -- -D warnings`, `cargo fmt -p querymt-utils -- --check` and `cargo clippy -p querymt-utils --all-targets -- -D warnings`. Verify all pass.
+
+## 14. Provider type, pin and matching in the recipe document (`querymt-recipes`, `recipes/`)
+
+- [ ] 14.1 Replace `model.provider` with the `[provider]` table: `factory` (required, `<base>` or `<base>+<build>`, base `llama_cpp`) and the pin keys `artifact`, `kind`, `features`, `signer`. Update the six recipes under `recipes/club-3090/`, rebuild `recipes/catalog.json` with `qmt recipes pack recipes/ -o recipes/catalog.json --name querymt`, and update the example in `docs/docs/core/recipes.md`. Tests in `document::tests`. Covers:
+  - `model-recipes / Minimal recipe is valid` (updated), `Unsupported provider refused` (updated), `Recipe for a patched build accepted`, `Recipe without a provider type refused`, `Malformed provider type refused`;
+  - `model-recipes / Pin with a digest accepted`, `Pin by tag refused`, `Signer without an artifact refused`;
+  - `model-recipes / Provider key in the model table refused`.
+
+  Verify with `RECIPES -E 'test(/^document::tests::/)'` and `RECIPES -E 'test(/repository_catalog_is_current|documented_recipe_example_is_valid/)'`.
+- [ ] 14.2 Let a recipe for a build set keys outside the allowed table, and keep the refused keys refused for every recipe (design D2). Tests in `allowed::tests`. Covers `model-recipes / Unknown option in a base recipe refused`, `Build option accepted in a build recipe`, `Refused option in a build recipe`. Verify with `RECIPES -E 'test(/^allowed::tests::/)'`.
+- [ ] 14.3 Implement which providers run a recipe and the host-added provider's name, from provider types passed in (design D14). Tests in `provider::tests`. Covers:
+  - `model-recipes / Provider named freely`, `Base recipe on a patched build`, `Build recipe on the base provider`, `Provider of another engine`, `Pin does not narrow the match`;
+  - `model-recipes / Pinned recipe without a configured build`, `Build recipe without a pin or a provider`;
+  - `model-recipes / One model id per provider`.
+
+  Verify with `RECIPES -E 'test(/^provider::tests::/)'`.
+- [ ] 14.4 Implement the support check: effective options of a recipe and of each variant against a provider's JSON Schema passed in, with `jsonschema` (`default-features = false`), naming the first option that fails. Tests in `provider::support_tests`. Covers `model-recipes / Recipe every build supports`, `Option the build lacks`, `Value only the patched build accepts`, `Support unknown before the artifact is fetched`. Extend the `qmt-llama-cpp` test of 2.4 so the recipe that sets every allowed key is `supported` against `LlamaCppConfig`'s own schema. Verify with `RECIPES -E 'test(/^provider::support_tests::/)'` and `LLAMA -E 'test(/recipe_allowed_options_parse_as_provider_config/)'`.
+- [ ] 14.5 Implement `recipes/providers.toml` and the trust decision, with the signature check behind a trait (fake in tests) and the folder as a parameter. Parse tests for every key: default, accepted value, rejected value. Tests in `provider::pins_tests`. Covers:
+  - `model-recipes / Artifact signed by the trusted signer`, `Artifact signed by the signer the recipe names`, `Artifact without a signature`, `Signature cannot be checked`, `Recipe pins a new digest`;
+  - `model-recipes / No pins file`, `Trust entry removed by hand`, `Invalid pins file`.
+
+  Verify with `RECIPES -E 'test(/^provider::pins_tests::/)'`.
+- [ ] 14.6 Make covering and the default recipe per provider (type and option schema passed in), and count the pinned artifact in a recipe's state. Update the four covering tests of 4.4 for the provider argument. Tests in `resolve::tests` and `files::tests`. Covers `model-recipes / File under another engine is not covered`, `Build recipe is the default on its build`, `Unsupported recipe does not cover`, `Pinned artifact not fetched`. Verify with `RECIPES -E 'test(/^resolve::tests::|^files::tests::/)'`.
+- [ ] 14.7 Document in `docs/docs/core/recipes.md`: "Provider types" (base and build, how a patched build names itself, which providers run a recipe, "not supported"), "Pinned builds" (the pin keys, when a pin is used, trust, `recipes/providers.toml` with every key, type and default). Add a test that parses the page's `providers.toml` example. Verify with `RECIPES -E 'test(/documented_pins_example_parses/)'`.
+- [ ] 14.8 Run `cargo fmt -p querymt-recipes -- --check` and `cargo clippy -p querymt-recipes --all-targets -- -D warnings`. Verify both pass.
+
+## 15. Recipes per provider and pinned builds in the agent (`querymt-agent-services`, `querymt-agent-runtime`)
+
+- [ ] 15.1 Compare the base of a provider's type wherever the type was compared with a literal: cached GGUF listing and name-based sampling defaults (design D13, D14). Covers `model-recipe-sessions / Cached files under a patched build` (in `querymt-agent-runtime`, `model_registry` tests) and `Patched build gets no name-based defaults` (in `querymt-agent-services`). Verify with `RUNTIME -E 'test(/cached_files_under_a_patched_build/)'` and `SERVICES -E 'test(/patched_build_gets_no_name_based_defaults/)'`.
+- [ ] 15.2 List each recipe under every provider that runs it, from a map of provider name to type and option schema; add `provider_type`, `support`, `support_reason` and `pin` to the recipe summary and `takes_recipes` to cached entries; list only recipes under a host-added provider. Remove `llama_provider_name` and `LLAMA_FACTORY`. Tests in `session::recipes::list_tests`. Covers:
+  - `model-recipe-sessions / llama.cpp provider not configured` (updated), `Recipe under two providers`, `Build recipe listed only under its build`, `Pinned recipe under a host-added provider`;
+  - `model-recipe-sessions / Recipe a build does not support`, `Pinned recipe not yet trusted`, `Recipe on a configured provider`;
+  - `model-recipe-sessions / No cached files under a host-added provider`, `Build configured after a pin was trusted`;
+  - `model-recipe-sessions / Cached file under llama.cpp`, `Cached file under another engine`.
+
+  Verify with `RUNTIME -E 'test(/session::recipes::list_tests::/)'`.
+- [ ] 15.3 Refuse a recipe selection its provider cannot run. Tests in `session::recipes::select_tests`. Covers `model-recipe-sessions / Recipe the build does not support is refused`, `Untrusted pin is refused`, `Provider of another type is refused`. Verify with `RUNTIME -E 'test(/session::recipes::select_tests::/)'`.
+- [ ] 15.4 Return `targets` from `querymt/recipes/preview`, `get` and `add`, add `querymt/recipes/trustProvider` with the fake signature check of 14.5, and advertise it. Tests in `agent::handle::ext_recipes::tests`. Covers:
+  - `model-recipe-sessions / Preview without the provider` (updated), `Add after preview` (updated), `Targets of a recipe two providers run`, `Targets of a pinned recipe`;
+  - `model-recipe-sessions / Trust without confirmation`, `Confirmation required`, `Trust after confirmation`, `Artifact no recipe pins`;
+  - `model-recipe-sessions / Capabilities list the recipe methods` (updated).
+
+  Verify with `RUNTIME -E 'test(/agent::handle::ext_recipes::tests::/)'` and `RUNTIME -E 'test(/capabilities_list_the_recipe_methods/)'`.
+- [ ] 15.5 Register trusted pins as providers at start-up and on `querymt/refreshModels` (design D15), fetch the pinned artifact first in a recipe's download with `phase = "provider"`, compare the reported type after the first load, and register none in a profile with locked providers. Tests use a fake artifact fetcher and recording factories, in `agent::recipe_downloads::tests` and `session::recipes::pin_tests`. Covers:
+  - `model-recipe-sessions / Download fetches the pinned artifact first`, `Download for an untrusted pin`, `Fetched artifact reports another type`;
+  - `model-recipes / Artifact reports another type`, `Confirmed unsigned artifact loads`, `Signature no longer verifies at load`;
+  - `model-recipe-sessions / Session on a pinned build loaded later`, `Trust withdrawn while a session uses the pin`;
+  - `model-recipe-sessions / Profile with locked providers`.
+
+  Verify with `RUNTIME -E 'test(/agent::recipe_downloads::tests::|session::recipes::pin_tests::/)'`.
+- [ ] 15.6 Update `docs/docs/core/recipes.md` ("Recipes in the agent"): the new fields of the `recipe` object, `takes_recipes`, `targets`, `querymt/recipes/trustProvider` with parameters, result and error values, the new selection and download errors, `phase` in the progress notification. Verify the page lists all seven methods and every `error` value of specs/model-recipe-sessions.
+- [ ] 15.7 Run `cargo fmt -p querymt-agent-services -- --check`, `cargo cl-services`, `cargo fmt -p querymt-agent-runtime -- --check` and `cargo cl-runtime`. Verify all pass.
+
+## 16. Provider choice and pinned builds in `qmt` (`querymt-cli`)
+
+- [ ] 16.1 Choose the provider for `--recipe` by type, allow `--recipe` with `--provider`, and fail on a build that does not support the recipe (design D11). Remove `llama_provider` in `recipes/plan.rs` and the provider-name check in `main.rs`. Tests in `recipes::plan_tests`. Covers `model-recipe-cli / llama.cpp provider not configured` (updated), `Recipe together with a model` (updated), `One provider runs the recipe`, `Two providers run the recipe`, `Provider chosen with a flag`, `Provider of another type chosen`, `Recipe the chosen build does not support`. Verify with `CLI -E 'test(/recipes::plan_tests::/)'`.
+- [ ] 16.2 Add `--trust-provider` and the separate question about a pinned build, with the signature check and the artifact fetch injected. Tests in `recipes::step_tests`. Covers `model-recipe-cli / Pin confirmed at the terminal`, `Yes flag does not trust a pin`, `Trust flag with the digest`, `Trust flag with another digest`, `Pin without a terminal`, `Pin signed by the trusted signer`. Verify with `CLI -E 'test(/recipes::step_tests::/)'`.
+- [ ] 16.3 Show provider facts in `qmt recipes list` and `show`, and add `--type` to `qmt recipes init`. Tests in `recipes::command_tests` and `recipes::authoring_tests`. Covers `model-recipe-cli / List shows the provider type`, `Show names the providers that run it`, `Show a pinned recipe`, `Default provider type`, `Recipe for a patched build`. Verify with `CLI -E 'test(/recipes::command_tests::|recipes::authoring_tests::/)'`.
+- [ ] 16.4 Update `docs/docs/cli/index.md`: `--recipe` with `--provider`, what happens with several providers, `--trust-provider`, `qmt recipes init --type`. Verify `cargo run -p querymt-cli -- --help` lists `--trust-provider` and `cargo run -p querymt-cli -- recipes init --help` lists `--type`.
+- [ ] 16.5 Run `cargo fmt -p querymt-cli -- --check` and `cargo clippy -p querymt-cli --all-targets -- -D warnings`. Verify both pass.
+
+## 17. Converter (`scripts/recipes`)
+
+- [ ] 17.1 Write `[provider]` with `factory = "llama_cpp"` in every converted recipe instead of `model.provider`. Covers `model-recipe-catalogs / Provider type of a converted recipe` (`test_provider_type_of_a_converted_recipe`). Verify with `PY`, and that running the converter on the committed club-3090 commit reproduces the files 14.1 changed (`git diff --exit-code recipes/club-3090`).
+
+## 18. QueryMT Desktop (`querymt-gpui`)
+
+- [ ] 18.1 Read `provider_type`, `support`, `support_reason`, `pin` and `takes_recipes` in `store/recipes.rs`; show the provider on rows of a recipe listed under several providers; list unsupported rows last with no action; show "Untuned" only where `takes_recipes` is set. Tests in the picker's `recipes` module. Covers:
+  - `model-picker / Recipe listed under two providers`, `Recipe listed under one provider`;
+  - `model-picker / Row of an unsupported recipe`, `Enter on an unsupported recipe`;
+  - `model-picker / File without a recipe` (updated), `File under another engine`.
+
+  Verify with `GPUI -E 'test(/model_picker::.*recipes::/)'`.
+- [ ] 18.2 Implement the "Pinned provider" badge and the `TrustPin` state (design D12): Enter calls `querymt/recipes/trustProvider`, a required confirmation replaces the rows, "Trust and continue" calls again with `confirm = true`, and the row's action follows. Tests in the picker module (`recipe_pins`), with a stub agent that answers `trustProvider`. Covers `model-picker / Row of an untrusted pinned recipe`, `Pin trusted without a question`, `Pin needs confirmation`, `Pin confirmation declined`, `Pin confirmation accepted`. Verify with `GPUI -E 'test(/recipe_pins::/)'`.
+- [ ] 18.3 Show the provider type and pin in the preview and the details, read `targets` instead of `model_id`, and make Enter on a preview with several targets save without picking. Tests in the picker modules `recipe_preview` and `recipe_details`. Covers `model-picker / Preview names the provider type`, `Preview of a recipe two providers run`, `Preview of a recipe no provider runs`, `Details of a pinned recipe`. Verify with `GPUI -E 'test(/recipe_preview::|recipe_details::/)'`.
+- [ ] 18.4 Update `crates/querymt-gpui/knowledge/ui.md` (rows per provider, the not-supported state, the `TrustPin` state, `takes_recipes`) and `knowledge/quick-panel.md` (the pin confirmation is available in the model sheet). Verify both pages name the new store fields and the picker state.
+- [ ] 18.5 Run `cargo fmt -p querymt-gpui -- --check`, `cargo cl-gpui` and `cargo check -p querymt-gpui --target wasm32-unknown-unknown`. Verify all three pass.
+
+## 19. Integration checks for provider types and pinned builds
+
+- [ ] 19.1 Extend the `CHANGELOG.md` entries under "Unreleased": provider types (`<base>+<build>`), recipes listed per provider, pinned builds with `recipes/providers.toml`, `--trust-provider`, `querymt/recipes/trustProvider`, and the per-artifact signature policy in `querymt`. Verify the entry on sampling defaults now says "base `llama_cpp` or `mistralrs`".
+- [ ] 19.2 Build and test the downstream packages of `querymt` and of the agent crates: list them with `cargo tree -i querymt --workspace --depth 1`, then run `cargo t-agent --no-run`, `cargo check -p querymt-mobile-ffi`, and `cargo check -p querymt-py -p querymt-agent-py` with `PYO3_PYTHON` set to Python 3.10 or newer. Verify each succeeds.
+- [ ] 19.3 Run `scripts/generate-types.sh` and verify no checked-in generated file is left out of date.
+- [ ] 19.4 Mark DEV-3 and DEV-CLI-1 in `deviations.md` as superseded by groups 15 and 16 (they describe finding one llama.cpp provider), and record any new deviation of groups 13 to 18. Verify every entry has a status and a ruling.
+- [ ] 19.5 By hand, with the agent, Desktop and `qmt` built from this change:
+  - configure two llama.cpp providers under free names and confirm a catalog recipe is listed under both, and that `qmt -r <id>` asks for `--provider`;
+  - save a recipe pinned to the digest of a published `ghcr.io/querymt/llama-cpp` artifact while no llama.cpp provider is configured, and confirm it loads without a question;
+  - pin an artifact the host's signer did not sign, and confirm that the picker and `qmt` both ask, and that declining fetches nothing.
+
+  Record the result in the pull request. This is a manual check because it pulls provider artifacts.
+- [ ] 19.6 Run `openspec validate add-model-recipes --strict` and verify it reports the change as valid.
+
 ## Workflow follow-up
 
 - Decide whether the built-in catalog moves to its own repository; only the default URL changes.
-- Plan the follow-ups named in proposal.md Non-goals: other engines, recipes from mesh peers, workspace recipes, GGUF sampling metadata.
+- Plan the follow-ups named in proposal.md Non-goals: other bases such as vLLM, publishing patched llama.cpp builds and their recipes, recipes from mesh peers, workspace recipes, GGUF sampling metadata.
 - Archive the change after review.

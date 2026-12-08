@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Defines how `qmt` uses model recipes: running a prompt or chat with a recipe, applying a matching recipe to an explicitly named model, and the `qmt recipes` commands that list, show, add, download, share, author and publish recipes.
+Defines how `qmt` uses model recipes: running a prompt or chat with a recipe, choosing the provider that runs it, trusting a pinned provider build, applying a matching recipe to an explicitly named model, and the `qmt recipes` commands that list, show, add, download, share, author and publish recipes.
 
 ## ADDED Requirements
 
 ### Requirement: Running with a recipe
-`qmt --recipe <reference>` (short `-r`) SHALL run the prompt, or the interactive chat, with the referenced recipe: on the configured provider that runs the recipe's provider, with the recipe's model files and effective options. Besides the recipe references, `<reference>` SHALL accept the path of a local recipe file. `--recipe` together with `--provider`, `--model` or `-o model=…` SHALL be refused with an error naming both options.
+`qmt --recipe <reference>` (short `-r`) SHALL run the prompt, or the interactive chat, with the referenced recipe: on a provider that runs it, with the recipe's model files and effective options. Besides the recipe references, `<reference>` SHALL accept the path of a local recipe file. `--recipe` together with `--model` or `-o model=…` SHALL be refused with an error naming both options.
 
 #### Scenario: Prompt with a ready recipe
 - **GIVEN** a saved recipe `qwen4-q4` whose files are cached
@@ -23,9 +23,68 @@ Defines how `qmt` uses model recipes: running a prompt or chat with a recipe, ap
 - **THEN** the command fails with an error naming `--recipe` and `--model`, and nothing runs
 
 #### Scenario: llama.cpp provider not configured
-- **GIVEN** no configured provider runs `llama_cpp`
+- **GIVEN** no configured provider has a type with the base `llama_cpp`, and recipe `qwen4-q4` is for `llama_cpp` without a pin
 - **WHEN** the user runs `qmt -r qwen4-q4 "hello"`
-- **THEN** the command fails with an error saying the llama.cpp provider is not set up and how to add it
+- **THEN** the command fails with an error saying no provider of type `llama_cpp` is set up and how to add one
+
+### Requirement: Choosing the provider for a recipe
+`qmt --recipe` SHALL run on the provider given with `--provider`, and SHALL fail with an error naming both types when that provider does not run the recipe. Without `--provider`: one provider that runs the recipe SHALL be used; several SHALL fail with an error listing them and naming `--provider`; none SHALL use the recipe's pinned artifact when it has one. A recipe the chosen provider's build does not support SHALL fail with an error naming the option.
+
+#### Scenario: One provider runs the recipe
+- **GIVEN** one configured provider, named `fubar`, whose plugin reports `llama_cpp`
+- **WHEN** the user runs `qmt -r qwen4-q4 "hello"`
+- **THEN** the run uses `fubar`
+
+#### Scenario: Two providers run the recipe
+- **GIVEN** providers `llama_cpp` and `fubar` both run recipe `qwen4-q4`
+- **WHEN** the user runs `qmt -r qwen4-q4 "hello"`
+- **THEN** the command fails with an error listing `llama_cpp` and `fubar` and naming `--provider`, and nothing runs
+
+#### Scenario: Provider chosen with a flag
+- **GIVEN** the same two providers
+- **WHEN** the user runs `qmt -r qwen4-q4 -p fubar "hello"`
+- **THEN** the run uses `fubar`
+
+#### Scenario: Provider of another type chosen
+- **GIVEN** a provider `mrs` whose plugin reports `mistralrs`
+- **WHEN** the user runs `qmt -r qwen4-q4 -p mrs "hello"`
+- **THEN** the command fails with an error naming `llama_cpp` and `mistralrs`
+
+#### Scenario: Recipe the chosen build does not support
+- **GIVEN** a recipe that sets an option the provider `fubar` does not accept
+- **WHEN** the user runs `qmt -r <id> -p fubar "hello"`
+- **THEN** the command fails with an error naming the option and `fubar`, and nothing is downloaded
+
+### Requirement: Trusting a pinned artifact in qmt
+Before `qmt --recipe` or `qmt recipes pull` fetches or loads a pinned artifact that is not trusted, and whose signature does not verify for QueryMT's trusted signer, it SHALL print the artifact, its digest and the signature result to stderr and ask. `--yes` SHALL NOT answer this question. `--trust-provider sha256:<digest>` SHALL answer yes for that digest only. Without a terminal and without that flag the command SHALL fail, naming `--trust-provider` and the digest.
+
+#### Scenario: Pin confirmed at the terminal
+- **GIVEN** a recipe that needs its pinned artifact, which is unsigned and not trusted
+- **WHEN** the user runs `qmt -r <id> "hello"` on a terminal and answers yes to the question about the artifact
+- **THEN** the artifact is recorded as trusted, fetched and loaded, and the run continues
+
+#### Scenario: Yes flag does not trust a pin
+- **GIVEN** the same recipe
+- **WHEN** the user runs `qmt -r <id> -y "hello"` on a terminal
+- **THEN** the question about the artifact is still asked
+
+#### Scenario: Trust flag with the digest
+- **GIVEN** the same recipe, whose pin has the digest `sha256:3f2a…`
+- **WHEN** the user runs `echo hello | qmt -r <id> -y --trust-provider sha256:3f2a…`
+- **THEN** the artifact is recorded as trusted and the run continues without a question
+
+#### Scenario: Trust flag with another digest
+- **WHEN** the user runs the same command with `--trust-provider` naming another digest
+- **THEN** the command fails with an error naming the recipe's digest, and nothing is fetched
+
+#### Scenario: Pin without a terminal
+- **WHEN** the user runs `echo hello | qmt -r <id> -y` for that recipe
+- **THEN** the command fails at once with an error naming `--trust-provider` and the digest
+
+#### Scenario: Pin signed by the trusted signer
+- **GIVEN** a recipe that needs its pinned artifact, whose signature verifies for QueryMT's trusted signer
+- **WHEN** the user runs `qmt -r <id> "hello"`
+- **THEN** no question about the artifact is asked, and the artifact is recorded as trusted
 
 ### Requirement: Choosing a variant
 A variant SHALL be chosen with `--variant <id>`, or by writing a recipe id as `<id>@<variant>`. Naming two different variants, or a variant the recipe lacks, SHALL fail with an error; for a missing variant the error lists the recipe's variants.
@@ -109,7 +168,7 @@ Before running a recipe whose fit is `no`, `qmt` SHALL print the fit's reason to
 - **THEN** a warning with the reason is printed to stderr and the run continues
 
 ### Requirement: A matching recipe is applied to an explicit model
-When `qmt` runs on a provider that runs `llama_cpp` with a model given as a Hugging Face file reference that a ready recipe covers, it SHALL apply the file's default recipe and print one line to stderr naming the recipe and `--no-recipe`. Explicit flags and `-o` values SHALL still win. With `--no-recipe`, or for a model given as a local path, no recipe SHALL be applied.
+When `qmt` runs on a provider whose type has the base `llama_cpp`, with a model given as a Hugging Face file reference that a ready recipe covers under that provider, it SHALL apply the file's default recipe and print one line to stderr naming the recipe and `--no-recipe`. Explicit flags and `-o` values SHALL still win. With `--no-recipe`, or for a model given as a local path, no recipe SHALL be applied.
 
 #### Scenario: Explicit model with a covering recipe
 - **GIVEN** a ready recipe `qwen4-q4` covers `hf:unsloth/Qwen4-35B-A3B-GGUF:Qwen4-35B-A3B-UD-Q4_K_XL.gguf`
@@ -156,6 +215,23 @@ When `qmt` runs on a provider that runs `llama_cpp` with a model given as a Hugg
 #### Scenario: Show an invalid recipe
 - **WHEN** the referenced document sets `config.system`
 - **THEN** the command fails with an error naming `config.system`
+
+### Requirement: Provider facts in list and show
+`qmt recipes list` SHALL show each recipe's provider type, and `--json` SHALL carry it as `provider_type`. `qmt recipes show` SHALL print the provider type, the pin and whether it is trusted, and for each provider that runs the recipe its name and whether its build supports the recipe, with the reason when not. The summary printed before a question SHALL name the provider type and the provider the recipe will run on.
+
+#### Scenario: List shows the provider type
+- **GIVEN** a recipe for `llama_cpp` and a recipe for `llama_cpp+club3090`
+- **WHEN** the user runs `qmt recipes list`
+- **THEN** each line shows its recipe's provider type
+
+#### Scenario: Show names the providers that run it
+- **GIVEN** providers `llama_cpp` and `fubar` both run recipe `qwen4-q4`, and `fubar` does not accept one of its options
+- **WHEN** the user runs `qmt recipes show qwen4-q4`
+- **THEN** the output lists `llama_cpp` as supported and `fubar` as not supported, naming the option
+
+#### Scenario: Show a pinned recipe
+- **WHEN** the user runs `qmt recipes show <id>` for a recipe with a pin that is not trusted
+- **THEN** the output gives the artifact, its digest, the signer the recipe names, and that the artifact is not trusted
 
 ### Requirement: Adding, downloading and removing recipes
 - `qmt recipes add <reference>` SHALL print the summary, ask once, and save the recipe; `--replace` allows replacing a different saved recipe with the same id.
@@ -207,6 +283,17 @@ When `qmt` runs on a provider that runs `llama_cpp` with a model given as a Hugg
 #### Scenario: Local model path
 - **WHEN** the user runs `qmt recipes init /models/m.gguf`
 - **THEN** the command fails with an error asking for `hf:<owner>/<repo>:<path>`
+
+### Requirement: Provider type of a new recipe
+`qmt recipes init` SHALL accept `--type <provider type>` (default `llama_cpp`) and write it as `provider.factory`. For a type that names a build, options outside the allowed lists SHALL be accepted; an option no recipe may set SHALL still fail with an error naming it.
+
+#### Scenario: Default provider type
+- **WHEN** the user runs `qmt recipes init hf:owner/repo:m.gguf`
+- **THEN** the printed recipe has `provider.factory = "llama_cpp"`
+
+#### Scenario: Recipe for a patched build
+- **WHEN** the user runs `qmt recipes init hf:owner/repo:m.gguf --type llama_cpp+club3090 -o dspark_window=4`
+- **THEN** stdout is a valid recipe with `provider.factory = "llama_cpp+club3090"` and the option `dspark_window = 4`
 
 ### Requirement: Building and checking a catalog
 `qmt recipes pack <folder>` SHALL build a catalog from the folder and print it to stdout, or write it to the file given with `-o`. `--name <name>` sets the catalog's name (default: the folder's name). With `--check` and `-o`, it SHALL write nothing and exit with a non-zero status when the file differs from what would be built.

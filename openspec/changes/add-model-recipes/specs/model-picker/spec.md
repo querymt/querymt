@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Recipes group
-Without a search, the model picker SHALL list a "Recipes" group after "Recent" and before the provider groups, when the agent lists recipes. It SHALL hold one row per recipe (not per variant): every recipe whose files are on disk, then recipes that are not downloaded and whose fit is not `no`, each part ordered by title. The group SHALL be cut and continued by a "more" line like a provider group. Without recipes there SHALL be no group.
+Without a search, the model picker SHALL list a "Recipes" group after "Recent" and before the provider groups, when the agent lists recipes. It SHALL hold one row per recipe and provider (not per variant): every recipe whose files are on disk, then recipes that are not downloaded and whose fit is not `no`, each part ordered by title. The group SHALL be cut and continued by a "more" line like a provider group. Without recipes there SHALL be no group.
 
 #### Scenario: Ready and downloadable recipes
 - **GIVEN** the agent lists a ready recipe "Qwen4 35B · 24 GB" and a not-downloaded recipe "Gemma 4 31B · 24 GB" that fits
@@ -41,6 +41,60 @@ A recipe row SHALL show the recipe's title, its model file name, and its state i
 - **GIVEN** a session whose model is variant "No thinking" of "Qwen3.8 27B · 24 GB"
 - **WHEN** the user opens the model picker
 - **THEN** the current model's row reads "Qwen3.8 27B · 24 GB · No thinking"
+
+### Requirement: Recipe rows name their provider
+When a recipe is listed under more than one provider, each of its rows SHALL show the provider's name, and picking a row SHALL choose the recipe on that provider. A recipe listed under one provider SHALL show no provider name.
+
+#### Scenario: Recipe listed under two providers
+- **GIVEN** the agent lists "Qwen4 35B · 24 GB" under the providers `llama_cpp` and `fubar`
+- **WHEN** the user opens the model picker and picks the row that shows `fubar`
+- **THEN** the "Recipes" group has two rows for it, one showing `llama_cpp` and one `fubar`, and the chosen model is the recipe on `fubar`
+
+#### Scenario: Recipe listed under one provider
+- **GIVEN** the agent lists a recipe under one provider
+- **WHEN** its row is shown
+- **THEN** the row shows no provider name
+
+### Requirement: Recipes a build does not support
+A recipe row whose provider's build does not support the recipe SHALL be listed after the other rows of its part, SHALL say "Not supported" with the agent's reason, and SHALL have no action: Enter and a click do nothing, and the named action reads the reason.
+
+#### Scenario: Row of an unsupported recipe
+- **GIVEN** the agent lists a ready recipe as unsupported under `fubar`, with a reason naming the option `dspark_window`
+- **WHEN** the user opens the model picker
+- **THEN** its row is listed after the supported ready recipes and reads "Not supported" with that reason
+
+#### Scenario: Enter on an unsupported recipe
+- **GIVEN** the highlight is on that row
+- **WHEN** the user presses Enter
+- **THEN** nothing is picked or downloaded, and the picker stays open
+
+### Requirement: Pinned recipes ask before a provider is loaded
+A recipe row on a host-added provider whose artifact is not trusted SHALL show a "Pinned provider" badge. Enter on it SHALL ask the agent to trust the artifact. When the agent trusts it without confirmation, the row's action SHALL follow. Otherwise the picker SHALL show, in place of the list, the artifact, its digest, the signer and the signature result, with "Trust and continue" and "Cancel"; nothing SHALL be fetched before the user confirms.
+
+#### Scenario: Row of an untrusted pinned recipe
+- **GIVEN** the agent lists a recipe under a host-added provider whose artifact is not trusted
+- **WHEN** its row is shown
+- **THEN** the row shows a "Pinned provider" badge
+
+#### Scenario: Pin trusted without a question
+- **GIVEN** the highlight is on that row, and the agent trusts the artifact without confirmation
+- **WHEN** the user presses Enter
+- **THEN** no confirmation is shown and the recipe's download starts
+
+#### Scenario: Pin needs confirmation
+- **GIVEN** the highlight is on that row, and the agent answers that confirmation is required for an artifact whose signature did not verify
+- **WHEN** the user presses Enter
+- **THEN** the picker shows the artifact, its digest and that no signature verified, with "Trust and continue" and "Cancel", and nothing is downloaded
+
+#### Scenario: Pin confirmation declined
+- **GIVEN** the confirmation is shown
+- **WHEN** the user chooses "Cancel" or presses Escape
+- **THEN** the list is shown again with the highlight on that recipe, and nothing is trusted or downloaded
+
+#### Scenario: Pin confirmation accepted
+- **GIVEN** the confirmation is shown
+- **WHEN** the user chooses "Trust and continue"
+- **THEN** the agent is asked to trust the artifact with confirmation, and the recipe's download starts
 
 ### Requirement: Enter on a recipe row
 Enter on a highlighted recipe row, like a click on it, SHALL do what the row's state allows: pick the recipe when it is ready, start its download when it is not downloaded, and nothing while it downloads. Starting a download SHALL keep the picker open with the highlight on the row. The picker SHALL name that action for the highlighted recipe row: "Use", "Download 14.4 GB" or "Downloading 43%".
@@ -176,6 +230,23 @@ Enter on a valid preview SHALL save the recipe and then act as Enter on its row:
 - **WHEN** the user pastes the link of a recipe that is already saved unchanged
 - **THEN** the picker shows that recipe's row, and Enter acts on it
 
+### Requirement: Preview of a recipe several providers run
+A preview SHALL name the recipe's provider type and, for a recipe that would use its pin, the pinned artifact. When more than one provider runs the previewed recipe, the action SHALL read "Add", and Enter SHALL save the recipe, clear the search field and highlight its first row, without picking or downloading. For a recipe no provider runs, the preview SHALL show the agent's problem text and Enter SHALL do nothing.
+
+#### Scenario: Preview names the provider type
+- **WHEN** the user pastes the link of a recipe for `llama_cpp+club3090` that would use its pin
+- **THEN** the preview shows the provider type `llama_cpp+club3090` and the pinned artifact
+
+#### Scenario: Preview of a recipe two providers run
+- **GIVEN** a preview of an unsaved recipe that the providers `llama_cpp` and `fubar` both run
+- **WHEN** the user presses Enter
+- **THEN** the recipe is saved, the search field is cleared, the highlight is on the recipe's first row, and no model is chosen
+
+#### Scenario: Preview of a recipe no provider runs
+- **GIVEN** a preview of a recipe for `llama_cpp+club3090` without a pin, and no provider of that type
+- **WHEN** the user presses Enter
+- **THEN** the preview shows that no provider of type `llama_cpp+club3090` is set up, and nothing is saved
+
 ### Requirement: Recipe details
 In the main window's picker, Cmd/Ctrl+I on a highlighted recipe row, or the row's details button, SHALL replace the list with the recipe's details: title, status, origin and source, model files, size and state, requirements with the fit, the options it sets, caveats and measured results. Escape SHALL return to the list with the highlight on that recipe. The quick panel's model sheet SHALL NOT offer details.
 
@@ -191,6 +262,13 @@ In the main window's picker, Cmd/Ctrl+I on a highlighted recipe row, or the row'
 #### Scenario: Quick panel
 - **WHEN** the user presses Cmd/Ctrl+I on a recipe row in the quick panel's model sheet
 - **THEN** nothing changes
+
+### Requirement: Details show the provider
+The recipe details SHALL show the recipe's provider type and the provider the row is for, and for a recipe on a host-added provider the pinned artifact, the signer the recipe names and whether the artifact is trusted.
+
+#### Scenario: Details of a pinned recipe
+- **WHEN** the details of a recipe on a host-added provider whose artifact is trusted are shown
+- **THEN** they show the provider type, the artifact with its digest, and that it is trusted
 
 ### Requirement: Picking a variant in the details
 The details SHALL list the recipe itself and each variant by name, with the options the variant changes, as rows the Up and Down keys move through. Enter on one SHALL pick it when the recipe is ready, and SHALL start the download when it is not, after which that variant becomes the model that was asked for.
@@ -221,7 +299,7 @@ The details SHALL offer "Copy link" (the recipe's `qmt://recipe/` link) and "Cop
 - **THEN** there is no "Remove" action
 
 ### Requirement: A cached file covered by a recipe is listed once
-A cached GGUF file whose default recipe is listed SHALL NOT have a row of its own, in the groups or in search results. A cached GGUF file without a recipe SHALL keep its row and show an "Untuned" mark that explains, on hover or keyboard focus, that it runs with llama.cpp's defaults. The mark SHALL be shown only with agents that support recipes.
+A cached GGUF file whose default recipe is listed SHALL NOT have a row of its own, in the groups or in search results. A cached GGUF file without a recipe SHALL keep its row and, when the agent says recipes apply to it, show an "Untuned" mark that explains, on hover or keyboard focus, that it runs with the provider's defaults. The mark SHALL be shown only with agents that support recipes.
 
 #### Scenario: Covered file
 - **GIVEN** the agent lists a cached file whose default recipe is "Qwen4 35B · 24 GB"
@@ -229,7 +307,7 @@ A cached GGUF file whose default recipe is listed SHALL NOT have a row of its ow
 - **THEN** the recipe's row is listed and the file has no row of its own
 
 #### Scenario: File without a recipe
-- **GIVEN** the agent lists a cached file without a default recipe
+- **GIVEN** the agent lists a cached file that recipes apply to, without a default recipe
 - **WHEN** the user opens the model picker
 - **THEN** the file's row shows the "Untuned" mark
 
@@ -237,3 +315,8 @@ A cached GGUF file whose default recipe is listed SHALL NOT have a row of its ow
 - **GIVEN** an agent that does not advertise the recipe methods
 - **WHEN** the user opens the model picker
 - **THEN** cached files are listed as before, without an "Untuned" mark, and a pasted URL is treated as search text
+
+#### Scenario: File under another engine
+- **GIVEN** the agent lists a cached file under a provider recipes do not apply to
+- **WHEN** the user opens the model picker
+- **THEN** the file's row is listed without an "Untuned" mark

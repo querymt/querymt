@@ -144,7 +144,7 @@ Every converted recipe SHALL have `source` set to the URL of the club-3090 file 
 - **THEN** the recipe has `status = "caveats"` and the note as a caveat
 
 ### Requirement: Converted options and files
-A converted recipe SHALL take its weight files from the entry's Hugging Face repository and file names, its `[config]` from the entry's llama.cpp options that have a QueryMT counterpart, and `requires.gpus` from the entry's card count with `requires.vram_gb = 24`. Options that only concern serving (address, port, served name, parallel slots, output format) SHALL be left out.
+A converted recipe SHALL have `provider.factory = "llama_cpp"` and no pin, and SHALL take its weight files from the entry's Hugging Face repository and file names, its `[config]` from the entry's llama.cpp options that have a QueryMT counterpart, and `requires.gpus` from the entry's card count with `requires.vram_gb = 24`. Options that only concern serving (address, port, served name, parallel slots, output format) SHALL be left out.
 
 #### Scenario: Options of a single-card entry
 - **GIVEN** an entry run with `-c 262144 -ub 512 -fa on --cache-type-k q4_0 --cache-type-v q4_0 --spec-type draft-mtp --spec-draft-n-max 2 --port 8080`
@@ -154,6 +154,10 @@ A converted recipe SHALL take its weight files from the entry's Hugging Face rep
 #### Scenario: Requirements of a dual-card entry
 - **WHEN** a dual-card entry is converted
 - **THEN** the recipe has `requires.gpus = 2` and `requires.vram_gb = 24`
+
+#### Scenario: Provider type of a converted recipe
+- **WHEN** a mainline llama.cpp entry is converted
+- **THEN** the recipe has `provider.factory = "llama_cpp"` and no `provider.artifact`
 
 ### Requirement: Reasoning modes become a variant
 When a club-3090 entry has both a thinking and an instruct sampler row, the converted recipe SHALL carry the entry's default row in `[config]` and the other as a variant: `instruct` (name "No thinking", with `enable_thinking = false`) or `thinking` (name "Thinking", with `enable_thinking = true`).
