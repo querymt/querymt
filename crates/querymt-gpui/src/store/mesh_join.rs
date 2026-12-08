@@ -309,21 +309,27 @@ impl AgentsStore {
         let Some(flow) = &mut self.join else {
             return;
         };
-        if flow.text == text {
+        if flow.text == text || matches!(flow.stage, JoinStage::Connecting | JoinStage::Restarting)
+        {
             return;
         }
-        if matches!(flow.stage, JoinStage::Connecting | JoinStage::Restarting) {
-            return;
-        }
-        flow.text = text.clone();
+        let trimmed = text.trim();
+        // What the field shows without asking the agent, else the link to ask
+        // about (owned: the request outlives this call).
+        let local = if trimmed.is_empty() {
+            Some(Preview::Idle)
+        } else if !looks_like_invite(trimmed) {
+            Some(Preview::Rejected("This is not a QueryMT invite link.".into()))
+        } else {
+            None
+        };
+        let link = local.is_none().then(|| trimmed.to_owned());
+        flow.text = text;
         flow.stage = JoinStage::Editing;
         flow.check = None;
-        let trimmed = text.trim().to_owned();
-        if trimmed.is_empty() {
-            flow.preview = Preview::Idle;
-        } else if !looks_like_invite(&trimmed) {
-            flow.preview = Preview::Rejected("This is not a QueryMT invite link.".into());
-        } else {
+        if let Some(preview) = local {
+            flow.preview = preview;
+        } else if let Some(link) = link {
             let agent = flow.agent.clone();
             if !self.join_supports(&agent, INSPECT) {
                 if let Some(flow) = &mut self.join {
@@ -334,18 +340,18 @@ impl AgentsStore {
                     flow.preview = Preview::Checking;
                     flow.check = Some(cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(INSPECT_DEBOUNCE).await;
-                        let _ = this.update(cx, |s, cx| s.inspect_join(agent, trimmed, cx));
+                        let _ = this.update(cx, |s, cx| s.inspect_join(&agent, link, cx));
                     }));
                 }
             } else {
-                self.inspect_join(agent, trimmed, cx);
+                self.inspect_join(&agent, link, cx);
             }
         }
         cx.notify();
     }
 
-    fn inspect_join(&mut self, agent: String, text: String, cx: &mut Context<Self>) {
-        let Some(rpc) = self.runtime.get(&agent).and_then(|rt| rt.rpc.clone()) else {
+    fn inspect_join(&mut self, agent: &str, text: String, cx: &mut Context<Self>) {
+        let Some(rpc) = self.runtime.get(agent).and_then(|rt| rt.rpc.clone()) else {
             if let Some(flow) = &mut self.join {
                 flow.preview = Preview::Rejected("The agent is not connected.".into());
                 cx.notify();
@@ -459,7 +465,7 @@ impl AgentsStore {
     /// end of connecting): a join that waited for the restart goes on.
     pub(super) fn join_after_connect(&mut self, id: &str, cx: &mut Context<Self>) {
         // A link that came in before any agent was connected.
-        if self.waiting_link.is_some() && self.primary_agent().is_some() {
+        if self.waiting_link.is_some() && self.primary_agent_id().is_some() {
             let link = self.waiting_link.take();
             self.open_join(link, cx);
         }
@@ -500,9 +506,8 @@ impl AgentsStore {
         let Some(flow) = &mut self.join else {
             return;
         };
-        let agent = flow.agent.clone();
         let text = flow.text.trim().to_owned();
-        let Some(rpc) = self.runtime.get(&agent).and_then(|rt| rt.rpc.clone()) else {
+        let Some(rpc) = self.runtime.get(&flow.agent).and_then(|rt| rt.rpc.clone()) else {
             flow.stage =
                 JoinStage::Failed(JoinFailure::Other("The agent is not connected.".into()));
             cx.notify();

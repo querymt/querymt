@@ -29,7 +29,7 @@ pub(super) fn subscribe(
         |this, input, ev: &InputEvent, _, cx| match ev {
             InputEvent::Change => {
                 let text = input.read(cx).value().to_string();
-                this.join_seen = text.clone();
+                this.join_seen.clone_from(&text);
                 this.store.update(cx, |s, cx| s.set_join_text(text, cx));
             }
             InputEvent::PressEnter { .. } => this.store.update(cx, |s, cx| s.start_join(cx)),
@@ -90,6 +90,14 @@ fn failure_text(failure: &JoinFailure, name: &str) -> String {
     }
 }
 
+fn cancel_button(cx: &mut Context<QmtApp>) -> impl IntoElement {
+    kit::button("join-cancel")
+        .label("Cancel")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.close_join_dialog(cx);
+        }))
+}
+
 impl QmtApp {
     /// Whether the Join dialog is open.
     pub(super) fn join_open(&self, cx: &App) -> bool {
@@ -146,7 +154,7 @@ impl QmtApp {
         self.go(Page::Mesh, cx);
         // The Mesh page shows the primary agent: open the inviter only on the
         // agent that joined, never on another one's machine list.
-        let same_agent = self.store.read(cx).primary_agent().as_deref() == Some(agent.as_str());
+        let same_agent = self.store.read(cx).primary_agent_id() == Some(agent.as_str());
         if !inviter.is_empty() && same_agent {
             self.sharing.open_machine(&inviter);
         }
@@ -159,50 +167,50 @@ impl QmtApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // The field follows the flow (a link that arrived from elsewhere).
+        // Setting it needs `&mut App`, so it happens before the flow is
+        // borrowed for the rest of the dialog.
+        let flow = self.store.read(cx).join_flow()?;
+        if self.join_seen != flow.text {
+            self.join_seen.clone_from(&flow.text);
+            let value = SharedString::from(flow.text.clone());
+            self.join_input
+                .update(cx, |s, cx| s.set_value(value, window, cx));
+        }
+
         let p = *palette(cx);
         let store = self.store.read(cx);
         let flow = store.join_flow()?;
-        let (agent, text) = (flow.agent.clone(), flow.text.clone());
-        let (preview, stage) = (flow.preview.clone(), flow.stage.clone());
+        let (agent, text) = (flow.agent.as_str(), flow.text.as_str());
+        let (preview, stage) = (&flow.preview, &flow.stage);
         let inviter_name = flow.inviter_name();
         let restarted = flow.restarted;
-        let pending_link = flow.pending_link.clone();
+        let pending_link = flow.pending_link.as_deref();
         let can_join = flow.can_join();
-        let agent_name = store
-            .config(&agent)
-            .map_or_else(|| "the agent".to_string(), |c| c.name.clone());
-        let rt = store.runtime(&agent);
+        let agent_name = store.config(agent).map_or("the agent", |c| c.name.as_str());
+        let rt = store.runtime(agent);
         let mesh_on = rt.is_some_and(|rt| rt.feature("mesh"));
         // Only the bundled agent restarts with mesh from here (never in the
         // browser, which starts no processes).
         #[cfg(not(target_family = "wasm"))]
-        let can_restart = store.mesh_switch_state(&agent) == Some(false);
+        let can_restart = store.mesh_switch_state(agent) == Some(false);
         #[cfg(target_family = "wasm")]
         let can_restart = false;
         let hostname = rt
             .and_then(|rt| rt.mesh.as_ref())
-            .and_then(|m| m.hostname.clone());
+            .and_then(|m| m.hostname.as_deref());
         #[cfg(not(target_family = "wasm"))]
         // Only this flow's own restart: another agent's failed restart is not
         // this join's business.
         let restart_failure = store
             .mesh_restart()
-            .filter(|(restart, _)| restart.agent == agent && stage == JoinStage::Restarting)
+            .filter(|(restart, _)| restart.agent == agent && *stage == JoinStage::Restarting)
             .and_then(|(_, failure)| failure);
         #[cfg(target_family = "wasm")]
-        let restart_failure: Option<String> = None;
+        let restart_failure: Option<&str> = None;
 
-        // The field follows the flow (a link that arrived from elsewhere).
-        if self.join_seen != text {
-            self.join_seen = text.clone();
-            let value = SharedString::from(text.clone());
-            self.join_input
-                .update(cx, |s, cx| s.set_value(value, window, cx));
-        }
-
-        let busy = matches!(stage, JoinStage::Restarting | JoinStage::Connecting);
         let card = self.modal_card(&p).w(px(500.));
-        let card = match stage.clone() {
+        let card = match stage {
             JoinStage::ConfirmRestart { sessions } => card
                 .child(
                     div()
@@ -213,8 +221,8 @@ impl QmtApp {
                 .child(div().text_sm().text_color(p.muted).child(format!(
                     "Mesh is off, so {agent_name} restarts with it on first. {sessions} open \
                      session{} reconnect{} when it is back. A turn running now is interrupted.",
-                    if sessions == 1 { "" } else { "s" },
-                    if sessions == 1 { "s" } else { "" },
+                    if *sessions == 1 { "" } else { "s" },
+                    if *sessions == 1 { "s" } else { "" },
                 )))
                 .child(
                     h_flex()
@@ -277,7 +285,7 @@ impl QmtApp {
                     if joined { Step::Done } else { Step::Todo },
                     &p,
                 ));
-                let title = match &stage {
+                let title = match stage {
                     JoinStage::Joined(j) if j.already_joined => {
                         format!("Already in {inviter_name}")
                     }
@@ -291,7 +299,7 @@ impl QmtApp {
                 // the browser restarts nothing).
                 #[cfg(not(target_family = "wasm"))]
                 let undo = Some({
-                    let agent = agent.clone();
+                    let agent = agent.to_owned();
                     kit::button("join-restart-undo")
                         .label("Start without mesh")
                         .debug_selector(|| "join-restart-undo".into())
@@ -314,11 +322,7 @@ impl QmtApp {
                         h_flex()
                             .justify_end()
                             .gap_2()
-                            .child(kit::button("join-cancel").label("Cancel").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.close_join_dialog(cx);
-                                }),
-                            ))
+                            .child(cancel_button(cx))
                             .children(undo)
                             .child(
                                 kit::button("join-retry")
@@ -364,11 +368,11 @@ impl QmtApp {
                 }
             }
             JoinStage::Editing | JoinStage::Failed(_) => {
-                let failure = match &stage {
-                    JoinStage::Failed(f) => Some(f.clone()),
+                let failure = match stage {
+                    JoinStage::Failed(f) => Some(f),
                     _ => None,
                 };
-                let preview_view = match &preview {
+                let preview_view = match preview {
                     Preview::Idle => None,
                     Preview::Checking => Some(
                         h_flex()
@@ -399,9 +403,10 @@ impl QmtApp {
                         let (_, surface) = kit::subtle(&p);
                         let name = info
                             .mesh_name
-                            .clone()
+                            .as_deref()
                             .filter(|n| !n.is_empty())
-                            .unwrap_or_else(|| "A QueryMT mesh".into());
+                            .unwrap_or("A QueryMT mesh")
+                            .to_owned();
                         let left = expires_label(info.expires_at);
                         let note = if info.expired {
                             Some((
@@ -414,7 +419,7 @@ impl QmtApp {
                         } else if info.already_joined {
                             Some((p.muted, "This machine is already in that mesh.".to_string()))
                         } else {
-                            hostname.as_ref().map(|h| {
+                            hostname.map(|h| {
                                 (p.muted, format!("Members will see this machine as {h}."))
                             })
                         };
@@ -454,8 +459,8 @@ impl QmtApp {
                         )
                     }
                 };
-                let already = matches!(&preview, Preview::Ready(i) if i.already_joined);
-                let retry = failure.as_ref().is_some_and(JoinFailure::retryable);
+                let already = matches!(preview, Preview::Ready(i) if i.already_joined);
+                let retry = failure.is_some_and(JoinFailure::retryable);
                 let join_label = if failure.is_some() && retry {
                     "Try again"
                 } else {
@@ -497,8 +502,8 @@ impl QmtApp {
                         .bg(surface)
                         .debug_selector(|| "join-pending-link".into())
                         .child(div().text_sm().font_medium().child("Another invite link arrived"))
-                        .child(shown("In the field", text.clone()))
-                        .child(shown("New", new))
+                        .child(shown("In the field", text.to_owned()))
+                        .child(shown("New", new.to_owned()))
                         .child(
                             h_flex()
                                 .gap_2()
@@ -514,7 +519,7 @@ impl QmtApp {
                                 )),
                         )
                 }))
-                .children(failure.as_ref().map(|f| {
+                .children(failure.map(|f| {
                     h_flex()
                         .gap_2()
                         .items_start()
@@ -537,11 +542,7 @@ impl QmtApp {
                     h_flex()
                         .justify_end()
                         .gap_2()
-                        .child(kit::button("join-cancel").label("Cancel").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.close_join_dialog(cx);
-                            }),
-                        ))
+                        .child(cancel_button(cx))
                         .child(if already {
                             findable_button(
                                 "join-show-mesh-target",
@@ -569,7 +570,6 @@ impl QmtApp {
                 )
             }
         };
-        let _ = busy;
         Some(self.centered(modal_scrim("scrim-join", radii, &p), card, cx))
     }
 }

@@ -62,45 +62,46 @@ pub(super) fn expires_label(t: f64) -> String {
     }
 }
 
-/// An element the film harness can find by id (test builds only).
-#[cfg(test)]
+/// Elements the film harness can find by id: the id and the test hook exist
+/// in test builds only.
 pub(super) fn findable(el: Stateful<Div>) -> AnyElement {
-    use gpui_kit::test::TestSupportExt as _;
-    el.test_support().into_any_element()
-}
-
-#[cfg(not(test))]
-pub(super) fn findable(el: Stateful<Div>) -> AnyElement {
+    #[cfg(test)]
+    let el = gpui_kit::test::TestSupportExt::test_support(el);
     el.into_any_element()
 }
 
-/// A kit button, found by the film harness through a wrapper with `id`.
-#[cfg(test)]
+/// A kit button, found through a wrapper with `id` (test builds only).
 pub(super) fn findable_button(id: &'static str, button: impl IntoElement) -> AnyElement {
-    use gpui_kit::test::TestSupportExt as _;
-    div().id(id).test_support().child(button).into_any_element()
+    #[cfg(test)]
+    return findable(div().id(id).child(button));
+    #[cfg(not(test))]
+    {
+        let _ = id;
+        button.into_any_element()
+    }
 }
 
-#[cfg(not(test))]
-pub(super) fn findable_button(_id: &'static str, button: impl IntoElement) -> AnyElement {
-    button.into_any_element()
+/// A row found by a name taken from the data (test builds only: the name
+/// is not even made otherwise).
+pub(super) fn findable_row(id: impl FnOnce() -> String, row: Stateful<Div>) -> AnyElement {
+    #[cfg(test)]
+    return findable(div().id(SharedString::from(id())).child(row));
+    #[cfg(not(test))]
+    {
+        let _ = id;
+        row.into_any_element()
+    }
 }
 
-/// A row the film harness can find by a name taken from the data (test
-/// builds only).
-#[cfg(test)]
-pub(super) fn findable_row(id: String, row: Stateful<Div>) -> AnyElement {
-    use gpui_kit::test::TestSupportExt as _;
-    div()
-        .id(SharedString::from(id))
-        .test_support()
-        .child(row)
+/// The empty machines list.
+pub(super) fn no_machines(p: &Palette) -> AnyElement {
+    kit::card(p)
+        .p_4()
+        .text_sm()
+        .text_color(p.muted)
+        .debug_selector(|| "mesh-no-machines".into())
+        .child("No machine has joined yet. Invite one, or join another mesh with an invite link.")
         .into_any_element()
-}
-
-#[cfg(not(test))]
-pub(super) fn findable_row(_id: String, row: Stateful<Div>) -> AnyElement {
-    row.into_any_element()
 }
 
 pub fn panel(p: &Palette) -> Div {
@@ -111,6 +112,64 @@ pub fn panel(p: &Palette) -> Div {
         .border_color(p.border)
 }
 
+/// Peer ID, transport, known peers and relays: the "Connection details" row,
+/// built only while it is open.
+fn connection_details(mesh: Option<&crate::store::MeshStatus>, p: &Palette, cx: &App) -> Div {
+    let mono = kit::mono_family(cx);
+    let meta = |label: &'static str, value: SharedString| {
+        h_flex()
+            .gap_1p5()
+            .child(div().font_semibold().text_color(p.muted).child(label))
+            .child(div().font_family(mono.clone()).child(value))
+    };
+    let peer_id = mesh.and_then(|m| m.peer_id.as_deref()).unwrap_or_default();
+    h_flex()
+        .flex_wrap()
+        .gap_x_4()
+        .gap_y_1()
+        .px(px(14.4))
+        .pb_3()
+        .text_xs()
+        .text_color(p.muted)
+        .child(
+            h_flex()
+                .gap_1()
+                .child(meta("Peer", short_peer(peer_id).into()))
+                .when(!peer_id.is_empty(), |el| {
+                    el.child(kit::copy_button(
+                        "copy-peer",
+                        peer_id.to_owned(),
+                        "Copy peer ID",
+                    ))
+                }),
+        )
+        .child(meta(
+            "Transport",
+            mesh.and_then(|m| m.transport.as_deref())
+                .map_or("—".into(), |t| t.to_owned().into()),
+        ))
+        .child(meta(
+            "Known peers",
+            mesh.map_or(0, |m| m.peers).to_string().into(),
+        ))
+        .children(
+            mesh.into_iter()
+                .flat_map(|m| m.relays.iter().take(3))
+                .map(|(url, ok)| {
+                    let ok = *ok;
+                    let host = url.trim_start_matches("https://").trim_end_matches(['/', '.']);
+                    let state = if ok { "reachable" } else { "unreachable" };
+                    h_flex()
+                        .debug_selector(|| format!("relay-{host}-{state}"))
+                        .gap_1p5()
+                        .child(kit::dot(if ok { p.success } else { p.warn }).size(px(6.)))
+                        .child(div().font_semibold().text_color(p.muted).child("Relay"))
+                        .child(div().font_family(mono.clone()).child(host.to_owned()))
+                        .child(state)
+                }),
+        )
+}
+
 impl QmtApp {
     pub(super) fn render_mesh(
         &mut self,
@@ -119,65 +178,37 @@ impl QmtApp {
     ) -> impl IntoElement {
         let p = *palette(cx);
         let store = self.store.read(cx);
-        let agent = store.primary_agent();
-        let agent_name = agent
+        // Owned once (every listener below holds it; its clones are cheap).
+        let agent: Option<SharedString> = store
+            .primary_agent_id()
+            .map(|a| SharedString::from(a.to_owned()));
+        let mesh_on = agent
             .as_deref()
-            .and_then(|a| store.config(a))
-            .map(|c| c.name.clone());
-        let rt = agent.as_deref().and_then(|a| store.runtime(a));
-        let refreshing = agent
+            .and_then(|a| store.runtime(a))
+            .is_some_and(|rt| rt.feature("mesh"));
+        let sharing = agent
             .as_deref()
-            .is_some_and(|a| store.is_pending(a, "extras"));
-        let mesh_feature = rt
-            .and_then(|r| r.capabilities.as_ref())
-            .and_then(|c| c.pointer("/features/mesh"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let mesh = rt.and_then(|r| r.mesh.clone());
-        let nodes = rt.map(|r| r.mesh_nodes.clone()).unwrap_or_default();
-        let invites = rt.map(|r| r.mesh_invites.clone()).unwrap_or_default();
-        let error = rt.and_then(|r| r.action_error.clone());
-        let links: Vec<String> = rt
-            .map(|r| r.invite_links.keys().cloned().collect())
-            .unwrap_or_default();
-        let revoking: Vec<String> = invites
-            .iter()
-            .filter(|i| {
-                agent
-                    .as_deref()
-                    .is_some_and(|a| store.is_pending(a, &format!("revoke:{}", i.id)))
-            })
-            .map(|i| i.id.clone())
-            .collect();
+            .is_some_and(|a| store.mesh_access_supported(a));
 
         // The bundled agent's mesh argument: whether it may be switched here,
         // and whether its command line is the user's own (native only).
         #[cfg(not(target_family = "wasm"))]
-        let (mesh_switch, mesh_custom) = (
-            agent.as_deref().and_then(|a| store.mesh_switch_state(a)),
-            agent
-                .as_deref()
-                .is_some_and(|a| store.mesh_switch_is_custom(a)),
-        );
+        let (mesh_switch, mesh_custom) = agent.as_deref().map_or((None, false), |a| {
+            (store.mesh_switch_state(a), store.mesh_switch_is_custom(a))
+        });
         #[cfg(target_family = "wasm")]
         let (mesh_switch, mesh_custom): (Option<bool>, bool) = (None, false);
 
-        let show_remote = store.prefs.show_remote_sessions;
-        let sharing = agent
-            .as_deref()
-            .is_some_and(|a| store.mesh_access_supported(a));
-        let joined = agent
-            .as_deref()
-            .map(|a| store.joined_meshes(a))
-            .unwrap_or_default();
-        let can_leave = agent.as_deref().is_some_and(|a| store.can_leave_mesh(a));
         let header = kit::page_header(
             "Mesh",
-            agent_name.map(|name| kit::chip(format!("via {name}"), &p).into_any_element()),
+            agent
+                .as_deref()
+                .and_then(|a| store.config(a))
+                .map(|c| kit::chip(format!("via {}", c.name), &p).into_any_element()),
             Some("Machines that share sessions and models with this one."),
             agent
                 .clone()
-                .filter(|_| mesh_feature && mesh_switch == Some(true))
+                .filter(|_| mesh_on && mesh_switch == Some(true))
                 .and_then(|a| self.mesh_switch_button(a, false, &p, cx))
                 .into_iter()
                 .chain(agent.clone().map(|a| {
@@ -185,7 +216,7 @@ impl QmtApp {
                         "mesh-refresh",
                         IconName::RefreshCw,
                         "Refresh mesh",
-                        refreshing,
+                        store.is_pending(&a, "extras"),
                         24.,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -230,7 +261,7 @@ impl QmtApp {
         };
 
         // ---- mesh off: start one, or join one
-        if !mesh_feature {
+        if !mesh_on {
             // The bundled agent can be restarted with `--mesh` from here; any
             // other agent runs the way its own command line says.
             if mesh_switch != Some(false) {
@@ -303,143 +334,146 @@ impl QmtApp {
             ]);
         }
 
-        // ---- mesh on: this machine, then its machines
-        let enabled = mesh.as_ref().is_some_and(|m| m.enabled);
-        let peer_id = mesh
-            .as_ref()
-            .and_then(|m| m.peer_id.clone())
-            .unwrap_or_default();
-        let relays = mesh.as_ref().map(|m| m.relays.clone()).unwrap_or_default();
-        let hostname = mesh
-            .as_ref()
-            .and_then(|m| m.hostname.clone())
-            .unwrap_or_else(|| "This machine".into());
-        let machines = nodes.len();
-        let details_open = self.mesh_details;
-        let meta = |label: &'static str, value: String| {
-            h_flex()
-                .gap_1p5()
-                .child(div().font_semibold().text_color(p.muted).child(label))
-                .child(div().font_family(kit::mono_family(cx)).child(value))
+        // ---- mesh on. First what needs `&mut` (row focus, following saved
+        // sharing); then everything else borrows from the store.
+        let nodes_list = if sharing {
+            self.render_sharing_nodes(&agent, window, cx)
+        } else {
+            self.render_plain_nodes(&agent, &p, window, cx)
         };
-        let details = h_flex()
-            .flex_wrap()
-            .gap_x_4()
-            .gap_y_1()
-            .px(px(14.4))
-            .pb_3()
-            .text_xs()
-            .text_color(p.muted)
-            .child(
-                h_flex()
-                    .gap_1()
-                    .child(meta("Peer", short_peer(&peer_id)))
-                    .when(!peer_id.is_empty(), |el| {
-                        el.child(kit::copy_button(
-                            "copy-peer",
-                            peer_id.clone(),
-                            "Copy peer ID",
-                        ))
-                    }),
-            )
-            .child(meta(
-                "Transport",
-                mesh.as_ref()
-                    .and_then(|m| m.transport.clone())
-                    .unwrap_or("—".into()),
-            ))
-            .child(meta(
-                "Known peers",
-                mesh.as_ref().map_or(0, |m| m.peers).to_string(),
-            ))
-            .children(relays.into_iter().take(3).map(|(url, ok)| {
-                let host = url
-                    .trim_start_matches("https://")
-                    .trim_end_matches(['/', '.'])
-                    .to_string();
-                h_flex()
-                    .debug_selector({
-                        let host = host.clone();
-                        move || {
-                            format!(
-                                "relay-{host}-{}",
-                                if ok { "reachable" } else { "unreachable" }
-                            )
-                        }
-                    })
-                    .gap_1p5()
-                    .child(kit::dot(if ok { p.success } else { p.warn }).size(px(6.)))
-                    .child(div().font_semibold().text_color(p.muted).child("Relay"))
-                    .child(div().font_family(kit::mono_family(cx)).child(host))
-                    .child(if ok { "reachable" } else { "unreachable" })
-            }));
-        let (divider, hover) = kit::subtle(&p);
+        let store = self.store.read(cx);
+        let Some(rt) = store.runtime(&agent) else {
+            return page(vec![nodes_list]);
+        };
+
+        let mut body = vec![self.mesh_status_card(&agent, rt, &p, cx).into_any_element()];
+        body.extend(rt.action_error.as_deref().map(|err| {
+            let a = agent.clone();
+            h_flex()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(10.))
+                .bg(p.danger.opacity(0.1))
+                .text_sm()
+                .child(kit::icon(IconName::CircleAlert, 15., p.danger))
+                .child(div().flex_1().child(err.to_owned()))
+                .child(
+                    kit::icon_button("mesh-err", IconName::X, "Dismiss").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.store.update(cx, |s, cx| s.clear_action_error(&a, cx))
+                        },
+                    )),
+                )
+                .into_any_element()
+        }));
+        let remote_switch = kit::switch("mesh-show-remote")
+            .checked(store.prefs.show_remote_sessions)
+            .small()
+            .label("Show remote sessions")
+            .on_click(cx.listener(|this, v: &bool, _, cx| {
+                let v = *v;
+                this.store
+                    .update(cx, |s, cx| s.set_show_remote_sessions(v, cx));
+            }))
+            .into_any_element();
+        body.push(
+            v_flex()
+                .gap_3()
+                .child(kit::section_header(
+                    "Machines",
+                    "Open one to choose what it may use here.",
+                    Some(remote_switch),
+                    &p,
+                ))
+                .child(nodes_list)
+                .when(!sharing, |el| {
+                    el.child(
+                        h_flex()
+                            .gap_1p5()
+                            .px_1()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(kit::icon(IconName::Info, 13., p.muted))
+                            .child(
+                                "This agent can't choose what each machine may use. That needs \
+                                 a QueryMT version with mesh access.",
+                            ),
+                    )
+                })
+                .into_any_element(),
+        );
+        body.extend(self.pending_invites(&agent, rt, &p, cx));
+        page(body)
+    }
+
+    /// This machine: its name and state, the Invite and Join actions, the
+    /// meshes it joined, and the connection details.
+    fn mesh_status_card(
+        &self,
+        agent: &SharedString,
+        rt: &crate::store::AgentRuntime,
+        p: &Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let store = self.store.read(cx);
+        let mesh = rt.mesh.as_ref();
+        let enabled = mesh.is_some_and(|m| m.enabled);
+        let hostname = mesh
+            .and_then(|m| m.hostname.as_deref())
+            .unwrap_or("This machine");
+        let details_open = self.mesh_details;
+        let can_leave = store.can_leave_mesh(agent);
+        let (divider, hover) = kit::subtle(p);
         // The meshes this machine joined, each with its menu (`Leave mesh`
         // only when the agent can).
-        let joined_rows: Vec<AnyElement> = joined
-            .into_iter()
-            .map(|(mesh_id, name)| {
+        let joined_rows = store.joined_meshes(agent).into_iter().map(|(mesh_id, name)| {
+            let row_name = format!("Joined {name}");
+            let menu = can_leave.then(|| {
                 let app = cx.entity().downgrade();
-                let (leave_agent, leave_id, leave_name) =
-                    (agent.clone(), mesh_id.clone(), name.clone());
-                let menu = can_leave.then(|| {
-                    kit::icon_button(
-                        kit::keyed("mesh-menu", mesh_id.clone()),
-                        IconName::Ellipsis,
-                        "Mesh actions",
+                let agent = agent.clone();
+                kit::icon_button(
+                    kit::keyed("mesh-menu", mesh_id.clone()),
+                    IconName::Ellipsis,
+                    "Mesh actions",
+                )
+                .debug_selector(|| "mesh-menu".into())
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    let (app, agent, id, name) =
+                        (app.clone(), agent.clone(), mesh_id.clone(), name.clone());
+                    menu.item(
+                        PopupMenuItem::new("Leave mesh")
+                            .icon(Icon::new(IconName::X))
+                            .danger()
+                            .on_click(move |_, _, cx| {
+                                let _ = app.update(cx, |this, cx| {
+                                    this.mesh_action = Some(MeshAction::Leave {
+                                        agent: agent.to_string(),
+                                        mesh_id: id.clone(),
+                                        name: name.clone(),
+                                    });
+                                    cx.notify();
+                                });
+                            }),
                     )
-                    .debug_selector(|| "mesh-menu".into())
-                    .dropdown_menu_with_anchor(
-                        Anchor::TopRight,
-                        move |menu, _, _| {
-                            let (app, agent, id, name) = (
-                                app.clone(),
-                                leave_agent.clone(),
-                                leave_id.clone(),
-                                leave_name.clone(),
-                            );
-                            menu.item(
-                                PopupMenuItem::new("Leave mesh")
-                                    .icon(Icon::new(IconName::X))
-                                    .danger()
-                                    .on_click(move |_, _, cx| {
-                                        let _ = app.update(cx, |this, cx| {
-                                            this.mesh_action = Some(MeshAction::Leave {
-                                                agent: agent.clone(),
-                                                mesh_id: id.clone(),
-                                                name: name.clone(),
-                                            });
-                                            cx.notify();
-                                        });
-                                    }),
-                            )
-                        },
-                    )
-                });
-                h_flex()
-                    .gap_2()
-                    .px(px(14.4))
-                    .py_1p5()
-                    .border_t_1()
-                    .border_color(divider)
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child(kit::icon(IconName::Link, 13., p.muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(format!("Joined {name}")),
-                    )
-                    .children(menu)
-                    .into_any_element()
-            })
-            .collect();
-        let status = kit::card(&p)
+                })
+            });
+            h_flex()
+                .gap_2()
+                .px(px(14.4))
+                .py_1p5()
+                .border_t_1()
+                .border_color(divider)
+                .text_xs()
+                .text_color(p.muted)
+                .child(kit::icon(IconName::Link, 13., p.muted))
+                .child(div().flex_1().min_w_0().truncate().child(row_name))
+                .children(menu)
+        });
+        kit::card(p)
             .child(
-                kit::card_row(true, &p)
-                    .child(kit::icon_tile(IconName::Network, enabled, &p))
+                kit::card_row(true, p)
+                    .child(kit::icon_tile(IconName::Network, enabled, p))
                     .child(
                         v_flex()
                             .flex_1()
@@ -448,23 +482,23 @@ impl QmtApp {
                             .child(
                                 h_flex()
                                     .gap_2()
-                                    .child(div().text_sm().font_semibold().child(hostname.clone()))
+                                    .child(div().text_sm().font_semibold().child(hostname.to_owned()))
                                     .child(if enabled {
                                         kit::tone_chip("Online", p.success)
                                     } else {
-                                        kit::icon_chip(IconName::WifiOff, "Offline", &p)
+                                        kit::icon_chip(IconName::WifiOff, "Offline", p)
                                     }),
                             )
                             .child(div().text_xs().text_color(p.muted).truncate().child(
-                                match machines {
-                                    0 => "No other machine yet".to_string(),
-                                    1 => "1 machine in this mesh".to_string(),
-                                    n => format!("{n} machines in this mesh"),
+                                match rt.mesh_nodes.len() {
+                                    0 => SharedString::from("No other machine yet"),
+                                    1 => "1 machine in this mesh".into(),
+                                    n => format!("{n} machines in this mesh").into(),
                                 },
                             )),
                     )
                     .child(findable(
-                        kit::flat_btn("mesh-invite-open", true, true, &p)
+                        kit::flat_btn("mesh-invite-open", true, true, p)
                             .debug_selector(|| "mesh-invite-open".into())
                             .flex_none()
                             .child(kit::icon(IconName::Plus, 14., p.text))
@@ -475,7 +509,7 @@ impl QmtApp {
                             })),
                     ))
                     .child(findable(
-                        kit::flat_btn("mesh-join-open", true, true, &p)
+                        kit::flat_btn("mesh-join-open", true, true, p)
                             .debug_selector(|| "mesh-join-open".into())
                             .flex_none()
                             .child(kit::icon(IconName::Ticket, 14., p.text))
@@ -512,189 +546,128 @@ impl QmtApp {
                         cx.notify();
                     })),
             )
-            .when(details_open, |el| el.child(details))
-            .child(kit::card_mask(&p));
+            .when(details_open, |el| el.child(connection_details(mesh, p, cx)))
+            .child(kit::card_mask(p))
+    }
 
-        // ---- machines
-        let remote_switch = kit::switch("mesh-show-remote")
-            .checked(show_remote)
-            .small()
-            .label("Show remote sessions")
-            .on_click(cx.listener(|this, v: &bool, _, cx| {
-                let v = *v;
-                this.store
-                    .update(cx, |s, cx| s.set_show_remote_sessions(v, cx));
-            }))
-            .into_any_element();
-        let nodes_list = if sharing {
-            self.render_sharing_nodes(&agent, window, cx)
-                .into_any_element()
-        } else {
-            self.render_plain_nodes(nodes, &p, window, cx)
-                .into_any_element()
-        };
-        let no_sharing = (!sharing).then(|| {
-            h_flex()
-                .gap_1p5()
-                .px_1()
-                .text_xs()
-                .text_color(p.muted)
-                .child(kit::icon(IconName::Info, 13., p.muted))
-                .child(
-                    "This agent can't choose what each machine may use. That needs a QueryMT \
-                     version with mesh access.",
-                )
-        });
-
-        // ---- pending invites: only those that can still be used
-        let pending: Vec<_> = invites
-            .into_iter()
+    /// Invites that can still be used, or `None` when there is none.
+    fn pending_invites(
+        &self,
+        agent: &SharedString,
+        rt: &crate::store::AgentRuntime,
+        p: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let store = self.store.read(cx);
+        let mut pending = rt
+            .mesh_invites
+            .iter()
             .filter(|i| matches!(i.status.as_str(), "pending" | "active"))
-            .collect();
-        let invites_list = (!pending.is_empty()).then(|| {
-            kit::card(&p).children(pending.into_iter().enumerate().map(|(ix, i)| {
-                let a = agent.clone();
-                let id = i.id.clone();
-                let busy = revoking.contains(&id);
-                let has_link = links.contains(&id);
-                let name = i.mesh_name.clone().unwrap_or_else(|| "Mesh invite".into());
-                let (show_agent, show_id) = (agent.clone(), id.clone());
-                kit::card_row(ix == 0, &p)
-                    .id(kit::keyed("invite-row", id.clone()))
-                    .when(has_link, |row| {
-                        row.cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.show_invite_link(&show_agent, &show_id, cx)
-                            }))
-                    })
-                    .child(kit::icon_tile(IconName::Ticket, true, &p))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(
-                                div().text_sm().font_semibold().child(
-                                    i.mesh_name.clone().unwrap_or_else(|| "Mesh invite".into()),
-                                ),
-                            )
-                            .child(div().text_xs().text_color(p.muted).child(format!(
-                                "{} · {}{}",
-                                match (i.max_uses, i.uses_remaining) {
-                                    (0, _) => "unlimited uses".to_string(),
-                                    (1, _) => "single use".to_string(),
-                                    (m, r) => format!("{r} of {m} uses left"),
-                                },
-                                expires_label(i.expires_at),
-                                if has_link {
-                                    " · Select to show the link"
-                                } else {
-                                    " · Link shown only when created"
-                                }
-                            ))),
-                    )
-                    .child(
-                        kit::icon_button(
-                            kit::keyed("revoke", id.clone()),
-                            IconName::Trash,
-                            "Revoke invite",
-                        )
+            .peekable();
+        pending.peek()?;
+        let rows = pending.enumerate().map(|(ix, i)| {
+            let id = SharedString::from(i.id.clone());
+            let busy = store.is_pending(agent, &format!("revoke:{id}"));
+            let has_link = rt.invite_links.contains_key(&i.id);
+            let name = i
+                .mesh_name
+                .as_deref()
+                .map_or(SharedString::from("Mesh invite"), |n| n.to_owned().into());
+            let detail = format!(
+                "{} · {}{}",
+                match (i.max_uses, i.uses_remaining) {
+                    (0, _) => "unlimited uses".to_string(),
+                    (1, _) => "single use".to_string(),
+                    (m, r) => format!("{r} of {m} uses left"),
+                },
+                expires_label(i.expires_at),
+                if has_link {
+                    " · Select to show the link"
+                } else {
+                    " · Link shown only when created"
+                }
+            );
+            let (a, revoke_id, revoke_name) = (agent.clone(), id.clone(), name.clone());
+            kit::card_row(ix == 0, p)
+                .id(kit::keyed("invite-row", id.clone()))
+                .when(has_link, |row| {
+                    let (agent, id) = (agent.clone(), id.clone());
+                    row.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.show_invite_link(&agent, &id, cx)
+                        }))
+                })
+                .child(kit::icon_tile(IconName::Ticket, true, p))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(div().text_sm().font_semibold().child(name))
+                        .child(div().text_xs().text_color(p.muted).child(detail)),
+                )
+                .child(
+                    kit::icon_button(kit::keyed("revoke", id.clone()), IconName::Trash, "Revoke invite")
                         .loading(busy)
-                        .debug_selector({
-                            let id = id.clone();
-                            move || format!("revoke-{id}")
-                        })
+                        .debug_selector(|| format!("revoke-{id}"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.mesh_action = Some(MeshAction::Revoke {
-                                agent: a.clone(),
-                                invite_id: id.clone(),
-                                name: name.clone(),
+                                agent: a.to_string(),
+                                invite_id: revoke_id.to_string(),
+                                name: revoke_name.to_string(),
                             });
                             cx.notify();
                         })),
-                    )
-            }))
-        });
-
-        let error_banner = error.map(|err| {
-            let a = agent.clone();
-            h_flex()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .rounded(px(10.))
-                .bg(p.danger.opacity(0.1))
-                .text_sm()
-                .child(kit::icon(IconName::CircleAlert, 15., p.danger))
-                .child(div().flex_1().child(err))
-                .child(
-                    kit::icon_button("mesh-err", IconName::X, "Dismiss").on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.store.update(cx, |s, cx| s.clear_action_error(&a, cx))
-                        },
-                    )),
                 )
         });
-
-        let mut body = vec![status.into_any_element()];
-        body.extend(error_banner.map(IntoElement::into_any_element));
-        body.push(
+        Some(
             v_flex()
+                .debug_selector(|| "pending-invites".into())
                 .gap_3()
                 .child(kit::section_header(
-                    "Machines",
-                    "Open one to choose what it may use here.",
-                    Some(remote_switch),
-                    &p,
+                    "Pending invites",
+                    "Links that have not been used yet.",
+                    None,
+                    p,
                 ))
-                .child(nodes_list)
-                .children(no_sharing)
+                .child(kit::card(p).children(rows))
                 .into_any_element(),
-        );
-        if let Some(list) = invites_list {
-            body.push(
-                v_flex()
-                    .debug_selector(|| "pending-invites".into())
-                    .gap_3()
-                    .child(kit::section_header(
-                        "Pending invites",
-                        "Links that have not been used yet.",
-                        None,
-                        &p,
-                    ))
-                    .child(list)
-                    .into_any_element(),
-            );
-        }
-        page(body)
+        )
     }
 
     /// The machines of an agent that cannot manage sharing: a name, its
     /// state, and a sheet with the one setting there is.
     fn render_plain_nodes(
         &mut self,
-        nodes: Vec<crate::store::MeshNode>,
+        agent: &str,
         p: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // The dialog of a machine was closed: its row takes the focus back.
-        self.sharing
-            .restore_row_focus(|id| nodes.iter().any(|n| n.id == id), window, cx);
+        let store = &self.store;
+        self.sharing.restore_row_focus(
+            |id, cx| {
+                store
+                    .read(cx)
+                    .runtime(agent)
+                    .is_some_and(|rt| rt.mesh_nodes.iter().any(|n| n.id == id))
+            },
+            window,
+            cx,
+        );
+        let nodes = self
+            .store
+            .read(cx)
+            .runtime(agent)
+            .map_or(&[][..], |rt| &rt.mesh_nodes);
         if nodes.is_empty() {
-            return kit::card(p)
-                .p_4()
-                .text_sm()
-                .text_color(p.muted)
-                .debug_selector(|| "mesh-no-machines".into())
-                .child("No machine has joined yet. Invite one, or join another mesh with an invite link.")
-                .into_any_element();
+            return no_machines(p);
         }
         let (_, hover) = kit::subtle(p);
         kit::card(p)
-            .children(nodes.into_iter().enumerate().map(|(ix, n)| {
+            .children(nodes.iter().enumerate().map(|(ix, n)| {
                 let id = n.id.clone();
-                let row_focus = self.sharing.row_focus(&n.id, cx);
                 let name = if n.label.is_empty() {
                     short_peer(&n.id)
                 } else {
@@ -702,7 +675,7 @@ impl QmtApp {
                 };
                 kit::card_row(ix == 0, p)
                     .id(kit::keyed("node", n.id.clone()))
-                    .track_focus(&row_focus)
+                    .track_focus(&self.sharing.row_focus(&n.id, cx))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -746,18 +719,19 @@ impl QmtApp {
     #[cfg(not(target_family = "wasm"))]
     fn mesh_switch_button(
         &self,
-        agent: String,
+        agent: SharedString,
         on: bool,
         p: &Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let store = self.store.read(cx);
         if store.mesh_switch_state(&agent) != Some(!on) {
             return None;
         }
         let busy = store.mesh_restart().is_some();
-        let click = cx
-            .listener(move |this: &mut Self, _, _, cx| this.ask_mesh_switch(agent.clone(), on, cx));
+        let click = cx.listener(move |this: &mut Self, _, _, cx| {
+            this.ask_mesh_switch(agent.to_string(), on, cx)
+        });
         let button = if on {
             kit::accent_btn("mesh-start", !busy, false, p).debug_selector(|| "mesh-start".into())
         } else {
@@ -785,10 +759,10 @@ impl QmtApp {
     #[cfg(target_family = "wasm")]
     fn mesh_switch_button(
         &self,
-        _agent: String,
+        _agent: SharedString,
         _on: bool,
         _p: &Palette,
-        _cx: &mut Context<Self>,
+        _cx: &Context<Self>,
     ) -> Option<AnyElement> {
         None
     }
@@ -819,15 +793,13 @@ impl QmtApp {
     /// restart that failed: the agent is not connected, so the page has
     /// nothing else to show.
     #[cfg(not(target_family = "wasm"))]
-    fn mesh_switch_notice(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn mesh_switch_notice(&self, p: &Palette, cx: &Context<Self>) -> Option<AnyElement> {
         let store = self.store.read(cx);
         let (restart, failure) = store.mesh_restart()?;
         let name = store
             .config(&restart.agent)
-            .map_or_else(|| "The agent".to_string(), |c| c.name.clone());
+            .map_or("The agent", |c| c.name.as_str());
         let on = restart.on;
-        let agent = restart.agent.clone();
-        let retry = agent.clone();
         let card = kit::card(p).p_6().items_center().gap_2();
         let Some(reason) = failure else {
             return Some(
@@ -847,6 +819,8 @@ impl QmtApp {
                     .into_any_element(),
             );
         };
+        let agent = SharedString::from(restart.agent.clone());
+        let retry = agent.clone();
         let undo = on.then(|| {
             kit::accent_btn("mesh-switch-undo", true, true, p)
                 .debug_selector(|| "mesh-switch-undo".into())
@@ -864,7 +838,7 @@ impl QmtApp {
                         .font_semibold()
                         .child(format!("{name} did not start again")),
                 )
-                .child(div().text_sm().text_color(p.muted).child(reason))
+                .child(div().text_sm().text_color(p.muted).child(reason.to_owned()))
                 .child(
                     h_flex()
                         .gap_2()
@@ -890,7 +864,7 @@ impl QmtApp {
     }
 
     #[cfg(target_family = "wasm")]
-    fn mesh_switch_notice(&self, _p: &Palette, _cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn mesh_switch_notice(&self, _p: &Palette, _cx: &Context<Self>) -> Option<AnyElement> {
         None
     }
 

@@ -60,22 +60,24 @@ impl QmtApp {
         let store = self.store.read(cx);
         let agent = self
             .invite_agent
-            .clone()
-            .or_else(|| store.primary_agent())?;
-        let creating = store.is_pending(&agent, "invite");
-        let rt = store.runtime(&agent);
-        let url = rt.and_then(|rt| rt.last_invite.clone());
-        let error = rt.and_then(|rt| rt.invite_error.clone());
+            .as_deref()
+            .or_else(|| store.primary_agent_id())?;
+        let creating = store.is_pending(agent, "invite");
+        let rt = store.runtime(agent);
+        let url = rt.and_then(|rt| rt.last_invite.as_deref());
+        let error = rt.and_then(|rt| rt.invite_error.as_deref());
         let ttl = self.invite_ttl;
         let ttl_label = INVITE_TTLS
             .iter()
             .find(|(v, _)| *v == ttl)
             .map_or("", |(_, label)| *label);
-        let expiry = invite_expiry(rt, url.as_deref(), ttl_label);
+        let expiry = invite_expiry(rt, url, ttl_label);
 
         let card = self.modal_card(&p).w(px(480.));
         let card = if let Some(url) = url {
             let copied = self.copied.as_deref() == Some("mesh-invite-link");
+            // Owned once, for the text and the Copy action.
+            let url = SharedString::from(url.to_owned());
             let copy_url = url.clone();
             card.child(
                 v_flex()
@@ -130,7 +132,7 @@ impl QmtApp {
                             ))
                             .child(if copied { "Copied" } else { "Copy link" })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy_url.clone()));
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy_url.to_string()));
                                 this.flash_copied("mesh-invite-link".into(), cx);
                             })),
                     ))
@@ -176,7 +178,7 @@ impl QmtApp {
                     .text_color(p.danger)
                     .debug_selector(|| "invite-error".into())
                     .child(kit::icon(IconName::CircleAlert, 15., p.danger))
-                    .child(div().flex_1().min_w_0().child(err))
+                    .child(div().flex_1().min_w_0().child(err.to_owned()))
             }))
             .child(
                 h_flex()
@@ -199,7 +201,10 @@ impl QmtApp {
                             .map(|b| kit::loading_button(b, "invite-spinner", creating, 12.))
                             .disabled(creating)
                             .on_click(
-                                cx.listener(move |this, _, _, cx| this.create_invite(&agent, cx)),
+                                cx.listener({
+                                    let agent = agent.to_owned();
+                                    move |this, _, _, cx| this.create_invite(&agent, cx)
+                                }),
                             ),
                     )),
             )

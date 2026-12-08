@@ -84,17 +84,14 @@ impl AgentsStore {
     /// A switch still going on: the restart, and the reason it failed, if the
     /// agent could not be started again. `None` once the agent is connected,
     /// or when it was disconnected by hand in between.
-    pub fn mesh_restart(&self) -> Option<(MeshRestart, Option<String>)> {
-        let restart = self.mesh_switch.restart.clone()?;
+    pub fn mesh_restart(&self) -> Option<(&MeshRestart, Option<&str>)> {
+        let restart = self.mesh_switch.restart.as_ref()?;
         if restart.stopping {
             return Some((restart, None));
         }
         match self.runtime.get(&restart.agent).map(|rt| &rt.state) {
             Some(ConnState::Connecting) => Some((restart, None)),
-            Some(ConnState::Failed(reason)) => {
-                let reason = reason.clone();
-                Some((restart, Some(reason)))
-            }
+            Some(ConnState::Failed(reason)) => Some((restart, Some(reason))),
             _ => None,
         }
     }

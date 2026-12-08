@@ -216,27 +216,29 @@ impl SharingPage {
     }
 
     /// The dialog of a machine was closed: its row takes the focus back,
-    /// when that row is still listed (`listed`). Shared by both lists.
+    /// when that row is still listed (`listed`). Shared by both lists; runs
+    /// before the list borrows the store, since focusing needs `&mut App`.
     pub(super) fn restore_row_focus(
         &mut self,
-        listed: impl Fn(&str) -> bool,
+        listed: impl FnOnce(&str, &App) -> bool,
         window: &mut Window,
-        cx: &mut Context<QmtApp>,
+        cx: &mut App,
     ) {
         if let Some(peer) = self.refocus.take()
-            && listed(&peer)
+            && listed(&peer, cx)
         {
             self.row_focus(&peer, cx).focus(window, cx);
         }
     }
 
-    /// The focus handle of the row of `peer`.
-    pub(super) fn row_focus(&self, peer: &str, cx: &mut Context<QmtApp>) -> FocusHandle {
-        self.rows
-            .borrow_mut()
-            .entry(peer.to_owned())
-            .or_insert_with(|| cx.focus_handle())
-            .clone()
+    /// The focus handle of the row of `peer` (made on its first draw).
+    pub(super) fn row_focus(&self, peer: &str, cx: &App) -> FocusHandle {
+        if let Some(handle) = self.rows.borrow().get(peer) {
+            return handle.clone();
+        }
+        let handle = cx.focus_handle();
+        self.rows.borrow_mut().insert(peer.to_owned(), handle.clone());
+        handle
     }
 
     #[cfg(test)]
@@ -245,7 +247,7 @@ impl SharingPage {
     }
 
     #[cfg(test)]
-    pub(super) fn row_focus_for_test(&self, peer: &str, cx: &mut Context<QmtApp>) -> FocusHandle {
+    pub(super) fn row_focus_for_test(&self, peer: &str, cx: &App) -> FocusHandle {
         self.row_focus(peer, cx)
     }
 
@@ -317,14 +319,42 @@ impl SharingPage {
     }
 }
 
-/// Everything the page shows of one peer.
-#[derive(Clone)]
-struct PeerView {
-    id: String,
+/// Everything the page shows of one peer, borrowed from the store.
+struct PeerView<'a> {
+    id: &'a str,
     name: String,
     online: bool,
     active_sessions: u64,
-    sharing: PeerSharing,
+    /// `None` until the first read of its sharing.
+    sharing: Option<&'a PeerSharing>,
+}
+
+impl<'a> PeerView<'a> {
+    fn new(rt: &'a crate::store::AgentRuntime, id: &'a str, online: bool) -> Self {
+        PeerView {
+            name: rt.peer_name(id),
+            active_sessions: rt
+                .mesh_nodes
+                .iter()
+                .find(|n| n.id == id)
+                .map_or(0, |n| n.active_sessions),
+            sharing: rt.sharing.get(id),
+            online,
+            id,
+        }
+    }
+
+    fn access(&self) -> Option<&'a PeerAccess> {
+        self.sharing.and_then(|s| s.access.as_ref())
+    }
+
+    fn error(&self) -> Option<&'a str> {
+        self.sharing.and_then(|s| s.error.as_deref())
+    }
+
+    fn limit_reached(&self) -> bool {
+        self.sharing.is_some_and(PeerSharing::limit_reached)
+    }
 }
 
 fn mode_of(grant: &PeerGrant) -> &'static str {
@@ -425,7 +455,7 @@ impl QmtApp {
         agent: &str,
         peer: &str,
         op: Op,
-        write: Write,
+        write: &Write,
         cx: &mut Context<Self>,
     ) {
         self.sharing_write_at(agent, peer, op, write, None, cx);
@@ -438,11 +468,11 @@ impl QmtApp {
         agent: &str,
         peer: &str,
         op: Op,
-        write: Write,
+        write: &Write,
         expected: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let key = (peer.to_string(), op.clone());
+        let key = (peer.to_string(), op);
         if self.sharing.busy.contains(&key) {
             return;
         }
@@ -523,20 +553,17 @@ impl QmtApp {
     }
 
     fn sharing_draft(&mut self, peer: &str, cx: &App) -> Option<&mut GrantDraft> {
-        let agent = self.store.read(cx).primary_agent()?;
-        let outgoing = self
-            .store
-            .read(cx)
-            .peer_sharing(&agent, peer)?
+        let store = self.store.read(cx);
+        let outgoing = &store
+            .peer_sharing(store.primary_agent_id()?, peer)?
             .access
             .as_ref()?
-            .outgoing
-            .clone();
+            .outgoing;
         Some(
             self.sharing
                 .drafts
                 .entry(peer.to_string())
-                .or_insert_with(|| GrantDraft::new(&outgoing)),
+                .or_insert_with(|| GrantDraft::new(outgoing)),
         )
     }
 
@@ -559,7 +586,7 @@ impl QmtApp {
     /// Stop sharing: No access now. The draft goes once that is saved; a
     /// refusal keeps it.
     fn stop_sharing(&mut self, agent: &str, peer: &str, cx: &mut Context<Self>) {
-        self.sharing_write(agent, peer, Op::Stop, Write::Grant(PeerGrant::None), cx);
+        self.sharing_write(agent, peer, Op::Stop, &Write::Grant(PeerGrant::None), cx);
     }
 
     /// Save `peer`'s draft. It first follows what is saved now (as the next
@@ -588,7 +615,7 @@ impl QmtApp {
             agent,
             peer,
             Op::Grant,
-            Write::Grant(grant),
+            &Write::Grant(grant),
             Some(revision),
             cx,
         );
@@ -652,7 +679,7 @@ impl QmtApp {
             &agent,
             &peer,
             Op::Quota(scope.clone()),
-            Write::Quota {
+            &Write::Quota {
                 scope,
                 operation,
                 limit,
@@ -701,51 +728,40 @@ impl QmtApp {
     pub(super) fn render_sharing_nodes(
         &mut self,
         agent: &str,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The dialog of a machine was closed: its row takes the focus back.
+        let store = &self.store;
+        self.sharing.restore_row_focus(
+            |id, cx| {
+                store
+                    .read(cx)
+                    .runtime(agent)
+                    .is_some_and(|rt| access::peer_ids(rt).any(|(p, _)| p == id))
+            },
+            window,
+            cx,
+        );
         let p = *palette(cx);
-        let store = self.store.read(cx);
-        let Some(rt) = store.runtime(agent) else {
+        let Some(rt) = self.store.read(cx).runtime(agent) else {
             return div().into_any_element();
         };
-        let peers: Vec<PeerView> = access::peer_ids(rt)
-            .into_iter()
-            .map(|(id, online)| {
-                let node = rt.mesh_nodes.iter().find(|n| n.id == id);
-                PeerView {
-                    name: rt.peer_name(&id),
-                    active_sessions: node.map_or(0, |n| n.active_sessions),
-                    sharing: rt.sharing.get(&id).cloned().unwrap_or_default(),
-                    online,
-                    id,
-                }
+        self.sharing.sync(agent, &rt.sharing);
+        let rows: Vec<AnyElement> = access::peer_ids(rt)
+            .enumerate()
+            .map(|(ix, (id, online))| {
+                let peer = PeerView::new(rt, id, online);
+                let open = self.sharing.open.as_deref() == Some(id);
+                super::mesh::findable_row(
+                    || format!("machine-{}", peer.name),
+                    self.peer_row(agent, &peer, ix == 0, open, &p, cx),
+                )
             })
             .collect();
-        let sharing_map = rt.sharing.clone();
-        self.sharing.sync(agent, &sharing_map);
-        // The dialog of a machine was closed: its row takes the focus back.
-        self.sharing
-            .restore_row_focus(|id| peers.iter().any(|p| p.id == id), _window, cx);
-
-        if peers.is_empty() {
+        if rows.is_empty() {
             self.sharing.edit = None;
-            return kit::card(&p)
-                .p_4()
-                .text_sm()
-                .text_color(p.muted)
-                .debug_selector(|| "mesh-no-machines".into())
-                .child("No machine has joined yet. Invite one, or join another mesh with an invite link.")
-                .into_any_element();
-        }
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (ix, peer) in peers.into_iter().enumerate() {
-            let open = self.sharing.open.as_deref() == Some(peer.id.as_str());
-            let name = peer.name.clone();
-            rows.push(super::mesh::findable_row(
-                format!("machine-{name}"),
-                self.peer_row(agent, &peer, ix == 0, open, &p, cx),
-            ));
+            return super::mesh::no_machines(&p);
         }
         kit::card(&p)
             .children(rows)
@@ -761,12 +777,12 @@ impl QmtApp {
         first: bool,
         open: bool,
         p: &Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Stateful<Div> {
         let (_, hover) = kit::subtle(p);
         let mono = kit::mono_family(cx);
-        let access = peer.sharing.access.as_ref();
-        let unsaved = self.sharing.drafts.contains_key(&peer.id);
+        let access = peer.access();
+        let unsaved = self.sharing.drafts.contains_key(peer.id);
         // Same wording and arrows as the two blocks of the open panel.
         let direction = |outgoing: bool, value: String| {
             h_flex()
@@ -777,7 +793,7 @@ impl QmtApp {
                 .child(
                     div()
                         .text_color(p.dim)
-                        .child(format!("{}:", direction_label(outgoing, &peer.name))),
+                        .child(direction_label(outgoing, &peer.name) + ":"),
                 )
                 .child(div().truncate().text_color(p.muted).child(value))
         };
@@ -790,21 +806,21 @@ impl QmtApp {
                     false,
                     access::incoming_summary(a.incoming.as_ref()),
                 )),
-            None if peer.sharing.error.is_some() => h_flex()
+            None if peer.error().is_some() => h_flex()
                 .gap_1()
                 .text_color(p.warn)
                 .child(kit::icon(IconName::TriangleAlert, 12., p.warn))
                 .child("Could not read sharing"),
             None => h_flex().text_color(p.dim).child("Checking sharing…"),
         };
-        let id = peer.id.clone();
+        let id = peer.id.to_owned();
         let a = agent.to_string();
-        let row_focus = self.sharing.row_focus(&peer.id, cx);
+        let row_focus = self.sharing.row_focus(peer.id, cx);
         kit::card_row(first, p)
-            .id(kit::keyed("peer", peer.id.clone()))
+            .id(kit::keyed("peer", peer.id.to_owned()))
             .track_focus(&row_focus)
             .debug_selector({
-                let id = peer.id.clone();
+                let id = peer.id.to_owned();
                 move || format!("peer-row-{id}")
             })
             .cursor_pointer()
@@ -824,7 +840,7 @@ impl QmtApp {
             .child(
                 div()
                     .when(!peer.online, |el| el.opacity(0.55))
-                    .child(kit::identicon(&peer.id, 22.)),
+                    .child(kit::identicon(peer.id, 22.)),
             )
             .child(
                 v_flex()
@@ -850,7 +866,7 @@ impl QmtApp {
                                 } else {
                                     ("idle", kit::chip("idle", p))
                                 };
-                                let id = peer.id.clone();
+                                let id = peer.id.to_owned();
                                 div()
                                     .debug_selector(move || format!("peer-{state}-{id}"))
                                     .child(chip)
@@ -861,7 +877,7 @@ impl QmtApp {
                                 let chips = access
                                     .map(|a| access_chips(&a.outgoing.grant, p))
                                     .unwrap_or_default();
-                                let limit = peer.sharing.limit_reached();
+                                let limit = peer.limit_reached();
                                 (!chips.is_empty() || limit).then(|| {
                                     let name = &peer.name;
                                     let mut tip = format!(
@@ -872,7 +888,7 @@ impl QmtApp {
                                         tip.push_str(&format!(" {name} used up a limit you set."));
                                     }
                                     h_flex()
-                                        .id(kit::keyed("peer-access-chips", peer.id.clone()))
+                                        .id(kit::keyed("peer-access-chips", peer.id.to_owned()))
                                         .gap_1()
                                         .child(kit::icon(direction_icon(true), 12., p.dim))
                                         .children(chips)
@@ -892,7 +908,7 @@ impl QmtApp {
                                 el.child(
                                     div()
                                         .debug_selector({
-                                            let id = peer.id.clone();
+                                            let id = peer.id.to_owned();
                                             move || format!("peer-unsaved-{id}")
                                         })
                                         .child(kit::chip("Unsaved changes", p)),
@@ -906,14 +922,14 @@ impl QmtApp {
                             .text_xs()
                             .text_color(p.muted)
                             // The title is the ID when no name is known.
-                            .when(peer.name != short_peer(&peer.id), |el| {
+                            .when(peer.name != short_peer(peer.id), |el| {
                                 el.child(
-                                    div().font_family(mono.clone()).child(short_peer(&peer.id)),
+                                    div().font_family(mono.clone()).child(short_peer(peer.id)),
                                 )
                             })
                             .child(kit::copy_button(
-                                kit::keyed("copy-node", peer.id.clone()),
-                                peer.id.clone(),
+                                kit::keyed("copy-node", peer.id.to_owned()),
+                                peer.id.to_owned(),
                                 "Copy peer ID",
                             ))
                             .child("·")
@@ -943,29 +959,23 @@ impl QmtApp {
     ) -> Option<AnyElement> {
         // Set again below if the editor is drawn.
         self.sharing.edit_drawn.set(false);
+        // Owned: the editor below takes `&mut self`.
         let open = self.sharing.open.clone();
-        let (Some(peer_id), Some(agent)) = (open, self.store.read(cx).primary_agent()) else {
+        let store = self.store.read(cx);
+        let (Some(peer_id), Some(agent)) = (open, store.primary_agent_id()) else {
             self.sharing.edit = None;
             return None;
         };
         let p = *palette(cx);
-        let store = self.store.read(cx);
-        let rt = store.runtime(&agent)?;
-        let managed = store.mesh_access_supported(&agent);
-        let node = rt.mesh_nodes.iter().find(|n| n.id == peer_id);
-        let online = node.is_some();
-        let peer = PeerView {
-            name: rt.peer_name(&peer_id),
-            active_sessions: node.map_or(0, |n| n.active_sessions),
-            sharing: rt.sharing.get(&peer_id).cloned().unwrap_or_default(),
-            online,
-            id: peer_id.clone(),
-        };
+        let rt = store.runtime(agent)?;
+        let managed = store.mesh_access_supported(agent);
+        let online = rt.mesh_nodes.iter().any(|n| n.id == peer_id);
+        let peer = PeerView::new(rt, &peer_id, online);
         let hostname = rt
             .mesh
             .as_ref()
-            .and_then(|m| m.hostname.clone())
-            .unwrap_or_else(|| "this machine".into());
+            .and_then(|m| m.hostname.as_deref())
+            .unwrap_or("this machine");
         let show_remote = store.prefs.show_remote_sessions;
         let included = store.prefs.remote_session_peers.contains(&peer_id);
         let (divider, surface) = kit::subtle(&p);
@@ -1015,7 +1025,7 @@ impl QmtApp {
             );
 
         let body = if managed {
-            self.sharing_panel(&agent, &peer, &hostname, &p, window, cx)
+            self.sharing_panel(agent, &peer, hostname, &p, window, cx)
                 .border_t_0()
                 .bg(gpui_kit::transparent_black())
                 .into_any_element()
@@ -1032,7 +1042,7 @@ impl QmtApp {
             self.sharing.edit = None;
         }
 
-        let name = peer.name.clone();
+        let name = peer.name;
         let card = v_flex()
             .debug_selector(|| "machine-dialog".into())
             .w(px(MODAL_W))
@@ -1054,7 +1064,7 @@ impl QmtApp {
                     .border_b_1()
                     .border_color(divider)
                     .bg(surface.opacity(0.5))
-                    .child(kit::identicon(&peer.id, 26.))
+                    .child(kit::identicon(peer.id, 26.))
                     .child(
                         v_flex()
                             .flex_1()
@@ -1065,7 +1075,7 @@ impl QmtApp {
                                     .text_xs()
                                     .text_color(p.muted)
                                     .font_family(kit::mono_family(cx))
-                                    .child(short_peer(&peer.id)),
+                                    .child(short_peer(peer.id)),
                             ),
                     )
                     .child(if online {
@@ -1105,7 +1115,7 @@ impl QmtApp {
         hostname: &str,
         p: &Palette,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Div {
         let (divider, surface) = kit::subtle(p);
         let panel = v_flex()
@@ -1116,10 +1126,10 @@ impl QmtApp {
             .border_t_1()
             .border_color(divider)
             .bg(surface.opacity(0.35));
-        let Some(access) = peer.sharing.access.clone() else {
+        let Some(access) = peer.access() else {
             let a = agent.to_string();
-            let id = peer.id.clone();
-            return panel.child(match &peer.sharing.error {
+            let id = peer.id.to_owned();
+            return panel.child(match &peer.error() {
                 Some(err) => h_flex()
                     .gap_2()
                     .text_sm()
@@ -1131,7 +1141,7 @@ impl QmtApp {
                             .child(format!("Could not read sharing: {err}")),
                     )
                     .child(
-                        kit::flat_btn(kit::keyed("sharing-retry", peer.id.clone()), true, true, p)
+                        kit::flat_btn(kit::keyed("sharing-retry", peer.id.to_owned()), true, true, p)
                             .child("Try again")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.store
@@ -1143,7 +1153,7 @@ impl QmtApp {
                     .text_sm()
                     .text_color(p.muted)
                     .child(kit::spinner(
-                        kit::keyed("sharing-spin", peer.id.clone()),
+                        kit::keyed("sharing-spin", peer.id.to_owned()),
                         13.,
                         p.muted,
                     ))
@@ -1151,8 +1161,8 @@ impl QmtApp {
             });
         };
         // A refresh failed: what shows is the last read, maybe out of date.
-        let stale = peer.sharing.error.clone().map(|err| {
-            let (a, id) = (agent.to_string(), peer.id.clone());
+        let stale = peer.error().map(|err| {
+            let (a, id) = (agent.to_string(), peer.id.to_owned());
             h_flex()
                 .debug_selector(|| "sharing-refresh-error".into())
                 .gap_2()
@@ -1168,7 +1178,7 @@ impl QmtApp {
                 )
                 .child(
                     kit::flat_btn(
-                        kit::keyed("sharing-refresh", peer.id.clone()),
+                        kit::keyed("sharing-refresh", peer.id.to_owned()),
                         true,
                         true,
                         p,
@@ -1187,9 +1197,9 @@ impl QmtApp {
             .children(stale)
             .child(
                 direction_block(p)
-                    .child(self.outgoing_editor(agent, peer, &access, hostname, p, window, cx)),
+                    .child(self.outgoing_editor(agent, peer, access, hostname, p, window, cx)),
             )
-            .child(direction_block(p).child(incoming_view(peer, &access, p)))
+            .child(direction_block(p).child(incoming_view(peer, access, p)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1201,14 +1211,14 @@ impl QmtApp {
         hostname: &str,
         p: &Palette,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Div {
         let saved = &access.outgoing;
-        let draft = self.sharing.drafts.get(&peer.id).cloned();
+        let draft = self.sharing.drafts.get(peer.id).cloned();
         let grant = draft.as_ref().map_or(&saved.grant, |d| &d.grant).clone();
         let mode = mode_of(&grant);
-        let grant_key = (peer.id.clone(), Op::Grant);
-        let stop_key = (peer.id.clone(), Op::Stop);
+        let grant_key = (peer.id.to_owned(), Op::Grant);
+        let stop_key = (peer.id.to_owned(), Op::Stop);
         let stopping = self.sharing.busy.contains(&stop_key);
         // Stop sharing writes the grant too: no edits while either runs.
         let saving = self.sharing.busy.contains(&grant_key) || stopping;
@@ -1244,10 +1254,10 @@ impl QmtApp {
                     ))),
             )
             .when(saved.grant != PeerGrant::None, |el| {
-                let (a, id) = (agent.to_string(), peer.id.clone());
+                let (a, id) = (agent.to_string(), peer.id.to_owned());
                 el.child(
                     kit::flat_btn(
-                        kit::keyed("stop-sharing", peer.id.clone()),
+                        kit::keyed("stop-sharing", peer.id.to_owned()),
                         !stopping,
                         true,
                         p,
@@ -1255,7 +1265,7 @@ impl QmtApp {
                     .text_color(p.danger)
                     .when(stopping, |el| {
                         el.child(kit::spinner(
-                            kit::keyed("stop-spin", peer.id.clone()),
+                            kit::keyed("stop-spin", peer.id.to_owned()),
                             13.,
                             p.danger,
                         ))
@@ -1281,7 +1291,7 @@ impl QmtApp {
 
         // ---- mode
         let segment = |m: &'static str, label: &'static str, icon: IconName, this: &Self| {
-            let id = peer.id.clone();
+            let id = peer.id.to_owned();
             let _ = this;
             kit::segment(
                 kit::keyed("share-mode", format!("{}-{m}", peer.id)),
@@ -1345,7 +1355,7 @@ impl QmtApp {
             .as_ref()
             .filter(|d| !d.changed_elsewhere.is_empty())
             .map(|d| {
-                let (keep, theirs) = (peer.id.clone(), peer.id.clone());
+                let (keep, theirs) = (peer.id.to_owned(), peer.id.to_owned());
                 v_flex()
                     .gap_2()
                     .px_3()
@@ -1372,7 +1382,7 @@ impl QmtApp {
                             .gap_2()
                             .child(
                                 kit::flat_btn(
-                                    kit::keyed("use-theirs", peer.id.clone()),
+                                    kit::keyed("use-theirs", peer.id.to_owned()),
                                     true,
                                     true,
                                     p,
@@ -1387,7 +1397,7 @@ impl QmtApp {
                             )
                             .child(
                                 kit::flat_btn(
-                                    kit::keyed("keep-mine", peer.id.clone()),
+                                    kit::keyed("keep-mine", peer.id.to_owned()),
                                     true,
                                     true,
                                     p,
@@ -1422,7 +1432,7 @@ impl QmtApp {
             let problem = d.problem().filter(|_| d.changed_elsewhere.is_empty());
             let can_save = d.can_save() && !saving;
             let full = d.grant == PeerGrant::Full;
-            let (discard, save) = (peer.id.clone(), peer.id.clone());
+            let (discard, save) = (peer.id.to_owned(), peer.id.to_owned());
             let a = agent.to_string();
             h_flex()
                 .gap_2()
@@ -1435,7 +1445,7 @@ impl QmtApp {
                         })),
                 )
                 .child(
-                    kit::flat_btn(kit::keyed("discard", peer.id.clone()), !saving, true, p)
+                    kit::flat_btn(kit::keyed("discard", peer.id.to_owned()), !saving, true, p)
                         .child("Discard")
                         .when(!saving, |el| {
                             el.on_click(cx.listener(move |this, _, _, cx| {
@@ -1447,10 +1457,10 @@ impl QmtApp {
                 )
                 .child(
                     if full {
-                        kit::danger_btn(kit::keyed("save-grant", peer.id.clone()), can_save, p)
+                        kit::danger_btn(kit::keyed("save-grant", peer.id.to_owned()), can_save, p)
                     } else {
                         kit::accent_btn(
-                            kit::keyed("save-grant", peer.id.clone()),
+                            kit::keyed("save-grant", peer.id.to_owned()),
                             can_save,
                             true,
                             p,
@@ -1458,7 +1468,7 @@ impl QmtApp {
                     }
                     .when(saving, |el| {
                         el.child(kit::spinner(
-                            kit::keyed("save-spin", peer.id.clone()),
+                            kit::keyed("save-spin", peer.id.to_owned()),
                             13.,
                             p.muted,
                         ))
@@ -1519,7 +1529,7 @@ impl QmtApp {
         (sessions, filesystem, shell): (bool, bool, bool),
         saving: bool,
         p: &Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Div {
         // Sessions, Files and Shell are a ladder (each needs the one before),
         // so they are one choice of level rather than three toggles.
@@ -1530,8 +1540,8 @@ impl QmtApp {
             _ => 0,
         };
         let segment = |lvl: u8, name: &'static str, icon: IconName, label: &'static str| {
-            let id = peer.id.clone();
-            kit::segment(kit::keyed(name, peer.id.clone()), level == lvl, p)
+            let id = peer.id.to_owned();
+            kit::segment(kit::keyed(name, peer.id.to_owned()), level == lvl, p)
                 .icon(icon)
                 .label(label)
                 .inactive(saving)
@@ -1604,12 +1614,12 @@ impl QmtApp {
         order: &[String],
         saving: bool,
         p: &Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
         let enabled = !saving && !available.is_empty();
         let trigger = kit::flat_menu_btn(
-            kit::keyed("add-provider", peer.id.clone()),
+            kit::keyed("add-provider", peer.id.to_owned()),
             Some(IconName::Plus),
             "Add provider",
             p,
@@ -1624,7 +1634,7 @@ impl QmtApp {
                 .into_any_element();
         }
         let app = cx.entity().downgrade();
-        let peer_id = peer.id.clone();
+        let peer_id = peer.id.to_owned();
         let order = order.to_vec();
         let items: Vec<(String, usize)> = available
             .iter()
@@ -1665,7 +1675,7 @@ impl QmtApp {
         saving: bool,
         p: &Palette,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let catalog: Vec<ShareableProvider> = access.shareable_catalog.clone().unwrap_or_default();
         let order: Vec<String> = catalog.iter().map(|c| c.provider_id.clone()).collect();
@@ -1737,7 +1747,7 @@ impl QmtApp {
                 );
             }
             for id in missing {
-                let (pid, order) = (peer.id.clone(), order.clone());
+                let (pid, order) = (peer.id.to_owned(), order.clone());
                 rows.push(
                     h_flex()
                         .gap_2()
@@ -1802,7 +1812,7 @@ impl QmtApp {
         saving: bool,
         p: &Palette,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Div {
         use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
         let (divider, _) = kit::subtle(p);
@@ -1825,7 +1835,7 @@ impl QmtApp {
 
         // Header: who, which models, adding a model limit, and stopping
         // the share, kept apart from the limit lines' own actions.
-        let (m_peer, m_pid) = (peer.id.clone(), pid.clone());
+        let (m_peer, m_pid) = (peer.id.to_owned(), pid.clone());
         let models_btn = kit::flat_btn(
             kit::keyed("provider-models", row_key.clone()),
             !saving,
@@ -1861,7 +1871,7 @@ impl QmtApp {
             .collect();
         let add_limit = (!limitable.is_empty() && !saving).then(|| {
             let app = cx.entity().downgrade();
-            let (peer_id, pid) = (peer.id.clone(), pid.clone());
+            let (peer_id, pid) = (peer.id.to_owned(), pid.clone());
             kit::flat_menu_btn(
                 kit::keyed("limit-model", row_key.clone()),
                 Some(IconName::Plus),
@@ -1884,7 +1894,7 @@ impl QmtApp {
                 menu
             })
         });
-        let (r_peer, r_pid, r_order) = (peer.id.clone(), pid.clone(), order.to_vec());
+        let (r_peer, r_pid, r_order) = (peer.id.to_owned(), pid.clone(), order.to_vec());
         let stop = kit::row_icon_button(
             kit::keyed("provider-remove", row_key.clone()),
             IconName::Trash,
@@ -1944,7 +1954,7 @@ impl QmtApp {
                 agent,
                 peer,
                 &access.outgoing,
-                QuotaScope::provider(&pid),
+                &QuotaScope::provider(&pid),
                 true,
                 scope_label(
                     if all {
@@ -1982,7 +1992,7 @@ impl QmtApp {
                 agent,
                 peer,
                 &access.outgoing,
-                scope,
+                &scope,
                 m.finite_quota_supported,
                 scope_label(m.model_id.clone(), true, p.text),
                 p,
@@ -2001,7 +2011,7 @@ impl QmtApp {
             ModelSelection::All => Vec::new(),
         };
         for g in gone {
-            let (t_peer, t_pid, t_model) = (peer.id.clone(), pid.clone(), g.clone());
+            let (t_peer, t_pid, t_model) = (peer.id.to_owned(), pid.clone(), g.clone());
             lines.push(
                 h_flex()
                     .id(kit::keyed("model-gone", format!("{row_key}/{g}")))
@@ -2065,48 +2075,41 @@ impl QmtApp {
         radii: Corners<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (peer_id, pid) = self.sharing.models_modal.clone()?;
         let p = *palette(cx);
         let store = self.store.read(cx);
+        let (peer, provider_id) = self.sharing.models_modal.as_ref()?;
         // Without its agent or the peer's access there is nothing to pick
         // from: the dialog is closed, not just hidden.
-        let Some((agent, access)) = store.primary_agent().and_then(|agent| {
-            let access = store.peer_sharing(&agent, &peer_id)?.access.clone()?;
-            Some((agent, access))
+        let Some((agent, access)) = store.primary_agent_id().and_then(|agent| {
+            Some((agent, store.peer_sharing(agent, peer)?.access.as_ref()?))
         }) else {
             self.sharing.models_modal = None;
             return None;
         };
+        // Owned once: the listeners below hold them (their clones are cheap).
+        let (peer_id, pid) = (
+            SharedString::from(peer.clone()),
+            SharedString::from(provider_id.clone()),
+        );
         let peer_name = store
-            .runtime(&agent)
-            .map(|rt| rt.peer_name(&peer_id))
-            .unwrap_or_else(|| short_peer(&peer_id));
-        let provider = access
+            .runtime(agent)
+            .map_or_else(|| short_peer(&peer_id), |rt| rt.peer_name(&peer_id));
+        let models: &[access::ShareableModel] = access
             .shareable_catalog
             .as_ref()
-            .and_then(|c| c.iter().find(|c| c.provider_id == pid))
-            .cloned();
+            .and_then(|c| c.iter().find(|c| c.provider_id == *pid))
+            .map_or(&[], |c| c.models.as_slice());
         let grant = self
             .sharing
             .drafts
-            .get(&peer_id)
-            .map(|d| d.grant.clone())
-            .unwrap_or_else(|| access.outgoing.grant.clone());
-        let selection = shared(&grant, &pid).cloned();
+            .get(peer_id.as_ref())
+            .map_or(&access.outgoing.grant, |d| &d.grant);
+        let selection = shared(grant, &pid);
         let all = matches!(selection, Some(ModelSelection::All));
-        let picked: Vec<String> = match &selection {
-            Some(ModelSelection::Selected { model_ids }) => model_ids.clone(),
-            _ => Vec::new(),
+        let picked: &[String] = match selection {
+            Some(ModelSelection::Selected { model_ids }) => model_ids,
+            _ => &[],
         };
-        let models: Vec<(String, bool)> = provider
-            .as_ref()
-            .map(|c| {
-                c.models
-                    .iter()
-                    .map(|m| (m.model_id.clone(), m.finite_quota_supported))
-                    .collect()
-            })
-            .unwrap_or_default();
         let count = models.len();
         let query = self
             .sharing
@@ -2115,9 +2118,10 @@ impl QmtApp {
             .value()
             .trim()
             .to_lowercase();
-        let shown: Vec<(String, bool)> = models
-            .into_iter()
-            .filter(|(m, _)| query.is_empty() || m.to_lowercase().contains(&query))
+        let shown: Vec<&str> = models
+            .iter()
+            .map(|m| m.model_id.as_str())
+            .filter(|m| query.is_empty() || m.to_lowercase().contains(&query))
             .collect();
 
         let close = |this: &mut Self, cx: &mut Context<Self>| {
@@ -2160,9 +2164,10 @@ impl QmtApp {
         let mono = kit::mono_family(cx);
         let rows: Vec<AnyElement> = shown
             .iter()
-            .map(|(m, _)| {
-                let on = all || picked.contains(m);
-                let (t_peer, t_pid, t_model) = (peer_id.clone(), pid.clone(), m.clone());
+            .map(|&m| {
+                let on = all || picked.iter().any(|x| x == m);
+                let model = SharedString::from(m.to_owned());
+                let (t_peer, t_pid, t_model) = (peer_id.clone(), pid.clone(), model.clone());
                 h_flex()
                     .id(kit::keyed("share-model", format!("{peer_id}/{pid}/{m}")))
                     .gap_2p5()
@@ -2205,7 +2210,7 @@ impl QmtApp {
                             } else {
                                 p.muted
                             })
-                            .child(m.clone()),
+                            .child(model),
                     )
                     .into_any_element()
             })
@@ -2325,16 +2330,16 @@ impl QmtApp {
         agent: &str,
         peer: &PeerView,
         outgoing: &Outgoing,
-        scope: QuotaScope,
+        scope: &QuotaScope,
         finite_supported: bool,
         label: impl IntoElement,
         p: &Palette,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
-        let quota = outgoing.quota(&scope).cloned();
-        let set_key = (peer.id.clone(), Op::Quota(scope.clone()));
-        let reset_key = (peer.id.clone(), Op::Reset(scope.clone()));
+        let quota = outgoing.quota(scope);
+        let set_key = (peer.id.to_owned(), Op::Quota(scope.clone()));
+        let reset_key = (peer.id.to_owned(), Op::Reset(scope.clone()));
         let busy = self.sharing.busy.contains(&set_key) || self.sharing.busy.contains(&reset_key);
         let error = self
             .sharing
@@ -2346,10 +2351,8 @@ impl QmtApp {
             .sharing
             .edit
             .as_ref()
-            .is_some_and(|e| e.peer == peer.id && e.scope == scope);
-        let finite = quota
-            .as_ref()
-            .is_some_and(|q| matches!(q.limit, QuotaLimit::Finite { .. }));
+            .is_some_and(|e| e.peer == peer.id && e.scope == *scope);
+        let finite = quota.is_some_and(|q| matches!(q.limit, QuotaLimit::Finite { .. }));
         // Busy is not a failure: a calm note, not red.
         let waiting = self.sharing.busy_refusals.contains_key(&set_key)
             || self.sharing.busy_refusals.contains_key(&reset_key);
@@ -2382,17 +2385,18 @@ impl QmtApp {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .child(self.quota_editor(agent, peer, &scope, busy, p, window, cx))
+                        .child(self.quota_editor(agent, peer, scope, busy, p, window, cx))
                         .children(error_el),
                 )
                 .into_any_element();
         }
-        let key = scope.key();
+        // One id stem for the line's elements (cheap to clone).
+        let key = SharedString::from(format!("{}-{}", peer.id, scope.key()));
         let line = h_flex()
             .gap_2()
             .min_h(px(28.))
             .child(label)
-            .child(match &quota {
+            .child(match quota {
                 Some(q) if finite => {
                     let fraction = access::usage_fraction(q).unwrap_or(0.);
                     let bar_color = if q.exhausted() { p.warn } else { p.accent };
@@ -2408,7 +2412,7 @@ impl QmtApp {
                                         .text_xs()
                                         .font_semibold()
                                         .child(q.limit.label())
-                                        .id(kit::keyed("limit-exact", format!("{}-{key}", peer.id)))
+                                        .id(kit::keyed("limit-exact", key.clone()))
                                         .tooltip({
                                             let exact = match q.limit {
                                                 QuotaLimit::Finite { limit_tokens, .. } => {
@@ -2451,20 +2455,20 @@ impl QmtApp {
             })
             .when(busy, |el| {
                 el.child(kit::spinner(
-                    kit::keyed("quota-spin", format!("{}-{key}", peer.id)),
+                    kit::keyed("quota-spin", key.clone()),
                     13.,
                     p.muted,
                 ))
             })
             .when(!busy && finite_supported, |el| {
                 let (peer_id, s, existing) = (
-                    peer.id.clone(),
+                    peer.id.to_owned(),
                     scope.clone(),
-                    quota.as_ref().map(|q| q.limit.clone()),
+                    quota.map(|q| q.limit.clone()),
                 );
                 el.child(
                     kit::flat_btn(
-                        kit::keyed("quota-edit", format!("{}-{key}", peer.id)),
+                        kit::keyed("quota-edit", key.clone()),
                         true,
                         true,
                         p,
@@ -2479,10 +2483,10 @@ impl QmtApp {
             .when(!busy && finite, |el| {
                 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
                 let app = cx.entity().downgrade();
-                let (a, peer_id, s) = (agent.to_string(), peer.id.clone(), scope.clone());
+                let (a, peer_id, s) = (agent.to_string(), peer.id.to_owned(), scope.clone());
                 el.child(
                     kit::row_icon_button(
-                        kit::keyed("quota-menu", format!("{}-{key}", peer.id)),
+                        kit::keyed("quota-menu", key.clone()),
                         IconName::Ellipsis,
                         "Limit actions",
                         p,
@@ -2504,7 +2508,7 @@ impl QmtApp {
                                                 &a1,
                                                 &p1,
                                                 Op::Reset(s1.clone()),
-                                                Write::Reset(s1.clone()),
+                                                &Write::Reset(s1.clone()),
                                                 cx,
                                             )
                                         });
@@ -2520,7 +2524,7 @@ impl QmtApp {
                                                 &a2,
                                                 &p2,
                                                 Op::Quota(s2.clone()),
-                                                Write::Quota {
+                                                &Write::Quota {
                                                     scope: s2.clone(),
                                                     operation: access::QuotaOperation::Reconfigure,
                                                     limit: QuotaLimit::Unlimited,
@@ -2550,7 +2554,7 @@ impl QmtApp {
         busy: bool,
         p: &Palette,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Div {
         let Some(edit) = self.sharing.edit.as_ref() else {
             return div();
@@ -2654,7 +2658,7 @@ impl QmtApp {
                             }),
                     )
                     .child(
-                        kit::soft_accent_btn(kit::keyed("quota-save", key.clone()), !busy && parsed.is_ok(), p)
+                        kit::soft_accent_btn(kit::keyed("quota-save", key), !busy && parsed.is_ok(), p)
                             .child(if busy { "Saving…" } else { "Save limit" })
                             .when(!busy && parsed.is_ok(), |el| {
                                 el.on_click(cx.listener(|this, _, _, cx| this.save_quota(cx)))
@@ -2690,7 +2694,7 @@ impl QmtApp {
         grant: &PeerGrant,
         p: &Palette,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Option<AnyElement> {
         if !matches!(grant, PeerGrant::Custom { .. }) {
             return None;
@@ -2722,7 +2726,7 @@ impl QmtApp {
                 agent,
                 peer,
                 &access.outgoing,
-                q.scope,
+                &q.scope,
                 true,
                 label,
                 p,
@@ -3020,7 +3024,7 @@ mod tests {
                     "test-agent",
                     "peer-a-id",
                     Op::Grant,
-                    Write::Grant(grant),
+                    &Write::Grant(grant),
                     cx,
                 );
             })
@@ -3062,7 +3066,7 @@ mod tests {
                     "test-agent",
                     "peer-a-id",
                     Op::Grant,
-                    Write::Grant(grant),
+                    &Write::Grant(grant),
                     cx,
                 );
             })
@@ -3149,7 +3153,7 @@ mod tests {
                     "test-agent",
                     "peer-a-id",
                     Op::Grant,
-                    Write::Grant(grant),
+                    &Write::Grant(grant),
                     cx,
                 );
             })
@@ -3558,7 +3562,7 @@ mod tests {
                     "test-agent",
                     "peer-a-id",
                     Op::Reset(sol()),
-                    Write::Reset(sol()),
+                    &Write::Reset(sol()),
                     cx,
                 )
             })
@@ -3596,7 +3600,7 @@ mod tests {
                     "test-agent",
                     "peer-a-id",
                     Op::Reset(sol()),
-                    Write::Reset(sol()),
+                    &Write::Reset(sol()),
                     cx,
                 )
             })

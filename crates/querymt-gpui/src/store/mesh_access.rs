@@ -1247,7 +1247,7 @@ impl GrantDraft {
         }
         if server.grant == self.base {
             // Back to what the draft started from: nothing to decide.
-            self.base_revision = server.revision.clone();
+            self.base_revision.clone_from(&server.revision);
             self.changed_elsewhere.clear();
             return;
         }
@@ -1259,8 +1259,8 @@ impl GrantDraft {
 
     /// Keep my edits on top of the new saved state (still to be saved).
     pub fn keep_mine(&mut self, server: &Outgoing) {
-        self.base = server.grant.clone();
-        self.base_revision = server.revision.clone();
+        self.base.clone_from(&server.grant);
+        self.base_revision.clone_from(&server.revision);
         self.changed_elsewhere.clear();
     }
 }
@@ -1468,7 +1468,7 @@ impl AgentsStore {
         &mut self,
         id: &str,
         peer: &str,
-        write: Write,
+        write: &Write,
         expected: Option<String>,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), AccessError>> {
@@ -1599,14 +1599,17 @@ impl AgentsStore {
 
 /// Peers of the Mesh page: online nodes (by label), then offline peers
 /// with a saved policy.
-pub fn peer_ids(rt: &AgentRuntime) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = rt.mesh_nodes.iter().map(|n| (n.id.clone(), true)).collect();
-    for p in &rt.managed_peers {
-        if !out.iter().any(|(id, _)| id == p) {
-            out.push((p.clone(), false));
-        }
-    }
-    out
+pub fn peer_ids(rt: &AgentRuntime) -> impl Iterator<Item = (&str, bool)> {
+    let online = rt.mesh_nodes.iter().map(|n| (n.id.as_str(), true));
+    let offline = rt
+        .managed_peers
+        .iter()
+        .enumerate()
+        .filter(|(ix, p)| {
+            !rt.mesh_nodes.iter().any(|n| &n.id == *p) && !rt.managed_peers[..*ix].contains(p)
+        })
+        .map(|(_, p)| (p.as_str(), false));
+    online.chain(offline)
 }
 
 /// Peer -> sharing, the per-agent map.
@@ -1687,7 +1690,7 @@ mod tests {
         assert_eq!(limit_tokens, 9_007_199_254_740_993);
         assert_eq!(window, QuotaWindow::Daily);
         // `shell: false` is the default and is not sent back.
-        let mut sent = wire.clone();
+        let mut sent = wire;
         sent["outgoing"]["grant"]
             .as_object_mut()
             .unwrap()
@@ -2315,7 +2318,7 @@ mod tests {
             s.write_peer_sharing(
                 "test-agent",
                 "12D3KooWPeer",
-                Write::Grant(PeerGrant::None),
+                &Write::Grant(PeerGrant::None),
                 None,
                 cx,
             )
@@ -2349,7 +2352,7 @@ mod tests {
             s.write_peer_sharing(
                 "test-agent",
                 "12D3KooWPeer",
-                Write::Reset(QuotaScope::model("codex", "gpt-6.2-sol")),
+                &Write::Reset(QuotaScope::model("codex", "gpt-6.2-sol")),
                 None,
                 cx,
             )
@@ -2394,7 +2397,7 @@ mod tests {
             s.write_peer_sharing(
                 "test-agent",
                 "12D3KooWPeer",
-                Write::Grant(PeerGrant::None),
+                &Write::Grant(PeerGrant::None),
                 None,
                 cx,
             )
@@ -2444,7 +2447,10 @@ mod tests {
             managed_peers: vec!["a".into(), "b".into()],
             ..Default::default()
         };
-        assert_eq!(peer_ids(&rt), vec![("a".into(), true), ("b".into(), false)]);
+        assert_eq!(
+            peer_ids(&rt).collect::<Vec<_>>(),
+            vec![("a", true), ("b", false)]
+        );
     }
 
     /// A reply about another peer is never filed under the one asked about,

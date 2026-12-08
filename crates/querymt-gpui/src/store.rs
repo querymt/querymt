@@ -1540,7 +1540,7 @@ impl AgentRuntime {
     pub fn feature(&self, name: &str) -> bool {
         self.capabilities
             .as_ref()
-            .and_then(|c| c.pointer(&format!("/features/{name}")))
+            .and_then(|c| c.get("features")?.get(name))
             .and_then(Value::as_bool)
             == Some(true)
     }
@@ -2366,12 +2366,21 @@ impl AgentsStore {
     /// Agent the Start page launches on: the preferred one if connected,
     /// otherwise the first connected agent.
     pub fn primary_agent(&self) -> Option<String> {
-        let connected = self.connected_ids();
-        self.prefs
-            .primary_agent
-            .clone()
-            .filter(|id| connected.contains(id))
-            .or_else(|| connected.first().cloned())
+        self.primary_agent_id().map(str::to_owned)
+    }
+
+    /// [`Self::primary_agent`], borrowed (no list of connected agents is built).
+    pub fn primary_agent_id(&self) -> Option<&str> {
+        let mut connected = self.configs.iter().filter(|c| {
+            self.runtime
+                .get(&c.id)
+                .is_some_and(AgentRuntime::is_connected)
+        });
+        let first = connected.clone().next();
+        match self.prefs.primary_agent.as_deref() {
+            Some(preferred) if connected.any(|c| c.id == preferred) => Some(preferred),
+            _ => first.map(|c| c.id.as_str()),
+        }
     }
 
     /// Sessions of connected agents; remote ones only from included peers.

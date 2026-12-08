@@ -994,7 +994,7 @@ impl QmtApp {
         &self,
         scrim: Stateful<Div>,
         card: Div,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         scrim
             .flex()
