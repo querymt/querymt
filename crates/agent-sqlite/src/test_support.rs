@@ -1,6 +1,5 @@
 //! SQLite fixtures (`cfg(any(test, feature = "test-support"))`).
 
-use crate::session::schema;
 use crate::session::sqlite_storage::SqliteStorage;
 use parking_lot::Mutex;
 use querymt_agent_core::session::backend::StorageBackend;
@@ -11,7 +10,7 @@ use tempfile::TempDir;
 /// Creates an in-memory SQLite connection with the full agent schema initialized.
 pub fn sqlite_conn_with_schema() -> Arc<Mutex<Connection>> {
     let mut conn = Connection::open_in_memory().expect("open in-memory sqlite");
-    schema::init_schema(&mut conn).expect("initialize schema");
+    crate::session::sqlite_storage::migrate_for_test(&mut conn).expect("initialize schema");
     Arc::new(Mutex::new(conn))
 }
 

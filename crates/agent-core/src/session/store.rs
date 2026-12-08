@@ -50,6 +50,27 @@ pub struct RemoteSessionBookmark {
     pub fork_origin: Option<ForkOrigin>,
 }
 
+/// What removing a remote session bookmark did to this node's copy of the
+/// session, decided inside the removal's transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteCopyRemoval {
+    /// A local session has the id: only the bookmark was removed and the
+    /// session's journal is kept.
+    LocalSessionKept,
+    /// The bookmark or a stored copy (journal) existed and was removed.
+    Removed,
+    /// Neither a bookmark nor a stored copy existed.
+    NothingStored,
+}
+
+impl RemoteCopyRemoval {
+    /// Whether no local session kept the id, so cached state of the copy
+    /// (remote sync coverage) is stale.
+    pub fn copy_gone(self) -> bool {
+        self != Self::LocalSessionKept
+    }
+}
+
 /// Incremental metadata from a confirmed reattach or resume. Fields left as
 /// `None` mean "no new confirmed value" and must never erase existing
 /// bookmark metadata.

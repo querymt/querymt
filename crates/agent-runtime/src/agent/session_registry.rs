@@ -784,6 +784,20 @@ impl SessionRegistry {
         self.take_remote_attachment_if_current(session_id, Some(attachment_id))
     }
 
+    /// For a deleted session: take its remote attachment (the caller releases
+    /// it), or else drop whatever entry the session still has.
+    #[cfg(feature = "remote")]
+    pub(crate) fn take_remote_attachment_or_remove(
+        &mut self,
+        session_id: &str,
+    ) -> Option<InstalledRemoteAttachment> {
+        let attachment = self.take_remote_attachment(session_id);
+        if attachment.is_none() {
+            self.remove(session_id);
+        }
+        attachment
+    }
+
     #[cfg(feature = "remote")]
     fn take_remote_attachment_if_current(
         &mut self,

@@ -1523,44 +1523,13 @@ impl AgentSessions {
     pub async fn delete(&self, session_id: impl AsRef<str>) -> Result<()> {
         let session_id = session_id.as_ref().to_string();
         let store = self.session_store();
-        // Tear down the session's actor first (best-effort, routed to the
-        // runtime the session is bound to) so no idle actor can start a run,
-        // or recreate the run lease file, once the row is gone. The returned
-        // guard keeps a concurrent load of this session from registering a
-        // new actor until the row is deleted; it does not affect other
-        // sessions or session creation.
-        let delete_guard = self.agent.terminate_for_delete(&session_id).await;
-        // Remove the durable remote bookmark first: if that fails, return
-        // early with the session row intact instead of deleting the row and
-        // leaving a dangling bookmark behind.
-        store.remove_remote_session_bookmark(&session_id).await?;
-        store.delete_session(&session_id).await?;
-        self.agent.config.remove_run_lease_file(&session_id);
-        self.agent.discard_session_todos(&session_id).await;
-        drop(delete_guard);
-        if store.supports_session_pins() {
-            crate::control::notifications::emit_session_pins_changed_notification(
-                &self.agent,
-                &session_id,
-            )
-            .await;
-        }
-        self.agent.clear_delegate_model_overrides(&session_id).await;
-        #[cfg(feature = "remote")]
-        {
-            if self
-                .agent
-                .detach_remote_session_attachment(&session_id, true)
-                .await
-                .is_none()
-            {
-                self.agent.registry.lock().await.remove(&session_id);
-            }
-        }
-        #[cfg(not(feature = "remote"))]
-        {
-            self.agent.registry.lock().await.remove(&session_id);
-        }
+        // One spawned task owns the whole guarded delete and its cleanup, so
+        // a caller that stops waiting cannot release the guards early or
+        // skip the cleanup and the notification.
+        let agent = self.agent.clone();
+        tokio::spawn(async move { agent.delete_session_owned(store, &session_id).await })
+            .await
+            .map_err(|err| anyhow!("session delete task failed: {err}"))??;
         Ok(())
     }
 

@@ -81,20 +81,51 @@ pub(super) fn recompute_todo_plan(
 
     let tool_names = serde_json::to_string(&TODO_WRITE_TOOL_NAMES)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    let mut stmt = conn.prepare(
-        "SELECT json_extract(payload_json, '$.data.arguments') \
+    // Migration `0041` runs this on the journal as it was before `0044`
+    // re-keyed it, so both shapes are read.
+    let rekeyed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('event_journal') WHERE name = 'session_ref')",
+        [],
+        |row| row.get(0),
+    )?;
+    let session_filter = if rekeyed {
+        "session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1)"
+    } else {
+        "session_id = ?1"
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT json_extract(payload_json, '$.data.arguments'), stream_seq \
          FROM event_journal \
-         WHERE session_id = ?1 AND kind = 'tool_call_start' \
+         WHERE {session_filter} AND kind = 'tool_call_start' \
            AND json_extract(payload_json, '$.data.tool_name') \
                IN (SELECT value FROM json_each(?2)) \
-         ORDER BY stream_seq DESC",
-    )?;
+         ORDER BY stream_seq DESC"
+    ))?;
+    let plain = super::content_store::PlainRows::load(conn)?;
     let mut rows = stmt.query(params![public_id, tool_names])?;
     let mut entries = Vec::new();
     while let Some(row) = rows.next()? {
         let Some(arguments) = row.get::<_, Option<String>>(0)? else {
             continue;
         };
+        // The arguments may have been moved to the content store. An
+        // unresolvable reference fails the rebuild instead of falling back to
+        // an older plan, so the caller rolls back.
+        let stream_seq: i64 = row.get(1)?;
+        let plain = plain.event(stream_seq);
+        let arguments =
+            super::content_store::resolve_string(conn, &arguments, plain)?.map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(crate::error::CorruptStoredRow {
+                        what: format!(
+                            "todowrite arguments of event {stream_seq} of session {public_id}"
+                        ),
+                        source: Box::new(err),
+                    }),
+                )
+            })?;
         if let Some(found) = todo_entries_from_arguments(&arguments) {
             entries = found;
             break;

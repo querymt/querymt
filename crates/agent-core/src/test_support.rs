@@ -8,7 +8,8 @@ use crate::session::domain::{
 };
 use crate::session::error::SessionResult;
 use crate::session::store::{
-    CustomModel, LLMConfig, RemoteSessionBookmark, Session, SessionExecutionConfig, SessionStore,
+    CustomModel, LLMConfig, RemoteCopyRemoval, RemoteSessionBookmark, Session,
+    SessionExecutionConfig, SessionStore,
 };
 use crate::session_control::SessionControlState;
 use async_trait::async_trait;
@@ -221,6 +222,7 @@ mock! {
             session_id: &str,
             message_id: &str,
         ) -> SessionResult<usize>;
+        async fn delete_message(&self, session_id: &str, message_id: &str) -> SessionResult<bool>;
         async fn mark_tool_results_compacted(
             &self,
             session_id: &str,
@@ -229,6 +231,7 @@ mock! {
         async fn save_remote_session_bookmark(&self, bookmark: &RemoteSessionBookmark) -> SessionResult<()>;
         async fn get_remote_session_bookmark(&self, session_id: &str) -> SessionResult<Option<RemoteSessionBookmark>>;
         async fn list_remote_session_bookmarks(&self) -> SessionResult<Vec<RemoteSessionBookmark>>;
-        async fn remove_remote_session_bookmark(&self, session_id: &str) -> SessionResult<()>;
+        async fn remove_remote_session_bookmark(&self, session_id: &str) -> SessionResult<RemoteCopyRemoval>;
+        async fn delete_session_with_remote_copy(&self, session_id: &str) -> SessionResult<()>;
     }
 }

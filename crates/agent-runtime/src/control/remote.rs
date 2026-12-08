@@ -323,15 +323,17 @@ pub async fn dismiss_remote_session(
             .detach_remote_session_attachment(&request.session_id, true)
             .await;
 
-        agent
-            .config
-            .provider
-            .history_store()
-            .remove_remote_session_bookmark(&request.session_id)
-            .await
-            .map_err(|e| {
-                Error::internal_error().data(serde_json::json!({"error": e.to_string()}))
-            })?;
+        // Under the remote-sync lock, held by one task through the bookmark
+        // transaction and the cache update: the cached sync state is dropped
+        // unless that transaction kept a local session with the same id.
+        crate::session::local_copy::remove_stored_copy(
+            agent.config.event_sink.clone(),
+            agent.config.provider.history_store(),
+            request.session_id.clone(),
+            crate::session::local_copy::StoredCopy::Bookmark,
+        )
+        .await
+        .map_err(|e| Error::internal_error().data(serde_json::json!({"error": e.to_string()})))?;
 
         Ok(RemoteSessionDismissInfo {
             success: true,

@@ -406,6 +406,21 @@ impl AgentConfig {
             .await
     }
 
+    /// [`Self::emit_event_persisted`] preceded by ephemeral events that are
+    /// published only if the durable event is persisted (a prompt's
+    /// `UserPromptBlock`s before its `PromptReceived`).
+    pub async fn emit_event_persisted_announced(
+        &self,
+        session_id: &str,
+        announced: Vec<AgentEventKind>,
+        kind: AgentEventKind,
+    ) -> crate::session::error::SessionResult<DurableEvent> {
+        self.event_sink
+            .session_stream(session_id)
+            .emit_persisted_announced(announced, kind)
+            .await
+    }
+
     /// Subscribes to agent events via the fanout (live stream).
     pub fn subscribe_events(
         &self,

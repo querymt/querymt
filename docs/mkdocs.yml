@@ -95,6 +95,7 @@ nav:
     - Repository Knowledge: agent/repository_knowledge.md
     - Mesh Networking: agent/mesh.md
     - Event Ordering: agent/event-ordering.md
+    - Session Storage: agent/session-storage.md
     - Export & Fine-Tuning: agent/export.md
     - API Reference: agent/api_reference.md
     - Examples: agent/examples.md

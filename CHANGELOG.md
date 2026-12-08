@@ -4,6 +4,60 @@
 
 ### Changed
 
+- **BREAKING: deleting a session removes its event journal and cost records.**
+  The session's events (including `llm_attempt_started`, `llm_attempt_settled`
+  and `llm_request_end` records), history epoch, remote sync state, profile
+  binding and model selections are removed in the same transaction as the
+  session; the delete either removes everything or nothing. Recreating a
+  session with a deleted id starts from an empty journal and a history epoch of
+  0. Journal data that earlier deletions left behind is removed once, on
+  upgrade, for session ids that have no session, no remote session bookmark
+  and no relayed events.
+
+- **BREAKING: dismissing a remote session removes this node's copy of it.**
+  Removing a remote session bookmark deletes the relayed events, history epoch,
+  sync progress, coverage and profile binding stored here, unless a local
+  session has the same id. Attaching again transfers the history from the owner
+  again; if the owner is gone, the copy cannot be recovered.
+
+- **BREAKING: the session database schema changes and older builds cannot open
+  an upgraded database.** The event journal is re-keyed (integer session
+  reference, rowid sequence, 16-byte event ids), the session search index is
+  rebuilt, and further steps follow. The first open after upgrading copies the
+  journal and can take minutes on a large database. To roll back, stop every
+  process that uses the database, then restore a copy of the database file
+  taken before the upgrade, together with its `-wal` and `-shm` files when
+  present; there is no down migration.
+
+- **Session database: large content is stored once and space is returned.**
+  Text of 256 bytes or more in
+  stored message parts and journal events, and each stored tool definition, is
+  kept once per database however many parts, events and forks contain it
+  (`content_blobs`). Existing rows are converted in the background in bounded
+  steps; sessions stay usable meanwhile. The first open after upgrading also
+  switches the file to incremental vacuum with a one-time `VACUUM`, which needs
+  free disk space of up to twice the database (a failure is logged and retried
+  on the next open); once content conversion has finished a second one-time
+  full `VACUUM` compacts the converted database (same free-space need, blocks
+  the database while it runs, retried after a failure); freed pages are then
+  returned in steps, and the write-ahead log is cut back to 64 MiB once its
+  content has been checkpointed. Twelve
+  redundant indexes are dropped. See `docs/docs/agent/session-storage.md`.
+
+- **BREAKING (Rust API, `querymt-agent-core`): `EventJournal::max_session_seq`
+  returns `SessionResult<i64>` instead of `i64`.** A failed read of the highest
+  stored event number is reported to the caller and no longer replaced by `0`;
+  a session event stream that cannot read it fails its writes with the storage
+  error and is replaced on the next use. Implementers of `EventJournal` (and
+  forwarding test doubles) return `Ok(seq)` when the lookup succeeds and
+  propagate a failed lookup as `Err`.
+
+- **Rewind and fork reject a message id of another session and cut history in
+  history order.** `delete_messages_after` and `fork_session_with_context` fail
+  with `Message not found: <id>` when the message is not in the session (fork
+  used to check this only for peer forks), and cut at the message's position in
+  `(created_at, id)` order instead of insertion order.
+
 - **BREAKING (display only): QueryMT Desktop shows `/worktree` replies as
   cards and colours other JSON command output.** `/worktree` replies are drawn
   as tables, state badges, file lists and alerts instead of indented JSON, and

@@ -7,6 +7,9 @@ const UNLOAD_STATUS_MAILBOX_TIMEOUT: std::time::Duration = std::time::Duration::
 const UNLOAD_STATUS_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const STOP_LOCAL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
 const STOP_REMOTE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+/// Longest wait for a deleted session's cancelled run to end before its task
+/// is aborted.
+const DELETE_RUN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The result of looking a local session up in its runtime's registry.
 pub(crate) enum LocalSessionLookup {
@@ -305,7 +308,10 @@ impl LocalAgentHandle {
         let Some(session_ref) = removed else {
             return self.stop_session_in_runtime(session_id).await;
         };
-        if let Err(err) = session_ref.shutdown().await {
+        // Also waits for the cancelled run's task: a run outlives its actor,
+        // and its last events (a scheduled run's completion) must not be
+        // written after the journal is deleted.
+        if let Err(err) = session_ref.shutdown_for_delete(DELETE_RUN_WAIT).await {
             tracing::warn!(session_id, error = %err, "failed to shut down deleted session actor");
         }
         Ok(())

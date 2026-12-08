@@ -245,6 +245,11 @@ pub struct SessionActor {
     /// no clone of run state can extend it, and so it can be handed over to
     /// the next queued prompt without a gap.
     run_lease: Option<RunLease>,
+    /// Execution tasks of started runs that may still be running. A run's
+    /// task outlives the actor's stop (it is cancelled, not joined), so a
+    /// permanent delete takes these with [`ShutdownForDelete`] and waits for
+    /// them before the journal goes.
+    run_tasks: Vec<tokio::task::JoinHandle<()>>,
     queued_prompts: VecDeque<QueuedPrompt>,
     submit_receipts: VecDeque<SubmitInputReceipt>,
 
@@ -790,6 +795,9 @@ struct QueuedPrompt {
 impl SessionActor {
     /// Create a new SessionActor. Call `kameo::actor::spawn()` to start it.
     pub fn new(config: Arc<AgentConfig>, session_id: String, runtime: Arc<SessionRuntime>) -> Self {
+        // A live session with this id exists again (a same-id session after
+        // a permanent delete): its events go through a fresh stream.
+        config.event_sink.reopen_session(&session_id);
         let tool_config = config.tool_config.clone();
         // Read current default mode from the shared mutex
         let mode = config
@@ -813,6 +821,7 @@ impl SessionActor {
             runtime_revision: 0,
             published_pending_steering: 0,
             run_lease: None,
+            run_tasks: Vec::new(),
             queued_prompts: VecDeque::new(),
             submit_receipts: VecDeque::new(),
             #[cfg(feature = "remote")]
@@ -1114,7 +1123,8 @@ impl SessionActor {
                 mode = %self.mode,
             ),
         };
-        tokio::spawn(
+        self.run_tasks.retain(|task| !task.is_finished());
+        let task = tokio::spawn(
             async move {
                 let run =
                     execute_prompt_guarded(exec, &authority, &config, &session_id, run_id).await;
@@ -1131,7 +1141,15 @@ impl SessionActor {
                         // produced, so a transport can hold the response until
                         // its connection has delivered every update of this
                         // prompt.
-                        let tip = event_stream.resolved_tip().await;
+                        // A stream that failed during the run was replaced,
+                        // and the replacement numbered what followed; ask the
+                        // sink for the current stream instead of trusting the
+                        // handle taken at the start (a failed one reports 0).
+                        let current = config.event_sink.session_stream(&session_id);
+                        let tip = event_stream
+                            .resolved_tip()
+                            .await
+                            .max(current.resolved_tip().await);
                         let result = run
                             .map(|run| crate::acp::delivery::with_event_tip(run.into_reply(), tip));
                         let _ = reply.send(result);
@@ -1171,6 +1189,7 @@ impl SessionActor {
             }
             .instrument(span),
         );
+        self.run_tasks.push(task);
     }
 
     /// Helper method to extract system prompt from current session config.
@@ -2586,6 +2605,22 @@ impl Message<Shutdown> for SessionActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         ctx.stop();
+    }
+}
+
+impl Message<ShutdownForDelete> for SessionActor {
+    type Reply = RunTasks;
+
+    async fn handle(
+        &mut self,
+        _msg: ShutdownForDelete,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        // `on_stop` cancels the running run; its task is handed to the
+        // caller, which waits for it to end.
+        ctx.stop();
+        self.run_tasks.retain(|task| !task.is_finished());
+        RunTasks(std::mem::take(&mut self.run_tasks))
     }
 }
 
@@ -4714,20 +4749,22 @@ async fn execute_prompt_inner_unboxed(
         return Err(AgentError::Internal(e.to_string()));
     }
 
-    for block in &req.prompt {
-        config.emit_event(
+    // The blocks reach clients only once `PromptReceived` is stored, so a
+    // prompt rolled back below is never shown.
+    let blocks = req
+        .prompt
+        .iter()
+        .map(|block| AgentEventKind::UserPromptBlock {
+            slash_command: slash_record.clone(),
+            message_id: message_id.clone(),
+            client_prompt_id: client_prompt_id.clone(),
+            block: block.clone(),
+        })
+        .collect();
+    if let Err(error) = config
+        .emit_event_persisted_announced(
             &session_id,
-            AgentEventKind::UserPromptBlock {
-                slash_command: slash_record.clone(),
-                message_id: message_id.clone(),
-                client_prompt_id: client_prompt_id.clone(),
-                block: block.clone(),
-            },
-        );
-    }
-    config
-        .emit_event_persisted(
-            &session_id,
+            blocks,
             AgentEventKind::PromptReceived {
                 slash_command: slash_record.clone(),
                 content: display_content.clone(),
@@ -4735,7 +4772,23 @@ async fn execute_prompt_inner_unboxed(
             },
         )
         .await
-        .map_err(|error| AgentError::Internal(error.to_string()))?;
+    {
+        // The prompt fails, so its stored user message must not stay behind:
+        // a retry would store it a second time. Only that message is removed,
+        // by id, so no other message is touched whatever its timestamp.
+        if let Err(cleanup) = config
+            .provider
+            .history_store()
+            .delete_message(&session_id, &message_id)
+            .await
+        {
+            warn!(
+                "Failed to remove prompt message {} after its event could not be stored: {}",
+                message_id, cleanup
+            );
+        }
+        return Err(AgentError::Internal(error.to_string()));
+    }
     config.emit_event(
         &session_id,
         AgentEventKind::UserMessageStored {
@@ -6809,7 +6862,10 @@ mod tests {
             "node-a",
             "peer-a",
         );
-        assert_eq!(resumed.fill().await.unwrap(), Some((tip - 10) as usize));
+        assert_eq!(
+            resumed.fill().await.unwrap(),
+            crate::agent::remote::event_backfill::Fill::Done((tip - 10) as usize)
+        );
         assert_eq!(rig.local_positions().await, (1..=tip).collect::<Vec<_>>());
         assert_eq!(
             rig.journal

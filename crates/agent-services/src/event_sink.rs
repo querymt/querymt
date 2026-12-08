@@ -51,6 +51,33 @@ struct StreamRegistry {
     /// consume numbers that the journal never sees, so a replacement stream
     /// must continue after this tip, not just after the journal's maximum.
     retired_tips: HashMap<String, i64>,
+    /// Permanently deleted sessions. Their ordered stream is a closed stub,
+    /// so a task that outlived the delete (a delegation, a run that was
+    /// aborted late) cannot recreate the journal by emitting through a fresh
+    /// stream. Cleared by [`EventSink::reopen_session`] when a session with
+    /// the same id becomes live again.
+    deleted: std::collections::HashSet<String>,
+}
+
+/// A remote-sourced durable event: source identity for idempotent
+/// persistence, the host's `session_seq` kept as-is (`0` means unnumbered).
+fn remote_source_event(
+    session_id: &str,
+    kind: AgentEventKind,
+    source_node: Option<String>,
+    source_node_id: String,
+    source_seq: i64,
+    session_seq: Option<i64>,
+) -> NewDurableEvent {
+    NewDurableEvent {
+        session_id: session_id.to_string(),
+        origin: EventOrigin::Remote,
+        source_node,
+        source_node_id: Some(source_node_id),
+        source_seq: Some(source_seq),
+        session_seq: session_seq.filter(|seq| *seq > 0),
+        kind,
+    }
 }
 
 impl EventSink {
@@ -72,6 +99,110 @@ impl EventSink {
         node_id: &str,
     ) -> Arc<crate::session::remote_sync::RemoteSyncState> {
         self.remote_syncs.state(session_id, node_id, &self.journal)
+    }
+
+    /// Lock the remote sync of `session_id` before deleting its local copy:
+    /// waits for in-flight chunk applications and holds off hydration until
+    /// the lock drops.
+    pub async fn lock_remote_sync(
+        &self,
+        session_id: &str,
+    ) -> crate::session::remote_sync::RemoteSyncLock {
+        self.remote_syncs.lock_session(session_id).await
+    }
+
+    /// Discard the cached sync state of a remote session whose local copy
+    /// was deleted (under `lock`), so a later attachment requests and
+    /// backfills its history instead of trusting coverage that no longer
+    /// exists. Tasks still holding the old state write nothing more.
+    pub fn forget_remote_sync(&self, lock: &crate::session::remote_sync::RemoteSyncLock) {
+        self.remote_syncs.forget_locked(lock);
+    }
+
+    /// Close `session_id`'s ordered stream before its stored copy is deleted
+    /// (under `lock`): waits for a batch being persisted, and every later
+    /// local write fails instead of recreating the journal. The closed stream
+    /// stays registered, so emitters keep getting it (and failing) until
+    /// [`Self::forget_deleted_session`] or [`Self::reopen_after_failed_delete`].
+    /// A session without a live stream gets a closed stub (no writer task).
+    pub async fn close_stream_for_delete(
+        &self,
+        lock: &crate::session::remote_sync::RemoteSyncLock,
+    ) -> Arc<SessionEventStream> {
+        let session_id = lock.session_id();
+        let stream = {
+            let mut registry = self.streams.lock();
+            match registry.live.get(session_id) {
+                Some(stream) => stream.clone(),
+                None => {
+                    let stub = SessionEventStream::closed(
+                        session_id,
+                        self.journal.clone(),
+                        self.fanout.clone(),
+                    );
+                    registry.live.insert(session_id.to_string(), stub.clone());
+                    stub
+                }
+            }
+        };
+        stream.close_gated().await;
+        stream
+    }
+
+    /// The deletion that [`Self::close_stream_for_delete`] prepared failed:
+    /// unregister the closed stream so the next emit opens a fresh one that
+    /// continues after every number the closed stream published.
+    pub fn reopen_after_failed_delete(&self, closed: &Arc<SessionEventStream>) {
+        let session_id = closed.session_id();
+        let mut registry = self.streams.lock();
+        if registry
+            .live
+            .get(session_id)
+            .is_some_and(|current| Arc::ptr_eq(current, closed))
+        {
+            registry.live.remove(session_id);
+            let tip = closed.retired_tip();
+            let entry = registry
+                .retired_tips
+                .entry(session_id.to_string())
+                .or_insert(0);
+            *entry = (*entry).max(tip);
+        }
+        log::warn!(
+            "delete of session {session_id} failed; local events emitted while it ran were discarded"
+        );
+    }
+
+    /// Everything [`Self::forget_remote_sync`] drops, plus the session's
+    /// ordered stream, for a session whose stored copy was permanently
+    /// deleted (under `lock`). Not for unloading:
+    /// [`Self::retire_session_stream`] keeps the tip of a session that still
+    /// exists.
+    ///
+    /// The old stream is closed and unregistered even when other handles
+    /// still hold it: their later writes fail instead of recreating the
+    /// deleted session, and a concurrent [`Self::retire_session_stream`] of
+    /// it finds no registered stream to retire, so it neither records a tip
+    /// nor touches a later stream of the same id. The id is remembered as
+    /// deleted: until [`Self::reopen_session`], every new lookup gets a
+    /// closed stub too. A reopened session numbers its events from 1 again.
+    pub fn forget_deleted_session(&self, lock: &crate::session::remote_sync::RemoteSyncLock) {
+        self.forget_remote_sync(lock);
+        let session_id = lock.session_id();
+        let mut registry = self.streams.lock();
+        registry.retired_tips.remove(session_id);
+        if let Some(stream) = registry.live.remove(session_id) {
+            stream.close();
+        }
+        registry.deleted.insert(session_id.to_string());
+        self.accounting.lock().remove(session_id);
+    }
+
+    /// A session with the id of a permanently deleted one is live again (a
+    /// local actor starts for it, or a remote attachment is installed): its
+    /// events go through a fresh stream again. No-op for other ids.
+    pub fn reopen_session(&self, session_id: &str) {
+        self.streams.lock().deleted.remove(session_id);
     }
 
     /// The session's shared accounting projection, hydrated from the journal
@@ -115,19 +246,32 @@ impl EventSink {
     /// scheduler) share this handle, so they share one `session_seq` counter.
     /// Must be called inside a Tokio runtime.
     pub fn session_stream(&self, session_id: &str) -> Arc<SessionEventStream> {
-        if let Some(stream) = self.streams.lock().live.get(session_id) {
-            return stream.clone();
-        }
-
         // No I/O here: the stream's writer task resolves the durable base off
         // the caller's thread. `retired_tip` covers numbers consumed by
         // ephemeral events of a previous stream.
         let mut registry = self.streams.lock();
-        // A concurrent caller may have created the stream meanwhile.
-        if let Some(stream) = registry.live.get(session_id) {
+        if let Some(stream) = registry.live.get(session_id)
+            && !stream.is_failed()
+        {
             return stream.clone();
         }
-        let retired_tip = registry.retired_tips.remove(session_id).unwrap_or(0);
+        if registry.deleted.contains(session_id) {
+            // Deleted: a closed stub, never registered, that writes and
+            // publishes nothing.
+            return SessionEventStream::closed(
+                session_id,
+                self.journal.clone(),
+                self.fanout.clone(),
+            );
+        }
+        // A stream that could not read the journal's highest number is
+        // replaced; the replacement continues after the failed stream's floor.
+        let failed_floor = registry.live.remove(session_id).map(|s| s.floor());
+        let retired_tip = registry
+            .retired_tips
+            .remove(session_id)
+            .unwrap_or(0)
+            .max(failed_floor.unwrap_or(0));
         let stream = SessionEventStream::open(
             session_id,
             self.journal.clone(),
@@ -162,6 +306,9 @@ impl EventSink {
             .live
             .get(session_id)
             .is_some_and(|current| Arc::ptr_eq(current, &stream))
+            // A stream closed for a deletion stays registered until the
+            // deletion settles, so no fresh stream can write meanwhile.
+            && !stream.is_closed()
             && stream.is_idle()
             && Arc::strong_count(&stream) == 2;
         if released {
@@ -169,7 +316,7 @@ impl EventSink {
             registry.live.remove(session_id);
             registry
                 .retired_tips
-                .insert(session_id.to_string(), stream.tip());
+                .insert(session_id.to_string(), stream.retired_tip());
         }
         released
     }
@@ -263,6 +410,41 @@ impl EventSink {
         Ok(persisted)
     }
 
+    /// [`Self::emit_durable_from_source`] for a live relay or gap repair of
+    /// `state`'s session and owner node. The append runs under the session's
+    /// remote-sync lock and fails once `state` was superseded, so after a
+    /// removal of the stored copy commits, no append through an older
+    /// attachment can recreate it.
+    pub async fn emit_durable_from_source_current(
+        &self,
+        state: &Arc<crate::session::remote_sync::RemoteSyncState>,
+        kind: AgentEventKind,
+        source_node: Option<String>,
+        source_seq: i64,
+        session_seq: Option<i64>,
+    ) -> SessionResult<Option<DurableEvent>> {
+        let journal = self.journal.clone();
+        let new_event = remote_source_event(
+            state.session_id(),
+            kind,
+            source_node,
+            state.node_id().to_string(),
+            source_seq,
+            session_seq,
+        );
+        // Owned future: `append_current` runs it in its own task, so a
+        // caller that stops waiting cannot release the apply lock while the
+        // write is still running.
+        let persisted = state
+            .append_current(async move { journal.append_durable_from_source(&new_event).await })
+            .await?;
+        if let Some(persisted) = &persisted {
+            self.fanout
+                .publish(EventEnvelope::Durable(persisted.clone()));
+        }
+        Ok(persisted)
+    }
+
     /// Persist a remote-sourced durable event without publishing it.
     ///
     /// Same idempotent `(session_id, source_node_id, source_seq)` dedup as
@@ -278,15 +460,14 @@ impl EventSink {
         source_seq: i64,
         session_seq: Option<i64>,
     ) -> SessionResult<Option<DurableEvent>> {
-        let new_event = NewDurableEvent {
-            session_id: session_id.to_string(),
-            origin: EventOrigin::Remote,
-            source_node,
-            source_node_id: Some(source_node_id),
-            source_seq: Some(source_seq),
-            session_seq: session_seq.filter(|seq| *seq > 0),
+        let new_event = remote_source_event(
+            session_id,
             kind,
-        };
+            source_node,
+            source_node_id,
+            source_seq,
+            session_seq,
+        );
         self.journal.append_durable_from_source(&new_event).await
     }
 
@@ -441,6 +622,107 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(next.session_seq, 3, "ephemeral number 2 is not reused");
+    }
+
+    #[tokio::test]
+    async fn deleted_session_restarts_numbering_but_unload_does_not() {
+        use querymt_agent_core::session::store::SessionStore as _;
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let sink = EventSink::new(storage.event_journal(), Arc::new(EventFanout::new()));
+        let delta = || AgentEventKind::AssistantContentDelta {
+            content: "t".into(),
+            message_id: "m1".into(),
+        };
+        sink.emit_durable("s1", AgentEventKind::SessionCreated)
+            .await
+            .unwrap();
+        sink.emit_ephemeral("s1", delta());
+
+        // Unloading keeps the tip, ephemeral numbers included.
+        assert!(sink.retire_session_stream("s1").await);
+        let next = sink
+            .emit_durable("s1", AgentEventKind::Cancelled)
+            .await
+            .unwrap();
+        assert_eq!(next.session_seq, 3);
+        sink.emit_ephemeral("s1", delta());
+        assert!(sink.retire_session_stream("s1").await);
+
+        // A permanent delete: the stored copy goes, then the position.
+        let lock = sink.lock_remote_sync("s1").await;
+        storage.remove_remote_session_bookmark("s1").await.unwrap();
+        sink.forget_deleted_session(&lock);
+        drop(lock);
+        sink.reopen_session("s1");
+        let imported = sink
+            .emit_durable("s1", AgentEventKind::SessionCreated)
+            .await
+            .unwrap();
+        assert_eq!(imported.session_seq, 1, "a same-id session starts at 1");
+    }
+
+    #[tokio::test]
+    async fn deleted_session_closes_a_retained_stream() {
+        use querymt_agent_core::session::store::SessionStore as _;
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let sink = EventSink::new(storage.event_journal(), Arc::new(EventFanout::new()));
+        let retained = sink.session_stream("s1");
+        retained
+            .emit_persisted(AgentEventKind::SessionCreated)
+            .await
+            .unwrap();
+
+        let lock = sink.lock_remote_sync("s1").await;
+        storage.remove_remote_session_bookmark("s1").await.unwrap();
+        sink.forget_deleted_session(&lock);
+        drop(lock);
+        assert_eq!(sink.session_stream_count(), 0, "unregistered while held");
+
+        // The retained handle writes nothing for the deleted session.
+        assert!(
+            retained
+                .emit_persisted(AgentEventKind::Cancelled)
+                .await
+                .is_err()
+        );
+        assert!(
+            storage
+                .event_journal()
+                .load_session_stream("s1", None, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Until a same-id session is live again, a fresh lookup (a task that
+        // outlived the delete) is closed too and writes nothing.
+        let late = sink.session_stream("s1");
+        assert!(
+            late.emit_persisted(AgentEventKind::Cancelled)
+                .await
+                .is_err()
+        );
+        assert_eq!(sink.session_stream_count(), 0, "the stub is not registered");
+        assert!(
+            storage
+                .event_journal()
+                .load_session_stream("s1", None, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // A same-id session gets a fresh stream that the old handle's
+        // retirement cannot touch.
+        sink.reopen_session("s1");
+        let fresh = sink.session_stream("s1");
+        assert!(!Arc::ptr_eq(&fresh, &retained));
+        drop(retained);
+        let imported = fresh
+            .emit_persisted(AgentEventKind::SessionCreated)
+            .await
+            .unwrap();
+        assert_eq!(imported.session_seq, 1);
     }
 
     #[tokio::test]

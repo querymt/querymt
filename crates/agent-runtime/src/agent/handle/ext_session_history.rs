@@ -504,6 +504,9 @@ impl LocalAgentHandle {
             .config
             .event_sink
             .remote_sync(session_id, &bookmark.node_id);
+        // The sync below uses this same state: the authorization recorded in
+        // it is the one the transfer checks.
+        let sync_state = state.clone();
         // The authorization is the first call through a reused attachment;
         // a dead one is replaced once (within the same budget).
         let authorize = async move {
@@ -529,11 +532,10 @@ impl LocalAgentHandle {
             authorize,
         )
         .await?;
-        let sync = crate::agent::remote::event_backfill::RemoteSync::new(
+        let sync = crate::agent::remote::event_backfill::RemoteSync::with_state(
             self.config.event_sink.clone(),
+            sync_state,
             connected.session_ref,
-            session_id,
-            &bookmark.node_id,
             &bookmark.peer_label,
         );
         Ok((sync, deadline))

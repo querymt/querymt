@@ -401,53 +401,100 @@ impl LocalAgentHandle {
     ) -> Result<DeleteSessionResponse, Error> {
         let session_id = req.session_id.to_string();
 
-        // Closing is best-effort: deleting persisted history is the primary intent.
-        // Route through the session binding so delegated runtimes are released too.
-        //
         // The hook runs before the per-session guard is taken so a slow hook
-        // cannot hold up loads of this session. The guard then spans teardown
-        // through the row delete, so a concurrent load cannot register an
-        // actor for a session that is being deleted.
+        // cannot hold up loads of this session.
         if let Err(error) = self.run_session_end_hook(&session_id, "delete").await {
             tracing::warn!(session_id, %error, "session_end hook failed during delete");
         }
-        let delete_guard = self.terminate_for_delete(&session_id).await;
-
-        let store = self.config.provider.history_store();
-        let exists = store
-            .get_session(&session_id)
+        match self
+            .delete_session_owned(self.config.provider.history_store(), &session_id)
             .await
-            .map_err(|e| Error::internal_error().data(serde_json::json!({"error": e.to_string()})))?
-            .is_some();
-        if !exists {
-            // No row to delete, but a list may still be held in memory.
-            self.discard_session_todos(&session_id).await;
-            self.clear_delegate_model_overrides(&session_id).await;
-            if let Some(profiles) = self.profiles() {
-                profiles.forget_session_binding(&session_id).await;
+        {
+            // Nothing stored: the in-memory state is cleared all the same.
+            Ok(()) | Err(crate::session::error::SessionError::SessionNotFound(_)) => {
+                Ok(DeleteSessionResponse::new())
             }
-            return Ok(DeleteSessionResponse::new());
+            Err(e) => {
+                Err(Error::internal_error().data(serde_json::json!({"error": e.to_string()})))
+            }
         }
+    }
 
-        store.delete_session(&session_id).await.map_err(|e| {
-            Error::internal_error().data(serde_json::json!({"error": e.to_string()}))
-        })?;
-        self.config.remove_run_lease_file(&session_id);
-        self.discard_session_todos(&session_id).await;
-        drop(delete_guard);
-        if store.supports_session_pins() {
-            crate::control::notifications::emit_session_pins_changed_notification(
-                self,
-                &session_id,
-            )
-            .await;
+    /// Permanently delete `session_id`: the one sequence behind ACP
+    /// `session/delete` and `AgentSessions::delete`.
+    ///
+    /// 1. Tear the actor down and wait for its cancelled runs
+    ///    ([`Self::terminate_for_delete`]), holding the per-session
+    ///    materialization guard, then the remote connection gate, so no load,
+    ///    resume, connect or attachment install of this id runs meanwhile.
+    /// 2. Close the ordered stream and remove bookmark, session row and
+    ///    journal copy in one transaction ([`remove_stored_copy`]).
+    /// 3. Clear the in-memory state (run lease, todos, delegate overrides,
+    ///    profile binding) and take the registry entry or remote attachment,
+    ///    still under both locks; release the attachment and notify pin
+    ///    watchers after they drop.
+    ///
+    /// `SessionNotFound` when nothing was stored; the in-memory state is
+    /// cleared then too. A storage failure leaves everything in place.
+    ///
+    /// [`remove_stored_copy`]: crate::session::local_copy::remove_stored_copy
+    pub(crate) async fn delete_session_owned(
+        &self,
+        store: Arc<dyn crate::session::store::SessionStore>,
+        session_id: &str,
+    ) -> crate::session::error::SessionResult<()> {
+        use crate::session::error::SessionError;
+
+        let delete_guard = self.terminate_for_delete(session_id).await;
+        // After the materialization guard (connects never take that guard).
+        #[cfg(feature = "remote")]
+        let connect_gate = self.lock_remote_connect(session_id).await;
+        let pins = store.supports_session_pins();
+        let removed = crate::session::local_copy::remove_stored_copy(
+            self.config.event_sink.clone(),
+            store,
+            session_id.to_string(),
+            crate::session::local_copy::StoredCopy::Session,
+        )
+        .await;
+        match &removed {
+            Ok(_) => self.config.remove_run_lease_file(session_id),
+            // No stored copy, but a list may still be held in memory.
+            Err(SessionError::SessionNotFound(_)) => {}
+            Err(_) => return removed.map(|_| ()),
         }
-        self.clear_delegate_model_overrides(&session_id).await;
+        self.discard_session_todos(session_id).await;
+        self.clear_delegate_model_overrides(session_id).await;
         if let Some(profiles) = self.profiles() {
-            profiles.forget_session_binding(&session_id).await;
+            profiles.forget_session_binding(session_id).await;
         }
-
-        Ok(DeleteSessionResponse::new())
+        if removed.is_err() {
+            return removed.map(|_| ());
+        }
+        // Still under both locks, so this is the deleted session's entry:
+        // a load or attach of a new session with this id waits for them.
+        #[cfg(feature = "remote")]
+        let attachment = self
+            .registry
+            .lock()
+            .await
+            .take_remote_attachment_or_remove(session_id);
+        #[cfg(not(feature = "remote"))]
+        self.registry.lock().await.remove(session_id);
+        #[cfg(feature = "remote")]
+        drop(connect_gate);
+        drop(delete_guard);
+        // The taken attachment is owned here; releasing it needs no lock.
+        #[cfg(feature = "remote")]
+        if let Some(attachment) = attachment {
+            crate::agent::session_registry::cleanup_installed_remote_attachment(attachment, true)
+                .await;
+        }
+        if pins {
+            crate::control::notifications::emit_session_pins_changed_notification(self, session_id)
+                .await;
+        }
+        Ok(())
     }
 
     #[doc(hidden)]

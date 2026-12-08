@@ -10,8 +10,12 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPORT="$HERE/tool-failure-report.sql"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 DB="$TMP/sessions.db"
+# The reports hand generated SQL over through $TMPDIR: give them a directory of
+# this test, so leftovers are checked there and not in the shared one.
+export TMPDIR="$TMP/tmp"
+mkdir "$TMPDIR"
 
 START_ISO="2026-10-21T00:00:00Z"
 END_ISO="2026-10-28T00:00:00Z"
@@ -127,6 +131,89 @@ BEFORE="$(sqlite3 "$DB" 'select count(*) from message_parts')"
 run_report anthropic >/dev/null
 AFTER="$(sqlite3 "$DB" 'select count(*) from message_parts')"
 [ "$BEFORE" = "$AFTER" ] && echo "ok   - report is read-only" || { echo "FAIL - report modified the database"; FAILS=$((FAILS + 1)); }
+
+# --- a database without content_blobs / storage_maintenance (before migration 0045) ---
+ERRS="$(run_report anthropic 2>&1 >/dev/null)"
+[ -z "$ERRS" ] && echo "ok   - database without content_blobs reads without errors" \
+  || { echo "FAIL - errors on a database without content_blobs: $ERRS"; FAILS=$((FAILS + 1)); }
+
+# --- shared content (migration 0045): the same fixture plus a content store ---------
+# Result parts 9001 (converted, <= parts_done) and 9003 (written after the
+# migration, > parts_target) hold encoded text; 9002 lies in (done, target]:
+# conversion has not reached it, so its reference look-alike is plain text.
+SHARED="$TMP/shared.db"
+cp "$DB" "$SHARED"
+sqlite3 "$SHARED" <<'SQL'
+CREATE TABLE content_blobs (id INTEGER PRIMARY KEY AUTOINCREMENT, hash BLOB NOT NULL UNIQUE,
+  content TEXT NOT NULL);
+CREATE TABLE storage_maintenance (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+INSERT INTO storage_maintenance VALUES ('parts_target', 9002), ('parts_done', 9001),
+  ('events_target', 0), ('events_done', 0);
+INSERT INTO content_blobs VALUES (7, x'07',
+  'Error: invalid tool arguments: 1 violation:' || char(10) || '- /: property `x` is not allowed');
+SQL
+shared_call() { # <msg/part id> <ts> <call_id>
+  echo "INSERT INTO messages VALUES ($1,5,'Assistant',$2,'shared','m-shared');
+INSERT INTO message_parts (id,message_id,part_type,content_json) VALUES ($1,$1,'tool_use','{\"type\":\"ToolUse\",\"data\":{\"id\":\"$3\",\"type\":\"function\",\"function\":{\"name\":\"edit\",\"arguments\":\"{}\"}}}');"
+}
+shared_result() { # <msg/part id> <ts> <call_id> <json-escaped text>
+  echo "INSERT INTO messages VALUES ($1,5,'User',$2,NULL,NULL);
+INSERT INTO message_parts (id,message_id,part_type,content_json) VALUES ($1,$1,'tool_result','{\"type\":\"ToolResult\",\"data\":{\"call_id\":\"$3\",\"content\":[{\"type\":\"text\",\"text\":\"$4\"}],\"is_error\":true}}');"
+}
+{
+  shared_call   8001 $((START + 900)) s_esc
+  shared_result 9001 $((START + 901)) s_esc '\u001e\u001eshort'
+  shared_call   8002 $((START + 910)) s_plain
+  shared_result 9002 $((START + 911)) s_plain '\u001eqmt-blob:7'
+  shared_call   8003 $((START + 920)) s_ref1
+  shared_result 9003 $((START + 921)) s_ref1 '\u001eqmt-blob:7'
+  shared_call   8004 $((START + 930)) s_ref2
+  shared_result 9004 $((START + 931)) s_ref2 '\u001eqmt-blob:7'
+} | sqlite3 "$SHARED"
+
+run_shared() {
+  sqlite3 -readonly -list -separator , -header "$SHARED" ".parameter init" \
+    ".parameter set :start '$START_ISO'" ".parameter set :end '$END_ISO'" \
+    ".parameter set :provider 'shared'" ".read $REPORT" \
+    "SELECT 'text', seq / 1000, hex(err_text) FROM tfr_results WHERE sid = 5 ORDER BY seq;"
+}
+OUT_SHARED="$(run_shared 2>"$TMP/shared.err")"
+[ ! -s "$TMP/shared.err" ] && echo "ok   - database with content_blobs reads without errors" \
+  || { echo "FAIL - errors: $(cat "$TMP/shared.err")"; FAILS=$((FAILS + 1)); }
+# 4 failed edits: two references to one shared entry (unknown_key), an escaped
+# short text and a plain look-alike (both non_schema).
+expect "shared content resolved and classified" "edit,4,4,100.0,2,0,0,0,0,2,0,2" "$OUT_SHARED"
+hex() { printf "$1" | od -An -tx1 | tr -d ' \n' | tr 'a-f' 'A-F'; }
+expect "escaped short text loses one U+001E" "text,9001,$(hex '\036short')" "$OUT_SHARED"
+expect "plain row in (parts_done, parts_target] is read as stored" \
+  "text,9002,$(hex '\036qmt-blob:7')" "$OUT_SHARED"
+expect "shared entry resolved for both references" \
+  "text,9004,$(hex 'Error: invalid tool arguments: 1 violation:\n- /: property `x` is not allowed')" "$OUT_SHARED"
+OUT_SHARED_ANTHROPIC="$(sqlite3 -readonly -list -separator , -header "$SHARED" ".parameter init" \
+  ".parameter set :start '$START_ISO'" ".parameter set :end '$END_ISO'" \
+  ".parameter set :provider 'anthropic'" ".read $REPORT")"
+expect "the rest of the fixture is unchanged by the content store" "9,2,6,1,5,66.67" "$OUT_SHARED_ANTHROPIC"
+[ -z "$(ls -A "$TMPDIR")" ] \
+  && echo "ok   - generated SQL handoff removed" \
+  || { echo "FAIL - the generated SQL handoff was left behind: $(ls -A "$TMPDIR")"; FAILS=$((FAILS + 1)); }
+
+# A failed handoff (here: the directory cannot be created) stops the report
+# before it classifies anything.
+if [ "$(id -u)" != 0 ]; then
+  chmod a-w "$TMPDIR"
+  set +e
+  HANDOFF_OUT="$(run_report anthropic 2>"$TMP/handoff.err")"
+  HANDOFF_STATUS=$?
+  set -e
+  chmod u+w "$TMPDIR"
+  if [ "$HANDOFF_STATUS" -ne 0 ] && grep -q tfr_sql_handoff_failed "$TMP/handoff.err" \
+    && ! grep -q '== summary ==' <<<"$HANDOFF_OUT"; then
+    echo "ok   - failed handoff stops the report"
+  else
+    echo "FAIL - failed handoff: status $HANDOFF_STATUS, $(cat "$TMP/handoff.err")"
+    FAILS=$((FAILS + 1))
+  fi
+fi
 
 if [ "$FAILS" -ne 0 ]; then echo "$FAILS check(s) failed"; echo "$OUT"; exit 1; fi
 echo "all checks passed"

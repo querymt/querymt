@@ -106,7 +106,10 @@ fn make_agent_config(tmp_dir: &TempDir, store: Arc<SqliteStorage>) -> Arc<AgentC
             .expect("create empty plugin registry for session load benchmark"),
     );
     let backend: Arc<dyn StorageBackend> = store;
-    Arc::new(AgentConfigBuilder::new(registry, backend, LLMParams::default()).build())
+    // `load_session` resolves the session's provider and model, so the
+    // defaults must name one; the benchmark never calls it.
+    let params = LLMParams::new().provider("mock").model("mock-model");
+    Arc::new(AgentConfigBuilder::new(registry, backend, params).build())
 }
 
 async fn seed_scenario(spec: SyntheticSessionSpec) -> Scenario {
@@ -406,11 +409,15 @@ async fn seed_scenario(spec: SyntheticSessionSpec) -> Scenario {
     assert_eq!(audit.artifacts.len(), spec.scaled(REFERENCE_ARTIFACTS));
     let replay_count =
         replay_agent_events_to_session_notifications(&session_id, audit.events.clone()).len();
+    // One notification per tool call start and end, assistant message and
+    // prompt, plus the latest usage snapshot that replay materializes from
+    // the `llm_request_end` events.
     assert_eq!(
         replay_count,
         spec.scaled(REFERENCE_TOOL_CALLS) * 2
             + spec.scaled(REFERENCE_ASSISTANT_MESSAGES)
             + spec.scaled(REFERENCE_PROMPTS)
+            + 1
     );
 
     let config = make_agent_config(&tmp_dir, store.clone());
@@ -569,7 +576,9 @@ fn bench_session_load(c: &mut Criterion) {
             },
         );
 
-        let warm_handle = Arc::new(LocalAgentHandle::from_config(scenario.config.clone()));
+        // The handle spawns tasks when it is built, so it needs the runtime.
+        let warm_handle =
+            rt.block_on(async { Arc::new(LocalAgentHandle::from_config(scenario.config.clone())) });
         rt.block_on(warm_handle.load_session(load_request(&scenario.session_id)))
             .expect("warm synthetic session actor");
         group.bench_with_input(

@@ -63,6 +63,15 @@ pub enum SessionError {
     #[error("Serialization error: {0}")]
     SerializationError(String),
 
+    /// A stored value could not be decoded. The message names the stored row;
+    /// the decode error is the source.
+    #[error("Serialization error: {message}")]
+    SerializationFailed {
+        message: String,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync + 'static>,
+    },
+
     /// Invalid operation
     #[error("Invalid operation: {0}")]
     InvalidOperation(String),
@@ -239,6 +248,9 @@ impl From<SessionError> for LLMError {
                 LLMError::InvalidRequest(format!("Workspace checkout path taken: {msg}"))
             }
             SessionError::SerializationError(msg) => LLMError::ProviderError(msg),
+            err @ SessionError::SerializationFailed { .. } => {
+                LLMError::ProviderError(render_chain(&err))
+            }
             SessionError::ProviderError(e) => e,
             // A rejected login is permanent (not retryable); anything else is a
             // transient transport-level failure that the retry policy may retry.

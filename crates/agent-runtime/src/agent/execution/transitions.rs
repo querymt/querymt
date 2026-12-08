@@ -8425,12 +8425,17 @@ mod tests {
             let recorded = session_totals(&exec).await;
             assert!((recorded.complete_total_usd().unwrap() - cost()).abs() < 1e-12);
 
-            // Make storing the assistant message fail.
+            // Make storing the assistant message fail. Deleting the session
+            // would also remove its journal (and the charge with it), so the
+            // insert is rejected instead.
             fixture
                 .storage
-                .session_store()
-                .delete_session(&exec.session_id)
-                .await
+                .conn_for_test()
+                .lock()
+                .execute_batch(
+                    "CREATE TEMP TRIGGER reject_message_insert BEFORE INSERT ON main.messages \
+                     BEGIN SELECT RAISE(ABORT, 'injected history save failure'); END;",
+                )
                 .unwrap();
             let result = transition_after_llm(&fixture.config, &response, &exec, &mut turn).await;
             assert!(result.is_err(), "history save must fail");

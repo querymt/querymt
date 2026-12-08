@@ -26,10 +26,50 @@ use querymt_agent_core::session::repository::{
     ProgressRepository, SessionRepository, TaskRepository,
 };
 use querymt_agent_core::session::store::{Session, SessionStore};
-use rusqlite::{OptionalExtension, params, params_from_iter};
+use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
 
 use super::SqliteStorage;
+
+/// Newest finished model request per listed session (`?1` is a JSON array of
+/// session ids). The kind is a SQL literal so SQLite uses the partial index
+/// `idx_event_journal_request_end`; a bound parameter would prevent that.
+pub(super) fn latest_finish_reason_sql() -> String {
+    format!(
+        "SELECT j.public_id, \
+                (SELECT json_extract(e.payload_json, '$.data.finish_reason') \
+                 FROM event_journal e \
+                 WHERE e.session_ref = j.id AND e.kind = '{kind}' \
+                   AND json_extract(e.payload_json, '$.data.finish_reason') IS NOT NULL \
+                 ORDER BY e.stream_seq DESC LIMIT 1) AS finish_reason \
+         FROM journal_sessions j \
+         WHERE j.public_id IN (SELECT value FROM json_each(?1))",
+        kind = querymt_agent_core::events::AgentEventKind::LLM_REQUEST_END_TAG,
+    )
+}
+
+/// Model selections per workspace, newest first. The kind is a SQL literal so
+/// SQLite reads `idx_event_journal_provider_changed` and no other journal rows.
+/// The payload is adjacently tagged (`tag = "type"`, `content = "data"`), so
+/// the variant fields sit under `$.data.*`; `timestamp` is in seconds.
+pub(super) fn recent_models_sql() -> String {
+    format!(
+        "SELECT s.cwd, \
+                json_extract(e.payload_json, '$.data.provider') AS provider, \
+                json_extract(e.payload_json, '$.data.model') AS model, \
+                MAX(e.timestamp) AS last_used_ts, \
+                COUNT(*) AS use_count \
+         FROM event_journal e \
+         JOIN journal_sessions j ON j.id = e.session_ref \
+         JOIN sessions s ON s.public_id = j.public_id \
+         WHERE e.kind = '{kind}' \
+           AND provider IS NOT NULL \
+           AND model IS NOT NULL \
+         GROUP BY s.cwd, provider, model \
+         ORDER BY last_used_ts DESC, MAX(e.stream_seq) DESC",
+        kind = querymt_agent_core::events::AgentEventKind::PROVIDER_CHANGED_TAG,
+    )
+}
 
 /// Truncate a session title / intent summary to at most 80 bytes (UTF-8-safe).
 fn truncate_title(summary: String) -> String {
@@ -558,79 +598,52 @@ impl ViewStore for SqliteStorage {
 
         let raw_rows: Vec<RawRow> = self
             .run_blocking(move |conn| {
-                // Build query with optional LIMIT pushed into SQL when there is
-                // no predicate filter (predicates still require in-memory eval).
-                let sql = if let Some(_limit) = sql_limit {
-                    format!(
-                        r#"
-                        SELECT
-                            s.id,
-                            s.public_id,
-                            s.name,
-                            s.cwd,
-                            s.created_at,
-                            s.updated_at,
-                            s.parent_session_id,
-                            parent.public_id,
-                            s.fork_origin,
-                            s.session_kind,
-                            i.summary                                    AS initial_intent,
-                            EXISTS(
-                                SELECT 1 FROM tasks t
-                                WHERE t.session_id = s.id AND t.kind = 'recurring'
-                            )                                            AS is_recurring,
-                            (SELECT COUNT(*) FROM sessions c
-                                WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}
-                            )                                            AS fork_count
-                        FROM sessions s
-                        LEFT JOIN intent_snapshots i
-                            ON i.id = (
-                                SELECT MIN(id) FROM intent_snapshots
-                                WHERE session_id = s.id
-                            )
-                        LEFT JOIN sessions parent ON parent.id = s.parent_session_id
-                        WHERE {lifecycle_where}
-                        ORDER BY s.updated_at DESC
-                        LIMIT ?1
-                        "#
-                    )
-                } else {
-                    format!(
-                        r#"
-                    SELECT
-                        s.id,
-                        s.public_id,
-                        s.name,
-                        s.cwd,
-                        s.created_at,
-                        s.updated_at,
-                        s.parent_session_id,
-                        parent.public_id,
-                        s.fork_origin,
-                        s.session_kind,
-                        i.summary                                    AS initial_intent,
-                        EXISTS(
-                            SELECT 1 FROM tasks t
-                            WHERE t.session_id = s.id AND t.kind = 'recurring'
-                        )                                            AS is_recurring,
-                        (SELECT COUNT(*) FROM sessions c
-                            WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}
-                        )                                            AS fork_count
-                    FROM sessions s
-                    LEFT JOIN intent_snapshots i
-                        ON i.id = (
-                            SELECT MIN(id) FROM intent_snapshots
-                            WHERE session_id = s.id
-                        )
-                    LEFT JOIN sessions parent ON parent.id = s.parent_session_id
-                    WHERE {lifecycle_where}
-                    ORDER BY s.updated_at DESC
-                    LIMIT ?1
-                    "#
-                    )
-                };
+                // `?1` is the LIMIT pushed into SQL when there is no predicate
+                // filter (predicates still require in-memory evaluation); -1
+                // means no limit.
+                //
+                // Every per-session lookup is a correlated scalar subquery on
+                // a key, so the plan does not depend on table statistics:
+                // statistics recorded while `sessions` was nearly empty made
+                // SQLite scan the whole table once per listed session for the
+                // parent join and the fork count. `INDEXED BY` pins the fork
+                // count to the parent index for the same reason.
+                let sql = format!(
+                    r#"
+                SELECT
+                    s.id,
+                    s.public_id,
+                    s.name,
+                    s.cwd,
+                    s.created_at,
+                    s.updated_at,
+                    s.parent_session_id,
+                    (SELECT parent.public_id FROM sessions parent
+                        WHERE parent.id = s.parent_session_id
+                    )                                            AS parent_public_id,
+                    s.fork_origin,
+                    s.session_kind,
+                    (SELECT i.summary FROM intent_snapshots i
+                        WHERE i.session_id = s.id
+                        ORDER BY i.id LIMIT 1
+                    )                                            AS initial_intent,
+                    EXISTS(
+                        SELECT 1 FROM tasks t
+                        WHERE t.session_id = s.id AND t.kind = 'recurring'
+                    )                                            AS is_recurring,
+                    (SELECT COUNT(*) FROM sessions c INDEXED BY idx_sessions_parent
+                        WHERE c.parent_session_id = s.id AND c.fork_origin IN {VISIBLE_FORK_ORIGINS}
+                    )                                            AS fork_count
+                FROM sessions s
+                WHERE {lifecycle_where}
+                ORDER BY s.updated_at DESC
+                LIMIT ?1
+                "#
+                );
 
-                let mut stmt = conn.prepare(&sql)?;
+                // The lifecycle filter has a few fixed forms, so the cache
+                // holds a statement per form.
+                let mut stmt = conn.prepare_cached(&sql)?;
                 let rows = stmt.query_map(
                     params![sql_limit.map(|limit| limit as i64).unwrap_or(-1)],
                     |row| {
@@ -1487,11 +1500,10 @@ impl ViewStore for SqliteStorage {
                 .iter()
                 .map(|id| (id.clone(), SessionListMetaStats::default()))
                 .collect();
-            let placeholders = std::iter::repeat_n("?", session_ids.len())
-                .collect::<Vec<_>>()
-                .join(",");
+            let ids_json = serde_json::to_string(&session_ids)
+                .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
 
-            let mut stmt = conn.prepare(&format!(
+            let mut stmt = conn.prepare_cached(
                 r#"
                 SELECT
                     s.public_id,
@@ -1499,12 +1511,11 @@ impl ViewStore for SqliteStorage {
                     COALESCE(SUM(CASE WHEN m.role = 'User' THEN 1 ELSE 0 END), 0) AS user_message_count
                 FROM sessions s
                 LEFT JOIN messages m ON m.session_id = s.id
-                WHERE s.public_id IN ({})
+                WHERE s.public_id IN (SELECT value FROM json_each(?1))
                 GROUP BY s.public_id
                 "#,
-                placeholders
-            ))?;
-            let rows = stmt.query_map(params_from_iter(session_ids.iter()), |row| {
+            )?;
+            let rows = stmt.query_map(params![ids_json], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
@@ -1519,28 +1530,18 @@ impl ViewStore for SqliteStorage {
                 }
             }
 
-            let mut stmt = conn.prepare(&format!(
-                r#"
-                SELECT
-                    session_id,
-                    json_extract(payload_json, '$.data.finish_reason') AS finish_reason
-                FROM event_journal
-                WHERE kind = '{kind}'
-                  AND session_id IN ({placeholders})
-                ORDER BY stream_seq DESC
-                "#,
-                kind = querymt_agent_core::events::AgentEventKind::LLM_REQUEST_END_TAG,
-            ))?;
-            let rows = stmt.query_map(params_from_iter(session_ids.iter()), |row| {
+            // The newest finished model request of each listed session: one row
+            // per session from the partial index on that kind. The kind must be
+            // a SQL literal for SQLite to use the partial index.
+            let mut stmt = conn.prepare_cached(&latest_finish_reason_sql())?;
+            let rows = stmt.query_map(params![ids_json], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
             })?;
             for row in rows {
                 let (session_id, finish_reason) = row?;
-                let Some(entry) = stats.get_mut(&session_id) else {
-                    continue;
-                };
-                if entry.last_finish_reason.is_none() {
-                    entry.last_finish_reason = finish_reason.as_deref().and_then(parse_finish_reason);
+                if let Some(entry) = stats.get_mut(&session_id) {
+                    entry.last_finish_reason =
+                        finish_reason.as_deref().and_then(parse_finish_reason);
                 }
             }
 
@@ -1591,19 +1592,16 @@ impl ViewStore for SqliteStorage {
                 session_scope_where(session_scope, "s"),
                 lifecycle_filter_where(lifecycle, "s")
             );
-            let total_count: usize = match conn.query_row(
+            // A failure here (for example an unreadable index) is returned, not
+            // reported as an empty result.
+            let total_count: usize = conn.query_row(
                 &format!(
                     "SELECT COUNT(*) FROM sessions_fts f JOIN sessions s ON s.id = f.rowid WHERE sessions_fts MATCH ?1 AND {}",
                     scope_where
                 ),
                 params![fts_query],
                 |row| row.get::<_, i64>(0).map(|v| v as usize),
-            ) {
-                Ok(v) => v,
-                Err(_) => {
-                    return Ok((Vec::new(), None, 0));
-                }
-            };
+            )?;
 
             let mut group_counts_stmt = conn.prepare(&format!(
                 r#"
@@ -1724,36 +1722,19 @@ impl ViewStore for SqliteStorage {
                     // by migration 0002).
                     // Note: payload_json uses adjacently tagged serde format
                     // (tag="type", content="data"), so variant payload is under $.data.*
-                    let mut stmt = conn.prepare(
-                        r#"
-                SELECT
-                    s.cwd,
-                    json_extract(e.payload_json, '$.data.provider') as provider,
-                    json_extract(e.payload_json, '$.data.model') as model,
-                    MAX(e.timestamp) as last_used_ts,
-                    COUNT(*) as use_count
-                FROM event_journal e
-                JOIN sessions s ON s.public_id = e.session_id
-                WHERE e.kind = ?1
-                  AND provider IS NOT NULL
-                  AND model IS NOT NULL
-                GROUP BY s.cwd, provider, model
-                ORDER BY last_used_ts DESC
-                "#,
-                    )?;
+                    // The kind is a SQL literal so SQLite reads the partial index
+                    // `idx_event_journal_provider_changed` and no other journal rows.
+                    let mut stmt = conn.prepare(&recent_models_sql())?;
 
-                    let rows = stmt.query_map(
-                        [querymt_agent_core::events::AgentEventKind::PROVIDER_CHANGED_TAG],
-                        |row| {
-                            Ok((
-                                row.get::<_, Option<String>>(0)?,
-                                row.get::<_, String>(1)?,
-                                row.get::<_, String>(2)?,
-                                row.get::<_, i64>(3)?,
-                                row.get::<_, u32>(4)?,
-                            ))
-                        },
-                    )?;
+                    let rows = stmt.query_map([], |row| {
+                        Ok((
+                            row.get::<_, Option<String>>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, i64>(3)?,
+                            row.get::<_, u32>(4)?,
+                        ))
+                    })?;
 
                     let mut results = Vec::new();
                     for row in rows {
@@ -1771,7 +1752,7 @@ impl ViewStore for SqliteStorage {
             let entry = RecentModelEntry {
                 provider,
                 model,
-                last_used: OffsetDateTime::from_unix_timestamp(last_used_ts / 1000)
+                last_used: OffsetDateTime::from_unix_timestamp(last_used_ts)
                     .unwrap_or_else(|_| OffsetDateTime::now_utc()),
                 use_count,
             };

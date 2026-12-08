@@ -31,13 +31,10 @@ impl SqliteKnowledgeStore {
         F: FnOnce(&mut Connection) -> Result<R, KnowledgeError> + Send + 'static,
         R: Send + 'static,
     {
-        let conn_arc = self.conn.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut conn = conn_arc.lock();
-            f(&mut conn)
+        crate::session::sqlite_storage::blocking::with_conn_as(&self.conn, f, |e| {
+            KnowledgeError::Other(format!("Knowledge task execution failed: {}", e))
         })
         .await
-        .map_err(|e| KnowledgeError::Other(format!("Knowledge task execution failed: {}", e)))?
     }
 }
 

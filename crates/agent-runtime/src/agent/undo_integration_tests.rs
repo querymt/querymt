@@ -879,7 +879,10 @@ impl EventJournal for GatedWriterJournal {
         let _ = tokio::time::timeout(Self::GRACE, open.wait_for(|open| *open)).await;
         self.inner.append_durable(event).await
     }
-    async fn max_session_seq(&self, session_id: &str) -> i64 {
+    async fn max_session_seq(
+        &self,
+        session_id: &str,
+    ) -> querymt_agent_core::session::error::SessionResult<i64> {
         self.inner.max_session_seq(session_id).await
     }
     async fn load_session_stream(

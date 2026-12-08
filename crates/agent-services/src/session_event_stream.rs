@@ -30,6 +30,7 @@ use querymt_agent_core::events::{
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// Most durable events the writer persists in one transaction.
@@ -54,6 +55,10 @@ struct State {
     next_publish: i64,
     /// Completed slots that cannot be published yet, keyed by sequence.
     ready: BTreeMap<i64, Slot>,
+    /// The base could not be read: nothing is ever published, so nothing is
+    /// held in `ready` either. Set under this lock together with
+    /// [`Shared::failed`].
+    failed: bool,
 }
 
 impl State {
@@ -78,6 +83,11 @@ impl State {
     }
 
     fn complete(&mut self, seq: i64, slot: Slot, fanout: &EventFanout) {
+        if self.failed {
+            // A failed or closed stream publishes nothing more and holds
+            // nothing: the slot is dropped.
+            return;
+        }
         if self.base.is_none() {
             // Numbers are still relative: hold until `resolve`.
             self.ready.insert(seq, slot);
@@ -112,6 +122,18 @@ struct Shared {
     floor: i64,
     /// Publishes the resolved base to async waiters.
     base_tx: watch::Sender<Option<i64>>,
+    /// Set when the journal's highest number could not be read. A failed
+    /// stream publishes nothing and fails every durable write with that
+    /// error; the registry replaces it on the next use.
+    failed: AtomicBool,
+    /// Set when the session was permanently deleted: later writes fail
+    /// without touching the journal and nothing more is published.
+    closed: AtomicBool,
+    /// Lifecycle gate: the writer holds it from the `closed` check through
+    /// a batch's persistence and publication, and [`SessionEventStream::close_gated`]
+    /// takes it to close the stream. A batch therefore either completes
+    /// before the close or sees it and writes nothing.
+    gate: tokio::sync::Mutex<()>,
 }
 
 /// Messages to a session's writer task, processed strictly in order.
@@ -133,6 +155,9 @@ struct PendingWrite {
     event: NewDurableEvent,
     parent: Option<tracing::Span>,
     reply: Option<oneshot::Sender<SessionResult<DurableEvent>>>,
+    /// Ephemeral events numbered right before `seq` (same `relative` rule),
+    /// published only when this write persists and skipped when it fails.
+    announced: Vec<EphemeralEvent>,
 }
 
 /// Emit handle and ordering authority for one session.
@@ -181,13 +206,85 @@ impl SessionEventStream {
                 next_seq: 1,
                 next_publish: 1,
                 ready: BTreeMap::new(),
+                failed: false,
             }),
             floor,
             base_tx,
+            failed: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            gate: tokio::sync::Mutex::new(()),
         });
         let (writer, rx) = mpsc::unbounded_channel();
         tokio::spawn(run_writer(shared.clone(), rx));
         Arc::new(Self { shared, writer })
+    }
+
+    /// A closed stream with no writer task, for a deleted session: every
+    /// write fails without touching the journal and nothing is published.
+    pub(crate) fn closed(
+        session_id: &str,
+        journal: Arc<dyn EventJournal>,
+        fanout: Arc<EventFanout>,
+    ) -> Arc<Self> {
+        let (base_tx, _) = watch::channel(Some(0));
+        let shared = Arc::new(Shared {
+            session_id: session_id.to_string(),
+            journal,
+            fanout,
+            state: Mutex::new(State {
+                base: Some(0),
+                next_seq: 1,
+                next_publish: 1,
+                ready: BTreeMap::new(),
+                failed: true,
+            }),
+            floor: 0,
+            base_tx,
+            failed: AtomicBool::new(false),
+            closed: AtomicBool::new(true),
+            gate: tokio::sync::Mutex::new(()),
+        });
+        // The receiver is dropped: every enqueue fails at once.
+        let (writer, _) = mpsc::unbounded_channel();
+        Arc::new(Self { shared, writer })
+    }
+
+    /// True when the stream could not read the journal's highest number
+    /// (`session-storage-reliability` / "A failed sequence read is not
+    /// replaced by zero"). Such a stream emits nothing; open a new one.
+    pub fn is_failed(&self) -> bool {
+        self.shared.failed.load(AtomicOrdering::SeqCst)
+    }
+
+    /// Close the stream of a permanently deleted session: every later write
+    /// fails without reaching the journal, and nothing more is published.
+    ///
+    /// Does not wait for a batch the writer is persisting; use
+    /// [`Self::close_gated`] before deleting the session's journal.
+    pub(crate) fn close(&self) {
+        let mut state = self.shared.state.lock();
+        self.shared.closed.store(true, AtomicOrdering::SeqCst);
+        // As for a failed stream: no ephemeral event is held or published.
+        // `shared.failed` stays unset: a closed stream is not replaced as a
+        // failed one would be, so its later writers keep failing.
+        state.failed = true;
+        state.ready.clear();
+    }
+
+    /// [`Self::close`] once the batch the writer is persisting (if any) has
+    /// been persisted and published. Every later batch writes nothing.
+    pub(crate) async fn close_gated(&self) {
+        let _gate = self.shared.gate.lock().await;
+        self.close();
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.shared.closed.load(AtomicOrdering::SeqCst)
+    }
+
+    /// The lowest number this stream may use: a retired stream's tip.
+    pub(crate) fn floor(&self) -> i64 {
+        self.shared.floor
     }
 
     /// The session this stream orders.
@@ -206,10 +303,19 @@ impl SessionEventStream {
     }
 
     /// Like [`Self::tip`], but waits until the base is resolved so the value
-    /// is absolute.
+    /// is absolute. Returns `0` (nothing to wait for) when the stream failed
+    /// to open: its numbers stay relative and are never published.
     pub async fn resolved_tip(&self) -> i64 {
         self.resolved_base().await;
-        self.tip()
+        if self.is_failed() {
+            0
+        } else if self.is_closed() {
+            // Numbers assigned after the close are discarded, never
+            // published: only what was published can be waited for.
+            self.shared.state.lock().next_publish - 1
+        } else {
+            self.tip()
+        }
     }
 
     /// Last `session_seq` assigned so far (`0` when nothing was emitted).
@@ -234,10 +340,26 @@ impl SessionEventStream {
         }
     }
 
-    /// True when every assigned number has been published or skipped.
+    /// True when every assigned number has been published or skipped. A
+    /// failed stream never publishes and has nothing left to do, so it is
+    /// idle once its queued writes have been answered (`flush`).
     pub(crate) fn is_idle(&self) -> bool {
+        if self.is_failed() || self.is_closed() {
+            return true;
+        }
         let state = self.shared.state.lock();
         state.next_publish == state.next_seq
+    }
+
+    /// Highest number a later stream of this session must continue after:
+    /// the tip, or the floor for a failed stream (its numbers were never
+    /// resolved, persisted or published).
+    pub(crate) fn retired_tip(&self) -> i64 {
+        if self.is_failed() || self.shared.state.lock().base.is_none() {
+            self.shared.floor
+        } else {
+            self.tip()
+        }
     }
 
     /// Highest `session_seq` already published to the fanout (`0` when none).
@@ -251,7 +373,7 @@ impl SessionEventStream {
     /// durable events are published); durable events are queued to the writer.
     pub fn emit(&self, kind: AgentEventKind) {
         match classify_durability(&kind) {
-            Durability::Durable => self.enqueue(kind, EventOrigin::Local, None, None),
+            Durability::Durable => self.enqueue(kind, EventOrigin::Local, None, None, Vec::new()),
             Durability::Ephemeral => self.emit_ephemeral(kind),
         }
     }
@@ -269,7 +391,23 @@ impl SessionEventStream {
         source_node: Option<String>,
     ) -> SessionResult<DurableEvent> {
         let (reply, receive) = oneshot::channel();
-        self.enqueue(kind, origin, source_node, Some(reply));
+        self.enqueue(kind, origin, source_node, Some(reply), Vec::new());
+        receive.await.map_err(|_| {
+            SessionError::Other("event writer stopped before persisting the event".into())
+        })?
+    }
+
+    /// Like [`Self::emit_persisted`], with ephemeral events that announce the
+    /// durable one. They take the numbers right before it, so clients see them
+    /// first, but are published only once the durable event is persisted; when
+    /// its write fails they are never published.
+    pub async fn emit_persisted_announced(
+        &self,
+        announced: Vec<AgentEventKind>,
+        kind: AgentEventKind,
+    ) -> SessionResult<DurableEvent> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue(kind, EventOrigin::Local, None, Some(reply), announced);
         receive.await.map_err(|_| {
             SessionError::Other("event writer stopped before persisting the event".into())
         })?
@@ -277,29 +415,42 @@ impl SessionEventStream {
 
     /// Publish an ephemeral event with the next sequence number.
     pub fn emit_ephemeral(&self, kind: AgentEventKind) {
-        self.emit_ephemeral_numbered(kind);
+        let _ = self.emit_ephemeral_numbered(kind);
     }
 
     /// Like [`Self::emit_ephemeral`], returning the assigned absolute
     /// `session_seq` so a prompt response can wait for the event
     /// (`with_event_tip`). Waits for the stream's base when it is not yet
-    /// resolved.
+    /// resolved. Returns `0` (nothing to wait for) when the stream failed to
+    /// open: its events are never published.
     pub async fn emit_ephemeral_seq(&self, kind: AgentEventKind) -> i64 {
-        let (seq, absolute) = self.emit_ephemeral_numbered(kind);
+        let Some((seq, absolute)) = self.emit_ephemeral_numbered(kind) else {
+            // Discarded (failed or closed stream): nothing to wait for.
+            return 0;
+        };
         if absolute {
-            seq
+            return seq;
+        }
+        let base = self.resolved_base().await;
+        if self.is_failed() || self.is_closed() {
+            0
         } else {
-            seq + self.resolved_base().await
+            seq + base
         }
     }
 
     /// Emits and returns `(seq, absolute)`; `seq` is relative to the base
-    /// when `absolute` is false.
-    fn emit_ephemeral_numbered(&self, kind: AgentEventKind) -> (i64, bool) {
+    /// when `absolute` is false. `None` when the event was discarded because
+    /// the stream failed or was closed.
+    fn emit_ephemeral_numbered(&self, kind: AgentEventKind) -> Option<(i64, bool)> {
         let mut state = self.shared.state.lock();
         let absolute = state.base.is_some();
         let seq = state.next_seq;
         state.next_seq += 1;
+        if state.failed {
+            // A failed or closed stream never publishes: do not hold the event.
+            return None;
+        }
         let envelope = EventEnvelope::Ephemeral(EphemeralEvent {
             session_id: self.shared.session_id.clone(),
             session_seq: seq,
@@ -313,7 +464,7 @@ impl SessionEventStream {
             Slot::Publish(Box::new((envelope, None))),
             &self.shared.fanout,
         );
-        (seq, absolute)
+        Some((seq, absolute))
     }
 
     fn enqueue(
@@ -322,14 +473,31 @@ impl SessionEventStream {
         origin: EventOrigin,
         source_node: Option<String>,
         reply: Option<oneshot::Sender<SessionResult<DurableEvent>>>,
+        announced: Vec<AgentEventKind>,
     ) {
         let parent = (origin == EventOrigin::Local && EventFanout::is_delegation_event(&kind))
             .then(tracing::Span::current);
 
-        // Assign the number and enqueue under one lock so the writer queue is
+        // Assign the numbers and enqueue under one lock so the writer queue is
         // in sequence order.
         let mut state = self.shared.state.lock();
         let relative = state.base.is_none();
+        let timestamp = time::OffsetDateTime::now_utc().unix_timestamp();
+        let announced: Vec<EphemeralEvent> = announced
+            .into_iter()
+            .map(|kind| {
+                let seq = state.next_seq;
+                state.next_seq += 1;
+                EphemeralEvent {
+                    session_id: self.shared.session_id.clone(),
+                    session_seq: seq,
+                    timestamp,
+                    origin: EventOrigin::Local,
+                    source_node: None,
+                    kind,
+                }
+            })
+            .collect();
         let seq = state.next_seq;
         state.next_seq += 1;
         let write = PendingWrite {
@@ -346,16 +514,90 @@ impl SessionEventStream {
             },
             parent,
             reply,
+            announced,
         };
         if let Err(mpsc::error::SendError(WriterMsg::Write(write))) =
             self.writer.send(WriterMsg::Write(write))
         {
             // Writer task is gone: do not wedge later events behind this one.
+            for event in &write.announced {
+                state.complete(event.session_seq, Slot::Skip, &self.shared.fanout);
+            }
             state.complete(seq, Slot::Skip, &self.shared.fanout);
             if let Some(reply) = write.reply {
-                let _ = reply.send(Err(SessionError::Other(
-                    "event writer is not running".into(),
-                )));
+                let message = if self.is_closed() {
+                    format!("session {} was deleted", self.shared.session_id)
+                } else {
+                    "event writer is not running".into()
+                };
+                let _ = reply.send(Err(SessionError::Other(message)));
+            }
+        }
+    }
+}
+
+/// Error handed to the writes of a failed stream after the first, which gets
+/// the original error. Keeps the message and the database error kind.
+#[derive(Debug)]
+struct StreamOpenFailed(String);
+
+impl std::fmt::Display for StreamOpenFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StreamOpenFailed {}
+
+/// The journal's highest number could not be read: continuing from zero would
+/// reuse numbers the journal already holds. Nothing is numbered, persisted or
+/// published; every write is answered with the storage error until the stream
+/// is dropped.
+async fn fail_stream(
+    shared: &Shared,
+    mut rx: mpsc::UnboundedReceiver<WriterMsg>,
+    err: SessionError,
+) {
+    log::error!(
+        "cannot open the event stream of session {}: {err}",
+        shared.session_id
+    );
+    {
+        // Under the state lock, so no ephemeral emit can add a slot after
+        // the held ones are dropped.
+        let mut state = shared.state.lock();
+        state.failed = true;
+        state.ready.clear();
+        shared.failed.store(true, AtomicOrdering::SeqCst);
+    }
+    // Wake tasks waiting for the base; the failed stream never publishes.
+    shared.base_tx.send_replace(Some(shared.floor));
+
+    let message = format!(
+        "event stream of session {} could not read its highest event number: {err}",
+        shared.session_id
+    );
+    let kind = match &err {
+        SessionError::Database(db) => Some(db.kind()),
+        _ => None,
+    };
+    let mut original = Some(err);
+    while let Some(msg) = rx.recv().await {
+        match msg {
+            WriterMsg::Write(write) => {
+                let error = original.take().unwrap_or_else(|| match kind {
+                    Some(kind) => SessionError::Database(crate::session::error::DbError::new(
+                        StreamOpenFailed(message.clone()),
+                        kind,
+                    )),
+                    None => SessionError::Other(message.clone()),
+                });
+                if let Some(reply) = write.reply {
+                    let _ = reply.send(Err(error));
+                }
+            }
+            WriterMsg::Flush(ack) => {
+                let _ = ack.send(());
             }
         }
     }
@@ -364,12 +606,13 @@ impl SessionEventStream {
 async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterMsg>) {
     // Resolve the base off the emitting threads, before anything is persisted
     // or published. Events queued meanwhile carry relative numbers.
-    let base = shared
-        .journal
-        .max_session_seq(&shared.session_id)
-        .await
-        .max(0)
-        .max(shared.floor);
+    let base = match shared.journal.max_session_seq(&shared.session_id).await {
+        Ok(highest) => highest.max(0).max(shared.floor),
+        Err(err) => {
+            fail_stream(&shared, rx, err).await;
+            return;
+        }
+    };
     shared.state.lock().resolve(base, &shared.fanout);
     shared.base_tx.send_replace(Some(base));
 
@@ -383,6 +626,9 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
                     if write.relative {
                         write.seq += base;
                         write.event.session_seq = Some(write.seq);
+                        for event in &mut write.announced {
+                            event.session_seq += base;
+                        }
                     }
                     queue.push(write);
                 }
@@ -399,11 +645,31 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
             continue;
         }
 
+        // Held through persistence and publication: a close waits for this
+        // batch, and a batch after the close sees it below.
+        let gate = shared.gate.lock().await;
+        if shared.closed.load(AtomicOrdering::SeqCst) {
+            drop(gate);
+            // The session was deleted: write nothing that would recreate it.
+            for write in queue.drain(..) {
+                if let Some(reply) = write.reply {
+                    let _ = reply.send(Err(SessionError::Other(format!(
+                        "session {} was deleted",
+                        shared.session_id
+                    ))));
+                }
+            }
+            for ack in flushes.drain(..) {
+                let _ = ack.send(());
+            }
+            continue;
+        }
+
         let mut events = Vec::with_capacity(queue.len());
         let mut pending = Vec::with_capacity(queue.len());
         for write in queue.drain(..) {
             events.push(write.event);
-            pending.push((write.seq, write.parent, write.reply));
+            pending.push((write.seq, write.parent, write.reply, write.announced));
         }
 
         let mut results = shared
@@ -415,7 +681,7 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
         let mut outcomes = Vec::with_capacity(pending.len());
         {
             let mut state = shared.state.lock();
-            for (seq, parent, reply) in pending {
+            for (seq, parent, reply, announced) in pending {
                 let result = results.next().unwrap_or_else(|| {
                     Err(SessionError::Other(
                         "journal returned fewer results than events".into(),
@@ -423,6 +689,13 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
                 });
                 match result {
                     Ok(persisted) => {
+                        for event in announced {
+                            state.complete(
+                                event.session_seq,
+                                Slot::Publish(Box::new((EventEnvelope::Ephemeral(event), None))),
+                                &shared.fanout,
+                            );
+                        }
                         // Only a caller awaiting the event needs its own copy;
                         // a fire-and-forget emit hands the event to the fanout.
                         let reply = reply.map(|reply| (reply, persisted.clone()));
@@ -441,6 +714,9 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
                             shared.session_id,
                             err
                         );
+                        for event in announced {
+                            state.complete(event.session_seq, Slot::Skip, &shared.fanout);
+                        }
                         state.complete(seq, Slot::Skip, &shared.fanout);
                         if let Some(reply) = reply {
                             outcomes.push((reply, Err(err)));
@@ -449,6 +725,7 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
                 }
             }
         }
+        drop(gate);
         // Reply only after publication, so an awaited emit observes its event
         // on the fanout.
         for (reply, result) in outcomes {
@@ -537,9 +814,12 @@ mod tests {
         assert_eq!(seqs, expected, "fanout order must equal session_seq order");
     }
 
-    #[tokio::test]
-    async fn ephemeral_waits_only_for_earlier_durable() {
-        let (stream, fanout) = make_stream("s-eph").await;
+    /// Durable(1), ephemeral(2), ephemeral(3) emitted back to back reach the
+    /// fanout in production order.
+    async fn assert_ephemeral_waits_only_for_earlier_durable(
+        stream: &SessionEventStream,
+        fanout: &EventFanout,
+    ) {
         let mut rx = fanout.subscribe();
         // durable(1), ephemeral(2), ephemeral(3) emitted back to back.
         stream.emit(stored(1));
@@ -557,8 +837,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ephemeral_without_pending_durable_publishes_inline() {
-        let (stream, fanout) = make_stream("s-inline").await;
+    async fn ephemeral_waits_only_for_earlier_durable() {
+        let (stream, fanout) = make_stream("s-eph").await;
+        assert_ephemeral_waits_only_for_earlier_durable(&stream, &fanout).await;
+    }
+
+    /// With no durable event pending, an ephemeral event is published before
+    /// `emit` returns.
+    async fn assert_ephemeral_without_pending_durable_publishes_inline(
+        stream: &SessionEventStream,
+        fanout: &EventFanout,
+    ) {
         let mut rx = fanout.subscribe();
         // A new stream holds events until its writer resolves the base; inline
         // publication applies once it is resolved.
@@ -570,13 +859,201 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn emit_persisted_returns_after_publication() {
-        let (stream, fanout) = make_stream("s-persisted").await;
+    async fn ephemeral_without_pending_durable_publishes_inline() {
+        let (stream, fanout) = make_stream("s-inline").await;
+        assert_ephemeral_without_pending_durable_publishes_inline(&stream, &fanout).await;
+    }
+
+    /// A durable event is published by the time its `emit_persisted` returns.
+    async fn assert_emit_persisted_returns_after_publication(
+        stream: &SessionEventStream,
+        fanout: &EventFanout,
+    ) {
         let mut rx = fanout.subscribe();
         let persisted = stream.emit_persisted(stored(1)).await.unwrap();
         assert_eq!(persisted.session_seq, 1);
         let envelope = rx.try_recv().expect("already published when awaited");
         assert_eq!(envelope.session_seq(), 1);
+    }
+
+    #[tokio::test]
+    async fn emit_persisted_returns_after_publication() {
+        let (stream, fanout) = make_stream("s-persisted").await;
+        assert_emit_persisted_returns_after_publication(&stream, &fanout).await;
+    }
+
+    fn events_converted(storage: &SqliteStorage) -> (i64, i64) {
+        let conn = storage.conn_for_test();
+        let conn = conn.lock();
+        let value = |key: &str| -> i64 {
+            conn.query_row(
+                "SELECT value FROM storage_maintenance WHERE key = ?1",
+                [key],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        (value("events_done"), value("events_target"))
+    }
+
+    /// Task 8.5: the latency assertions above hold while the background
+    /// conversion of 10,000 unconverted events is running on the same
+    /// connection (design D7: steps of at most 200 rows, 50 ms apart).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn streaming_latency_holds_during_conversion() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.db");
+        {
+            // Events as the previous version stored them: plain text, below
+            // the conversion target.
+            let storage = SqliteStorage::connect_without_maintenance_task(path.clone())
+                .await
+                .unwrap();
+            let conn = storage.conn_for_test();
+            let mut conn = conn.lock();
+            let tx = conn.transaction().unwrap();
+            tx.execute(
+                "INSERT INTO journal_sessions (public_id) VALUES ('s-converting')",
+                [],
+            )
+            .unwrap();
+            {
+                let mut insert = tx
+                    .prepare(
+                        "INSERT INTO event_journal \
+                         (session_ref, session_seq, timestamp, kind, event_id, payload_json) \
+                         VALUES (1, ?1, 0, 'assistant_message_stored', randomblob(16), ?2)",
+                    )
+                    .unwrap();
+                for n in 0..10_000i64 {
+                    let payload = serde_json::to_string(&AgentEventKind::AssistantMessageStored {
+                        content: format!("{n} {}", "unconverted ".repeat(200)),
+                        thinking: None,
+                        reasoning_parts: Vec::new(),
+                        message_id: None,
+                    })
+                    .unwrap();
+                    insert.execute(rusqlite::params![n + 1, payload]).unwrap();
+                }
+            }
+            tx.execute_batch(
+                "UPDATE storage_maintenance SET value = 0 WHERE key = 'events_done';
+                 UPDATE storage_maintenance SET value = (SELECT MAX(stream_seq) FROM event_journal)
+                     WHERE key = 'events_target';",
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+
+        // Opening starts the background task.
+        let storage = Arc::new(SqliteStorage::connect(path).await.unwrap());
+        let (done, target) = events_converted(&storage);
+        assert_eq!(target, 10_000);
+        assert!(done < target, "conversion has not finished at the start");
+
+        // The interval must contain at least one completed conversion step:
+        // the rounds repeat (at least three) until the task's step counter
+        // has moved, and the counter is read before `elapsed` is taken, so a
+        // step that ends after the measurement cannot satisfy the check.
+        let steps_before = storage.maintenance_task_steps();
+        let started = std::time::Instant::now();
+        let mut steps_during = steps_before;
+        let mut n = 0;
+        while n < 3 || steps_during == steps_before {
+            assert!(n < 200, "no conversion step completed during the checks");
+            let fanout = Arc::new(EventFanout::new());
+            let stream = SessionEventStream::new(
+                &format!("s-latency-{n}"),
+                storage.event_journal(),
+                fanout.clone(),
+            );
+            assert_ephemeral_waits_only_for_earlier_durable(&stream, &fanout).await;
+            let fanout = Arc::new(EventFanout::new());
+            let stream = SessionEventStream::new(
+                &format!("s-inline-{n}"),
+                storage.event_journal(),
+                fanout.clone(),
+            );
+            assert_ephemeral_without_pending_durable_publishes_inline(&stream, &fanout).await;
+            let fanout = Arc::new(EventFanout::new());
+            let stream = SessionEventStream::new(
+                &format!("s-persisted-{n}"),
+                storage.event_journal(),
+                fanout.clone(),
+            );
+            assert_emit_persisted_returns_after_publication(&stream, &fanout).await;
+            steps_during = storage.maintenance_task_steps();
+            n += 1;
+        }
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "latency checks took {elapsed:?} during conversion"
+        );
+        assert!(steps_during > steps_before, "conversion was running");
+
+        // Conversion finishes and leaves the shared content consistent.
+        let started = std::time::Instant::now();
+        while events_converted(&storage).0 < target {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(60),
+                "conversion did not finish"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            storage.verify_content_store().await.unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    /// A closed stream discards later events: they are not delivery tips,
+    /// and a discarded absolute number is not treated as relative.
+    #[tokio::test]
+    async fn closed_stream_reports_no_discarded_tips() {
+        let (stream, fanout) = make_stream("s-closed").await;
+        let mut rx = fanout.subscribe();
+        stream.emit_persisted(stored(1)).await.unwrap();
+        assert_eq!(stream.resolved_tip().await, 1);
+        stream.close_gated().await;
+
+        assert_eq!(stream.emit_ephemeral_seq(delta(2)).await, 0);
+        stream.emit(delta(3));
+        assert!(stream.emit_persisted(stored(4)).await.is_err());
+        assert_eq!(stream.resolved_tip().await, 1, "only the published event");
+        assert!(!stream.is_failed(), "closed is not failed");
+
+        assert_eq!(rx.recv().await.unwrap().session_seq(), 1);
+        assert!(rx.try_recv().is_err(), "nothing published after the close");
+    }
+
+    /// A batch either persists before `close_gated` returns or writes
+    /// nothing: after the close, nothing reaches the journal.
+    #[tokio::test]
+    async fn close_waits_for_the_batch_being_persisted() {
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let fanout = Arc::new(EventFanout::new());
+        let stream = SessionEventStream::new("s-gate", storage.event_journal(), fanout);
+        stream.resolved_tip().await;
+        for n in 0..50 {
+            stream.emit(stored(n));
+        }
+        stream.close_gated().await;
+        let persisted = storage
+            .load_session_stream("s-gate", None, None)
+            .await
+            .unwrap()
+            .len();
+        stream.flush().await;
+        assert_eq!(
+            storage
+                .load_session_stream("s-gate", None, None)
+                .await
+                .unwrap()
+                .len(),
+            persisted,
+            "no batch was written after the close"
+        );
     }
 
     #[tokio::test]
@@ -672,14 +1149,261 @@ mod tests {
         let mut rx = fanout.subscribe();
         let stream = SessionEventStream::new("s-fail", journal, fanout);
 
-        let first = stream.emit_persisted(stored(1)).await;
+        // The announcement of a failed write (seq 1) is never published.
+        let first = stream
+            .emit_persisted_announced(vec![delta(0)], stored(1))
+            .await;
         assert!(first.is_err());
         stream.emit(delta(2));
-        let second = stream.emit_persisted(stored(3)).await.unwrap();
-        assert_eq!(second.session_seq, 3);
+        // A persisted write publishes its announcement right before it.
+        let second = stream
+            .emit_persisted_announced(vec![delta(5)], stored(3))
+            .await
+            .unwrap();
+        assert_eq!(second.session_seq, 5);
 
-        let a = rx.recv().await.unwrap();
-        let b = rx.recv().await.unwrap();
-        assert_eq!((a.session_seq(), b.session_seq()), (2, 3));
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let envelope = rx.recv().await.unwrap();
+            seen.push((envelope.session_seq(), message_id(&envelope)));
+        }
+        assert_eq!(seen, vec![(3, 2), (4, 5), (5, 3)]);
+        assert!(rx.try_recv().is_err(), "nothing else is published");
+        assert!(stream.is_idle());
+    }
+
+    /// Journal double whose first read of the highest number fails.
+    struct FailFirstMax {
+        inner: Arc<dyn EventJournal>,
+        failed: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl EventJournal for FailFirstMax {
+        async fn append_durable(&self, event: &NewDurableEvent) -> SessionResult<DurableEvent> {
+            self.inner.append_durable(event).await
+        }
+        async fn max_session_seq(&self, s: &str) -> SessionResult<i64> {
+            if !self.failed.swap(true, Ordering::SeqCst) {
+                return Err(SessionError::Database(crate::session::error::DbError::new(
+                    std::io::Error::other("disk I/O error"),
+                    crate::session::error::DbErrorKind::Other,
+                )));
+            }
+            self.inner.max_session_seq(s).await
+        }
+        async fn load_session_stream(
+            &self,
+            s: &str,
+            a: Option<i64>,
+            l: Option<usize>,
+        ) -> SessionResult<Vec<DurableEvent>> {
+            self.inner.load_session_stream(s, a, l).await
+        }
+        async fn load_global_stream(
+            &self,
+            a: Option<i64>,
+            l: Option<usize>,
+        ) -> SessionResult<Vec<DurableEvent>> {
+            self.inner.load_global_stream(a, l).await
+        }
+        async fn delete_session_events_range(
+            &self,
+            s: &str,
+            f: i64,
+            b: Option<i64>,
+        ) -> SessionResult<usize> {
+            self.inner.delete_session_events_range(s, f, b).await
+        }
+        async fn append_durable_from_source(
+            &self,
+            e: &NewDurableEvent,
+        ) -> SessionResult<Option<DurableEvent>> {
+            self.inner.append_durable_from_source(e).await
+        }
+        async fn latest_source_seq(&self, s: &str, n: &str) -> SessionResult<Option<i64>> {
+            self.inner.latest_source_seq(s, n).await
+        }
+        async fn remote_sync_cursor(&self, s: &str, n: &str) -> SessionResult<Option<i64>> {
+            self.inner.remote_sync_cursor(s, n).await
+        }
+        async fn advance_remote_sync_cursor(
+            &self,
+            s: &str,
+            n: &str,
+            q: i64,
+            c: bool,
+        ) -> SessionResult<()> {
+            self.inner.advance_remote_sync_cursor(s, n, q, c).await
+        }
+        async fn load_remote_session_stream(
+            &self,
+            s: &str,
+            n: &str,
+        ) -> SessionResult<Vec<DurableEvent>> {
+            self.inner.load_remote_session_stream(s, n).await
+        }
+        async fn max_stream_seq(&self, s: &str) -> SessionResult<i64> {
+            self.inner.max_stream_seq(s).await
+        }
+    }
+
+    /// A session with three stored events (numbers 1 to 3) and a journal whose
+    /// first read of the highest number fails.
+    async fn failing_max_setup() -> (Arc<SqliteStorage>, Arc<dyn EventJournal>) {
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let seed = SessionEventStream::new(
+            "s-open",
+            storage.event_journal(),
+            Arc::new(EventFanout::new()),
+        );
+        for n in 1..=3 {
+            seed.emit_persisted(stored(n)).await.unwrap();
+        }
+        let journal: Arc<dyn EventJournal> = Arc::new(FailFirstMax {
+            inner: storage.event_journal(),
+            failed: AtomicBool::new(false),
+        });
+        (storage, journal)
+    }
+
+    #[tokio::test]
+    async fn stream_open_fails_when_the_highest_number_cannot_be_read() {
+        let (storage, journal) = failing_max_setup().await;
+        let fanout = Arc::new(EventFanout::new());
+        let mut rx = fanout.subscribe();
+        let stream = SessionEventStream::new("s-open", journal, fanout);
+
+        let err = stream.emit_persisted(stored(4)).await.unwrap_err();
+        assert!(
+            matches!(err, SessionError::Database(_)),
+            "the storage error is returned, got {err:?}"
+        );
+        assert!(err.to_string().contains("disk I/O error"), "{err}");
+        assert!(stream.is_failed());
+        // Nothing is numbered, stored or published by the failed stream.
+        stream.flush().await;
+        assert!(rx.try_recv().is_err(), "no event is emitted");
+        let stored_events = storage
+            .event_journal()
+            .load_session_stream("s-open", None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            stored_events
+                .iter()
+                .map(|e| e.session_seq)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        // Later writes on the same failed stream fail too, still as database errors.
+        let again = stream.emit_persisted(stored(5)).await.unwrap_err();
+        assert!(matches!(again, SessionError::Database(_)), "{again:?}");
+    }
+
+    #[tokio::test]
+    async fn stream_opens_normally_after_the_failure_clears() {
+        let (_storage, journal) = failing_max_setup().await;
+        let failed =
+            SessionEventStream::new("s-open", journal.clone(), Arc::new(EventFanout::new()));
+        assert!(failed.emit_persisted(stored(4)).await.is_err());
+
+        let fanout = Arc::new(EventFanout::new());
+        let mut rx = fanout.subscribe();
+        let reopened = SessionEventStream::new("s-open", journal, fanout);
+        let event = reopened.emit_persisted(stored(4)).await.unwrap();
+        assert_eq!(event.session_seq, 4, "first event is numbered N + 1");
+        assert_eq!(rx.recv().await.unwrap().session_seq(), 4);
+    }
+
+    /// A prompt response must not wait for an ephemeral event that a failed
+    /// stream never publishes.
+    #[tokio::test]
+    async fn failed_stream_reports_no_ephemeral_tip() {
+        let (_storage, journal) = failing_max_setup().await;
+        let stream = SessionEventStream::new("s-open", journal, Arc::new(EventFanout::new()));
+        let tip = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.emit_ephemeral_seq(delta(1)),
+        )
+        .await
+        .expect("the tip is returned once the open has failed");
+        assert!(stream.is_failed());
+        assert_eq!(tip, 0, "no tip to wait for on a failed stream");
+        // The run's tip (`with_event_tip` in the prompt reply) is not a
+        // relative number that is never published either.
+        stream.emit(stored(4));
+        stream.flush().await;
+        assert_eq!(stream.resolved_tip().await, 0);
+    }
+
+    /// Ephemeral events emitted before or after the open failed are dropped,
+    /// not held forever for a publication that never comes.
+    #[tokio::test]
+    async fn failed_stream_holds_no_ephemeral_events() {
+        let (_storage, journal) = failing_max_setup().await;
+        let fanout = Arc::new(EventFanout::new());
+        let mut rx = fanout.subscribe();
+        let stream = SessionEventStream::new("s-open", journal, fanout);
+        stream.emit_ephemeral(delta(1));
+        stream.flush().await;
+        assert!(stream.is_failed());
+        assert!(
+            stream.shared.state.lock().ready.is_empty(),
+            "slots held before the failure are dropped"
+        );
+        for n in 0..10 {
+            stream.emit_ephemeral(delta(n));
+        }
+        assert!(
+            stream.shared.state.lock().ready.is_empty(),
+            "later ephemeral events are not held"
+        );
+        assert!(rx.try_recv().is_err(), "nothing is published");
+    }
+
+    /// The sink replaces a failed stream on the next ordinary use, without a
+    /// retirement, once the read succeeds again.
+    #[tokio::test]
+    async fn sink_replaces_a_failed_stream_on_next_use() {
+        let (_storage, journal) = failing_max_setup().await;
+        let sink = crate::event_sink::EventSink::new(journal, Arc::new(EventFanout::new()));
+        let failed = sink.session_stream("s-open");
+        assert!(failed.emit_persisted(stored(4)).await.is_err());
+
+        let next = sink.session_stream("s-open");
+        assert!(
+            !Arc::ptr_eq(&failed, &next),
+            "the failed stream is replaced"
+        );
+        let event = next.emit_persisted(stored(4)).await.unwrap();
+        assert_eq!(event.session_seq, 4, "numbering continues after N");
+        assert!(Arc::ptr_eq(&next, &sink.session_stream("s-open")));
+        assert_eq!(sink.session_stream_count(), 1);
+    }
+
+    /// A failed stream is released when its session retires, and the next
+    /// stream continues after the journal's highest number.
+    #[tokio::test]
+    async fn failed_stream_is_retired_and_replaced() {
+        let (_storage, journal) = failing_max_setup().await;
+        let sink = crate::event_sink::EventSink::new(journal, Arc::new(EventFanout::new()));
+        let failed = sink.session_stream("s-open");
+        assert!(failed.emit_persisted(stored(4)).await.is_err());
+        failed.emit(stored(5));
+        drop(failed);
+
+        assert!(
+            sink.retire_session_stream("s-open").await,
+            "the failed stream is released"
+        );
+        assert_eq!(sink.session_stream_count(), 0);
+
+        let event = sink
+            .session_stream("s-open")
+            .emit_persisted(stored(4))
+            .await
+            .unwrap();
+        assert_eq!(event.session_seq, 4, "numbering continues after N");
     }
 }

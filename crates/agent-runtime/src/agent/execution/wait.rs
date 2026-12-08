@@ -915,7 +915,10 @@ mod tests {
                 None => self.inner.load_delegation_terminals(session, ids).await,
             }
         }
-        async fn max_session_seq(&self, session: &str) -> i64 {
+        async fn max_session_seq(
+            &self,
+            session: &str,
+        ) -> querymt_agent_core::session::error::SessionResult<i64> {
             self.inner.max_session_seq(session).await
         }
         async fn append_durable(

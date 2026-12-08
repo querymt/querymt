@@ -39,16 +39,19 @@ use super::actor_ref::SessionActorRef;
 /// host `session_seq` is at or beyond it, so repair never overtakes the event
 /// the caller is about to deliver. `None` recovers up to the host tip.
 ///
+/// Appends go through `state` ([`EventSink::emit_durable_from_source_current`]),
+/// so nothing is persisted once that state was superseded by a removal.
+///
 /// Returns the highest source sequence now persisted.
 pub(crate) async fn recover_source_gap(
     event_sink: &EventSink,
     session_ref: &SessionActorRef,
-    session_id: &str,
-    source_node_id: &str,
+    state: &Arc<RemoteSyncState>,
     peer_label: &str,
     after_source_seq: i64,
     before_session_seq: Option<i64>,
 ) -> Result<i64, crate::error::AgentError> {
+    let session_id = state.session_id();
     let mut after = after_source_seq;
     loop {
         let chunk = session_ref
@@ -73,11 +76,10 @@ pub(crate) async fn recover_source_gap(
             }
             previous = event.seq;
             event_sink
-                .emit_durable_from_source(
-                    session_id,
+                .emit_durable_from_source_current(
+                    state,
                     event.kind,
                     Some(peer_label.to_string()),
-                    source_node_id.to_string(),
                     event.seq,
                     (event.session_seq > 0).then_some(event.session_seq),
                 )
@@ -141,6 +143,47 @@ fn covered_range(req: &GetEventStreamChunk, chunk: &EventStreamChunk) -> (i64, i
     }
 }
 
+/// Outcome of a background fill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fill {
+    /// Every range below the owner's tip is local; newly persisted events.
+    Done(usize),
+    /// The owner rewrote its history mid-fill: resync.
+    Reset,
+    /// The sync state was superseded (its stored copy is being removed).
+    Cancelled,
+}
+
+/// A range claimed with [`RemoteSyncState::claim`], released when dropped:
+/// also when the fetch is cancelled (a load that timed out), so the range
+/// does not stay reserved for the state's lifetime.
+struct Reservation<'a> {
+    state: &'a RemoteSyncState,
+    start: i64,
+    end: i64,
+}
+
+impl<'a> Reservation<'a> {
+    fn new(state: &'a RemoteSyncState, start: i64, end: i64) -> Self {
+        Self { state, start, end }
+    }
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        self.state.release(self.start, self.end);
+    }
+}
+
+/// Outcome of applying one served chunk.
+enum ChunkApply {
+    /// The chunk predates the stored history epoch: request it again.
+    Stale,
+    /// The owner rewrote its history: local state was reset.
+    Reset,
+    Applied(Applied),
+}
+
 struct Applied {
     has_more: bool,
     first_seq: Option<i64>,
@@ -169,6 +212,20 @@ impl RemoteSync {
         peer_label: &str,
     ) -> Self {
         let state = sink.remote_sync(session_id, node_id);
+        Self::with_state(sink, state, session_ref, peer_label)
+    }
+
+    /// A sync through an already captured `state` (its session and owner
+    /// node), so the caller's barrier and this sync share one state even if
+    /// the cached state was replaced meanwhile.
+    pub(crate) fn with_state(
+        sink: Arc<EventSink>,
+        state: Arc<RemoteSyncState>,
+        session_ref: SessionActorRef,
+        peer_label: &str,
+    ) -> Self {
+        let session_id = state.session_id();
+        let node_id = state.node_id();
         Self {
             sink,
             session_ref,
@@ -204,6 +261,57 @@ impl RemoteSync {
             })
     }
 
+    /// Under the apply lock: check the chunk's epoch, persist its events
+    /// without publishing, and record the covered range. Holds the lock until
+    /// every write it submitted has finished.
+    async fn apply_chunk(
+        self,
+        req: GetEventStreamChunk,
+        chunk: EventStreamChunk,
+    ) -> Result<ChunkApply, crate::error::AgentError> {
+        let _apply = self.state.lock_apply().await;
+        match self.state.check_epoch(chunk.history_epoch).await? {
+            EpochCheck::Stale => return Ok(ChunkApply::Stale),
+            EpochCheck::Reset => return Ok(ChunkApply::Reset),
+            EpochCheck::Current => {}
+        }
+        let mut previous = 0;
+        for event in &chunk.events {
+            if event.session_id != self.session_id || event.seq <= previous {
+                return Err(invalid_chunk());
+            }
+            previous = event.seq;
+        }
+        let (start, end) = covered_range(&req, &chunk);
+        let tip = chunk.latest_source_seq;
+        let has_more = chunk.has_more;
+        let first_seq = chunk.events.first().map(|e| e.seq);
+        let last_seq = chunk.events.last().map(|e| e.seq);
+        let mut inserted = 0;
+        for event in chunk.events {
+            let persisted = self
+                .sink
+                .persist_durable_from_source(
+                    &self.session_id,
+                    event.kind,
+                    Some(self.peer_label.clone()),
+                    self.node_id.clone(),
+                    event.seq,
+                    (event.session_seq > 0).then_some(event.session_seq),
+                )
+                .await?;
+            inserted += usize::from(persisted.is_some());
+        }
+        self.state.mark_covered(start, end, tip).await?;
+        self.state.record_inserted(inserted);
+        Ok(ChunkApply::Applied(Applied {
+            has_more,
+            first_seq,
+            last_seq,
+            inserted,
+        }))
+    }
+
     /// Request one chunk, then (under the apply lock) check the epoch, persist
     /// without publishing, and record the covered range.
     ///
@@ -216,47 +324,20 @@ impl RemoteSync {
         for _ in 0..3 {
             let chunk = self.request_history_chunk(req.clone()).await?;
             self.state.record_request(chunk.events.len());
-            let _apply = self.state.lock_apply().await;
-            match self.state.check_epoch(chunk.history_epoch).await? {
-                EpochCheck::Stale => continue,
-                EpochCheck::Reset => return Ok(None),
-                EpochCheck::Current => {}
+            // The apply runs in its own task: a caller that stops waiting (a
+            // timed-out load) cannot release the apply guard while a write
+            // it submitted is still running, so a removal that takes the
+            // guard next always commits after that write.
+            let apply = tokio::spawn(self.clone().apply_chunk(req.clone(), chunk));
+            match apply.await.map_err(|err| {
+                crate::error::AgentError::Internal(format!(
+                    "history chunk apply task failed: {err}"
+                ))
+            })?? {
+                ChunkApply::Stale => continue,
+                ChunkApply::Reset => return Ok(None),
+                ChunkApply::Applied(applied) => return Ok(Some(applied)),
             }
-            let mut previous = 0;
-            for event in &chunk.events {
-                if event.session_id != self.session_id || event.seq <= previous {
-                    return Err(invalid_chunk());
-                }
-                previous = event.seq;
-            }
-            let (start, end) = covered_range(&req, &chunk);
-            let tip = chunk.latest_source_seq;
-            let has_more = chunk.has_more;
-            let first_seq = chunk.events.first().map(|e| e.seq);
-            let last_seq = chunk.events.last().map(|e| e.seq);
-            let mut inserted = 0;
-            for event in chunk.events {
-                let persisted = self
-                    .sink
-                    .persist_durable_from_source(
-                        &self.session_id,
-                        event.kind,
-                        Some(self.peer_label.clone()),
-                        self.node_id.clone(),
-                        event.seq,
-                        (event.session_seq > 0).then_some(event.session_seq),
-                    )
-                    .await?;
-                inserted += usize::from(persisted.is_some());
-            }
-            self.state.mark_covered(start, end, tip).await?;
-            self.state.record_inserted(inserted);
-            return Ok(Some(Applied {
-                has_more,
-                first_seq,
-                last_seq,
-                inserted,
-            }));
         }
         Err(crate::error::AgentError::Internal(
             "owner reported a stale history epoch".into(),
@@ -370,54 +451,58 @@ impl RemoteSync {
 
     /// Fill every uncovered range below the owner's tip, oldest first,
     /// yielding to on-demand requests. A second concurrent fill is a no-op.
-    /// `None` means the owner rewrote its history mid-fill.
-    pub(crate) async fn fill(&self) -> Result<Option<usize>, crate::error::AgentError> {
+    pub(crate) async fn fill(&self) -> Result<Fill, crate::error::AgentError> {
         self.state.hydrate().await?;
         if !self.state.try_start_fill() {
-            return Ok(Some(0));
+            return Ok(Fill::Done(0));
         }
         let result = self.fill_inner().await;
         self.state.finish_fill();
         result
     }
 
-    async fn fill_inner(&self) -> Result<Option<usize>, crate::error::AgentError> {
+    async fn fill_inner(&self) -> Result<Fill, crate::error::AgentError> {
         let mut total = 0;
         loop {
             let mut rx = self.state.subscribe();
             match self.state.claim_fill(1, self.state.tip()) {
-                Claim::Covered => return Ok(Some(total)),
+                Claim::Covered => return Ok(Fill::Done(total)),
+                Claim::Cancelled => return Ok(Fill::Cancelled),
                 Claim::Busy => {
                     let _ = tokio::time::timeout(BUSY_RECHECK, rx.changed()).await;
                 }
                 Claim::Part(start, end) => {
+                    let reserved = Reservation::new(&self.state, start, end);
                     let result = self.forward_part(start, end).await;
-                    self.state.release(start, end);
+                    drop(reserved);
                     match result? {
                         Some(inserted) => total += inserted,
-                        None => return Ok(None),
+                        None => return Ok(Fill::Reset),
                     }
                 }
             }
         }
     }
 
-    /// Open, then fill. Returns the number of newly persisted events.
+    /// Open, then fill. Returns the number of newly persisted events, or
+    /// `None` when the sync was cancelled because its state was superseded.
     /// `pre_guard` (a sync registered by the caller before spawning) is
     /// released once the recent window is local, before the fill starts.
     pub(crate) async fn sync_all(
         &self,
         windowed: bool,
         pre_guard: Option<SyncGuard>,
-    ) -> Result<usize, crate::error::AgentError> {
+    ) -> Result<Option<usize>, crate::error::AgentError> {
         let mut total = 0;
         let mut pre_guard = pre_guard;
         for _ in 0..3 {
             let opened = self.open(windowed).await;
             drop(pre_guard.take());
             total += opened?;
-            if let Some(filled) = self.fill().await? {
-                return Ok(total + filled);
+            match self.fill().await? {
+                Fill::Done(filled) => return Ok(Some(total + filled)),
+                Fill::Cancelled => return Ok(None),
+                Fill::Reset => {}
             }
         }
         Err(crate::error::AgentError::Internal(
@@ -438,12 +523,18 @@ impl RemoteSync {
             let mut rx = self.state.subscribe();
             match self.state.claim(start, end) {
                 Claim::Covered => return Ok(()),
+                Claim::Cancelled => {
+                    return Err(crate::error::AgentError::Internal(
+                        "remote history sync was cancelled".into(),
+                    ));
+                }
                 Claim::Busy => {
                     let _ = tokio::time::timeout(BUSY_RECHECK, rx.changed()).await;
                 }
                 Claim::Part(a, b) => {
+                    let reserved = Reservation::new(&self.state, a, b);
                     let result = self.backward_part(a, b).await;
-                    self.state.release(a, b);
+                    drop(reserved);
                     if result?.is_none() {
                         return Err(crate::error::AgentError::Internal(
                             "remote history changed".into(),
@@ -479,7 +570,12 @@ impl RemoteSync {
             let session_id = self.session_id.as_str();
             let boundary = cursor.is_none();
             let backfilled = match self.sync_all(tail_first, pre_guard).await {
-                Ok(count) => count,
+                Ok(Some(count)) => count,
+                Ok(None) => {
+                    // The stored copy is being removed: no completion.
+                    tracing::info!(session_id, "backfill cancelled");
+                    return Ok(());
+                }
                 Err(error) => {
                     tracing::warn!(session_id, %error, "backfill unavailable; history may be stale");
                     return Err(error);
@@ -500,5 +596,33 @@ impl RemoteSync {
         }
         .instrument(span)
         .await
+    }
+}
+
+#[cfg(test)]
+mod reservation_tests {
+    use super::*;
+    use crate::session::SqliteStorage;
+    use crate::session::backend::StorageBackend;
+    use querymt_agent_services::event_fanout::EventFanout;
+
+    /// A fetch cancelled while it holds a range (a load that timed out)
+    /// releases it: the next request can claim it instead of waiting.
+    #[tokio::test]
+    async fn a_cancelled_fetch_releases_its_range() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let sink = EventSink::new(storage.event_journal(), Arc::new(EventFanout::new()));
+        let state = sink.remote_sync("s1", "node-a");
+        state.hydrate().await.unwrap();
+        let Claim::Part(a, b) = state.claim(1, 5) else {
+            panic!("an uncovered range is claimed");
+        };
+        let cancelled = tokio::time::timeout(Duration::from_millis(10), async {
+            let _reserved = Reservation::new(&state, a, b);
+            std::future::pending::<()>().await;
+        })
+        .await;
+        assert!(cancelled.is_err());
+        assert_eq!(state.claim(1, 5), Claim::Part(1, 5), "released on cancel");
     }
 }

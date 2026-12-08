@@ -33,9 +33,21 @@ The window applies to the timestamp of the assistant message that made the call.
 Sections printed: parameters, summary, by tool, failures by tool and cause, repeated
 failures, and repair outcomes (see below).
 
+The report needs a POSIX shell (`sh`, `sed`, `id`): the reads of `content_blobs` and
+`storage_maintenance`, which only exist from migration 0045 on, are generated after
+checking that the tables exist and passed through a file in a private directory
+(`qmt-tfr-<uid>-<pid>` under `$TMPDIR`, or `/tmp`). The directory is created
+exclusively with mode 0700, so another user cannot pre-create or replace it, is read
+only while it is still a directory owned by you, and is removed again. Writing the
+generated statements ends with a sentinel; if it is not read back (the directory
+existed already, a write or the read failed) the report stops with
+`CHECK constraint failed: tfr_sql_handoff_failed` before classifying anything. The
+report turns `.bail` off again afterwards. Rows the background conversion has not
+reached yet are read as stored, and all reads share one snapshot.
+
 `scripts/test-tool-failure-report.sh` checks the report against a small fixture
 database (window boundaries, duplicate call IDs, calls stored in `output` parts, calls
-without a result, provider/model filters, read-only behaviour):
+without a result, provider/model filters, read-only behaviour, shared content):
 
 ```sh
 scripts/test-tool-failure-report.sh
@@ -189,12 +201,18 @@ outcomes as unavailable.
 #### Verifying the report and the telemetry
 
 - `scripts/test-tool-failure-report.sh`: window boundaries, filters, duplicate call IDs
-  and read-only behaviour, with the original wording.
+  and read-only behaviour, with the original wording; a database without
+  `content_blobs` (no errors), and one with shared content: two references to one
+  entry, an escaped short text, and a reference look-alike in a row conversion has
+  not reached yet (read as stored).
+- Both scripts run the report on a database without `content_blobs` and
+  `storage_maintenance` (before migration 0045) and on one with them.
 - `scripts/test-tool-failure-report-deployment.sh`: a synthetic pre/post deployment
   database. It checks that the deployment instant is inclusive and earlier calls are
   excluded, three-day and seven-day windows, success counts in the denominator, a call
   without a result, another provider's calls, classification of both old and current
-  messages, and the repair-outcomes UNAVAILABLE notice. Its post-release failure
+  messages, and the repair-outcomes UNAVAILABLE notice. A half-converted copy with
+  shared content must report exactly like the plain database. Its post-release failure
   messages are `scripts/testdata/new_format_failures.tsv`; the Rust test
   `report_fixture_messages_match_the_real_pipeline` fails when the validator wording
   drifts from it, and `REGEN_REPORT_FIXTURES=<path>` regenerates the file.

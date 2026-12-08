@@ -24,10 +24,44 @@ pub fn classify(err: &rusqlite::Error) -> DbErrorKind {
     }
 }
 
-/// Convert a `rusqlite::Error` into a `SessionError::Database`.
+/// A stored row whose content cannot be decoded. Carried inside
+/// `rusqlite::Error::FromSqlConversionFailure` by row mappers and turned into
+/// `SessionError::SerializationFailed` by [`session_db_error`], which keeps
+/// the decode error as the source.
+#[derive(Debug)]
+pub(crate) struct CorruptStoredRow {
+    pub(crate) what: String,
+    pub(crate) source: Box<dyn std::error::Error + Send + Sync + 'static>,
+}
+
+impl std::fmt::Display for CorruptStoredRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} cannot be decoded: {}", self.what, self.source)
+    }
+}
+
+impl std::error::Error for CorruptStoredRow {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+/// Convert a `rusqlite::Error` into a `SessionError::Database`, or into
+/// `SessionError::SerializationFailed` when a row mapper reported a row that
+/// cannot be decoded.
 pub fn session_db_error(err: rusqlite::Error) -> SessionError {
-    let kind = classify(&err);
-    SessionError::Database(DbError::new(err, kind))
+    match err {
+        rusqlite::Error::FromSqlConversionFailure(_, _, source)
+            if source.is::<CorruptStoredRow>() =>
+        {
+            let message = source.to_string();
+            SessionError::SerializationFailed { message, source }
+        }
+        err => {
+            let kind = classify(&err);
+            SessionError::Database(DbError::new(err, kind))
+        }
+    }
 }
 
 /// Result extension for storage code that returns `rusqlite` errors.

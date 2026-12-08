@@ -2,7 +2,7 @@ use crate::error::{SqliteResultExt, session_db_error};
 use async_trait::async_trait;
 use querymt::LLMParams;
 use querymt::chat::ChatRole;
-use rusqlite::{OptionalExtension, params, params_from_iter};
+use rusqlite::{OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -28,24 +28,57 @@ use querymt_agent_core::session::repository::{
     ProgressRepository, SessionRepository, TaskRepository,
 };
 use querymt_agent_core::session::store::{
-    CustomModel, DelegateAssignmentWrite, DelegateAssignments, LLMConfig, RemoteSessionBookmark,
-    Session, SessionExecutionConfig, SessionStore, TaskPatch, extract_llm_config_values,
+    CustomModel, DelegateAssignmentWrite, DelegateAssignments, LLMConfig, RemoteCopyRemoval,
+    RemoteSessionBookmark, Session, SessionExecutionConfig, SessionStore, TaskPatch,
+    extract_llm_config_values,
 };
 use querymt_agent_core::session_control::{SessionControlState, SessionModelBinding};
 use std::collections::{HashMap, HashSet};
 
 use super::SqliteStorage;
-use super::row_parsers::{parse_llm_config_row, parse_llm_params};
+use super::content_store;
+use super::row_parsers::{
+    parse_bookmark_row, parse_custom_model_row, parse_llm_config_row, parse_llm_params,
+    parse_revert_state_row,
+};
 use querymt_agent_core::events::AgentEventKind;
 use querymt_agent_core::session::prompt_records::UserPromptRecord;
 use tracing::Instrument;
+
+/// Result of resolving the session and cut point inside the transaction of a
+/// rewind or fork (design D8).
+enum CutOutcome<T> {
+    Done(T),
+    SessionMissing,
+    MessageMissing(String),
+}
+
+/// Decodes a part from its resolved text; a failure (invalid JSON, missing
+/// shared content) is a serialization error on column `column` that names the
+/// part row `part_id` (design D4).
+fn decode_part(
+    decoded: Result<MessagePart, content_store::ContentError>,
+    column: usize,
+    part_id: i64,
+) -> Result<MessagePart, rusqlite::Error> {
+    decoded.map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Text,
+            Box::new(crate::error::CorruptStoredRow {
+                what: format!("message part {part_id}"),
+                source: Box::new(err),
+            }),
+        )
+    })
+}
 
 /// Messages of a session in history order. `id` is insertion order, so it
 /// breaks ties between messages stored in the same second.
 pub(super) const HISTORY_MESSAGES_SQL: &str = "SELECT id, public_id, role, created_at, parent_message_id, source_provider, source_model FROM messages WHERE session_id = ? ORDER BY created_at, id";
 
 /// All parts of a session, walked per message through `idx_message_parts_message`.
-pub(super) const HISTORY_PARTS_SQL: &str = "SELECT message_id, content_json FROM message_parts WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?) ORDER BY message_id, sort_order";
+pub(super) const HISTORY_PARTS_SQL: &str = "SELECT message_id, content_json, id FROM message_parts WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?) ORDER BY message_id, sort_order";
 
 /// Prompt and steering records with their position in history order.
 ///
@@ -56,7 +89,7 @@ pub(super) const HISTORY_PARTS_SQL: &str = "SELECT message_id, content_json FROM
 pub(super) const USER_PROMPTS_SQL: &str = "WITH ordered AS (
   SELECT id, ROW_NUMBER() OVER (ORDER BY created_at, id) - 1 AS ord
   FROM messages WHERE session_id = ?1)
-SELECT m.public_id, o.ord, m.created_at, p.content_json
+SELECT m.public_id, o.ord, m.created_at, p.content_json, p.id
 FROM ordered o
 JOIN messages m ON m.id = o.id
 JOIN message_parts p ON p.id = (
@@ -202,19 +235,8 @@ fn insert_intent_snapshot(
     snapshot.id = conn.last_insert_rowid();
 
     // The title derives from the first intent; keep its search projection current.
-    let fts_row_exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sessions_fts WHERE rowid = ?)",
-        params![snapshot.session_id],
-        |row| row.get(0),
-    )?;
-    if fts_row_exists {
-        conn.execute(
-            r#"INSERT INTO sessions_fts(sessions_fts, rowid) VALUES ('delete', ?1)"#,
-            params![snapshot.session_id],
-        )?;
-    }
     conn.execute(
-        r#"INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
+        r#"INSERT OR REPLACE INTO sessions_fts(rowid, public_id, name, cwd, title)
            SELECT s.id, s.public_id, COALESCE(s.name, ''), COALESCE(s.cwd, ''),
                   COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = s.id ORDER BY i.id ASC LIMIT 1), '')
            FROM sessions s WHERE s.id = ?1"#,
@@ -391,35 +413,32 @@ impl SessionStore for SqliteStorage {
         let session_ids = session_ids.to_vec();
         self.run_blocking_session(move |conn| {
             let mut lifecycles = HashMap::with_capacity(session_ids.len());
-            for chunk in session_ids.chunks(500) {
-                let placeholders = std::iter::repeat_n("?", chunk.len())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                let mut stmt = conn
-                    .prepare(&format!(
-                        "SELECT s.public_id, l.resolved_at, l.archived_at
+            let ids = serde_json::to_string(&session_ids)
+                .map_err(|e| SessionError::SerializationError(e.to_string()))?;
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT s.public_id, l.resolved_at, l.archived_at
                      FROM sessions s LEFT JOIN session_lifecycle l ON l.session_id = s.id
-                     WHERE s.public_id IN ({placeholders})"
-                    ))
-                    .db()?;
-                let rows = stmt
-                    .query_map(params_from_iter(chunk.iter()), |row| {
-                        let session_id: String = row.get(0)?;
-                        let resolved_at: Option<String> = row.get(1)?;
-                        let archived_at: Option<String> = row.get(2)?;
-                        Ok(SessionLifecycle {
-                            session_id,
-                            resolved: resolved_at.is_some(),
-                            archived: archived_at.is_some(),
-                            resolved_at,
-                            archived_at,
-                        })
+                     WHERE s.public_id IN (SELECT value FROM json_each(?1))",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map(params![ids], |row| {
+                    let session_id: String = row.get(0)?;
+                    let resolved_at: Option<String> = row.get(1)?;
+                    let archived_at: Option<String> = row.get(2)?;
+                    Ok(SessionLifecycle {
+                        session_id,
+                        resolved: resolved_at.is_some(),
+                        archived: archived_at.is_some(),
+                        resolved_at,
+                        archived_at,
                     })
-                    .db()?;
-                for row in rows {
-                    let lifecycle = row.db()?;
-                    lifecycles.insert(lifecycle.session_id.clone(), lifecycle);
-                }
+                })
+                .db()?;
+            for row in rows {
+                let lifecycle = row.db()?;
+                lifecycles.insert(lifecycle.session_id.clone(), lifecycle);
             }
             if let Some(missing_id) = session_ids.iter().find(|id| !lifecycles.contains_key(*id)) {
                 return Err(SessionError::SessionNotFound(missing_id.clone()));
@@ -502,32 +521,29 @@ impl SessionStore for SqliteStorage {
         let session_ids = session_ids.to_vec();
         self.run_blocking_session(move |conn| {
             let mut pins = HashMap::with_capacity(session_ids.len());
-            for chunk in session_ids.chunks(500) {
-                let placeholders = std::iter::repeat_n("?", chunk.len())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                let mut stmt = conn
-                    .prepare(&format!(
-                        "SELECT s.public_id, p.pinned_at
+            let ids = serde_json::to_string(&session_ids)
+                .map_err(|e| SessionError::SerializationError(e.to_string()))?;
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT s.public_id, p.pinned_at
                      FROM sessions s LEFT JOIN session_pins p ON p.session_id = s.id
-                     WHERE s.public_id IN ({placeholders})"
-                    ))
-                    .db()?;
-                let rows = stmt
-                    .query_map(params_from_iter(chunk.iter()), |row| {
-                        let session_id: String = row.get(0)?;
-                        let pinned_at: Option<String> = row.get(1)?;
-                        Ok(querymt_agent_core::session::store::SessionPin {
-                            session_id,
-                            pinned: pinned_at.is_some(),
-                            pinned_at,
-                        })
+                     WHERE s.public_id IN (SELECT value FROM json_each(?1))",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map(params![ids], |row| {
+                    let session_id: String = row.get(0)?;
+                    let pinned_at: Option<String> = row.get(1)?;
+                    Ok(querymt_agent_core::session::store::SessionPin {
+                        session_id,
+                        pinned: pinned_at.is_some(),
+                        pinned_at,
                     })
-                    .db()?;
-                for row in rows {
-                    let pin = row.db()?;
-                    pins.insert(pin.session_id.clone(), pin);
-                }
+                })
+                .db()?;
+            for row in rows {
+                let pin = row.db()?;
+                pins.insert(pin.session_id.clone(), pin);
             }
             if let Some(missing_id) = session_ids.iter().find(|id| !pins.contains_key(*id)) {
                 return Err(SessionError::SessionNotFound(missing_id.clone()));
@@ -562,7 +578,9 @@ impl SessionStore for SqliteStorage {
 
     async fn delete_session(&self, session_id: &str) -> SessionResult<()> {
         let repo = SqliteSessionRepository::new(self.conn.clone());
-        repo.delete_session(session_id).await
+        let result = repo.delete_session(session_id).await;
+        self.wake_maintenance();
+        result
     }
 
     async fn get_history(&self, session_id: &str) -> SessionResult<Vec<AgentMessage>> {
@@ -583,120 +601,132 @@ impl SessionStore for SqliteStorage {
 
             let (messages, rows, bytes) = self
                 .run_blocking(move |conn| {
-                    // 1. Fetch Messages with public_id and internal parent_message_id
-                    let mut stmt = conn.prepare(HISTORY_MESSAGES_SQL)?;
+                    // Messages, parts and the shared content they reference are
+                    // read in one snapshot.
+                    let conn: &rusqlite::Connection = conn;
+                    content_store::in_snapshot(conn, || {
+                        // 1. Fetch Messages with public_id and internal parent_message_id
+                        let mut stmt = conn.prepare_cached(HISTORY_MESSAGES_SQL)?;
 
-                    // Build a map: internal_id → public_id for parent resolution
-                    let mut id_map: std::collections::HashMap<i64, String> =
-                        std::collections::HashMap::new();
-                    let messages_data: Vec<(
-                        i64,
-                        String,
-                        String,
-                        i64,
-                        Option<i64>,
-                        Option<String>,
-                        Option<String>,
-                    )> = stmt
-                        .query_map(params![session_internal_id], |row| {
-                            let internal_id: i64 = row.get(0)?;
-                            let public_id: String = row.get(1)?;
-                            let role_str: String = row.get(2)?;
-                            let created_at: i64 = row.get(3)?;
-                            let parent_internal_id: Option<i64> = row.get(4)?;
-                            let source_provider: Option<String> = row.get(5)?;
-                            let source_model: Option<String> = row.get(6)?;
-                            Ok((
-                                internal_id,
-                                public_id,
-                                role_str,
-                                created_at,
-                                parent_internal_id,
-                                source_provider,
-                                source_model,
-                            ))
-                        })?
-                        .collect::<Result<Vec<_>, _>>()?;
-
-                    // Build id_map
-                    for (internal_id, public_id, _, _, _, _, _) in &messages_data {
-                        id_map.insert(*internal_id, public_id.clone());
-                    }
-
-                    // Convert to AgentMessage, resolving parent_message_id
-                    let mut messages: Vec<AgentMessage> = messages_data
-                        .into_iter()
-                        .map(
-                            |(
-                                _internal_id,
-                                public_id,
-                                role_str,
-                                created_at,
-                                parent_internal_id,
-                                source_provider,
-                                source_model,
-                            )| {
-                                let role = match role_str.as_str() {
-                                    "User" => ChatRole::User,
-                                    "Assistant" => ChatRole::Assistant,
-                                    _ => ChatRole::User, // Default fallback
-                                };
-
-                                let parent_message_id =
-                                    parent_internal_id.and_then(|pid| id_map.get(&pid).cloned());
-
-                                AgentMessage {
-                                    id: public_id,
-                                    session_id: session_id_str.clone(),
-                                    role,
-                                    parts: Vec::new(), // Will populate next
+                        // Build a map: internal_id → public_id for parent resolution
+                        let mut id_map: std::collections::HashMap<i64, String> =
+                            std::collections::HashMap::new();
+                        let messages_data: Vec<(
+                            i64,
+                            String,
+                            String,
+                            i64,
+                            Option<i64>,
+                            Option<String>,
+                            Option<String>,
+                        )> = stmt
+                            .query_map(params![session_internal_id], |row| {
+                                let internal_id: i64 = row.get(0)?;
+                                let public_id: String = row.get(1)?;
+                                let role_str: String = row.get(2)?;
+                                let created_at: i64 = row.get(3)?;
+                                let parent_internal_id: Option<i64> = row.get(4)?;
+                                let source_provider: Option<String> = row.get(5)?;
+                                let source_model: Option<String> = row.get(6)?;
+                                Ok((
+                                    internal_id,
+                                    public_id,
+                                    role_str,
                                     created_at,
-                                    parent_message_id,
+                                    parent_internal_id,
                                     source_provider,
                                     source_model,
-                                }
-                            },
-                        )
-                        .collect();
+                                ))
+                            })?
+                            .collect::<Result<Vec<_>, _>>()?;
 
-                    // 2. Fetch Parts for all messages in this session (by internal message_id)
-                    let mut part_stmt = conn.prepare(HISTORY_PARTS_SQL)?;
+                        // Build id_map
+                        for (internal_id, public_id, _, _, _, _, _) in &messages_data {
+                            id_map.insert(*internal_id, public_id.clone());
+                        }
 
-                    let parts_iter = part_stmt.query_map(params![session_internal_id], |row| {
-                        let message_internal_id: i64 = row.get(0)?;
-                        let content: String = row.get(1)?;
-                        let part: MessagePart = serde_json::from_str(&content).map_err(|e| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                0,
-                                rusqlite::types::Type::Text,
-                                Box::new(e),
+                        // Convert to AgentMessage, resolving parent_message_id
+                        let mut messages: Vec<AgentMessage> = messages_data
+                            .into_iter()
+                            .map(
+                                |(
+                                    _internal_id,
+                                    public_id,
+                                    role_str,
+                                    created_at,
+                                    parent_internal_id,
+                                    source_provider,
+                                    source_model,
+                                )| {
+                                    let role = match role_str.as_str() {
+                                        "User" => ChatRole::User,
+                                        "Assistant" => ChatRole::Assistant,
+                                        _ => ChatRole::User, // Default fallback
+                                    };
+
+                                    let parent_message_id = parent_internal_id
+                                        .and_then(|pid| id_map.get(&pid).cloned());
+
+                                    AgentMessage {
+                                        id: public_id,
+                                        session_id: session_id_str.clone(),
+                                        role,
+                                        parts: Vec::new(), // Will populate next
+                                        created_at,
+                                        parent_message_id,
+                                        source_provider,
+                                        source_model,
+                                    }
+                                },
                             )
-                        })?;
-                        Ok((message_internal_id, part, content.len()))
-                    })?;
+                            .collect();
 
-                    // Group parts by message internal_id, then convert to public_id
-                    let mut parts_map: std::collections::HashMap<String, Vec<MessagePart>> =
-                        std::collections::HashMap::new();
-                    let mut rows = 0usize;
-                    let mut bytes = 0usize;
-                    for res in parts_iter {
-                        let (message_internal_id, part, len) = res?;
-                        rows += 1;
-                        bytes += len;
-                        if let Some(public_id) = id_map.get(&message_internal_id) {
-                            parts_map.entry(public_id.clone()).or_default().push(part);
+                        // 2. Fetch Parts for all messages in this session (by internal message_id)
+                        let mut part_stmt = conn.prepare_cached(HISTORY_PARTS_SQL)?;
+
+                        let stored = part_stmt
+                            .query_map(params![session_internal_id], |row| {
+                                Ok((
+                                    row.get::<_, i64>(0)?,
+                                    row.get::<_, String>(1)?,
+                                    row.get::<_, i64>(2)?,
+                                ))
+                            })?
+                            .collect::<Result<Vec<_>, _>>()?;
+                        // Shared content of every part comes from one query.
+                        let plain = content_store::PlainRows::load(conn)?;
+                        let texts: Vec<(&str, bool)> = stored
+                            .iter()
+                            .map(|(_, text, id)| (text.as_str(), plain.part(*id)))
+                            .collect();
+                        let resolved = content_store::decode_rows::<MessagePart>(conn, &texts)?;
+
+                        // Group parts by message internal_id, then convert to public_id
+                        let mut parts_map: std::collections::HashMap<String, Vec<MessagePart>> =
+                            std::collections::HashMap::new();
+                        let mut rows = 0usize;
+                        let mut bytes = 0usize;
+                        for ((message_internal_id, content, part_id), resolved) in
+                            stored.iter().zip(resolved)
+                        {
+                            let part = decode_part(resolved, 1, *part_id)?;
+                            let message_internal_id = *message_internal_id;
+                            rows += 1;
+                            bytes += content.len();
+                            if let Some(public_id) = id_map.get(&message_internal_id) {
+                                parts_map.entry(public_id.clone()).or_default().push(part);
+                            }
                         }
-                    }
 
-                    // Attach parts to messages
-                    for msg in &mut messages {
-                        if let Some(parts) = parts_map.remove(&msg.id) {
-                            msg.parts = parts;
+                        // Attach parts to messages
+                        for msg in &mut messages {
+                            if let Some(parts) = parts_map.remove(&msg.id) {
+                                msg.parts = parts;
+                            }
                         }
-                    }
 
-                    Ok((messages, rows, bytes))
+                        Ok((messages, rows, bytes))
+                    })
                 })
                 .await?;
             record_span.record("rows", rows as u64);
@@ -732,37 +762,46 @@ impl SessionStore for SqliteStorage {
 
             let (records, rows_read, bytes) = self
                 .run_blocking(move |conn| {
-                    let mut stmt = conn.prepare(USER_PROMPTS_SQL)?;
-                    let rows = stmt.query_map(params![session_internal_id, ids_json], |row| {
-                        let message_id: String = row.get(0)?;
-                        let order: i64 = row.get(1)?;
-                        let timestamp: i64 = row.get(2)?;
-                        let content: String = row.get(3)?;
-                        let part: MessagePart = serde_json::from_str(&content).map_err(|e| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                3,
-                                rusqlite::types::Type::Text,
-                                Box::new(e),
-                            )
-                        })?;
+                    let conn: &rusqlite::Connection = conn;
+                    content_store::in_snapshot(conn, || {
+                    let mut stmt = conn.prepare_cached(USER_PROMPTS_SQL)?;
+                    let stored = stmt
+                        .query_map(params![session_internal_id, ids_json], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, i64>(1)?,
+                                row.get::<_, i64>(2)?,
+                                row.get::<_, String>(3)?,
+                                row.get::<_, i64>(4)?,
+                            ))
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let plain = content_store::PlainRows::load(conn)?;
+                    let texts: Vec<(&str, bool)> = stored
+                        .iter()
+                        .map(|(_, _, _, text, id)| (text.as_str(), plain.part(*id)))
+                        .collect();
+                    let resolved = content_store::decode_rows::<MessagePart>(conn, &texts)?;
+                    let mut records = Vec::new();
+                    let mut rows_read = 0usize;
+                    let mut bytes = 0usize;
+                    for ((message_id, order, timestamp, content, part_id), resolved) in
+                        stored.iter().zip(resolved)
+                    {
+                        let (order, timestamp) = (*order, *timestamp);
+                        let part = decode_part(resolved, 3, *part_id)?;
                         let blocks = match part {
                             MessagePart::Prompt { blocks }
                             | MessagePart::Steering { blocks, .. } => Some(blocks),
                             _ => None,
                         };
-                        Ok((message_id, order, timestamp, blocks, content.len()))
-                    })?;
-                    let mut records = Vec::new();
-                    let mut rows_read = 0usize;
-                    let mut bytes = 0usize;
-                    for row in rows {
-                        let (message_id, order, timestamp, blocks, len) = row?;
+                        let len = content.len();
                         // `rows` and `bytes` describe the same set: every row read.
                         rows_read += 1;
                         bytes += len;
                         match blocks {
                             Some(blocks) => records.push(UserPromptRecord {
-                                message_id,
+                                message_id: message_id.clone(),
                                 message_order: order as u64,
                                 timestamp,
                                 blocks,
@@ -776,6 +815,7 @@ impl SessionStore for SqliteStorage {
                         }
                     }
                     Ok((records, rows_read, bytes))
+                    })
                 })
                 .await?;
             record_span.record("rows", rows_read as u64);
@@ -787,20 +827,44 @@ impl SessionStore for SqliteStorage {
     }
 
     async fn add_message(&self, session_id: &str, message: AgentMessage) -> SessionResult<()> {
-        // Resolve session public_id → internal i64
-        let session_internal_id = self.resolve_session_internal_id(session_id).await?;
+        let session_public_id = session_id.to_string();
+        let msg = message;
 
-        // Resolve parent message public_id → internal i64 if present
-        let parent_internal_id = if let Some(ref parent_public_id) = message.parent_message_id {
-            Some(self.resolve_message_internal_id(parent_public_id).await?)
-        } else {
-            None
-        };
+        // One blocking call: the session and parent message are resolved on
+        // the connection that writes, inside the write transaction. It is
+        // `IMMEDIATE` because it reads before it writes: a deferred one would
+        // have to upgrade its read snapshot, which fails at once instead of
+        // waiting when another connection wrote in between.
+        self.run_blocking_session(move |conn| {
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .db()?;
 
-        let msg = message.clone();
+            // Resolve session public_id → internal i64
+            let session_internal_id: i64 = tx
+                .prepare_cached("SELECT id FROM sessions WHERE public_id = ?")
+                .db()?
+                .query_row(params![session_public_id], |row| row.get(0))
+                .optional()
+                .db()?
+                .ok_or_else(|| SessionError::SessionNotFound(session_public_id.clone()))?;
 
-        self.run_blocking(move |conn| {
-            let tx = conn.transaction()?;
+            // Resolve parent message public_id → internal i64 if present
+            let parent_internal_id: Option<i64> = match msg.parent_message_id.as_deref() {
+                Some(parent_public_id) => Some(
+                    tx.prepare_cached("SELECT id FROM messages WHERE public_id = ?")
+                        .db()?
+                        .query_row(params![parent_public_id], |row| row.get(0))
+                        .optional()
+                        .db()?
+                        .ok_or_else(|| {
+                            SessionError::InvalidOperation(format!(
+                                "Message not found: {parent_public_id}"
+                            ))
+                        })?,
+                ),
+                None => None,
+            };
 
             let role_str = match msg.role {
                 ChatRole::User => "User",
@@ -808,41 +872,58 @@ impl SessionStore for SqliteStorage {
             };
 
             // Insert message with public_id and internal session_id/parent_message_id
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO messages (public_id, session_id, role, created_at, parent_message_id, source_provider, source_model) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                params![
-                    msg.id,
-                    session_internal_id,
-                    role_str,
-                    msg.created_at,
-                    parent_internal_id,
-                    msg.source_provider,
-                    msg.source_model
-                ],
-            )?;
+            )
+            .db()?
+            .execute(params![
+                msg.id,
+                session_internal_id,
+                role_str,
+                msg.created_at,
+                parent_internal_id,
+                msg.source_provider,
+                msg.source_model
+            ])
+            .db()?;
 
             // Get the internal message_id that was just inserted
             let message_internal_id: i64 = tx.last_insert_rowid();
 
             for (idx, part) in msg.parts.iter().enumerate() {
                 let content_json = serde_json::to_string(part).map_err(|e| {
-                    rusqlite::Error::ToSqlConversionFailure(Box::new(e))
+                    session_db_error(rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
                 })?;
 
+                // Long strings and tool definitions go to the content store.
+                let interned = content_store::intern(&tx, &content_json).db()?;
+
                 // Use internal message_id for FK
-                tx.execute(
-                    "INSERT INTO message_parts (message_id, part_type, content_json, sort_order) VALUES (?, ?, ?, ?)",
-                    params![message_internal_id, part.type_name(), content_json, idx as i32],
-                )?;
+                tx.prepare_cached(content_store::INSERT_PART_SQL)
+                    .db()?
+                    .execute(params![
+                        message_internal_id,
+                        part.type_name(),
+                        interned.text,
+                        idx as i32
+                    ])
+                    .db()?;
+                let part_id = tx.last_insert_rowid();
+                content_store::link_part(&tx, part_id, &interned.blob_ids).db()?;
             }
 
             // Update session with internal ID
-            tx.execute(
-                "UPDATE sessions SET updated_at = ? WHERE id = ?",
-                params![OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default(), session_internal_id],
-            )?;
+            tx.prepare_cached("UPDATE sessions SET updated_at = ? WHERE id = ?")
+                .db()?
+                .execute(params![
+                    OffsetDateTime::now_utc()
+                        .format(&time::format_description::well_known::Rfc3339)
+                        .unwrap_or_default(),
+                    session_internal_id
+                ])
+                .db()?;
 
-            tx.commit()?;
+            tx.commit().db()?;
             Ok(())
         })
         .await
@@ -978,22 +1059,35 @@ impl SessionStore for SqliteStorage {
             .map(|intent| serde_json::to_string(&intent))
             .transpose()
             .map_err(|err| SessionError::InvalidOperation(err.to_string()))?;
-        // Resolve source session public_id → internal i64
-        let source_session_internal_id =
-            self.resolve_session_internal_id(source_session_id).await?;
         let source_session_public_id = source_session_id.to_string();
+        let target_message_public_id = target_message_id.to_string();
 
-        // Resolve target message public_id → internal i64
-        let target_message_internal_id =
-            self.resolve_message_internal_id(target_message_id).await?;
+        let outcome = self.run_blocking(move |conn| {
+            // The session, the fork point and the copy see one stored state.
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
-        self.run_blocking(move |conn| {
-            let tx = conn.transaction()?;
-
-            // A restricted fork point must belong to the source conversation.
-            if peer_origin_json.is_some() {
-                tx.query_row("SELECT id FROM messages WHERE id = ? AND session_id = ?", params![target_message_internal_id, source_session_internal_id], |_| Ok(()))?;
-            }
+            let Some(source_session_internal_id) = tx
+                .query_row(
+                    "SELECT id FROM sessions WHERE public_id = ?",
+                    params![source_session_public_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+            else {
+                return Ok(CutOutcome::SessionMissing);
+            };
+            // The fork point must be a message of the source session, whatever
+            // the kind of fork. It is cut at its position in history order.
+            let Some((target_message_internal_id, target_created_at)) = tx
+                .query_row(
+                    "SELECT id, created_at FROM messages WHERE public_id = ?1 AND session_id = ?2",
+                    params![target_message_public_id, source_session_internal_id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()?
+            else {
+                return Ok(CutOutcome::MessageMissing(target_message_public_id));
+            };
 
             // 1. Create New Session with UUID v7 public_id
             let new_session_public_id = Uuid::now_v7().to_string();
@@ -1038,15 +1132,14 @@ impl SessionStore for SqliteStorage {
                 )?;
             }
 
-            // 2. Identify messages to copy (up to target_message_id internal ID).
-            // Use deterministic internal-id ordering so same-second timestamps don't truncate
-            // assistant turns unpredictably.
+            // 2. Identify messages to copy: up to and including the fork point in
+            // history order, `(created_at, id)`, the order readers see.
             let messages_to_copy = {
                 let mut stmt = tx.prepare(
-                    "SELECT id, public_id, role, created_at, source_provider, source_model FROM messages WHERE session_id = ? ORDER BY id ASC"
+                    "SELECT id, public_id, role, created_at, source_provider, source_model FROM messages WHERE session_id = ?1 AND (created_at, id) <= (?2, ?3) ORDER BY created_at, id"
                 )?;
 
-                let messages: Vec<(i64, String, String, i64, Option<String>, Option<String>)> = stmt.query_map(params![source_session_internal_id], |row| {
+                let to_copy: Vec<(i64, String, String, i64, Option<String>, Option<String>)> = stmt.query_map(params![source_session_internal_id, target_created_at, target_message_internal_id], |row| {
                     Ok((
                         row.get(0)?, // internal id
                         row.get(1)?, // public_id
@@ -1056,15 +1149,6 @@ impl SessionStore for SqliteStorage {
                         row.get(5)?  // source_model
                     ))
                 })?.collect::<Result<Vec<_>, _>>()?;
-
-                let mut to_copy = Vec::new();
-                for m in messages {
-                    let msg_internal_id = m.0;
-                    to_copy.push(m);
-                    if msg_internal_id == target_message_internal_id {
-                        break;
-                    }
-                }
                 to_copy
             };
 
@@ -1075,28 +1159,79 @@ impl SessionStore for SqliteStorage {
 
             let conversational_events_to_copy: Vec<(JournalRow, AgentEventKind)> = {
                 let mut stmt = tx.prepare(
-                    "SELECT timestamp, origin, source_node, kind, payload_json \
-                     FROM event_journal \
-                     WHERE session_id = ? \
-                     ORDER BY stream_seq ASC",
+                    "SELECT e.timestamp, e.origin, e.source_node, e.kind, e.payload_json, e.stream_seq \
+                     FROM journal_sessions j CROSS JOIN event_journal e ON e.session_ref = j.id \
+                     WHERE j.public_id = ? \
+                       AND e.kind IN ('prompt_received', 'assistant_message_stored') \
+                     ORDER BY e.stream_seq ASC",
                 )?;
 
-                let rows: Vec<JournalRow> = stmt
+                let (mut rows, stream_seqs): (Vec<JournalRow>, Vec<i64>) = stmt
                     .query_map(params![source_session_public_id], |row| {
-                        Ok(JournalRow {
-                            timestamp: row.get(0)?,
-                            origin: row.get(1)?,
-                            source_node: row.get(2)?,
-                            kind: row.get(3)?,
-                            payload_json: row.get(4)?,
-                        })
+                        Ok((
+                            JournalRow {
+                                timestamp: row.get(0)?,
+                                origin: row.get(1)?,
+                                source_node: row.get(2)?,
+                                kind: row.get(3)?,
+                                payload_json: row.get(4)?,
+                            },
+                            row.get::<_, i64>(5)?,
+                        ))
                     })?
-                    .collect::<Result<Vec<_>, _>>()?;
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .unzip();
 
+                // Shared content is resolved to plain text here; the copy is
+                // interned again below, which finds the same blobs by hash and
+                // adds links only (no content is copied).
+                let plain: Vec<Option<String>> = {
+                    let state = content_store::PlainRows::load(&tx)?;
+                    let texts: Vec<(&str, bool)> = rows
+                        .iter()
+                        .zip(&stream_seqs)
+                        .map(|(r, seq)| (r.payload_json.as_str(), state.event(*seq)))
+                        .collect();
+                    let mut plain = Vec::with_capacity(texts.len());
+                    for (resolved, seq) in content_store::resolve_many(&tx, &texts)?
+                        .into_iter()
+                        .zip(&stream_seqs)
+                    {
+                        match resolved {
+                            Ok(text) => plain.push(Some(text.into_owned())),
+                            // Shared content that is gone is corruption: the
+                            // fork fails naming the event instead of losing it.
+                            Err(
+                                err @ (content_store::ContentError::MissingBlob(_)
+                                | content_store::ContentError::BadReference(_)),
+                            ) => {
+                                return Err(rusqlite::Error::FromSqlConversionFailure(
+                                    4,
+                                    rusqlite::types::Type::Text,
+                                    Box::new(crate::error::CorruptStoredRow {
+                                        what: format!(
+                                            "event {seq} of session {source_session_public_id}"
+                                        ),
+                                        source: Box::new(err),
+                                    }),
+                                ));
+                            }
+                            // A payload that is not valid JSON is dropped below
+                            // like any other row that does not decode.
+                            Err(content_store::ContentError::Decode(_)) => plain.push(None),
+                        }
+                    }
+                    plain
+                };
                 // Allowlist: only prompts and assistant messages that belong
                 // to the copied message range. Rows that do not decode are
                 // dropped. The decoded kind is kept so the copy can point at
                 // the fork's own message ids.
+                for (row, plain) in rows.iter_mut().zip(plain) {
+                    // An unresolvable row is dropped like an undecodable one.
+                    row.payload_json = plain.unwrap_or_default();
+                }
                 rows.into_iter()
                     .filter_map(|row| {
                         let kind = serde_json::from_str::<AgentEventKind>(&row.payload_json).ok()?;
@@ -1155,15 +1290,25 @@ impl SessionStore for SqliteStorage {
                 // Copy Parts using internal message_id
                 {
                     let mut part_stmt = tx.prepare(
-                        "SELECT part_type, content_json, sort_order FROM message_parts WHERE message_id = ?"
+                        "SELECT part_type, content_json, sort_order, id FROM message_parts WHERE message_id = ?"
                     )?;
 
-                    let parts: Vec<(String, String, i32)> = part_stmt.query_map(params![old_internal_id], |row| {
-                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    let parts: Vec<(String, String, i32, i64)> = part_stmt.query_map(params![old_internal_id], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
                     })?.collect::<Result<Vec<_>, _>>()?;
+                    let plain_rows = content_store::PlainRows::load(&tx)?;
 
-                    for (ptype, mut content, order) in parts {
-                        if ptype == "turn_snapshot_start" || ptype == "turn_snapshot_patch" {
+                    for (ptype, mut content, order, old_part_id) in parts {
+                        let plain = plain_rows.part(old_part_id);
+                        if plain || ptype == "turn_snapshot_start" || ptype == "turn_snapshot_patch" {
+                            // Rewritten parts are resolved and interned again.
+                            // So are unconverted rows: their plain text is
+                            // valid only at their own id, and the copy's id is
+                            // above the conversion target.
+                            content = content_store::resolve(&tx, &content, plain)?
+                                .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?
+                                .into_owned();
+                            if ptype == "turn_snapshot_start" || ptype == "turn_snapshot_patch" {
                             let mut part: querymt_agent_core::model::MessagePart = serde_json::from_str(&content).map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
                             match &mut part {
                                 querymt_agent_core::model::MessagePart::TurnSnapshotStart { inherited, workspace_root, .. } |
@@ -1174,11 +1319,26 @@ impl SessionStore for SqliteStorage {
                                 _ => {}
                             }
                             content = serde_json::to_string(&part).map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+                            }
+                            let interned = content_store::intern(&tx, &content)?;
+                            tx.prepare_cached(content_store::INSERT_PART_SQL)?.execute(
+                                params![new_msg_internal_id, ptype, interned.text, order],
+                            )?;
+                            let new_part_id = tx.last_insert_rowid();
+                            content_store::link_part(&tx, new_part_id, &interned.blob_ids)?;
+                            continue;
                         }
-                        tx.execute(
-                            "INSERT INTO message_parts (message_id, part_type, content_json, sort_order) VALUES (?, ?, ?, ?)",
+                        // The copy keeps the stored text, references included,
+                        // and links to the same blobs: no content is copied.
+                        tx.prepare_cached(content_store::INSERT_PART_SQL)?.execute(
                             params![new_msg_internal_id, ptype, content, order],
                         )?;
+                        let new_part_id = tx.last_insert_rowid();
+                        tx.prepare_cached(
+                            "INSERT INTO message_part_blobs (part_id, blob_id) \
+                             SELECT ?1, blob_id FROM message_part_blobs WHERE part_id = ?2",
+                        )?
+                        .execute(params![new_part_id, old_part_id])?;
                     }
                 }
             }
@@ -1193,6 +1353,17 @@ impl SessionStore for SqliteStorage {
             // delegation telemetry) are intentionally excluded because replaying them in a fork can
             // create contradictory state and duplicate execution traces. The downside is inherited
             // UI telemetry before the fork point is intentionally partial.
+            let fork_journal_ref: Option<i64> = if conversational_events_to_copy.is_empty() {
+                None
+            } else {
+                Some(tx.query_row(
+                    "INSERT INTO journal_sessions (public_id) VALUES (?1) \
+                     ON CONFLICT (public_id) DO UPDATE SET public_id = excluded.public_id \
+                     RETURNING id",
+                    params![new_session_public_id],
+                    |row| row.get(0),
+                )?)
+            };
             for (index, (row, mut event_kind)) in
                 conversational_events_to_copy.into_iter().enumerate()
             {
@@ -1227,27 +1398,23 @@ impl SessionStore for SqliteStorage {
                 // Copied events are numbered 1..n so the fork's own sequencer
                 // continues after them.
                 let session_seq = index as i64 + 1;
-                let new_event_id = Uuid::now_v7().to_string();
-                let stream_seq: i64 = tx.query_row(
-                    "UPDATE event_journal_seq SET next_seq = next_seq + 1 WHERE id = 1 RETURNING next_seq - 1",
-                    [],
-                    |row| row.get(0),
-                )?;
-
+                let new_event_id = Uuid::now_v7();
+                let interned = content_store::intern(&tx, &payload_json)?;
                 tx.execute(
-                    "INSERT INTO event_journal (event_id, stream_seq, session_id, timestamp, origin, source_node, kind, payload_json, session_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO event_journal (event_id, session_ref, timestamp, origin, source_node, kind, payload_json, session_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     params![
                         new_event_id,
-                        stream_seq,
-                        new_session_public_id,
+                        fork_journal_ref,
                         timestamp,
                         origin,
                         source_node,
                         kind,
-                        payload_json,
+                        interned.text,
                         session_seq,
                     ],
                 )?;
+                let new_stream_seq = tx.last_insert_rowid();
+                content_store::link_event(&tx, new_stream_seq, &interned.blob_ids)?;
             }
 
             // User forks inherit an independent routing snapshot; delegated children do not.
@@ -1285,9 +1452,18 @@ impl SessionStore for SqliteStorage {
             )?;
 
             tx.commit()?;
-            Ok(new_session_public_id)
+            Ok(CutOutcome::Done(new_session_public_id))
         })
-        .await
+        .await?;
+        match outcome {
+            CutOutcome::Done(id) => Ok(id),
+            CutOutcome::SessionMissing => {
+                Err(SessionError::SessionNotFound(source_session_id.to_string()))
+            }
+            CutOutcome::MessageMissing(id) => Err(SessionError::InvalidOperation(format!(
+                "Message not found: {id}"
+            ))),
+        }
     }
 
     async fn create_or_get_llm_config(&self, input: &LLMParams) -> SessionResult<LLMConfig> {
@@ -1927,36 +2103,7 @@ impl SessionStore for SqliteStorage {
             let mut stmt = conn.prepare(
                 "SELECT provider, model_id, display_name, config_json, source_type, source_ref, family, quant, created_at, updated_at FROM custom_models WHERE provider = ? ORDER BY updated_at DESC",
             )?;
-            let rows = stmt.query_map(params![provider], |row| {
-                let config_json: String = row.get(3)?;
-                let parsed_json = serde_json::from_str(&config_json).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        3,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    )
-                })?;
-                let created_at: Option<OffsetDateTime> = row
-                    .get::<_, String>(8)
-                    .ok()
-                    .and_then(|s| OffsetDateTime::parse(&s, &time::format_description::well_known::Rfc3339).ok());
-                let updated_at: Option<OffsetDateTime> = row
-                    .get::<_, String>(9)
-                    .ok()
-                    .and_then(|s| OffsetDateTime::parse(&s, &time::format_description::well_known::Rfc3339).ok());
-                Ok(CustomModel {
-                    provider: row.get(0)?,
-                    model_id: row.get(1)?,
-                    display_name: row.get(2)?,
-                    config_json: parsed_json,
-                    source_type: row.get(4)?,
-                    source_ref: row.get(5)?,
-                    family: row.get(6)?,
-                    quant: row.get(7)?,
-                    created_at,
-                    updated_at,
-                })
-            })?;
+            let rows = stmt.query_map(params![provider], parse_custom_model_row)?;
             rows.collect::<Result<Vec<_>, _>>()
         })
         .await
@@ -1973,36 +2120,7 @@ impl SessionStore for SqliteStorage {
             conn.query_row(
                 "SELECT provider, model_id, display_name, config_json, source_type, source_ref, family, quant, created_at, updated_at FROM custom_models WHERE provider = ? AND model_id = ?",
                 params![provider, model_id],
-                |row| {
-                    let config_json: String = row.get(3)?;
-                    let parsed_json = serde_json::from_str(&config_json).map_err(|e| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            3,
-                            rusqlite::types::Type::Text,
-                            Box::new(e),
-                        )
-                    })?;
-                    let created_at: Option<OffsetDateTime> = row
-                        .get::<_, String>(8)
-                        .ok()
-                        .and_then(|s| OffsetDateTime::parse(&s, &time::format_description::well_known::Rfc3339).ok());
-                    let updated_at: Option<OffsetDateTime> = row
-                        .get::<_, String>(9)
-                        .ok()
-                        .and_then(|s| OffsetDateTime::parse(&s, &time::format_description::well_known::Rfc3339).ok());
-                    Ok(CustomModel {
-                        provider: row.get(0)?,
-                        model_id: row.get(1)?,
-                        display_name: row.get(2)?,
-                        config_json: parsed_json,
-                        source_type: row.get(4)?,
-                        source_ref: row.get(5)?,
-                        family: row.get(6)?,
-                        quant: row.get(7)?,
-                        created_at,
-                        updated_at,
-                    })
-                },
+                parse_custom_model_row,
             )
             .optional()
         })
@@ -2564,31 +2682,7 @@ impl SessionStore for SqliteStorage {
             conn.query_row(
                 "SELECT public_id, message_id, snapshot_id, backend_id, workspace_root, created_at, restore_failed FROM revert_states WHERE session_id = ? ORDER BY id DESC LIMIT 1",
                 params![session_internal_id],
-                |row| {
-                    let public_id: String = row.get(0)?;
-                    let message_id: String = row.get(1)?;
-                    let snapshot_id = querymt_agent_core::snapshot_id::SnapshotId::from(row.get::<_, String>(2)?);
-                    let backend_id: String = row.get(3)?;
-                    let workspace_root: Option<String> = row.get(4)?;
-                    let created_at_str: String = row.get(5)?;
-                    let restore_failed: bool = row.get(6)?;
-                    let created_at = OffsetDateTime::parse(
-                        &created_at_str,
-                        &time::format_description::well_known::Rfc3339,
-                    )
-                    .unwrap_or_else(|_| OffsetDateTime::now_utc());
-
-                    Ok(RevertState {
-                        public_id,
-                        session_id: session_id_str.clone(),
-                        message_id,
-                        snapshot_id,
-                        backend_id,
-                        workspace_root: workspace_root.map(PathBuf::from),
-                        restore_failed,
-                        created_at,
-                    })
-                },
+                |row| parse_revert_state_row(row, 0, &session_id_str),
             )
             .optional()
         })
@@ -2630,36 +2724,7 @@ impl SessionStore for SqliteStorage {
                 .query_row(
                     "SELECT id, public_id, message_id, snapshot_id, backend_id, workspace_root, created_at, restore_failed FROM revert_states WHERE session_id = ? ORDER BY id DESC LIMIT 1",
                     params![session_internal_id],
-                    |row| {
-                        let id: i64 = row.get(0)?;
-                        let public_id: String = row.get(1)?;
-                        let message_id: String = row.get(2)?;
-                        let snapshot_id =
-                            querymt_agent_core::snapshot_id::SnapshotId::from(row.get::<_, String>(3)?);
-                        let backend_id: String = row.get(4)?;
-                        let workspace_root: Option<String> = row.get(5)?;
-                        let created_at_str: String = row.get(6)?;
-                        let restore_failed: bool = row.get(7)?;
-                        let created_at = OffsetDateTime::parse(
-                            &created_at_str,
-                            &time::format_description::well_known::Rfc3339,
-                        )
-                        .unwrap_or_else(|_| OffsetDateTime::now_utc());
-
-                        Ok((
-                            id,
-                            RevertState {
-                                public_id,
-                                session_id: session_id_str.clone(),
-                                message_id,
-                                snapshot_id,
-                                backend_id,
-                                workspace_root: workspace_root.map(PathBuf::from),
-                                restore_failed,
-                                created_at,
-                            },
-                        ))
-                    },
+                    |row| Ok((row.get::<_, i64>(0)?, parse_revert_state_row(row, 1, &session_id_str)?)),
                 )
                 .optional()?;
 
@@ -2684,29 +2749,7 @@ impl SessionStore for SqliteStorage {
                 "SELECT public_id, message_id, snapshot_id, backend_id, workspace_root, created_at, restore_failed FROM revert_states WHERE session_id = ? ORDER BY id ASC",
             )?;
             let rows = stmt.query_map(params![session_internal_id], |row| {
-                let public_id: String = row.get(0)?;
-                let message_id: String = row.get(1)?;
-                let snapshot_id = querymt_agent_core::snapshot_id::SnapshotId::from(row.get::<_, String>(2)?);
-                let backend_id: String = row.get(3)?;
-                let workspace_root: Option<String> = row.get(4)?;
-                let created_at_str: String = row.get(5)?;
-                let restore_failed: bool = row.get(6)?;
-                let created_at = OffsetDateTime::parse(
-                    &created_at_str,
-                    &time::format_description::well_known::Rfc3339,
-                )
-                .unwrap_or_else(|_| OffsetDateTime::now_utc());
-
-                Ok(RevertState {
-                    public_id,
-                    session_id: session_id_str.clone(),
-                    message_id,
-                    snapshot_id,
-                    backend_id,
-                    workspace_root: workspace_root.map(PathBuf::from),
-                    restore_failed,
-                    created_at,
-                })
+                parse_revert_state_row(row, 0, &session_id_str)
             })?;
 
             rows.collect::<Result<Vec<_>, rusqlite::Error>>()
@@ -2732,32 +2775,103 @@ impl SessionStore for SqliteStorage {
         session_id: &str,
         message_id: &str,
     ) -> SessionResult<usize> {
-        let session_internal_id = self.resolve_session_internal_id(session_id).await?;
-        let message_internal_id = self.resolve_message_internal_id(message_id).await?;
+        let session_public_id = session_id.to_string();
+        let message_public_id = message_id.to_string();
 
-        self.run_blocking(move |conn| {
-            let tx = conn.transaction()?;
+        let outcome = self
+            .run_blocking(move |conn| {
+                // The check that the message belongs to the session and the
+                // removal see one stored state.
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let Some(session_internal_id) = tx
+                    .query_row(
+                        "SELECT id FROM sessions WHERE public_id = ?",
+                        params![session_public_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?
+                else {
+                    return Ok(CutOutcome::SessionMissing);
+                };
+                let Some((message_internal_id, created_at)) = tx
+                    .query_row(
+                        "SELECT id, created_at FROM messages WHERE public_id = ?1 AND session_id = ?2",
+                        params![message_public_id, session_internal_id],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                    )
+                    .optional()?
+                else {
+                    return Ok(CutOutcome::MessageMissing(message_public_id));
+                };
 
-            // Delete message_parts for the target message and everything after it.
-            // We use the internal auto-increment id (>= target) rather than
-            // created_at timestamps which can collide at second resolution.
-            tx.execute(
-                "DELETE FROM message_parts WHERE message_id IN (
-                    SELECT id FROM messages WHERE session_id = ? AND id >= ?
-                )",
-                params![session_internal_id, message_internal_id],
-            )?;
+                // The target and everything after it in history order,
+                // `(created_at, id)`, served by `idx_messages_session_order`.
+                tx.execute(
+                    "DELETE FROM message_parts WHERE message_id IN (
+                        SELECT id FROM messages
+                        WHERE session_id = ?1 AND (created_at, id) >= (?2, ?3)
+                    )",
+                    params![session_internal_id, created_at, message_internal_id],
+                )?;
+                let deleted: usize = tx.execute(
+                    "DELETE FROM messages WHERE session_id = ?1 AND (created_at, id) >= (?2, ?3)",
+                    params![session_internal_id, created_at, message_internal_id],
+                )?;
 
-            // Delete the target message and all messages after it
-            let deleted: usize = tx.execute(
-                "DELETE FROM messages WHERE session_id = ? AND id >= ?",
-                params![session_internal_id, message_internal_id],
-            )?;
+                tx.commit()?;
+                Ok(CutOutcome::Done(deleted))
+            })
+            .await?;
+        self.wake_maintenance();
+        match outcome {
+            CutOutcome::Done(deleted) => Ok(deleted),
+            CutOutcome::SessionMissing => {
+                Err(SessionError::SessionNotFound(session_id.to_string()))
+            }
+            CutOutcome::MessageMissing(id) => Err(SessionError::InvalidOperation(format!(
+                "Message not found: {id}"
+            ))),
+        }
+    }
 
-            tx.commit()?;
-            Ok(deleted)
-        })
-        .await
+    async fn delete_message(&self, session_id: &str, message_id: &str) -> SessionResult<bool> {
+        let session_public_id = session_id.to_string();
+        let message_public_id = message_id.to_string();
+
+        let deleted = self
+            .run_blocking(move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                // Only the named message of this session; no ordering is used.
+                let Some(message_internal_id) = tx
+                    .query_row(
+                        "SELECT m.id FROM messages m
+                         JOIN sessions s ON s.id = m.session_id
+                         WHERE s.public_id = ?1 AND m.public_id = ?2",
+                        params![session_public_id, message_public_id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?
+                else {
+                    return Ok(false);
+                };
+                tx.execute(
+                    "DELETE FROM message_parts WHERE message_id = ?1",
+                    params![message_internal_id],
+                )?;
+                tx.execute(
+                    "DELETE FROM messages WHERE id = ?1",
+                    params![message_internal_id],
+                )?;
+                tx.commit()?;
+                Ok(true)
+            })
+            .await?;
+        if deleted {
+            self.wake_maintenance();
+        }
+        Ok(deleted)
     }
 
     async fn mark_tool_results_compacted(
@@ -2770,75 +2884,25 @@ impl SessionStore for SqliteStorage {
         }
 
         let session_internal_id = self.resolve_session_internal_id(session_id).await?;
-        let call_ids_owned: Vec<String> = call_ids.to_vec();
+        let call_ids_json = serde_json::to_string(call_ids)?;
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
+        // One statement: only the named, not yet marked results are read and
+        // rewritten. `json_valid` guards `json_extract`, so a result that
+        // cannot be decoded is skipped instead of failing the call.
         self.run_blocking(move |conn| {
-            let tx = conn.transaction()?;
-            let mut total_updated = 0;
-
-            // Get all message_parts for this session that are ToolResult type
-            // Collect into Vec first to avoid borrowing issues with stmt/tx
-            let parts_to_update: Vec<(i64, String)> = {
-                let mut stmt = tx.prepare(
-                    "SELECT mp.id, mp.content_json
-                     FROM message_parts mp
-                     INNER JOIN messages m ON mp.message_id = m.id
-                     WHERE m.session_id = ? AND mp.part_type = 'tool_result'",
-                )?;
-
-                stmt.query_map(params![session_internal_id], |row| {
-                    let part_id: i64 = row.get(0)?;
-                    let content_json: String = row.get(1)?;
-                    Ok((part_id, content_json))
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-            };
-
-            // Update each matching part
-            for (part_id, content_json) in parts_to_update {
-                // Parse the JSON to check if this is a matching call_id
-                let mut part: serde_json::Value = serde_json::from_str(&content_json)
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-
-                // Check if the call_id matches one we want to compact
-                let call_id = part
-                    .get("data")
-                    .and_then(|d| d.get("call_id"))
-                    .and_then(|v| v.as_str());
-
-                if let Some(cid) = call_id
-                    && call_ids_owned.contains(&cid.to_string())
-                {
-                    // Check if not already compacted
-                    let already_compacted = part
-                        .get("data")
-                        .and_then(|d| d.get("compacted_at"))
-                        .map(|v| !v.is_null())
-                        .unwrap_or(false);
-
-                    if !already_compacted {
-                        // Update the compacted_at field
-                        if let Some(data) = part.get_mut("data")
-                            && let Some(obj) = data.as_object_mut()
-                        {
-                            obj.insert("compacted_at".to_string(), serde_json::json!(now));
-                        }
-
-                        let updated_json = serde_json::to_string(&part)
-                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-
-                        tx.execute(
-                            "UPDATE message_parts SET content_json = ? WHERE id = ?",
-                            params![updated_json, part_id],
-                        )?;
-                        total_updated += 1;
-                    }
-                }
-            }
-
-            tx.commit()?;
-            Ok(total_updated)
+            conn.execute(
+                "UPDATE message_parts
+                 SET content_json = json_set(content_json, '$.data.compacted_at', ?1)
+                 WHERE part_type = 'tool_result'
+                   AND message_id IN (SELECT id FROM messages WHERE session_id = ?2)
+                   AND CASE WHEN json_valid(content_json)
+                       THEN json_extract(content_json, '$.data.call_id')
+                                IN (SELECT value FROM json_each(?3))
+                            AND json_extract(content_json, '$.data.compacted_at') IS NULL
+                       ELSE 0 END",
+                params![now, session_internal_id, call_ids_json],
+            )
         })
         .await
     }
@@ -2894,7 +2958,7 @@ impl SessionStore for SqliteStorage {
             let mut stmt = conn
                 .prepare(
                     "SELECT ids.value, s.public_id, s.name, s.cwd, s.fork_origin,
-                        b.node_id, b.peer_label, b.cwd, b.created_at, b.title, b.fork_origin
+                        b.session_id, b.node_id, b.peer_label, b.cwd, b.created_at, b.title, b.fork_origin
                  FROM json_each(?1) ids
                  LEFT JOIN sessions s ON s.public_id = ids.value
                  LEFT JOIN remote_session_bookmarks b ON b.session_id = ids.value",
@@ -2913,19 +2977,8 @@ impl SessionStore for SqliteStorage {
                 } else {
                     None
                 };
-                let bookmark = if let Some(node_id) = row.get(5).db()? {
-                    Some(RemoteSessionBookmark {
-                        session_id: id.clone(),
-                        node_id,
-                        peer_label: row.get(6).db()?,
-                        cwd: row.get(7).db()?,
-                        created_at: row.get(8).db()?,
-                        title: row.get(9).db()?,
-                        fork_origin: row
-                            .get::<_, Option<String>>(10)
-                            .db()?
-                            .and_then(|v| v.parse().ok()),
-                    })
+                let bookmark = if row.get::<_, Option<String>>(5).db()?.is_some() {
+                    Some(parse_bookmark_row(row, 5).db()?)
                 } else {
                     None
                 };
@@ -2950,58 +3003,47 @@ impl SessionStore for SqliteStorage {
         let session_ids = session_ids.to_vec();
         self.run_blocking_session(move |conn| {
             let mut locations = HashMap::with_capacity(session_ids.len());
-            for chunk in session_ids.chunks(400) {
-                let placeholders = vec!["?"; chunk.len()].join(", ");
-                let tx = conn.transaction().db()?;
-                let local_ids = {
-                    let sql = format!(
-                        "SELECT public_id FROM sessions WHERE public_id IN ({placeholders})"
-                    );
-                    let mut stmt = tx.prepare(&sql).db()?;
-                    stmt.query_map(params_from_iter(chunk.iter().map(String::as_str)), |row| {
-                        row.get::<_, String>(0)
-                    })
+            let ids = serde_json::to_string(&session_ids)
+                .map_err(|e| SessionError::SerializationError(e.to_string()))?;
+            // One transaction: both lookups see the same state.
+            let tx = conn.transaction().db()?;
+            let local_ids = {
+                let mut stmt = tx
+                    .prepare_cached(
+                        "SELECT public_id FROM sessions
+                         WHERE public_id IN (SELECT value FROM json_each(?1))",
+                    )
+                    .db()?;
+                stmt.query_map(params![ids], |row| row.get::<_, String>(0))
                     .db()?
                     .collect::<Result<HashSet<_>, _>>()
                     .db()?
-                };
-                let bookmarks = {
-                    let sql = format!(
+            };
+            let bookmarks = {
+                let mut stmt = tx
+                    .prepare_cached(
                         "SELECT session_id, node_id, peer_label, cwd, created_at, title, fork_origin
-                         FROM remote_session_bookmarks WHERE session_id IN ({placeholders})"
-                    );
-                    let mut stmt = tx.prepare(&sql).db()?;
-                    let rows = stmt
-                        .query_map(params_from_iter(chunk.iter().map(String::as_str)), |row| {
-                            Ok(RemoteSessionBookmark {
-                                session_id: row.get(0)?,
-                                node_id: row.get(1)?,
-                                peer_label: row.get(2)?,
-                                cwd: row.get(3)?,
-                                created_at: row.get(4)?,
-                                title: row.get(5)?,
-                                fork_origin: row
-                                    .get::<_, Option<String>>(6)?
-                                    .and_then(|origin| origin.parse().ok()),
-                            })
-                        })
-                        .db()?;
-                    rows.collect::<Result<Vec<_>, _>>()
-                        .db()?
-                        .into_iter()
-                        .map(|bookmark| (bookmark.session_id.clone(), bookmark))
-                        .collect::<HashMap<_, _>>()
-                };
-
-                for session_id in chunk {
-                    let location = querymt_agent_core::session::location::classify_session_location(
-                        local_ids.contains(session_id),
-                        bookmarks.get(session_id).cloned(),
-                    );
-                    locations.insert(session_id.clone(), location);
-                }
-                tx.commit().db()?;
+                         FROM remote_session_bookmarks
+                         WHERE session_id IN (SELECT value FROM json_each(?1))",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map(params![ids], |row| parse_bookmark_row(row, 0))
+                    .db()?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .db()?
+                    .into_iter()
+                    .map(|bookmark| (bookmark.session_id.clone(), bookmark))
+                    .collect::<HashMap<_, _>>()
+            };
+            for session_id in &session_ids {
+                let location = querymt_agent_core::session::location::classify_session_location(
+                    local_ids.contains(session_id),
+                    bookmarks.get(session_id).cloned(),
+                );
+                locations.insert(session_id.clone(), location);
             }
+            tx.commit().db()?;
             Ok(locations)
         })
         .await
@@ -3015,19 +3057,7 @@ impl SessionStore for SqliteStorage {
                  ORDER BY created_at DESC",
             )?;
             let rows = stmt
-                .query_map([], |row| {
-                    Ok(RemoteSessionBookmark {
-                        session_id: row.get(0)?,
-                        node_id: row.get(1)?,
-                        peer_label: row.get(2)?,
-                        cwd: row.get(3)?,
-                        created_at: row.get(4)?,
-                        title: row.get(5)?,
-                        fork_origin: row
-                            .get::<_, Option<String>>(6)?
-                            .and_then(|origin| origin.parse().ok()),
-                    })
-                })?
+                .query_map([], |row| parse_bookmark_row(row, 0))?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
@@ -3045,34 +3075,75 @@ impl SessionStore for SqliteStorage {
                  FROM remote_session_bookmarks
                  WHERE session_id = ?1",
                 params![sid],
-                |row| {
-                    Ok(RemoteSessionBookmark {
-                        session_id: row.get(0)?,
-                        node_id: row.get(1)?,
-                        peer_label: row.get(2)?,
-                        cwd: row.get(3)?,
-                        created_at: row.get(4)?,
-                        title: row.get(5)?,
-                        fork_origin: row
-                            .get::<_, Option<String>>(6)?
-                            .and_then(|origin| origin.parse().ok()),
-                    })
-                },
+                |row| parse_bookmark_row(row, 0),
             )
             .optional()
         })
         .await
     }
 
-    async fn remove_remote_session_bookmark(&self, session_id: &str) -> SessionResult<()> {
+    async fn remove_remote_session_bookmark(
+        &self,
+        session_id: &str,
+    ) -> SessionResult<RemoteCopyRemoval> {
         let sid = session_id.to_string();
-        self.run_blocking(move |conn| {
-            conn.execute(
-                "DELETE FROM remote_session_bookmarks WHERE session_id = ?1",
-                params![sid],
-            )?;
-            Ok(())
-        })
-        .await
+        // One transaction: the bookmark and, unless a local session has this
+        // id, this node's copy of the session (journal and per-session rows).
+        // The owner node's data is not touched.
+        let result = self
+            .run_blocking(move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let bookmark = tx.execute(
+                    "DELETE FROM remote_session_bookmarks WHERE session_id = ?1",
+                    params![sid],
+                )?;
+                let local: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sessions WHERE public_id = ?1)",
+                    params![sid],
+                    |row| row.get(0),
+                )?;
+                let outcome = if local {
+                    RemoteCopyRemoval::LocalSessionKept
+                } else if super::remove_session_journal_state(&tx, &sid)? || bookmark > 0 {
+                    RemoteCopyRemoval::Removed
+                } else {
+                    RemoteCopyRemoval::NothingStored
+                };
+                tx.commit()?;
+                Ok(outcome)
+            })
+            .await;
+        self.wake_maintenance();
+        result
+    }
+
+    async fn delete_session_with_remote_copy(&self, session_id: &str) -> SessionResult<()> {
+        let sid = session_id.to_string();
+        // One transaction: bookmark, session row (its messages, parts and
+        // other rows cascade) and this node's journal copy, or nothing.
+        let removed = self
+            .run_blocking(move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let bookmark = tx.execute(
+                    "DELETE FROM remote_session_bookmarks WHERE session_id = ?1",
+                    params![sid],
+                )?;
+                let session =
+                    tx.execute("DELETE FROM sessions WHERE public_id = ?1", params![sid])?;
+                let journal = super::remove_session_journal_state(&tx, &sid)?;
+                let removed = bookmark > 0 || session > 0 || journal;
+                if removed {
+                    tx.commit()?;
+                }
+                Ok(removed)
+            })
+            .await;
+        self.wake_maintenance();
+        if !removed? {
+            return Err(SessionError::SessionNotFound(session_id.to_string()));
+        }
+        Ok(())
     }
 }

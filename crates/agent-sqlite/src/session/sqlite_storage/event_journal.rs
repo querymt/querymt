@@ -12,8 +12,51 @@ use querymt_agent_core::session::projection::{
 
 use querymt_agent_core::replay::todo_plan_of;
 
+use super::content_store;
 use super::todo_plan::{project_todo_plan, recompute_todo_plan};
 use super::{SqliteStorage, blocking};
+
+/// Columns read for a [`DurableEvent`], in the order [`read_raw`]
+/// expects. `j` is the `journal_sessions` row, `e` the `event_journal` row.
+const EVENT_COLUMNS: &str = "e.event_id, e.stream_seq, j.public_id, e.timestamp, e.origin, \
+     e.source_node, e.payload_json, e.session_seq";
+
+/// The events of one session: the session resolves through the unique index on
+/// `journal_sessions.public_id`, then its events through the per-session
+/// indexes. `CROSS JOIN` fixes that order for the planner.
+const SESSION_EVENTS: &str =
+    "FROM journal_sessions j CROSS JOIN event_journal e ON e.session_ref = j.id";
+
+/// Query behind [`EventJournal::load_session_range`].
+///
+/// Each branch repeats the predicate of one partial order index
+/// (`idx_event_journal_session_order` for local rows,
+/// `idx_event_journal_relayed_order` for relayed rows) so SQLite searches that
+/// index by session and number range; the compound select merges the two
+/// ordered branches (`MERGE (UNION ALL)`).
+/// `range_read_uses_the_per_session_order_indexes` checks the plan.
+pub(super) const LOAD_SESSION_RANGE_SQL: &str = "\
+     SELECT e.event_id, e.stream_seq, ?1 AS public_id, e.timestamp, e.origin, \
+            e.source_node, e.payload_json, e.session_seq \
+     FROM event_journal e \
+     WHERE e.session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1) \
+       AND e.session_seq IS NOT NULL AND e.source_node_id IS NULL \
+       AND e.session_seq > ?2 AND e.session_seq <= ?3 \
+     UNION ALL \
+     SELECT e.event_id, e.stream_seq, ?1, e.timestamp, e.origin, \
+            e.source_node, e.payload_json, e.session_seq \
+     FROM event_journal e \
+     WHERE e.session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1) \
+       AND e.session_seq IS NOT NULL AND e.source_node_id IS NOT NULL \
+       AND e.session_seq > ?2 AND e.session_seq <= ?3 \
+     ORDER BY session_seq";
+
+/// Query behind [`EventJournal::latest_source_seq`]. `source_seq IS NOT NULL`
+/// repeats the predicate of `idx_event_journal_source_identity`, so SQLite
+/// searches that index by session and source and reads no other row.
+pub(super) const LATEST_SOURCE_SEQ_SQL: &str = "SELECT MAX(source_seq) FROM event_journal \
+     WHERE session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1) \
+       AND source_node_id = ?2 AND source_seq IS NOT NULL";
 
 /// Query behind [`EventJournal::last_unfinished_run`].
 ///
@@ -23,11 +66,12 @@ use super::{SqliteStorage, blocking};
 /// structurally, and bound parameters never do. The literals are the
 /// `RUN_STARTED_TAG` / `RUN_COMPLETED_TAG` values;
 /// `last_unfinished_run_query_uses_run_lifecycle_index` checks both.
-pub(super) const LAST_UNFINISHED_RUN_SQL: &str = "SELECT kind, json_extract(payload_json, '$.data.run_id') \
-     FROM event_journal \
-     WHERE session_id = ?1 AND kind IN ('run_started', 'run_completed') \
-     AND origin = 'local' \
-     ORDER BY stream_seq ASC";
+pub(super) const LAST_UNFINISHED_RUN_SQL: &str = "SELECT e.kind, json_extract(e.payload_json, '$.data.run_id') \
+     FROM event_journal e \
+     WHERE e.session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1) \
+     AND e.kind IN ('run_started', 'run_completed') \
+     AND e.origin = 'local' \
+     ORDER BY e.stream_seq ASC";
 
 #[async_trait]
 impl EventJournal for SqliteStorage {
@@ -72,7 +116,7 @@ impl EventJournal for SqliteStorage {
         }
     }
 
-    async fn max_session_seq(&self, session_id: &str) -> i64 {
+    async fn max_session_seq(&self, session_id: &str) -> SessionResult<i64> {
         let key = session_id.to_string();
         blocking::with_conn_sqlite(&self.conn, move |conn| {
             conn.query_row(
@@ -80,16 +124,13 @@ impl EventJournal for SqliteStorage {
                 // The `session_seq IS NOT NULL` term lets SQLite answer MAX from
                 // the partial unique index instead of scanning the session's rows.
                 "SELECT COALESCE(MAX(session_seq), 0) FROM event_journal \
-                 WHERE session_id = ?1 AND source_node_id IS NULL AND session_seq IS NOT NULL",
+                 WHERE session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1) \
+                 AND source_node_id IS NULL AND session_seq IS NOT NULL",
                 params![key],
                 |row| row.get::<_, i64>(0),
             )
         })
         .await
-        .unwrap_or_else(|err| {
-            log::warn!("failed to read max session_seq for {session_id}: {err}");
-            0
-        })
     }
 
     async fn load_session_stream(
@@ -105,19 +146,16 @@ impl EventJournal for SqliteStorage {
             // SQLite's negative LIMIT means unlimited; explicit limits never wrap.
             let lim = limit.map_or(-1, |limit| i64::try_from(limit).unwrap_or(i64::MAX));
 
-            let mut stmt = conn.prepare(
-                "SELECT event_id, stream_seq, session_id, timestamp, origin, source_node, payload_json, session_seq \
-                 FROM event_journal \
-                 WHERE session_id = ? AND stream_seq > ? \
-                 ORDER BY stream_seq ASC \
-                 LIMIT ?",
-            )?;
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT {EVENT_COLUMNS} {SESSION_EVENTS} \
+                 WHERE j.public_id = ?1 AND e.stream_seq > ?2 \
+                 ORDER BY e.stream_seq ASC \
+                 LIMIT ?3"
+            ))?;
 
             // Read in index order (no temp sort), then restore production
             // order only if the journal holds out-of-order sequenced rows.
-            let mut events = stmt
-                .query_map(params![session_id, after, lim], parse_journal_row)?
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut events = query_events(conn, &mut stmt, params![session_id, after, lim])?;
             restore_production_order(&mut events);
 
             Ok(events)
@@ -137,14 +175,15 @@ impl EventJournal for SqliteStorage {
         let ids = serde_json::to_string(delegation_ids)
             .map_err(|err| SessionError::Other(err.to_string()))?;
         blocking::with_conn_sqlite(&self.conn, move |conn| {
-            let mut stmt = conn.prepare(
-                "SELECT event_id, stream_seq, session_id, timestamp, origin, source_node, payload_json, session_seq \
-                 FROM event_journal WHERE session_id = ?1 \
-                 AND kind IN (?3, ?4, ?5) \
-                 AND json_extract(payload_json, '$.data.delegation_id') IN (SELECT value FROM json_each(?2)) \
-                 ORDER BY stream_seq ASC"
-            )?;
-            stmt.query_map(
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {EVENT_COLUMNS} {SESSION_EVENTS} WHERE j.public_id = ?1 \
+                 AND e.kind IN (?3, ?4, ?5) \
+                 AND json_extract(e.payload_json, '$.data.delegation_id') IN (SELECT value FROM json_each(?2)) \
+                 ORDER BY e.stream_seq ASC"
+            ))?;
+            query_events(
+                conn,
+                &mut stmt,
                 params![
                     session_id,
                     ids,
@@ -152,9 +191,7 @@ impl EventJournal for SqliteStorage {
                     AgentEventKind::DELEGATION_FAILED_TAG,
                     AgentEventKind::DELEGATION_CANCELLED_TAG,
                 ],
-                parse_journal_row,
-            )?
-            .collect()
+            )
         })
         .await
     }
@@ -201,15 +238,13 @@ impl EventJournal for SqliteStorage {
         blocking::with_conn_sqlite(&self.conn, move |conn| {
             let after = after_seq.unwrap_or(0);
             let lim = limit.map_or(-1, |limit| i64::try_from(limit).unwrap_or(i64::MAX));
-            let mut stmt = conn.prepare(
-                "SELECT event_id, stream_seq, session_id, timestamp, origin, source_node, payload_json, session_seq \
-                 FROM event_journal \
-                 WHERE session_id = ? AND stream_seq > ? \
-                 ORDER BY stream_seq ASC \
-                 LIMIT ?",
-            )?;
-            stmt.query_map(params![session_id, after, lim], parse_journal_row)?
-                .collect::<Result<Vec<_>, _>>()
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT {EVENT_COLUMNS} {SESSION_EVENTS} \
+                 WHERE j.public_id = ?1 AND e.stream_seq > ?2 \
+                 ORDER BY e.stream_seq ASC \
+                 LIMIT ?3"
+            ))?;
+            query_events(conn, &mut stmt, params![session_id, after, lim])
         })
         .await
     }
@@ -225,16 +260,13 @@ impl EventJournal for SqliteStorage {
         blocking::with_conn_sqlite(&self.conn, move |conn| {
             let before = before_seq.unwrap_or(i64::MAX);
             let lim = i64::try_from(limit).unwrap_or(i64::MAX);
-            let mut stmt = conn.prepare(
-                "SELECT event_id, stream_seq, session_id, timestamp, origin, source_node, payload_json, session_seq \
-                 FROM event_journal \
-                 WHERE session_id = ? AND stream_seq < ? \
-                 ORDER BY stream_seq DESC \
-                 LIMIT ?",
-            )?;
-            let mut events = stmt
-                .query_map(params![session_id, before, lim], parse_journal_row)?
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT {EVENT_COLUMNS} {SESSION_EVENTS} \
+                 WHERE j.public_id = ?1 AND e.stream_seq < ?2 \
+                 ORDER BY e.stream_seq DESC \
+                 LIMIT ?3"
+            ))?;
+            let mut events = query_events(conn, &mut stmt, params![session_id, before, lim])?;
             events.reverse();
             Ok(events)
         })
@@ -253,16 +285,39 @@ impl EventJournal for SqliteStorage {
                  WHERE s.public_id = ?1 AND r.restore_failed = 0 ORDER BY r.id DESC LIMIT 1",
                 [&session_id], |r| r.get(0),
             ).optional()?;
-            let mut candidates = tx.prepare(
-                "SELECT stream_seq, CASE
-                    WHEN origin = 'local' AND kind IN ('run_started', 'run_completed', 'prompt_received', 'assistant_message_stored', 'tool_call_start')
-                    THEN length(CAST(payload_json AS BLOB))
-                 END FROM event_journal WHERE session_id = ?1 ORDER BY stream_seq DESC LIMIT 512",
-            )?;
-            let mut payload = tx.prepare(
-                "SELECT event_id, stream_seq, session_id, timestamp, origin, source_node, payload_json, session_seq
-                 FROM event_journal WHERE session_id = ?1 AND stream_seq = ?2 AND origin = 'local'",
-            )?;
+            // The budget counts the shared content an event references, which
+            // the read resolves into it, not only the stored text: each text
+            // at its size as a JSON string (`json_quote`), escapes included,
+            // once per reference: `event_blobs` links a blob once per event
+            // even when the payload refers to it several times, and the read
+            // expands every reference. A reference is stored as
+            // `\u001eqmt-blob:<id>"` (or `qmt-json:` for a tool definition);
+            // the closing quote keeps id 12 from matching id 123.
+            // A database opened without migrations may not have the content
+            // store yet.
+            let shared_bytes = if content_store::exists(&tx)? {
+                "+ COALESCE((SELECT SUM(length(CAST(json_quote(b.content) AS BLOB)) * MAX(1,
+                                 (length(e.payload_json) - length(replace(e.payload_json, 'qmt-blob:' || l.blob_id || '\"', '')))
+                                     / length('qmt-blob:' || l.blob_id || '\"')
+                                 + (length(e.payload_json) - length(replace(e.payload_json, 'qmt-json:' || l.blob_id || '\"', '')))
+                                     / length('qmt-json:' || l.blob_id || '\"')))
+                             FROM event_blobs l JOIN content_blobs b ON b.id = l.blob_id
+                             WHERE l.stream_seq = e.stream_seq), 0)"
+            } else {
+                ""
+            };
+            let mut candidates = tx.prepare(&format!(
+                "SELECT e.stream_seq, CASE
+                    WHEN e.origin = 'local' AND e.kind IN ('run_started', 'run_completed', 'prompt_received', 'assistant_message_stored', 'tool_call_start')
+                    THEN length(CAST(e.payload_json AS BLOB)) {shared_bytes}
+                 END FROM event_journal e
+                 WHERE e.session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1)
+                 ORDER BY e.stream_seq DESC LIMIT 512",
+            ))?;
+            let mut payload = tx.prepare(&format!(
+                "SELECT {EVENT_COLUMNS} {SESSION_EVENTS}
+                 WHERE j.public_id = ?1 AND e.stream_seq = ?2 AND e.origin = 'local'"
+            ))?;
             let mut rows = candidates.query([&session_id])?;
             let mut events = Vec::new();
             let mut budget = 2 * 1024 * 1024_i64;
@@ -272,9 +327,8 @@ impl EventJournal for SqliteStorage {
                     break;
                 }
                 budget -= bytes;
-                if let Some(event) = payload.query_row(params![session_id, row.get::<_, i64>(0)?], parse_journal_row).optional()? {
-                    events.push(event);
-                }
+                let seq: i64 = row.get(0)?;
+                events.extend(query_events(&tx, &mut payload, params![session_id, seq])?);
             }
             events.reverse();
             Ok(Some((events, undo)))
@@ -321,25 +375,27 @@ impl EventJournal for SqliteStorage {
                     // Cursorless legacy copies are visible: take the slow path.
                     return Ok(None);
                 }
-                const COLUMNS: &str = "SELECT event_id, stream_seq, session_id, timestamp, origin, \
-                     source_node, payload_json, session_seq, source_seq FROM event_journal \
-                     WHERE session_id = ?1 AND source_node_id = ?2 AND source_seq BETWEEN ?3 AND ?4";
-                let read = |lo: i64, hi: i64, desc: bool, take: usize| -> SessionResult<Vec<(i64, DurableEvent)>> {
+                let read = |lo: i64,
+                            hi: i64,
+                            desc: bool,
+                            take: usize|
+                 -> SessionResult<Vec<(i64, DurableEvent)>> {
                     let sql = format!(
-                        "{COLUMNS} ORDER BY source_seq {} LIMIT ?5",
+                        "SELECT {EVENT_COLUMNS}, e.source_seq {SESSION_EVENTS} \
+                         WHERE j.public_id = ?1 AND e.source_node_id = ?2 \
+                         AND e.source_seq BETWEEN ?3 AND ?4 \
+                         ORDER BY e.source_seq {} LIMIT ?5",
                         if desc { "DESC" } else { "ASC" }
                     );
                     let mut stmt = conn.prepare_cached(&sql).db()?;
                     let take = i64::try_from(take).unwrap_or(i64::MAX);
-                    let rows = stmt.query_map(params![session, node, lo, hi, take], |row| {
-                        Ok((parse_journal_row(row)?, row.get::<_, i64>(8)?))
-                    }).db()?;
-                    let mut out = Vec::new();
-                    for row in rows {
-                        let (event, position) = row.db()?;
-                        out.push((position, event));
-                    }
-                    Ok(out)
+                    query_positioned(
+                        conn,
+                        &mut stmt,
+                        params![session, node, lo, hi, take],
+                        |position, event| Some((position.unwrap_or(0), event)),
+                    )
+                    .db()
                 };
                 let mut out: Vec<(i64, DurableEvent)> = Vec::new();
                 match direction {
@@ -392,18 +448,14 @@ impl EventJournal for SqliteStorage {
 
         blocking::with_conn_sqlite(&self.conn, move |conn| {
             let upper = up_to_session_seq.unwrap_or(i64::MAX);
-            // Served by idx_event_journal_session_order, already in order.
-            let mut stmt = conn.prepare(
-                "SELECT event_id, stream_seq, session_id, timestamp, origin, source_node, payload_json, session_seq \
-                 FROM event_journal \
-                 WHERE session_id = ? AND session_seq > ? AND session_seq <= ? \
-                 ORDER BY session_seq ASC",
-            )?;
-            stmt.query_map(
+            // Two branches, one per partial order index (local and relayed rows),
+            // merged in order: no temporary sort and no read of other rows.
+            let mut stmt = conn.prepare_cached(LOAD_SESSION_RANGE_SQL)?;
+            query_events(
+                conn,
+                &mut stmt,
                 params![session_id, after_session_seq, upper],
-                parse_journal_row,
-            )?
-            .collect::<Result<Vec<_>, _>>()
+            )
         })
         .await
     }
@@ -418,19 +470,15 @@ impl EventJournal for SqliteStorage {
             // SQLite's negative LIMIT means unlimited; explicit limits never wrap.
             let lim = limit.map_or(-1, |limit| i64::try_from(limit).unwrap_or(i64::MAX));
 
-            let mut stmt = conn.prepare(
-                "SELECT event_id, stream_seq, session_id, timestamp, origin, source_node, payload_json, session_seq \
-                 FROM event_journal \
-                 WHERE stream_seq > ? \
-                 ORDER BY stream_seq ASC \
-                 LIMIT ?",
-            )?;
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT {EVENT_COLUMNS} \
+                 FROM event_journal e JOIN journal_sessions j ON j.id = e.session_ref \
+                 WHERE e.stream_seq > ? \
+                 ORDER BY e.stream_seq ASC \
+                 LIMIT ?"
+            ))?;
 
-            let events = stmt
-                .query_map(params![after, lim], parse_journal_row)?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            Ok(events)
+            query_events(conn, &mut stmt, params![after, lim])
         })
         .await
     }
@@ -444,7 +492,7 @@ impl EventJournal for SqliteStorage {
         let session_id = session_id.to_string();
         let before_seq = before_seq.unwrap_or(i64::MAX);
 
-        blocking::with_conn_sqlite(&self.conn, move |conn| {
+        let result = blocking::with_conn_sqlite(&self.conn, move |conn| {
             // Conversation-tail deletion must not erase incurred spend or the
             // evidence that generation happened without an accounting basis:
             // * attempt start/settlement records are the accounting ledger;
@@ -458,7 +506,8 @@ impl EventJournal for SqliteStorage {
             let tx = conn.unchecked_transaction()?;
             let deleted = tx.execute(
                 "DELETE FROM event_journal \
-                 WHERE session_id = ?1 AND stream_seq >= ?2 AND stream_seq < ?3 \
+                 WHERE session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1) \
+                    AND stream_seq >= ?2 AND stream_seq < ?3 \
                     AND kind NOT IN (?4, ?5, ?6, ?7) \
                    AND NOT (kind = ?8 \
                             AND json_extract(payload_json, '$.data.accounting') IS NULL)",
@@ -494,7 +543,9 @@ impl EventJournal for SqliteStorage {
             tx.commit()?;
             Ok(deleted)
         })
-        .await
+        .await;
+        self.wake_maintenance();
+        result
     }
 
     async fn history_epoch(&self, session_id: &str) -> SessionResult<u64> {
@@ -543,7 +594,8 @@ impl EventJournal for SqliteStorage {
             let existing: Option<i64> = tx
                 .query_row(
                     "SELECT stream_seq FROM event_journal \
-                     WHERE session_id = ?1 AND source_node_id = ?2 AND source_seq = ?3",
+                     WHERE session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1) \
+                       AND source_node_id = ?2 AND source_seq = ?3",
                     params![event_clone.session_id, source_node_id, source_seq],
                     |row| row.get(0),
                 )
@@ -578,8 +630,7 @@ impl EventJournal for SqliteStorage {
 
         blocking::with_conn_sqlite(&self.conn, move |conn| {
             conn.query_row(
-                "SELECT MAX(source_seq) FROM event_journal \
-                 WHERE session_id = ?1 AND source_node_id = ?2",
+                LATEST_SOURCE_SEQ_SQL,
                 params![session_id, source_node_id],
                 |row| row.get(0),
             )
@@ -636,17 +687,15 @@ impl EventJournal for SqliteStorage {
         blocking::with_conn_sqlite(&self.conn, move |conn| {
             // Legacy rows remain intact. Once an authoritative snapshot is
             // complete, prefer it over cursorless copies of the same history.
-            let mut stmt = conn.prepare(
-                "SELECT event_id, stream_seq, session_id, timestamp, origin, source_node, payload_json, session_seq
-                 FROM event_journal WHERE session_id = ?1 AND (
-                     source_node_id = ?2 OR (source_node_id IS NULL AND NOT EXISTS (
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {EVENT_COLUMNS} {SESSION_EVENTS} WHERE j.public_id = ?1 AND (
+                     e.source_node_id = ?2 OR (e.source_node_id IS NULL AND NOT EXISTS (
                          SELECT 1 FROM remote_session_sync
                          WHERE session_id = ?1 AND source_node_id = ?2 AND complete = 1
                      ))
-                 ) ORDER BY CASE WHEN source_seq IS NULL THEN 0 ELSE 1 END, source_seq, stream_seq",
-            )?;
-            stmt.query_map(params![session_id, source_node_id], parse_journal_row)?
-                .collect::<Result<Vec<_>, _>>()
+                 ) ORDER BY CASE WHEN e.source_seq IS NULL THEN 0 ELSE 1 END, e.source_seq, e.stream_seq"
+            ))?;
+            query_events(conn, &mut stmt, params![session_id, source_node_id])
         }).await
     }
 
@@ -667,29 +716,24 @@ impl EventJournal for SqliteStorage {
             // source-identified history exists for this session.
             let include_legacy = !complete && covered.is_empty();
             let mut stmt = conn
-                .prepare(
-                    "SELECT event_id, stream_seq, session_id, timestamp, origin, source_node, \
-                        payload_json, session_seq, source_seq \
-                 FROM event_journal WHERE session_id = ?1 AND ( \
-                     source_node_id = ?2 OR (source_node_id IS NULL AND ?3)) \
-                 ORDER BY CASE WHEN source_seq IS NULL THEN 0 ELSE 1 END, source_seq, stream_seq",
-                )
+                .prepare(&format!(
+                    "SELECT {EVENT_COLUMNS}, e.source_seq {SESSION_EVENTS} \
+                     WHERE j.public_id = ?1 AND ( \
+                         e.source_node_id = ?2 OR (e.source_node_id IS NULL AND ?3)) \
+                     ORDER BY CASE WHEN e.source_seq IS NULL THEN 0 ELSE 1 END, e.source_seq, e.stream_seq"
+                ))
                 .db()?;
-            let rows = stmt
-                .query_map(params![session_id, source_node_id, include_legacy], |row| {
-                    Ok((parse_journal_row(row)?, row.get::<_, Option<i64>>(8)?))
-                })
-                .db()?;
-            let mut history = Vec::new();
-            for row in rows {
-                let (event, source_seq) = row.db()?;
-                match source_seq {
-                    Some(seq) if covered.contains(seq) => history.push((seq, event)),
-                    Some(_) => {}
-                    None => history.push((event.stream_seq, event)),
-                }
-            }
-            Ok(history)
+            query_positioned(
+                conn,
+                &mut stmt,
+                params![session_id, source_node_id, include_legacy],
+                |source_seq, event| match source_seq {
+                    Some(seq) if covered.contains(seq) => Some((seq, event)),
+                    Some(_) => None,
+                    None => Some((event.stream_seq, event)),
+                },
+            )
+            .db()
         })
         .await
     }
@@ -786,10 +830,12 @@ impl EventJournal for SqliteStorage {
     ) -> SessionResult<usize> {
         let session_id = session_id.to_owned();
         let source_node_id = source_node_id.to_owned();
-        blocking::with_conn(&self.conn, move |conn| {
+        let result = blocking::with_conn(&self.conn, move |conn| {
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).db()?;
             let deleted = tx.execute(
-                "DELETE FROM event_journal WHERE session_id = ?1 AND source_node_id = ?2",
+                "DELETE FROM event_journal \
+                 WHERE session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1) \
+                   AND source_node_id = ?2",
                 params![session_id, source_node_id],
             ).db()?;
             tx.execute(
@@ -811,7 +857,9 @@ impl EventJournal for SqliteStorage {
             tx.commit().db()?;
             Ok(deleted)
         })
-        .await
+        .await;
+        self.wake_maintenance();
+        result
     }
 
     async fn max_stream_seq(&self, session_id: &str) -> SessionResult<i64> {
@@ -819,7 +867,8 @@ impl EventJournal for SqliteStorage {
 
         blocking::with_conn_sqlite(&self.conn, move |conn| {
             conn.query_row(
-                "SELECT COALESCE(MAX(stream_seq), 0) FROM event_journal WHERE session_id = ?1",
+                "SELECT COALESCE(MAX(stream_seq), 0) FROM event_journal \
+                 WHERE session_ref = (SELECT id FROM journal_sessions WHERE public_id = ?1)",
                 params![session_id],
                 |row| row.get(0),
             )
@@ -866,10 +915,10 @@ fn read_coverage(
 }
 
 /// Shared event-journal insertion: derives the storage columns from the event,
-/// allocates the next stream sequence, and inserts the row. Returns `None`
+/// resolves the session key, and inserts the row (its rowid is the stream sequence). Returns `None`
 /// when the partial source-identity unique index
 /// (`idx_event_journal_source_identity`) suppressed the insert as a duplicate
-/// replay of `(session_id, source_node_id, source_seq)`; unrelated constraint
+/// replay of `(session_ref, source_node_id, source_seq)`; unrelated constraint
 /// failures still propagate.
 fn insert_journal_event(
     conn: &rusqlite::Connection,
@@ -878,12 +927,15 @@ fn insert_journal_event(
     source_seq: Option<i64>,
 ) -> Result<Option<DurableEvent>, rusqlite::Error> {
     // Unset producer sequence is stored as NULL, never 0, so the unique
-    // (session_id, session_seq) index only constrains real sequence numbers.
+    // (session_ref, session_seq) index only constrains real sequence numbers.
     let session_seq = event.session_seq.filter(|seq| *seq > 0);
     let kind_tag = event.kind.tag();
 
-    let payload_json = serde_json::to_string(&event.kind)
+    let plain_json = serde_json::to_string(&event.kind)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    // Long strings and tool definitions go to the content store (design D4).
+    let interned = content_store::intern(conn, &plain_json)?;
+    let payload_json = interned.text;
 
     let origin_str = match &event.origin {
         EventOrigin::Local => "local",
@@ -891,41 +943,48 @@ fn insert_journal_event(
         EventOrigin::Unknown(s) => s.as_str(),
     };
 
-    let event_id = Uuid::now_v7().to_string();
+    let event_uuid = Uuid::now_v7();
     let timestamp = time::OffsetDateTime::now_utc().unix_timestamp();
 
-    // Atomically allocate the next stream_seq and insert the event. The
-    // conflict target matches idx_event_journal_source_identity so duplicate
-    // replays are skipped here instead of surfacing as constraint errors.
-    let stream_seq: i64 = conn.query_row(
-        "UPDATE event_journal_seq SET next_seq = next_seq + 1 WHERE id = 1 RETURNING next_seq - 1",
-        [],
-        |row| row.get(0),
-    )?;
+    // The session's integer key. Relayed sessions have no `sessions` row, so
+    // the journal keeps its own table of ids.
+    let session_ref: i64 = conn
+        .prepare_cached(
+            "INSERT INTO journal_sessions (public_id) VALUES (?1) \
+             ON CONFLICT (public_id) DO UPDATE SET public_id = excluded.public_id \
+             RETURNING id",
+        )?
+        .query_row(params![event.session_id], |row| row.get(0))?;
 
-    let inserted = conn.execute(
-        "INSERT INTO event_journal \
-         (event_id, stream_seq, session_id, timestamp, origin, source_node, source_node_id, source_seq, kind, payload_json, session_seq) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-         ON CONFLICT (session_id, source_node_id, source_seq) \
-         WHERE source_node_id IS NOT NULL AND source_seq IS NOT NULL DO NOTHING",
-        params![
-            event_id,
-            stream_seq,
-            event.session_id,
+    // `stream_seq` is the rowid (AUTOINCREMENT, never reused). The conflict
+    // target matches idx_event_journal_source_identity so duplicate replays are
+    // skipped here instead of surfacing as constraint errors.
+    let inserted = conn
+        .prepare_cached(
+            "INSERT INTO event_journal \
+             (session_ref, session_seq, timestamp, origin, source_node, source_node_id, source_seq, kind, event_id, payload_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (session_ref, source_node_id, source_seq) \
+             WHERE source_node_id IS NOT NULL AND source_seq IS NOT NULL DO NOTHING",
+        )?
+        .execute(params![
+            session_ref,
+            session_seq,
             timestamp,
             origin_str,
             event.source_node,
             source_node_id,
             source_seq,
             kind_tag,
+            event_uuid,
             payload_json,
-            session_seq,
-        ],
-    )?;
+        ])?;
     if inserted == 0 {
         return Ok(None);
     }
+    let stream_seq = conn.last_insert_rowid();
+    content_store::link_event(conn, stream_seq, &interned.blob_ids)?;
+    let event_id = event_uuid.hyphenated().to_string();
 
     // The tool name is matched first; arguments are parsed only for todowrite.
     if let Some(entries) = todo_plan_of(&event.kind) {
@@ -972,39 +1031,128 @@ fn restore_production_order(events: &mut [DurableEvent]) {
     }
 }
 
-/// Persist a batch in one transaction. If any row fails, the transaction is
-/// rolled back and each event is retried on its own so one bad event cannot
-/// fail its neighbours.
+/// Persist a batch in one transaction. Each event runs in its own savepoint,
+/// so one rejected event (a duplicate source identity or a constraint failure)
+/// rolls back alone and its neighbours are kept.
 fn insert_batch(
     conn: &mut rusqlite::Connection,
     events: &[NewDurableEvent],
 ) -> Vec<SessionResult<DurableEvent>> {
-    let batched = (|| -> Result<Vec<DurableEvent>, rusqlite::Error> {
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let mut persisted = Vec::with_capacity(events.len());
-        for event in events {
+    let begin = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate);
+    // Nothing of the batch is written yet: when another connection held the
+    // write lock past the busy timeout, each event gets its own transaction
+    // instead of the batch failing. Those transactions share one busy
+    // timeout between them (see `insert_one_by_one`).
+    let busy = match &begin {
+        Err(err)
+            if matches!(
+                crate::error::classify(err),
+                querymt_agent_core::session::error::DbErrorKind::Busy
+            ) =>
+        {
+            Some(err.to_string())
+        }
+        _ => None,
+    };
+    if let Some(err) = busy {
+        drop(begin);
+        log::debug!("journal batch could not start, writing events one by one: {err}");
+        return insert_one_by_one(conn, events);
+    }
+    let mut tx = match begin {
+        Ok(tx) => tx,
+        Err(err) => return failed_batch(events.len(), err),
+    };
+    let mut results = Vec::with_capacity(events.len());
+    for event in events {
+        let result = (|| {
+            let savepoint = tx.savepoint().map_err(session_db_error)?;
             let inserted = insert_journal_event(
-                &tx,
+                &savepoint,
                 event,
                 event.source_node_id.as_deref(),
                 event.source_seq,
-            )?;
-            persisted.push(inserted.ok_or(rusqlite::Error::StatementChangedRows(0))?);
-        }
-        tx.commit()?;
-        Ok(persisted)
-    })();
-    match batched {
-        Ok(persisted) => persisted.into_iter().map(Ok).collect(),
-        Err(batch_error) if events.len() == 1 => vec![Err(session_db_error(batch_error))],
-        Err(batch_error) => {
-            log::debug!("journal batch failed, retrying events individually: {batch_error}");
-            events
-                .iter()
-                .map(|event| insert_single_transactional(conn, event))
-                .collect()
+            )
+            .map_err(session_db_error)?
+            .ok_or_else(duplicate_source_rejected)?;
+            savepoint.commit().map_err(session_db_error)?;
+            Ok(inserted)
+        })();
+        match result {
+            // Some errors (disk full, I/O, `RAISE(ROLLBACK)`) make SQLite roll
+            // back the whole transaction. Nothing of the batch is stored then,
+            // and a further savepoint would start and commit on its own.
+            Err(err) if tx.is_autocommit() => return failed_batch_with(events.len(), err),
+            other => results.push(other),
         }
     }
+    match tx.commit() {
+        Ok(()) => results,
+        Err(err) => failed_batch(events.len(), err),
+    }
+}
+
+/// Writes each event in its own transaction after a batch could not start.
+///
+/// Waiting for the write lock is bounded across all of them by one busy
+/// timeout of the connection, not one per event, so a batch blocked by another
+/// connection returns within about two busy timeouts (the failed batch start
+/// plus this budget). Once the budget is spent, the remaining events are not
+/// attempted: each is answered with an `SQLITE_BUSY` database error (transient,
+/// nothing stored), so the caller can retry or report them like any other
+/// busy write. The connection's busy timeout is restored afterwards.
+fn insert_one_by_one(
+    conn: &mut rusqlite::Connection,
+    events: &[NewDurableEvent],
+) -> Vec<SessionResult<DurableEvent>> {
+    let budget = conn
+        .pragma_query_value(None, "busy_timeout", |row| row.get::<_, i64>(0))
+        .map(|ms| std::time::Duration::from_millis(ms.max(0) as u64))
+        .unwrap_or(std::time::Duration::from_secs(5));
+    let deadline = std::time::Instant::now() + budget;
+    let mut results = Vec::with_capacity(events.len());
+    for event in events {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            results.push(Err(busy_budget_spent()));
+            continue;
+        }
+        if let Err(err) = conn.busy_timeout(remaining) {
+            results.push(Err(session_db_error(err)));
+            continue;
+        }
+        results.push(insert_single_transactional(conn, event));
+    }
+    if let Err(err) = conn.busy_timeout(budget) {
+        log::warn!("could not restore the journal busy timeout: {err}");
+    }
+    results
+}
+
+/// The error of an event not attempted because its batch spent its lock wait.
+fn busy_budget_spent() -> SessionError {
+    session_db_error(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+        Some("journal write lock not acquired within the batch's busy timeout".into()),
+    ))
+}
+
+/// Every event of a batch failed together with `err`; the first slot keeps the
+/// typed error and the others carry its rendered chain.
+fn failed_batch(count: usize, err: rusqlite::Error) -> Vec<SessionResult<DurableEvent>> {
+    failed_batch_with(count, session_db_error(err))
+}
+
+fn failed_batch_with(count: usize, first: SessionError) -> Vec<SessionResult<DurableEvent>> {
+    let message = first.to_string();
+    let mut first = Some(first);
+    (0..count)
+        .map(|_| {
+            Err(first
+                .take()
+                .unwrap_or_else(|| SessionError::Other(message.clone())))
+        })
+        .collect()
 }
 
 /// Persist one event in its own transaction. The sequence allocation, the
@@ -1036,33 +1184,171 @@ fn duplicate_source_rejected() -> SessionError {
     )
 }
 
-fn parse_journal_row(row: &rusqlite::Row) -> Result<DurableEvent, rusqlite::Error> {
-    let event_id: String = row.get(0)?;
+/// A journal row as stored: the payload is not decoded yet because it may
+/// hold references to shared content.
+struct RawEvent {
+    event_id: String,
+    stream_seq: i64,
+    session_id: String,
+    timestamp: i64,
+    origin: EventOrigin,
+    source_node: Option<String>,
+    payload_json: String,
+    session_seq: i64,
+    /// The extra column 8 (`source_seq`) of the paged and remote reads.
+    position: Option<i64>,
+}
+
+fn read_raw(row: &rusqlite::Row) -> Result<RawEvent, rusqlite::Error> {
+    // Read first so a bad id can name its row.
     let stream_seq: i64 = row.get(1)?;
     let session_id: String = row.get(2)?;
-    let timestamp: i64 = row.get(3)?;
+    // The id is the 16-byte UUID; an id that was not a canonical UUID when the
+    // journal was rebuilt is kept as text.
+    let event_id: String = match row.get_ref(0)? {
+        rusqlite::types::ValueRef::Blob(bytes) => Uuid::from_slice(bytes)
+            .map(|id| id.hyphenated().to_string())
+            .map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Blob,
+                    Box::new(crate::error::CorruptStoredRow {
+                        what: format!("event id of event {stream_seq} of session {session_id}"),
+                        source: Box::new(err),
+                    }),
+                )
+            })?,
+        rusqlite::types::ValueRef::Text(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        other => {
+            return Err(rusqlite::Error::InvalidColumnType(
+                0,
+                "event_id".to_string(),
+                other.data_type(),
+            ));
+        }
+    };
     let origin_str: String = row.get(4)?;
-    let source_node: Option<String> = row.get(5)?;
-    let payload_json: String = row.get(6)?;
-    let session_seq: Option<i64> = row.get(7)?;
-
     let origin = match origin_str.as_str() {
         "local" => EventOrigin::Local,
         "remote" => EventOrigin::Remote,
         other => EventOrigin::Unknown(other.to_string()),
     };
-
-    let kind: AgentEventKind =
-        serde_json::from_str(&payload_json).map_err(|_| rusqlite::Error::InvalidQuery)?;
-
-    Ok(DurableEvent {
+    let position = if row.as_ref().column_count() > 8 {
+        row.get::<_, Option<i64>>(8)?
+    } else {
+        None
+    };
+    Ok(RawEvent {
         event_id,
         stream_seq,
-        session_seq: session_seq.unwrap_or(0),
         session_id,
-        timestamp,
+        timestamp: row.get(3)?,
         origin,
-        source_node,
-        kind,
+        source_node: row.get(5)?,
+        payload_json: row.get(6)?,
+        session_seq: row.get::<_, Option<i64>>(7)?.unwrap_or(0),
+        position,
     })
+}
+
+/// Rows decoded per blob query. Bounds the stored text held at once to one
+/// batch, so a long read does not keep every stored payload next to the
+/// decoded events.
+const DECODE_BATCH: usize = 256;
+
+/// Reads and decodes the rows of `stmt` with their extra column 8, in one
+/// read snapshot, and keeps what `emit` makes of each row (position and
+/// event) in order. Rows are decoded in batches of [`DECODE_BATCH`],
+/// resolving the shared content of each batch with one query. Each event is
+/// handed to `emit` as it is built, so callers that reshape or filter the
+/// rows do not copy every event through another vector.
+fn query_positioned<P: rusqlite::Params, O>(
+    conn: &rusqlite::Connection,
+    stmt: &mut rusqlite::Statement,
+    params: P,
+    mut emit: impl FnMut(Option<i64>, DurableEvent) -> Option<O>,
+) -> Result<Vec<O>, rusqlite::Error> {
+    content_store::in_snapshot(conn, || {
+        let plain = content_store::PlainRows::load(conn)?;
+        let mut out = Vec::new();
+        let mut batch = Vec::with_capacity(DECODE_BATCH);
+        let mut rows = stmt.query(params)?;
+        while let Some(row) = rows.next()? {
+            batch.push(read_raw(row)?);
+            if batch.len() == DECODE_BATCH {
+                decode_positioned(
+                    conn,
+                    &plain,
+                    std::mem::take(&mut batch),
+                    &mut out,
+                    &mut emit,
+                )?;
+            }
+        }
+        decode_positioned(conn, &plain, batch, &mut out, &mut emit)?;
+        Ok(out)
+    })
+}
+
+/// Reads and decodes the rows of `stmt`, resolving their shared content
+/// batch by batch (see [`query_positioned`]).
+fn query_events<P: rusqlite::Params>(
+    conn: &rusqlite::Connection,
+    stmt: &mut rusqlite::Statement,
+    params: P,
+) -> Result<Vec<DurableEvent>, rusqlite::Error> {
+    query_positioned(conn, stmt, params, |_, event| Some(event))
+}
+
+/// Decodes raw rows into `out` through `emit`, resolving their shared content
+/// with one query. A payload that cannot be decoded, or whose shared content
+/// is missing, fails with an error naming the session and `stream_seq`.
+fn decode_positioned<O>(
+    conn: &rusqlite::Connection,
+    plain: &content_store::PlainRows,
+    raw: Vec<RawEvent>,
+    out: &mut Vec<O>,
+    emit: &mut impl FnMut(Option<i64>, DurableEvent) -> Option<O>,
+) -> Result<(), rusqlite::Error> {
+    if raw.is_empty() {
+        return Ok(());
+    }
+    let texts: Vec<(&str, bool)> = raw
+        .iter()
+        .map(|row| (row.payload_json.as_str(), plain.event(row.stream_seq)))
+        .collect();
+    let decoded = content_store::decode_rows::<AgentEventKind>(conn, &texts)?;
+    drop(texts);
+    out.reserve(raw.len());
+    for (row, decoded) in raw.into_iter().zip(decoded) {
+        let kind = decoded.map_err(|err| {
+            let source: Box<dyn std::error::Error + Send + Sync + 'static> = match err {
+                // A payload that does not decode keeps the serde error as source.
+                content_store::ContentError::Decode(err) => Box::new(err),
+                other => Box::new(other),
+            };
+            rusqlite::Error::FromSqlConversionFailure(
+                6,
+                rusqlite::types::Type::Text,
+                Box::new(crate::error::CorruptStoredRow {
+                    what: format!("event {} of session {}", row.stream_seq, row.session_id),
+                    source,
+                }),
+            )
+        })?;
+        let event = DurableEvent {
+            event_id: row.event_id,
+            stream_seq: row.stream_seq,
+            session_seq: row.session_seq,
+            session_id: row.session_id,
+            timestamp: row.timestamp,
+            origin: row.origin,
+            source_node: row.source_node,
+            kind,
+        };
+        if let Some(item) = emit(row.position, event) {
+            out.push(item);
+        }
+    }
+    Ok(())
 }

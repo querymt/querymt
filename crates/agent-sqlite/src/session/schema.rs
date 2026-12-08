@@ -15,6 +15,9 @@ use std::collections::HashSet;
 /// here must also get a new migration in `sqlite_storage/migrations.rs`; the
 /// `legacy_baseline_upgrade_matches_fresh_install` test fails otherwise.
 pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
+    // Must precede the first table: the file then returns freed pages in
+    // bounded steps (`maintenance_step`). An existing database ignores it.
+    conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
     conn.execute_batch(
         r#"
         -- ========================================================================
@@ -46,7 +49,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             FOREIGN KEY(active_task_id) REFERENCES tasks(id) ON DELETE SET NULL
         );
 
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_public_id ON sessions(public_id);
         CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id);
         CREATE INDEX IF NOT EXISTS idx_sessions_cwd_updated ON sessions(cwd, updated_at DESC);
         CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);
@@ -71,44 +73,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
         );
 
-        -- Full-text session search index (all sessions, not just loaded pages).
-        -- The 'title' column is populated from intent_snapshots.summary so that
-        -- session titles are searchable even though the title is derived data.
-        -- Standalone FTS5 table — contentless, so delete/rebuild commands work
-        -- without requiring a content table with matching columns.
-        CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
-            public_id,
-            name,
-            cwd,
-            title,
-            content='',
-            tokenize='porter unicode61'
-        );
-
-        CREATE TRIGGER IF NOT EXISTS sessions_ai AFTER INSERT ON sessions BEGIN
-            INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
-            VALUES (
-                new.id,
-                new.public_id,
-                COALESCE(new.name, ''),
-                COALESCE(new.cwd, ''),
-                COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
-            );
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS sessions_au AFTER UPDATE ON sessions BEGIN
-            INSERT INTO sessions_fts(sessions_fts, rowid) VALUES ('delete', old.id);
-            INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
-            VALUES (
-                new.id, new.public_id, COALESCE(new.name, ''), COALESCE(new.cwd, ''),
-                COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
-            );
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS sessions_ad AFTER DELETE ON sessions BEGIN
-            INSERT INTO sessions_fts(sessions_fts, rowid) VALUES ('delete', old.id);
-        END;
-
         -- Tasks - referenced externally in UIs/APIs
         CREATE TABLE IF NOT EXISTS tasks (
             id INTEGER PRIMARY KEY,
@@ -127,7 +91,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
         );
 
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_public_id ON tasks(public_id);
         CREATE INDEX IF NOT EXISTS idx_tasks_session ON tasks(session_id);
         CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status) WHERE status IN ('active', 'paused');
         CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_session_creation_key
@@ -157,7 +120,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE SET NULL
         );
 
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_delegations_public_id ON delegations(public_id);
         CREATE INDEX IF NOT EXISTS idx_delegations_session ON delegations(session_id);
         CREATE INDEX IF NOT EXISTS idx_delegations_hash ON delegations(objective_hash, session_id, status);
 
@@ -175,7 +137,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             FOREIGN KEY(parent_message_id) REFERENCES messages(id) ON DELETE SET NULL
         );
 
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_public_id ON messages(public_id);
         CREATE INDEX IF NOT EXISTS idx_messages_session_order ON messages(session_id, created_at);
 
         -- ========================================================================
@@ -194,8 +155,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             UNIQUE(provider, model, params)
         );
 
-        CREATE INDEX IF NOT EXISTS idx_llm_configs_provider_model ON llm_configs(provider, model);
-
         -- Session execution config snapshot (runtime knobs persisted per session)
         CREATE TABLE IF NOT EXISTS session_execution_configs (
             id INTEGER PRIMARY KEY,
@@ -205,9 +164,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             updated_at TEXT NOT NULL,
             FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
         );
-
-        CREATE INDEX IF NOT EXISTS idx_session_execution_configs_session
-            ON session_execution_configs(session_id);
 
         -- Authoritative per-session mode/model/reasoning control state.
         CREATE TABLE IF NOT EXISTS session_control_states (
@@ -249,7 +205,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE SET NULL
         );
 
-        CREATE INDEX IF NOT EXISTS idx_intent_session ON intent_snapshots(session_id);
         -- Composite index to make MIN(id) per session lookup O(1) during session list view
         CREATE INDEX IF NOT EXISTS idx_intent_session_id ON intent_snapshots(session_id, id);
 
@@ -293,7 +248,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE SET NULL
         );
 
-        CREATE INDEX IF NOT EXISTS idx_progress_session ON progress_entries(session_id);
         CREATE INDEX IF NOT EXISTS idx_progress_task ON progress_entries(task_id) WHERE task_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_progress_created ON progress_entries(created_at);
         CREATE INDEX IF NOT EXISTS idx_progress_kind ON progress_entries(session_id, kind);
@@ -384,9 +338,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             UNIQUE(provider, model_id)
         );
 
-        CREATE INDEX IF NOT EXISTS idx_custom_models_provider
-            ON custom_models(provider);
-
         -- ========================================================================
         -- TIER 1: SCHEDULES (with public_id) — Autonomous scheduled work
         -- ========================================================================
@@ -467,9 +418,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             CHECK ((layer = 'workspace' AND canonical_workspace IS NOT NULL) OR layer = 'global')
         );
 
-        CREATE INDEX IF NOT EXISTS idx_dotagents_automation_bindings_session
-            ON dotagents_automation_bindings(session_public_id);
-
         -- Scheduler lease table (single-row, DB-backed leadership)
         CREATE TABLE IF NOT EXISTS scheduler_lease (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -500,8 +448,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             protocol_active INTEGER NOT NULL DEFAULT 1
         );
 
-        CREATE INDEX IF NOT EXISTS idx_knowledge_entries_scope
-            ON knowledge_entries(scope);
         CREATE INDEX IF NOT EXISTS idx_knowledge_entries_unconsolidated
             ON knowledge_entries(scope, consolidated_at)
             WHERE consolidated_at IS NULL;
@@ -524,8 +470,6 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
             created_at TEXT NOT NULL
         );
 
-        CREATE INDEX IF NOT EXISTS idx_knowledge_consolidations_scope
-            ON knowledge_consolidations(scope);
         CREATE INDEX IF NOT EXISTS idx_knowledge_consolidations_created
             ON knowledge_consolidations(scope, created_at);
 
@@ -627,6 +571,7 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         "#,
     )?;
 
+    conn.execute_batch(SESSIONS_FTS_DDL)?;
     conn.execute_batch(WORKSPACE_TABLES_DDL)?;
     ensure_workspace_provisioning_columns(conn)?;
     ensure_workspace_source_cwd(conn)?;
@@ -634,6 +579,52 @@ pub fn init_schema(conn: &mut Connection) -> Result<(), rusqlite::Error> {
 
     Ok(())
 }
+
+/// Full-text session search index (all sessions, not just loaded pages), its
+/// table and the three triggers that keep it current. Shared by `init_schema`
+/// and migration `0046_sessions_fts_rebuild`.
+///
+/// The `title` column is populated from `intent_snapshots.summary`, so session
+/// titles are searchable even though the title is derived data. The table is
+/// contentless with `contentless_delete=1`: a delete or an `INSERT OR REPLACE`
+/// by rowid removes the old tokens without the old column values, which a
+/// plain contentless table cannot do. `sessions_au` fires only for the
+/// indexed columns, so message activity (`updated_at`) does not touch the
+/// index.
+pub(crate) const SESSIONS_FTS_DDL: &str = r#"
+    CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
+        public_id,
+        name,
+        cwd,
+        title,
+        content='',
+        contentless_delete=1,
+        tokenize='porter unicode61'
+    );
+
+    CREATE TRIGGER IF NOT EXISTS sessions_ai AFTER INSERT ON sessions BEGIN
+        INSERT INTO sessions_fts(rowid, public_id, name, cwd, title)
+        VALUES (
+            new.id,
+            new.public_id,
+            COALESCE(new.name, ''),
+            COALESCE(new.cwd, ''),
+            COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
+        );
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS sessions_au AFTER UPDATE OF public_id, name, cwd ON sessions BEGIN
+        INSERT OR REPLACE INTO sessions_fts(rowid, public_id, name, cwd, title)
+        VALUES (
+            new.id, new.public_id, COALESCE(new.name, ''), COALESCE(new.cwd, ''),
+            COALESCE((SELECT i.summary FROM intent_snapshots i WHERE i.session_id = new.id ORDER BY i.id ASC LIMIT 1), '')
+        );
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS sessions_ad AFTER DELETE ON sessions BEGIN
+        DELETE FROM sessions_fts WHERE rowid = old.id;
+    END;
+"#;
 
 /// Add the ownership-handoff schema: `workspaces.handed_off_to` and the
 /// `workspace_handoffs` marker table.

@@ -301,20 +301,19 @@ pub(crate) async fn commit_steering(
         let blocks = input.blocks;
         let display = crate::agent::utils::render_prompt_for_display(&blocks);
         let client_prompt_id = input.client_input_id.clone();
-        for block in blocks {
-            config.emit_event(
-                &env.session_id,
-                AgentEventKind::UserPromptBlock {
-                    slash_command: None,
-                    message_id: message_id.clone(),
-                    client_prompt_id: client_prompt_id.clone(),
-                    block,
-                },
-            );
-        }
+        let announced = blocks
+            .into_iter()
+            .map(|block| AgentEventKind::UserPromptBlock {
+                slash_command: None,
+                message_id: message_id.clone(),
+                client_prompt_id: client_prompt_id.clone(),
+                block,
+            })
+            .collect();
         config
-            .emit_event_persisted(
+            .emit_event_persisted_announced(
                 &env.session_id,
+                announced,
                 AgentEventKind::PromptReceived {
                     slash_command: None,
                     content: display.clone(),

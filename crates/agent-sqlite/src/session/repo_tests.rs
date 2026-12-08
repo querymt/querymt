@@ -11,7 +11,6 @@ mod tests {
 
     use rusqlite::Connection;
 
-    use crate::session::schema;
     use crate::session::{
         SqliteArtifactRepository, SqliteDecisionRepository, SqliteDelegationRepository,
         SqliteIntentRepository, SqliteProgressRepository, SqliteSessionRepository,
@@ -29,7 +28,7 @@ mod tests {
 
     fn open_db() -> Arc<Mutex<Connection>> {
         let mut conn = Connection::open_in_memory().expect("in-memory db");
-        schema::init_schema(&mut conn).expect("schema init");
+        crate::session::sqlite_storage::migrate_for_test(&mut conn).expect("schema init");
         Arc::new(Mutex::new(conn))
     }
 

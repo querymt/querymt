@@ -216,7 +216,22 @@ pub trait SessionStore: Send + Sync {
     /// Lists all available sessions.
     async fn list_sessions(&self) -> SessionResult<Vec<Session>>;
 
-    /// Deletes a session and all its associated data.
+    /// Deletes a session and all its associated data, atomically.
+    ///
+    /// Removes the session's messages, journal events (including cost and
+    /// accounting events), history epoch, remote sync state, profile binding,
+    /// todo plan and revert states in one transaction: either everything is
+    /// removed or, on error, nothing. Other sessions, workspaces and remote
+    /// session bookmarks are not touched (the caller removes the bookmark).
+    /// Returns [`SessionError::SessionNotFound`] before removing anything when
+    /// no session has this id.
+    ///
+    /// The history epoch is removed with the rest, so a session later created
+    /// with the same id starts again at epoch 0. A peer that kept a copy from
+    /// before the deletion could take that copy for current history; ids are
+    /// only reused by tests and imports.
+    ///
+    /// [`SessionError::SessionNotFound`]: crate::session::error::SessionError::SessionNotFound
     async fn delete_session(&self, session_id: &str) -> SessionResult<()>;
 
     /// Retrieves the rich agent history (including snapshots, reasoning, etc.).
@@ -715,6 +730,11 @@ pub trait SessionStore: Send + Sync {
         message_id: &str,
     ) -> SessionResult<usize>;
 
+    /// Delete exactly the message `message_id` of `session_id` (and its
+    /// parts), whatever its position in history. Returns `false` when the
+    /// session holds no such message.
+    async fn delete_message(&self, session_id: &str, message_id: &str) -> SessionResult<bool>;
+
     // Compaction methods
 
     /// Mark tool results as compacted (pruned) by their call IDs.
@@ -753,6 +773,33 @@ pub trait SessionStore: Send + Sync {
     /// List all persisted remote session bookmarks.
     async fn list_remote_session_bookmarks(&self) -> SessionResult<Vec<RemoteSessionBookmark>>;
 
-    /// Remove a remote session bookmark by session ID.
-    async fn remove_remote_session_bookmark(&self, session_id: &str) -> SessionResult<()>;
+    /// Remove a remote session bookmark by session ID, and with it this
+    /// node's copy of that session.
+    ///
+    /// In one transaction, deletes the bookmark and, unless a local session
+    /// has the same id, the relayed journal events, history epoch, remote sync
+    /// progress, coverage and epoch, and profile binding stored here. When a
+    /// local session has the id, only the bookmark is removed. The owner
+    /// node's data is not changed; attaching the session again transfers its
+    /// history again, and if the owner is gone the removed copy cannot be
+    /// recovered. A failure leaves the bookmark and all events in place.
+    /// Returns what the transaction did to this node's copy.
+    ///
+    /// Known gap: a remote sync already in flight when the bookmark is removed
+    /// can still write afterwards and recreate the local journal and sync
+    /// cursor for the id.
+    async fn remove_remote_session_bookmark(
+        &self,
+        session_id: &str,
+    ) -> SessionResult<RemoteCopyRemoval>;
+
+    /// Permanently delete a session and this node's copy of it in one
+    /// transaction: the remote bookmark, the local session row (its messages
+    /// and other cascading rows) and the journal copy and per-session rows.
+    /// A failure removes nothing.
+    ///
+    /// Succeeds when anything was removed, including a relayed-only copy
+    /// with no local session row; `SessionNotFound` when nothing was stored
+    /// for the id.
+    async fn delete_session_with_remote_copy(&self, session_id: &str) -> SessionResult<()>;
 }

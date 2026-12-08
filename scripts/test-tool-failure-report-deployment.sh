@@ -84,10 +84,48 @@ add(3, deploy + 5 * DAY + 10, "multiedit",
 add(3, deploy + 7 * DAY, "edit", "OK", False)             # exactly at the end: excluded
 db.commit()
 open(times_path, "w").write("\n".join(str(v) for v in (deploy,)))
+
+# The same history after migration 0045, half converted: results up to
+# parts_done hold shared content (identical texts share one entry) or escaped
+# text; the rest, up to parts_target, is plain text conversion has not reached.
+shared = sqlite3.connect(db_path.replace("sessions.db", "shared.db"))
+db.backup(shared)
+shared.executescript("""
+CREATE TABLE content_blobs (id INTEGER PRIMARY KEY AUTOINCREMENT, hash BLOB NOT NULL UNIQUE,
+  content TEXT NOT NULL);
+CREATE TABLE storage_maintenance (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+""")
+target = shared.execute("SELECT MAX(id) FROM message_parts").fetchone()[0]
+done = target // 2
+shared.executemany("INSERT INTO storage_maintenance VALUES (?, ?)",
+                   [("parts_target", target), ("parts_done", done),
+                    ("events_target", 0), ("events_done", 0)])
+entries, references = {}, 0
+rows = shared.execute("SELECT id, content_json FROM message_parts "
+                      "WHERE part_type = 'tool_result' AND id <= ?", (done,)).fetchall()
+for part_id, body in rows:
+    data = json.loads(body)
+    text = data["data"]["content"][0]["text"]
+    if len(text) >= 40:
+        if text not in entries:
+            entries[text] = shared.execute(
+                "INSERT INTO content_blobs (hash, content) VALUES (?, ?)",
+                (text.encode(), text)).lastrowid
+        references += 1
+        stored = f"\x1eqmt-blob:{entries[text]}"
+    elif text.startswith("\x1e"):
+        stored = "\x1e" + text
+    else:
+        continue
+    data["data"]["content"][0]["text"] = stored
+    shared.execute("UPDATE message_parts SET content_json = ? WHERE id = ?",
+                   (json.dumps(data), part_id))
+shared.commit()
+assert references > len(entries) >= 1, "some entries must be shared"
 PY
 
-run_report() { # <start-iso> <end-iso>
-  sqlite3 -readonly -list -separator , -header "$DB" \
+run_report() { # <start-iso> <end-iso> [database]
+  sqlite3 -readonly -list -separator , -header "${3:-$DB}" \
     ".parameter init" ".parameter set :start '$1'" ".parameter set :end '$2'" \
     ".parameter set :provider 'anthropic'" ".read $REPORT"
 }
@@ -135,6 +173,22 @@ expect "old wording and pre-release success counted together" "3,1,2,0,2,66.67" 
 
 # Repair counts must never be inferred from failures.
 expect_absent "no repair figures derived from failures" "repaired" "$(grep -v -i 'repairs are exported\|repaired/outcome\|a repaired' <<<"$OUT3" | grep -i -v 'repair outcomes')"
+
+# The half-converted copy with shared content reports exactly the same, and
+# neither database (with or without content_blobs) produces an error.
+SHARED="$TMP/shared.db"
+for window in "$DEPLOY_ISO $(iso_plus $((3 * 86400)))" "$DEPLOY_ISO $(iso_plus $((7 * 86400)))" \
+              "$(iso_plus -$((10 * 86400))) $DEPLOY_ISO"; do
+  set -- $window
+  PLAIN_OUT="$(run_report "$1" "$2" "$DB" 2>"$TMP/plain.err")"
+  SHARED_OUT="$(run_report "$1" "$2" "$SHARED" 2>"$TMP/shared.err")"
+  if [ "$PLAIN_OUT" = "$SHARED_OUT" ]; then echo "ok   - shared content reports like plain text [$1, $2)"; else
+    echo "FAIL - shared content differs [$1, $2)"; diff <(echo "$PLAIN_OUT") <(echo "$SHARED_OUT") || true
+    FAILS=$((FAILS + 1)); fi
+  if [ -s "$TMP/plain.err" ] || [ -s "$TMP/shared.err" ]; then
+    echo "FAIL - errors: $(cat "$TMP/plain.err" "$TMP/shared.err")"; FAILS=$((FAILS + 1)); else
+    echo "ok   - no errors with and without content_blobs [$1, $2)"; fi
+done
 
 if [ "$FAILS" -ne 0 ]; then echo "$FAILS check(s) failed"; echo "$OUT3"; exit 1; fi
 echo "all checks passed"

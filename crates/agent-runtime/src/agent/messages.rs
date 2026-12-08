@@ -361,6 +361,18 @@ pub struct ExtNotification {
 /// NOT serializable — local lifecycle only.
 pub struct Shutdown;
 
+/// Stop this session actor for a permanent delete, like [`Shutdown`], and
+/// hand back the tasks of its runs: the caller waits for them (they are
+/// cancelled by the stop) before deleting the session's journal, so no run
+/// writes after the delete.
+///
+/// NOT serializable — local lifecycle only.
+pub struct ShutdownForDelete;
+
+/// Reply of [`ShutdownForDelete`]: the run tasks still running.
+#[derive(kameo::Reply)]
+pub struct RunTasks(pub Vec<tokio::task::JoinHandle<()>>);
+
 /// Get this session's runtime (MCP servers and tool state, execution permit,
 /// working directory). A server change runs in the request's task and works on
 /// it directly (design D1).
