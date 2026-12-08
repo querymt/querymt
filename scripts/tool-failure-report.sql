@@ -41,8 +41,10 @@
 -- The script only reads the database: all working tables are TEMP tables.
 -- Run it with `sqlite3 -readonly` from a POSIX shell: tables that only exist
 -- from migration 0045 on (`content_blobs`, `storage_maintenance`) are read
--- through SQL generated after checking that they exist, passed through a
--- temporary file (`$TMPDIR` or /tmp) that is removed again.
+-- through SQL generated after checking that they exist, passed through a file
+-- in a private directory created exclusively under `$TMPDIR` (or /tmp) and
+-- removed again. If that handoff fails the report stops (`.bail on`) before
+-- classifying anything.
 
 .print '== parameters =='
 SELECT :start AS window_start_inclusive,
@@ -58,6 +60,8 @@ DROP TABLE IF EXISTS temp.tfr_raw;
 DROP TABLE IF EXISTS temp.tfr_refs;
 DROP TABLE IF EXISTS temp.tfr_state;
 DROP TABLE IF EXISTS temp.tfr_blobs;
+DROP TABLE IF EXISTS temp.tfr_handoff;
+DROP TABLE IF EXISTS temp.tfr_handoff_check;
 
 -- One read snapshot for the rows, the conversion state and the shared
 -- content, so background conversion cannot change an encoding decision while
@@ -120,12 +124,22 @@ WHERE stored LIKE char(30) || 'qmt-blob:%';
 
 CREATE TEMP TABLE tfr_state (key TEXT PRIMARY KEY, value INTEGER);
 CREATE TEMP TABLE tfr_blobs (id INTEGER PRIMARY KEY, content TEXT);
+CREATE TEMP TABLE tfr_handoff (ok INTEGER);
+CREATE TEMP TABLE tfr_handoff_check (
+    ok INTEGER CONSTRAINT tfr_sql_handoff_failed CHECK (ok = 1));
 
 -- A statement naming a missing table fails when it is prepared, so the reads
 -- of `storage_maintenance` and `content_blobs` are generated only for the
 -- tables that exist. The markers keep the generated SQL intact in any output
 -- mode (-column, -list, -csv, -box, ...); it contains no quotes.
-.once '|sed -n "s/.*@@tfr@@\(.*\)@@tfr@@.*/\1/p" > "${TMPDIR:-/tmp}/qmt-tfr-$PPID.sql"'
+--
+-- Handoff: both shells below are children of this sqlite3 process, so they
+-- name the same directory through $PPID. `mkdir` under `umask 077` creates it
+-- exclusively and private (it fails if anything already has that name), and
+-- the reader uses it only if it is still a directory owned by this user. The
+-- writer appends a sentinel only after the generated statements were written;
+-- the check below stops the report unless the sentinel was read back.
+.once '|d="${TMPDIR:-/tmp}/qmt-tfr-$(id -u)-$PPID"; umask 077; mkdir "$d" && sed -n "s/.*@@tfr@@\(.*\)@@tfr@@.*/\1/p" > "$d/gen.sql" && echo "INSERT INTO temp.tfr_handoff VALUES (1);" >> "$d/gen.sql"'
 SELECT '@@tfr@@' || stmt || '@@tfr@@' AS tfr_guard
 FROM (
     SELECT 1 AS ord,
@@ -139,7 +153,10 @@ FROM (
                   WHERE type = 'table' AND name = 'content_blobs')
 )
 ORDER BY ord;
-.read '|f="${TMPDIR:-/tmp}/qmt-tfr-$PPID.sql"; cat "$f"; rm -f "$f"'
+.read '|d="${TMPDIR:-/tmp}/qmt-tfr-$(id -u)-$PPID"; if [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ]; then cat "$d/gen.sql"; rm -rf "$d"; fi'
+.bail on
+INSERT INTO temp.tfr_handoff_check SELECT COALESCE((SELECT ok FROM temp.tfr_handoff), 0);
+.bail off
 
 -- Plain rows as `content_store::PlainRows` defines them: without
 -- `storage_maintenance` every row is plain; with it, rows in (done, target].

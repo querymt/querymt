@@ -323,29 +323,17 @@ pub async fn dismiss_remote_session(
             .detach_remote_session_attachment(&request.session_id, true)
             .await;
 
-        let store = agent.config.provider.history_store();
-        // Held across the deletion: no sync of this session writes coverage
-        // or rows meanwhile, and no replacement state hydrates half-deleted
-        // storage.
-        let sync_lock = agent
-            .config
-            .event_sink
-            .lock_remote_sync(&request.session_id)
-            .await;
-        store
-            .remove_remote_session_bookmark(&request.session_id)
-            .await
-            .map_err(|e| {
-                Error::internal_error().data(serde_json::json!({"error": e.to_string()}))
-            })?;
-        // The dismissal deleted this node's copy unless a local session has
-        // the same id; only then is the cached sync state stale. When the
-        // check fails, forgetting is the safe choice: it costs a re-hydration.
-        let local = matches!(store.get_session(&request.session_id).await, Ok(Some(_)));
-        if !local {
-            agent.config.event_sink.forget_remote_sync(&sync_lock);
-        }
-        drop(sync_lock);
+        // Under the remote-sync lock, held by one task through the bookmark
+        // transaction and the cache update: the cached sync state is dropped
+        // unless that transaction kept a local session with the same id.
+        crate::session::local_copy::remove_stored_copy(
+            agent.config.event_sink.clone(),
+            agent.config.provider.history_store(),
+            request.session_id.clone(),
+            crate::session::local_copy::StoredCopy::Bookmark,
+        )
+        .await
+        .map_err(|e| Error::internal_error().data(serde_json::json!({"error": e.to_string()})))?;
 
         Ok(RemoteSessionDismissInfo {
             success: true,

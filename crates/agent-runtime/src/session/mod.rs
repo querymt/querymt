@@ -3,6 +3,7 @@ pub use querymt_agent_core::session::{
     domain, domain_schedule, error, lifecycle, location, projection, ranges, repository, store,
 };
 
+pub(crate) mod local_copy;
 pub mod provider;
 pub mod provider_config;
 pub use provider::{SessionHandle, SessionProvider};

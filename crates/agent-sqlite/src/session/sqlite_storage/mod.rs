@@ -107,11 +107,13 @@ pub fn migrate_for_test(conn: &mut Connection) -> Result<(), rusqlite::Error> {
 /// (design D5): the journal (its events, and through them their content links,
 /// cascade from `journal_sessions`), history epoch, remote sync progress,
 /// coverage and epoch, and the profile binding. The caller runs it inside the
-/// transaction that removes the session or the bookmark.
+/// transaction that removes the session or the bookmark. Returns whether any
+/// row was removed.
 pub(crate) fn remove_session_journal_state(
     conn: &Connection,
     public_id: &str,
-) -> Result<(), rusqlite::Error> {
+) -> Result<bool, rusqlite::Error> {
+    let mut removed = 0;
     for sql in [
         "DELETE FROM journal_sessions WHERE public_id = ?1",
         "DELETE FROM event_journal_history_epoch WHERE session_id = ?1",
@@ -120,9 +122,9 @@ pub(crate) fn remove_session_journal_state(
         "DELETE FROM remote_session_epoch WHERE session_id = ?1",
         "DELETE FROM profile_bindings WHERE session_id = ?1",
     ] {
-        conn.execute(sql, [public_id])?;
+        removed += conn.execute(sql, [public_id])?;
     }
-    Ok(())
+    Ok(removed > 0)
 }
 
 /// A unified SQLite storage implementation.
@@ -197,6 +199,35 @@ impl SqliteStorage {
     /// export) that must not alter the existing data.
     pub async fn connect_with_options(path: PathBuf, migrate: bool) -> SessionResult<Self> {
         Self::open(path, migrate, migrate).await
+    }
+
+    /// Opens an existing file database read-only (`SQLITE_OPEN_READ_ONLY`
+    /// and `query_only`), without migrations or the maintenance task, for
+    /// reporting tools. Like `connect_with_options(path, false)`, a database
+    /// whose journal is not re-keyed is refused.
+    pub async fn open_read_only(path: PathBuf) -> SessionResult<Self> {
+        let run_lease_root = querymt_agent_core::run_lease_path::run_lease_root_for_db(&path);
+        let conn = tokio::task::spawn_blocking(move || -> Result<Connection, rusqlite::Error> {
+            let conn = Connection::open_with_flags(
+                &path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
+            conn.execute_batch("PRAGMA query_only = ON;")?;
+            configure_read_cache(&conn, &path)?;
+            migrations::require_rekeyed_journal(&conn)?;
+            Ok(conn)
+        })
+        .await
+        .map_err(|e| SessionError::Other(format!("Failed to spawn blocking task: {}", e)))?
+        .map_err(session_db_error)?;
+        let shared = maintenance::Shared::new();
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+            run_lease_root,
+            maintenance: Arc::new(maintenance::Guard::new(shared)),
+        })
     }
 
     /// Opens a file database with migrations but without the background

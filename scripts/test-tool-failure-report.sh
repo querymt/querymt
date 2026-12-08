@@ -10,8 +10,12 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPORT="$HERE/tool-failure-report.sql"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 DB="$TMP/sessions.db"
+# The reports hand generated SQL over through $TMPDIR: give them a directory of
+# this test, so leftovers are checked there and not in the shared one.
+export TMPDIR="$TMP/tmp"
+mkdir "$TMPDIR"
 
 START_ISO="2026-10-21T00:00:00Z"
 END_ISO="2026-10-28T00:00:00Z"
@@ -189,9 +193,27 @@ OUT_SHARED_ANTHROPIC="$(sqlite3 -readonly -list -separator , -header "$SHARED" "
   ".parameter set :start '$START_ISO'" ".parameter set :end '$END_ISO'" \
   ".parameter set :provider 'anthropic'" ".read $REPORT")"
 expect "the rest of the fixture is unchanged by the content store" "9,2,6,1,5,66.67" "$OUT_SHARED_ANTHROPIC"
-ls "${TMPDIR:-/tmp}"/qmt-tfr-*.sql >/dev/null 2>&1 \
-  && { echo "FAIL - the generated SQL file was left behind"; FAILS=$((FAILS + 1)); } \
-  || echo "ok   - generated SQL file removed"
+[ -z "$(ls -A "$TMPDIR")" ] \
+  && echo "ok   - generated SQL handoff removed" \
+  || { echo "FAIL - the generated SQL handoff was left behind: $(ls -A "$TMPDIR")"; FAILS=$((FAILS + 1)); }
+
+# A failed handoff (here: the directory cannot be created) stops the report
+# before it classifies anything.
+if [ "$(id -u)" != 0 ]; then
+  chmod a-w "$TMPDIR"
+  set +e
+  HANDOFF_OUT="$(run_report anthropic 2>"$TMP/handoff.err")"
+  HANDOFF_STATUS=$?
+  set -e
+  chmod u+w "$TMPDIR"
+  if [ "$HANDOFF_STATUS" -ne 0 ] && grep -q tfr_sql_handoff_failed "$TMP/handoff.err" \
+    && ! grep -q '== summary ==' <<<"$HANDOFF_OUT"; then
+    echo "ok   - failed handoff stops the report"
+  else
+    echo "FAIL - failed handoff: status $HANDOFF_STATUS, $(cat "$TMP/handoff.err")"
+    FAILS=$((FAILS + 1))
+  fi
+fi
 
 if [ "$FAILS" -ne 0 ]; then echo "$FAILS check(s) failed"; echo "$OUT"; exit 1; fi
 echo "all checks passed"

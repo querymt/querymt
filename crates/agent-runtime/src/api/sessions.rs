@@ -1530,23 +1530,15 @@ impl AgentSessions {
         // new actor until the row is deleted; it does not affect other
         // sessions or session creation.
         let delete_guard = self.agent.terminate_for_delete(&session_id).await;
-        // Held across the deletion: a running remote sync of this session
-        // finishes its chunk first and writes nothing afterwards, and a new
-        // sync state hydrates only once the copy is gone.
-        let sync_lock = self
-            .agent
-            .config
-            .event_sink
-            .lock_remote_sync(&session_id)
-            .await;
-        // Remove the durable remote bookmark first: if that fails, return
-        // early with the session row intact instead of deleting the row and
-        // leaving a dangling bookmark behind.
-        store.remove_remote_session_bookmark(&session_id).await?;
-        store.delete_session(&session_id).await?;
-        // The stored copy is gone; cached remote coverage must not outlive it.
-        self.agent.config.event_sink.forget_remote_sync(&sync_lock);
-        drop(sync_lock);
+        // Bookmark, then session, under the remote-sync lock; the cached sync
+        // state and the stream position of a removed copy are dropped with it.
+        crate::session::local_copy::remove_stored_copy(
+            self.agent.config.event_sink.clone(),
+            store.clone(),
+            session_id.clone(),
+            crate::session::local_copy::StoredCopy::Session,
+        )
+        .await?;
         self.agent.config.remove_run_lease_file(&session_id);
         self.agent.discard_session_todos(&session_id).await;
         drop(delete_guard);

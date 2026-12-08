@@ -783,9 +783,13 @@ pub trait SessionStore: Send + Sync {
     /// node's data is not changed; attaching the session again transfers its
     /// history again, and if the owner is gone the removed copy cannot be
     /// recovered. A failure leaves the bookmark and all events in place.
+    /// Returns what the transaction did to this node's copy.
     ///
     /// Known gap: a remote sync already in flight when the bookmark is removed
     /// can still write afterwards and recreate the local journal and sync
     /// cursor for the id.
-    async fn remove_remote_session_bookmark(&self, session_id: &str) -> SessionResult<()>;
+    async fn remove_remote_session_bookmark(
+        &self,
+        session_id: &str,
+    ) -> SessionResult<RemoteCopyRemoval>;
 }

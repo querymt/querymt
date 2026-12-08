@@ -7,8 +7,9 @@
 //!
 //! Sections 1-5 read the file through a raw read-only connection (`PRAGMA
 //! query_only = ON`), without migrations or schema checks, so any journal
-//! shape can be measured as it is. Section 6 opens the storage (still without
-//! migrations) only when the database already has a content store. Run it on
+//! shape can be measured as it is. Section 6 opens the storage read-only
+//! (without migrations) only when the database already has a content store;
+//! a failure there fails the report like one in sections 1-5. Run it on
 //! a copy (`sqlite3 -readonly sessions.db ".backup copy.db"`) when the
 //! original is in use. It prints:
 //!
@@ -413,41 +414,40 @@ fn section_duplicated(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 /// Section 6: the content store, when the database has one. Only such a
-/// database (migration `0045` or later) is opened as storage.
-async fn section_content_store(path: PathBuf, has_store: bool) {
+/// database (migration `0045` or later) is opened as storage, read-only.
+/// A database without a store is skipped; any other failure is returned.
+async fn section_content_store(path: PathBuf, has_store: bool) -> Result<(), String> {
     println!("\n== 6. Shared content ==");
     if !has_store {
         println!("  no content store (database not upgraded yet)");
-        return;
+        return Ok(());
     }
-    let storage = match SqliteStorage::connect_with_options(path, false).await {
-        Ok(storage) => storage,
-        Err(err) => {
-            println!("  cannot open the content store: {err}");
-            return;
+    let storage = SqliteStorage::open_read_only(path)
+        .await
+        .map_err(|err| format!("cannot open the content store: {err}"))?;
+    let stats = storage
+        .content_store_stats()
+        .await
+        .map_err(|err| format!("content store statistics failed: {err}"))?;
+    println!(
+        "  entries {:>10}  bytes {:>14}  references {:>10}",
+        stats.entries,
+        mib(stats.bytes as i64),
+        stats.references
+    );
+    let problems = storage
+        .verify_content_store()
+        .await
+        .map_err(|err| format!("content store verification failed: {err}"))?;
+    if problems.is_empty() {
+        println!("  verify: ok");
+    } else {
+        println!("  verify: {} problems", problems.len());
+        for problem in problems.iter().take(20) {
+            println!("    {problem}");
         }
-    };
-    match storage.content_store_stats().await {
-        Ok(stats) => {
-            println!(
-                "  entries {:>10}  bytes {:>14}  references {:>10}",
-                stats.entries,
-                mib(stats.bytes as i64),
-                stats.references
-            );
-            match storage.verify_content_store().await {
-                Ok(problems) if problems.is_empty() => println!("  verify: ok"),
-                Ok(problems) => {
-                    println!("  verify: {} problems", problems.len());
-                    for problem in problems.iter().take(20) {
-                        println!("    {problem}");
-                    }
-                }
-                Err(err) => println!("  verify failed: {err}"),
-            }
-        }
-        Err(err) => println!("  content store statistics failed: {err}"),
     }
+    Ok(())
 }
 
 #[tokio::main]
@@ -492,7 +492,12 @@ async fn main() {
     })
     .await;
     match result {
-        Ok(Ok(has_store)) => section_content_store(path, has_store).await,
+        Ok(Ok(has_store)) => {
+            if let Err(err) = section_content_store(path, has_store).await {
+                eprintln!("report failed: {err}");
+                std::process::exit(1);
+            }
+        }
         Ok(Err(err)) => {
             eprintln!("report failed: {err}");
             std::process::exit(1);

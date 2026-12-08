@@ -374,10 +374,11 @@ pub(super) fn step(
     if last.is_none_or(|at| at.elapsed() >= OPTIMIZE_EVERY) {
         // 0x10000: check every table, not only those this connection has
         // queried since it opened; 0x02: analyze the tables whose row count
-        // changed enough. A plain `optimize` leaves the statistics of a
-        // table that grew tenfold in place when this connection did not
-        // touch it.
-        conn.execute_batch("PRAGMA optimize=0x10002")?;
+        // changed enough; 0x10: keep SQLite's default analysis row limit, so
+        // the run stays short while it holds the storage connection. A plain
+        // `optimize` leaves the statistics of a table that grew tenfold in
+        // place when this connection did not touch it.
+        conn.execute_batch("PRAGMA optimize=0x10012")?;
         *last = Some(Instant::now());
     }
     Ok(MaintenanceState::Idle)

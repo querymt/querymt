@@ -142,6 +142,9 @@ struct PendingWrite {
     event: NewDurableEvent,
     parent: Option<tracing::Span>,
     reply: Option<oneshot::Sender<SessionResult<DurableEvent>>>,
+    /// Ephemeral events numbered right before `seq` (same `relative` rule),
+    /// published only when this write persists and skipped when it fails.
+    announced: Vec<EphemeralEvent>,
 }
 
 /// Emit handle and ordering authority for one session.
@@ -291,7 +294,7 @@ impl SessionEventStream {
     /// durable events are published); durable events are queued to the writer.
     pub fn emit(&self, kind: AgentEventKind) {
         match classify_durability(&kind) {
-            Durability::Durable => self.enqueue(kind, EventOrigin::Local, None, None),
+            Durability::Durable => self.enqueue(kind, EventOrigin::Local, None, None, Vec::new()),
             Durability::Ephemeral => self.emit_ephemeral(kind),
         }
     }
@@ -309,7 +312,23 @@ impl SessionEventStream {
         source_node: Option<String>,
     ) -> SessionResult<DurableEvent> {
         let (reply, receive) = oneshot::channel();
-        self.enqueue(kind, origin, source_node, Some(reply));
+        self.enqueue(kind, origin, source_node, Some(reply), Vec::new());
+        receive.await.map_err(|_| {
+            SessionError::Other("event writer stopped before persisting the event".into())
+        })?
+    }
+
+    /// Like [`Self::emit_persisted`], with ephemeral events that announce the
+    /// durable one. They take the numbers right before it, so clients see them
+    /// first, but are published only once the durable event is persisted; when
+    /// its write fails they are never published.
+    pub async fn emit_persisted_announced(
+        &self,
+        announced: Vec<AgentEventKind>,
+        kind: AgentEventKind,
+    ) -> SessionResult<DurableEvent> {
+        let (reply, receive) = oneshot::channel();
+        self.enqueue(kind, EventOrigin::Local, None, Some(reply), announced);
         receive.await.map_err(|_| {
             SessionError::Other("event writer stopped before persisting the event".into())
         })?
@@ -367,14 +386,31 @@ impl SessionEventStream {
         origin: EventOrigin,
         source_node: Option<String>,
         reply: Option<oneshot::Sender<SessionResult<DurableEvent>>>,
+        announced: Vec<AgentEventKind>,
     ) {
         let parent = (origin == EventOrigin::Local && EventFanout::is_delegation_event(&kind))
             .then(tracing::Span::current);
 
-        // Assign the number and enqueue under one lock so the writer queue is
+        // Assign the numbers and enqueue under one lock so the writer queue is
         // in sequence order.
         let mut state = self.shared.state.lock();
         let relative = state.base.is_none();
+        let timestamp = time::OffsetDateTime::now_utc().unix_timestamp();
+        let announced: Vec<EphemeralEvent> = announced
+            .into_iter()
+            .map(|kind| {
+                let seq = state.next_seq;
+                state.next_seq += 1;
+                EphemeralEvent {
+                    session_id: self.shared.session_id.clone(),
+                    session_seq: seq,
+                    timestamp,
+                    origin: EventOrigin::Local,
+                    source_node: None,
+                    kind,
+                }
+            })
+            .collect();
         let seq = state.next_seq;
         state.next_seq += 1;
         let write = PendingWrite {
@@ -391,11 +427,15 @@ impl SessionEventStream {
             },
             parent,
             reply,
+            announced,
         };
         if let Err(mpsc::error::SendError(WriterMsg::Write(write))) =
             self.writer.send(WriterMsg::Write(write))
         {
             // Writer task is gone: do not wedge later events behind this one.
+            for event in &write.announced {
+                state.complete(event.session_seq, Slot::Skip, &self.shared.fanout);
+            }
             state.complete(seq, Slot::Skip, &self.shared.fanout);
             if let Some(reply) = write.reply {
                 let _ = reply.send(Err(SessionError::Other(
@@ -496,6 +536,9 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
                     if write.relative {
                         write.seq += base;
                         write.event.session_seq = Some(write.seq);
+                        for event in &mut write.announced {
+                            event.session_seq += base;
+                        }
                     }
                     queue.push(write);
                 }
@@ -516,7 +559,7 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
         let mut pending = Vec::with_capacity(queue.len());
         for write in queue.drain(..) {
             events.push(write.event);
-            pending.push((write.seq, write.parent, write.reply));
+            pending.push((write.seq, write.parent, write.reply, write.announced));
         }
 
         let mut results = shared
@@ -528,7 +571,7 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
         let mut outcomes = Vec::with_capacity(pending.len());
         {
             let mut state = shared.state.lock();
-            for (seq, parent, reply) in pending {
+            for (seq, parent, reply, announced) in pending {
                 let result = results.next().unwrap_or_else(|| {
                     Err(SessionError::Other(
                         "journal returned fewer results than events".into(),
@@ -536,6 +579,13 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
                 });
                 match result {
                     Ok(persisted) => {
+                        for event in announced {
+                            state.complete(
+                                event.session_seq,
+                                Slot::Publish(Box::new((EventEnvelope::Ephemeral(event), None))),
+                                &shared.fanout,
+                            );
+                        }
                         // Only a caller awaiting the event needs its own copy;
                         // a fire-and-forget emit hands the event to the fanout.
                         let reply = reply.map(|reply| (reply, persisted.clone()));
@@ -554,6 +604,9 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
                             shared.session_id,
                             err
                         );
+                        for event in announced {
+                            state.complete(event.session_seq, Slot::Skip, &shared.fanout);
+                        }
                         state.complete(seq, Slot::Skip, &shared.fanout);
                         if let Some(reply) = reply {
                             outcomes.push((reply, Err(err)));
@@ -936,15 +989,27 @@ mod tests {
         let mut rx = fanout.subscribe();
         let stream = SessionEventStream::new("s-fail", journal, fanout);
 
-        let first = stream.emit_persisted(stored(1)).await;
+        // The announcement of a failed write (seq 1) is never published.
+        let first = stream
+            .emit_persisted_announced(vec![delta(0)], stored(1))
+            .await;
         assert!(first.is_err());
         stream.emit(delta(2));
-        let second = stream.emit_persisted(stored(3)).await.unwrap();
-        assert_eq!(second.session_seq, 3);
+        // A persisted write publishes its announcement right before it.
+        let second = stream
+            .emit_persisted_announced(vec![delta(5)], stored(3))
+            .await
+            .unwrap();
+        assert_eq!(second.session_seq, 5);
 
-        let a = rx.recv().await.unwrap();
-        let b = rx.recv().await.unwrap();
-        assert_eq!((a.session_seq(), b.session_seq()), (2, 3));
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let envelope = rx.recv().await.unwrap();
+            seen.push((envelope.session_seq(), message_id(&envelope)));
+        }
+        assert_eq!(seen, vec![(3, 2), (4, 5), (5, 3)]);
+        assert!(rx.try_recv().is_err(), "nothing else is published");
+        assert!(stream.is_idle());
     }
 
     /// Journal double whose first read of the highest number fails.

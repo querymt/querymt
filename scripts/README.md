@@ -33,11 +33,17 @@ The window applies to the timestamp of the assistant message that made the call.
 Sections printed: parameters, summary, by tool, failures by tool and cause, repeated
 failures, and repair outcomes (see below).
 
-The report needs a POSIX shell (`sh`, `sed`): the reads of `content_blobs` and
+The report needs a POSIX shell (`sh`, `sed`, `id`): the reads of `content_blobs` and
 `storage_maintenance`, which only exist from migration 0045 on, are generated after
-checking that the tables exist and passed through a temporary file in `$TMPDIR` (or
-`/tmp`) that is removed again. Rows the background conversion has not reached yet are
-read as stored, and all reads share one snapshot.
+checking that the tables exist and passed through a file in a private directory
+(`qmt-tfr-<uid>-<pid>` under `$TMPDIR`, or `/tmp`). The directory is created
+exclusively with mode 0700, so another user cannot pre-create or replace it, is read
+only while it is still a directory owned by you, and is removed again. Writing the
+generated statements ends with a sentinel; if it is not read back (the directory
+existed already, a write or the read failed) the report stops with
+`CHECK constraint failed: tfr_sql_handoff_failed` before classifying anything. The
+report turns `.bail` off again afterwards. Rows the background conversion has not
+reached yet are read as stored, and all reads share one snapshot.
 
 `scripts/test-tool-failure-report.sh` checks the report against a small fixture
 database (window boundaries, duplicate call IDs, calls stored in `output` parts, calls

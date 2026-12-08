@@ -28,8 +28,9 @@ use querymt_agent_core::session::repository::{
     ProgressRepository, SessionRepository, TaskRepository,
 };
 use querymt_agent_core::session::store::{
-    CustomModel, DelegateAssignmentWrite, DelegateAssignments, LLMConfig, RemoteSessionBookmark,
-    Session, SessionExecutionConfig, SessionStore, TaskPatch, extract_llm_config_values,
+    CustomModel, DelegateAssignmentWrite, DelegateAssignments, LLMConfig, RemoteCopyRemoval,
+    RemoteSessionBookmark, Session, SessionExecutionConfig, SessionStore, TaskPatch,
+    extract_llm_config_values,
 };
 use querymt_agent_core::session_control::{SessionControlState, SessionModelBinding};
 use std::collections::{HashMap, HashSet};
@@ -3081,7 +3082,10 @@ impl SessionStore for SqliteStorage {
         .await
     }
 
-    async fn remove_remote_session_bookmark(&self, session_id: &str) -> SessionResult<()> {
+    async fn remove_remote_session_bookmark(
+        &self,
+        session_id: &str,
+    ) -> SessionResult<RemoteCopyRemoval> {
         let sid = session_id.to_string();
         // One transaction: the bookmark and, unless a local session has this
         // id, this node's copy of the session (journal and per-session rows).
@@ -3090,7 +3094,7 @@ impl SessionStore for SqliteStorage {
             .run_blocking(move |conn| {
                 let tx =
                     conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                tx.execute(
+                let bookmark = tx.execute(
                     "DELETE FROM remote_session_bookmarks WHERE session_id = ?1",
                     params![sid],
                 )?;
@@ -3099,11 +3103,15 @@ impl SessionStore for SqliteStorage {
                     params![sid],
                     |row| row.get(0),
                 )?;
-                if !local {
-                    super::remove_session_journal_state(&tx, &sid)?;
-                }
+                let outcome = if local {
+                    RemoteCopyRemoval::LocalSessionKept
+                } else if super::remove_session_journal_state(&tx, &sid)? || bookmark > 0 {
+                    RemoteCopyRemoval::Removed
+                } else {
+                    RemoteCopyRemoval::NothingStored
+                };
                 tx.commit()?;
-                Ok(())
+                Ok(outcome)
             })
             .await;
         self.wake_maintenance();

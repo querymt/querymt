@@ -94,7 +94,7 @@
 ## DEV-11: `PRAGMA optimize` waits an hour after open and checks every table; the session list does not depend on statistics
 - Ref: design D7 (step 4), D8 (session list)
 - Planned: `PRAGMA optimize` at most once an hour, the first on the first idle step.
-- Implemented: the first run is one hour after the storage opened, and the pragma is `PRAGMA optimize=0x10002`. The session list query reads the parent's public id and the first intent with scalar subqueries instead of joins, and the fork count with `INDEXED BY idx_sessions_parent`.
+- Implemented: the first run is on an eligible maintenance step no earlier than one hour after the storage opened, and the pragma is `PRAGMA optimize=0x10012` (every table, with SQLite's default analysis row limit kept, so a run stays short while it holds the storage connection). The session list query reads the parent's public id and the first intent with scalar subqueries instead of joins, and the fork count with `INDEXED BY idx_sessions_parent`.
 - Why: on a new database the first idle step ran right after the first rows were written, and recorded `sessions` as one row. SQLite then planned the session list with a scan of `sessions` per listed session for the parent join and the fork count: `session_list_view` at 500 sessions took 11.7 ms instead of 0.82 ms in 3 of 9 runs, depending on whether the step ran before the benchmark seeded its sessions. A plain `optimize` does not analyze a table the connection has not queried, so the stale statistics stayed. With the rewritten query the plan is the same with stale, fresh or no statistics (0.83 ms with the stale statistics, same rows).
 - Contradicts a requirement or design decision: no
 - Status: proposed

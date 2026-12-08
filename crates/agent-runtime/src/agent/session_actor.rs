@@ -4722,20 +4722,22 @@ async fn execute_prompt_inner_unboxed(
         return Err(AgentError::Internal(e.to_string()));
     }
 
-    for block in &req.prompt {
-        config.emit_event(
-            &session_id,
-            AgentEventKind::UserPromptBlock {
-                slash_command: slash_record.clone(),
-                message_id: message_id.clone(),
-                client_prompt_id: client_prompt_id.clone(),
-                block: block.clone(),
-            },
-        );
-    }
+    // The blocks reach clients only once `PromptReceived` is stored, so a
+    // prompt rolled back below is never shown.
+    let blocks = req
+        .prompt
+        .iter()
+        .map(|block| AgentEventKind::UserPromptBlock {
+            slash_command: slash_record.clone(),
+            message_id: message_id.clone(),
+            client_prompt_id: client_prompt_id.clone(),
+            block: block.clone(),
+        })
+        .collect();
     if let Err(error) = config
-        .emit_event_persisted(
+        .emit_event_persisted_announced(
             &session_id,
+            blocks,
             AgentEventKind::PromptReceived {
                 slash_command: slash_record.clone(),
                 content: display_content.clone(),

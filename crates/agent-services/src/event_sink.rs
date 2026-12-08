@@ -92,6 +92,29 @@ impl EventSink {
         self.remote_syncs.forget_locked(lock);
     }
 
+    /// Everything [`Self::forget_remote_sync`] drops, plus the session's
+    /// ordered-stream position, for a session whose stored copy was
+    /// permanently deleted (under `lock`). A later session with the same id
+    /// (an import) then numbers its events from 1 again. Not for unloading:
+    /// [`Self::retire_session_stream`] keeps the tip of a session that still
+    /// exists. A stream that is still busy or held elsewhere is left alone.
+    pub fn forget_deleted_session(&self, lock: &crate::session::remote_sync::RemoteSyncLock) {
+        self.forget_remote_sync(lock);
+        let session_id = lock.session_id();
+        let mut registry = self.streams.lock();
+        registry.retired_tips.remove(session_id);
+        let idle = registry
+            .live
+            .get(session_id)
+            .is_some_and(|stream| stream.is_idle() && Arc::strong_count(stream) == 1);
+        if idle {
+            registry.live.remove(session_id);
+        }
+        if !registry.live.contains_key(session_id) {
+            self.accounting.lock().remove(session_id);
+        }
+    }
+
     /// The session's shared accounting projection, hydrated from the journal
     /// on first use. Concurrent callers share one hydration.
     pub async fn session_accounting(
@@ -470,6 +493,42 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(next.session_seq, 3, "ephemeral number 2 is not reused");
+    }
+
+    #[tokio::test]
+    async fn deleted_session_restarts_numbering_but_unload_does_not() {
+        use querymt_agent_core::session::store::SessionStore as _;
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let sink = EventSink::new(storage.event_journal(), Arc::new(EventFanout::new()));
+        let delta = || AgentEventKind::AssistantContentDelta {
+            content: "t".into(),
+            message_id: "m1".into(),
+        };
+        sink.emit_durable("s1", AgentEventKind::SessionCreated)
+            .await
+            .unwrap();
+        sink.emit_ephemeral("s1", delta());
+
+        // Unloading keeps the tip, ephemeral numbers included.
+        assert!(sink.retire_session_stream("s1").await);
+        let next = sink
+            .emit_durable("s1", AgentEventKind::Cancelled)
+            .await
+            .unwrap();
+        assert_eq!(next.session_seq, 3);
+        sink.emit_ephemeral("s1", delta());
+        assert!(sink.retire_session_stream("s1").await);
+
+        // A permanent delete: the stored copy goes, then the position.
+        let lock = sink.lock_remote_sync("s1").await;
+        storage.remove_remote_session_bookmark("s1").await.unwrap();
+        sink.forget_deleted_session(&lock);
+        drop(lock);
+        let imported = sink
+            .emit_durable("s1", AgentEventKind::SessionCreated)
+            .await
+            .unwrap();
+        assert_eq!(imported.session_seq, 1, "a same-id session starts at 1");
     }
 
     #[tokio::test]

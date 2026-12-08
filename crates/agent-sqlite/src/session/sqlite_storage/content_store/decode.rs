@@ -20,8 +20,10 @@
 //! The fallback check counts strings. Every string that starts with `U+001E`
 //! appears in the stored text as `"\u001e` (serde_json writes the control
 //! character as that escape, and SQLite's `json_set` keeps escapes as they
-//! are); [`scan`] counts that pattern, which also matches the rare `\"`
-//! followed by `U+001E` inside a string. The decoder counts the strings it
+//! are); [`scan`] counts that pattern where its quote opens a string, and
+//! skips it where the quote is escaped (`\"` followed by `U+001E` inside a
+//! string, the quote preceded by an odd number of backslashes). The decoder
+//! counts the strings it
 //! resolved or unescaped. When the two counts differ, some string that starts
 //! with `U+001E` was in a position the decoder passed through (a protected
 //! member, a field the target ignores, a map key, ...), and the row takes the
@@ -51,10 +53,22 @@ const ESCAPED_OPEN: &str = "\"\\u001e";
 /// its blob when it exists.
 pub(super) fn scan(text: &str, uses: &mut HashMap<i64, usize>) -> usize {
     let mut count = 0;
-    let mut rest = text;
-    while let Some(at) = rest.find(ESCAPED_OPEN) {
+    let mut from = 0;
+    while let Some(found) = text[from..].find(ESCAPED_OPEN) {
+        let at = from + found;
+        from = at + ESCAPED_OPEN.len();
+        // A quote after an odd number of backslashes is an escaped quote
+        // inside a string, not the opening of one.
+        let backslashes = text.as_bytes()[..at]
+            .iter()
+            .rev()
+            .take_while(|&&byte| byte == b'\\')
+            .count();
+        if backslashes % 2 == 1 {
+            continue;
+        }
         count += 1;
-        rest = &rest[at + ESCAPED_OPEN.len()..];
+        let rest = &text[from..];
         let digits = rest
             .strip_prefix(&BLOB_PREFIX[ESC.len_utf8()..])
             .or_else(|| rest.strip_prefix(&JSON_PREFIX[ESC.len_utf8()..]));
@@ -654,5 +668,26 @@ impl<'de, A: VariantAccess<'de>> VariantAccess<'de> for WrapVariant<'_, A> {
             ),
             None => self.access.struct_variant(fields, visitor),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_counts_only_opening_quotes() {
+        let mut uses = HashMap::new();
+        // A reference, an escaped short text, and inside a short literal an
+        // escaped quote followed by a reference look-alike.
+        let text = r#"{"a":"\u001eqmt-blob:7","b":"\u001e\u001eshort","c":"x\"\u001eqmt-blob:9"}"#;
+        assert_eq!(scan(text, &mut uses), 2);
+        assert_eq!(uses, HashMap::from([(7, 1)]));
+
+        // An escaped backslash before a quote leaves the quote unescaped.
+        let mut uses = HashMap::new();
+        let text = r#"["x\\","\u001eqmt-json:3"]"#;
+        assert_eq!(scan(text, &mut uses), 1);
+        assert_eq!(uses, HashMap::from([(3, 1)]));
     }
 }

@@ -241,7 +241,10 @@ impl SessionRepository for SqliteSessionRepository {
                 if affected == 0 {
                     return Ok(false);
                 }
-                crate::session::sqlite_storage::remove_session_journal_state(&tx, &id_for_delete)?;
+                let _ = crate::session::sqlite_storage::remove_session_journal_state(
+                    &tx,
+                    &id_for_delete,
+                )?;
                 tx.commit()?;
                 Ok(true)
             })

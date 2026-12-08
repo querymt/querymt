@@ -4373,8 +4373,10 @@ async fn blocked_journal_batch_bounds_its_lock_wait() {
     let started = std::time::Instant::now();
     let results = journal.append_durable_batch(&batch).await;
     let elapsed = started.elapsed();
-    // Per-event waits would take 21 timeouts (2.1 s).
-    assert!(elapsed < timeout * 8, "waited {elapsed:?}");
+    // Two timeouts (0.2 s) expected; per-event waits would take 21 (2.1 s).
+    // The bound leaves room for scheduling stalls on loaded CI runners and
+    // stays below the per-event regression.
+    assert!(elapsed < timeout * 15, "waited {elapsed:?}");
     assert_eq!(results.len(), 20);
     for result in &results {
         let err = result.as_ref().unwrap_err();
@@ -4389,7 +4391,47 @@ async fn blocked_journal_batch_bounds_its_lock_wait() {
         .pragma_query_value(None, "busy_timeout", |row| row.get(0))
         .unwrap();
     assert_eq!(restored, 100);
-    assert!(journal.append_durable_batch(&batch).await[0].is_ok());
+    // Unblocked, the same batch persists every event at its requested number.
+    let stored: Vec<i64> = journal
+        .append_durable_batch(&batch)
+        .await
+        .into_iter()
+        .map(|result| result.unwrap().session_seq)
+        .collect();
+    assert_eq!(stored, (1..=20).collect::<Vec<i64>>());
+}
+
+/// A read-only open reads the content store and refuses writes.
+#[tokio::test]
+async fn read_only_storage_reads_the_content_store_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sessions.db");
+    let storage = SqliteStorage::connect_without_maintenance_task(path.clone())
+        .await
+        .unwrap();
+    let session = storage
+        .create_session(None, None, None, None)
+        .await
+        .unwrap();
+    drop(storage);
+
+    let read_only = SqliteStorage::open_read_only(path).await.unwrap();
+    read_only.content_store_stats().await.unwrap();
+    assert!(read_only.verify_content_store().await.unwrap().is_empty());
+    assert!(
+        read_only
+            .get_session(&session.public_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        read_only
+            .create_session(None, None, None, None)
+            .await
+            .is_err(),
+        "a read-only storage writes nothing"
+    );
 }
 
 #[tokio::test]
@@ -10002,7 +10044,15 @@ mod session_deletion {
         attached_remote(&storage, "rem", 100).await;
         let other = session_with_events(&storage, 2).await;
 
-        storage.remove_remote_session_bookmark("rem").await.unwrap();
+        assert_eq!(
+            storage.remove_remote_session_bookmark("rem").await.unwrap(),
+            querymt_agent_core::session::store::RemoteCopyRemoval::Removed
+        );
+        assert_eq!(
+            storage.remove_remote_session_bookmark("rem").await.unwrap(),
+            querymt_agent_core::session::store::RemoteCopyRemoval::NothingStored,
+            "nothing is left to remove"
+        );
 
         assert!(
             storage
@@ -10095,7 +10145,10 @@ mod session_deletion {
             .unwrap();
         let before = storage.get_history(&id).await.unwrap();
 
-        storage.remove_remote_session_bookmark(&id).await.unwrap();
+        assert_eq!(
+            storage.remove_remote_session_bookmark(&id).await.unwrap(),
+            querymt_agent_core::session::store::RemoteCopyRemoval::LocalSessionKept
+        );
 
         assert!(
             storage

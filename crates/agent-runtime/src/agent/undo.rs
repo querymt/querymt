@@ -865,44 +865,51 @@ pub(crate) async fn cleanup_revert_on_prompt(
         stream.flush().await;
     }
     let mut todo_rewind = None;
-    if let Ok(events) = event_journal
+    match event_journal
         .load_session_stream(session_id, None, None)
         .await
     {
-        let frontier_seq = events.iter().find_map(|e| {
-            if let AgentEventKind::PromptReceived {
-                message_id: Some(ref mid),
-                ..
-            } = e.kind
-                && mid == &frontier_message_id
-            {
-                return Some(e.stream_seq);
-            }
-            None
-        });
-        // The new run's own start marks where the undone range ends. When it
-        // is not (yet) journaled there is nothing of the new run to protect.
-        let run_start_seq = current_run_id.and_then(|run_id| {
-            events.iter().find_map(|e| match &e.kind {
-                AgentEventKind::RunStarted { run_id: rid, .. }
-                    if rid == run_id && e.origin == EventOrigin::Local =>
+        Err(e) => warn!(
+            "Failed to load the event journal to prune it after deleting {} messages: {}",
+            deleted, e
+        ),
+        Ok(events) => {
+            let frontier_seq = events.iter().find_map(|e| {
+                if let AgentEventKind::PromptReceived {
+                    message_id: Some(ref mid),
+                    ..
+                } = e.kind
+                    && mid == &frontier_message_id
                 {
-                    Some(e.stream_seq)
+                    return Some(e.stream_seq);
                 }
-                _ => None,
-            })
-        });
+                None
+            });
+            // The new run's own start marks where the undone range ends. When it
+            // is not (yet) journaled there is nothing of the new run to protect.
+            let run_start_seq = current_run_id.and_then(|run_id| {
+                events.iter().find_map(|e| match &e.kind {
+                    AgentEventKind::RunStarted { run_id: rid, .. }
+                        if rid == run_id && e.origin == EventOrigin::Local =>
+                    {
+                        Some(e.stream_seq)
+                    }
+                    _ => None,
+                })
+            });
 
-        if let Some(seq) = frontier_seq.filter(|seq| run_start_seq.is_none_or(|end| *seq < end)) {
-            match event_journal
-                .delete_session_events_range(session_id, seq, run_start_seq)
-                .await
+            if let Some(seq) = frontier_seq.filter(|seq| run_start_seq.is_none_or(|end| *seq < end))
             {
-                Ok(n) => {
-                    span.record("pruned_events", n);
-                    todo_rewind = TodoRewind::of_prune(&events, seq, run_start_seq);
+                match event_journal
+                    .delete_session_events_range(session_id, seq, run_start_seq)
+                    .await
+                {
+                    Ok(n) => {
+                        span.record("pruned_events", n);
+                        todo_rewind = TodoRewind::of_prune(&events, seq, run_start_seq);
+                    }
+                    Err(e) => warn!("Failed to prune event journal: {}", e),
                 }
-                Err(e) => warn!("Failed to prune event journal: {}", e),
             }
         }
     }

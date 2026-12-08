@@ -487,14 +487,18 @@ pub struct RemoteSyncRegistry {
 }
 
 impl RemoteSyncRegistry {
-    /// The apply lock shared by every state of `session_id`, created once
-    /// and kept across [`Self::forget_locked`].
+    /// The apply lock shared by every state of `session_id`, kept across
+    /// [`Self::forget_locked`] while anything still owns it.
+    ///
+    /// Every owner (a state, a waiter of [`Self::lock_session`], a held
+    /// guard) holds a clone of the `Arc`, and clones are only taken under the
+    /// map's mutex. An entry whose map reference is the only one left is
+    /// therefore unowned and is reclaimed here, so the map does not keep one
+    /// entry per deleted session.
     fn session_lock(&self, session_id: &str) -> Arc<AsyncMutex<()>> {
-        self.locks
-            .lock()
-            .entry(session_id.to_string())
-            .or_default()
-            .clone()
+        let mut locks = self.locks.lock();
+        locks.retain(|sid, lock| sid == session_id || Arc::strong_count(lock) > 1);
+        locks.entry(session_id.to_string()).or_default().clone()
     }
 
     pub fn state(
@@ -554,6 +558,13 @@ pub struct RemoteSyncLock {
     _guard: OwnedMutexGuard<()>,
 }
 
+impl RemoteSyncLock {
+    /// The locked session.
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,6 +622,9 @@ mod tests {
         let registry = RemoteSyncRegistry::default();
         let old = registry.state("s1", "node-a", &journal);
         old.hydrate().await.unwrap();
+        // Live-anchored, so only the superseded check keeps `note_live` below
+        // from recording coverage.
+        old.set_live_anchored(true);
 
         // An in-flight application holds the apply lock: the delete waits.
         let apply = old.lock_apply().await;
@@ -651,6 +665,39 @@ mod tests {
             vec![(1, 5)],
             "only the replacement's coverage is stored"
         );
+    }
+
+    #[tokio::test]
+    async fn lock_entries_are_reclaimed_only_when_unowned() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let journal = storage.event_journal();
+        let registry = RemoteSyncRegistry::default();
+        let entries = |registry: &RemoteSyncRegistry| {
+            let mut keys: Vec<String> = registry.locks.lock().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+
+        // A held guard keeps its entry; a forgotten state no longer does.
+        let state = registry.state("gone", "node-a", &journal);
+        let lock = registry.lock_session("gone").await;
+        registry.forget_locked(&lock);
+        drop(state);
+        registry.lock_session("other").await;
+        assert_eq!(entries(&registry), vec!["gone", "other"]);
+
+        // Once the guard drops nothing owns it, and the next lookup reclaims it.
+        drop(lock);
+        let kept = registry.state("kept", "node-a", &journal);
+        assert_eq!(entries(&registry), vec!["kept"]);
+
+        // A live state keeps sharing its mutex with a later lock.
+        let lock = registry.lock_session("kept").await;
+        assert!(
+            kept.apply.try_lock().is_err(),
+            "the state's mutex is the locked one"
+        );
+        drop(lock);
     }
 
     #[tokio::test]

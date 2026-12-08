@@ -50,10 +50,13 @@ pub(super) const SHARE_ALWAYS_BYTES: usize = 1024;
 
 /// Events that carry a projection struct (task, intent, decision,
 /// alternative, progress entry, artifact, delegation). Their text is held
-/// again by its own table, which is not shared, and by no other part or
-/// event, so sharing it below [`SHARE_ALWAYS_BYTES`] saves nothing: each
+/// again by its own table, which is not shared, and can repeat across events
+/// of one projection below [`SHARE_ALWAYS_BYTES`]: `task_created`,
+/// `task_updated` and `task_status_changed` each embed the whole task, so
+/// unchanged text such as `acceptance_criteria` is stored once per event.
+/// The threshold is kept for its measured trade-off (design D4, DEV-10): each
 /// shared string costs a blob row and two link-index entries more than
-/// inline text (design D4), and every read of the event pays for resolving it.
+/// inline text, and every read of the event pays for resolving it.
 const PROJECTION_EVENTS: [&str; 9] = [
     "intent_updated",
     "task_created",
