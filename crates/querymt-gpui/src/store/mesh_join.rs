@@ -319,7 +319,9 @@ impl AgentsStore {
         let local = if trimmed.is_empty() {
             Some(Preview::Idle)
         } else if !looks_like_invite(trimmed) {
-            Some(Preview::Rejected("This is not a QueryMT invite link.".into()))
+            Some(Preview::Rejected(
+                "This is not a QueryMT invite link.".into(),
+            ))
         } else {
             None
         };

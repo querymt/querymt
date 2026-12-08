@@ -132,7 +132,9 @@ impl QmtApp {
                             ))
                             .child(if copied { "Copied" } else { "Copy link" })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy_url.to_string()));
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    copy_url.to_string(),
+                                ));
                                 this.flash_copied("mesh-invite-link".into(), cx);
                             })),
                     ))
@@ -200,12 +202,10 @@ impl QmtApp {
                             .label("Create invite")
                             .map(|b| kit::loading_button(b, "invite-spinner", creating, 12.))
                             .disabled(creating)
-                            .on_click(
-                                cx.listener({
-                                    let agent = agent.to_owned();
-                                    move |this, _, _, cx| this.create_invite(&agent, cx)
-                                }),
-                            ),
+                            .on_click(cx.listener({
+                                let agent = agent.to_owned();
+                                move |this, _, _, cx| this.create_invite(&agent, cx)
+                            })),
                     )),
             )
         };

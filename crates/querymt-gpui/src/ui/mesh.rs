@@ -157,7 +157,9 @@ fn connection_details(mesh: Option<&crate::store::MeshStatus>, p: &Palette, cx: 
                 .flat_map(|m| m.relays.iter().take(3))
                 .map(|(url, ok)| {
                     let ok = *ok;
-                    let host = url.trim_start_matches("https://").trim_end_matches(['/', '.']);
+                    let host = url
+                        .trim_start_matches("https://")
+                        .trim_end_matches(['/', '.']);
                     let state = if ok { "reachable" } else { "unreachable" };
                     h_flex()
                         .debug_selector(|| format!("relay-{host}-{state}"))
@@ -427,49 +429,55 @@ impl QmtApp {
         let (divider, hover) = kit::subtle(p);
         // The meshes this machine joined, each with its menu (`Leave mesh`
         // only when the agent can).
-        let joined_rows = store.joined_meshes(agent).into_iter().map(|(mesh_id, name)| {
-            let row_name = format!("Joined {name}");
-            let menu = can_leave.then(|| {
-                let app = cx.entity().downgrade();
-                let agent = agent.clone();
-                kit::icon_button(
-                    kit::keyed("mesh-menu", mesh_id.clone()),
-                    IconName::Ellipsis,
-                    "Mesh actions",
-                )
-                .debug_selector(|| "mesh-menu".into())
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                    let (app, agent, id, name) =
-                        (app.clone(), agent.clone(), mesh_id.clone(), name.clone());
-                    menu.item(
-                        PopupMenuItem::new("Leave mesh")
-                            .icon(Icon::new(IconName::X))
-                            .danger()
-                            .on_click(move |_, _, cx| {
-                                let _ = app.update(cx, |this, cx| {
-                                    this.mesh_action = Some(MeshAction::Leave {
-                                        agent: agent.to_string(),
-                                        mesh_id: id.clone(),
-                                        name: name.clone(),
-                                    });
-                                    cx.notify();
-                                });
-                            }),
+        let joined_rows = store
+            .joined_meshes(agent)
+            .into_iter()
+            .map(|(mesh_id, name)| {
+                let row_name = format!("Joined {name}");
+                let menu = can_leave.then(|| {
+                    let app = cx.entity().downgrade();
+                    let agent = agent.clone();
+                    kit::icon_button(
+                        kit::keyed("mesh-menu", mesh_id.clone()),
+                        IconName::Ellipsis,
+                        "Mesh actions",
                     )
-                })
+                    .debug_selector(|| "mesh-menu".into())
+                    .dropdown_menu_with_anchor(
+                        Anchor::TopRight,
+                        move |menu, _, _| {
+                            let (app, agent, id, name) =
+                                (app.clone(), agent.clone(), mesh_id.clone(), name.clone());
+                            menu.item(
+                                PopupMenuItem::new("Leave mesh")
+                                    .icon(Icon::new(IconName::X))
+                                    .danger()
+                                    .on_click(move |_, _, cx| {
+                                        let _ = app.update(cx, |this, cx| {
+                                            this.mesh_action = Some(MeshAction::Leave {
+                                                agent: agent.to_string(),
+                                                mesh_id: id.clone(),
+                                                name: name.clone(),
+                                            });
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        },
+                    )
+                });
+                h_flex()
+                    .gap_2()
+                    .px(px(14.4))
+                    .py_1p5()
+                    .border_t_1()
+                    .border_color(divider)
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(kit::icon(IconName::Link, 13., p.muted))
+                    .child(div().flex_1().min_w_0().truncate().child(row_name))
+                    .children(menu)
             });
-            h_flex()
-                .gap_2()
-                .px(px(14.4))
-                .py_1p5()
-                .border_t_1()
-                .border_color(divider)
-                .text_xs()
-                .text_color(p.muted)
-                .child(kit::icon(IconName::Link, 13., p.muted))
-                .child(div().flex_1().min_w_0().truncate().child(row_name))
-                .children(menu)
-        });
         kit::card(p)
             .child(
                 kit::card_row(true, p)
@@ -482,7 +490,9 @@ impl QmtApp {
                             .child(
                                 h_flex()
                                     .gap_2()
-                                    .child(div().text_sm().font_semibold().child(hostname.to_owned()))
+                                    .child(
+                                        div().text_sm().font_semibold().child(hostname.to_owned()),
+                                    )
                                     .child(if enabled {
                                         kit::tone_chip("Online", p.success)
                                     } else {
@@ -592,10 +602,9 @@ impl QmtApp {
                 .id(kit::keyed("invite-row", id.clone()))
                 .when(has_link, |row| {
                     let (agent, id) = (agent.clone(), id.clone());
-                    row.cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.show_invite_link(&agent, &id, cx)
-                        }))
+                    row.cursor_pointer().on_click(
+                        cx.listener(move |this, _, _, cx| this.show_invite_link(&agent, &id, cx)),
+                    )
                 })
                 .child(kit::icon_tile(IconName::Ticket, true, p))
                 .child(
@@ -607,17 +616,21 @@ impl QmtApp {
                         .child(div().text_xs().text_color(p.muted).child(detail)),
                 )
                 .child(
-                    kit::icon_button(kit::keyed("revoke", id.clone()), IconName::Trash, "Revoke invite")
-                        .loading(busy)
-                        .debug_selector(|| format!("revoke-{id}"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.mesh_action = Some(MeshAction::Revoke {
-                                agent: a.to_string(),
-                                invite_id: revoke_id.to_string(),
-                                name: revoke_name.to_string(),
-                            });
-                            cx.notify();
-                        })),
+                    kit::icon_button(
+                        kit::keyed("revoke", id.clone()),
+                        IconName::Trash,
+                        "Revoke invite",
+                    )
+                    .loading(busy)
+                    .debug_selector(|| format!("revoke-{id}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.mesh_action = Some(MeshAction::Revoke {
+                            agent: a.to_string(),
+                            invite_id: revoke_id.to_string(),
+                            name: revoke_name.to_string(),
+                        });
+                        cx.notify();
+                    })),
                 )
         });
         Some(

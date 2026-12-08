@@ -237,7 +237,9 @@ impl SharingPage {
             return handle.clone();
         }
         let handle = cx.focus_handle();
-        self.rows.borrow_mut().insert(peer.to_owned(), handle.clone());
+        self.rows
+            .borrow_mut()
+            .insert(peer.to_owned(), handle.clone());
         handle
     }
 
@@ -923,9 +925,7 @@ impl QmtApp {
                             .text_color(p.muted)
                             // The title is the ID when no name is known.
                             .when(peer.name != short_peer(peer.id), |el| {
-                                el.child(
-                                    div().font_family(mono.clone()).child(short_peer(peer.id)),
-                                )
+                                el.child(div().font_family(mono.clone()).child(short_peer(peer.id)))
                             })
                             .child(kit::copy_button(
                                 kit::keyed("copy-node", peer.id.to_owned()),
@@ -1141,12 +1141,17 @@ impl QmtApp {
                             .child(format!("Could not read sharing: {err}")),
                     )
                     .child(
-                        kit::flat_btn(kit::keyed("sharing-retry", peer.id.to_owned()), true, true, p)
-                            .child("Try again")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.store
-                                    .update(cx, |s, cx| s.load_peer_sharing(&a, &id, cx))
-                            })),
+                        kit::flat_btn(
+                            kit::keyed("sharing-retry", peer.id.to_owned()),
+                            true,
+                            true,
+                            p,
+                        )
+                        .child("Try again")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.store
+                                .update(cx, |s, cx| s.load_peer_sharing(&a, &id, cx))
+                        })),
                     ),
                 None => h_flex()
                     .gap_2()
@@ -2080,9 +2085,10 @@ impl QmtApp {
         let (peer, provider_id) = self.sharing.models_modal.as_ref()?;
         // Without its agent or the peer's access there is nothing to pick
         // from: the dialog is closed, not just hidden.
-        let Some((agent, access)) = store.primary_agent_id().and_then(|agent| {
-            Some((agent, store.peer_sharing(agent, peer)?.access.as_ref()?))
-        }) else {
+        let Some((agent, access)) = store
+            .primary_agent_id()
+            .and_then(|agent| Some((agent, store.peer_sharing(agent, peer)?.access.as_ref()?)))
+        else {
             self.sharing.models_modal = None;
             return None;
         };
@@ -2467,16 +2473,17 @@ impl QmtApp {
                     quota.map(|q| q.limit.clone()),
                 );
                 el.child(
-                    kit::flat_btn(
-                        kit::keyed("quota-edit", key.clone()),
-                        true,
-                        true,
-                        p,
-                    )
-                    .child(if finite { "Change" } else { "Set limit" })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_quota_editor(&peer_id, s.clone(), existing.clone(), window, cx)
-                    })),
+                    kit::flat_btn(kit::keyed("quota-edit", key.clone()), true, true, p)
+                        .child(if finite { "Change" } else { "Set limit" })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_quota_editor(
+                                &peer_id,
+                                s.clone(),
+                                existing.clone(),
+                                window,
+                                cx,
+                            )
+                        })),
                 )
             })
             // Less frequent actions of a limit in one menu; both apply now.
@@ -2895,6 +2902,8 @@ fn incoming_view(peer: &PeerView, access: &PeerAccess, p: &Palette) -> Div {
 /// being about the other direction.
 fn full_warning(name: &str, hostname: &str, p: &Palette) -> AnyElement {
     h_flex()
+        .debug_selector(|| "full-warning".into())
+        .items_start()
         .gap_1p5()
         .px_3()
         .py_2()
@@ -2903,11 +2912,18 @@ fn full_warning(name: &str, hostname: &str, p: &Palette) -> AnyElement {
         .border_1()
         .border_color(p.warn.opacity(0.3))
         .text_sm()
-        .child(kit::icon(IconName::ShieldAlert, 15., p.warn))
-        .child(format!(
+        // The icon keeps its size and sits on the first line.
+        .child(
+            div()
+                .flex_none()
+                .pt(px(2.))
+                .child(kit::icon(IconName::ShieldAlert, 15., p.warn)),
+        )
+        // Text in a flex row only wraps in a box that may shrink.
+        .child(div().flex_1().min_w_0().whitespace_normal().child(format!(
             "Full: {name} may use everything on {hostname}, including the unsandboxed shell, \
              with no limits."
-        ))
+        )))
         .into_any_element()
 }
 
@@ -3661,6 +3677,27 @@ mod tests {
         id: &'static str,
     ) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
         gpui_kit::VisualTestContext::from_window(h.handle, cx).debug_bounds(id)
+    }
+
+    /// The Full warning wraps inside the dialog instead of running past its
+    /// edge, where the end of the sentence could not be read.
+    #[gpui_kit::test]
+    fn full_warning_wraps_inside_the_dialog(cx: &mut gpui_kit::TestAppContext) {
+        let h = harness(cx);
+        cx.update(|cx| {
+            h.app.update(cx, |app, cx| {
+                app.edit_draft("peer-a-id", cx, |d| d.set_mode("full"));
+            })
+        });
+        h.render(cx);
+        let warning = bounds(&h, cx, "full-warning").expect("the Full warning");
+        // The box is as wide as the dialog either way, so its width shows
+        // nothing: text that does not wrap stays on one line (about 40px
+        // with padding) and runs past its right edge.
+        assert!(
+            warning.size.height > gpui_kit::px(50.),
+            "one line: {warning:?}"
+        );
     }
 
     fn close_top(h: &Harness, cx: &mut gpui_kit::TestAppContext) -> bool {
