@@ -163,7 +163,7 @@ flowchart TD
 ```
 - `crates/cli/src/cli_args.rs`: `--recipe/-r`, `--variant`, `--no-recipe`, `--yes/-y` on `CliArgs`; `--yes` is global, so it also follows `qmt recipes add|pull`. `--recipe` together with `--no-recipe` is refused as contradictory. `Commands::Recipes { command: Option<RecipesCommands> }`.
 - Every reference argument (`--recipe`, `qmt recipes show|add|pull`) goes through one resolver, so all of them accept a local recipe file.
-- `crates/cli/src/recipes.rs` (new): the subcommands and the shared "summary, question, save, download" step.
+- `crates/cli/src/recipes/` (new module): the subcommands and the shared "summary, question, save, download" step.
 - In `main.rs`, after `resolve_provider_and_model`, a recipe (explicit or matched) contributes `builder.parameter(k, v)` calls before the explicit flags and `-o` values, so later calls win.
 - The provider name for a recipe is the first configured provider whose factory is `llama_cpp` (`PluginRegistry`), as in the agent. The factory is read from `providers.toml` (`factory`, else the name) and from factories already loaded; providers whose factory is still unknown are loaded through `PluginRegistry::get` only when no llama.cpp provider was found that way, so a normal run loads no extra plugin.
 

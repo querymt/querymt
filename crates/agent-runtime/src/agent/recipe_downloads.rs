@@ -385,7 +385,7 @@ mod tests {
                     bytes_downloaded: *done,
                     bytes_total: *total,
                     percent: None,
-                    speed_bps: None,
+                    speed_bps: Some(1_000),
                     eta_seconds: None,
                     status: querymt_provider_common::DownloadStatus::Downloading,
                 });
@@ -571,6 +571,13 @@ mod tests {
         assert!(done.windows(2).all(|w| w[0] <= w[1]), "{done:?}");
         assert!(done.len() >= 4, "{done:?}");
         assert!(progress.iter().any(|p| p["bytes_total"] == 30));
+        // The speed is sent while downloading.
+        assert!(
+            progress
+                .iter()
+                .filter(|p| p["state"] == "downloading")
+                .all(|p| p["bytes_per_second"] == 1_000)
+        );
     }
 
     #[tokio::test]

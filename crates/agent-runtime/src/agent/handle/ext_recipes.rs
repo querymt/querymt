@@ -359,12 +359,16 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let transport = Arc::new(FakeTransport::default());
-        let service = Arc::new(RecipeService::new(
-            dir.path().join("recipes"),
-            dir.path().join("cache"),
-            test_support::machine(),
-            transport.clone(),
-        ));
+        let recipes = dir.path().join("recipes");
+        let service = Arc::new(
+            RecipeService::new(
+                &recipes,
+                dir.path().join("cache"),
+                test_support::machine(),
+                transport.clone(),
+            )
+            .with_catalogs(test_support::no_builtin_recipes(&recipes)),
+        );
         agent.config.provider.set_recipes(service.clone());
         let rx = agent.handle.subscribe_ext_notifications();
         Rig {
@@ -581,7 +585,13 @@ mod tests {
         rig.call("querymt/recipes/remove", serde_json::json!({"id": "qwen4"}))
             .await
             .unwrap();
-        assert!(rig.service.entries("llama_cpp").is_empty());
+        let left: Vec<String> = rig
+            .service
+            .entries("llama_cpp")
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
         assert!(cached.exists());
         rig.models_changed().await;
     }

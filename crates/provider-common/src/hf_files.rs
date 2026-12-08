@@ -103,11 +103,17 @@ where
                     state.total = event.bytes_total.or(state.total);
                     states.clone()
                 };
-                progress(aggregate(
-                    &snapshot,
-                    total_hint,
-                    DownloadStatus::Downloading,
-                ));
+                let mut aggregated = aggregate(&snapshot, total_hint, DownloadStatus::Downloading);
+                // Files download one after the other, so the running file's speed is the speed.
+                aggregated.speed_bps = event.speed_bps;
+                aggregated.eta_seconds = event
+                    .speed_bps
+                    .filter(|speed| *speed > 0)
+                    .zip(aggregated.bytes_total)
+                    .map(|(speed, total)| {
+                        total.saturating_sub(aggregated.bytes_downloaded) / speed
+                    });
+                progress(aggregated);
             })
         };
         match fetch(file.clone(), per_file).await {
@@ -234,6 +240,25 @@ mod tests {
         // 50 of file a, nothing of file b yet.
         assert_eq!(seen[1].bytes_downloaded, 50);
         assert_eq!(seen[1].percent, Some(12.5));
+    }
+
+    #[tokio::test]
+    async fn download_hf_files_passes_the_speed_on() {
+        let files = [HfFileRef::new("o/r", "a.gguf")];
+        let seen: Arc<Mutex<Vec<DownloadProgress>>> = Arc::default();
+        let sink = Arc::clone(&seen);
+        let progress: ProgressCallback = Box::new(move |p| sink.lock().unwrap().push(p));
+        download_files_with(&files, None, progress, |file, report| async move {
+            let mut step = event(100, Some(400));
+            step.speed_bps = Some(50);
+            report(step);
+            Ok(PathBuf::from(&file.file))
+        })
+        .await
+        .unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[1].speed_bps, Some(50));
+        assert_eq!(seen[1].eta_seconds, Some(6));
     }
 
     #[tokio::test]

@@ -506,15 +506,25 @@ pub(crate) mod test_support {
         }
     }
 
+    /// The catalogs of `recipes_dir` with an empty carried built-in catalog, so tests see only
+    /// the recipes they set up, not the repository's seed catalog.
+    pub fn no_builtin_recipes(recipes_dir: &Path) -> CatalogManager {
+        CatalogManager::with_embedded(recipes_dir, r#"{"format":1,"name":"querymt","recipes":[]}"#)
+    }
+
     pub fn fixture() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
-        let service = Arc::new(RecipeService::new(
-            dir.path().join("recipes"),
-            cache.path(),
-            machine(),
-            Arc::new(FakeTransport::default()),
-        ));
+        let recipes = dir.path().join("recipes");
+        let service = Arc::new(
+            RecipeService::new(
+                &recipes,
+                cache.path(),
+                machine(),
+                Arc::new(FakeTransport::default()),
+            )
+            .with_catalogs(no_builtin_recipes(&recipes)),
+        );
         Fixture {
             dir,
             cache,
