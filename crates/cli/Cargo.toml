@@ -23,6 +23,7 @@ service = ["dep:querymt-service-client"]
 anyhow = "1.0"
 querymt = { path = "../querymt", default-features = false, features = ["desktop"] }
 querymt-provider-common = { path = "../provider-common" }
+querymt-recipes = { path = "../recipes" }
 querymt-utils = { path = "../querymt-utils", features = ["secret-store", "oauth", "providers"] }
 querymt-service-client = { path = "../service-client", optional = true }
 url.workspace = true
@@ -45,6 +46,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+querymt-recipes = { path = "../recipes", features = ["test-support"] }
 
 [[bin]]
 name = "qmt"

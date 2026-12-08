@@ -940,3 +940,28 @@ mod pack_tests {
         assert!(error.contains("out of date"), "{error}");
     }
 }
+
+#[cfg(test)]
+mod repository_tests {
+    use super::*;
+
+    fn recipes_folder() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../recipes")
+    }
+
+    /// `recipes/catalog.json` is what `qmt recipes pack recipes/ --name querymt` builds from the
+    /// recipes in the repository: a recipe edited without rebuilding the catalog fails here.
+    #[test]
+    fn repository_catalog_is_current() {
+        let folder = recipes_folder();
+        pack_check(&folder, BUILTIN_NAME, &folder.join("catalog.json")).unwrap();
+    }
+
+    #[test]
+    fn embedded_catalog_has_no_unusable_entries() {
+        let read = Catalog::from_json(EMBEDDED_CATALOG.as_bytes(), None).unwrap();
+        assert!(read.problems.is_empty(), "{:?}", read.problems);
+        assert_eq!(read.catalog.name, BUILTIN_NAME);
+        assert!(!read.catalog.recipes.is_empty());
+    }
+}

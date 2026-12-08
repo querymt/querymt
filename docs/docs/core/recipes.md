@@ -218,6 +218,32 @@ An id is looked up in the catalogs in this order, so the built-in catalog wins o
 - A copy older than 24 hours is fetched again over HTTPS (10-second limit). A fetched document that is unusable does not replace the copy; the failure is reported, naming the catalog and the cause.
 - QueryMT carries a copy of the built-in catalog from the time it was built. Until the built-in catalog has been fetched once, that copy is used, so a first run without network still lists recipes.
 
+### The built-in catalog
+
+The catalog QueryMT ships with is `recipes/catalog.json` in this repository (name `querymt`). Its default URL is `https://raw.githubusercontent.com/querymt/querymt/main/recipes/catalog.json`; `QMT_RECIPE_CATALOG_URL` overrides it for tests and mirrors.
+
+**Where the recipes come from.** The recipes in `recipes/club-3090/` are converted from the model catalog of [club-3090](https://github.com/noonghunna/club-3090) (Apache-2.0; credit and the converted commit are in `recipes/NOTICE`). Only entries that run on mainline llama.cpp with status production, production with caveats or experimental are converted. Entries for other engines, deprecated and incubating entries, and entries that use a llama.cpp option the provider lacks are skipped. `recipes/club-3090/REPORT.md` lists every converted entry and every skipped entry with its reason. Each converted recipe has `source` set to the club-3090 file it was made from. The field mapping is the table at the top of `scripts/recipes/club3090.py`.
+
+**Re-running the converter.** Do this when club-3090 changes. The script needs PyYAML.
+
+```sh
+git clone https://github.com/noonghunna/club-3090 /tmp/club-3090
+uv run --with pyyaml python scripts/recipes/club3090.py /tmp/club-3090 \
+    --out recipes/club-3090 --report recipes/club-3090/REPORT.md
+qmt recipes pack recipes/ -o recipes/catalog.json --name querymt
+```
+
+The converter rewrites `recipes/club-3090/` (files of entries that are no longer converted are removed), so keep hand-written recipes outside that folder. Review the diff like any other change, update the commit in `recipes/NOTICE`, and run `cargo nextest run -p querymt-recipes -E 'test(/repository_catalog_is_current/)'`: it fails when a recipe was edited and `recipes/catalog.json` was not rebuilt.
+
+**Adding a hand-written recipe.** Write the recipe (`qmt recipes init` prints a first version), save it as `recipes/<id>.toml`, check it with `qmt recipes show recipes/<id>.toml`, rebuild the catalog with the `qmt recipes pack` command above and commit both files.
+
+```sh
+qmt recipes init hf:unsloth/Qwen4-35B-A3B-GGUF:Qwen4-35B-A3B-UD-Q4_K_XL.gguf \
+    -o flash_attention=enabled --temperature 1.0 --id qwen4-35b-a3b-q4 > recipes/qwen4-35b-a3b-q4.toml
+qmt recipes show recipes/qwen4-35b-a3b-q4.toml
+qmt recipes pack recipes/ -o recipes/catalog.json --name querymt
+```
+
 ### Publishing a catalog
 
 Put recipe files (`*.toml`, in any subfolders) in a folder and build the catalog:

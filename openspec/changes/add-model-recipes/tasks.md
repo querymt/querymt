@@ -132,7 +132,7 @@ Notation:
 
 ## 9. `qmt` (`querymt-cli`)
 
-- [ ] 9.1 Add `--recipe/-r`, `--variant`, `--no-recipe` and `--yes/-y`, and plan a run as a value (provider, parameters in precedence order, whether to ask, what to save and download) that `main.rs` executes (design D11). Tests in `recipes::plan_tests` assert the plan. Covers:
+- [x] 9.1 Add `--recipe/-r`, `--variant`, `--no-recipe` and `--yes/-y`, and plan a run as a value (provider, parameters in precedence order, whether to ask, what to save and download) that `main.rs` executes (design D11). Tests in `recipes::plan_tests` assert the plan. Covers:
   - `model-recipe-cli / Prompt with a ready recipe`, `Chat with a recipe`, `Recipe together with a model`, `llama.cpp provider not configured`;
   - `model-recipe-cli / Variant by flag`, `Variant in the id`, `Variant the recipe lacks`;
   - `model-recipe-cli / Flag replaces a recipe option`, `Option flag replaces a recipe option`;
@@ -141,32 +141,32 @@ Notation:
   - `model-recipe-cli / Recipe that does not fit`.
 
   Verify with `CLI -E 'test(/recipes::plan_tests::/)'`.
-- [ ] 9.2 Implement the shared "summary, one question, save, download" step with injected input, output and downloader, the one-line progress display, and stopping on Ctrl+C. Tests in `recipes::step_tests`. Covers:
+- [x] 9.2 Implement the shared "summary, one question, save, download" step with injected input, output and downloader, the one-line progress display, and stopping on Ctrl+C. Tests in `recipes::step_tests`. Covers:
   - `model-recipe-cli / New recipe from a URL`, `User declines`, `Yes flag`;
-  - `model-recipe-cli / Progress on a terminal` (the progress line's text for two files), `Interrupted download` (a cancel signal stops the fake downloader and gives a non-zero result).
+  - `model-recipe-cli / Progress on a terminal` (the progress line's text for two files), `Interrupted download` (a cancel signal stops the fake downloader; the step returns `Interrupted`, and `Declined` for the declined question, which `main.rs` and `commands::outcome_result` turn into exit status 1).
 
   Verify with `CLI -E 'test(/recipes::step_tests::/)'`.
-- [ ] 9.3 Apply a matching recipe to an explicit llama.cpp model. Tests in `recipes::match_tests`. Covers `model-recipe-cli / Explicit model with a covering recipe`, `Recipe turned off`, `Local file path`. Verify with `CLI -E 'test(/recipes::match_tests::/)'`.
-- [ ] 9.4 Implement `qmt recipes list`, `show`, `add`, `pull`, `remove`, with `--json`, `--all`, `--replace`. Tests in `recipes::command_tests` run each command against temporary folders and capture stdout and stderr. Covers:
+- [x] 9.3 Apply a matching recipe to an explicit llama.cpp model. Tests in `recipes::match_tests`. Covers `model-recipe-cli / Explicit model with a covering recipe`, `Recipe turned off`, `Local file path`. Verify with `CLI -E 'test(/recipes::match_tests::/)'`.
+- [x] 9.4 Implement `qmt recipes list`, `show`, `add`, `pull`, `remove`, with `--json`, `--all`, `--replace`. Tests in `recipes::command_tests` run each command against temporary folders and capture stdout and stderr. Covers:
   - `model-recipe-cli / Default list`, `List everything`, `Catalog host unreachable`, `Invalid saved file`;
   - `model-recipe-cli / Show a recipe from a link`, `Show an invalid recipe`;
   - `model-recipe-cli / Add from a URL`, `Add over a different saved recipe`, `Pull a catalog recipe`, `Remove a catalog recipe`.
 
   Verify with `CLI -E 'test(/recipes::command_tests::/)'`.
-- [ ] 9.5 Implement `qmt recipes export`, `init`, `pack`, `update` and `sources`. Tests in `recipes::authoring_tests`. Covers:
+- [x] 9.5 Implement `qmt recipes export`, `init`, `pack`, `update` and `sources`. Tests in `recipes::authoring_tests`. Covers:
   - `model-recipe-cli / Export as a file`, `Export as a link`;
   - `model-recipe-cli / Recipe from options`, `Option recipes cannot set`, `Local model path`;
   - `model-recipe-cli / Pack a folder`, `Catalog out of date`;
   - `model-recipe-cli / Add a catalog`, `Add a URL that is not a catalog`, `Update with one failing catalog`.
 
   Verify with `CLI -E 'test(/recipes::authoring_tests::/)'`.
-- [ ] 9.6 Document `--recipe` and every `qmt recipes` command in `docs/docs/cli/index.md`, with the "link to chat" walk-through and the `init` → `export --link` authoring walk-through. Replace the llama.cpp "missing model" help text in `main.rs` with one that also names `qmt recipes`. Verify `qmt recipes --help` and `qmt --help` list the new commands and flags (`cargo run -p querymt-cli -- recipes --help`).
-- [ ] 9.7 Run `cargo fmt -p querymt-cli -- --check` and `cargo clippy -p querymt-cli --all-targets -- -D warnings`. Verify both pass.
+- [x] 9.6 Document `--recipe` and every `qmt recipes` command in `docs/docs/cli/index.md`, with the "link to chat" walk-through and the `init` → `export --link` authoring walk-through. Replace the llama.cpp "missing model" help text in `main.rs` with one that also names `qmt recipes`. Verify `qmt recipes --help` and `qmt --help` list the new commands and flags (`cargo run -p querymt-cli -- recipes --help`).
+- [x] 9.7 Run `cargo fmt -p querymt-cli -- --check` and `cargo clippy -p querymt-cli --all-targets -- -D warnings`. Verify both pass. Lints that already failed before this change (`chat.rs`, `embed.rs`, `utils.rs`) are fixed without behaviour change.
 
 ## 10. Seed catalog from club-3090 (`scripts/recipes`, `recipes/`)
 
-- [ ] 10.1 Read `scripts/lib/profiles/registry.yaml`, one model profile and three llama.cpp compose files in a club-3090 checkout, and write the field mapping (registry keys, weights keys, llama-server flags → recipe fields, ignored serving flags) as a table at the top of `scripts/recipes/club3090.py`. Build a small fixture tree under `scripts/recipes/testdata/club3090/` that has: a mainline llama.cpp entry, a vLLM entry, a deprecated entry, a dual-card entry, a production-with-caveats entry, an entry with two sampler rows, one with an unmapped flag and one with a patched chat template. Verify the fixture loads with the script's reader (`PY -k fixture_loads`).
-- [ ] 10.2 Implement the converter and its report (design D10). Tests in `scripts/recipes/test_club3090.py`, named `test_<scenario in snake_case>`. Covers:
+- [x] 10.1 Read `scripts/lib/profiles/registry.yaml`, one model profile and three llama.cpp compose files in a club-3090 checkout, and write the field mapping (registry keys, weights keys, llama-server flags → recipe fields, ignored serving flags) as a table at the top of `scripts/recipes/club3090.py`. Build a small fixture tree under `scripts/recipes/testdata/club3090/` that has: a mainline llama.cpp entry, a vLLM entry, a deprecated entry, a dual-card entry, a production-with-caveats entry, an entry with two sampler rows, one with an unmapped flag and one with a patched chat template. Verify the fixture loads with the script's reader (`PY -k fixture_loads`).
+- [x] 10.2 Implement the converter and its report (design D10). Tests in `scripts/recipes/test_club3090.py`, named `test_<scenario in snake_case>`. Covers:
   - `model-recipe-catalogs / Mainline llama.cpp entry is converted`, `vLLM entry is not converted`, `Deprecated entry is not converted`;
   - `model-recipe-catalogs / Origin of a converted recipe`, `Caveats are carried over`;
   - `model-recipe-catalogs / Options of a single-card entry`, `Requirements of a dual-card entry`;
@@ -174,9 +174,9 @@ Notation:
   - `model-recipe-catalogs / Option without a counterpart`, `Patched chat template`.
 
   Verify with `PY`.
-- [ ] 10.3 Run the converter on the current club-3090 `master`, commit the recipes under `recipes/club-3090/`, the report, and `recipes/NOTICE` (Apache-2.0 credit and the converted commit). Build `recipes/catalog.json` with `qmt recipes pack recipes/ -o recipes/catalog.json --name querymt`. Add the test `repository_catalog_is_current` to `querymt-recipes` that runs the pack check on the repository folder. Verify with `RECIPES -E 'test(/repository_catalog_is_current/)'`, and that the report lists every skipped entry with a reason.
+- [x] 10.3 Run the converter on the current club-3090 `master`, commit the recipes under `recipes/club-3090/`, the report, and `recipes/NOTICE` (Apache-2.0 credit and the converted commit). Build `recipes/catalog.json` with `qmt recipes pack recipes/ -o recipes/catalog.json --name querymt`. Add the test `repository_catalog_is_current` to `querymt-recipes` that runs the pack check on the repository folder. Verify with `RECIPES -E 'test(/repository_catalog_is_current/)'`, and that the report lists every skipped entry with a reason.
 - [ ] 10.4 Smoke-test by hand: on a machine with a 24 GB NVIDIA card or an Apple silicon Mac with enough memory, run one converted recipe with `qmt -r <id> "hello"` and its variant, and confirm the model loads and answers. Record the recipe id, the machine and the result in the pull request. This is a manual check because it downloads a model.
-- [ ] 10.5 Document the seed catalog in `docs/docs/core/recipes.md` ("The built-in catalog"): where the recipes come from, how to re-run the converter, how to add a hand-written recipe. Verify the documented commands run as written against the fixture tree.
+- [x] 10.5 Document the seed catalog in `docs/docs/core/recipes.md` ("The built-in catalog"): where the recipes come from, how to re-run the converter, how to add a hand-written recipe. Verify the documented commands run as written against the fixture tree.
 
 ## 11. QueryMT Desktop (`querymt-gpui`)
 

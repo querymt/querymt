@@ -1,0 +1,23 @@
+services:
+  llama-cpp-single:
+    image: ${LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:0000}
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:${PORT:-8022}:8080"
+    command: >-
+      --host 0.0.0.0
+      --port 8080
+      -m /models/${GGUF_FILE:-demo-27b-gguf/iq4xs/Demo-27B-UD-IQ4_XS.gguf}
+      --mmproj /models/${MMPROJ_FILE:-demo-27b-gguf/mmproj-F16.gguf}
+      --alias ${SERVED_NAME:-demo-27b}
+      -c ${CTX_SIZE:-262144}
+      -ub ${UBATCH_SIZE:-512}
+      -ngl 99
+      -fa on
+      --cache-type-k ${KV_TYPE:-q4_0}
+      --cache-type-v ${KV_TYPE:-q4_0}
+      -np 1
+      --spec-type draft-mtp
+      --spec-draft-n-max ${SPEC_N:-2}
+      --jinja
+      --reasoning-format deepseek
+      ${IMAGE_MIN_TOKENS:+--image-min-tokens ${IMAGE_MIN_TOKENS}}

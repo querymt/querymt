@@ -66,6 +66,7 @@ impl Highlighter for QmtHelper {
     }
 }
 
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum StreamOrResponse {
     Stream(Pin<Box<dyn Stream<Item = Result<StreamChunk, LLMError>> + Send>>),
     Response(ChatOutput),
@@ -141,7 +142,7 @@ impl CliStreamState {
 
 async fn unified_chat(
     messages: &[ChatMessage],
-    provider: &Box<dyn LLMProvider>,
+    provider: &dyn LLMProvider,
 ) -> Result<StreamOrResponse, LLMError> {
     let call = ChatCall::new(messages).maybe_tools(provider.tools());
     if provider.capabilities().streaming {
@@ -158,7 +159,7 @@ async fn unified_chat(
 pub async fn handle_any_response(
     messages: &mut Vec<ChatMessage>,
     initial: StreamOrResponse,
-    provider: &Box<dyn LLMProvider>,
+    provider: &dyn LLMProvider,
     tool_config: &ToolConfig,
     mut spinner: Option<Spinner>,
 ) -> Result<(), LLMError> {
@@ -427,6 +428,7 @@ pub async fn handle_any_response(
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
     use querymt::chat::{
@@ -701,7 +703,7 @@ mod tests {
 /// Handle piped input or single-shot chat
 #[tracing::instrument(name = "cli.chat.pipe", skip_all)]
 pub async fn chat_pipe(
-    provider: &Box<dyn LLMProvider>,
+    provider: &dyn LLMProvider,
     prompt: Option<&String>,
     tool_config: &ToolConfig,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -723,7 +725,7 @@ pub async fn chat_pipe(
 /// Interactive REPL loop
 #[tracing::instrument(name = "cli.chat.interactive", skip_all)]
 pub async fn interactive_loop(
-    provider: &Box<dyn LLMProvider>,
+    provider: &dyn LLMProvider,
     provider_name: &str,
     tool_config: &ToolConfig,
 ) -> Result<(), Box<dyn std::error::Error>> {

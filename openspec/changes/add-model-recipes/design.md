@@ -142,6 +142,7 @@ Alternative: OCI artifacts with cosign, as provider plugins use. Recipes cannot 
 - `scripts/recipes/club3090.py <club-3090 checkout> --out recipes/club-3090 --report recipes/club-3090/REPORT.md` reads `scripts/lib/profiles/registry.yaml`, the model profiles and each entry's compose file.
 - It maps llama-server flags with a fixed table (specs/model-recipe-catalogs "Converted options and files") and writes one TOML per entry. The compose `command:` uses `${VAR:-default}`; the converter takes the defaults.
 - Recipe ids are the club-3090 slug without the engine prefix (`qwen38-27b-single-iq4xs`).
+- A status note longer than the recipe limit of 300 characters per caveat is whitespace-normalised and cut at a word boundary, ending in `…`; the full note stays at the recipe's `source`.
 - `recipes/NOTICE` credits club-3090 (Apache-2.0) and names the commit converted.
 - `recipes/catalog.json` is built with `qmt recipes pack recipes/ -o recipes/catalog.json --name querymt`. A test in `querymt-recipes` runs the pack check on the repository's folder, so a recipe edited without rebuilding fails CI.
 
@@ -160,10 +161,11 @@ flowchart TD
     F --> G
     G --> H[run prompt or chat]
 ```
-- `crates/cli/src/cli_args.rs`: `--recipe/-r`, `--variant`, `--no-recipe`, `--yes/-y` on `CliArgs`; `Commands::Recipes { command: Option<RecipesCommands> }`.
+- `crates/cli/src/cli_args.rs`: `--recipe/-r`, `--variant`, `--no-recipe`, `--yes/-y` on `CliArgs`; `--yes` is global, so it also follows `qmt recipes add|pull`. `--recipe` together with `--no-recipe` is refused as contradictory. `Commands::Recipes { command: Option<RecipesCommands> }`.
+- Every reference argument (`--recipe`, `qmt recipes show|add|pull`) goes through one resolver, so all of them accept a local recipe file.
 - `crates/cli/src/recipes.rs` (new): the subcommands and the shared "summary, question, save, download" step.
 - In `main.rs`, after `resolve_provider_and_model`, a recipe (explicit or matched) contributes `builder.parameter(k, v)` calls before the explicit flags and `-o` values, so later calls win.
-- The provider name for a recipe is the first configured provider whose factory is `llama_cpp` (`PluginRegistry`), as in the agent.
+- The provider name for a recipe is the first configured provider whose factory is `llama_cpp` (`PluginRegistry`), as in the agent. The factory is read from `providers.toml` (`factory`, else the name) and from factories already loaded; providers whose factory is still unknown are loaded through `PluginRegistry::get` only when no llama.cpp provider was found that way, so a normal run loads no extra plugin.
 
 ### D12: Desktop: recipe state lives in the store, the picker stays one entity
 - `src/store.rs` (`src/store/recipes.rs`): `Model::recipe()` (a `RecipeInfo`) and `Model::default_recipe()` read `raw` on demand, so the many literal `Model` constructions stay unchanged. Per agent, the store keeps the recipe downloads (id → progress, from `querymt/recipes/downloadProgress`) and one pending pick `{ target, key }`, reset on connect and disconnect. On `completed` it applies the pick through the same calls `ModelPicker::pick` leads to (`set_session_option`, `choose_launch_model`, or `set_delegate_route` for a delegate's route, which the picker's `Target::Launch` carries as `delegate`), unless the target's model changed since (compared by selection key).

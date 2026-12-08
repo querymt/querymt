@@ -1,0 +1,11 @@
+services:
+  llama-cpp-dual:
+    image: ${LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:0000}
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:${PORT:-8022}:8080"
+    command: >-
+      --host 0.0.0.0 --port 8080
+      -m /models/demo-27b-gguf/q8/Demo-27B-UD-Q8_K_XL.gguf
+      -c 262144 -b 4096 -ub 512 -ngl 99 -sm layer -ts 0.55,0.45 -fa on
+      --cache-type-k q8_0 --cache-type-v q8_0 -np 1 --jinja
+      --temp 0.6 --top-p 0.95 --top-k 20 --min-p 0.0 --repeat-penalty 1.1 --repeat-last-n 256

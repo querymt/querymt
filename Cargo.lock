@@ -15269,6 +15269,7 @@ dependencies = [
  "open",
  "querymt",
  "querymt-provider-common",
+ "querymt-recipes",
  "querymt-service-client",
  "querymt-utils",
  "rustyline",

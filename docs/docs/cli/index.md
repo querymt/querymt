@@ -210,6 +210,96 @@ ollama-plugin:
   - ollama-plugin:mistral
 ```
 
+### Model recipes
+
+A recipe is one file that describes a runnable setup of a local model: the weight files on
+Hugging Face, the options to run them with, and what the machine needs. See
+[Model recipes](../core/recipes.md) for the document.
+
+#### Running with a recipe
+
+```sh
+# A saved or catalog recipe (nothing is asked when its files are cached)
+$ qmt -r qwen38-27b-single-iq4xs "hello"
+
+# A variant, by flag or in the id
+$ qmt -r qwen38-27b-single-iq4xs --variant instruct "hello"
+$ qmt -r qwen38-27b-single-iq4xs@instruct "hello"
+
+# Interactive chat on the recipe's model
+$ qmt -r qwen38-27b-single-iq4xs
+
+# A URL, a qmt://recipe/ link or a local recipe file
+$ qmt -r https://example.com/qwen4.toml "hello"
+```
+
+`--recipe` (`-r`) picks the provider that runs `llama_cpp` and gives it the recipe's model files and
+options. It cannot be combined with `--provider`, `--model` or `-o model=...`. Explicit
+`--temperature`, `--top-p`, `--top-k`, `--max-tokens`, `--reasoning-effort` and `-o key=value`
+replace the recipe's options of the same name; the recipe's options replace the provider's
+configured ones.
+
+When the recipe is not saved and not in a catalog, or its files are missing, `qmt` prints a summary
+(title, origin, model file and repository, download size, caveats) to stderr and asks once before
+saving and downloading, with a one-line progress display. `--yes` (`-y`) answers yes. Without a
+terminal `qmt` does not wait for an answer: it fails and names `--yes` and `qmt recipes pull`.
+Ctrl+C stops the download. A recipe that does not fit this machine gives a warning and runs anyway.
+
+#### A matching recipe for an explicit model
+
+With `-p llama_cpp --model hf:<owner>/<repo>:<file>.gguf`, a ready recipe that covers the file is
+applied, and one line on stderr names it. Explicit flags and `-o` values still win. Pass
+`--no-recipe` to run the model with the provider's configuration only. A local file path never
+gets a recipe.
+
+#### `qmt recipes`
+
+| Command | What it does |
+|---------|--------------|
+| `qmt recipes` / `qmt recipes list [--all] [--json]` | One line per saved or catalog recipe: id, title, model file, size, state (`ready`, `not downloaded`), fit and origin. Recipes that do not fit are hidden without `--all`. Stale catalogs are refreshed first (at most 5 seconds each). |
+| `qmt recipes show <ref> [--variant <id>] [--json]` | Print a recipe without saving or downloading it. |
+| `qmt recipes add <ref> [--replace]` | Print the summary, ask once, save. `--replace` replaces a different saved recipe with the same id. |
+| `qmt recipes pull <ref>` | Save the recipe if needed and download its missing files. |
+| `qmt recipes remove <id>` | Delete a saved recipe. Downloaded files are kept. |
+| `qmt recipes export <id> [--link]` | Print the TOML document, or its `qmt://recipe/` link, and nothing else. |
+| `qmt recipes init <hf:owner/repo:file.gguf> [-o k=v] [--temperature ..] [--top-p ..] [--top-k ..] [--max-tokens ..] [--id ..] [--title ..]` | Print a recipe for a model file and options. Options recipes cannot set are refused. |
+| `qmt recipes pack <folder> [-o file] [--name n] [--check]` | Build a catalog from a folder. With `--check` and `-o`, write nothing and fail when the file is out of date. |
+| `qmt recipes update` | Fetch every catalog now. Fails when a fetch failed. |
+| `qmt recipes sources [add <name> <url> \| remove <name>]` | List the catalogs in use, or add (after fetching it to check it) or remove one. |
+
+`<ref>` is a recipe id (saved recipes first, then catalogs), `<id>@<variant>`, an `https://` URL, a
+`qmt://recipe/` link or a file. `--yes` applies to `add` and `pull` too.
+
+#### Walk-through: from a link to a chat
+
+```sh
+# Someone sends you a link. Look at it first; nothing is saved or downloaded.
+$ qmt recipes show 'qmt://recipe/<payload>'
+
+# Use it: qmt prints the summary, asks once, saves, downloads with progress and answers.
+$ qmt -r 'qmt://recipe/<payload>' "hello"
+
+# Or in two steps
+$ qmt recipes pull 'qmt://recipe/<payload>'
+$ qmt -r qwen4-35b-a3b-q4
+```
+
+#### Walk-through: writing and sharing a recipe
+
+```sh
+# 1. Write a recipe from the options of a command that works for you
+$ qmt recipes init hf:unsloth/Qwen4-35B-A3B-GGUF:Qwen4-35B-A3B-UD-Q4_K_XL.gguf \
+    -o flash_attention=enabled -o kv_cache_type_k=q8_0 --temperature 1.0 \
+    --id qwen4-35b-a3b-q4 > qwen4.toml
+
+# 2. Add it, try it
+$ qmt recipes add ./qwen4.toml
+$ qmt -r qwen4-35b-a3b-q4 "hello"
+
+# 3. Share it as a link (chat, e-mail) or as the file
+$ qmt recipes export qwen4-35b-a3b-q4 --link
+```
+
 ## Examples & Advanced Usage
 
 Combine flags to customize LLM interactions.

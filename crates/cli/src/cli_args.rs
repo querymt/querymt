@@ -83,6 +83,22 @@ pub struct CliArgs {
 
     #[arg(short = 'o', value_parser = parse_kv, action = clap::ArgAction::Append)]
     pub options: Vec<(String, Value)>,
+
+    /// Run with a model recipe: a recipe id, an https:// URL, a qmt://recipe/ link or a file
+    #[arg(short = 'r', long = "recipe")]
+    pub recipe: Option<String>,
+
+    /// Variant of the recipe (or write the id as <id>@<variant>)
+    #[arg(long)]
+    pub variant: Option<String>,
+
+    /// Do not apply a matching recipe to an explicit llama.cpp model
+    #[arg(long)]
+    pub no_recipe: bool,
+
+    /// Answer yes to the question before saving or downloading a recipe
+    #[arg(short = 'y', long, global = true)]
+    pub yes: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -134,6 +150,11 @@ pub enum Commands {
     },
     /// Update provider plugins
     Update,
+    /// Model recipes: list, show, add, pull, remove, export, init, pack, update, sources
+    Recipes {
+        #[command(subcommand)]
+        command: Option<RecipesCommands>,
+    },
     /// Generate shell completions
     Completion {
         #[arg(value_enum)]
@@ -164,6 +185,93 @@ pub enum AuthCommands {
         #[arg(long, default_value = "false")]
         no_refresh: bool,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum RecipesCommands {
+    /// List saved and catalog recipes
+    List {
+        /// Also list recipes that do not fit this machine
+        #[arg(long)]
+        all: bool,
+        /// Print a JSON array
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show a recipe without saving or downloading it
+    Show {
+        /// Recipe id, URL, qmt://recipe/ link or file
+        reference: String,
+        #[arg(long)]
+        variant: Option<String>,
+        /// Print one JSON object
+        #[arg(long)]
+        json: bool,
+    },
+    /// Save a recipe
+    Add {
+        reference: String,
+        /// Replace a different saved recipe with the same id
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Save a recipe and download its missing files
+    Pull { reference: String },
+    /// Delete a saved recipe (downloaded files are kept)
+    Remove { id: String },
+    /// Print a saved or catalog recipe as TOML, or as a qmt://recipe/ link
+    Export {
+        id: String,
+        #[arg(long)]
+        link: bool,
+    },
+    /// Print a recipe document for a model file and options
+    Init {
+        /// Model file as hf:<owner>/<repo>:<path>
+        model: String,
+        #[arg(short = 'o', value_parser = parse_kv, action = clap::ArgAction::Append)]
+        options: Vec<(String, Value)>,
+        #[arg(long)]
+        temperature: Option<f32>,
+        #[arg(long)]
+        top_p: Option<f32>,
+        #[arg(long)]
+        top_k: Option<u32>,
+        #[arg(long)]
+        max_tokens: Option<u32>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// Build a catalog from a folder of recipes
+    Pack {
+        folder: std::path::PathBuf,
+        /// Write the catalog to this file instead of stdout
+        #[arg(short = 'o', long = "out")]
+        out: Option<std::path::PathBuf>,
+        /// Catalog name (default: the folder's name)
+        #[arg(long)]
+        name: Option<String>,
+        /// Write nothing; fail when the file differs from what would be built
+        #[arg(long)]
+        check: bool,
+    },
+    /// Fetch every catalog now
+    Update,
+    /// List, add or remove catalog sources
+    Sources {
+        #[command(subcommand)]
+        command: Option<SourcesCommands>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SourcesCommands {
+    /// Add a catalog source (fetched first to check it)
+    Add { name: String, url: String },
+    /// Remove a catalog source
+    Remove { name: String },
 }
 
 #[cfg(feature = "service")]

@@ -1,0 +1,10 @@
+services:
+  llama-cpp-unmapped:
+    image: ${LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:0000}
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:${PORT:-8022}:8080"
+    command: >-
+      --host 0.0.0.0 --port 8080
+      -m /models/demo-27b-gguf/iq4xs/Demo-27B-UD-IQ4_XS.gguf
+      -c 65536 -ngl 99 -fa on -np 1 --jinja
+      --override-kv demo.context_length=int:65536
