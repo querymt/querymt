@@ -28,8 +28,7 @@ pub async fn join_mesh_via_invite(
     iroh_gso: bool,
     iroh_dns: Option<querymt_remote::IrohDnsConfig>,
 ) -> Result<MeshRuntimeHandle, MeshError> {
-    use crate::agent::remote::invite::{PeerEntry, mesh_id_for};
-    use crate::agent::remote::node_manager::{AdmissionRequest, AdmissionResponse};
+    use crate::agent::remote::invite::mesh_id_for;
 
     invite
         .verify()
@@ -60,6 +59,26 @@ pub async fn join_mesh_via_invite(
         access: Default::default(),
     };
     let runtime = querymt_remote::bootstrap_mesh_runtime(&config).await?;
+    if let Err(error) = admit_into_runtime(&runtime, invite, &mesh_id).await {
+        // Nothing keeps this runtime on failure: stop it, so it does not go on
+        // dialing the inviter or holding the identity.
+        runtime.shutdown().await;
+        return Err(error);
+    }
+    Ok(runtime)
+}
+
+/// Send the admission request of `invite` through `runtime` and save the
+/// membership it brings.
+async fn admit_into_runtime(
+    runtime: &MeshRuntimeHandle,
+    invite: &crate::agent::remote::invite::SignedInviteGrant,
+    mesh_id: &str,
+) -> Result<(), MeshError> {
+    use crate::agent::remote::invite::PeerEntry;
+    use crate::agent::remote::node_manager::{AdmissionRequest, AdmissionResponse};
+
+    let mesh_id = mesh_id.to_string();
     let mesh = runtime.as_mesh_handle();
     let mesh_state = mesh
         .mesh_state_store()
@@ -228,7 +247,7 @@ pub async fn join_mesh_via_invite(
         }
     }
 
-    Ok(runtime)
+    Ok(())
 }
 
 /// Find a reachable `RemoteNodeManager` for the admission handshake.

@@ -681,7 +681,61 @@ impl MeshEgress {
         if !removed {
             return Ok(false);
         }
+        self.teardown_iroh_scope(mesh_id, completion);
+        Ok(true)
+    }
 
+    /// Whether the runtime holds `mesh_id` (in memory, with its peers to
+    /// reconnect) without an active saved membership: what a join leaves
+    /// behind when the inviter refuses it before membership is saved.
+    pub fn has_unsaved_iroh_scope(&self, mesh_id: &str) -> bool {
+        let scope = MeshScopeId::Iroh {
+            mesh_id: mesh_id.to_string(),
+        };
+        if !self.config_scopes.read().contains(&scope) {
+            return false;
+        }
+        !self.mesh_state_store.as_ref().is_some_and(|store| {
+            store
+                .read()
+                .get(mesh_id)
+                .is_some_and(|entry| entry.status == crate::mesh_state::MeshStatus::Active)
+        })
+    }
+
+    /// Undo the early [`Self::join_iroh_scope`] of a join that did not end in
+    /// a saved membership: the same teardown as a leave, without a saved
+    /// membership to mark. Never touches the saved state.
+    pub fn abort_iroh_scope_join(&self, mesh_id: &str) {
+        self.teardown_iroh_scope(mesh_id, None);
+    }
+
+    /// [`Self::abort_iroh_scope_join`] for a mesh that has no saved
+    /// membership, waiting (bounded) for the swarm like
+    /// [`Self::leave_iroh_scope_applied`]. `false` when there was nothing to
+    /// undo (no such scope, or the mesh has an active saved membership).
+    pub async fn abort_iroh_scope_join_applied(&self, mesh_id: &str) -> bool {
+        const APPLY_TIMEOUT: Duration = Duration::from_secs(5);
+        if !self.has_unsaved_iroh_scope(mesh_id) {
+            return false;
+        }
+        let (completion, applied) = tokio::sync::oneshot::channel();
+        self.teardown_iroh_scope(mesh_id, Some(completion));
+        if tokio::time::timeout(APPLY_TIMEOUT, applied).await.is_err() {
+            log::warn!(
+                "MeshHandle: dropping the unsaved mesh {mesh_id} was not applied within {APPLY_TIMEOUT:?}"
+            );
+        }
+        true
+    }
+
+    /// Drop everything the runtime holds for the iroh mesh `mesh_id`: its
+    /// published records, scope, routes and reconnect targets.
+    fn teardown_iroh_scope(
+        &self,
+        mesh_id: &str,
+        completion: Option<tokio::sync::oneshot::Sender<()>>,
+    ) {
         let scope = MeshScopeId::Iroh {
             mesh_id: mesh_id.to_string(),
         };
@@ -708,7 +762,6 @@ impl MeshEgress {
             mesh_id: mesh_id.to_string(),
             completion,
         });
-        Ok(true)
     }
 
     /// Whether `peer_id` is known only through meshes this node left.
@@ -1222,6 +1275,88 @@ mod tests {
             "the left mesh's record is withdrawn"
         );
         assert!(mesh.has_re_register_fn(&lan), "other scopes keep theirs");
+    }
+
+    #[test]
+    fn aborting_a_join_drops_the_unsaved_scope_without_touching_saved_state() {
+        let (_dir, mesh, mut events_rx, mut swarm_cmd_rx) =
+            test_mesh_with_stores(MeshTransportMode::Composite);
+        let mesh_id = "inviter:mesh-a";
+        let inviter = PeerId::random();
+        // What a join does before the inviter answers.
+        mesh.join_iroh_scope(mesh_id, vec![inviter]);
+        assert!(matches!(
+            swarm_cmd_rx.try_recv().unwrap(),
+            SwarmCommand::JoinIrohScope { .. }
+        ));
+        assert!(mesh.has_unsaved_iroh_scope(mesh_id));
+        assert!(mesh.joined_iroh_scopes().is_empty());
+
+        mesh.abort_iroh_scope_join(mesh_id);
+
+        assert!(!mesh.has_unsaved_iroh_scope(mesh_id));
+        assert!(!mesh.active_scopes().contains(&MeshScopeId::Iroh {
+            mesh_id: mesh_id.to_string()
+        }));
+        assert!(matches!(
+            events_rx.try_recv().unwrap(),
+            MeshEvent::ScopeLeft(MeshScopeId::Iroh { mesh_id: left }) if left == mesh_id
+        ));
+        assert!(matches!(
+            swarm_cmd_rx.try_recv().unwrap(),
+            SwarmCommand::LeaveIrohScope { mesh_id: left, completion: None } if left == mesh_id
+        ));
+        assert!(
+            mesh.mesh_state_store()
+                .unwrap()
+                .read()
+                .get(mesh_id)
+                .is_none(),
+            "an aborted join saves nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_saved_membership_is_not_an_unsaved_scope() {
+        let (_dir, mesh, _events_rx, mut swarm_cmd_rx) =
+            test_mesh_with_stores(MeshTransportMode::Composite);
+        let mesh_id = "inviter:mesh-a";
+        mesh.mesh_state_store()
+            .unwrap()
+            .write()
+            .upsert_hosted_mesh(mesh_id.to_string(), Some("mesh-a".to_string()), None)
+            .unwrap();
+        mesh.ensure_scope(MeshScopeId::Iroh {
+            mesh_id: mesh_id.to_string(),
+        });
+
+        assert!(!mesh.has_unsaved_iroh_scope(mesh_id));
+        assert!(!mesh.abort_iroh_scope_join_applied(mesh_id).await);
+        assert!(swarm_cmd_rx.try_recv().is_err(), "nothing was torn down");
+        assert_eq!(mesh.joined_iroh_scopes().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn dropping_an_unsaved_scope_waits_for_the_swarm() {
+        let (_dir, mesh, _events_rx, mut swarm_cmd_rx) =
+            test_mesh_with_stores(MeshTransportMode::Composite);
+        let mesh_id = "inviter:mesh-a";
+        mesh.join_iroh_scope(mesh_id, vec![PeerId::random()]);
+        let _ = swarm_cmd_rx.try_recv();
+
+        let swarm = tokio::spawn(async move {
+            let Some(SwarmCommand::LeaveIrohScope {
+                completion: Some(completion),
+                ..
+            }) = swarm_cmd_rx.recv().await
+            else {
+                panic!("expected a leave that waits for the swarm");
+            };
+            completion.send(()).unwrap();
+        });
+        assert!(mesh.abort_iroh_scope_join_applied(mesh_id).await);
+        swarm.await.unwrap();
+        assert!(!mesh.has_unsaved_iroh_scope(mesh_id));
     }
 
     #[test]

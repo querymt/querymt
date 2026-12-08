@@ -4,6 +4,41 @@ use anyhow::{Result, anyhow};
 
 use crate::agent::remote::MeshScopeId;
 
+/// Undoes the early scope join of an admission that does not end in a saved
+/// membership: it was refused, failed, timed out, or its task was dropped.
+/// Without it the mesh stays listed as joined, and its inviter stays a
+/// reconnect target, until the agent restarts.
+struct ScopeJoinGuard {
+    mesh: Option<crate::agent::remote::MeshHandle>,
+    mesh_id: String,
+}
+
+impl ScopeJoinGuard {
+    fn arm(mesh: &crate::agent::remote::MeshHandle, mesh_id: &str) -> Self {
+        Self {
+            mesh: Some(mesh.clone()),
+            mesh_id: mesh_id.to_string(),
+        }
+    }
+
+    /// The membership is saved: keep the scope.
+    fn disarm(mut self) {
+        self.mesh = None;
+    }
+}
+
+impl Drop for ScopeJoinGuard {
+    fn drop(&mut self) {
+        if let Some(mesh) = self.mesh.take() {
+            log::info!(
+                "mesh join of '{}' did not complete; dropping its scope",
+                self.mesh_id
+            );
+            mesh.abort_iroh_scope_join(&self.mesh_id);
+        }
+    }
+}
+
 pub(crate) async fn admit_via_invite_on_runtime(
     mesh: &mut crate::agent::remote::MeshHandle,
     invite: &crate::agent::remote::invite::SignedInviteGrant,
@@ -22,6 +57,12 @@ pub(crate) async fn admit_via_invite_on_runtime(
         .cloned()
         .ok_or_else(|| anyhow!("mesh state store unavailable"))?;
 
+    // A mesh this node is already an active member of keeps its scope when
+    // this admission fails; only a scope this attempt added is undone.
+    let was_member = mesh_state
+        .read()
+        .get(&mesh_id)
+        .is_some_and(|entry| entry.status == crate::agent::remote::mesh_state::MeshStatus::Active);
     let (existing_token, fallback_peers) = match mesh_state.read().get(&mesh_id) {
         Some(entry)
             if entry.status == crate::agent::remote::mesh_state::MeshStatus::Active
@@ -56,6 +97,8 @@ pub(crate) async fn admit_via_invite_on_runtime(
 
     // Join the target scope early so admission requests can reuse any peers we
     // already know about for the mesh, even before membership is confirmed.
+    // The guard takes it back if admission does not end in a saved membership.
+    let guard = (!was_member).then(|| ScopeJoinGuard::arm(mesh, &mesh_id));
     mesh.join_iroh_scope(
         &mesh_id,
         crate::agent::remote::admission::admission_candidates(
@@ -119,10 +162,10 @@ pub(crate) async fn admit_via_invite_on_runtime(
         }
     }
 
-    mesh.ensure_scope(MeshScopeId::Iroh {
-        mesh_id: mesh_id.clone(),
-    });
-    let _ = mesh.subscribe_peer_events().resubscribe().try_recv();
+    // Membership is saved; `join_iroh_scope` above already registered the scope.
+    if let Some(guard) = guard {
+        guard.disarm();
+    }
     Ok(())
 }
 
@@ -238,5 +281,63 @@ mod tests {
         .unwrap();
         assert!(selected_store.read().get(&preserved).is_some());
         mesh.deregister_actor(&actor_name);
+    }
+
+    #[tokio::test]
+    async fn a_refused_invite_leaves_no_scope_behind() {
+        use crate::agent::remote::{RemoteNodeManager, scope::scoped_node_manager_for_peer};
+        let mut mesh = get_test_mesh().await.clone();
+        let config = AgentConfigFixture::new().await;
+        let registry = Arc::new(tokio::sync::Mutex::new(
+            crate::agent::session_registry::SessionRegistry::new(config.config.clone()),
+        ));
+        let actor = RemoteNodeManager::spawn(RemoteNodeManager::new(
+            config.config.clone(),
+            registry,
+            Some(mesh.clone()),
+            Arc::new(parking_lot::Mutex::new(None)),
+        ));
+        crate::agent::remote::test_helpers::fixtures::route_node_manager(&mesh, &actor);
+        let name = format!("refused-{}", uuid::Uuid::now_v7());
+        let invite = mesh
+            .create_invite(Some(name), None, Some(1), false)
+            .unwrap();
+        let mesh_id = crate::agent::remote::invite::mesh_id_for(
+            &invite.grant.inviter_peer_id,
+            invite.grant.mesh_name.as_deref(),
+        );
+        let scope = MeshScopeId::Iroh {
+            mesh_id: mesh_id.clone(),
+        };
+        // This node holds no saved membership of the mesh: it is only trying to
+        // join it. The inviter then refuses the (revoked) invite.
+        mesh.mesh_state_store()
+            .unwrap()
+            .write()
+            .mark_left(&mesh_id)
+            .unwrap();
+        mesh.invite_store()
+            .unwrap()
+            .write()
+            .revoke(&invite.grant.invite_id)
+            .unwrap();
+        let actor_name = scoped_node_manager_for_peer(&scope, &mesh.peer_id().to_string());
+        mesh.register_actor(actor.clone(), actor_name.clone()).await;
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            admit_via_invite_on_runtime(&mut mesh, &invite),
+        )
+        .await
+        .unwrap();
+        mesh.deregister_actor(&actor_name);
+
+        assert!(result.is_err(), "a revoked invite is refused");
+        assert!(
+            !mesh.has_unsaved_iroh_scope(&mesh_id),
+            "the refused join must not leave the mesh behind in memory"
+        );
+        assert!(!mesh.active_scopes().contains(&scope));
+        assert!(!mesh.joined_iroh_scopes().contains(&scope));
     }
 }

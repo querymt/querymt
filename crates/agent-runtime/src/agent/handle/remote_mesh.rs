@@ -254,7 +254,16 @@ impl LocalAgentHandle {
                 (joined, store.peers_only_in(mesh_id))
             })
             .unwrap_or_default();
-        if !joined || !runtime.leave_iroh_scope_applied(mesh_id).await? {
+        let left = if joined {
+            runtime.leave_iroh_scope_applied(mesh_id).await?
+        } else {
+            // A mesh the runtime holds without a saved membership (a join the
+            // inviter refused, in an older run of this code) is listed as
+            // joined and keeps its peers, but has nothing saved to mark as
+            // left. Drop it so it can be left without restarting the agent.
+            mesh.abort_iroh_scope_join_applied(mesh_id).await
+        };
+        if !left {
             return Ok(crate::api::MeshLeaveOutcome::default());
         }
         let scope = crate::agent::remote::MeshScopeId::Iroh {
