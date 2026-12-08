@@ -122,21 +122,33 @@ impl LocalAgentHandle {
         session_id: &str,
         title: Option<String>,
     ) -> Result<String, Error> {
-        let updated_at = self
+        Ok(self
+            .commit_session_title(session_id, title)
+            .await
+            .map_err(crate::error::AgentError::from)?
+            .updated_at)
+    }
+
+    pub(super) async fn commit_session_title(
+        &self,
+        session_id: &str,
+        title: Option<String>,
+    ) -> Result<querymt_agent_core::session::store::SessionTitle, crate::session::error::SessionError>
+    {
+        let committed = self
             .config
             .provider
             .history_store()
-            .set_session_name(session_id, title.clone())
-            .await
-            .map_err(|error| Error::from(crate::error::AgentError::from(error)))?;
+            .set_session_name_with_title(session_id, title)
+            .await?;
         self.emit_event(
             session_id,
             querymt_agent_core::events::AgentEventKind::SessionMetadataUpdated {
-                title: Some(title),
-                updated_at: Some(updated_at.clone()),
+                title: Some(committed.title.clone()),
+                updated_at: Some(committed.updated_at.clone()),
             },
         );
-        Ok(updated_at)
+        Ok(committed)
     }
 
     /// Apply `change` to the session, wherever it lives. A remote session

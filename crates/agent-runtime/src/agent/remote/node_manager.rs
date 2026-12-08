@@ -1923,6 +1923,34 @@ mod remote_impl {
         }
     }
 
+    async fn owned_session_title(
+        store: &dyn querymt_agent_core::session::store::SessionStore,
+        session: &querymt_agent_core::session::store::Session,
+    ) -> Option<String> {
+        if let Some(name) = &session.name {
+            return Some(name.clone());
+        }
+        if store.supports_session_naming() {
+            return store
+                .get_session_title(&session.public_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|state| state.title);
+        }
+        store
+            .get_initial_intent_snapshot(&session.public_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|snapshot| {
+                querymt_agent_core::session::projection::truncate_with_ellipsis(
+                    &snapshot.summary,
+                    80,
+                )
+            })
+    }
+
     impl Message<ListRemoteSessions> for RemoteNodeManager {
         type Reply = kameo::reply::DelegatedReply<Result<ListRemoteSessionsResponse, AgentError>>;
 
@@ -1985,15 +2013,7 @@ mod remote_impl {
                             profile_names.get(&binding.profile_id).map(|label| (binding.profile_id, label.clone()))
                         })
                     } else { None };
-                    let title = store
-                        .get_initial_intent_snapshot(&session.public_id)
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(|snapshot| {
-                            querymt_utils::str_utils::truncate_with_ellipsis(&snapshot.summary, 80)
-                        })
-                        .or_else(|| session.name.clone());
+                    let title = owned_session_title(store.as_ref(), session).await;
 
                     let created_at = session.created_at.map(|t| t.unix_timestamp()).unwrap_or(0);
 
@@ -2285,15 +2305,7 @@ mod remote_impl {
                         .parent_session_id
                         .and_then(|id| ids_by_row.get(&id).cloned());
                     let profile = shared_state.session_profile(&session_id).await;
-                    let title = store
-                        .get_initial_intent_snapshot(&session_id)
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(|snapshot| {
-                            querymt_utils::str_utils::truncate_with_ellipsis(&snapshot.summary, 80)
-                        })
-                        .or_else(|| session.name.clone());
+                    let title = owned_session_title(store.as_ref(), &session).await;
                     let (actor_id, runtime_state) = match registry_live.get(&session_id) {
                         Some(session_ref) => {
                             let actor_id = match session_ref {
@@ -2894,9 +2906,10 @@ mod remote_impl {
                 .ok_or_else(|| AgentError::SessionNotFound {
                     session_id: session_id.clone(),
                 })?;
+            let store = self.config.provider.history_store();
+            let title = owned_session_title(store.as_ref(), &session).await;
             let cwd_path = session.cwd;
             let cwd = cwd_path.as_ref().map(|p| p.display().to_string());
-            let title = session.name;
             let created_at = session
                 .created_at
                 .unwrap_or_else(time::OffsetDateTime::now_utc)

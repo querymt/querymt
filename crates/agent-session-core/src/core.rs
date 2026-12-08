@@ -14,6 +14,7 @@ use crate::view::{ChangeReport, InputError, SessionHeader};
 #[derive(Debug)]
 pub struct SessionCore {
     pub(crate) header: SessionHeader,
+    pub(crate) title_observed: bool,
     pub(crate) store: Store,
     pub(crate) debug: DebugRing,
     pub(crate) seen: SeenLive,
@@ -57,6 +58,7 @@ impl SessionCore {
                 schema_version: SCHEMA_VERSION,
                 ..SessionHeader::default()
             },
+            title_observed: false,
             store: Store::new(),
             debug: DebugRing::default(),
             seen: SeenLive::default(),
@@ -73,6 +75,7 @@ impl SessionCore {
     /// in [`ChangeReport::errors`] and leaves the view unchanged.
     pub fn apply(&mut self, batch: &[SessionInput]) -> ChangeReport {
         let header_before = self.header.clone();
+        let title_observed_before = self.title_observed;
         let mut report = ChangeReport::default();
         for (index, input) in batch.iter().enumerate() {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
@@ -85,7 +88,8 @@ impl SessionCore {
         report.added = changes.added;
         report.updated = changes.updated;
         report.removed = changes.removed;
-        report.header_changed = self.header != header_before;
+        report.header_changed =
+            self.header != header_before || self.title_observed != title_observed_before;
         report
     }
 
@@ -170,6 +174,11 @@ impl SessionCore {
     /// The session header (everything except the turns).
     pub fn header(&self) -> &SessionHeader {
         &self.header
+    }
+
+    /// Effective title: the outer option distinguishes omission from explicit null.
+    pub fn effective_title(&self) -> Option<Option<&str>> {
+        self.title_observed.then_some(self.header.title.as_deref())
     }
 
     /// Turn ids in history order.

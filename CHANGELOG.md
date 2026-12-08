@@ -85,6 +85,8 @@
 
 ### Added
 
+- **Rename local sessions.** Desktop offers **Edit title** in the sidebar, Sessions list and session header when the connected agent supports naming. Save a custom title or reset to the original default without calling a model. The ACP `_querymt/session/setTitle` extension also works on unloaded local sessions and returns the committed title and activity time. Owner-side mesh list, lookup and resume now prefer a saved name over the initial-intent title.
+
 - **llama.cpp load options.** New `llama_cpp` keys: `load_mode`
   (`auto|none|mmap|mlock|mmap+mlock|dio`), `lazy_mode` (`on|auto|off`),
   `override_tensor` (`"<tensor regex>=<buffer type>"`), `shards` (alias `ple`;

@@ -29,6 +29,28 @@ fn view() -> SessionView {
     SessionView::new("agent", "s1", "/w", "t")
 }
 
+#[test]
+fn omission_and_explicit_null_have_different_effects() {
+    let mut view = SessionView::new("agent", "s1", "/w", "Listed title");
+    let omitted = json!({"sessionId":"s1", "update":{"sessionUpdate":"session_info_update"}});
+    view.session_update(&omitted);
+    assert_eq!(view.title, "Listed title");
+    assert_eq!(view.effective_title(), None);
+    view.load(json!({"_meta":{"title":"Persisted title"}}));
+    assert_eq!(view.title, "Persisted title");
+    view.session_update(
+        &json!({"sessionId":"s1", "update":{"sessionUpdate":"session_info_update", "title":null}}),
+    );
+    let response = json!({});
+    let hydrate = view
+        .begin_load(response)
+        .expect("empty history can hydrate");
+    view.finish_load(hydrate.hydrate());
+    view.session_update(&omitted);
+    assert!(view.title.is_empty());
+    assert_eq!(view.effective_title(), Some(None));
+}
+
 /// Text of the user and agent rows, in order.
 fn texts(view: &SessionView) -> Vec<String> {
     view.items

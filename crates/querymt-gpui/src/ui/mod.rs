@@ -30,6 +30,7 @@ mod nav;
 mod preview;
 mod profile_select;
 mod session_pane;
+mod session_titles;
 mod session_tools;
 mod session_view;
 mod sessions;

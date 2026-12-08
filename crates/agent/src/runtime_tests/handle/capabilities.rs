@@ -268,7 +268,37 @@ async fn capabilities_report_lifecycle_unsupported_without_a_view_store() {
 }
 
 #[tokio::test]
-async fn capabilities_report_session_pins_unsupported_for_default_store() {
+async fn capability_advertisement_follows_storage_support() {
+    use agent_client_protocol::ErrorCode;
+    use serde_json::json;
+
+    let naming = HandleFixture::new().await;
+    let supported = ext_method_json(&naming.handle, "querymt/capabilities", json!({})).await;
+    assert!(
+        supported["methods"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("querymt/session/setTitle"))
+    );
+    let handle = unsupported_session_store_handle().await;
+    let unsupported = ext_method_json(&handle, "querymt/capabilities", json!({})).await;
+    assert!(
+        !unsupported["methods"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("querymt/session/setTitle"))
+    );
+    let request = crate::acp::protocol::ExtRequest::new(
+        "_querymt/session/setTitle",
+        raw_params(r#"{"sessionId":"session","title":null}"#),
+    );
+    let err = crate::acp::stdio::call_ext_method(&handle, request)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::METHOD_NOT_FOUND);
+}
+
+async fn unsupported_session_store_handle() -> LocalAgentHandle {
     let (plugin_registry, _temp_dir) = empty_plugin_registry().expect("plugin registry");
     let event_storage = Arc::new(
         crate::session::sqlite_storage::SqliteStorage::connect(":memory:".into())
@@ -290,7 +320,12 @@ async fn capabilities_report_session_pins_unsupported_for_default_store() {
         .with_tool_policy(ToolPolicy::ProviderOnly)
         .build(),
     );
-    let handle = LocalAgentHandle::from_config(config);
+    LocalAgentHandle::from_config(config)
+}
+
+#[tokio::test]
+async fn capabilities_report_session_pins_unsupported_for_default_store() {
+    let handle = unsupported_session_store_handle().await;
     let result = ext_method_json(&handle, "querymt/capabilities", serde_json::json!({})).await;
 
     assert_eq!(result["features"]["session_pins"], false);

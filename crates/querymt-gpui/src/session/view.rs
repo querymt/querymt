@@ -202,6 +202,10 @@ impl SessionView {
     }
 
     /// Copy the core's header into the fields the UI reads.
+    pub(crate) fn effective_title(&self) -> Option<Option<&str>> {
+        self.proj.core.effective_title()
+    }
+
     fn refresh_header(&mut self) {
         let f = self.proj.header_fields();
         self.phase = f.phase;
@@ -217,8 +221,8 @@ impl SessionView {
         self.accounting = f.accounting;
         self.active_work_ms = f.active_ms;
         self.active_started_at = f.active_since_ms;
-        if let Some(title) = f.title {
-            self.title = title;
+        if let Some(title) = self.proj.core.effective_title() {
+            self.title = title.unwrap_or_default().to_owned();
         }
         if f.mode.is_some() {
             self.mode = f.mode;

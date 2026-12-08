@@ -3510,6 +3510,152 @@ pub(crate) async fn attach_test_connection(
     (wire_tx, wire_rx, delivery, cancel)
 }
 
+#[tokio::test]
+async fn an_unloaded_local_session_can_be_renamed_and_reset() {
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{Value, json};
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    use tokio_util::task::AbortOnDropHandle;
+
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let id = fixture.create_session().await;
+    let store = fixture.config.provider.history_store();
+    let session = store.get_session(&id).await.unwrap().unwrap();
+    let intent = store
+        .create_and_set_current_intent_snapshot(
+            &id,
+            crate::session::domain::IntentSnapshot {
+                id: 0,
+                session_id: session.id,
+                task_id: None,
+                summary: "Original intent".into(),
+                constraints: None,
+                next_step_hint: None,
+                revision: 1,
+                source: "user_prompt".into(),
+                source_ref: None,
+                created_at: time::OffsetDateTime::now_utc(),
+            },
+        )
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/acp/ws", listener.local_addr().unwrap());
+    let app = router(fixture.handle.clone());
+    let _server = AbortOnDropHandle::new(tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    }));
+    let (mut socket, _) = timeout(Duration::from_secs(5), connect_async(&url))
+        .await
+        .unwrap()
+        .unwrap();
+    for (input, expected) in [
+        (json!("  A manual title  "), "A manual title"),
+        (json!(null), "Original intent"),
+    ] {
+        socket
+            .send(Message::Text(
+                json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "_querymt/session/setTitle",
+                    "params": {"sessionId": id, "title": input},
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        let response = timeout(Duration::from_secs(5), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    let message: Value = serde_json::from_str(&text).unwrap();
+                    if message["id"] == 1 {
+                        break message;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let row = store.get_session(&id).await.unwrap().unwrap();
+        let updated_at = row
+            .updated_at
+            .unwrap()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        assert_eq!(
+            response["result"],
+            json!({"title": expected, "updatedAt": updated_at}),
+            "{response}"
+        );
+        assert_eq!(row.name.as_deref(), input.as_str().map(str::trim));
+    }
+    let after = store
+        .get_initial_intent_snapshot(&id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.id, intent.id);
+    assert_eq!(after.summary, intent.summary);
+    assert!(store.get_history(&id).await.unwrap().is_empty());
+    assert!(fixture.handle.registry.lock().await.get(&id).is_none());
+}
+
+#[tokio::test]
+async fn remote_bookmarks_and_location_conflicts_cannot_be_renamed() {
+    use crate::session::store::RemoteSessionBookmark;
+    use serde_json::json;
+
+    let fixture = crate::test_utils::TestAgent::new().await;
+    let local_id = fixture.create_session().await;
+    let store = fixture.config.provider.history_store();
+    let before = store.get_session_title(&local_id).await.unwrap().unwrap();
+    let mut events = fixture.handle.subscribe_events();
+    let (connection, mut rx) =
+        super::websocket::EmbeddedAcpConnection::open(fixture.handle.clone(), None).await;
+    for (id, code) in [
+        ("remote-only", "title_remote_session"),
+        (&local_id, "title_location_conflict"),
+    ] {
+        let bookmark = RemoteSessionBookmark {
+            session_id: id.into(),
+            node_id: "owner".into(),
+            peer_label: "Owner".into(),
+            cwd: None,
+            created_at: 1,
+            title: Some("Owner title".into()),
+            fork_origin: None,
+        };
+        store.save_remote_session_bookmark(&bookmark).await.unwrap();
+        for title in [json!("Wrong owner"), json!(null)] {
+            connection.receive_json(&json!({"jsonrpc": "2.0", "id": "rename", "method": "_querymt/session/setTitle",
+                "params": {"sessionId": id, "title": title}}).to_string()).await.unwrap();
+            let response = embedded_messages_until(&mut rx, |message| message["id"] == "rename")
+                .await
+                .pop()
+                .unwrap();
+            assert_eq!(response["error"]["data"]["code"], code, "{response}");
+        }
+        assert_eq!(
+            store
+                .get_remote_session_bookmark(id)
+                .await
+                .unwrap()
+                .unwrap()
+                .title,
+            bookmark.title
+        );
+    }
+    let after = store.get_session_title(&local_id).await.unwrap().unwrap();
+    assert_eq!(before.title, after.title);
+    assert_eq!(before.updated_at, after.updated_at);
+    assert!(events.try_recv().is_err());
+}
+
 async fn embedded_messages_until(
     rx: &mut mpsc::Receiver<String>,
     mut matches: impl FnMut(&serde_json::Value) -> bool,

@@ -28,6 +28,7 @@ pub(crate) mod plugins;
 pub(crate) mod remote_usage;
 pub(crate) mod setup;
 pub(crate) mod sidebar;
+mod titles;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod updates;
 pub(crate) mod usage_data;
@@ -1256,6 +1257,7 @@ pub struct AgentRuntime {
     /// Parent session id -> its loaded direct children.
     pub children: HashMap<String, ChildList>,
     delegate_references: DelegateReferences,
+    title_order: titles::TitleOrder,
     pub(crate) schedules: automations::ScheduleCatalog,
     pub mesh: Option<MeshStatus>,
     pub mesh_nodes: Vec<MeshNode>,
@@ -2792,7 +2794,10 @@ impl AgentsStore {
         let task = cx.spawn(async move |this, cx| {
             let meta =
                 json!({ "session_scope": "children", "querymt": { "parentSessionId": parent_id } });
-            let result = fetch_session_pages(&rpc, &agent_id, Some(meta), CHILD_PAGES).await;
+            let result = titles::read_catalog(&this, &agent_id, generation, cx, || {
+                fetch_session_pages(&rpc, &agent_id, Some(meta.clone()), CHILD_PAGES)
+            })
+            .await;
             let _ = this.update(cx, |s, cx| {
                 let Some(rt) = s.live(&agent_id, generation) else {
                     return;
@@ -3390,6 +3395,7 @@ impl AgentsStore {
         mesh_access::connection_replaced(&mut rt.sharing);
         rt.generation += 1;
         rt.delegate_references = DelegateReferences::default();
+        rt.title_order = titles::TitleOrder::default();
         // Actions in flight belonged to the old connection.
         rt.pending.clear();
         rt.remote_usage_wake = None;
@@ -3625,6 +3631,7 @@ impl AgentsStore {
         if let Some(rt) = self.runtime.get_mut(id) {
             rt.generation += 1;
             rt.delegate_references = DelegateReferences::default();
+            rt.title_order = titles::TitleOrder::default();
             // Actions in flight belonged to the old connection.
             rt.pending.clear();
             rt.remote_usage_wake = None;
@@ -4117,7 +4124,15 @@ impl AgentsStore {
                 self.pump_mcp(&key, cx);
             }
             OpenSessionEvent::Idle => self.pump_mcp(&key, cx),
-            OpenSessionEvent::Loaded { skipped_mcp } => {
+            OpenSessionEvent::Loaded { skipped_mcp, title } => {
+                if let Some(title) = title {
+                    self.project_catalog_title(
+                        &key,
+                        title.value.as_deref(),
+                        title.updated_at.as_deref(),
+                    );
+                    cx.notify();
+                }
                 if let (Some(servers), Some(rt)) = (skipped_mcp, self.runtime.get_mut(agent_id)) {
                     mcp_notice::record(rt, session_id, servers.clone(), false);
                 }
@@ -5158,6 +5173,13 @@ impl AgentsStore {
                 {
                     self.invalidate_reference_glance(key);
                 }
+                if method == "session/update"
+                    && let Some(key) = &key
+                    && self.live(id, generation).is_some()
+                    && self.project_title_notification(key, &params, cx)
+                {
+                    return;
+                }
                 let target = key.as_ref().and_then(|k| self.live_session(k));
                 if method == "session/update" {
                     match &target {
@@ -5307,9 +5329,12 @@ impl AgentsStore {
             let remote_nodes = this
                 .read_with(cx, |s, _| s.prefs.remote_node_ids())
                 .unwrap_or_default();
-            let sessions = fetch_session_page(&rpc, &id, Some(&root_scope(&remote_nodes)), None)
-                .await
-                .map(|(page, _)| page);
+            let scope = root_scope(&remote_nodes);
+            let sessions = titles::read_catalog(&this, &id, generation, cx, || {
+                fetch_session_page(&rpc, &id, Some(&scope), None)
+            })
+            .await
+            .map(|(page, _)| page);
             let _ = this.update(cx, |s, cx| {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
@@ -5633,9 +5658,11 @@ async fn load_details(
         .read_with(cx, |s, _| s.prefs.remote_node_ids())
         .unwrap_or_default();
     let scope = root_scope(&remote_nodes);
-    let first = fetch_session_page(&rpc, &id, Some(&scope), None)
-        .instrument(catalog_span.clone())
-        .await;
+    let first = titles::read_catalog(&this, &id, generation, cx, || {
+        fetch_session_page(&rpc, &id, Some(&scope), None)
+    })
+    .instrument(catalog_span.clone())
+    .await;
     let next = first.as_ref().ok().and_then(|(_, next)| next.clone());
     let apply_started = now_ms();
     apply!(|rt: &mut AgentRuntime| match first {
@@ -5679,8 +5706,10 @@ async fn load_details(
                         .timer(Duration::from_millis(50))
                         .await;
                 }
-                let (page, next) =
-                    fetch_session_page(&rpc, &id, Some(&scope), Some(&current)).await?;
+                let (page, next) = titles::read_catalog(&this, &id, generation, &cx2, || {
+                    fetch_session_page(&rpc, &id, Some(&scope), Some(&current))
+                })
+                .await?;
                 let live = this
                     .update(&mut cx2, |s, cx| {
                         let Some(rt) = s.live(&id, generation) else {

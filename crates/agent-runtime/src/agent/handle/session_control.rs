@@ -103,7 +103,7 @@ impl LocalAgentHandle {
         Ok(())
     }
 
-    pub(super) async fn bound_session_handle(
+    pub(crate) async fn bound_session_handle(
         &self,
         session_id: &str,
     ) -> Result<

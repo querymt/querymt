@@ -4994,6 +4994,99 @@ async fn group_sessions_scope_filtering_respects_cursors_and_counts() {
 }
 
 #[tokio::test]
+async fn the_renamed_title_persists_and_is_searchable() {
+    use querymt_agent_core::session::domain::IntentSnapshot;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("titles.sqlite");
+    let storage = SqliteStorage::connect(path.clone()).await.unwrap();
+    let session = storage
+        .create_session(None, None, None, None)
+        .await
+        .unwrap();
+    let id = &session.public_id;
+    let intent = storage
+        .create_and_set_current_intent_snapshot(
+            id,
+            IntentSnapshot {
+                id: 0,
+                session_id: session.id,
+                task_id: None,
+                summary: "Investigate the scheduler".into(),
+                constraints: None,
+                next_step_hint: None,
+                revision: 1,
+                source: "user_prompt".into(),
+                source_ref: None,
+                created_at: time::OffsetDateTime::now_utc(),
+            },
+        )
+        .await
+        .unwrap();
+    let search = |storage: &SqliteStorage, term: &str| {
+        let storage = storage.clone();
+        let term = term.to_owned();
+        async move {
+            let (groups, _, total) = storage
+                .search_sessions(term, None, 10, SessionScope::Root)
+                .await
+                .unwrap();
+            assert!(total <= 1);
+            groups
+                .into_iter()
+                .flat_map(|group| group.sessions)
+                .next()
+                .and_then(|row| row.name.or(row.title))
+        }
+    };
+    storage
+        .set_session_name(id, Some("Manual tangerine".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        search(&storage, "tangerine").await.as_deref(),
+        Some("Manual tangerine")
+    );
+    let written = storage
+        .set_session_name_with_title(id, Some("Manual blueberry".into()))
+        .await
+        .unwrap();
+    drop(storage);
+
+    let storage = SqliteStorage::connect(path).await.unwrap();
+    assert_eq!(written.title.as_deref(), Some("Manual blueberry"));
+    assert_eq!(search(&storage, "blueberry").await, written.title);
+    assert_eq!(search(&storage, "tangerine").await, None);
+    assert_eq!(search(&storage, "scheduler").await, written.title);
+    let row = storage.get_session(id).await.unwrap().unwrap();
+    let rfc3339 = &time::format_description::well_known::Rfc3339;
+    assert_eq!(
+        row.updated_at.unwrap().format(rfc3339).unwrap(),
+        written.updated_at
+    );
+
+    let reset = storage.set_session_name_with_title(id, None).await.unwrap();
+    assert_eq!(reset.title.as_deref(), Some("Investigate the scheduler"));
+    assert_eq!(search(&storage, "blueberry").await, None);
+    assert_eq!(search(&storage, "scheduler").await, reset.title);
+    let row = storage.get_session(id).await.unwrap().unwrap();
+    assert!(row.name.is_none());
+    assert_eq!(
+        row.updated_at.unwrap().format(rfc3339).unwrap(),
+        reset.updated_at
+    );
+    assert_eq!(
+        storage
+            .get_initial_intent_snapshot(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        intent.id
+    );
+}
+
+#[tokio::test]
 async fn search_sessions_filters_by_scope() {
     let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
     seed_scoped_sessions(&storage).await;

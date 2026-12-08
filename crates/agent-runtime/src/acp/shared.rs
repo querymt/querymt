@@ -1329,8 +1329,21 @@ pub fn replay_agent_events_materialized<I>(
 where
     I: IntoIterator<Item = AgentEvent>,
 {
+    replay_agent_events_with_title(session_id, events, user_prompts, *capabilities, None)
+}
+
+pub(crate) fn replay_agent_events_with_title<I>(
+    session_id: &str,
+    events: I,
+    user_prompts: &HashMap<String, Vec<ContentBlock>>,
+    capabilities: AcpSessionUpdateCapabilities,
+    title: Option<querymt_agent_core::session::store::SessionTitle>,
+) -> Vec<crate::acp::protocol::SessionNotification>
+where
+    I: IntoIterator<Item = AgentEvent>,
+{
     let events: Vec<AgentEvent> = events.into_iter().collect();
-    let materialized = materialize_replay_state(&events, *capabilities);
+    let mut materialized = materialize_replay_state(&events, capabilities);
     let mut notifications = Vec::new();
     let session = crate::acp::protocol::SessionId::from(session_id.to_string());
     let push = |update: SessionUpdate, notifications: &mut Vec<_>| {
@@ -1358,6 +1371,10 @@ where
 
     // 2. Folded session metadata patch state.
     if materialized.metadata_touched {
+        if let Some(title) = title {
+            materialized.metadata_title = Some(title.title);
+            materialized.metadata_updated_at = Some(title.updated_at);
+        }
         let mut update = SessionInfoUpdate::new();
         if let Some(title) = materialized.metadata_title {
             update.title = match title {

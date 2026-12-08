@@ -80,16 +80,26 @@ mod tests {
                 .set_session_name(&session.public_id, Some("renamed".to_string()))
                 .await
                 .unwrap();
-            assert!(!updated_at.is_empty());
             let fetched = repo.get_session(&session.public_id).await.unwrap().unwrap();
             assert_eq!(fetched.name.as_deref(), Some("renamed"));
+            let rfc3339 = &time::format_description::well_known::Rfc3339;
+            assert_eq!(
+                fetched.updated_at.unwrap().format(rfc3339).unwrap(),
+                updated_at
+            );
 
-            // Explicit clear persists NULL.
-            repo.set_session_name(&session.public_id, None)
+            // Explicit clear persists NULL and returns it when there is no fallback.
+            let committed = repo
+                .set_session_name_with_title(&session.public_id, None)
                 .await
                 .unwrap();
             let fetched = repo.get_session(&session.public_id).await.unwrap().unwrap();
             assert!(fetched.name.is_none());
+            assert!(committed.title.is_none());
+            assert_eq!(
+                fetched.updated_at.unwrap().format(rfc3339).unwrap(),
+                committed.updated_at
+            );
 
             // Unknown sessions fail, so no metadata update could be emitted.
             let missing = repo

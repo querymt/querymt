@@ -122,6 +122,58 @@ async fn querymt_session_undo_routes_profile_bound_session_to_profile_runtime() 
 }
 
 #[tokio::test]
+async fn the_bound_local_owner_performs_the_rename() {
+    use querymt_agent_core::events::AgentEventKind;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    write_profile(dir.path(), "alpha.toml", ALPHA_PROFILE_TOML);
+    let f = HandleFixture::new().await;
+    let storage = f.handle.config.storage.clone();
+    let f = f.with_profile_storage("alpha", dir.path(), storage).await;
+    let store = f.handle.config.provider.history_store();
+    let id = store
+        .create_session(None, None, None, None)
+        .await
+        .unwrap()
+        .public_id;
+    bind_test_profile(&f, &id, "alpha").await;
+    let owner = f
+        .handle
+        .profiles()
+        .unwrap()
+        .runtime_for_profile("alpha")
+        .await
+        .unwrap()
+        .handle();
+    let mut front_events = f.handle.subscribe_events();
+    let mut owner_events = owner.subscribe_events();
+    let saved = ext_method_json(
+        &f.handle,
+        "querymt/session/setTitle",
+        json!({"sessionId": id, "title": "Profile title"}),
+    )
+    .await;
+    let persisted = store.get_session_title(&id).await.unwrap().unwrap();
+    assert_eq!(
+        saved,
+        json!({"title": "Profile title", "updatedAt": persisted.updated_at})
+    );
+    assert_eq!(persisted.title.as_deref(), Some("Profile title"));
+    let published = tokio::time::timeout(std::time::Duration::from_secs(5), owner_events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(published.session_id(), id);
+    assert!(
+        matches!(published.kind(), AgentEventKind::SessionMetadataUpdated { title: Some(Some(title)), updated_at: Some(updated_at) }
+        if title == "Profile title" && updated_at == &persisted.updated_at)
+    );
+    assert!(front_events.try_recv().is_err());
+    assert!(owner.registry.lock().await.get(&id).is_none());
+}
+
+#[tokio::test]
 async fn querymt_session_redo_routes_profile_bound_session_to_profile_runtime() {
     let (f, _profile_dir) = profile_fixture_with_files(&[("alpha.toml", ALPHA_PROFILE_TOML)]).await;
     register_bound_test_session(&f, "session-1", "alpha").await;

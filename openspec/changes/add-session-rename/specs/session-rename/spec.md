@@ -71,7 +71,7 @@ QueryMT Desktop SHALL show exactly one **Edit title** entry in each of the sideb
 - **THEN** none of the three menus offers **Edit title**
 
 ### Requirement: Desktop uses the same title editor in every menu
-The editor SHALL open without slide animations, prefill the effective title (empty if none), save on Enter, cancel on Escape before submission and offer a reset that sends explicit `null`. Save and reset SHALL use one store command keyed by agent and session. Failure SHALL show the error without displaying the draft as the session title.
+The editor SHALL open without sliding, prefill the effective title (empty if none), save on Enter, and reset with explicit `null`. Escape, backdrop, close and Cancel SHALL dismiss it even while saving. One store command keyed by agent and session SHALL keep the request running and reject duplicate submissions. Failure SHALL show an error only in an open editor and SHALL NOT display the draft as the session title.
 
 #### Scenario: All three menus use the same editor and target
 - **WHEN** the user opens **Edit title** from the sidebar, Sessions list or session header
@@ -80,7 +80,7 @@ The editor SHALL open without slide animations, prefill the effective title (emp
 
 #### Scenario: Cancel and failed saves preserve the displayed title
 - **WHEN** the user presses Escape before submitting, or a submitted save or reset fails
-- **THEN** cancellation sends no request, failure shows the reason, and neither replaces the displayed title
+- **THEN** cancellation sends no request, an open editor shows the failure reason, and neither replaces the displayed title
 
 ### Requirement: Desktop projects committed titles instead of drafts
 Desktop SHALL update catalog rows, header and quick open from the successful extension result and live `session_info_update` for the same agent and session without reopening it. The result MUST also update the catalog for an unopened session. An omitted title SHALL leave the title alone; explicit `null` SHALL clear it and use the existing untitled display.

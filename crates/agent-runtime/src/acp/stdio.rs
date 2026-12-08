@@ -227,12 +227,25 @@ pub async fn replay_loaded_session_with_cut(
     let actorless = session_ref_missing;
     let event_count = events.len();
     let cut = crate::acp::delivery::LoadCut::from_events(&events);
+    let title = if events.iter().any(|event| {
+        matches!(
+            event.kind,
+            querymt_agent_core::events::AgentEventKind::SessionMetadataUpdated { .. }
+        )
+    }) {
+        let owner = agent.bound_session_handle(session_id).await?;
+        let local = owner.as_ref().map_or(agent, |(handle, _)| handle.as_ref());
+        local.persisted_session_title(session_id).await?
+    } else {
+        None
+    };
     let mut notifications = async {
-        crate::acp::shared::replay_agent_events_materialized(
+        crate::acp::shared::replay_agent_events_with_title(
             session_id,
             events,
             &prompt_blocks,
-            capabilities,
+            *capabilities,
+            title,
         )
     }
     .instrument(info_span!("acp.replay.translate", session.id = %session_id))
@@ -2287,6 +2300,164 @@ mod stdio_tests {
                         None => {}
                     },
                 }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn live_and_replayed_metadata_agree_with_persisted_titles() {
+        use crate::acp::protocol::{ListSessionsRequest, MaybeUndefined};
+        use crate::send_agent::SendAgent;
+
+        for fallback in [None, Some("Build a scheduler")] {
+            let mut rig = LoadRig::new().await;
+            let agent = rig.fixture.handle.clone();
+            let id = rig.session_id.clone();
+            let store = rig.fixture.config.provider.history_store();
+            if let Some(summary) = fallback {
+                let session = store.get_session(&id).await.unwrap().unwrap();
+                store
+                    .create_intent_snapshot(crate::session::domain::IntentSnapshot {
+                        id: 0,
+                        session_id: session.id,
+                        task_id: None,
+                        summary: summary.into(),
+                        constraints: None,
+                        next_step_hint: None,
+                        revision: 1,
+                        source: "user_prompt".into(),
+                        source_ref: None,
+                        created_at: time::OffsetDateTime::now_utc(),
+                    })
+                    .await
+                    .unwrap();
+            }
+            rig.start_forwarder();
+            let (_, hold, cut) = rig.load().await;
+            hold.release_with(cut, rig.fixture.config.event_sink.fanout());
+            rig.stashed.clear();
+
+            for (name, effective) in [
+                (Some("Manual title"), Some("Manual title")),
+                (None, fallback),
+            ] {
+                let updated_at = agent
+                    .set_session_title(&id, name.map(str::to_owned))
+                    .await
+                    .unwrap();
+                let expected_title = effective.map_or(MaybeUndefined::Null, |value| {
+                    MaybeUndefined::Value(value.to_owned())
+                });
+                let live = timeout(Duration::from_secs(5), async {
+                    loop {
+                        if let ClientBridgeMessage::Notification(notice) =
+                            rig.bridge_rx.recv().await.unwrap()
+                            && let SessionUpdate::SessionInfoUpdate(info) = notice.update
+                        {
+                            break info;
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+                assert_eq!(live.title, expected_title);
+                assert_eq!(live.updated_at, MaybeUndefined::Value(updated_at.clone()));
+
+                let list = agent
+                    .list_sessions(ListSessionsRequest::new())
+                    .await
+                    .unwrap();
+                let row = list
+                    .sessions
+                    .iter()
+                    .find(|row| row.session_id.to_string() == id)
+                    .unwrap();
+                assert_eq!(row.title.as_deref(), effective);
+                assert_eq!(row.updated_at.as_deref(), Some(updated_at.as_str()));
+                let (response, hold, cut) = rig.load().await;
+                hold.release_with(cut, rig.fixture.config.event_sink.fanout());
+                let meta = response.meta.unwrap();
+                assert_eq!(meta.get("title"), Some(&serde_json::json!(effective)));
+                assert_eq!(meta["updatedAt"], updated_at);
+                rig.stashed.clear();
+            }
+
+            let fanout = rig.fixture.config.event_sink.fanout();
+            let mut events = fanout.subscribe();
+            assert!(
+                agent
+                    .set_session_title("missing-session", Some("Must not publish".into()))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                timeout(Duration::from_millis(100), async {
+                    while let Ok(event) = events.recv().await {
+                        if event.session_id() == "missing-session" {
+                            return;
+                        }
+                    }
+                })
+                .await
+                .is_err()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn replay_corrects_stale_metadata_without_adding_patches() {
+        use crate::acp::protocol::MaybeUndefined;
+        use querymt_agent_core::events::AgentEventKind;
+
+        let mut rig = LoadRig::new().await;
+        let store = rig.fixture.config.provider.history_store();
+        store
+            .set_session_name_with_title(&rig.session_id, Some("Persisted title".into()))
+            .await
+            .unwrap();
+        for with_patch in [false, true] {
+            if with_patch {
+                rig.fixture
+                    .config
+                    .emit_event_persisted(
+                        &rig.session_id,
+                        AgentEventKind::SessionMetadataUpdated {
+                            title: Some(Some("Stale journal title".into())),
+                            updated_at: Some("2000-01-01T00:00:00Z".into()),
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            let (response, hold, cut) = rig.load().await;
+            hold.release_with(cut, rig.fixture.config.event_sink.fanout());
+            let meta = response.meta.unwrap();
+            assert_eq!(meta["title"], "Persisted title");
+            // Materializing a session can advance its activity independently of naming.
+            let committed = store
+                .get_session_title(&rig.session_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(meta["updatedAt"], committed.updated_at);
+            let patches: Vec<_> = rig
+                .stashed
+                .drain(..)
+                .filter_map(|message| match message {
+                    ClientBridgeMessage::Notification(notice) => match notice.update {
+                        SessionUpdate::SessionInfoUpdate(info) => Some(info),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(patches.len(), usize::from(with_patch));
+            if let Some(info) = patches.first() {
+                assert_eq!(info.title, MaybeUndefined::Value("Persisted title".into()));
+                assert_eq!(
+                    info.updated_at,
+                    MaybeUndefined::Value(committed.updated_at.clone())
+                );
             }
         }
     }

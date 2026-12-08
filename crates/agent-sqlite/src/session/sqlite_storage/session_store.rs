@@ -29,7 +29,7 @@ use querymt_agent_core::session::repository::{
 };
 use querymt_agent_core::session::store::{
     CustomModel, DelegateAssignmentWrite, DelegateAssignments, LLMConfig, RemoteCopyRemoval,
-    RemoteSessionBookmark, Session, SessionExecutionConfig, SessionStore, TaskPatch,
+    RemoteSessionBookmark, Session, SessionExecutionConfig, SessionStore, SessionTitle, TaskPatch,
     extract_llm_config_values,
 };
 use querymt_agent_core::session_control::{SessionControlState, SessionModelBinding};
@@ -560,6 +560,26 @@ impl SessionStore for SqliteStorage {
     ) -> SessionResult<String> {
         let repo = SqliteSessionRepository::new(self.conn.clone());
         repo.set_session_name(session_id, name).await
+    }
+
+    fn supports_session_naming(&self) -> bool {
+        true
+    }
+
+    async fn get_session_title(&self, session_id: &str) -> SessionResult<Option<SessionTitle>> {
+        SqliteSessionRepository::new(self.conn.clone())
+            .get_session_title(session_id)
+            .await
+    }
+
+    async fn set_session_name_with_title(
+        &self,
+        session_id: &str,
+        name: Option<String>,
+    ) -> SessionResult<SessionTitle> {
+        SqliteSessionRepository::new(self.conn.clone())
+            .set_session_name_with_title(session_id, name)
+            .await
     }
 
     async fn set_session_cwd(

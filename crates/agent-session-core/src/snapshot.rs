@@ -171,6 +171,13 @@ impl SessionCore {
         index: u32,
         report: &mut ChangeReport,
     ) {
+        if let Some(title) = response
+            .pointer("/_meta/title")
+            .filter(|v| v.is_string() || v.is_null())
+        {
+            self.title_observed = true;
+            self.header.title = title.as_str().map(str::to_owned);
+        }
         let Some(snapshot) = snapshot_value(response) else {
             // No snapshot: keep the items applied so far (replayed updates)
             // and take config options and modes from the response.
@@ -218,6 +225,8 @@ impl SessionCore {
         events: &[crate::decode::Event],
         prompts: &[UserPromptRecord],
     ) {
+        // History cannot replace an already observed effective title or explicit clear.
+        let observed_title = self.title_observed.then(|| self.header.title.clone());
         let by_message: BTreeMap<&str, &UserPromptRecord> = prompts
             .iter()
             .map(|record| (record.message_id.as_str(), record))
@@ -270,6 +279,10 @@ impl SessionCore {
             }
         }
         self.store.seq_hint = None;
+        if let Some(title) = observed_title {
+            self.title_observed = true;
+            self.header.title = title;
+        }
     }
 
     /// The pending and failed prompts the client holds: they are local to
