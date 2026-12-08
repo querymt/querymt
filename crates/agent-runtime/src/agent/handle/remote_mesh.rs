@@ -88,12 +88,26 @@ impl LocalAgentHandle {
         self.config.provider.set_mesh_fallback(enabled);
     }
 
-    /// Publish this agent's mesh actors (and sessions) in every scope the
-    /// mesh holds, and finish forgetting a leave saved but could not finish.
-    /// Idempotent: what is published is read from the mesh's registrations,
-    /// so a call only fills in what is missing.
+    /// Bring the agent's mesh presence in line with the saved state, as a
+    /// start does: publish this agent's mesh actors (and sessions) in every
+    /// scope the mesh holds, and finish forgetting a leave saved but could
+    /// not finish. Idempotent: what is published is read from the mesh's
+    /// registrations, so a call only fills in what is missing.
     #[cfg(feature = "remote")]
     pub async fn ensure_mesh_published(&self, node_name: Option<String>) -> anyhow::Result<()> {
+        let mesh = self.publish_held_mesh_scopes(node_name).await?;
+        self.resume_mesh_forgetting(&mesh).await;
+        Ok(())
+    }
+
+    /// Publish this agent in every scope the mesh holds. Unlike
+    /// [`Self::ensure_mesh_published`] it forgets nothing: a join runs it,
+    /// and must not forget the peers of the mesh it is joining again.
+    #[cfg(feature = "remote")]
+    async fn publish_held_mesh_scopes(
+        &self,
+        node_name: Option<String>,
+    ) -> anyhow::Result<crate::agent::remote::MeshHandle> {
         if node_name.is_some() {
             *self
                 .local_mesh_node_name
@@ -108,8 +122,7 @@ impl LocalAgentHandle {
         for scope in runtime.active_scopes() {
             self.publish_mesh_scope(&runtime, &scope).await?;
         }
-        self.resume_mesh_forgetting(&mesh).await;
-        Ok(())
+        Ok(mesh)
     }
 
     /// The local mesh actors, spawned once and published per scope.
@@ -235,7 +248,7 @@ impl LocalAgentHandle {
             &invite.grant.inviter_peer_id,
             invite.grant.mesh_name.as_deref(),
         );
-        self.ensure_mesh_published(None).await?;
+        self.publish_held_mesh_scopes(None).await?;
         let refs = self.local_mesh_refs(&mesh).await;
         let exports = Arc::clone(&self.session_exports);
         let gates = self.mesh_join_gates.clone();
@@ -248,11 +261,15 @@ impl LocalAgentHandle {
                 mesh_id: mesh_id.clone(),
             };
             let already_joined = mesh.joined_iroh_scopes().contains(&scope);
-            if !already_joined {
+            if already_joined {
+                // Saved as joined: hold the scope again from the saved peers
+                // (the swarm takes it idempotently), without asking the
+                // inviter, so a runtime that lost it gets it back.
+                mesh.restore_iroh_scope(&mesh_id);
+            } else {
                 // Admission joins the scope with the inviter, the saved peers
                 // and the peers the inviter named.
-                let mut admission = mesh.clone();
-                crate::api::mesh::admit_via_invite_on_runtime(&mut admission, &invite).await?;
+                crate::api::mesh::admit_via_invite_on_runtime(&mesh, &invite).await?;
             }
             publish_scope(&mesh, &refs, &exports, &scope).await;
             anyhow::Ok(already_joined)
@@ -330,7 +347,10 @@ impl LocalAgentHandle {
                     continue;
                 }
                 let mut outcome = crate::api::MeshLeaveOutcome::default();
-                forget_left_mesh_peers(&mesh, &mesh_id, &mut outcome).await;
+                if let Err(error) = forget_left_mesh_peers(&mesh, &mesh_id, &mut outcome).await {
+                    log::warn!("cannot resume forgetting the peers of mesh {mesh_id}: {error}");
+                    continue;
+                }
                 log::info!(
                     "resumed forgetting the peers of left mesh {mesh_id}: {} forgotten, {} failed",
                     outcome.forgotten_peers.len(),
@@ -633,7 +653,7 @@ async fn leave_mesh(
         ..Default::default()
     };
     if forget_peers && (outcome.left || status == Some(MeshStatus::Left)) {
-        forget_left_mesh_peers(mesh, mesh_id, &mut outcome).await;
+        forget_left_mesh_peers(mesh, mesh_id, &mut outcome).await?;
     }
     if let Some(pending) = pending {
         outcome.unconfirmed = pending.wait().await == ScopeTeardown::Unconfirmed;
@@ -647,14 +667,21 @@ async fn leave_mesh(
 /// be. Peers that only an older saved list names keep their sharing: their
 /// membership cannot be established. Each check that the peer is still known
 /// only through left meshes is made in the same step as its removal, so a
-/// join meanwhile keeps it. The mesh stays marked for forgetting while some
-/// removal failed, so the next start retries it.
+/// join meanwhile keeps it.
+///
+/// The mesh is marked for forgetting (saved) before anything is removed, and
+/// stays marked while some removal failed, so the next start retries it.
+/// When that mark cannot be saved nothing is removed and the error is
+/// returned (a leave saved before stands).
 #[cfg(feature = "remote")]
 async fn forget_left_mesh_peers(
     mesh: &crate::agent::remote::MeshHandle,
     mesh_id: &str,
     outcome: &mut crate::api::MeshLeaveOutcome,
-) {
+) -> anyhow::Result<()> {
+    if let Some(state) = mesh.mesh_state_store() {
+        state.write().set_forget_pending(mesh_id, true)?;
+    }
     let candidates = mesh
         .mesh_state_store()
         .map(|store| store.read().peers_only_in(mesh_id))
@@ -700,6 +727,7 @@ async fn forget_left_mesh_peers(
     {
         log::warn!("cannot save the forgetting state of mesh {mesh_id}: {error}");
     }
+    Ok(())
 }
 
 /// Mark attachments unverified as their owners' connections are lost (see

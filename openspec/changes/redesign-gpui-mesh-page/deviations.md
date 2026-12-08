@@ -228,3 +228,19 @@
 - Contradicts a requirement or design decision: yes, it replaces DEV-23's `pending_peers` reply field (never released) and the app's `Retry forgetting`; the specs now state the new behaviour.
 - Status: resolved
 - Ruling: resolved by task 10.8.
+
+## DEV-25: Review of DEV-24: forgetting kept off the join path, membership evidence the node observed itself, left meshes stay left
+- Ref: task 10.9; spec mesh-invite-acp / Joined meshes keep their name, Forgetting is checked, reported and retried by the agent, Admission names only the mesh's members, A left mesh stays left at start, Membership changes run to completion; spec desktop-mesh-page / Leave can forget sharing
+- Planned: DEV-24's three rules.
+- Implemented (each cause fixed where it lives, not per finding):
+  - Forgetting is resumed only at start: `ensure_mesh_published` publishes and resumes, a join only publishes (`publish_held_mesh_scopes`), and `AgentMesh::join` no longer runs the start path. A rejoin therefore never removes the sharing of the mesh it joins. The intent to forget is saved before the first removal; when it cannot be saved nothing is removed and the leave fails.
+  - Every admission runs in a task of its own (`admit_via_invite_on_runtime`), so the command-line join (`join_mesh_via_invite`) gets the same guarantee as the ACP join. A join of a mesh saved as joined holds it again from its saved peers (`MeshHandle::restore_iroh_scope`) without asking the inviter.
+  - Membership evidence: another node's member list cannot be verified (an older inviter names every peer it knows), so a peer this node has reached over the LAN transport is saved (`MeshState::lan_peers`, `record_lan_peer`) and never forgotten or hidden as a left-mesh peer. A leave saves the peers routed in the mesh then, in the same write as `Left` (`mark_left_forgetting`), and a left mesh records no further members (`record_member_peers` is a no-op for it).
+  - Start: a configured mesh with a saved membership that is not active is not restored, whichever invite is configured (`configured_mesh_was_left` replaces `configured_invite_was_left`, which let an older configured invite bring back a mesh rejoined with a newer one and then left). Swapping the configured invite no longer rejoins a left mesh; a join does.
+  - The status names a membership saved without a name by its mesh ID (`invite::mesh_name_from_id`).
+  - The app's waiting links are one `LinkQueue` value; tests use their own.
+- Not changed: the route check stays outside the store lock (reachability is swarm state, not guarded by that lock, so a check under it decides nothing more), and "published" stays read from the registrations, which keep a failed publication's callback for the next re-registration pass instead of a second record.
+- Why: review findings traced to forgetting running on the join path, admission run-to-completion living in one caller, membership taken from unverifiable lists, and the start path comparing invites instead of membership.
+- Contradicts a requirement or design decision: yes, a changed configured invite no longer brings back a left mesh (the specs now state it).
+- Status: resolved
+- Ruling: resolved by task 10.9.

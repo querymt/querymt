@@ -226,7 +226,7 @@ When the agent advertises `features.mesh_leave_forget`, the Leave confirmation S
 #### Scenario: Forgetting that failed is reported
 - **GIVEN** a leave of `studio` with forgetting whose reply names machines in `failed_peers`
 - **WHEN** the reply comes
-- **THEN** the page says their sharing could not be forgotten and that the agent tries again when it restarts; those machines stay listed as offline, and the page offers no retry of its own
+- **THEN** the page says their sharing could not be forgotten and that the agent tries again when it restarts, and offers no retry of its own; those machines stay listed, as offline when no route reaches them and as available when one still does (a LAN route)
 
 #### Scenario: Agent that cannot forget
 - **GIVEN** an agent that advertises `querymt/mesh/leave` but not `features.mesh_leave_forget`

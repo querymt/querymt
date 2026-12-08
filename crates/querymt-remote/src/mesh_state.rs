@@ -26,6 +26,11 @@ pub struct MeshState {
     pub meshes: BTreeMap<String, MeshStateEntry>,
     #[serde(default)]
     peer_access: PeerAccessState,
+    /// Peers this node has reached over the LAN transport. No mesh's
+    /// membership can vouch that such a peer belongs only to that mesh, so a
+    /// leave never forgets their sharing.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    lan_peers: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -143,6 +148,7 @@ impl Default for MeshState {
             version: STATE_VERSION,
             meshes: BTreeMap::new(),
             peer_access: PeerAccessState::default(),
+            lan_peers: BTreeSet::new(),
         }
     }
 }
@@ -550,7 +556,15 @@ impl MeshStateStore {
         mesh_id: &str,
         peers: Vec<PeerEntry>,
     ) -> Result<(), InviteError> {
-        let Some(entry) = self.state.meshes.get_mut(mesh_id) else {
+        // A left mesh records nothing more: its leave saved the members it
+        // routed then, and a late observation must not change who a later
+        // forgetting removes.
+        let Some(entry) = self
+            .state
+            .meshes
+            .get_mut(mesh_id)
+            .filter(|entry| entry.status == MeshStatus::Active)
+        else {
             return Ok(());
         };
         let previous = Some(entry.clone());
@@ -561,6 +575,24 @@ impl MeshStateStore {
         entry.updated_at = now_secs();
         entry.last_connected = Some(now_secs());
         self.save_or_restore(mesh_id, previous)
+    }
+
+    /// Whether this node has ever reached `peer_id` over the LAN transport.
+    pub fn is_lan_peer(&self, peer_id: &str) -> bool {
+        self.state.lan_peers.contains(peer_id)
+    }
+
+    /// Record that this node reached `peer_id` over the LAN transport. Saves
+    /// only a new peer; `Ok(false)` when it was recorded already.
+    pub fn record_lan_peer(&mut self, peer_id: &str) -> Result<bool, InviteError> {
+        if !self.state.lan_peers.insert(peer_id.to_string()) {
+            return Ok(false);
+        }
+        if let Err(error) = self.save() {
+            self.state.lan_peers.remove(peer_id);
+            return Err(error);
+        }
+        Ok(true)
     }
 
     pub fn remove_known_peer(&mut self, mesh_id: &str, peer_id: &str) -> Result<bool, InviteError> {
@@ -622,20 +654,27 @@ impl MeshStateStore {
     }
 
     pub fn mark_left(&mut self, mesh_id: &str) -> Result<bool, InviteError> {
-        self.mark_left_forgetting(mesh_id, false)
+        self.mark_left_forgetting(mesh_id, false, Vec::new())
     }
 
     /// [`Self::mark_left`], saving in the same write whether the members'
-    /// sharing is to be forgotten ([`MeshStateEntry::forget_pending`]).
+    /// sharing is to be forgotten ([`MeshStateEntry::forget_pending`]) and
+    /// the peers routed in the mesh at the leave, as confirmed members (after
+    /// the leave nothing more is recorded for it).
     pub fn mark_left_forgetting(
         &mut self,
         mesh_id: &str,
         forget_peers: bool,
+        routed_members: Vec<PeerEntry>,
     ) -> Result<bool, InviteError> {
         let Some(entry) = self.state.meshes.get_mut(mesh_id) else {
             return Ok(false);
         };
         let previous = Some(entry.clone());
+        for peer in routed_members {
+            entry.member_peers.insert(peer.peer_id.clone());
+            entry.known_peers.insert(peer.peer_id.clone(), peer);
+        }
         entry.status = MeshStatus::Left;
         entry.forget_pending = forget_peers;
         entry.updated_at = now_secs();
@@ -721,6 +760,9 @@ impl MeshStateStore {
     /// Whether `peer_id` is known only through meshes this node left or was
     /// removed from: no active mesh lists it.
     pub fn is_left_mesh_peer(&self, peer_id: &str) -> bool {
+        if self.is_lan_peer(peer_id) {
+            return false;
+        }
         let mut in_inactive = false;
         for entry in self.state.meshes.values() {
             if !self.mesh_peer_ids(&entry.mesh_id).contains(peer_id) {
@@ -737,8 +779,13 @@ impl MeshStateStore {
     /// Whether the saved sharing of `peer_id` may be forgotten after a leave:
     /// no active mesh lists it, and a mesh this node left confirms it as a
     /// member ([`Self::member_peer_ids`]). A peer only an older `known_peers`
-    /// list names (perhaps a LAN peer) keeps its sharing.
+    /// list names keeps its sharing, and so does a peer this node has reached
+    /// over the LAN ([`Self::is_lan_peer`]): another node's member list may
+    /// name it wrongly, and its LAN presence is not tied to any mesh.
     pub fn is_forgettable_left_mesh_peer(&self, peer_id: &str) -> bool {
+        if self.is_lan_peer(peer_id) {
+            return false;
+        }
         let mut confirmed = false;
         for entry in self.state.meshes.values() {
             if entry.status == MeshStatus::Active {
@@ -1718,6 +1765,55 @@ mod tests {
         assert!(old.member_peers.is_empty());
         let new: MeshStateEntry = serde_json::from_value(json).unwrap();
         assert_eq!(&new, store.get(mesh_id).unwrap());
+    }
+
+    /// A peer this node reached over the LAN is never forgettable, even when
+    /// another node named it as a member of the left mesh; and a left mesh
+    /// records no more members, beyond those its leave saved.
+    #[test]
+    fn lan_peers_and_late_observations_do_not_change_what_a_leave_forgets() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("mesh_state.json");
+        let mut store = MeshStateStore::new_with(MeshState::default(), Some(path.clone()));
+        let mesh_id = "inviter-a:a";
+        store
+            .upsert_joined_mesh(
+                MembershipToken {
+                    admitted_by: "inviter-a".into(),
+                    ..sample_token(mesh_id, "me", "invite-a")
+                },
+                None,
+                vec![sample_peer("named-lan", "/p2p/named-lan")],
+            )
+            .unwrap();
+        assert!(store.record_lan_peer("named-lan").unwrap());
+        assert!(!store.record_lan_peer("named-lan").unwrap(), "saved once");
+
+        assert!(
+            store
+                .mark_left_forgetting(
+                    mesh_id,
+                    true,
+                    vec![sample_peer("routed-at-leave", "/p2p/routed-at-leave")],
+                )
+                .unwrap()
+        );
+        store
+            .record_member_peers(mesh_id, vec![sample_peer("late", "/p2p/late")])
+            .unwrap();
+
+        assert!(!store.is_forgettable_left_mesh_peer("named-lan"));
+        assert!(
+            !store.is_left_mesh_peer("named-lan"),
+            "listed as any LAN peer"
+        );
+        assert!(store.is_forgettable_left_mesh_peer("routed-at-leave"));
+        assert!(!store.mesh_peer_ids(mesh_id).contains("late"));
+
+        // Saved: a restart keeps the LAN peer protected.
+        let reloaded = MeshStateStore::load_or_create(&path).unwrap();
+        assert!(reloaded.is_lan_peer("named-lan"));
+        assert!(!reloaded.is_forgettable_left_mesh_peer("named-lan"));
     }
 
     #[test]

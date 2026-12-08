@@ -234,6 +234,28 @@ pub(crate) fn refresh_mesh_state_known_peers(
     });
 }
 
+/// Save that `peer_id` was reached over the LAN transport (see
+/// [`MeshStateStore::is_lan_peer`]), without blocking the swarm; a peer
+/// recorded already costs a read.
+pub(crate) fn record_lan_peer(
+    mesh_state_store: &Option<Arc<RwLock<MeshStateStore>>>,
+    peer_id: PeerId,
+) {
+    let Some(ms) = mesh_state_store.as_ref() else {
+        return;
+    };
+    let peer = peer_id.to_string();
+    if ms.read().is_lan_peer(&peer) {
+        return;
+    }
+    let ms = Arc::clone(ms);
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = ms.write().record_lan_peer(&peer) {
+            log::warn!("Failed to record LAN peer {peer}: {error}");
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_connection_established<B: libp2p::swarm::NetworkBehaviour>(
     swarm: &mut libp2p::Swarm<B>,

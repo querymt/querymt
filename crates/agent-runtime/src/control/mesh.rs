@@ -289,6 +289,12 @@ pub async fn status(agent: &LocalAgentHandle) -> MeshStatusInfo {
                                 })
                             })
                             .unwrap_or_default();
+                        // A membership saved without its name (by an older
+                        // version, or kept by a readmission) is named by its
+                        // ID, which carries the invite's mesh name.
+                        let name = name.or_else(|| {
+                            querymt_remote::invite::mesh_name_from_id(&mesh_id).map(str::to_owned)
+                        });
                         MeshScopeInfo {
                             kind: "iroh".to_string(),
                             id: mesh_id,
@@ -1064,7 +1070,8 @@ mod tests {
             ["a:one", "b:two", "host:mine"]
         );
         // The status tells joined meshes (which can be left) from hosted ones,
-        // with the name each was saved under.
+        // with each mesh's name: saved, or else carried by its ID (the hosted
+        // mesh here was saved without one).
         let mut roles: Vec<_> = status(&agent)
             .await
             .scopes
@@ -1079,7 +1086,7 @@ mod tests {
             [
                 ("a:one".to_string(), some("member"), some("one")),
                 ("b:two".to_string(), some("member"), some("two")),
-                ("host:mine".to_string(), some("host"), None),
+                ("host:mine".to_string(), some("host"), some("mine")),
             ]
         );
 
@@ -1329,21 +1336,36 @@ mod tests {
         assert_eq!(kept, expected, "never-members keep their sharing");
     }
 
+    /// Make every save of the mesh state at `path` fail, deterministically:
+    /// a directory takes the file's place. Returns the file's bytes, for
+    /// [`unblock_saves`].
+    fn block_saves(path: &std::path::Path) -> Vec<u8> {
+        let saved = std::fs::read(path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::create_dir(path).unwrap();
+        saved
+    }
+
+    fn unblock_saves(path: &std::path::Path, saved: Vec<u8>) {
+        std::fs::remove_dir(path).unwrap();
+        std::fs::write(path, saved).unwrap();
+    }
+
     /// `mesh-invite-acp / Forgetting is retried`: a forget that failed is
-    /// done by the next leave with forgetting, and named then.
-    #[cfg(unix)]
+    /// done by the next leave with forgetting, and named then. A repeated
+    /// leave whose intent to forget cannot be saved removes nothing and
+    /// fails, and the earlier leave stands.
     #[tokio::test]
     async fn a_forget_that_failed_is_retried_by_leaving_again() {
         use querymt_remote::NodeId;
-        use std::os::unix::fs::PermissionsExt as _;
 
         let dir = tempfile::tempdir().unwrap();
-        let (agent, _) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
+        let (agent, state_path) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
         let mesh = agent.mesh().unwrap();
+        let state = mesh.mesh_state_store().unwrap().clone();
         let host = NodeId::from_peer_id(*mesh.peer_id());
         let member = NodeId::from_peer_id(libp2p::PeerId::random());
-        mesh.mesh_state_store()
-            .unwrap()
+        state
             .write()
             .record_member_peers("a:one", vec![peer_entry(&member)])
             .unwrap();
@@ -1357,12 +1379,6 @@ mod tests {
                 },
             )
         };
-        let set_writable = |writable: bool| {
-            let mode = if writable { 0o755 } else { 0o555 };
-            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
-        };
-
-        // The leave is saved; the removal of the sharing then cannot be.
         let left = leave(
             &agent,
             LeaveMeshRequest {
@@ -1373,12 +1389,31 @@ mod tests {
         .await
         .unwrap();
         assert!(left.left);
-        set_writable(false);
+
+        // The intent cannot be saved: nothing is removed.
+        let saved = block_saves(&state_path);
+        let refused = leave_forgetting().await;
+        unblock_saves(&state_path, saved);
+        assert!(refused.is_err());
+        assert!(state.read().forget_pending_mesh_ids().is_empty());
+        assert_eq!(
+            state.read().get("a:one").unwrap().status,
+            querymt_remote::MeshStatus::Left
+        );
+        assert_eq!(
+            mesh.quota_store().managed_peers(&host).await.unwrap(),
+            vec![member.clone()]
+        );
+
+        // The intent is saved; the removal of the sharing then cannot be.
+        state.write().set_forget_pending("a:one", true).unwrap();
+        let saved = block_saves(&state_path);
         let failed = leave_forgetting().await;
-        set_writable(true);
+        unblock_saves(&state_path, saved);
         let failed = failed.unwrap();
         assert_eq!(failed.failed_peers, vec![member.to_string()]);
         assert!(failed.forgotten_peers.is_empty());
+        assert_eq!(state.read().forget_pending_mesh_ids(), ["a:one"]);
         assert_eq!(
             mesh.quota_store().managed_peers(&host).await.unwrap(),
             vec![member.clone()],
@@ -1390,6 +1425,7 @@ mod tests {
         assert!(!retried.left, "the mesh stays left");
         assert_eq!(retried.forgotten_peers, vec![member.to_string()]);
         assert!(retried.failed_peers.is_empty());
+        assert!(state.read().forget_pending_mesh_ids().is_empty());
         assert!(
             mesh.quota_store()
                 .managed_peers(&host)
@@ -1455,14 +1491,12 @@ mod tests {
     /// saved with the leave, so sharing that could not be removed then is
     /// removed when the agent starts, without any call from a client; a
     /// rejoin in between cancels it.
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_forget_that_failed_is_resumed_when_the_agent_starts() {
         use querymt_remote::NodeId;
-        use std::os::unix::fs::PermissionsExt as _;
 
         let dir = tempfile::tempdir().unwrap();
-        let (agent, _) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
+        let (agent, state_path) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
         let mesh = agent.mesh().unwrap();
         let state = mesh.mesh_state_store().unwrap().clone();
         let host = NodeId::from_peer_id(*mesh.peer_id());
@@ -1473,14 +1507,13 @@ mod tests {
             .unwrap();
         grant_full(&mesh, &member).await;
         // The leave saves the intent; the removal itself then fails.
-        state.write().mark_left_forgetting("a:one", true).unwrap();
-        let set_writable = |writable: bool| {
-            let mode = if writable { 0o755 } else { 0o555 };
-            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
-        };
-        set_writable(false);
+        state
+            .write()
+            .mark_left_forgetting("a:one", true, Vec::new())
+            .unwrap();
+        let saved = block_saves(&state_path);
         agent.ensure_mesh_published(None).await.unwrap();
-        set_writable(true);
+        unblock_saves(&state_path, saved);
         assert_eq!(
             state.read().forget_pending_mesh_ids(),
             ["a:one"],
@@ -1503,6 +1536,49 @@ mod tests {
         assert!(state.read().forget_pending_mesh_ids().is_empty());
     }
 
+    /// A join forgets nothing: forgetting a left mesh's peers is resumed at
+    /// start only, so a join (of that mesh again, or any other) never removes
+    /// sharing before its admission.
+    #[tokio::test]
+    async fn a_join_does_not_resume_forgetting() {
+        use querymt_remote::NodeId;
+
+        let dir = tempfile::tempdir().unwrap();
+        let invite = invite_named(&key(), "studio");
+        let mesh_id = mesh_id_of(&invite);
+        let (agent, state_path) = agent_with_mesh(dir.path(), &["a:one"], &[]).await;
+        save_joined(&state_path, &mesh_id);
+        let mesh = agent.mesh().unwrap();
+        let state = mesh.mesh_state_store().unwrap().clone();
+        let host = NodeId::from_peer_id(*mesh.peer_id());
+        let member = NodeId::from_peer_id(libp2p::PeerId::random());
+        state
+            .write()
+            .record_member_peers("a:one", vec![peer_entry(&member)])
+            .unwrap();
+        grant_full(&mesh, &member).await;
+        state
+            .write()
+            .mark_left_forgetting("a:one", true, Vec::new())
+            .unwrap();
+
+        let info = join(
+            &agent,
+            MeshJoinRequest {
+                invite: invite.to_url(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(info.already_joined);
+        assert_eq!(
+            mesh.quota_store().managed_peers(&host).await.unwrap(),
+            vec![member.clone()],
+            "kept"
+        );
+        assert_eq!(state.read().forget_pending_mesh_ids(), ["a:one"]);
+    }
+
     /// A rejoin cancels a forgetting still to do: the peers are members again.
     #[test]
     fn a_rejoin_cancels_the_forgetting_of_a_left_mesh() {
@@ -1510,7 +1586,12 @@ mod tests {
         let path = dir.path().join("identity.key.mesh_state.json");
         save_joined(&path, "a:one");
         let store = MeshStateStore::shared(&path).unwrap();
-        assert!(store.write().mark_left_forgetting("a:one", true).unwrap());
+        assert!(
+            store
+                .write()
+                .mark_left_forgetting("a:one", true, Vec::new())
+                .unwrap()
+        );
         assert_eq!(store.read().forget_pending_mesh_ids(), ["a:one"]);
         let token = querymt_remote::invite::MembershipToken::issue(
             "a:one".to_string(),
@@ -1619,7 +1700,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (agent, state_path) = agent_with_mesh(dir.path(), &[], &[]).await;
         agent.ensure_mesh_published(None).await.unwrap();
-        let mut mesh = agent.mesh().unwrap();
+        let mesh = agent.mesh().unwrap();
         let invite = mesh
             .create_invite(Some("studio".into()), None, Some(1), false)
             .unwrap();
@@ -1651,7 +1732,7 @@ mod tests {
         std::fs::create_dir(&state_path).unwrap();
         let failed = tokio::time::timeout(
             Duration::from_secs(10),
-            crate::api::mesh::admit_via_invite_on_runtime(&mut mesh, &invite),
+            crate::api::mesh::admit_via_invite_on_runtime(&mesh, &invite),
         )
         .await
         .unwrap();
@@ -1665,7 +1746,7 @@ mod tests {
         std::fs::remove_dir(&state_path).unwrap();
         tokio::time::timeout(
             Duration::from_secs(10),
-            crate::api::mesh::admit_via_invite_on_runtime(&mut mesh, &invite),
+            crate::api::mesh::admit_via_invite_on_runtime(&mesh, &invite),
         )
         .await
         .unwrap()

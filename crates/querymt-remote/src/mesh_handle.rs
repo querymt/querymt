@@ -655,6 +655,60 @@ impl MeshEgress {
         });
     }
 
+    /// Hold the iroh mesh `mesh_id` again from its saved membership: its
+    /// scope, with the saved peers as reconnect targets. Contacts nobody, so
+    /// it never spends an invite. `false`, doing nothing, without an active
+    /// saved membership.
+    pub fn restore_iroh_scope(&self, mesh_id: &str) -> bool {
+        let Some(store) = &self.mesh_state_store else {
+            return false;
+        };
+        let peers = {
+            let store = store.read();
+            if store
+                .get(mesh_id)
+                .is_none_or(|entry| entry.status != crate::mesh_state::MeshStatus::Active)
+            {
+                return false;
+            }
+            store
+                .reconnect_peers_for_mesh(mesh_id)
+                .into_iter()
+                .map(|peer| peer.peer_id)
+                .chain(
+                    store
+                        .get(mesh_id)
+                        .and_then(|entry| entry.membership_token.as_ref())
+                        .map(|token| token.admitted_by.clone()),
+                )
+                .filter_map(|peer| peer.parse::<PeerId>().ok())
+                .filter(|peer| peer != &self.peer_id)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        self.join_iroh_scope(mesh_id, peers.into_iter().collect());
+        true
+    }
+
+    /// The peers routed in the iroh mesh `mesh_id` now, as saved peer entries.
+    fn iroh_scope_route_peers(&self, mesh_id: &str) -> Vec<crate::invite::PeerEntry> {
+        let scope = MeshScopeId::Iroh {
+            mesh_id: mesh_id.to_string(),
+        };
+        self.routes
+            .peer_ids()
+            .into_iter()
+            .filter(|peer| {
+                self.routes.routes_for_peer(peer).iter().any(|route| {
+                    route.transport == crate::MeshTransportKind::Iroh && route.scope == scope
+                })
+            })
+            .map(|peer| crate::invite::PeerEntry {
+                peer_id: peer.to_string(),
+                addrs: vec![format!("/p2p/{peer}")],
+            })
+            .collect()
+    }
+
     pub fn emit_scope_joined(&self, scope: MeshScopeId) {
         let _ = self.peer_events_tx.send(MeshEvent::ScopeJoined(scope));
     }
@@ -754,7 +808,10 @@ impl MeshEgress {
         let Some(store) = &self.mesh_state_store else {
             return Ok(false);
         };
-        let removed = store.write().mark_left_forgetting(mesh_id, forget_peers)?;
+        let routed = self.iroh_scope_route_peers(mesh_id);
+        let removed = store
+            .write()
+            .mark_left_forgetting(mesh_id, forget_peers, routed)?;
         if !removed {
             return Ok(false);
         }
@@ -1316,6 +1373,62 @@ mod tests {
             swarm_cmd_rx.try_recv().unwrap(),
             SwarmCommand::LeaveIrohScope { mesh_id: left, completion: None } if left == mesh_id
         ));
+    }
+
+    /// A mesh saved as joined but not held by the runtime is held again from
+    /// its saved peers alone: the swarm gets the scope with the saved peers
+    /// and the admitting peer as reconnect targets. A left mesh is not.
+    #[test]
+    fn a_saved_membership_is_restored_without_contacting_anyone() {
+        let (_dir, mesh, _events_rx, mut swarm_cmd_rx) =
+            test_mesh_with_stores(MeshTransportMode::Iroh);
+        let inviter = PeerId::random();
+        let member = PeerId::random();
+        let mesh_id = format!("{inviter}:studio");
+        let token = crate::invite::MembershipToken {
+            version: 1,
+            mesh_id: mesh_id.clone(),
+            peer_id: mesh.peer_id().to_string(),
+            admitted_by: inviter.to_string(),
+            invite_id: "invite".into(),
+            permissions: Default::default(),
+            issued_at: 0,
+            expires_at: 0,
+            signature: String::new(),
+        };
+        let store = mesh.mesh_state_store().unwrap().clone();
+        store
+            .write()
+            .upsert_joined_mesh(
+                token,
+                None,
+                vec![crate::invite::PeerEntry {
+                    peer_id: member.to_string(),
+                    addrs: vec![format!("/p2p/{member}")],
+                }],
+            )
+            .unwrap();
+        let scope = MeshScopeId::Iroh {
+            mesh_id: mesh_id.clone(),
+        };
+        assert!(!mesh.config_scopes.read().contains(&scope));
+
+        assert!(mesh.restore_iroh_scope(&mesh_id));
+        assert!(mesh.config_scopes.read().contains(&scope));
+        let Ok(SwarmCommand::JoinIrohScope {
+            mesh_id: joined,
+            peers,
+        }) = swarm_cmd_rx.try_recv()
+        else {
+            panic!("the swarm is told to hold the scope");
+        };
+        assert_eq!(joined, mesh_id);
+        let peers: std::collections::BTreeSet<_> = peers.into_iter().collect();
+        assert_eq!(peers, [inviter, member].into_iter().collect());
+
+        assert!(store.write().mark_left(&mesh_id).unwrap());
+        assert!(!mesh.restore_iroh_scope(&mesh_id), "a left mesh stays left");
+        assert!(swarm_cmd_rx.try_recv().is_err());
     }
 
     #[tokio::test]

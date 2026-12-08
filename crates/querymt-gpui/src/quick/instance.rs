@@ -138,6 +138,15 @@ pub(crate) struct Listening {
 
 /// Listen for commands of later instances and send them as signals.
 pub(crate) fn listen(endpoint: &Endpoint, signals: Sender<Signal>) -> io::Result<Listening> {
+    listen_with(endpoint, signals, &super::links::LINKS)
+}
+
+/// [`listen`], with the links waiting in `links`.
+fn listen_with(
+    endpoint: &Endpoint,
+    signals: Sender<Signal>,
+    links: &'static super::links::LinkQueue,
+) -> io::Result<Listening> {
     // A file left by a crashed instance would make the bind fail.
     if Stream::connect(endpoint.socket_name()?).is_err() {
         endpoint.remove_stale_file();
@@ -161,7 +170,7 @@ pub(crate) fn listen(endpoint: &Endpoint, signals: Sender<Signal>) -> io::Result
                 }
                 match Command::parse(&line) {
                     // A link is kept when the queue is full, not dropped.
-                    Some(Command::Join(link)) => super::links::forward(&signals, link),
+                    Some(Command::Join(link)) => links.forward(&signals, link),
                     // A full queue already holds requests for the app.
                     Some(command) => {
                         let _ = signals.try_send(command.signal());
@@ -224,7 +233,7 @@ mod tests {
 
     use async_channel::Receiver;
 
-    use super::{Command, Endpoint, Signal, forward, listen};
+    use super::{Command, Endpoint, Signal, forward, listen, listen_with};
 
     fn endpoint() -> Endpoint {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -320,7 +329,9 @@ mod tests {
         assert!(!forward(&endpoint, Command::Join(link.clone())));
 
         let (signals, requests) = async_channel::bounded(8);
-        let listening = listen(&endpoint, signals).expect("listen");
+        // Its own link queue: no other test shares what waits there.
+        let links = Box::leak(Box::new(super::super::links::LinkQueue::new()));
+        let listening = listen_with(&endpoint, signals, links).expect("listen");
         // The link reaches the running instance, which opens its dialog; the
         // second process has nothing left to do.
         assert!(forward(&endpoint, Command::Join(link.clone())));

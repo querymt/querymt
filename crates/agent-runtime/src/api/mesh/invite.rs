@@ -9,8 +9,9 @@ use crate::agent::remote::admission::{AdmissionError, AdmissionSave, settle_admi
 /// Undoes the early scope join of an admission that does not end in a saved
 /// membership: it was refused, failed or timed out. Without it the mesh stays
 /// listed as joined, and its inviter stays a reconnect target, until the
-/// agent restarts. The agent runs admissions in a task of their own, so a
-/// guard is not dropped while a save is still in flight.
+/// agent restarts. Admissions run in a task of their own
+/// ([`admit_via_invite_on_runtime`]), so a guard is never dropped while a
+/// save is still in flight.
 struct ScopeJoinGuard {
     mesh: Option<crate::agent::remote::MeshHandle>,
     mesh_id: String,
@@ -46,8 +47,24 @@ async fn save_admission(save: AdmissionSave) -> Result<(), AdmissionError> {
     settle_admission_save(save.await)
 }
 
+/// Admit this node to the mesh of `invite` and save the membership.
+///
+/// The admission runs to its end in a task of its own, whether or not the
+/// caller keeps waiting: one task owns the scope joined early, the guard
+/// that undoes it and the save, so the scope stays exactly when the
+/// membership was saved.
 pub(crate) async fn admit_via_invite_on_runtime(
-    mesh: &mut crate::agent::remote::MeshHandle,
+    mesh: &crate::agent::remote::MeshHandle,
+    invite: &crate::agent::remote::invite::SignedInviteGrant,
+) -> Result<()> {
+    let (mesh, invite) = (mesh.clone(), invite.clone());
+    tokio::spawn(async move { admit(&mesh, &invite).await })
+        .await
+        .map_err(|e| anyhow!("the mesh admission stopped: {e}"))?
+}
+
+async fn admit(
+    mesh: &crate::agent::remote::MeshHandle,
     invite: &crate::agent::remote::invite::SignedInviteGrant,
 ) -> Result<()> {
     use crate::agent::remote::node_manager::{AdmissionRequest, AdmissionResponse};
@@ -285,7 +302,7 @@ mod tests {
     #[tokio::test]
     async fn admission_on_custom_runtime_preserves_selected_store_and_reuses_token() {
         use crate::agent::remote::{RemoteNodeManager, scope::scoped_node_manager_for_peer};
-        let mut mesh = get_test_mesh().await.clone();
+        let mesh = get_test_mesh().await.clone();
         let config = AgentConfigFixture::new().await;
         let registry = Arc::new(tokio::sync::Mutex::new(
             crate::agent::session_registry::SessionRegistry::new(config.config.clone()),
@@ -323,7 +340,7 @@ mod tests {
         mesh.inject_known_peer_for_test(lan_peer);
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            admit_via_invite_on_runtime(&mut mesh, &invite),
+            admit_via_invite_on_runtime(&mesh, &invite),
         )
         .await
         .unwrap()
@@ -351,7 +368,7 @@ mod tests {
         // saved token from the same identity-selected store, not consume it again.
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            admit_via_invite_on_runtime(&mut mesh, &invite),
+            admit_via_invite_on_runtime(&mesh, &invite),
         )
         .await
         .unwrap()
@@ -363,7 +380,7 @@ mod tests {
     #[tokio::test]
     async fn a_refused_invite_leaves_no_scope_behind() {
         use crate::agent::remote::{RemoteNodeManager, scope::scoped_node_manager_for_peer};
-        let mut mesh = get_test_mesh().await.clone();
+        let mesh = get_test_mesh().await.clone();
         let config = AgentConfigFixture::new().await;
         let registry = Arc::new(tokio::sync::Mutex::new(
             crate::agent::session_registry::SessionRegistry::new(config.config.clone()),
@@ -403,7 +420,7 @@ mod tests {
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            admit_via_invite_on_runtime(&mut mesh, &invite),
+            admit_via_invite_on_runtime(&mesh, &invite),
         )
         .await
         .unwrap();

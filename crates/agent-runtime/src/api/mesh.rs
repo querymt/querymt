@@ -120,8 +120,9 @@ impl AgentMesh {
         self.agent.ensure_mesh_published(None).await
     }
 
+    /// Join the mesh of `invite`; the join publishes this agent where the
+    /// mesh holds it but it is not published yet.
     pub async fn join(&self, invite: impl AsRef<str>) -> anyhow::Result<MeshJoinOutcome> {
-        self.ensure_published().await?;
         let invite = crate::agent::remote::invite::SignedInviteGrant::decode(invite.as_ref())?;
         self.agent.join_mesh_invite(invite).await
     }

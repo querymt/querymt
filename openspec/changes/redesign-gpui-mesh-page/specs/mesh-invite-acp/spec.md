@@ -55,10 +55,15 @@ Defines the ACP methods a client uses to act on a mesh invite it received and to
 - **THEN** the second join waits for the first and, once it was admitted, answers `already_joined: true` without asking the inviter again
 
 ### Requirement: Joined meshes keep their name
-The agent SHALL keep the invite's mesh name with the membership, and `querymt/mesh/status` SHALL report it as the scope's optional `name`.
+The agent SHALL keep the invite's mesh name with the membership, and `querymt/mesh/status` SHALL report it as the scope's optional `name`. A membership saved without a name (by an older version) SHALL be reported with the name its mesh ID carries.
 
 #### Scenario: The status names the mesh
 - **GIVEN** an agent whose saved membership of a mesh came from an invite named `studio`
+- **WHEN** a client reads `querymt/mesh/status`
+- **THEN** the mesh's scope has `name: "studio"`
+
+#### Scenario: A membership saved without its name
+- **GIVEN** an agent whose saved membership of mesh `<inviter>:studio` has no saved name
 - **WHEN** a client reads `querymt/mesh/status`
 - **THEN** the mesh's scope has `name: "studio"`
 
@@ -133,7 +138,7 @@ When the runtime does not confirm in time that it dropped the left mesh's routes
 - **THEN** `forgotten_peers` names the peer only in A, its saved sharing is gone, and the peer in both keeps its sharing
 
 ### Requirement: Forgetting is checked, reported and retried by the agent
-Whether a peer still belongs only to left meshes SHALL be decided in the same step as removing its sharing, so a join that lists it meanwhile keeps it. The intent to forget SHALL be saved with the leave, in the same write. Peers whose sharing could not be removed SHALL be named in `failed_peers` (the leave itself stands), and the agent SHALL retry them when it starts, until none is left; a rejoin of the mesh SHALL cancel the retry. Leaving the same mesh again with `forget_peers: true` SHALL retry them at once. No client state SHALL be needed for the retry.
+Whether a peer still belongs only to left meshes SHALL be decided in the same step as removing its sharing, so a join that lists it meanwhile keeps it. The intent to forget SHALL be saved with the leave, in the same write, and SHALL be saved before any sharing is removed: leaving a left mesh again with `forget_peers: true` whose intent cannot be saved SHALL remove nothing and fail, and the earlier leave stands. Peers whose sharing could not be removed SHALL be named in `failed_peers` (the leave itself stands), and the agent SHALL retry them when it starts, until none is left; a join SHALL never resume forgetting, and a rejoin of the mesh SHALL cancel the retry. Leaving the same mesh again with `forget_peers: true` SHALL retry them at once. No client state SHALL be needed for the retry.
 
 #### Scenario: Forgetting is retried
 - **GIVEN** an agent that left mesh A with `forget_peers: true`, and a peer only in A whose sharing could not be removed
@@ -143,7 +148,7 @@ Whether a peer still belongs only to left meshes SHALL be decided in the same st
 #### Scenario: A rejoin cancels the retry
 - **GIVEN** an agent that left mesh A with `forget_peers: true`, with a removal still to retry
 - **WHEN** the agent joins A again before it restarts
-- **THEN** the restart does not forget A's peers
+- **THEN** the join removes no sharing, and the restart does not forget A's peers
 
 ### Requirement: A route of the left mesh does not hold back forgetting
 A route of the left mesh itself SHALL NOT count as another way to reach a peer: a peer routed only through it (its teardown not applied yet) SHALL be forgotten with the leave.
@@ -154,17 +159,30 @@ A route of the left mesh itself SHALL NOT count as another way to reach a peer: 
 - **THEN** the peer's sharing is removed and named in `forgotten_peers`
 
 ### Requirement: Admission names only the mesh's members
-An admission answer SHALL name as `existing_peers` only the peers the admitting node knows through that mesh, and a joining node SHALL save as the mesh's peers only those and the inviter: never its other routed peers (LAN, other meshes).
+An admission answer SHALL name as `existing_peers` only the peers the admitting node knows through that mesh, and a joining node SHALL save as the mesh's peers only those and the inviter: never its other routed peers (LAN, other meshes). Because another node's answer cannot be verified (an older inviter names every peer it knows), a peer this node has ever reached over the LAN SHALL never have its sharing forgotten by a leave, whatever mesh named it. A left mesh SHALL record no further members after its leave: the peers routed in it at the leave are saved with the leave.
 
 #### Scenario: A LAN peer is not a member
 - **GIVEN** a node that reaches a peer on the LAN and joins mesh A
 - **WHEN** the admission completes
 - **THEN** the LAN peer is not saved as a peer of A, and leaving A with `forget_peers: true` does not touch its sharing, nor that of a peer only an older saved peer list of A names
 
+#### Scenario: An inviter names a LAN peer
+- **GIVEN** a node that has reached peer P over the LAN, and joined mesh A through an inviter that named P among A's peers
+- **WHEN** the node leaves A with `forget_peers: true`
+- **THEN** P keeps its sharing
+
+### Requirement: A left mesh stays left at start
+At start, a configured mesh with a saved membership that is not active SHALL NOT be restored: its inviter is not dialed, no reconnect route is kept and nothing is published in it, whichever invite the configuration names. Only an explicit join SHALL bring it back. A configured mesh with no saved membership SHALL be joined as a first-time configuration.
+
+#### Scenario: The configuration names an older invite
+- **GIVEN** an agent configured with invite X of mesh A, which joined A again later with invite Y and then left A
+- **WHEN** the agent starts
+- **THEN** A is not restored and is not listed in `querymt/mesh/status`
+
 ### Requirement: Membership changes run to completion
-A join or leave SHALL run to completion once started, whether or not its caller keeps waiting, and SHALL hold the mesh's gate throughout, so no other join or leave of that mesh interleaves with it. Whether the agent is published in a mesh SHALL be read from the mesh runtime's registrations, not from a separate record, so a join of a mesh joined already publishes whatever is missing. When the inviter accepted an admission but the membership could not be saved, the accepted membership SHALL be kept (inactive) until the agent restarts, and a retry SHALL save it without asking the inviter again.
+A join or leave SHALL run to completion once started, whether or not its caller keeps waiting, and SHALL hold the mesh's gate throughout, so no other join or leave of that mesh interleaves with it. An admission SHALL run in a task of its own for every caller (the ACP join and the command-line join alike): the scope it joins early is kept exactly when its membership is saved. Whether the agent is published in a mesh SHALL be read from the mesh runtime's registrations, not from a separate record, so a join of a mesh joined already publishes whatever is missing, and holds the mesh again from its saved peers without asking the inviter. When the inviter accepted an admission but the membership could not be saved, the accepted membership SHALL be kept (inactive) until the agent restarts, and a retry SHALL save it without asking the inviter again.
 
 #### Scenario: The save of an accepted admission fails
 - **GIVEN** an inviter that accepted a single-use invite, and a membership save that failed
-- **WHEN** the join is retried with the same invite before the agent restarts
-- **THEN** the membership is saved without a second admission request; after a restart the invite is used up, and a new invite is needed
+- **WHEN** the join is retried with the same invite before the agent restarts, while the accepted admission has not expired
+- **THEN** the membership is saved without a second admission request. An accepted admission that expired before the retry is dropped and the invite is asked again, which a used-up single-use invite refuses; so does any retry after a restart, and a new invite is needed

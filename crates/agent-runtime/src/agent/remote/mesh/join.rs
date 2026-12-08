@@ -80,8 +80,8 @@ async fn admit_into_runtime(
         invite.grant.inviter_peer_id,
         invite.grant.mesh_name
     );
-    let mut mesh = runtime.as_mesh_handle().clone();
-    crate::api::mesh::admit_via_invite_on_runtime(&mut mesh, invite)
+    let mesh = runtime.as_mesh_handle().clone();
+    crate::api::mesh::admit_via_invite_on_runtime(&mesh, invite)
         .await
         .map_err(|e| MeshError::SwarmError(e.to_string()))?;
     mesh.emit_scope_joined(MeshScopeId::Iroh {

@@ -218,8 +218,9 @@ MeshNotRunning, TimedOut, Other(message)}`.
   `invite_revoked`/`invite_consumed`, `invite_expired`, `mesh_not_running`, `other`) with
   `JoinFailure::from_error`; an **older agent** that sends only a message is classified by
   its words (`classify`). `InviteInvalid` and `InviteExpired` are not retryable: `can_join`
-  is false after them until another link is entered. `Other` shows the agent's `data.error`,
-  not the JSON-RPC message.
+  is false after them until another link is entered. `Other` shows the agent's `data.error`
+  when the error has one, else the error's JSON-RPC `message`, else the error's own text
+  (`JoinFailure::from_error`).
 - Expiry: `InvitePreview::expired_at(now)` adds the preview's `expires_at` (seconds; `0` is no
   deadline) to the agent's `expired`. `can_join`, `send_join` (every way to the request), the
   restart confirmation and the restart after a failed one all check it, so an invite that ran
@@ -244,8 +245,10 @@ MeshNotRunning, TimedOut, Other(message)}`.
   machines only in this mesh"; ticked, the request adds `forget_peers: true` and the reply's
   `forgotten_peers` leave `managed_peers` and `sharing` at once, so they get no offline row. Without
   it, a peer with saved sharing stays listed as offline after the leave (`mesh_access::peer_ids`).
-  Peers in `failed_peers` could not be forgotten: they stay as offline rows and `action_error`
-  says so. The app keeps no retry state and offers no retry: the agent saved the intent with the
+  Peers in `failed_peers` could not be forgotten: they stay listed (the text says "offline")
+  and `action_error` says so. The agent never forgets a peer it has reached over the LAN
+  (`MeshStateStore::is_lan_peer`), so such a peer's sharing stays whatever the choice. The app
+  keeps no retry state and offers no retry: the agent saved the intent with the
   leave and retries it itself when it starts (a rejoin cancels it). The confirmation's text
   follows the forget choice. `unconfirmed: true` means the agent's runtime had
   not dropped the connections yet; it is logged, and the peers go as they expire.

@@ -77,8 +77,12 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   only fills the Join dialog in: nothing is joined or restarted until `Join` is pressed. With
   no instance running the launch keeps its link in `quick/links.rs` until the host exists
   (`links::submit` / `attach`); a link that finds the bounded signal queue full is kept there
-  too (`send_or_hold`; one forwarded over the instance socket goes through `links::forward`), and `QuickHost::on_signal` opens the kept links (`links::take_held`)
-  after each signal it handles, so none is dropped and the UI thread never blocks. With no
+  too (`send_or_hold`, after the links already waiting, so they keep their order; one
+  forwarded over the instance socket goes through `LinkQueue::forward`), and
+  `QuickHost::on_signal` opens the kept links (`links::take_held`)
+  after each signal it handles, so none is dropped and the UI thread never blocks. The
+  waiting links live in one `LinkQueue` value (`links::LINKS` for the app); tests make their
+  own, so they never share it. With no
   agent connected yet the store queues it in `waiting_links` until one is; the dialog then
   takes one at a time (the first fills it, the next waits in it as its next link, the rest
   stay queued until that one is used or declined). macOS delivers links to the running process, not argv:
