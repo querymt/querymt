@@ -31,6 +31,7 @@ pub mod mcp_server_set;
 pub mod messages;
 pub(crate) mod objective;
 pub mod protocol;
+pub(crate) mod recipe_downloads;
 pub mod remote;
 #[doc(hidden)]
 pub mod repository_delivery;

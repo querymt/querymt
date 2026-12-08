@@ -184,6 +184,7 @@ impl LocalAgentHandle {
             #[cfg(feature = "remote")]
             attachment_watch_started: Default::default(),
             model_inventory,
+            recipe_downloads: Arc::default(),
             oauth_service,
             profiles,
             scheduler_handle: Arc::new(parking_lot::Mutex::new(None)),

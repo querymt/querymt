@@ -64,6 +64,14 @@ fn ext_method_handler(method: &str) -> Option<ExtHandler> {
         "querymt/session/delegateModels" => |h, req| Box::pin(h.handle_ext_delegate_models(req)),
         "querymt/refreshModels" => |h, req| Box::pin(h.handle_ext_refresh_models(req)),
         "querymt/modelInfo" => |h, req| Box::pin(h.handle_ext_model_info(req)),
+        "querymt/recipes/preview" => |h, req| Box::pin(h.handle_ext_recipes_preview(req)),
+        "querymt/recipes/add" => |h, req| Box::pin(h.handle_ext_recipes_add(req)),
+        "querymt/recipes/get" => |h, req| Box::pin(h.handle_ext_recipes_get(req)),
+        "querymt/recipes/remove" => |h, req| Box::pin(h.handle_ext_recipes_remove(req)),
+        "querymt/recipes/download" => |h, req| Box::pin(h.handle_ext_recipes_download(req)),
+        "querymt/recipes/cancelDownload" => {
+            |h, req| Box::pin(h.handle_ext_recipes_cancel_download(req))
+        }
         "querymt/chat" | "querymt/tokenCount" => |_, req| {
             Box::pin(std::future::ready(Err(Error::from(
                 crate::error::AgentError::MethodNotImplemented {

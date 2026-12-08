@@ -49,7 +49,19 @@ pub struct RecipeService {
     snapshot: RwLock<Arc<RecipeSnapshot>>,
     /// The download that is running, for the model list.
     pub(crate) active: Mutex<Option<ActiveDownload>>,
+    /// Whether a background catalog refresh runs, and when the last one started.
+    refresh_gate: Mutex<RefreshGate>,
 }
+
+#[derive(Default)]
+struct RefreshGate {
+    running: bool,
+    last: Option<std::time::Instant>,
+}
+
+/// Listing models starts a catalog refresh at most this often (a failed fetch leaves the copy
+/// stale, and must not be retried on every call).
+const CATALOG_ATTEMPT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// The provider options a selected recipe gives a session.
 #[derive(Debug, Clone)]
@@ -190,6 +202,7 @@ impl RecipeService {
                 problems: Vec::new(),
             })),
             active: Mutex::new(None),
+            refresh_gate: Mutex::new(RefreshGate::default()),
         };
         service.reload();
         service
@@ -254,6 +267,52 @@ impl RecipeService {
             problems,
         });
         *self.snapshot.write().unwrap_or_else(|e| e.into_inner()) = snapshot;
+    }
+
+    /// Fetch the stale catalogs in a spawned task, without making the caller wait. When a
+    /// fetched catalog changes the list, the model list is rebuilt and announced. Called by
+    /// `querymt/models` (rate limited) and `querymt/refreshModels` (`user_asked`).
+    pub fn spawn_catalog_refresh(
+        self: &Arc<Self>,
+        inventory: crate::model_inventory::ModelInventory,
+        user_asked: bool,
+    ) {
+        {
+            let mut gate = self.refresh_gate.lock().unwrap_or_else(|e| e.into_inner());
+            if gate.running
+                || (!user_asked
+                    && gate
+                        .last
+                        .is_some_and(|t| t.elapsed() < CATALOG_ATTEMPT_INTERVAL))
+            {
+                return;
+            }
+            gate.running = true;
+            gate.last = Some(std::time::Instant::now());
+        }
+        let service = Arc::clone(self);
+        tokio::spawn(async move {
+            let report = service
+                .catalogs
+                .refresh(
+                    service.transport.as_ref(),
+                    std::time::SystemTime::now(),
+                    false,
+                )
+                .await;
+            for problem in &report.problems {
+                log::debug!("recipe catalog refresh: {problem}");
+            }
+            service
+                .refresh_gate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .running = false;
+            if report.changed {
+                service.reload();
+                inventory.invalidate_local().await;
+            }
+        });
     }
 
     pub fn snapshot(&self) -> Arc<RecipeSnapshot> {
@@ -325,6 +384,7 @@ impl RecipeService {
                 .next()
                 .unwrap_or(&recipe.model.model.path)
                 .to_string(),
+            model_repo: recipe.model.model.repo.clone(),
             variant: variant.map(|v| RecipeVariantRef {
                 id: v.id.clone(),
                 name: v.name.clone(),
@@ -564,6 +624,7 @@ mod list_tests {
         assert_eq!(summary.size_bytes, Some(15_408_000_000));
         assert_eq!(summary.origin, "saved");
         assert_eq!(summary.model_file, "m.gguf");
+        assert_eq!(summary.model_repo, REPO);
     }
 
     #[test]
@@ -612,7 +673,7 @@ mod list_tests {
 
 /// Selecting recipes in a session, over real storage and a recording `llama_cpp` factory.
 #[cfg(test)]
-mod select_tests {
+pub(crate) mod select_tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 

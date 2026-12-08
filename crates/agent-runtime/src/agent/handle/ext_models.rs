@@ -23,6 +23,11 @@ impl LocalAgentHandle {
         // Return local + remote models via the ModelInventory (non-blocking snapshot).
         let (models, meta) = self.model_inventory.get_snapshot().await;
 
+        // Stale catalogs are fetched in the background; the list above uses the local copies.
+        if let Some(recipes) = self.config.provider.recipes() {
+            recipes.spawn_catalog_refresh(self.model_inventory.clone(), false);
+        }
+
         if models.is_empty() && !meta.refresh_in_progress {
             self.model_inventory.trigger_refresh().await;
         }
@@ -55,6 +60,25 @@ impl LocalAgentHandle {
                 Error::invalid_params().data(serde_json::json!({"error": e.to_string()}))
             })?
         };
+        // Recipes: read the saved ones again (a file added by hand), and refresh stale
+        // catalogs in the background.
+        if let Some(recipes) = self.config.provider.recipes() {
+            let ids = |recipes: &crate::session::recipes::RecipeService| {
+                recipes
+                    .snapshot()
+                    .set
+                    .entries()
+                    .iter()
+                    .map(|found| found.recipe.digest.clone())
+                    .collect::<Vec<_>>()
+            };
+            let before = ids(&recipes);
+            recipes.reload();
+            if ids(&recipes) != before {
+                self.model_inventory.invalidate_local().await;
+            }
+            recipes.spawn_catalog_refresh(self.model_inventory.clone(), true);
+        }
         let (handle, models, meta) = self
             .model_inventory
             .refresh_snapshot(parsed.wait_for_completion)

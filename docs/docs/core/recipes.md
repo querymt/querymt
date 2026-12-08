@@ -227,3 +227,66 @@ qmt recipes pack recipes/ -o catalog.json --name my-recipes
 ```
 
 The build uses the same validation the clients use. It fails, naming the file and the cause, when a file is not a valid recipe or two files have the same id. Recipes are written in id order, so the same folder always gives the same bytes. Host `catalog.json` anywhere over HTTPS and tell users to add it with `qmt recipes sources add <name> <url>`.
+
+## Recipes in the agent
+
+The agent lists every valid saved or catalog recipe as a model, and offers methods to preview, add, read, remove and download recipes. Clients such as QueryMT Desktop use only these; the agent advertises them in `querymt/capabilities` (`methods` and `notifications`), and a client should show recipe features only when `querymt/recipes/preview` is listed.
+
+### The `recipe` object on model entries
+
+An entry of `querymt/models` with `source = "recipe"` has `id` = `<provider>/recipe:<recipe id>[@<variant id>]`, `label` = the recipe's title (`<title> (<variant name>)` for a variant) and a `recipe` object. The provider is the configured provider that runs `llama_cpp`; without one no recipe is listed.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id`, `title` | string | The recipe's id and title. |
+| `status` | string | `production`, `caveats` or `experimental`. |
+| `origin` | string | `saved` or `catalog:<name>`. |
+| `fit` | string | `yes`, `no` or `unknown`; `fit_reason` says why when `no`. A recipe that does not fit is still listed. |
+| `state` | string | `ready` (all files cached), `missing` or `downloading`. |
+| `size_bytes` | number | The recipe's `model.size_bytes`, when it states it. |
+| `caveat_count` | number | How many caveats the recipe has. |
+| `model_file` | string | The file name of `model.ref`. |
+| `model_repo` | string | The Hugging Face repository of `model.ref`, so a client can search by it. |
+| `variant` | `{ id, name }` | Set on the entry of a variant. |
+| `download` | `{ bytes_done, bytes_total? }` | Set while the recipe downloads, so a client that connects later sees it. |
+
+A cached GGUF file (`source = "cached"`) that a recipe whose files are all cached covers has `default_recipe`, the model id of that recipe. Picking the file's id selects that recipe.
+
+Selecting a recipe model id (`session/set_config_option` with `configId = "model"`, or `session/set_model`) fails with an invalid-params error whose data has `error` and `message` when the recipe is unknown (`recipe_unknown`), the variant is unknown (`recipe_variant_unknown`, with `variants`), the files are not downloaded (`recipe_not_downloaded`, with `recipe` and `missing_bytes` when known) or a peer node is named (`recipe_local_only`). Nothing is downloaded by selecting.
+
+### Methods
+
+Every error below is an invalid-params error whose `data` has `error` (a stable code), `message` and the details named here.
+
+| Method | Parameters | Result | Errors |
+|---|---|---|---|
+| `querymt/recipes/preview` | `reference`: an `https://` URL, a `qmt://recipe/` link or a recipe id | The detail object below. Nothing is saved or downloaded. | `recipe_invalid` (with `key`, the offending key such as `config.system`) for a reference that cannot be read or a recipe that is invalid. |
+| `querymt/recipes/add` | `reference`, `digest` (from the preview), `replace` (boolean, default `false`) | `{ id, model_id, state }`. Sends `querymt/models/changed`. | `recipe_changed` when the document's digest is not `digest`; `recipe_exists` when a different recipe is saved under the id and `replace` is false. |
+| `querymt/recipes/get` | `id` | The detail object plus `toml` (the document) and `link` (its `qmt://recipe/` link). | `recipe_unknown`. |
+| `querymt/recipes/remove` | `id` | `{ id }`. Sends `querymt/models/changed`. Downloaded files are kept. | `recipe_not_saved` for an id that is not saved, including a catalog recipe. |
+| `querymt/recipes/download` | `id` | `{ id, state }`: `downloading` at once, or `ready` when nothing is missing (no request is made). | `download_in_progress` (with `recipe`, the one that downloads); `not_enough_disk_space` (with `needed_bytes` and `free_bytes`) when the recipe states `model.size_bytes` and the cache volume has less free space than is missing. |
+| `querymt/recipes/cancelDownload` | `id` | `{ id, cancelled }`. Succeeds, and sends nothing, for a recipe that is not downloading. | none |
+
+The detail object of `preview` and `get`:
+
+| Field | Meaning |
+|---|---|
+| `recipe` | The recipe's fields: `id`, `title`, `status`, `caveats`, `source`, `author`, `license`, `model` (`ref`, `repo`, `file`, `mmproj`, `shards`, `draft`, `revision`, `size_bytes`), `requires`, `measured`, `sets` (the option names and values of `[config]`) and `variants` (`id`, `name`, `sets`). |
+| `digest` | SHA-256 of the document; pass it to `add`. |
+| `origin` | `saved`, `catalog:<name>`, the host the URL names (`example.com`) or `link`. |
+| `fit`, `fit_reason`, `state`, `missing_bytes` | As on the model entry. |
+| `saved` | Whether a saved recipe has this id and digest. |
+| `saved_conflict` | Whether a different recipe is saved under this id. |
+| `model_id` | The model id to select. Absent, with `problem` set, when no provider runs `llama_cpp`. |
+
+At most one download runs at a time. `querymt/refreshModels` reads the saved recipes again (a file copied in by hand is listed) and fetches stale catalogs in the background; `querymt/models` never waits for a fetch, and `querymt/models/changed` is sent when a fetched catalog changes the list.
+
+### The progress notification
+
+While a recipe downloads, the agent sends `querymt/recipes/downloadProgress` to every client:
+
+```json
+{ "id": "qwen4-q4", "state": "downloading", "bytes_done": 1200000000, "bytes_total": 15408000000, "bytes_per_second": 48000000 }
+```
+
+`state` is `downloading`, `completed`, `failed` or `cancelled`. `bytes_done` and `bytes_total` are totals over all the recipe's files; `bytes_total` and `bytes_per_second` are present when known, and a failure carries `error` (naming the file). At most 4 notifications per second are sent, and the final state is always sent. After `completed`, `failed` and `cancelled`, `querymt/models/changed` follows and the recipe's `state` is `ready` or `missing`.

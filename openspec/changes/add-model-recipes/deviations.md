@@ -44,3 +44,48 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: accepted. The requirement's `label` rule is met by the recipe's own entry; for variant entries the spec fixes only the id and `recipe.variant`. The model-picker spec composes a variant row from the title and the variant name, which Desktop reads from `recipe`, not from `label`. Design D5 documents the label.
+
+## DEV-6: `Model` reads `recipe` and `default_recipe` on demand
+- Ref: tasks.md 11.1 ("Parse `recipe` and `default_recipe` into `store::Model`")
+- Planned: new fields on `store::Model`, filled by `parse_models`.
+- Implemented: accessors `Model::recipe()` (a `RecipeInfo`) and `Model::default_recipe()` in `store/recipes.rs`, reading `Model::raw`; no new field.
+- Why: `Model` is built by literal in many places (tests, fixtures, mesh code); a field would touch each of them for no gain, since `raw` already holds the agent's entry.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. No spec names the storage; the picker reads the same data the agent sent. Design D12 and tasks.md 11.1 now describe the accessors.
+
+## DEV-7: Cmd/Ctrl+Backspace and Cmd/Ctrl+I are handled by the picker, not by `keys.rs` actions
+- Ref: tasks.md 11.2 ("Cmd/Ctrl+Backspace in `src/ui/keys.rs`"), design D12
+- Planned: key bindings in `src/ui/keys.rs` for details and cancel.
+- Implemented: the picker's search wrapper captures the search field's own `DeleteToBeginningOfLine` / `DeleteToPreviousWordStart` actions (what Cmd/Ctrl+Backspace is bound to in the field) and cancels the highlighted download when there is one, else lets the field edit as before; Cmd/Ctrl+I is a `capture_key_down` on the same wrapper. Nothing is added to `keys.rs`.
+- Why: the field's `Input` context is deeper than any app binding, so a `keys.rs` binding of the same chord would lose, or (bound in the `Input` context) replace line deletion in every input. The quick panel's sheet gets the same handler and ignores Cmd/Ctrl+I (`details_allowed`).
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. The spec's keys ("Cmd/Ctrl+Backspace SHALL cancel the download of the highlighted row", Cmd/Ctrl+I for details, none in the quick panel) hold; `cancel_with_the_keyboard` cancels with `cmd-backspace` through the real key path. Only where the handler lives differs from D12, which keeps the chords in the picker's context as decided. Design D12 and tasks.md 11.2 updated.
+
+## DEV-8: A delegate's route starts a download but has no pending pick
+- Ref: specs/model-picker "A downloaded recipe becomes the model that was asked for" (the session, new sessions in the mode, or the delegate)
+- Planned: the downloaded recipe becomes the delegate's model too.
+- Implemented: for `Target::Launch` without a mode (the delegate dialog) the download starts, but no pick is recorded; on completion the notification says the recipe is ready (not in use). Sessions and launch modes are covered.
+- Why: the delegate route is applied by `QmtApp::route_delegate_model` from the dialog's state, which the store does not have; reaching it from the store needs an event back to the app.
+- Contradicts a requirement or design decision: yes (the delegate case)
+- Status: resolved
+- Ruling: resolved in review. The store does have what it needs: `set_delegate_route(owner, delegate, change)` is the call `route_delegate_model` ends in. `Target::Launch` now carries `delegate: Option<(SessionKey, String)>` (set by `QmtApp::picker_target` while the delegate dialog picks), the picker records `PickTarget::Delegate { owner, delegate, base }` with `base` from the new `AgentsStore::delegate_route_key`, and on `completed` the store routes the delegate unless its route changed meanwhile. Test `recipe_downloads::download_completes_for_a_delegate` drives the dialog, Enter and the `completed` notification and checks `setDelegateModel` is sent with the recipe.
+
+## DEV-9: Recipe search does not match the repository
+- Ref: specs/model-picker "Recipes in search" (title, id, model file name and repository)
+- Planned: the repository is searchable.
+- Implemented: title, id, variant name and model file name are searched; the repository is not.
+- Why: the `recipe` object of a model entry (specs/model-recipe-sessions "Recipe summary on a model entry") carries `model_file` but not the repository, so the picker does not have it without another request.
+- Contradicts a requirement or design decision: yes (repository in search)
+- Status: resolved
+- Ruling: resolved in review. `RecipeSummary` gains `model_repo` (the repository of `model.ref`, omitted when empty); the session spec's field list does not exclude more fields. Desktop parses it into `RecipeInfo::model_repo` (the preview fills it from `recipe.model.repo`) and searches it next to the id. Tests: `list_tests::recipe_that_is_not_downloaded` asserts the field, `recipes::search_by_repository` finds a recipe by its repository only. Design D6 and the "Recipes in the agent" docs table name the field.
+
+## DEV-10: Download sizes are binary units, rounded up
+- Ref: specs/model-picker "Recipe rows" ("14.4 GB" for 15,408,000,000 bytes)
+- Planned: 15,408,000,000 bytes read "14.4 GB".
+- Implemented: `size_text` divides by 2^30 and rounds up to one decimal (14.35 → 14.4), dropping a trailing `.0`.
+- Why: the spec's figure is only reproduced by binary units rounded up; decimal units would give 15.4 GB.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. It reproduces the spec's only exact figure; the other sizes the specs quote ("15 GB", "4 GB") are round examples, not byte counts. In review, free space in "Needs … free; … available" is now rounded down (`free_size_text`), so it never reads as more than there is or as equal to a larger need. Design D12 states the rule.

@@ -209,6 +209,13 @@ impl AgentsStore {
             .is_some_and(|rt| rt.supports_method(GET) && rt.supports_method(SET))
     }
 
+    /// The selection key of `delegate`'s route in the session `key` (`None`: the profile's
+    /// default, or routes not read yet).
+    pub(crate) fn delegate_route_key(&self, key: &SessionKey, delegate: &str) -> Option<String> {
+        let routes = self.delegate_state(key)?.routes.as_ref()?;
+        routes.current(delegate)?.0.map(Route::key)
+    }
+
     /// Delegate routing of the session `key`.
     pub fn delegate_state(&self, key: &SessionKey) -> Option<&DelegateState> {
         self.runtime(key.agent.as_str())?

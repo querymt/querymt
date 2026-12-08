@@ -418,6 +418,41 @@ The bar and its state live on `SessionPane` (`find: Option<FindBar>`, in `find.r
 
 ## Shared pieces
 
+- **Recipes in the model picker** (`src/ui/model_picker/recipes.rs`, `src/store/recipes.rs`):
+  everything is gated on `AgentsStore::supports_recipes` (`querymt/recipes/preview` in
+  `querymt/capabilities`); without it the picker is as before (no "Recipes" group, no
+  "Untuned" mark, a pasted URL is search text).
+  - Store: `Model::recipe()` (`RecipeInfo`, parsed from `raw["recipe"]`), `Model::default_recipe()`.
+    Per agent `AgentRuntime::recipes` (`RecipeState`): `downloads` (id → `DownloadView`:
+    downloading, failed, no space), `started` (downloads this app started), the one `pending`
+    (`PendingPick { recipe_id, key, target: PickTarget }`) and `notices`. `recipe_row_state`
+    gives the row's `RowState`. `querymt/recipes/downloadProgress` goes to `on_recipe_progress`;
+    `completed` applies the pending pick through `set_session_option`, `choose_launch_model` or,
+    for a delegate's route (`Target::Launch { delegate: Some((owner, delegate)), .. }`, set by
+    `picker_target` while the delegate dialog picks), `set_delegate_route`, unless the target's
+    model changed since (compared by selection key; `delegate_route_key` for a route), then
+    re-reads models. `connect` and `disconnect` reset `RecipeState`: the new connection's model
+    list says what still downloads. `take_recipe_notices` is drained by `QmtApp`'s store
+    observer, which shows a notification only when the picker is closed.
+  - Picker: `Kind::Recipes` is the "Recipes" group (recipes, not variants; ready first, then
+    not-downloaded ones whose fit is not `no`; all fits and variants while searching, matched by
+    title, id, variant name, `model_file` and `model_repo`). A cached file whose
+    `default_recipe` is listed has no row, in the Recent group either (unless it is the current
+    model); one without gets the "Untuned" mark.
+    Enter or a click on a recipe row (`activate_recipe`): pick when ready, start the download
+    when missing or failed, nothing while downloading or while another recipe downloads.
+    Cmd/Ctrl+Backspace is captured as the search field's `DeleteToBeginningOfLine` /
+    `DeleteToPreviousWordStart` action and cancels the highlighted download; the row has a
+    "Cancel" button. Row problems are words: "Download failed: <cause>", "Needs 15 GB free; 4 GB
+    available", "<recipe> is downloading".
+  - States of `RecipeUi`: `preview` (`Reading` / `Failed` / `Ready`; a pasted `https://` or
+    `qmt://recipe/` text, read after 300 ms, one request at a time, an older answer dropped; a
+    saved unchanged recipe is shown as its row; Enter adds then acts on the row) and `details`
+    (`Loading` / `Failed` / `Ready`; Cmd/Ctrl+I or the row's button; main window only,
+    `details_allowed` is set by the card frame; the recipe and its variants are rows for Up/Down
+    and Enter; "Copy link", "Copy as TOML", "Remove" with an in-place confirmation for saved
+    recipes). `close()` leaves the details first (Escape), then closes the picker.
+
 - **Model picker** (`src/ui/model_picker.rs`): one `ModelPicker` entity for the main
   window and the quick panel. Every pick emits `ModelPickerEvent::Picked { key }`. For
   `Target::Session` the picker has already set the session's model; for

@@ -106,7 +106,7 @@ Alternatives:
 `ModelInventory` adds one `ModelEntry` per recipe and one per variant (`recipe.variant` set). The app's recents and per-mode picks look keys up in the model list (`find_model_exact`), so a variant must be an entry to be remembered. The picker's "Recipes" group filters on `recipe.variant` being absent. The recipe's entry has the title as its `label`; a variant's entry has `<title> (<variant name>)`, so clients that show only labels can tell the entries apart. Desktop composes its rows from `recipe.title` and `recipe.variant.name`, not from the label.
 
 ### D6: Recipes join the model list in `enumerate_local_catalog`
-`enumerate_local_catalog` asks the recipe resolver for entries after the provider entries are known, and sets `default_recipe` on cached entries. `ModelEntry` gains `recipe: Option<RecipeSummary>` and `default_recipe: Option<String>` (both `skip_serializing_if`). Recipe entries are local only: `enumerate_remote_models` is unchanged, and what a node offers to peers (`provider_catalog`) keeps listing files, not recipes.
+`enumerate_local_catalog` asks the recipe resolver for entries after the provider entries are known, and sets `default_recipe` on cached entries. `ModelEntry` gains `recipe: Option<RecipeSummary>` and `default_recipe: Option<String>` (both `skip_serializing_if`). Besides the fields the spec names, `RecipeSummary` carries `model_repo` (the repository of `model.ref`), which the picker's search needs. Recipe entries are local only: `enumerate_remote_models` is unchanged, and what a node offers to peers (`provider_catalog`) keeps listing files, not recipes.
 
 Reading saved recipes and cached catalogs is file I/O on each local refresh (`LOCAL_TTL` 300 s, or `querymt/refreshModels`). A stale catalog is fetched in a spawned task that calls `ModelInventory::invalidate_local` and a refresh when the content changed, which produces `querymt/models/changed`.
 
@@ -166,7 +166,8 @@ flowchart TD
 - The provider name for a recipe is the first configured provider whose factory is `llama_cpp` (`PluginRegistry`), as in the agent.
 
 ### D12: Desktop: recipe state lives in the store, the picker stays one entity
-- `src/store.rs`: `Model` gains `recipe: Option<RecipeInfo>` and `default_recipe`, parsed from `raw`. Per agent, the store keeps `recipe_downloads` (id → progress, from `querymt/recipes/downloadProgress`) and one `pending_recipe_pick { target, key }`. On `completed` it applies the pick through the same calls `ModelPicker::pick` leads to (`set_session_option`, `choose_launch_model`, or the delegate route), unless the target's model changed since (compared by selection key).
+- `src/store.rs` (`src/store/recipes.rs`): `Model::recipe()` (a `RecipeInfo`) and `Model::default_recipe()` read `raw` on demand, so the many literal `Model` constructions stay unchanged. Per agent, the store keeps the recipe downloads (id → progress, from `querymt/recipes/downloadProgress`) and one pending pick `{ target, key }`, reset on connect and disconnect. On `completed` it applies the pick through the same calls `ModelPicker::pick` leads to (`set_session_option`, `choose_launch_model`, or `set_delegate_route` for a delegate's route, which the picker's `Target::Launch` carries as `delegate`), unless the target's model changed since (compared by selection key).
+- Sizes are binary units rounded up to one decimal, without a trailing `.0` (15,408,000,000 bytes read "14.4 GB"); free space is rounded down.
 - `src/ui/model_picker.rs`:
   - `sections` adds `Kind::Recipes` and drops cached models whose `default_recipe` is listed.
   - `model_row` draws the recipe parts (state text, progress bar, status badge) from existing kit pieces (`kit::badged`, the usage meter's bar).
@@ -174,7 +175,7 @@ flowchart TD
   - A `Details` state replaces the rows for one recipe (`PickerFrame::Card` only).
   - The highlight key, the smooth scroll and the sticky heading are reused unchanged.
 - Everything recipe-related is behind `supports_method("querymt/recipes/preview")`.
-- Keys are added in `src/ui/keys.rs` in the picker's context: Cmd/Ctrl+I (details) and Cmd/Ctrl+Backspace (cancel download).
+- Keys are handled by the picker's search wrapper, not `src/ui/keys.rs`: Cmd/Ctrl+Backspace is the search field's own `DeleteToBeginningOfLine` / `DeleteToPreviousWordStart` action, captured to cancel the highlighted download (else the field edits as before); Cmd/Ctrl+I (details) is a `capture_key_down`. A `keys.rs` binding of the same chord would lose to the field's deeper `Input` context, or, bound in that context, replace line deletion in every input.
 
 The keyboard path, per the design guides: open picker → type or paste → arrows → Enter (use, download, or add) → Cmd/Ctrl+I for details → Escape back → Escape closes. Every state has words, not colour alone: size, percentage, "Download failed", "Experimental".
 

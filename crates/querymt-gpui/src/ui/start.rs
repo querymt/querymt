@@ -740,7 +740,7 @@ impl QmtApp {
     /// chosen, else a new session on the primary agent.
     pub(super) fn picker_target(&self, cx: &App) -> Option<Target> {
         if self.page == Page::Session {
-            if self.delegates.picking.is_some() {
+            if let Some(delegate) = self.delegates.picking.clone() {
                 // The route is reported, not applied to the session.
                 // The delegate runs where the owning session runs.
                 let key = self.main_key(cx)?;
@@ -753,6 +753,7 @@ impl QmtApp {
                     agent: key.agent.to_string(),
                     local,
                     mode: None,
+                    delegate: Some((key, delegate)),
                 });
             }
             return self.pane.read(cx).session().cloned().map(Target::Session);
@@ -764,6 +765,7 @@ impl QmtApp {
             agent,
             local,
             mode: Some(mode),
+            delegate: None,
         })
     }
 

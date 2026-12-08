@@ -79,6 +79,9 @@ pub struct RecipeSummary {
     pub caveat_count: u32,
     /// The file name of `model.ref`.
     pub model_file: String,
+    /// The Hugging Face repository of `model.ref`, so clients can search by it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_repo: String,
     /// Set on the entry of a variant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<RecipeVariantRef>,

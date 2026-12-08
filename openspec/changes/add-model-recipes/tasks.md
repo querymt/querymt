@@ -111,13 +111,13 @@ Notation:
 
 ## 8. Recipe methods and downloads in the agent (`querymt-agent-runtime`)
 
-- [ ] 8.1 Add `querymt/recipes/preview`, `add`, `get` and `remove` to the extension dispatch (`agent/handle/ext.rs`), with the fake transport of group 3. Tests in `agent::handle::ext_recipes::tests`. Covers:
+- [x] 8.1 Add `querymt/recipes/preview`, `add`, `get` and `remove` to the extension dispatch (`agent/handle/ext.rs`), with the fake transport of group 3. Tests in `agent::handle::ext_recipes::tests`. Covers:
   - `model-recipe-sessions / Preview of a recipe URL`, `Preview of an invalid recipe`, `Preview without the provider`;
   - `model-recipe-sessions / Add after preview`, `Document changed since the preview`, `Id already saved`;
   - `model-recipe-sessions / Link of a saved recipe`, `Remove a saved recipe`, `Remove a catalog recipe`.
 
   Verify with `RUNTIME -E 'test(/agent::handle::ext_recipes::tests::/)'`.
-- [ ] 8.2 Implement the download service (design D7): one download at a time, cancel by aborting, the free-space check, throttled `querymt/recipes/downloadProgress`, and a model list refresh on completion. Tests use a fake downloader that emits scripted progress, and a fake free-space reading. Tests in `agent::recipe_downloads::tests`. Covers:
+- [x] 8.2 Implement the download service (design D7): one download at a time, cancel by aborting, the free-space check, throttled `querymt/recipes/downloadProgress`, and a model list refresh on completion. Tests use a fake downloader that emits scripted progress, and a fake free-space reading. Tests in `agent::recipe_downloads::tests`. Covers:
   - `model-recipe-sessions / Start a download`, `Download of a ready recipe`, `Second recipe while one downloads`;
   - `model-recipe-sessions / Volume too full`;
   - `model-recipe-sessions / Progress during a download`, `Download completes`, `Download fails`;
@@ -125,10 +125,10 @@ Notation:
   - `model-recipe-sessions / Cancel a running download`, `Cancel when nothing downloads`.
 
   Also test that at most 4 progress notifications per second are sent and that the final one always is. Verify with `RUNTIME -E 'test(/agent::recipe_downloads::tests::/)'`.
-- [ ] 8.3 Advertise the methods and the notification in `control/capabilities.rs`. Covers `model-recipe-sessions / Capabilities list the recipe methods`. Verify with `RUNTIME -E 'test(/capabilities_list_the_recipe_methods/)'`.
-- [ ] 8.4 Re-read saved recipes on `querymt/refreshModels` and refresh stale catalogs in the background, announcing a changed list. Covers `model-recipe-sessions / Recipe file added by hand`, `Catalog fetched in the background`. Verify with `RUNTIME -E 'test(/recipe_file_added_by_hand|catalog_fetched_in_the_background/)'`.
-- [ ] 8.5 Document the agent side in `docs/docs/core/recipes.md` ("Recipes in the agent"): the `recipe` object on model entries, each method with parameters, result and error values, the progress notification. Verify the page lists all six methods and the notification.
-- [ ] 8.6 Run `cargo fmt -p querymt-agent-runtime -- --check` and `cargo cl-runtime`. Verify both pass.
+- [x] 8.3 Advertise the methods and the notification in `control/capabilities.rs`. Covers `model-recipe-sessions / Capabilities list the recipe methods`. Verify with `RUNTIME -E 'test(/capabilities_list_the_recipe_methods/)'`.
+- [x] 8.4 Re-read saved recipes on `querymt/refreshModels` and refresh stale catalogs in the background, announcing a changed list. Covers `model-recipe-sessions / Recipe file added by hand`, `Catalog fetched in the background`. Verify with `RUNTIME -E 'test(/recipe_file_added_by_hand|catalog_fetched_in_the_background/)'`.
+- [x] 8.5 Document the agent side in `docs/docs/core/recipes.md` ("Recipes in the agent"): the `recipe` object on model entries, each method with parameters, result and error values, the progress notification. Verify the page lists all six methods and the notification.
+- [x] 8.6 Run `cargo fmt -p querymt-agent-runtime -- --check` and `cargo cl-runtime`. Verify both pass.
 
 ## 9. `qmt` (`querymt-cli`)
 
@@ -180,14 +180,14 @@ Notation:
 
 ## 11. QueryMT Desktop (`querymt-gpui`)
 
-- [ ] 11.1 Parse `recipe` and `default_recipe` into `store::Model`, track `querymt/recipes/downloadProgress` per agent, and gate everything on `supports_method("querymt/recipes/preview")`. Add the "Recipes" group and recipe rows to `ModelPicker`, and drop covered cached rows. Tests in `src/ui/model_picker.rs` tests (`recipes` module), with a stub agent as the existing picker tests use. Covers:
+- [ ] 11.1 Read `recipe` and `default_recipe` from `store::Model` (accessors over `raw`), track `querymt/recipes/downloadProgress` per agent, and gate everything on `supports_method("querymt/recipes/preview")`. Add the "Recipes" group and recipe rows to `ModelPicker`, and drop covered cached rows. Tests in `src/ui/model_picker.rs` tests (`recipes` module), with a stub agent as the existing picker tests use. Covers:
   - `model-picker / Ready and downloadable recipes`, `Recipe that does not fit and is not downloaded`, `Ready recipe that does not fit`, `Agent without recipes`;
   - `model-picker / Row of a recipe that is not downloaded`, `Row of a production recipe that is ready`, `Row of a variant`;
   - `model-picker / Covered file`, `File without a recipe`, `Agent without recipe support`;
   - `model-picker / Search by model file`, `Variant found by search`, `Recipe that does not fit found by search`.
 
   Verify with `GPUI -E 'test(/model_picker::.*recipes::/)'`.
-- [ ] 11.2 Implement Enter on a recipe row, the pending pick that completes when the download does, cancel (button and Cmd/Ctrl+Backspace in `src/ui/keys.rs`), row problems, and the notification when the picker is closed. Tests in the same picker module (`recipe_downloads`) and `src/store` tests for the pending pick. Covers:
+- [ ] 11.2 Implement Enter on a recipe row, the pending pick that completes when the download does, cancel (button and Cmd/Ctrl+Backspace, captured by the picker's search wrapper, design D12), row problems, and the notification when the picker is closed. Tests in the same picker module (`recipe_downloads`) and `src/store` tests for the pending pick. Covers:
   - `model-picker / Pick a ready recipe`, `Start a download`, `Enter while downloading`;
   - `model-picker / Download completes with the picker open`, `Picker closed during the download`, `Another model chosen meanwhile`;
   - `model-picker / Cancel with the keyboard`, `Cancel with the button`;
@@ -207,8 +207,8 @@ Notation:
 
   Verify with `GPUI -E 'test(/recipe_details::/)'`.
 - [ ] 11.5 Run the Design review checklist and the Accessibility checklist of the GPUI Kit Design Guides against the picker in a real window, in the light and a dark theme and at the minimum window size: every state is in words, focus returns to the search field after details and after a cancel, long titles and file names truncate without moving the state text. Record the result in the pull request. This is a manual check of rendering.
-- [ ] 11.6 Update `crates/querymt-gpui/knowledge/ui.md` (model picker section: the Recipes group, preview and details states, the pending pick, what is gated on capabilities) and `knowledge/quick-panel.md` (recipes in the model sheet, no details). Verify both pages name the store fields and picker states added here.
-- [ ] 11.7 Run `cargo fmt -p querymt-gpui -- --check`, `cargo cl-gpui` and `cargo check -p querymt-gpui --target wasm32-unknown-unknown`. Verify all three pass.
+- [x] 11.6 Update `crates/querymt-gpui/knowledge/ui.md` (model picker section: the Recipes group, preview and details states, the pending pick, what is gated on capabilities) and `knowledge/quick-panel.md` (recipes in the model sheet, no details). Verify both pages name the store fields and picker states added here.
+- [x] 11.7 Run `cargo fmt -p querymt-gpui -- --check`, `cargo cl-gpui` and `cargo check -p querymt-gpui --target wasm32-unknown-unknown`. Verify all three pass.
 
 ## 12. Integration checks
 

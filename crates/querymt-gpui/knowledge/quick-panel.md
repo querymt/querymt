@@ -171,6 +171,11 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   no title, reasoning footer, close button or Done; the reasoning effort changes by
   Cmd/Ctrl+T or the header. A new Quick Chat launches locally, so its picker shows
   the primary agent's applicable mesh usage regardless of the Start page destination.
+  Recipes appear in the model sheet like in the main window's picker (the "Recipes" group, recipe
+  rows with their download state, Enter to use or download, a pasted reference's preview), but the
+  sheet has no recipe details: `details_allowed` is only set by `PickerFrame::Card`, so
+  Cmd/Ctrl+I does nothing there. See the model picker section of `ui.md` for the store fields
+  (`RecipeState`, `PendingPick`) and the picker states (`RecipeUi`: `preview`, `details`).
 - **Edge light** (D14): `activity.rs` turns what the shown session does into an
   `Activity` whose `phase` is a `Phase` (Running, Waiting, Error, Done, Idle; Done/Error
   are transitions only). It reads the current turn backwards from the end of the transcript

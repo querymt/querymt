@@ -1,0 +1,589 @@
+//! Recipes in the store (design D12): what the agent lists on a model entry, the downloads
+//! this app started, the one pick that waits for a download, and the requests the picker makes
+//! (`querymt/recipes/*`). Everything is behind `supports_recipes`.
+
+use std::collections::HashMap;
+
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use super::{AgentsStore, Model};
+use crate::rpc::RpcError;
+use crate::session::open::{OpenSession, SessionKey};
+use crate::store::delegates::{Route, RouteChange};
+
+/// The method whose advertisement turns every recipe feature on.
+pub(crate) const PREVIEW: &str = "querymt/recipes/preview";
+/// The progress notification of a download.
+pub(crate) const PROGRESS: &str = "querymt/recipes/downloadProgress";
+
+/// The `recipe` object of a model entry.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(crate) struct RecipeInfo {
+    pub id: String,
+    pub title: String,
+    /// `production`, `caveats` or `experimental`.
+    pub status: String,
+    pub origin: String,
+    /// `yes`, `no` or `unknown`.
+    pub fit: String,
+    pub fit_reason: Option<String>,
+    /// `ready`, `missing` or `downloading`.
+    pub state: String,
+    pub size_bytes: Option<u64>,
+    pub caveat_count: u32,
+    pub model_file: String,
+    /// The Hugging Face repository of the model file (empty from an agent that does not say).
+    pub model_repo: String,
+    /// `(id, name)` on the entry of a variant.
+    pub variant: Option<(String, String)>,
+    /// `(bytes_done, bytes_total)` while the agent says it downloads.
+    pub download: Option<(u64, Option<u64>)>,
+}
+
+impl RecipeInfo {
+    fn parse(v: &Value) -> Option<Self> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+        Some(Self {
+            id: s("id")?,
+            title: s("title").unwrap_or_default(),
+            status: s("status").unwrap_or_default(),
+            origin: s("origin").unwrap_or_default(),
+            fit: s("fit").unwrap_or_else(|| "unknown".into()),
+            fit_reason: s("fit_reason"),
+            state: s("state").unwrap_or_else(|| "missing".into()),
+            size_bytes: v.get("size_bytes").and_then(Value::as_u64),
+            caveat_count: v
+                .get("caveat_count")
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(0),
+            model_file: s("model_file").unwrap_or_default(),
+            model_repo: s("model_repo").unwrap_or_default(),
+            variant: v.get("variant").and_then(|variant| {
+                Some((
+                    variant.get("id")?.as_str()?.to_owned(),
+                    variant.get("name")?.as_str()?.to_owned(),
+                ))
+            }),
+            download: v.get("download").map(|d| {
+                (
+                    d.get("bytes_done").and_then(Value::as_u64).unwrap_or(0),
+                    d.get("bytes_total").and_then(Value::as_u64),
+                )
+            }),
+        })
+    }
+
+    /// The row title: the recipe's, followed by the variant's name.
+    pub fn row_title(&self) -> String {
+        match &self.variant {
+            Some((_, name)) => format!("{} · {name}", self.title),
+            None => self.title.clone(),
+        }
+    }
+}
+
+impl Model {
+    /// The recipe this entry stands for (`source = "recipe"`).
+    pub(crate) fn recipe(&self) -> Option<RecipeInfo> {
+        self.raw.get("recipe").and_then(RecipeInfo::parse)
+    }
+
+    /// The model id of the recipe a cached file runs with.
+    pub(crate) fn default_recipe(&self) -> Option<String> {
+        self.raw
+            .get("default_recipe")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }
+
+    /// A cached GGUF file (the entries a recipe can cover).
+    pub(crate) fn is_cached_file(&self) -> bool {
+        self.raw.get("source").and_then(Value::as_str) == Some("cached")
+    }
+}
+
+/// What the app knows of one recipe's download beyond the model list.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum DownloadView {
+    Downloading { done: u64, total: Option<u64> },
+    Failed(String),
+    NoSpace { needed: u64, free: u64 },
+}
+
+/// How a recipe row is drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RowState {
+    Ready,
+    Missing,
+    Downloading { done: u64, total: Option<u64> },
+    Failed(String),
+    NoSpace { needed: u64, free: u64 },
+}
+
+/// What the picker was choosing for when a download was started.
+#[derive(Clone)]
+pub(crate) enum PickTarget {
+    /// The model of a session, which was `base` (a selection key) then.
+    Session {
+        session: Entity<OpenSession>,
+        base: Option<String>,
+    },
+    /// The model new sessions get in `mode`, which was `base` then.
+    Launch { mode: String, base: Option<String> },
+    /// The route of `delegate` in the session `owner`, which was `base` then.
+    Delegate {
+        owner: SessionKey,
+        delegate: String,
+        base: Option<String>,
+    },
+}
+
+/// The one pick that completes when a download does.
+#[derive(Clone)]
+pub(crate) struct PendingPick {
+    pub recipe_id: String,
+    /// Selection key of the recipe or variant to choose.
+    pub key: String,
+    pub target: PickTarget,
+}
+
+/// A line for the notification shown when a download ends with the picker closed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RecipeNotice {
+    pub text: String,
+    pub failed: bool,
+}
+
+/// Per agent.
+#[derive(Default)]
+pub struct RecipeState {
+    pub(crate) downloads: HashMap<String, DownloadView>,
+    pub(crate) pending: Option<PendingPick>,
+    /// Downloads this app started: recipe id -> title.
+    pub(crate) started: HashMap<String, String>,
+    pub(crate) notices: Vec<RecipeNotice>,
+}
+
+/// A failed request, as the picker shows it.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(crate) struct CallError {
+    pub message: String,
+    /// The stable code of the agent's `error` (`recipe_exists`, `not_enough_disk_space` ...).
+    pub code: Option<String>,
+    pub data: Value,
+}
+
+impl CallError {
+    fn from_rpc(e: &RpcError) -> Self {
+        let data = e
+            .raw()
+            .and_then(|raw| raw.get("data"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let message = data
+            .get("message")
+            .and_then(Value::as_str)
+            .map_or_else(|| e.to_string(), str::to_owned);
+        Self {
+            message,
+            code: data.get("error").and_then(Value::as_str).map(str::to_owned),
+            data,
+        }
+    }
+}
+
+/// `14.4 GB` for 15,408,000,000 bytes: binary units, one decimal rounded up, no trailing `.0`.
+pub(crate) fn size_text(bytes: u64) -> String {
+    // Rounded up: the figure is what the download needs.
+    sized(bytes, |x| (x - 1e-6).ceil())
+}
+
+/// Free space, as [`size_text`] but rounded down, so it never reads as more than there is.
+pub(crate) fn free_size_text(bytes: u64) -> String {
+    sized(bytes, |x| (x + 1e-6).floor())
+}
+
+fn sized(bytes: u64, round: impl Fn(f64) -> f64) -> String {
+    let gib = bytes as f64 / (1u64 << 30) as f64;
+    if gib >= 1.0 {
+        let rounded = round(gib * 10.0) / 10.0;
+        let text = format!("{rounded:.1}");
+        format!("{} GB", text.strip_suffix(".0").unwrap_or(&text))
+    } else {
+        format!("{:.0} MB", bytes as f64 / (1u64 << 20) as f64)
+    }
+}
+
+impl AgentsStore {
+    /// Whether the agent advertises the recipe methods.
+    pub(crate) fn supports_recipes(&self, agent: &str) -> bool {
+        self.runtime(agent)
+            .is_some_and(|rt| rt.supports_method(PREVIEW))
+    }
+
+    /// The recipe that downloads, with its title: the agent's own state (another client may have
+    /// started it) or a download of this app.
+    pub(crate) fn recipe_downloading(&self, agent: &str) -> Option<(String, String)> {
+        let rt = self.runtime(agent)?;
+        if let Some((id, _)) = rt
+            .recipes
+            .downloads
+            .iter()
+            .find(|(_, v)| matches!(v, DownloadView::Downloading { .. }))
+        {
+            let title = rt
+                .models
+                .iter()
+                .filter_map(Model::recipe)
+                .find(|r| r.id == *id)
+                .map_or_else(|| id.clone(), |r| r.title);
+            return Some((id.clone(), title));
+        }
+        rt.models
+            .iter()
+            .filter_map(Model::recipe)
+            .find(|r| r.state == "downloading")
+            .map(|r| (r.id, r.title))
+    }
+
+    /// The state a recipe row shows.
+    pub(crate) fn recipe_row_state(&self, agent: &str, info: &RecipeInfo) -> RowState {
+        let own = self
+            .runtime(agent)
+            .and_then(|rt| rt.recipes.downloads.get(&info.id));
+        match own {
+            Some(DownloadView::Downloading { done, total }) => {
+                return RowState::Downloading {
+                    done: *done,
+                    total: total.or(info.size_bytes),
+                };
+            }
+            Some(DownloadView::Failed(cause)) if info.state != "ready" => {
+                return RowState::Failed(cause.clone());
+            }
+            Some(DownloadView::NoSpace { needed, free }) if info.state != "ready" => {
+                return RowState::NoSpace {
+                    needed: *needed,
+                    free: *free,
+                };
+            }
+            _ => {}
+        }
+        match info.state.as_str() {
+            "ready" => RowState::Ready,
+            "downloading" => {
+                let (done, total) = info.download.unwrap_or((0, None));
+                RowState::Downloading {
+                    done,
+                    total: total.or(info.size_bytes),
+                }
+            }
+            _ => RowState::Missing,
+        }
+    }
+
+    /// Ask the agent to download `recipe_id`. `target` is what to choose when it completes.
+    /// `false` when another recipe is downloading (nothing is sent).
+    pub(crate) fn start_recipe_download(
+        &mut self,
+        agent: &str,
+        recipe: &RecipeInfo,
+        key: String,
+        target: Option<PickTarget>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self
+            .recipe_downloading(agent)
+            .is_some_and(|(running, _)| running != recipe.id)
+        {
+            return false;
+        }
+        let Some(rt) = self.runtime.get_mut(agent) else {
+            return false;
+        };
+        let Some(rpc) = rt.rpc.clone() else {
+            return false;
+        };
+        let id = recipe.id.clone();
+        rt.recipes.downloads.insert(
+            id.clone(),
+            DownloadView::Downloading {
+                done: 0,
+                total: recipe.size_bytes,
+            },
+        );
+        rt.recipes.started.insert(id.clone(), recipe.title.clone());
+        rt.recipes.pending = target.map(|target| PendingPick {
+            recipe_id: id.clone(),
+            key,
+            target,
+        });
+        cx.notify();
+        let (agent, generation) = (agent.to_string(), rt.generation);
+        let request = rpc.request_detailed("_querymt/recipes/download", json!({ "id": id }));
+        let task = cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |s, cx| {
+                if s.live(&agent, generation).is_none() {
+                    return;
+                }
+                match result {
+                    Ok(answer) => {
+                        if answer.get("state").and_then(Value::as_str) == Some("ready") {
+                            s.recipe_download_completed(&agent, &id, cx);
+                        }
+                    }
+                    Err(e) => s.recipe_download_refused(&agent, &id, &CallError::from_rpc(&e)),
+                }
+                cx.notify();
+            });
+        });
+        rt.tasks.push(task);
+        true
+    }
+
+    /// The agent refused to start (or continue) the download of `id`.
+    fn recipe_download_refused(&mut self, agent: &str, id: &str, error: &CallError) {
+        let Some(rt) = self.runtime.get_mut(agent) else {
+            return;
+        };
+        let view = match error.code.as_deref() {
+            Some("not_enough_disk_space") => DownloadView::NoSpace {
+                needed: error
+                    .data
+                    .get("needed_bytes")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                free: error
+                    .data
+                    .get("free_bytes")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            },
+            _ => DownloadView::Failed(error.message.clone()),
+        };
+        rt.recipes.downloads.insert(id.to_string(), view);
+        rt.recipes.started.remove(id);
+        if rt
+            .recipes
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.recipe_id == id)
+        {
+            rt.recipes.pending = None;
+        }
+    }
+
+    /// The download of `id` is complete: choose the recipe when a pick waits for it and nothing
+    /// else was chosen meanwhile, and note it for the notification.
+    fn recipe_download_completed(&mut self, agent: &str, id: &str, cx: &mut Context<Self>) {
+        let Some(rt) = self.runtime.get_mut(agent) else {
+            return;
+        };
+        rt.recipes.downloads.remove(id);
+        let title = rt.recipes.started.remove(id);
+        let pending = rt.recipes.pending.take_if(|p| p.recipe_id == id);
+        let mut chosen = false;
+        if let Some(pending) = pending {
+            chosen = self.apply_pending_pick(agent, &pending, cx);
+        }
+        if let Some(title) = title
+            && let Some(rt) = self.runtime.get_mut(agent)
+        {
+            rt.recipes.notices.push(RecipeNotice {
+                text: if chosen {
+                    format!("\"{title}\" is ready and now in use.")
+                } else {
+                    format!("\"{title}\" is ready.")
+                },
+                failed: false,
+            });
+        }
+        self.reload_models(agent, cx);
+    }
+
+    /// Choose the pending recipe for its target, unless the target's model changed since.
+    fn apply_pending_pick(
+        &mut self,
+        agent: &str,
+        pending: &PendingPick,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match &pending.target {
+            PickTarget::Session { session, base } => {
+                let now = self.session_model_key(&session.read(cx).view);
+                if now != *base {
+                    return false;
+                }
+                self.set_session_option(session, "model", &pending.key, cx);
+                true
+            }
+            PickTarget::Launch { mode, base } => {
+                let now = self.launch_model(agent, mode).map(Model::key);
+                if now != *base {
+                    return false;
+                }
+                self.choose_launch_model(agent, mode, pending.key.clone(), cx);
+                true
+            }
+            PickTarget::Delegate {
+                owner,
+                delegate,
+                base,
+            } => {
+                if self.delegate_route_key(owner, delegate) != *base {
+                    return false;
+                }
+                let Some(model) =
+                    super::find_model(self.models(owner.agent.as_str()), &pending.key)
+                else {
+                    return false;
+                };
+                let change = RouteChange {
+                    route: Some(Route::of(model)),
+                    reasoning: None,
+                };
+                self.set_delegate_route(owner, delegate, change, cx);
+                true
+            }
+        }
+    }
+
+    /// Stop the download of `id` (the row's button, Cmd/Ctrl+Backspace). The recipe is not
+    /// chosen.
+    pub(crate) fn cancel_recipe_download(&mut self, agent: &str, id: &str, cx: &mut Context<Self>) {
+        let Some(rt) = self.runtime.get_mut(agent) else {
+            return;
+        };
+        rt.recipes.downloads.remove(id);
+        rt.recipes.started.remove(id);
+        if rt
+            .recipes
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.recipe_id == id)
+        {
+            rt.recipes.pending = None;
+        }
+        if let Some(rpc) = rt.rpc.clone() {
+            let request = rpc.request("_querymt/recipes/cancelDownload", json!({ "id": id }));
+            let task = cx.spawn(async move |_, _| {
+                let _ = request.await;
+            });
+            rt.tasks.push(task);
+        }
+        cx.notify();
+    }
+
+    /// `querymt/recipes/downloadProgress` from `agent`.
+    pub(crate) fn on_recipe_progress(
+        &mut self,
+        agent: &str,
+        params: &Value,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = params.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        let state = params.get("state").and_then(Value::as_str).unwrap_or("");
+        let done = params
+            .get("bytes_done")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let total = params.get("bytes_total").and_then(Value::as_u64);
+        match state {
+            "downloading" => {
+                if let Some(rt) = self.runtime.get_mut(agent) {
+                    rt.recipes
+                        .downloads
+                        .insert(id.to_string(), DownloadView::Downloading { done, total });
+                }
+            }
+            "completed" => self.recipe_download_completed(agent, id, cx),
+            "failed" => {
+                let cause = params
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown cause")
+                    .to_string();
+                if let Some(rt) = self.runtime.get_mut(agent) {
+                    if let Some(title) = rt.recipes.started.remove(id) {
+                        rt.recipes.notices.push(RecipeNotice {
+                            text: format!("Download of \"{title}\" failed: {cause}"),
+                            failed: true,
+                        });
+                    }
+                    if rt
+                        .recipes
+                        .pending
+                        .as_ref()
+                        .is_some_and(|p| p.recipe_id == id)
+                    {
+                        rt.recipes.pending = None;
+                    }
+                    rt.recipes
+                        .downloads
+                        .insert(id.to_string(), DownloadView::Failed(cause));
+                }
+            }
+            "cancelled" => {
+                if let Some(rt) = self.runtime.get_mut(agent) {
+                    rt.recipes.downloads.remove(id);
+                    rt.recipes.started.remove(id);
+                    if rt
+                        .recipes
+                        .pending
+                        .as_ref()
+                        .is_some_and(|p| p.recipe_id == id)
+                    {
+                        rt.recipes.pending = None;
+                    }
+                }
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    /// The notices of finished downloads since the last call.
+    pub(crate) fn take_recipe_notices(&mut self) -> Vec<RecipeNotice> {
+        self.runtime
+            .values_mut()
+            .flat_map(|rt| std::mem::take(&mut rt.recipes.notices))
+            .collect()
+    }
+
+    /// A request of the recipe methods (`method` without the leading underscore). `None`
+    /// without a connection.
+    pub(crate) fn recipe_call(
+        &self,
+        agent: &str,
+        method: &str,
+        params: Value,
+    ) -> Option<impl std::future::Future<Output = Result<Value, CallError>> + 'static + use<>> {
+        let rpc = self.runtime(agent)?.rpc.clone()?;
+        let request = rpc.request_detailed(&format!("_{method}"), params);
+        Some(async move { request.await.map_err(|e| CallError::from_rpc(&e)) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{free_size_text, size_text};
+
+    #[test]
+    fn free_space_is_rounded_down() {
+        assert_eq!(free_size_text(15_408_000_000), "14.3 GB");
+        assert_eq!(free_size_text(4 << 30), "4 GB");
+    }
+
+    #[test]
+    fn sizes_read_as_the_rows_do() {
+        assert_eq!(size_text(15_408_000_000), "14.4 GB");
+        assert_eq!(size_text(4 << 30), "4 GB");
+        assert_eq!(size_text(15 << 30), "15 GB");
+        assert_eq!(size_text(800 << 20), "800 MB");
+    }
+}
