@@ -7,7 +7,7 @@ pub mod runtime;
 #[cfg(feature = "remote")]
 pub mod runtime_config;
 pub mod types {
-    pub use super::{AgentMesh, MeshJoinOutcome, MeshSpec};
+    pub use super::{AgentMesh, MeshJoinOutcome, MeshLeaveOutcome, MeshSpec};
 }
 
 #[cfg(feature = "remote")]
@@ -52,6 +52,15 @@ pub struct MeshJoinOutcome {
     pub mesh_name: Option<String>,
     pub inviter_peer_id: String,
     pub already_joined: bool,
+}
+
+/// What leaving a joined mesh changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MeshLeaveOutcome {
+    /// `false` when this node was not a member of the mesh: nothing changed.
+    pub left: bool,
+    /// Peers whose saved sharing was removed (only when asked to forget).
+    pub forgotten_peers: Vec<String>,
 }
 
 #[cfg(feature = "remote")]

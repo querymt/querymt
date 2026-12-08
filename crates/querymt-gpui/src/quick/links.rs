@@ -17,18 +17,24 @@ static HELD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Hand a link to the app: now when the host runs, else once it does.
 pub(crate) fn submit(link: String) {
+    // Checked under the lock `attach` takes: a link is never held after
+    // the held ones were delivered.
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
     match SENDER.get() {
         Some(signals) => {
             let _ = signals.try_send(Signal::Join(link));
         }
-        None => HELD.lock().unwrap_or_else(|e| e.into_inner()).push(link),
+        None => held.push(link),
     }
 }
 
 /// The host exists: deliver what waited.
 pub(crate) fn attach(signals: Sender<Signal>) {
-    let _ = SENDER.set(signals.clone());
-    let held: Vec<String> = std::mem::take(&mut *HELD.lock().unwrap_or_else(|e| e.into_inner()));
+    let held: Vec<String> = {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = SENDER.set(signals.clone());
+        std::mem::take(&mut *held)
+    };
     for link in held {
         let _ = signals.try_send(Signal::Join(link));
     }

@@ -332,7 +332,7 @@ mod tests {
             runtime: HashMap::from([("a".to_string(), AgentRuntime { state, ..runtime })]),
             first_run: false,
             join: None,
-            waiting_link: None,
+            waiting_links: Vec::new(),
             sidebar: Default::default(),
             early_commands: Default::default(),
             #[cfg(not(target_family = "wasm"))]

@@ -580,7 +580,7 @@ pub(crate) fn websocket_fixture(address: &str) -> AgentsStore {
         exiting: Default::default(),
         first_run: false,
         join: None,
-        waiting_link: None,
+        waiting_links: Vec::new(),
     }
 }
 

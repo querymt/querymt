@@ -95,8 +95,8 @@
 - Implemented: `leaving_one_mesh_keeps_the_other` checks the status scopes and the saved state, plus a reload of the saved file into a fresh store standing in for a restart (a second runtime cannot boot in-process: "swarm already bootstrapped").
 - Why: `querymt/mesh/nodes` only lists peers under active scopes (`remote_nodes.rs:123`).
 - Contradicts a requirement or design decision: no
-- Status: accepted
-- Ruling: accepted; noted in task 1.3.
+- Status: superseded
+- Ruling: accepted; noted in task 1.3. Superseded by DEV-18: the gap it accepted hid a leave that kept peers listed; tasks 10.1 and 10.2 now cover the listing path below the runtime boundary.
 
 ## DEV-12: Hosted meshes cannot be left
 - Ref: tasks 1.3; spec mesh-invite-acp / Leave
@@ -151,3 +151,41 @@
 - Contradicts a requirement or design decision: no (the change follows D8; the new field is additive)
 - Status: resolved
 - Ruling: resolved. Code now follows D8; design.md D8, proposal.md (wire shapes) and knowledge/agent-connection.md record the `role` field.
+
+## DEV-18: Leaving a joined mesh kept its peers listed
+- Ref: tasks 1.3, 10.1, 10.2; spec mesh-invite-acp / Leave a joined mesh, Leave one of two meshes; spec desktop-mesh-page / Leave after confirming
+- Planned: after `querymt/mesh/leave`, the left mesh's peers are no longer listed (D8: `leave_iroh_scope`, `mark_left`).
+- Implemented (found in the manual join/leave check of 7.2): the swarm dropped the mesh's routes and reconnects but kept the connection open. With LAN and iroh on, the LAN scope stays active and an unreachable LAN record is probed rather than skipped, so the inviter answered `GetNodeInfo` over the still-open iroh connection and stayed listed after every refresh. Leaving also left this node's records under the mesh in place, sent no `RouteRemoved`/`Expired` for the dropped peers, and returned before the swarm had applied it. Fixed: the swarm closes connections to peers nothing else keeps and announces the removed routes (`apply_iroh_scope_leave`), leaving withdraws the mesh's registrations and waits for the swarm (`leave_iroh_scope_applied`), and `list_remote_nodes` skips unreachable peers known only through left meshes (`is_left_mesh_peer`). `querymt/mesh/joined` now goes through `notify_all_clients` like the leave notification, so a stdio client hears it too.
+- Why: the tests stopped at the runtime boundary (DEV-11) and so never listed nodes after a leave.
+- Contradicts a requirement or design decision: yes, the previous code broke "its peers from that mesh SHALL no longer be listed"; the fix restores it. The spec now also says what happens to open connections, and adds `The inviter stays connected`.
+- Status: resolved
+- Ruling: resolved by tasks 10.1 and 10.2; 10.4 repeats the manual check.
+
+## DEV-19: Saved sharing kept left machines as offline rows; leave can forget it
+- Ref: task 10.3; spec desktop-mesh-page / Leave mesh, Leave and forget sharing; spec mesh-invite-acp / Leave a joined mesh
+- Planned: the Machines list no longer shows the left mesh's machines.
+- Implemented: the Machines list also shows peers with saved sharing (`managed_peer_ids`) as offline rows, and leaving kept that sharing, so such a machine stayed listed as offline. Two options were weighed: list only managed peers that still share an active mesh (keeps the policy, needs per-peer scope in `managed_peer_ids`), or let the user forget them on leave. The second was chosen: the Leave confirmation offers an unticked "Forget sharing for machines only in this mesh"; the agent removes those grants (`forget_peer`; peers still reachable on the LAN or through another mesh keep theirs) and names them in `forgotten_peers`, advertised by `features.mesh_leave_forget`. Unticked, a machine with saved sharing stays an offline row until its sharing is cleared.
+- Why: saved sharing is the owner's policy; removing it silently on leave would lose settings the user may want back after a re-join.
+- Contradicts a requirement or design decision: no (additive request field, reply field and feature flag)
+- Status: resolved
+- Ruling: resolved by task 10.3 (user's choice of option 2).
+
+## DEV-20: A leave is announced with `querymt/mesh/left`, not `nodesChanged`
+- Ref: tasks 1.3, 10.5; spec mesh-invite-acp / Clients are told about a leave, Listeners are told; design.md D8
+- Planned: the leave reuses the `querymt/mesh/nodesChanged` broadcast (D8).
+- Implemented: `nodesChanged` names a peer that was discovered; the leave sent it with this node's own id and `change: "left"`, and the app answered it with a full, undebounced refresh on top of the re-read the leave reply already started (and of the debounced one the disconnected peers' `peerExpired` start). The leave now sends `querymt/mesh/left` `{ peer_id, mesh_id }` to every client, mirroring `querymt/mesh/joined`, listed in the capabilities' notifications. The app handles it as a membership change, and its own leave reply uses the same debounced re-read, so one leave is one refresh.
+- Why: the payload described the wrong peer, and three refreshes for one action.
+- Contradicts a requirement or design decision: yes, the earlier spec text named `querymt/mesh/nodesChanged`; the spec and D8 are updated. Leave is new in this change, so no released client depends on the old notification; a client that ignores `mesh/left` still sees the dropped peers' `peerExpired`.
+- Status: resolved
+- Ruling: resolved by task 10.5.
+
+## DEV-21: Call-graph review: one join per mesh, mesh names from the agent, restart and stale-answer fixes
+- Ref: design.md D1, D2, D3, D8; spec mesh-invite-acp / Join keeps its result and is idempotent; DEV-2
+- Planned: `control::mesh::join` checks `already_joined` and calls `join_mesh_invite`; the app keeps joined mesh names in `AgentRuntime::mesh_names`; the join resumes after a restart at the end of `connect`; the join request and its 45 s timeout run as two tasks.
+- Implemented:
+  - Agent: `join_mesh_invite` holds a per-mesh gate (`RemoteConnectGate`, the remote-connect single-flight gate, keyed by mesh ID) around its `already_joined` check and the admission, and `control::mesh::join` answers from the returned `MeshJoinOutcome` instead of checking again. A join that waits for one in flight finds the mesh joined. `joined_mesh_ids` is shared by join and inspect. Admission saves the invite's mesh name (`upsert_joined_mesh` takes it), and `querymt/mesh/status` reports it as the scope's `name`.
+  - App: `mesh_names` is gone (the status names the mesh). The join request races its timeout in one task stored in the flow, so a timed-out or closed join stops waiting. The join resumes right after the capabilities are read (not after models and the session catalog), and fails with the reason when they could not be read. `Restarting` is entered only once the mesh switch has accepted (else the switch's reason shows), a disconnect of the agent ends a waiting join, and `Try again` after a process that did not exit waits for it (`connect_after_exit`). Preview answers carry a request number, so a late answer (even for text typed again) is dropped. A failure shows the agent's `data.error`, not "Internal error". The join's re-read goes through the debounced `on_mesh_membership_changed`, shared with `mesh/joined`. A closed Invite dialog's answer neither shows in the next one nor leaves it spinning. Links arriving before an agent queue (the first fills the dialog, the next waits in it). The wire log redacts invite links (join, inspect params; `createInvite` `url` and `qr_code`). `left: false` says the agent was not a member.
+- Why: a client retrying after its timeout could spend a single-use invite twice and be told it was used up although the agent joined; names were lost on an app restart; several waits had no way out.
+- Contradicts a requirement or design decision: no; the spec now states the single join per mesh and the scope name, and D8 the name source.
+- Status: resolved
+- Ruling: resolved.

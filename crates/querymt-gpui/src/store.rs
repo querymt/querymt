@@ -1276,9 +1276,9 @@ pub struct AgentRuntime {
     /// Invite id -> its link, for invites created in this app session (the
     /// agent's list does not return links), so a pending row can show it again.
     pub invite_links: HashMap<String, String>,
-    /// Mesh id -> the name its invite carried, for meshes joined in this app
-    /// session (the status lists ids only).
-    pub mesh_names: HashMap<String, String>,
+    /// The Invite dialog's current `createInvite`: an answer to an earlier
+    /// one (the dialog was closed meanwhile) shows nothing.
+    invite_request: u64,
     /// Model providers of `_querymt/auth/status`.
     pub providers: Vec<ProviderAuth>,
     /// MCP server logins (`mcp:<server>`) of `_querymt/auth/status`: they
@@ -2253,9 +2253,10 @@ pub struct AgentsStore {
     /// The Join dialog's flow: an invite link, its preview, the steps of
     /// joining (change `redesign-gpui-mesh-page`).
     pub(crate) join: Option<mesh_join::JoinFlow>,
-    /// A `qmt://` link that arrived before any agent was connected: the
-    /// Join dialog opens with it once one is.
-    pub(crate) waiting_link: Option<String>,
+    /// `qmt://` links that arrived before any agent was connected, oldest
+    /// first: the Join dialog opens with the first once one is, and the
+    /// others wait in it as the next link.
+    pub(crate) waiting_links: Vec<String>,
     /// Local agent processes that were disconnected and may still be running:
     /// kept here, not with the connection, until each has exited, so a start
     /// or an install can wait for them (native only).
@@ -2286,7 +2287,7 @@ impl AgentsStore {
             #[cfg(not(target_family = "wasm"))]
             mesh_switch: mesh_toggle::MeshSwitch::new(crate::local_agent::bundled_available()),
             join: None,
-            waiting_link: None,
+            waiting_links: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             exiting: Vec::new(),
             first_run,
@@ -3048,6 +3049,7 @@ impl AgentsStore {
                 cx.notify();
             });
         });
+        rt.tasks.retain(|t| !t.is_ready());
         rt.tasks.push(task);
     }
 
@@ -3094,6 +3096,7 @@ impl AgentsStore {
                 cx.notify();
             });
         });
+        rt.tasks.retain(|t| !t.is_ready());
         rt.tasks.push(task);
     }
 
@@ -3124,7 +3127,8 @@ impl AgentsStore {
         };
         rt.invite_error = None;
         rt.pending.insert("invite".into());
-        let (generation, id) = (rt.generation, id.to_string());
+        rt.invite_request += 1;
+        let (generation, id, request) = (rt.generation, id.to_string(), rt.invite_request);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = rpc.request("_querymt/mesh/createInvite", params).await;
@@ -3132,19 +3136,27 @@ impl AgentsStore {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
-                rt.pending.remove("invite");
+                // The dialog that asked was closed: the invite exists (its
+                // row can show the link) but is not shown, nor its failure.
+                let current = rt.invite_request == request;
+                if current {
+                    rt.pending.remove("invite");
+                }
                 match result {
                     Ok(v) => {
-                        rt.last_invite = v.get("url").and_then(Value::as_str).map(str::to_owned);
-                        if let (Some(url), Some(invite)) = (
-                            rt.last_invite.clone(),
-                            v.get("invite_id").and_then(Value::as_str),
-                        ) {
+                        let url = v.get("url").and_then(Value::as_str).map(str::to_owned);
+                        if let (Some(url), Some(invite)) =
+                            (url.clone(), v.get("invite_id").and_then(Value::as_str))
+                        {
                             rt.invite_links.insert(invite.to_owned(), url);
+                        }
+                        if current {
+                            rt.last_invite = url;
                         }
                         s.refresh_extras(&id, cx);
                     }
-                    Err(err) => rt.invite_error = Some(err),
+                    Err(err) if current => rt.invite_error = Some(err),
+                    Err(_) => {}
                 }
                 cx.notify();
             });
@@ -3198,9 +3210,13 @@ impl AgentsStore {
         );
     }
 
+    /// Forget the shown invite, and the answer of one still being created:
+    /// the Invite dialog closed or opens afresh.
     pub fn dismiss_invite(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(rt) = self.runtime.get_mut(id) {
             rt.last_invite = None;
+            rt.invite_request += 1;
+            rt.pending.remove("invite");
             cx.notify();
         }
     }
@@ -3530,8 +3546,6 @@ impl AgentsStore {
                 cx.notify();
             });
             load_details(this.clone(), id.clone(), generation, rpc, cx).await;
-            // A join that waited for this restart goes on.
-            let _ = this.update(cx, |s, cx| s.join_after_connect(&id, cx));
         }.instrument(connect_span).await });
         if let Some(rt) = self.runtime.get_mut(&config_id) {
             rt.tasks.push(task);
@@ -3626,6 +3640,8 @@ impl AgentsStore {
             // stop).
             #[cfg(not(target_family = "wasm"))]
             self.mesh_restart_done(id);
+            // Nor is a join waiting for that restart.
+            self.join_agent_stopped(id, cx);
             self.retire_requests(id);
             self.rebind_sessions(id, false, cx);
             cx.notify();
@@ -3645,6 +3661,7 @@ impl AgentsStore {
         cx.notify();
         let task =
             cx.spawn(async move |this, cx| load_details(this, id, generation, rpc, cx).await);
+        rt.tasks.retain(|t| !t.is_ready());
         rt.tasks.push(task);
     }
 
@@ -5550,12 +5567,18 @@ async fn load_details(
         .and_then(Value::as_bool)
         == Some(true);
     let recovery = caps.as_ref().is_ok_and(supports_elicitation_recovery);
+    let caps_error = caps.as_ref().err().map(ToString::to_string);
     apply!(|rt: &mut AgentRuntime| match caps {
         Ok(caps) => rt.capabilities = Some(caps),
         Err(err) => rt.log_warn(format!("Capabilities unavailable: {err}")),
     });
-    // What the agent can do is known now: open sessions use it.
-    let _ = this.update(cx, |s, cx| s.rebind_sessions(&id, false, cx));
+    let _ = this.update(cx, |s, cx| {
+        // What the agent can do is known now: open sessions use it.
+        s.rebind_sessions(&id, false, cx);
+        // So can a join that waited for this restart (or a link for an
+        // agent): it needs nothing of the models and sessions read below.
+        s.join_after_connect(&id, caps_error, cx);
+    });
     if recovery {
         recover_elicitations(&this, &id, generation, &rpc, cx)
             .instrument(tracing::info_span!("agent.recover_elicitations"))
@@ -6738,6 +6761,42 @@ mod tests {
                 Some("qmt://mesh/join/T")
             );
         });
+    }
+
+    /// The Invite dialog was closed while an invite was being created: its
+    /// answers (a link or a failure) do not show in the next dialog, which
+    /// starts on its form, but the created invite's link can be shown again.
+    #[gpui_kit::test]
+    fn a_closed_invite_dialogs_answer_stays_out_of_the_next(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let mut store = automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test("test-agent");
+        let store = cx.new(|_| store);
+        for answer in [
+            json!({ "result": { "url": "qmt://mesh/join/T", "invite_id": "i1" } }),
+            json!({ "error": { "code": -32000, "message": "mesh is full" } }),
+        ] {
+            store.update(cx, |s, cx| s.create_invite_here("test-agent", "24h", cx));
+            cx.run_until_parked();
+            // Past the re-read that followed the created invite.
+            let request = std::iter::from_fn(|| requests.try_recv().ok())
+                .map(|m| serde_json::from_str::<Value>(&m).unwrap())
+                .find(|m| m["method"] == "_querymt/mesh/createInvite")
+                .expect("the create request");
+            // Closed, then opened again before the answer.
+            store.update(cx, |s, cx| s.dismiss_invite("test-agent", cx));
+            let mut reply = answer.clone();
+            reply["id"] = request["id"].clone();
+            rpc.handle(&reply.to_string());
+            cx.run_until_parked();
+            store.read_with(cx, |s, _| {
+                let rt = s.runtime("test-agent").unwrap();
+                assert_eq!(rt.last_invite, None);
+                assert_eq!(rt.invite_error, None);
+                assert!(!s.is_pending("test-agent", "invite"));
+            });
+        }
+        assert!(store.update(cx, |s, cx| s.show_invite_link("test-agent", "i1", cx)));
     }
 
     /// A refused invite is reported to the dialog, not the page, and the

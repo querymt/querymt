@@ -42,12 +42,17 @@ Defines the ACP methods a client uses to act on a mesh invite it received and to
 - **THEN** the call fails with an invalid-params error whose data names the reason, and nothing changes
 
 ### Requirement: Join keeps its result and is idempotent
-`querymt/mesh/join` SHALL keep its result (`joined`, `peer_id`, `mesh_id`, `mesh_name`, `inviter_peer_id`, `already_joined`) and its `querymt/mesh/joined` notification. Joining a mesh already joined SHALL succeed with `already_joined: true` and send no second notification.
+`querymt/mesh/join` SHALL keep its result (`joined`, `peer_id`, `mesh_id`, `mesh_name`, `inviter_peer_id`, `already_joined`) and its `querymt/mesh/joined` notification. Joining a mesh already joined SHALL succeed with `already_joined: true` and send no second notification. A join of a mesh SHALL wait for a join of the same mesh still in flight and then answer from its outcome, so it never spends the invite a second time. The agent SHALL keep the invite's mesh name with the membership, and `querymt/mesh/status` SHALL report it as the scope's optional `name`.
 
 #### Scenario: Join twice
 - **GIVEN** an agent that joined a mesh
 - **WHEN** a client joins with the same invite again
 - **THEN** the result has `already_joined: true` and no `querymt/mesh/joined` notification is sent for the second call
+
+#### Scenario: Join again while the first join runs
+- **GIVEN** a join of a mesh that is still being admitted (its client timed out and asks again)
+- **WHEN** a client joins the same mesh
+- **THEN** the second join waits for the first and, once it was admitted, answers `already_joined: true` without asking the inviter again
 
 ### Requirement: Join failures carry a reason
 When joining fails, `querymt/mesh/join` SHALL return an error whose data carries a machine-readable `reason` of `inviter_unreachable`, `invite_revoked`, `invite_consumed`, `invite_expired`, `mesh_not_running` or `other`, together with the human-readable message.
@@ -68,7 +73,7 @@ When joining fails, `querymt/mesh/join` SHALL return an error whose data carries
 - **THEN** the call fails with reason `mesh_not_running`
 
 ### Requirement: Leave a joined mesh
-`querymt/mesh/leave` SHALL accept `{ mesh_id }` and stop this agent's membership in that mesh: its peers from that mesh SHALL no longer be listed by `querymt/mesh/nodes`, and the membership SHALL NOT be restored by a restart. It SHALL return `left: true`, or `left: false` when the agent was not a member. It SHALL NOT remove meshes the agent hosts or other joined meshes, SHALL NOT revoke invites it issued, and SHALL send `querymt/mesh/nodesChanged` after the change.
+`querymt/mesh/leave` SHALL accept `{ mesh_id }` and stop this agent's membership in that mesh: its peers from that mesh SHALL no longer be listed by `querymt/mesh/nodes`, and the membership SHALL NOT be restored by a restart. It SHALL return `left: true`, or `left: false` when the agent was not a member. It SHALL NOT remove meshes the agent hosts or other joined meshes, and SHALL NOT revoke invites it issued.
 
 #### Scenario: Leave one of two meshes
 - **GIVEN** an agent that joined meshes A and B
@@ -79,7 +84,26 @@ When joining fails, `querymt/mesh/join` SHALL return an error whose data carries
 - **WHEN** a client leaves a `mesh_id` the agent is not a member of
 - **THEN** the result is `left: false` and nothing changes
 
+### Requirement: Clients are told about a leave
+After a leave, the agent SHALL send `querymt/mesh/left` `{ peer_id, mesh_id }` (this node and the left mesh, the counterpart of `querymt/mesh/joined`) to every connected client, and `querymt/capabilities` SHALL list it in its notifications.
+
 #### Scenario: Listeners are told
 - **GIVEN** a second connected client
 - **WHEN** the first client leaves a mesh
-- **THEN** the second client receives `querymt/mesh/nodesChanged`
+- **THEN** the second client receives `querymt/mesh/left` naming the mesh
+
+### Requirement: Leaving lets go of the mesh's peers
+When `querymt/mesh/leave` returns `left: true`, the left mesh's peers SHALL already be gone from `querymt/mesh/nodes`, also while a connection to them is open or they publish under another scope. The agent SHALL close its connections to peers that no other joined mesh or route keeps, and SHALL withdraw what it published under the left mesh.
+
+#### Scenario: The inviter stays connected
+- **GIVEN** an agent with LAN and iroh transports that joined mesh A, whose inviter also publishes under the LAN scope
+- **WHEN** a client leaves A and lists `querymt/mesh/nodes` right after
+- **THEN** the inviter is not listed, and the agent no longer holds a connection to it unless another mesh or a LAN route keeps one
+
+### Requirement: Leave can forget saved sharing
+`querymt/mesh/leave` SHALL accept `forget_peers: true`, which also removes the saved sharing of the peers that belong only to the left mesh and are not reachable another way, and SHALL name them in `forgotten_peers`. `querymt/capabilities` SHALL advertise this with `features.mesh_leave_forget`.
+
+#### Scenario: Leave and forget sharing
+- **GIVEN** an agent that joined meshes A and B, with saved sharing for a peer only in A and for a peer in both
+- **WHEN** a client leaves A with `forget_peers: true`
+- **THEN** `forgotten_peers` names the peer only in A, its saved sharing is gone, and the peer in both keeps its sharing

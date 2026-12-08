@@ -210,6 +210,19 @@ A mesh the user joined SHALL be listed in the status area, and the page SHALL of
 - **WHEN** the Mesh page is shown
 - **THEN** no `Leave mesh` command is offered
 
+### Requirement: Leave can forget sharing
+When the agent advertises `features.mesh_leave_forget`, the Leave confirmation SHALL offer an unticked "Forget sharing for machines only in this mesh". Ticked, the request SHALL ask the agent to forget them, and the machines it names SHALL leave the Machines list at once instead of staying as offline rows.
+
+#### Scenario: Leave and forget sharing
+- **GIVEN** a joined mesh `studio`, an agent that advertises `features.mesh_leave_forget`, and a machine of `studio` with saved sharing
+- **WHEN** the user ticks "Forget sharing for machines only in this mesh" and confirms `Leave "studio"`
+- **THEN** the agent receives `querymt/mesh/leave` with `forget_peers: true`, and the machines it reports as forgotten no longer appear, not even as offline
+
+#### Scenario: Agent that cannot forget
+- **GIVEN** an agent that advertises `querymt/mesh/leave` but not `features.mesh_leave_forget`
+- **WHEN** the Leave confirmation is shown
+- **THEN** it offers no forget option and the request carries no `forget_peers`
+
 ### Requirement: Palette entries
 The command palette SHALL offer `Join mesh…` and `Invite machine…`. `Join mesh…` SHALL open the Join dialog from any page. `Invite machine…` SHALL open the Invite dialog and SHALL be offered only when the agent runs with mesh.
 

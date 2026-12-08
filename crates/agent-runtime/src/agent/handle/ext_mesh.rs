@@ -598,27 +598,16 @@ mod access {
         peer: NodeId,
         reason: crate::agent::remote::node_manager::PeerAccessInvalidated,
     ) {
-        use crate::agent::remote::{
-            MeshRuntimeHandle, RemoteNodeManager, scope::scoped_node_manager_for_peer,
-        };
+        use crate::agent::handle::remote_nodes::lookup_peer_node_manager;
         use querymt_remote::request_timeout::ask;
         tokio::spawn(async move {
             let timeout = std::time::Duration::from_secs(3);
             let _ = tokio::time::timeout(timeout, async {
-                let runtime = MeshRuntimeHandle::from(mesh.clone());
-                for scope in runtime.active_scopes() {
-                    let name = scoped_node_manager_for_peer(&scope, peer.as_peer_id());
-                    if let Ok(Some(manager)) = runtime
-                        .lookup_actor_no_retry::<RemoteNodeManager>(name)
-                        .await
-                        && manager.id().peer_id() == Some(peer.as_peer_id())
-                    {
-                        let _ = ask::<_, _, (), crate::error::AgentError>(
-                            &mesh, &manager, &reason, timeout, timeout,
-                        )
-                        .await;
-                        break;
-                    }
+                if let Some(manager) = lookup_peer_node_manager(&mesh, peer.as_peer_id()).await {
+                    let _ = ask::<_, _, (), crate::error::AgentError>(
+                        &mesh, &manager, &reason, timeout, timeout,
+                    )
+                    .await;
                 }
             })
             .await;
@@ -710,35 +699,25 @@ mod access {
         provider: &str,
         model: &str,
     ) -> bool {
+        use crate::agent::handle::remote_nodes::lookup_peer_node_manager;
         use crate::agent::remote::node_manager::GetPeerSharing;
-        use crate::agent::remote::{
-            MeshRuntimeHandle, RemoteNodeManager, scope::scoped_node_manager_for_peer,
-        };
         use crate::error::AgentError;
         use querymt_remote::request_timeout::ask;
 
         let timeout = std::time::Duration::from_secs(3);
         tokio::time::timeout(timeout, async {
-            let runtime = MeshRuntimeHandle::from(mesh.clone());
-            for scope in runtime.active_scopes() {
-                let name = scoped_node_manager_for_peer(&scope, node.as_peer_id());
-                if let Ok(Some(manager)) = runtime
-                    .lookup_actor_no_retry::<RemoteNodeManager>(name)
-                    .await
-                    && manager.id().peer_id() == Some(node.as_peer_id())
-                {
-                    return ask::<_, _, MeshPeerIncomingAccess, AgentError>(
-                        mesh,
-                        &manager,
-                        &GetPeerSharing,
-                        timeout,
-                        timeout,
-                    )
-                    .await
-                    .is_ok_and(|access| includes_model(&access, provider, model));
-                }
-            }
-            false
+            let Some(manager) = lookup_peer_node_manager(mesh, node.as_peer_id()).await else {
+                return false;
+            };
+            ask::<_, _, MeshPeerIncomingAccess, AgentError>(
+                mesh,
+                &manager,
+                &GetPeerSharing,
+                timeout,
+                timeout,
+            )
+            .await
+            .is_ok_and(|access| includes_model(&access, provider, model))
         })
         .await
         .unwrap_or(false)

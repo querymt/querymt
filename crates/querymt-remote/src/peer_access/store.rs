@@ -53,6 +53,13 @@ pub trait GrantStore: Send + Sync {
         grant: PeerGrant,
     ) -> Result<PeerGrantState, GrantStoreError>;
 
+    /// Remove the saved policy of `key`, so the peer is no longer listed by
+    /// `managed_peers` and follows the host defaults. Returns whether one
+    /// existed. Stores that cannot forget keep the policy.
+    async fn forget_peer(&self, _key: &PeerGrantKey) -> Result<bool, GrantStoreError> {
+        Ok(false)
+    }
+
     /// Subscribe to committed permission changes.
     /// Stores with out-of-process writers should return `None` unless they observe those writers.
     fn subscribe_changes(&self) -> Option<tokio::sync::broadcast::Receiver<PolicyChange>> {

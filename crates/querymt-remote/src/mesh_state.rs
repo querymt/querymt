@@ -115,6 +115,26 @@ impl PeerAccessState {
         }
         self.grants.entry(host).or_default().insert(peer, state);
     }
+
+    /// Remove the row of `key`, saved or inherited. Its quota ledger stays:
+    /// slots are never removed, and an inactive quota is not reported.
+    pub(crate) fn remove_row(&mut self, key: &PeerGrantKey) -> bool {
+        let (host, peer) = (key.host.as_str(), key.peer.as_str());
+        if let Some(peers) = self.inherited.get_mut(&host) {
+            peers.remove(&peer);
+            if peers.is_empty() {
+                self.inherited.remove(&host);
+            }
+        }
+        let Some(peers) = self.grants.get_mut(&host) else {
+            return false;
+        };
+        let removed = peers.remove(&peer).is_some();
+        if peers.is_empty() {
+            self.grants.remove(&host);
+        }
+        removed
+    }
 }
 
 impl Default for MeshState {
@@ -342,9 +362,12 @@ impl MeshStateStore {
         self.save()
     }
 
+    /// Record admission to a mesh; `name` is the mesh name the invite carried
+    /// (kept when the mesh already has one).
     pub fn upsert_joined_mesh(
         &mut self,
         token: MembershipToken,
+        name: Option<String>,
         known_peers: Vec<PeerEntry>,
     ) -> Result<(), InviteError> {
         let now = now_secs();
@@ -368,6 +391,9 @@ impl MeshStateStore {
             });
         entry.role = entry.role.merge(MeshLocalRole::Member);
         entry.status = MeshStatus::Active;
+        if entry.name.is_none() {
+            entry.name = name;
+        }
         entry.membership_token = Some(token);
         entry.last_connected = Some(now);
         entry.updated_at = now;
@@ -496,6 +522,51 @@ impl MeshStateStore {
             return Err(error);
         }
         Ok(true)
+    }
+
+    /// Every peer this node knows through `mesh_id`: peers seen in it, peers
+    /// it admitted as host, and the inviter that admitted this node.
+    pub fn mesh_peer_ids(&self, mesh_id: &str) -> BTreeSet<String> {
+        let Some(entry) = self.state.meshes.get(mesh_id) else {
+            return BTreeSet::new();
+        };
+        let mut peers: BTreeSet<String> = entry.known_peers.keys().cloned().collect();
+        peers.extend(entry.admitted_peers.keys().cloned());
+        if let Some(token) = &entry.membership_token {
+            peers.insert(token.admitted_by.clone());
+            // The token also names this node; it is no peer.
+            peers.remove(&token.peer_id);
+        }
+        peers
+    }
+
+    /// Peers of `mesh_id` that belong to no other active mesh.
+    pub fn peers_only_in(&self, mesh_id: &str) -> BTreeSet<String> {
+        let mut peers = self.mesh_peer_ids(mesh_id);
+        for other in self.active_mesh_ids() {
+            if other != mesh_id {
+                for peer in self.mesh_peer_ids(&other) {
+                    peers.remove(&peer);
+                }
+            }
+        }
+        peers
+    }
+
+    /// Whether `peer_id` is known only through meshes this node left or was
+    /// removed from: no active mesh lists it.
+    pub fn is_left_mesh_peer(&self, peer_id: &str) -> bool {
+        let mut in_inactive = false;
+        for entry in self.state.meshes.values() {
+            if !self.mesh_peer_ids(&entry.mesh_id).contains(peer_id) {
+                continue;
+            }
+            if entry.status == MeshStatus::Active {
+                return false;
+            }
+            in_inactive = true;
+        }
+        in_inactive
     }
 
     pub fn mesh_ids_for_host(&self, host_peer_id: &str) -> Vec<String> {
@@ -771,6 +842,24 @@ impl GrantStore for MeshAccessStore {
         })
         .await
         .map_err(store_error)?
+    }
+
+    async fn forget_peer(&self, key: &PeerGrantKey) -> Result<bool, GrantStoreError> {
+        let key = key.clone();
+        let defaults = self.defaults.clone();
+        self.transact_access(move |state, _| {
+            if !state.remove_row(&key) {
+                return Ok((false, false, None));
+            }
+            // Work admitted under the saved grant is checked again.
+            let grant = state.effective(&defaults, &key).grant;
+            let change = AccessChange::Policy(PolicyChange {
+                key,
+                effect: PolicyEffect::Grant(grant),
+            });
+            Ok::<_, GrantStoreError>((true, true, Some(change)))
+        })
+        .await
     }
 
     fn subscribe_changes(&self) -> Option<broadcast::Receiver<PolicyChange>> {
@@ -1111,6 +1200,7 @@ mod tests {
         store
             .upsert_joined_mesh(
                 sample_token(mesh_id, "member-1", "invite-1"),
+                None,
                 vec![sample_peer("member-1", "/p2p/member-1")],
             )
             .unwrap();
@@ -1132,7 +1222,7 @@ mod tests {
         let mesh_id = "host-peer:team-a";
         let mut store = MeshStateStore::load_or_create(&path).unwrap();
         store
-            .upsert_joined_mesh(sample_token(mesh_id, "member-1", "invite-1"), vec![])
+            .upsert_joined_mesh(sample_token(mesh_id, "member-1", "invite-1"), None, vec![])
             .unwrap();
 
         // A file where the parent directory should be makes every save fail.
@@ -1253,6 +1343,76 @@ mod tests {
         assert!(store.active_mesh_ids().is_empty());
         assert!(store.reconnect_peers_for_mesh(mesh_id).is_empty());
         assert!(store.all_reconnect_peers().is_empty());
+    }
+
+    #[test]
+    fn peers_only_in_a_left_mesh_are_told_apart_from_shared_ones() {
+        let mut store = MeshStateStore::new_with(MeshState::default(), None);
+        // This node ("me") joined A from "inviter-a" and B from "inviter-b".
+        store
+            .upsert_joined_mesh(
+                MembershipToken {
+                    admitted_by: "inviter-a".into(),
+                    ..sample_token("inviter-a:a", "me", "invite-a")
+                },
+                None,
+                vec![
+                    sample_peer("only-a", "/p2p/only-a"),
+                    sample_peer("shared", "/p2p/shared"),
+                ],
+            )
+            .unwrap();
+        store
+            .upsert_joined_mesh(
+                MembershipToken {
+                    admitted_by: "inviter-b".into(),
+                    ..sample_token("inviter-b:b", "me", "invite-b")
+                },
+                None,
+                vec![sample_peer("shared", "/p2p/shared")],
+            )
+            .unwrap();
+
+        let only_a: Vec<_> = store.peers_only_in("inviter-a:a").into_iter().collect();
+        assert_eq!(only_a, vec!["inviter-a".to_string(), "only-a".to_string()]);
+        assert!(!store.mesh_peer_ids("inviter-a:a").contains("me"));
+        assert!(!store.is_left_mesh_peer("inviter-a"), "A is still active");
+
+        assert!(store.mark_left("inviter-a:a").unwrap());
+        assert!(store.is_left_mesh_peer("inviter-a"));
+        assert!(store.is_left_mesh_peer("only-a"));
+        assert!(!store.is_left_mesh_peer("shared"), "B still lists it");
+        assert!(!store.is_left_mesh_peer("never-seen"));
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_peer_removes_it_from_managed_peers_and_announces_it() {
+        let key = grant_key();
+        let access = MeshAccessStore::new(MeshStateStore::in_memory());
+        let mut changes = access.subscribe_changes().unwrap();
+        access
+            .replace_grant(&key, Uuid::nil(), PeerGrant::Full)
+            .await
+            .unwrap();
+        let _ = changes.recv().await.unwrap();
+        assert_eq!(
+            access.managed_peers(&key.host).await.unwrap(),
+            vec![key.peer.clone()]
+        );
+
+        assert!(access.forget_peer(&key).await.unwrap());
+        assert!(access.managed_peers(&key.host).await.unwrap().is_empty());
+        assert_eq!(access.grant(&key).await.unwrap(), PeerGrantState::default());
+        let change = changes.recv().await.unwrap();
+        assert_eq!(change.key, key);
+        assert!(matches!(
+            change.effect,
+            PolicyEffect::Grant(PeerGrant::None)
+        ));
+        assert!(
+            !access.forget_peer(&key).await.unwrap(),
+            "nothing left to forget"
+        );
     }
 
     #[test]

@@ -180,6 +180,8 @@ impl LocalAgentHandle {
             #[cfg(feature = "remote")]
             remote_connect_cooldowns: Default::default(),
             #[cfg(feature = "remote")]
+            mesh_join_gates: Default::default(),
+            #[cfg(feature = "remote")]
             attachment_watch_started: Default::default(),
             model_inventory,
             oauth_service,

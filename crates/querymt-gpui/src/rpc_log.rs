@@ -169,8 +169,9 @@ impl WireLog {
             return;
         }
         // `mcpServers` (session/new, session/load, session/resume) carry the
-        // secrets of the user's saved servers: never record their values.
-        let seq = match redact_mcp_servers(params) {
+        // secrets of the user's saved servers, and an invite link admits
+        // whoever holds it: never record their values.
+        let seq = match redact_params(method, params) {
             Some(params) => {
                 let text = serde_json::json!({
                     "jsonrpc": "2.0", "id": id, "method": method, "params": &params
@@ -241,6 +242,8 @@ impl WireLog {
             return;
         };
         if let Some(event) = inner.get_mut(seq) {
+            let redacted = redact_result(&event.method, message).map(|m| m.to_string());
+            let text = redacted.as_deref().unwrap_or(text);
             let error = message.get("error").map(|e| {
                 e.get("message")
                     .and_then(Value::as_str)
@@ -341,6 +344,37 @@ fn chunk_text(params: &Value) -> String {
 }
 
 const REDACTED: &str = "[redacted]";
+
+/// Methods whose `invite` parameter is an invite link.
+const INVITE_PARAMS: [&str; 2] = ["querymt/mesh/join", "querymt/mesh/inspectInvite"];
+
+/// `params` of `method` with what must not be recorded replaced, or `None`
+/// when there is nothing to hide.
+fn redact_params(method: &str, params: &Value) -> Option<Value> {
+    if INVITE_PARAMS.contains(&method.trim_start_matches('_')) && params.get("invite").is_some() {
+        let mut params = params.clone();
+        params["invite"] = Value::String(REDACTED.into());
+        return Some(params);
+    }
+    redact_mcp_servers(params)
+}
+
+/// The response `message` to a call of `method` with the link of a created
+/// invite (and its QR code, which encodes it) replaced, or `None` when there
+/// is nothing to hide.
+fn redact_result(method: &str, message: &Value) -> Option<Value> {
+    if method.trim_start_matches('_') != "querymt/mesh/createInvite" {
+        return None;
+    }
+    let result = message.get("result")?.as_object()?;
+    let mut message = message.clone();
+    for key in ["url", "qr_code"] {
+        if result.get(key).is_some_and(|v| !v.is_null()) {
+            message["result"][key] = Value::String(REDACTED.into());
+        }
+    }
+    Some(message)
+}
 
 /// `params` with the URL, arguments and environment / header values of every
 /// `mcpServers` entry replaced, or `None` when there is nothing to hide. The
@@ -533,6 +567,38 @@ mod tests {
             assert!(e.body.text.contains(kept), "{kept}: {}", e.body.text);
         }
         assert_eq!(e.session.as_deref(), Some("s"));
+    }
+
+    /// An invite link admits whoever holds it: neither the link sent to be
+    /// joined or previewed, nor the one a created invite answers with (or
+    /// its QR code), is recorded.
+    #[test]
+    fn invite_links_are_not_recorded() {
+        let log = recording();
+        for (id, method) in [
+            (1, "_querymt/mesh/join"),
+            (2, "_querymt/mesh/inspectInvite"),
+        ] {
+            let params = json!({ "invite": "qmt://mesh/join/joinsecret" });
+            let text = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": &params })
+                .to_string();
+            log.sent_request(id, method, &params, &text);
+        }
+        let params = json!({ "ttl": "24h" });
+        log.sent_request(3, "_querymt/mesh/createInvite", &params, "{}");
+        let reply = json!({ "jsonrpc": "2.0", "id": 3, "result": {
+            "invite_id": "inv-1", "url": "qmt://mesh/join/createdsecret",
+            "qr_code": "createdsecretqr", "expires_at": 0, "max_uses": 1 } });
+        log.received(&reply, &reply.to_string());
+        let events = log.events();
+        for e in events.iter() {
+            let reply = e.reply.as_ref().map_or("", |r| r.body.text.as_str());
+            for text in [e.body.text.as_str(), e.preview.as_str(), reply] {
+                assert!(!text.contains("secret"), "{text}");
+            }
+        }
+        let created = events[2].reply.as_ref().unwrap();
+        assert!(created.body.text.contains("inv-1"), "the rest is kept");
     }
 
     #[test]

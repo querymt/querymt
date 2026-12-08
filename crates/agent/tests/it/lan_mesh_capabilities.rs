@@ -116,6 +116,7 @@ async fn lan_mesh_reports_lan_transport_and_rejects_invites() {
     assert_eq!(result["transport"]["mesh_transport"], "lan");
     assert_eq!(result["features"]["mesh"], true);
     assert_eq!(result["features"]["mesh_invites"], false);
+    assert_eq!(result["features"]["mesh_leave_forget"], true);
     assert_eq!(result["mesh_access_version"], 1);
     let request = |method, params| {
         ExtRequest::new(

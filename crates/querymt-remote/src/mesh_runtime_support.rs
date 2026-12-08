@@ -22,6 +22,9 @@ pub(crate) enum SwarmCommand {
     },
     LeaveIrohScope {
         mesh_id: String,
+        /// Answered once the swarm dropped the mesh's routes and
+        /// reconnects and started closing its connections.
+        completion: Option<tokio::sync::oneshot::Sender<()>>,
     },
     Sharing {
         peer: PeerId,

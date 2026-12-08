@@ -171,6 +171,7 @@ pub async fn join_mesh_via_invite(
             crate::agent::remote::admission::persist_admission(
                 mesh_state.clone(),
                 mesh_id.clone(),
+                invite.grant.mesh_name.clone(),
                 Some(membership_token),
                 known_peers,
             )
@@ -208,6 +209,7 @@ pub async fn join_mesh_via_invite(
             crate::agent::remote::admission::persist_admission(
                 mesh_state.clone(),
                 mesh_id.clone(),
+                invite.grant.mesh_name.clone(),
                 None,
                 known_peers,
             )

@@ -2,6 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -39,6 +40,8 @@ pub(super) enum MeshAction {
         agent: String,
         mesh_id: String,
         name: String,
+        /// Also forget the sharing of the machines only this mesh shared.
+        forget: bool,
     },
 }
 
@@ -458,6 +461,7 @@ impl QmtApp {
                                                 agent: agent.to_string(),
                                                 mesh_id: id.clone(),
                                                 name: name.clone(),
+                                                forget: false,
                                             });
                                             cx.notify();
                                         });
@@ -911,6 +915,15 @@ impl QmtApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let p = *palette(cx);
+        // Shown only when the agent can forget on leave.
+        let forget = match self.mesh_action.as_ref()? {
+            MeshAction::Leave { agent, forget, .. }
+                if self.store.read(cx).can_forget_on_leave(agent) =>
+            {
+                Some(*forget)
+            }
+            _ => None,
+        };
         let (title, detail, label) = match self.mesh_action.as_ref()? {
             MeshAction::Revoke { name, .. } => (
                 format!("Revoke the \"{name}\" invite?"),
@@ -931,6 +944,20 @@ impl QmtApp {
             .w(px(440.))
             .child(div().text_lg().font_semibold().child(title))
             .child(div().text_sm().text_color(p.muted).child(detail))
+            .when_some(forget, |card, checked| {
+                card.child(
+                    Checkbox::new("mesh-leave-forget")
+                        .label("Forget sharing for machines only in this mesh")
+                        .checked(checked)
+                        .debug_selector(|| "mesh-leave-forget".into())
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            if let Some(MeshAction::Leave { forget, .. }) = &mut this.mesh_action {
+                                *forget = *checked;
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 h_flex()
                     .justify_end()
@@ -969,7 +996,12 @@ impl QmtApp {
             MeshAction::Revoke {
                 agent, invite_id, ..
             } => s.revoke_invite(agent, invite_id, cx),
-            MeshAction::Leave { agent, mesh_id, .. } => s.leave_mesh(agent, mesh_id, cx),
+            MeshAction::Leave {
+                agent,
+                mesh_id,
+                forget,
+                ..
+            } => s.leave_mesh(agent, mesh_id, *forget, cx),
         });
         cx.notify();
     }
@@ -1493,6 +1525,7 @@ mod tests {
                 agent: "test-agent".into(),
                 mesh_id: "mesh-1".into(),
                 name: "studio".into(),
+                forget: false,
             });
             cx.notify();
         });
@@ -1506,6 +1539,55 @@ mod tests {
         let sent: serde_json::Value = serde_json::from_str(&requests.try_recv().unwrap()).unwrap();
         assert_eq!(sent["method"], "_querymt/mesh/leave");
         assert_eq!(sent["params"]["mesh_id"], "mesh-1");
+        assert!(
+            vcx.debug_bounds("mesh-leave-forget").is_none(),
+            "no forget option without the agent's support"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn leave_mesh_can_also_forget_its_machines(cx: &mut TestAppContext) {
+        let (handle, app) = mesh_on(cx, &[("thor-id", "thor", 0)], &[], vec![], false);
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        let (_rpc, requests) = cx.update(|cx| {
+            store.update(cx, |s, _| {
+                let rt = s.runtime_mut_for_test("test-agent");
+                rt.capabilities = Some(json!({
+                    "features": { "mesh": true, "mesh_leave_forget": true },
+                    "methods": ["querymt/mesh/leave"]
+                }));
+                s.rpc_for_test("test-agent")
+            })
+        });
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        app.update(&mut vcx, |app, cx| {
+            app.mesh_action = Some(super::MeshAction::Leave {
+                agent: "test-agent".into(),
+                mesh_id: "mesh-1".into(),
+                name: "studio".into(),
+                forget: false,
+            });
+            cx.notify();
+        });
+        vcx.update(|window, cx| window.render_frame(cx));
+        let forget = vcx
+            .debug_bounds("mesh-leave-forget")
+            .expect("the forget option is offered");
+        vcx.simulate_click(forget.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.render_frame(cx));
+        assert!(requests.try_recv().is_err(), "ticking it sends nothing");
+        let ok = vcx
+            .debug_bounds("mesh-action-ok")
+            .expect("Leave \"studio\"");
+        vcx.simulate_click(ok.center(), gpui_kit::Modifiers::none());
+        vcx.run_until_parked();
+        let sent: serde_json::Value = serde_json::from_str(&requests.try_recv().unwrap()).unwrap();
+        assert_eq!(sent["method"], "_querymt/mesh/leave");
+        assert_eq!(
+            sent["params"],
+            json!({ "mesh_id": "mesh-1", "forget_peers": true })
+        );
     }
 
     #[gpui_kit::test]

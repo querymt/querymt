@@ -145,12 +145,27 @@ impl LocalAgentHandle {
         Ok(())
     }
 
+    /// The iroh meshes this agent is in now; `None` when mesh is not running.
+    #[cfg(feature = "remote")]
+    pub(crate) fn joined_mesh_ids(&self) -> Option<Vec<String>> {
+        let runtime = crate::agent::remote::MeshRuntimeHandle::from(self.mesh()?);
+        Some(
+            runtime
+                .joined_iroh_scopes()
+                .into_iter()
+                .filter_map(|scope| match scope {
+                    crate::agent::remote::MeshScopeId::Iroh { mesh_id } => Some(mesh_id),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
     #[cfg(feature = "remote")]
     pub async fn join_mesh_invite(
         &self,
         invite: crate::agent::remote::invite::SignedInviteGrant,
     ) -> anyhow::Result<crate::api::MeshJoinOutcome> {
-        self.ensure_mesh_published(None).await?;
         let mesh = self
             .mesh()
             .ok_or_else(|| anyhow::anyhow!("mesh not bootstrapped"))?;
@@ -161,12 +176,16 @@ impl LocalAgentHandle {
             &invite.grant.inviter_peer_id,
             invite.grant.mesh_name.as_deref(),
         );
-        let already_joined = runtime
-            .joined_iroh_scopes()
-            .into_iter()
-            .any(|scope| matches!(scope, crate::agent::remote::MeshScopeId::Iroh { mesh_id: ref existing } if existing == &mesh_id));
+        // One join of a mesh at a time: a second one finds it joined.
+        let _gate =
+            super::remote_connect::RemoteConnectGate::acquire(&self.mesh_join_gates, &mesh_id)
+                .await;
+        let already_joined = self
+            .joined_mesh_ids()
+            .is_some_and(|joined| joined.contains(&mesh_id));
 
         if !already_joined {
+            self.ensure_mesh_published(None).await?;
             let mut mesh_for_admission = mesh.clone();
             crate::api::mesh::admit_via_invite_on_runtime(&mut mesh_for_admission, &invite).await?;
 
@@ -208,32 +227,73 @@ impl LocalAgentHandle {
     /// active member, and for a mesh it hosts (leaving would drop the
     /// invites and peers it serves). Membership is saved as left, so a
     /// restart does not restore it.
+    ///
+    /// Returns once the mesh runtime dropped the mesh's routes and closed
+    /// connections to peers only it shared, so a listing right after no
+    /// longer shows them. With `forget_peers`, the saved sharing of those
+    /// peers is removed too (peers still reachable another way are kept),
+    /// and the outcome names them.
     #[cfg(feature = "remote")]
-    pub fn leave_mesh_scope(&self, mesh_id: &str) -> anyhow::Result<bool> {
+    pub async fn leave_mesh_scope(
+        &self,
+        mesh_id: &str,
+        forget_peers: bool,
+    ) -> anyhow::Result<crate::api::MeshLeaveOutcome> {
         let Some(mesh) = self.mesh() else {
-            return Ok(false);
+            return Ok(crate::api::MeshLeaveOutcome::default());
         };
-        let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh);
-        let joined = runtime.mesh_state_store().is_some_and(|store| {
-            store.read().get(mesh_id).is_some_and(|entry| {
-                entry.status == crate::agent::remote::MeshStatus::Active
-                    && entry.role == crate::agent::remote::MeshLocalRole::Member
-            })
-        });
-        if !joined {
-            return Ok(false);
-        }
-        let left = runtime.leave_iroh_scope(mesh_id)?;
-        if left {
-            // A later re-join must publish the scope again.
-            self.published_mesh_scopes
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&crate::agent::remote::MeshScopeId::Iroh {
-                    mesh_id: mesh_id.to_string(),
+        let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
+        let (joined, only_here) = runtime
+            .mesh_state_store()
+            .map(|store| {
+                let store = store.read();
+                let joined = store.get(mesh_id).is_some_and(|entry| {
+                    entry.status == crate::agent::remote::MeshStatus::Active
+                        && entry.role == crate::agent::remote::MeshLocalRole::Member
                 });
+                (joined, store.peers_only_in(mesh_id))
+            })
+            .unwrap_or_default();
+        if !joined || !runtime.leave_iroh_scope_applied(mesh_id).await? {
+            return Ok(crate::api::MeshLeaveOutcome::default());
         }
-        Ok(left)
+        let scope = crate::agent::remote::MeshScopeId::Iroh {
+            mesh_id: mesh_id.to_string(),
+        };
+        // A later re-join must publish the scope again.
+        self.published_mesh_scopes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&scope);
+        self.session_exports.lock().forget_scope(&scope);
+
+        let mut forgotten_peers = Vec::new();
+        if forget_peers {
+            let store = mesh.quota_store();
+            let host = querymt_remote::NodeId::from_peer_id(*mesh.peer_id());
+            for peer in only_here {
+                let Ok(node) = querymt_remote::NodeId::parse(&peer) else {
+                    continue;
+                };
+                // Still reachable on the LAN or through another mesh.
+                if node == host || mesh.is_peer_alive(node.as_peer_id()) {
+                    continue;
+                }
+                let key = querymt_remote::peer_access::PeerGrantKey {
+                    host: host.clone(),
+                    peer: node,
+                };
+                match store.forget_peer(&key).await {
+                    Ok(true) => forgotten_peers.push(peer),
+                    Ok(false) => {}
+                    Err(error) => log::warn!("cannot forget the sharing of peer {peer}: {error}"),
+                }
+            }
+        }
+        Ok(crate::api::MeshLeaveOutcome {
+            left: true,
+            forgotten_peers,
+        })
     }
 
     #[cfg(feature = "remote")]

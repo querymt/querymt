@@ -317,16 +317,18 @@ where
 }
 
 /// Persist admission on the runtime-owned store without reloading or replacing its path.
+/// `mesh_name` is the invite's, saved with a new membership.
 pub(crate) async fn persist_admission(
     store: std::sync::Arc<parking_lot::RwLock<querymt_remote::MeshStateStore>>,
     mesh_id: String,
+    mesh_name: Option<String>,
     token: Option<querymt_remote::MembershipToken>,
     peers: Vec<PeerEntry>,
 ) -> Result<(), AdmissionError> {
     tokio::task::spawn_blocking(move || {
         let mut store = store.write();
         if let Some(token) = token {
-            store.upsert_joined_mesh(token, peers)
+            store.upsert_joined_mesh(token, mesh_name, peers)
         } else {
             let mut merged: std::collections::HashMap<_, _> = store
                 .known_peers_for_mesh(&mesh_id)
@@ -771,6 +773,7 @@ mod tests {
         persist_admission(
             store.clone(),
             "joined".into(),
+            Some("studio".into()),
             Some(token.clone()),
             vec![PeerEntry {
                 peer_id: a.clone(),
@@ -779,10 +782,15 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(same_store.read().get("joined").is_some());
+        // The invite's mesh name is kept with the membership.
+        assert_eq!(
+            same_store.read().get("joined").unwrap().name.as_deref(),
+            Some("studio")
+        );
         persist_admission(
             store,
             "joined".into(),
+            None,
             None,
             vec![PeerEntry {
                 peer_id: b.clone(),

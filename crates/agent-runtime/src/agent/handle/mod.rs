@@ -167,6 +167,12 @@ pub struct LocalAgentHandle {
     pub(crate) remote_connect_gates: remote_connect::RemoteConnectGateMap,
     #[cfg(feature = "remote")]
     pub(crate) remote_connect_cooldowns: remote_connect::RemoteConnectCooldownMap,
+    /// Per-mesh single-flight gates for `join_mesh_invite`: a second join of
+    /// the same mesh (a client retrying after its own timeout) waits for the
+    /// first and then finds the mesh joined, instead of spending the invite
+    /// again.
+    #[cfg(feature = "remote")]
+    pub(crate) mesh_join_gates: remote_connect::RemoteConnectGateMap,
     /// Whether the task that marks attachments unverified after a lost
     /// connection is running.
     #[cfg(feature = "remote")]

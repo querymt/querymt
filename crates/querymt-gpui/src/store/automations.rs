@@ -481,7 +481,7 @@ pub(crate) fn schedule_ui_fixture() -> AgentsStore {
         exiting: Default::default(),
         first_run: false,
         join: None,
-        waiting_link: None,
+        waiting_links: Vec::new(),
     }
 }
 

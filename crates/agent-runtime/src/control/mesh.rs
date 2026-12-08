@@ -12,6 +12,10 @@ pub struct MeshScopeInfo {
     /// `querymt/mesh/leave`), `host` or `both`. Absent when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// The mesh's name as saved with its membership (an iroh mesh named by
+    /// its invite). Absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[typeshare]
@@ -70,12 +74,20 @@ pub struct MeshInviteInspectInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LeaveMeshRequest {
     pub mesh_id: String,
+    /// Also remove the saved sharing of the machines only this mesh shared
+    /// (machines still reachable on the LAN or through another mesh keep
+    /// theirs). Agents that advertise `features.mesh_leave_forget` honour it.
+    #[serde(default)]
+    pub forget_peers: bool,
 }
 
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeshLeftInfo {
     pub left: bool,
+    /// Peers whose saved sharing was removed, with `forget_peers`.
+    #[serde(default)]
+    pub forgotten_peers: Vec<String>,
 }
 
 /// Why `querymt/mesh/join` failed; carried as `reason` in the error data.
@@ -247,21 +259,29 @@ pub async fn status(agent: &LocalAgentHandle) -> MeshStatusInfo {
                         kind: "lan".to_string(),
                         id: lan_id,
                         role: None,
+                        name: None,
                     },
-                    crate::agent::remote::MeshScopeId::Iroh { mesh_id } => MeshScopeInfo {
-                        kind: "iroh".to_string(),
-                        role: runtime.mesh_state_store().and_then(|store| {
-                            store.read().get(&mesh_id).map(|entry| {
-                                match entry.role {
-                                    crate::agent::remote::MeshLocalRole::Host => "host",
-                                    crate::agent::remote::MeshLocalRole::Member => "member",
-                                    crate::agent::remote::MeshLocalRole::Both => "both",
-                                }
-                                .to_string()
+                    crate::agent::remote::MeshScopeId::Iroh { mesh_id } => {
+                        let (role, name) = runtime
+                            .mesh_state_store()
+                            .and_then(|store| {
+                                store.read().get(&mesh_id).map(|entry| {
+                                    let role = match entry.role {
+                                        crate::agent::remote::MeshLocalRole::Host => "host",
+                                        crate::agent::remote::MeshLocalRole::Member => "member",
+                                        crate::agent::remote::MeshLocalRole::Both => "both",
+                                    };
+                                    (Some(role.to_string()), entry.name.clone())
+                                })
                             })
-                        }),
-                        id: mesh_id,
-                    },
+                            .unwrap_or_default();
+                        MeshScopeInfo {
+                            kind: "iroh".to_string(),
+                            id: mesh_id,
+                            role,
+                            name,
+                        }
+                    }
                 })
                 .collect();
             return MeshStatusInfo {
@@ -315,46 +335,35 @@ pub async fn join(
                 "mesh not running: start the agent with mesh enabled",
             )
         })?;
-        let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
-        let mesh_id = crate::agent::remote::invite::mesh_id_for(
-            &invite.grant.inviter_peer_id,
-            invite.grant.mesh_name.as_deref(),
-        );
-        let already_joined = runtime.joined_iroh_scopes().into_iter().any(|scope| {
-            matches!(scope, crate::agent::remote::MeshScopeId::Iroh { mesh_id: ref existing } if existing == &mesh_id)
-        });
-
-        if !already_joined {
-            agent
-                .join_mesh_invite(invite.clone())
-                .await
-                .map_err(|e| join_error(MeshJoinFailureReason::from_error(&e), format!("{e:#}")))?;
-        }
+        // The join decides `already_joined` under its per-mesh gate: a
+        // check made here could race a join still in flight.
+        let outcome = agent
+            .join_mesh_invite(invite)
+            .await
+            .map_err(|e| join_error(MeshJoinFailureReason::from_error(&e), format!("{e:#}")))?;
 
         let response = MeshJoinInfo {
             joined: true,
-            peer_id: runtime.peer_id().to_string(),
-            mesh_id,
-            mesh_name: invite.grant.mesh_name,
-            inviter_peer_id: invite.grant.inviter_peer_id,
-            already_joined,
+            peer_id: mesh.peer_id().to_string(),
+            mesh_id: outcome.mesh_id,
+            mesh_name: outcome.mesh_name,
+            inviter_peer_id: outcome.inviter_peer_id,
+            already_joined: outcome.already_joined,
         };
-        if already_joined {
+        if response.already_joined {
             // Nothing changed, so there is nothing to announce.
             return Ok(response);
         }
-        let params = serde_json::value::RawValue::from_string(
-            serde_json::to_string(&crate::control::notifications::MeshJoinedNotification {
-                peer_id: response.peer_id.clone(),
-                transport: "iroh".to_string(),
-            })
-            .map_err(|error| Error::internal_error().data(error.to_string()))?,
-        )
-        .map_err(|error| Error::internal_error().data(error.to_string()))?;
-        agent.broadcast_ext_notification(crate::acp::protocol::ExtNotification::new(
-            crate::acp::shared::QMT_NOTIFICATION_MESH_JOINED,
-            std::sync::Arc::from(params),
-        ));
+        // Every client, the stdio one too, as a leave is announced.
+        agent
+            .notify_all_clients(
+                crate::acp::shared::QMT_NOTIFICATION_MESH_JOINED,
+                &crate::control::notifications::MeshJoinedNotification {
+                    peer_id: response.peer_id.clone(),
+                    transport: "iroh".to_string(),
+                },
+            )
+            .await;
         Ok(response)
     }
 
@@ -389,15 +398,8 @@ pub async fn inspect_invite(
             &invite.grant.inviter_peer_id,
             invite.grant.mesh_name.as_deref(),
         );
-        let joined = match agent.mesh() {
-            Some(mesh) => crate::agent::remote::MeshRuntimeHandle::from(mesh)
-                .joined_iroh_scopes()
-                .into_iter()
-                .filter_map(|scope| match scope {
-                    crate::agent::remote::MeshScopeId::Iroh { mesh_id } => Some(mesh_id),
-                    _ => None,
-                })
-                .collect(),
+        let joined = match agent.joined_mesh_ids() {
+            Some(joined) => joined,
             // Mesh off: read the saved membership without opening (and so
             // creating or migrating) the state file.
             None => crate::agent::remote::mesh_state::default_mesh_state_path()
@@ -424,32 +426,39 @@ pub async fn inspect_invite(
     }
 }
 
-/// Stop this agent's membership in a joined mesh, then tell every client.
+/// Stop this agent's membership in a joined mesh, then tell every client
+/// (`querymt/mesh/left`, the counterpart of `querymt/mesh/joined`).
 pub async fn leave(
     agent: &LocalAgentHandle,
     request: LeaveMeshRequest,
 ) -> Result<MeshLeftInfo, Error> {
     #[cfg(feature = "remote")]
     {
-        let left = agent.leave_mesh_scope(&request.mesh_id).map_err(|e| {
-            Error::internal_error().data(serde_json::json!({"error": format!("{e:#}")}))
-        })?;
-        if left {
+        let outcome = agent
+            .leave_mesh_scope(&request.mesh_id, request.forget_peers)
+            .await
+            .map_err(|e| {
+                Error::internal_error().data(serde_json::json!({"error": format!("{e:#}")}))
+            })?;
+        if outcome.left {
             let peer_id = agent
                 .mesh()
                 .map(|mesh| mesh.peer_id().to_string())
                 .unwrap_or_default();
             agent
                 .notify_all_clients(
-                    crate::acp::shared::QMT_NOTIFICATION_MESH_NODES_CHANGED,
-                    &crate::control::notifications::MeshNodesChangedNotification {
+                    crate::acp::shared::QMT_NOTIFICATION_MESH_LEFT,
+                    &crate::control::notifications::MeshLeftNotification {
                         peer_id,
-                        change: "left".to_string(),
+                        mesh_id: request.mesh_id.clone(),
                     },
                 )
                 .await;
         }
-        Ok(MeshLeftInfo { left })
+        Ok(MeshLeftInfo {
+            left: outcome.left,
+            forgotten_peers: outcome.forgotten_peers,
+        })
     }
 
     #[cfg(not(feature = "remote"))]
@@ -652,7 +661,12 @@ mod tests {
             0,
         )
         .unwrap();
-        store.write().upsert_joined_mesh(token, vec![]).unwrap();
+        // A join keeps the invite's mesh name, the part after the inviter.
+        let name = mesh_id.split_once(':').map(|(_, name)| name.to_string());
+        store
+            .write()
+            .upsert_joined_mesh(token, name, vec![])
+            .unwrap();
     }
 
     /// An agent with mesh off whose saved state lives in a private config dir.
@@ -954,6 +968,56 @@ mod tests {
         );
     }
 
+    /// A client that timed out asks again while its first join is still being
+    /// admitted: the second waits for the first, then finds the mesh joined
+    /// instead of spending the (single-use) invite again.
+    #[tokio::test]
+    async fn a_second_join_waits_for_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let invite = invite_named(&key(), "studio");
+        let mesh_id = mesh_id_of(&invite);
+        let (agent, _) = agent_with_mesh(dir.path(), &[], &[]).await;
+        let agent = std::sync::Arc::new(agent);
+        // Stands for the first join, still in flight.
+        let first = crate::agent::handle::remote_connect::RemoteConnectGate::acquire(
+            &agent.mesh_join_gates,
+            &mesh_id,
+        )
+        .await;
+        let second = tokio::spawn({
+            let agent = agent.clone();
+            let invite = invite.to_url();
+            async move { join(&agent, MeshJoinRequest { invite }).await }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!second.is_finished(), "the second join waits for the first");
+
+        // The first join is admitted and lets go.
+        let token = querymt_remote::invite::MembershipToken::issue(
+            mesh_id.clone(),
+            "joiner",
+            &key(),
+            "invite".to_string(),
+            Default::default(),
+            0,
+        )
+        .unwrap();
+        let mesh = agent.mesh().unwrap();
+        let store = mesh.mesh_state_store().unwrap();
+        store
+            .write()
+            .upsert_joined_mesh(token, None, vec![])
+            .unwrap();
+        drop(first);
+
+        let info = tokio::time::timeout(Duration::from_secs(5), second)
+            .await
+            .expect("no second admission")
+            .unwrap()
+            .unwrap();
+        assert!(info.already_joined);
+    }
+
     #[tokio::test]
     async fn leaving_one_mesh_keeps_the_other() {
         let dir = tempfile::tempdir().unwrap();
@@ -973,21 +1037,23 @@ mod tests {
             scopes(status(&agent).await),
             ["a:one", "b:two", "host:mine"]
         );
-        // The status tells joined meshes (which can be left) from hosted ones.
+        // The status tells joined meshes (which can be left) from hosted ones,
+        // with the name each was saved under.
         let mut roles: Vec<_> = status(&agent)
             .await
             .scopes
             .into_iter()
             .filter(|s| s.kind == "iroh")
-            .map(|s| (s.id, s.role))
+            .map(|s| (s.id, s.role, s.name))
             .collect();
         roles.sort();
+        let some = |s: &str| Some(s.to_string());
         assert_eq!(
             roles,
             [
-                ("a:one".to_string(), Some("member".to_string())),
-                ("b:two".to_string(), Some("member".to_string())),
-                ("host:mine".to_string(), Some("host".to_string())),
+                ("a:one".to_string(), some("member"), some("one")),
+                ("b:two".to_string(), some("member"), some("two")),
+                ("host:mine".to_string(), some("host"), None),
             ]
         );
 
@@ -995,11 +1061,13 @@ mod tests {
             &agent,
             LeaveMeshRequest {
                 mesh_id: "a:one".into(),
+                forget_peers: false,
             },
         )
         .await
         .unwrap();
         assert!(left.left);
+        assert!(left.forgotten_peers.is_empty());
         assert_eq!(scopes(status(&agent).await), ["b:two", "host:mine"]);
         // A restart reads the saved state: the agent stays out of A.
         let saved = MeshStateStore::peek_active_mesh_ids(&state_path).unwrap();
@@ -1020,9 +1088,15 @@ mod tests {
 
         // Leaving again, or leaving a mesh this agent hosts, does nothing.
         for id in ["a:one", "host:mine"] {
-            let again = leave(&agent, LeaveMeshRequest { mesh_id: id.into() })
-                .await
-                .unwrap();
+            let again = leave(
+                &agent,
+                LeaveMeshRequest {
+                    mesh_id: id.into(),
+                    forget_peers: true,
+                },
+            )
+            .await
+            .unwrap();
             assert!(!again.left, "{id}");
         }
         assert!(
@@ -1043,6 +1117,7 @@ mod tests {
             &agent,
             LeaveMeshRequest {
                 mesh_id: "x:never".into(),
+                forget_peers: false,
             },
         )
         .await
@@ -1062,17 +1137,85 @@ mod tests {
             &agent,
             LeaveMeshRequest {
                 mesh_id: "a:one".into(),
+                forget_peers: false,
             },
         )
         .await
         .unwrap();
-        let update = tokio::time::timeout(Duration::from_secs(5), other_client.recv())
-            .await
-            .expect("a notification")
-            .unwrap();
+        // Leaving also drops the mesh's cached catalogs, which is announced
+        // on its own (`models/changed`); the membership change must follow.
+        let update = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let update = other_client.recv().await.unwrap();
+                if update.method.as_ref() == crate::acp::shared::QMT_NOTIFICATION_MESH_LEFT {
+                    break update;
+                }
+            }
+        })
+        .await
+        .expect("a mesh/left notification");
+        let params: serde_json::Value = serde_json::from_str(update.params.get()).unwrap();
+        assert_eq!(params["mesh_id"], "a:one");
         assert_eq!(
-            update.method.as_ref(),
-            crate::acp::shared::QMT_NOTIFICATION_MESH_NODES_CHANGED
+            params["peer_id"],
+            agent.mesh().unwrap().peer_id().to_string(),
+            "like mesh/joined, it names this node"
+        );
+    }
+
+    #[tokio::test]
+    async fn leaving_and_forgetting_removes_only_that_meshs_saved_sharing() {
+        use querymt_remote::NodeId;
+        use querymt_remote::invite::PeerEntry;
+        use querymt_remote::peer_access::{PeerGrant, PeerGrantKey};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, _) = agent_with_mesh(dir.path(), &["a:one", "b:two"], &[]).await;
+        let mesh = agent.mesh().unwrap();
+        let host = NodeId::from_peer_id(*mesh.peer_id());
+        let only_a = NodeId::from_peer_id(libp2p::PeerId::random());
+        let shared = NodeId::from_peer_id(libp2p::PeerId::random());
+        let entry = |node: &NodeId| PeerEntry {
+            peer_id: node.to_string(),
+            addrs: vec![format!("/p2p/{node}")],
+        };
+        {
+            let state = mesh.mesh_state_store().unwrap();
+            let mut state = state.write();
+            state
+                .update_known_peers("a:one", vec![entry(&only_a), entry(&shared)])
+                .unwrap();
+            state
+                .update_known_peers("b:two", vec![entry(&shared)])
+                .unwrap();
+        }
+        let store = mesh.quota_store();
+        for peer in [&only_a, &shared] {
+            let key = PeerGrantKey {
+                host: host.clone(),
+                peer: peer.clone(),
+            };
+            store
+                .replace_grant(&key, uuid::Uuid::nil(), PeerGrant::Full)
+                .await
+                .unwrap();
+        }
+
+        let left = leave(
+            &agent,
+            LeaveMeshRequest {
+                mesh_id: "a:one".into(),
+                forget_peers: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(left.left);
+        assert_eq!(left.forgotten_peers, vec![only_a.to_string()]);
+        assert_eq!(
+            store.managed_peers(&host).await.unwrap(),
+            vec![shared],
+            "a machine B still shares keeps its sharing"
         );
     }
 }

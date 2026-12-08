@@ -22,7 +22,7 @@ pub(crate) struct MeshSwitch {
     /// The agent being restarted by a switch, until it is connected again.
     restart: Option<MeshRestart>,
     /// How long the old process gets to exit before the switch gives up.
-    stop_timeout: Duration,
+    pub(super) stop_timeout: Duration,
 }
 
 impl Default for MeshSwitch {

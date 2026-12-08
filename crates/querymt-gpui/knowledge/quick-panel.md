@@ -76,8 +76,9 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   brings the main window forward (reopening it) and calls `AgentsStore::open_join`, which
   only fills the Join dialog in: nothing is joined or restarted until `Join` is pressed. With
   no instance running the launch keeps its link in `quick/links.rs` until the host exists
-  (`links::submit` / `attach`); with no agent connected yet the store keeps it as
-  `waiting_link` until one is. macOS delivers links to the running process, not argv:
+  (`links::submit` / `attach`); with no agent connected yet the store queues it in
+  `waiting_links` until one is (the first fills the dialog, the next waits in it as its
+  next link). macOS delivers links to the running process, not argv:
   `Application::on_open_urls` feeds the same `links::submit`. Logs show `links::redacted`
   (scheme and path prefix, no token). An unknown `qmt://` link opens the dialog with its
   text and the reason, and is never passed to an agent. OS registration of the scheme lives in

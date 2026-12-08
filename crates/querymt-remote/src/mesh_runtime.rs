@@ -9,11 +9,12 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::mesh_bootstrap::{MeshBootstrapContext, finalize_bootstrap, prepare_runtime_bootstrap};
 use crate::mesh_events::{
-    MeshConnections, attach_iroh_scope_routes, connection_route_plan, connection_transport,
-    handle_connection_closed, handle_connection_established, handle_mdns_discovered,
-    handle_mdns_expired, is_private_network_addr, log_kameo_messaging_event,
-    peer_id_from_multiaddr, reconnect_backoff_duration, refresh_mesh_state_known_peers,
-    run_re_registration_task, seed_scoped_dial_peer, should_dial_peer_command,
+    MeshConnections, apply_iroh_scope_leave, attach_iroh_scope_routes, connection_route_plan,
+    connection_transport, handle_connection_closed, handle_connection_established,
+    handle_mdns_discovered, handle_mdns_expired, is_private_network_addr,
+    log_kameo_messaging_event, peer_id_from_multiaddr, reconnect_backoff_duration,
+    refresh_mesh_state_known_peers, run_re_registration_task, seed_scoped_dial_peer,
+    should_dial_peer_command,
 };
 use crate::mesh_runtime_support::{DialReason, SwarmCommand, resolve_local_hostname};
 use crate::{
@@ -683,20 +684,26 @@ async fn bootstrap_with_store(
                             }
                             let _ = re_register_tx.try_send(());
                         }
-                        SwarmCommand::LeaveIrohScope { mesh_id } => {
-                            routes_loop.remove_scope(&MeshScopeId::Iroh { mesh_id: mesh_id.clone() });
-                            if let Some(peers) = reconnect_targets_by_scope.remove(&mesh_id) {
-                                for pid in peers {
-                                    if let Some((other, _)) = reconnect_targets_by_scope.iter().find(|(_, peers)| peers.contains(&pid)) {
-                                        peer_iroh_scope_loop.insert(pid, MeshScopeId::Iroh { mesh_id: other.clone() });
-                                    } else {
-                                        reconnect_targets.remove(&pid);
-                                        pending_dials.remove(&pid);
-                                        reconnect_attempts.remove(&pid);
-                                        reconnect_next_due.remove(&pid);
-                                        peer_iroh_scope_loop.remove(&pid);
-                                    }
+                        SwarmCommand::LeaveIrohScope { mesh_id, completion } => {
+                            let leave = apply_iroh_scope_leave(&mesh_id, local_peer_id, &routes_loop,
+                                &peer_events_tx_loop, &mut reconnect_targets_by_scope, &mut peer_iroh_scope_loop);
+                            for pid in &leave.stop_reconnecting {
+                                reconnect_targets.remove(pid);
+                                pending_dials.remove(pid);
+                                reconnect_attempts.remove(pid);
+                                reconnect_next_due.remove(pid);
+                            }
+                            // An open connection would keep answering lookups of the
+                            // left mesh's peers; `ConnectionClosed` then expires them.
+                            for pid in leave.disconnect {
+                                if swarm.is_connected(&pid) {
+                                    let _ = swarm.disconnect_peer_id(pid);
+                                } else {
+                                    handle_connection_closed(pid, 0, &routes_loop, &known_peers_loop, &peer_events_tx_loop);
                                 }
+                            }
+                            if let Some(completion) = completion {
+                                let _ = completion.send(());
                             }
                         }
                         SwarmCommand::Sharing { peer, request, tx } => {

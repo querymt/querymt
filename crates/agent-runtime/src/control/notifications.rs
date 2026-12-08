@@ -16,6 +16,16 @@ pub struct MeshJoinedNotification {
     pub transport: String,
 }
 
+/// This node left the joined mesh `mesh_id` (`querymt/mesh/leave`); the
+/// counterpart of [`MeshJoinedNotification`]. Its peers that only that mesh
+/// shared are gone from `querymt/mesh/nodes`.
+#[typeshare]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MeshLeftNotification {
+    pub peer_id: String,
+    pub mesh_id: String,
+}
+
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeshPeerExpiredNotification {

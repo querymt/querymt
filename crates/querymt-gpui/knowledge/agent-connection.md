@@ -196,28 +196,44 @@ MeshNotRunning, TimedOut, Other(message)}`.
 - `set_join_text` (typing) checks `looks_like_invite` first (`qmt://mesh/join/…` or a bare
   token of 40+ URL-safe characters), then waits `INSPECT_DEBOUNCE` (300 ms) and calls
   `_querymt/mesh/inspectInvite` `{ invite }`. A link handed over whole (clipboard, `qmt://`)
-  is checked at once. The answer fields are `mesh_name`, `inviter_peer_id`, `expires_at`,
+  is checked at once. Each check carries a request number (`JoinFlow::inspect`); a late answer
+  to an earlier check is dropped, even when the same text was typed again. The answer fields are `mesh_name`, `inviter_peer_id`, `expires_at`,
   `expired`, `already_joined`. **Older agent**: when `querymt/mesh/inspectInvite` is not in
   `supports_method`, an invite-shaped link is `Preview::Blind` and joins without details.
-- `start_join`: mesh on sends `_querymt/mesh/join` `{ invite }` (stage `Connecting`, 45 s
-  `JOIN_TIMEOUT` → `TimedOut`). Mesh off on the bundled agent goes through
-  `set_mesh_enabled(.., true)` (design D2): `ConfirmRestart` when sessions are open, then
-  `Restarting`; `join_after_connect` (end of `connect`) sends the join once the agent is
-  back with `features.mesh`. A custom command line fails with a message instead.
+- `start_join`: mesh on sends `_querymt/mesh/join` `{ invite }` (stage `Connecting`). One task
+  kept in the flow races the answer against the 45 s `JOIN_TIMEOUT` (→ `TimedOut`); the loser is
+  dropped, so a timed-out or closed join stops waiting. The agent runs one join per mesh at a
+  time, so `Try again` while the first is still admitted waits for it and answers
+  `already_joined`. Mesh off on the bundled agent goes through `set_mesh_enabled(.., true)`
+  (design D2): `ConfirmRestart` when sessions are open, then `Restarting` once the switch has
+  accepted (a refused switch fails with its reason). `join_after_connect`, called from
+  `load_details` right after the capabilities are read, sends the join once the agent is back
+  with `features.mesh`, and fails when the capabilities could not be read. A disconnect of the
+  agent ends a waiting join (`join_agent_stopped`); `Try again` after a restart that failed
+  waits for the old process (`connect_after_exit`). A custom command line fails with a message
+  instead.
 - Failures are read from the error's `data.reason` (`inviter_unreachable`,
   `invite_revoked`/`invite_consumed`, `invite_expired`, `mesh_not_running`, `other`) with
   `JoinFailure::from_error`; an **older agent** that sends only a message is classified by
-  its words (`classify`). `InviteInvalid` and `InviteExpired` are not retryable.
-- On success the flow stores the mesh name by id (`AgentRuntime::mesh_names`) and calls
-  `refresh_extras`; `querymt/mesh/joined` re-reads the mesh too (`mesh_live.rs`), so the
-  Machines list fills without a manual refresh.
+  its words (`classify`). `InviteInvalid` and `InviteExpired` are not retryable. `Other`
+  shows the agent's `data.error`, not the JSON-RPC message.
+- On success the flow re-reads the mesh through `on_mesh_membership_changed`, the debounced
+  re-read the agent's `querymt/mesh/joined` starts too (`mesh_live.rs`), so the Machines list
+  fills without a manual refresh. A joined mesh is named by the scope's `name` (the invite's
+  mesh name, saved by the agent), else the shortened mesh id.
 - **Leave**: `joined_meshes(agent)` lists the `iroh` scopes of `MeshStatus::scopes`
   (`querymt/mesh/status` `scopes: [{ kind, id, role? }]`) whose `role` is `member`; a
   mesh this agent hosts (`host`, `both`: creating an invite makes one) cannot be left and
   is not listed. An agent that sends no `role` gets every `iroh` scope. `can_leave_mesh` is true only when
   `querymt/mesh/leave` is advertised (an **older agent** gets no `Leave mesh`).
-  `leave_mesh(agent, mesh_id)` sends `_querymt/mesh/leave` `{ mesh_id }` and re-reads; a
-  failure goes to `action_error` and the mesh stays.
+  `leave_mesh(agent, mesh_id, forget)` sends `_querymt/mesh/leave` `{ mesh_id }`; on success it
+  re-reads through `on_mesh_membership_changed`, the same debounced re-read as the agent's
+  `querymt/mesh/left` and the disconnected peers' `peerExpired`, so one leave is one refresh. A
+  failure goes to `action_error` and the mesh stays. When the agent advertises
+  `features.mesh_leave_forget` (`can_forget_on_leave`), the confirmation offers "Forget sharing for
+  machines only in this mesh"; ticked, the request adds `forget_peers: true` and the reply's
+  `forgotten_peers` leave `managed_peers` and `sharing` at once, so they get no offline row. Without
+  it, a peer with saved sharing stays listed as offline after the leave (`mesh_access::peer_ids`).
 - **Invites**: `create_invite_here` sends `{ ttl, max_uses: 1, mesh_name: <hostname> }`.
   Its failure is `AgentRuntime::invite_error` (the Invite dialog), not `action_error` (the
   page banner). `invite_links` keeps the link of each invite created in this app session

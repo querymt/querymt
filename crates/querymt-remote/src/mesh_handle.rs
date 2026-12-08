@@ -648,7 +648,32 @@ impl MeshEgress {
         }
     }
 
+    /// Leave `mesh_id` without waiting for the swarm (see
+    /// [`Self::leave_iroh_scope_applied`]).
     pub fn leave_iroh_scope(&self, mesh_id: &str) -> Result<bool, InviteError> {
+        self.start_leave_iroh_scope(mesh_id, None)
+    }
+
+    /// Leave `mesh_id` and wait (bounded) until the swarm dropped its routes
+    /// and started closing connections to peers only that mesh shared, so a
+    /// listing right after no longer shows them.
+    pub async fn leave_iroh_scope_applied(&self, mesh_id: &str) -> Result<bool, InviteError> {
+        const APPLY_TIMEOUT: Duration = Duration::from_secs(5);
+        let (completion, applied) = tokio::sync::oneshot::channel();
+        let left = self.start_leave_iroh_scope(mesh_id, Some(completion))?;
+        if left && tokio::time::timeout(APPLY_TIMEOUT, applied).await.is_err() {
+            log::warn!(
+                "MeshHandle: leaving mesh {mesh_id} was not applied within {APPLY_TIMEOUT:?}"
+            );
+        }
+        Ok(left)
+    }
+
+    fn start_leave_iroh_scope(
+        &self,
+        mesh_id: &str,
+        completion: Option<tokio::sync::oneshot::Sender<()>>,
+    ) -> Result<bool, InviteError> {
         let Some(store) = &self.mesh_state_store else {
             return Ok(false);
         };
@@ -660,10 +685,20 @@ impl MeshEgress {
         let scope = MeshScopeId::Iroh {
             mesh_id: mesh_id.to_string(),
         };
+        // Withdraw what this node published under the mesh, so its members
+        // stop finding it there (a bare callback removal would leave the
+        // records and any re-registration in flight).
         let prefix = scope.dht_prefix();
-        self.re_register_fns
-            .write()
-            .retain(|name, _| !name.starts_with(&prefix));
+        let names: Vec<String> = self
+            .re_register_fns
+            .read()
+            .keys()
+            .filter(|name| name.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for name in names {
+            self.deregister_actor(&name);
+        }
         self.config_scopes
             .write()
             .retain(|existing| existing != &scope);
@@ -671,8 +706,16 @@ impl MeshEgress {
         let _ = self.peer_events_tx.send(MeshEvent::ScopeLeft(scope));
         let _ = self.swarm_cmd_tx.send(SwarmCommand::LeaveIrohScope {
             mesh_id: mesh_id.to_string(),
+            completion,
         });
         Ok(true)
+    }
+
+    /// Whether `peer_id` is known only through meshes this node left.
+    pub fn is_left_mesh_peer(&self, peer_id: &PeerId) -> bool {
+        self.mesh_state_store
+            .as_ref()
+            .is_some_and(|store| store.read().is_left_mesh_peer(&peer_id.to_string()))
     }
 
     pub fn best_route_for_peer(&self, peer_id: &PeerId) -> Option<MeshRoute> {
@@ -1122,8 +1165,63 @@ mod tests {
         ));
         assert!(matches!(
             swarm_cmd_rx.try_recv().unwrap(),
-            SwarmCommand::LeaveIrohScope { mesh_id: left } if left == mesh_id
+            SwarmCommand::LeaveIrohScope { mesh_id: left, completion: None } if left == mesh_id
         ));
+    }
+
+    #[tokio::test]
+    async fn leaving_withdraws_the_scope_registrations_and_waits_for_the_swarm() {
+        let (_dir, mesh, _events_rx, mut swarm_cmd_rx) =
+            test_mesh_with_stores(MeshTransportMode::Composite);
+        let mesh_id = "inviter:mesh-a";
+        let token = crate::invite::MembershipToken {
+            version: 1,
+            mesh_id: mesh_id.to_string(),
+            peer_id: mesh.peer_id().to_string(),
+            admitted_by: "inviter".to_string(),
+            invite_id: "invite-a".to_string(),
+            permissions: Default::default(),
+            issued_at: 0,
+            expires_at: 0,
+            signature: String::new(),
+        };
+        mesh.mesh_state_store()
+            .unwrap()
+            .write()
+            .upsert_joined_mesh(token, None, vec![])
+            .unwrap();
+        let scoped = format!(
+            "scope::iroh::inviter%3Amesh-a::node_manager::peer::{}",
+            mesh.peer_id()
+        );
+        let lan = format!(
+            "scope::lan::default::node_manager::peer::{}",
+            mesh.peer_id()
+        );
+        for name in [&scoped, &lan] {
+            mesh.re_register_fns
+                .write()
+                .insert(name.clone(), Arc::new(|| Box::pin(async {})));
+        }
+
+        let swarm = tokio::spawn(async move {
+            let Some(SwarmCommand::LeaveIrohScope {
+                mesh_id,
+                completion: Some(completion),
+            }) = swarm_cmd_rx.recv().await
+            else {
+                panic!("expected a leave that waits for the swarm");
+            };
+            completion.send(()).unwrap();
+            mesh_id
+        });
+        assert!(mesh.leave_iroh_scope_applied(mesh_id).await.unwrap());
+        assert_eq!(swarm.await.unwrap(), mesh_id);
+        assert!(
+            !mesh.has_re_register_fn(&scoped),
+            "the left mesh's record is withdrawn"
+        );
+        assert!(mesh.has_re_register_fn(&lan), "other scopes keep theirs");
     }
 
     #[test]

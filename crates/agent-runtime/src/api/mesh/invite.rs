@@ -94,6 +94,7 @@ pub(crate) async fn admit_via_invite_on_runtime(
             crate::agent::remote::admission::persist_admission(
                 mesh_state.clone(),
                 mesh_id.clone(),
+                invite.grant.mesh_name.clone(),
                 Some(membership_token),
                 known_peers,
             )
@@ -106,6 +107,7 @@ pub(crate) async fn admit_via_invite_on_runtime(
             crate::agent::remote::admission::persist_admission(
                 mesh_state.clone(),
                 mesh_id.clone(),
+                invite.grant.mesh_name.clone(),
                 None,
                 known_peers,
             )

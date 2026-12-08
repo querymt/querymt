@@ -186,18 +186,29 @@ impl RouteTable {
         removed
     }
 
-    pub(crate) fn remove_scope(&self, scope: &MeshScopeId) {
-        self.connected_routes
-            .write()
-            .retain(|key, _| &key.scope != scope);
+    /// Remove every route of `scope` and return them, one per route key, so
+    /// the caller can announce each removal.
+    pub(crate) fn remove_scope(&self, scope: &MeshScopeId) -> Vec<MeshRoute> {
+        let mut removed: HashMap<RouteKey, MeshRoute> = HashMap::new();
+        self.connected_routes.write().retain(|key, route| {
+            if &key.scope == scope {
+                removed.insert(key.clone(), route.clone());
+                false
+            } else {
+                true
+            }
+        });
         let keys: Vec<_> = self
             .routes
             .iter()
             .filter_map(|(key, _)| (&key.scope == scope).then_some(key))
             .collect();
         for key in keys {
-            self.routes.remove(key.as_ref());
+            if let Some(route) = self.routes.remove(key.as_ref()) {
+                removed.entry((*key).clone()).or_insert(route);
+            }
         }
+        removed.into_values().collect()
     }
 
     pub fn is_peer_alive(&self, peer_id: &PeerId) -> bool {
@@ -302,8 +313,11 @@ mod tests {
             table.best_route_for_peer(&peer).unwrap().transport,
             MeshTransportKind::Iroh
         );
-        table.remove_scope(&scope);
+        let removed = table.remove_scope(&scope);
+        assert_eq!(removed.len(), 1, "one route per key, connected or not");
+        assert_eq!(removed[0].scope, scope);
         assert!(!table.is_peer_alive(&peer));
+        assert!(table.remove_scope(&scope).is_empty());
     }
 
     #[test]
