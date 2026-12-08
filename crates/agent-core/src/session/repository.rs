@@ -8,7 +8,7 @@ use crate::session::domain::{
 };
 use crate::session::error::SessionResult;
 pub use crate::session::schedule_repository::ScheduleRepository;
-use crate::session::store::Session;
+use crate::session::store::{Session, SessionTitle};
 use async_trait::async_trait;
 
 /// Repository for session management
@@ -37,6 +37,17 @@ pub trait SessionRepository: Send + Sync {
         let _ = (session_id, name);
         Err(crate::session::error::SessionError::InvalidOperation(
             "set_session_name is not supported by this store".to_string(),
+        ))
+    }
+
+    /// Set or clear the manual name and return the effective title from the committed write.
+    async fn set_session_name_with_title(
+        &self,
+        _session_id: &str,
+        _name: Option<String>,
+    ) -> SessionResult<SessionTitle> {
+        Err(crate::session::error::SessionError::InvalidOperation(
+            "session naming is not supported by this repository".to_string(),
         ))
     }
 

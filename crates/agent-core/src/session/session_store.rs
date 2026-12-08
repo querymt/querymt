@@ -155,6 +155,26 @@ pub trait SessionStore: Send + Sync {
         ))
     }
 
+    /// Whether this store supports committed session title reads and writes.
+    fn supports_session_naming(&self) -> bool {
+        false
+    }
+
+    async fn get_session_title(&self, _session_id: &str) -> SessionResult<Option<SessionTitle>> {
+        Ok(None)
+    }
+
+    /// Set or clear the manual name and return the effective title from the committed write.
+    async fn set_session_name_with_title(
+        &self,
+        _session_id: &str,
+        _name: Option<String>,
+    ) -> SessionResult<SessionTitle> {
+        Err(SessionError::InvalidOperation(
+            "session naming is not supported by this store".to_string(),
+        ))
+    }
+
     /// Overwrite a session's durable working directory. Used when a session's
     /// execution workspace changes durably — e.g. an isolated fork binding its
     /// own checkout so the session row, workspace association, listing, load,

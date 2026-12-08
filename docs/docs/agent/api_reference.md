@@ -823,6 +823,24 @@ A client that advertises the top-level `clientCapabilities.subagents` capability
 
 Clients without the capability receive no `subagent_update`, no session reference and no failed status update. They still receive the delegate tool call and the child session's events.
 
+### Rename a session
+
+Call `_querymt/capabilities` and check `methods` for `querymt/session/setTitle` (without a leading underscore). Naming stores advertise it on both stdio and WebSocket. The request uses the leading underscore:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"_querymt/session/setTitle","params":{"sessionId":"session-id","title":"  Build investigation  "}}
+```
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"title":"Build investigation","updatedAt":"2026-01-02T03:04:05Z"}}
+```
+
+Both parameters are required. `sessionId` must be a non-blank string. A title is plain text: it must contain 1–80 Unicode scalar values after trimming, and any control character or line separator (including U+2028/U+2029) is rejected even at the edges. Send `"title": null` to reset. The result always includes the committed effective title (the saved name, the original initial-intent display fallback, or `null`) and its persisted RFC 3339 `updatedAt`.
+
+The local owner performs the write, using any existing profile binding, without opening the transcript or calling a model. Invalid params return `-32602`; an unknown session returns `-32002`; an unsupported store returns `-32601`. Remote bookmarks and conflicting local/remote IDs are rejected with `error.data.code` of `title_remote_session` or `title_location_conflict` respectively. Connect directly to the owner to rename a remote session. A storage failure returns `title_storage_error` and emits no title update.
+
+Attached clients receive the committed `title` and `updatedAt` in a `session_info_update`. An omitted title in other updates leaves it unchanged; an explicit `null` clears it. On naming stores, local `session/load` responds with `_meta.title` and `_meta.updatedAt` outside the typed history snapshot. If replay already includes a metadata patch, that patch uses persisted values; a load does not add a patch to a journal without one.
+
 ### Session plans in `session/list`
 
 A session picker can show each session's todo progress without loading the session. `session/list` entries for local sessions carry the session's current plans under the top-level `_meta` key `querymt/plans`, an array of ACP plan content objects. Today it holds one `items` plan, the todo list:

@@ -1345,16 +1345,32 @@ impl LocalAgentHandle {
         Ok(response)
     }
 
-    /// `_meta` for a `session/load` response: the history snapshot (when a
-    /// view store exists) plus, for managed sessions only, the
-    /// `querymt.sessionWorkspace` disclosure. Local sessions carry no
-    /// workspace entry.
+    pub(crate) async fn persisted_session_title(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<querymt_agent_core::session::store::SessionTitle>, Error> {
+        let store = self.config.provider.history_store();
+        if !store.supports_session_naming() {
+            return Ok(None);
+        }
+        store
+            .get_session_title(session_id)
+            .await
+            .map_err(|err| crate::error::AgentError::from(err).into())
+    }
+
+    /// `_meta` for a `session/load` response: title metadata, the history
+    /// snapshot and, for managed sessions only, the workspace disclosure.
     async fn session_load_snapshot_meta(
         &self,
         session_id: &str,
         window: Option<crate::session::history_window::LoadWindow>,
     ) -> std::result::Result<Option<serde_json::Map<String, serde_json::Value>>, Error> {
         let mut meta = serde_json::Map::new();
+        if let Some(title) = self.persisted_session_title(session_id).await? {
+            meta.insert("title".into(), serde_json::json!(title.title));
+            meta.insert("updatedAt".into(), serde_json::json!(title.updated_at));
+        }
         if let Some(view_store) = self.config.storage.view_store() {
             let probe = crate::agent::load_telemetry::LoadProbe::start();
             let snapshot = crate::session::load_snapshot::load_session_snapshot_windowed(

@@ -152,6 +152,13 @@ pub struct Session {
     pub fork_instructions: Option<String>,
 }
 
+/// The effective display title and the activity time persisted with it.
+#[derive(Debug, Clone)]
+pub struct SessionTitle {
+    pub title: Option<String>,
+    pub updated_at: String,
+}
+
 /// Stored LLM configuration (internal only, no public_id needed)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LLMConfig {

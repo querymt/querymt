@@ -107,6 +107,7 @@ fn ext_method_handler(method: &str) -> Option<ExtHandler> {
             |h, req| Box::pin(h.handle_ext_session_set_lifecycle(req))
         }
         "querymt/session/setPinned" => |h, req| Box::pin(h.handle_ext_session_set_pinned(req)),
+        "querymt/session/setTitle" => |h, req| Box::pin(h.handle_ext_session_set_title(req)),
         "querymt/worktree/create" => |h, req| Box::pin(h.handle_ext_worktree_create(req)),
         "querymt/worktree/handoff" => |h, req| Box::pin(h.handle_ext_worktree_handoff(req)),
         "querymt/worktree/list" => |h, _| Box::pin(h.handle_ext_worktree_list()),

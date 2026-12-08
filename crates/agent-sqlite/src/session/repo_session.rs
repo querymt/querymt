@@ -5,7 +5,7 @@ use parking_lot::Mutex;
 use querymt_agent_core::session::domain::{ForkInfo, ForkOrigin, ForkPointType};
 use querymt_agent_core::session::error::{SessionError, SessionResult};
 use querymt_agent_core::session::repository::SessionRepository;
-use querymt_agent_core::session::store::Session;
+use querymt_agent_core::session::store::{Session, SessionTitle};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,6 +21,15 @@ pub struct SqliteSessionRepository {
 impl SqliteSessionRepository {
     pub fn new(conn: Arc<Mutex<Connection>>) -> Self {
         Self { conn }
+    }
+
+    pub(super) async fn get_session_title(
+        &self,
+        session_id: &str,
+    ) -> SessionResult<Option<SessionTitle>> {
+        let session_id = session_id.to_owned();
+        self.run_blocking(move |conn| read_session_title(conn, &session_id))
+            .await
     }
 
     async fn run_blocking<F, R>(&self, f: F) -> SessionResult<R>
@@ -261,23 +270,33 @@ impl SessionRepository for SqliteSessionRepository {
         session_id: &str,
         name: Option<String>,
     ) -> SessionResult<String> {
-        let session_id = session_id.to_string();
-        let updated_at = format_rfc3339(&OffsetDateTime::now_utc());
-        let updated_at_for_write = updated_at.clone();
+        Ok(self
+            .set_session_name_with_title(session_id, name)
+            .await?
+            .updated_at)
+    }
 
+    async fn set_session_name_with_title(
+        &self,
+        session_id: &str,
+        name: Option<String>,
+    ) -> SessionResult<SessionTitle> {
+        let id = session_id.to_owned();
         self.run_blocking(move |conn| {
-            let affected = conn.execute(
+            let tx = conn.transaction()?;
+            let updated_at = format_rfc3339(&OffsetDateTime::now_utc());
+            tx.execute(
                 "UPDATE sessions SET name = ?, updated_at = ? WHERE public_id = ?",
-                params![name, updated_at_for_write, session_id],
+                params![name, updated_at, id],
             )?;
-            if affected == 0 {
-                return Err(rusqlite::Error::QueryReturnedNoRows);
-            }
-            Ok(())
+            let Some(title) = read_session_title(&tx, &id)? else {
+                return Ok(None);
+            };
+            tx.commit()?;
+            Ok(Some(title))
         })
-        .await?;
-
-        Ok(updated_at)
+        .await?
+        .ok_or_else(|| SessionError::SessionNotFound(session_id.to_owned()))
     }
 
     async fn set_session_cwd(
@@ -452,6 +471,29 @@ impl SessionRepository for SqliteSessionRepository {
         })
         .await
     }
+}
+
+fn read_session_title(
+    conn: &Connection,
+    session_id: &str,
+) -> rusqlite::Result<Option<SessionTitle>> {
+    conn.query_row(
+        "SELECT s.name, CASE WHEN s.name IS NULL THEN (
+             SELECT i.summary FROM intent_snapshots i WHERE i.session_id = s.id ORDER BY i.id LIMIT 1
+         ) END, s.updated_at FROM sessions s WHERE s.public_id = ?",
+        [session_id],
+        |row| {
+            let name: Option<String> = row.get(0)?;
+            let intent: Option<String> = row.get(1)?;
+            Ok(SessionTitle {
+                title: name.or_else(|| intent.map(|summary| {
+                    querymt_agent_core::session::projection::truncate_with_ellipsis(&summary, 80)
+                })),
+                updated_at: row.get(2)?,
+            })
+        },
+    )
+    .optional()
 }
 
 fn normalize_session_cwd(cwd: &Path) -> SessionResult<PathBuf> {

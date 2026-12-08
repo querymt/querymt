@@ -1017,6 +1017,15 @@ impl QmtApp {
                     .truncate()
                     .child(s.display_title()),
             )
+            .children(
+                super::session_titles::TitleMenuRow::new(
+                    &self.store,
+                    crate::session::open::SessionKey::new(&s.agent_id, &s.id),
+                    s.remote.is_none(),
+                    cx,
+                )
+                .map(|row| row.panel(|app| app.side.menu = None, cx)),
+            )
             .when(can_pin, |el| {
                 el.child(
                     item(
@@ -1542,6 +1551,337 @@ mod ui_tests {
         VisualTestContext::from_window(handle, cx)
             .debug_bounds(id)
             .is_some()
+    }
+
+    fn title_support(app: &gpui_kit::Entity<QmtApp>, cx: &mut TestAppContext) {
+        app.update(cx, |app, cx| {
+            app.store.update(cx, |s, cx| {
+                let rt = s.runtime_mut_for_test("test-agent");
+                rt.capabilities = Some(json!({"methods": ["querymt/session/setTitle"]}));
+                rt.sessions[0].pinned = true;
+                s.prefs.show_pinned_sidebar = true;
+                cx.notify();
+            })
+        });
+    }
+
+    fn take_title_request(requests: &async_channel::Receiver<String>, method: &str) -> Value {
+        sent(requests)
+            .into_iter()
+            .find(|r| r["method"] == method)
+            .unwrap_or_else(|| panic!("expected {method}"))
+    }
+
+    fn press_title_editor(handle: AnyWindowHandle, keys: &str, cx: &mut TestAppContext) {
+        VisualTestContext::from_window(handle, cx).simulate_keystrokes(keys);
+        cx.run_until_parked();
+        render(handle, cx);
+    }
+
+    fn open_title_test_session(
+        handle: AnyWindowHandle,
+        app: &gpui_kit::Entity<QmtApp>,
+        cx: &mut TestAppContext,
+    ) {
+        app.update(cx, |app, cx| {
+            let row = app
+                .store
+                .read(cx)
+                .session_summary("test-agent", "s1")
+                .unwrap()
+                .clone();
+            app.open_summary(&row, cx);
+        });
+        cx.run_until_parked();
+        render(handle, cx);
+    }
+
+    #[gpui_kit::test]
+    fn all_three_menus_use_the_same_editor_and_target(cx: &mut TestAppContext) {
+        let (handle, app, rpc, requests) = app(2, cx);
+        title_support(&app, cx);
+        // Sample actual layout with animations enabled, both immediately and after an entrance would settle.
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let select = if cx.update(|cx| cx.platform_info().is_mac()) {
+            "cmd-a"
+        } else {
+            "ctrl-a"
+        };
+        let save = |title: &str, cx: &mut TestAppContext| {
+            click(handle, "edit-title", cx);
+            render(handle, cx);
+            let submit_position = |cx: &mut TestAppContext| {
+                VisualTestContext::from_window(handle, cx)
+                    .debug_bounds("title-submit")
+                    .expect("the editor is displayed immediately")
+                    .center()
+            };
+            let initial = submit_position(cx);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(300));
+            cx.run_until_parked();
+            render(handle, cx);
+            assert_eq!(submit_position(cx), initial, "the editor must not slide");
+            press_title_editor(handle, select, cx);
+            VisualTestContext::from_window(handle, cx).simulate_input(title);
+            press_title_editor(handle, "enter", cx);
+            let req = take_title_request(&requests, "_querymt/session/setTitle");
+            assert_eq!(req["params"], json!({"sessionId":"s1", "title":title}));
+            rpc.handle(&json!({"id":req["id"],"result":{"title":title,"updatedAt":"2026-03-01T10:00:00Z"}}).to_string());
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(32));
+            cx.run_until_parked();
+            render(handle, cx);
+            assert!(!has(handle, "title-submit", cx));
+        };
+        menu_on(handle, "s1", cx);
+        save("Sidebar rename", cx);
+        app.read_with(cx, |app, cx| {
+            assert_eq!(app.sidebar_shown(cx).pinned[0].title, "Sidebar rename")
+        });
+        app.update(cx, |app, cx| app.go(crate::ui::Page::Sessions, cx));
+        render(handle, cx);
+        click(handle, "catalog-session-menu-s1", cx);
+        save("Catalog rename", cx);
+        open_title_test_session(handle, &app, cx);
+        let load = take_title_request(&requests, "session/load");
+        rpc.handle(
+            &json!({"id":load["id"], "result":{"_meta":{"title":"Catalog rename"}}}).to_string(),
+        );
+        cx.run_until_parked();
+        render(handle, cx);
+        click(handle, "header-session-menu", cx);
+        save("Header rename", cx);
+        click(handle, "header-session-menu", cx);
+        click(handle, "edit-title", cx);
+        click(handle, "title-reset", cx);
+        let req = take_title_request(&requests, "_querymt/session/setTitle");
+        assert_eq!(req["params"], json!({"sessionId":"s1", "title":null}));
+    }
+
+    #[gpui_kit::test]
+    fn cancel_and_failed_saves_preserve_the_displayed_title(cx: &mut TestAppContext) {
+        let (handle, app, rpc, requests) = app(2, cx);
+        title_support(&app, cx);
+        menu_on(handle, "s1", cx);
+        click(handle, "edit-title", cx);
+        press_title_editor(handle, "escape", cx);
+        assert!(!has(handle, "title-submit", cx));
+        assert!(
+            sent(&requests)
+                .iter()
+                .all(|r| r["method"] != "_querymt/session/setTitle")
+        );
+        menu_on(handle, "s1", cx);
+        click(handle, "edit-title", cx);
+        click(handle, "title-reset", cx);
+        let req = take_title_request(&requests, "_querymt/session/setTitle");
+        rpc.handle(
+            &json!({"id":req["id"],"error":{"code":-32603,"message":"Storage failed."}})
+                .to_string(),
+        );
+        cx.run_until_parked();
+        render(handle, cx);
+        assert!(has(handle, "title-error:Storage failed.", cx));
+        app.read_with(cx, |app, cx| {
+            assert_eq!(app.sidebar_shown(cx).pinned[0].title, "Session s1")
+        });
+    }
+
+    #[gpui_kit::test]
+    fn dismissing_a_pending_rename_keeps_the_request_live(cx: &mut TestAppContext) {
+        let (handle, app, rpc, requests) = app(2, cx);
+        title_support(&app, cx);
+        let key = crate::session::open::SessionKey::new("test-agent", "s1");
+        menu_on(handle, "s1", cx);
+        click(handle, "edit-title", cx);
+        click(handle, "title-submit", cx);
+        let req = take_title_request(&requests, "_querymt/session/setTitle");
+
+        click(handle, "title-cancel", cx);
+        assert!(!has(handle, "title-submit", cx));
+        app.read_with(cx, |app, cx| {
+            assert!(app.store.read(cx).title_pending(&key));
+        });
+
+        rpc.handle(
+            &json!({"id":req["id"],"result":{"title":"Committed title","updatedAt":"2026-03-01T10:00:00Z"}})
+                .to_string(),
+        );
+        cx.run_until_parked();
+        render(handle, cx);
+        assert!(!has(handle, "title-submit", cx));
+        app.read_with(cx, |app, cx| {
+            assert!(!app.store.read(cx).title_pending(&key));
+            assert_eq!(app.sidebar_shown(cx).pinned[0].title, "Committed title");
+        });
+
+        menu_on(handle, "s1", cx);
+        click(handle, "edit-title", cx);
+        click(handle, "title-reset", cx);
+        let req = take_title_request(&requests, "_querymt/session/setTitle");
+        press_title_editor(handle, "escape", cx);
+        assert!(!has(handle, "title-submit", cx));
+        rpc.handle(
+            &json!({"id":req["id"],"error":{"code":-32603,"message":"Storage failed."}})
+                .to_string(),
+        );
+        cx.run_until_parked();
+        render(handle, cx);
+        assert!(!has(handle, "title-submit", cx));
+        app.read_with(cx, |app, cx| {
+            assert!(!app.store.read(cx).title_pending(&key));
+            assert_eq!(app.sidebar_shown(cx).pinned[0].title, "Committed title");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn unsupported_desktop_sessions_have_no_edit_entry(cx: &mut TestAppContext) {
+        for remote in [false, true] {
+            let (handle, app, rpc, requests) = app(2, cx);
+            if remote {
+                title_support(&app, cx);
+                app.update(cx, |app, cx| {
+                    app.store.update(cx, |store, cx| {
+                        store.runtime_mut_for_test("test-agent").sessions[0].remote =
+                            Some(crate::store::RemoteOwner {
+                                node_id: "peer".into(),
+                                label: None,
+                                connected: true,
+                            });
+                        store.prefs.show_remote_sessions = true;
+                        store.prefs.remote_session_peers.push("peer".into());
+                        cx.notify();
+                    })
+                });
+                render(handle, cx);
+            }
+            menu_on(handle, "s1", cx);
+            assert!(!has(handle, "edit-title", cx));
+            open_title_test_session(handle, &app, cx);
+            let load = take_title_request(&requests, "session/load");
+            rpc.handle(&json!({"id":load["id"],"result":{}}).to_string());
+            cx.run_until_parked();
+            render(handle, cx);
+            click(handle, "header-session-menu", cx);
+            assert!(!has(handle, "edit-title", cx));
+            app.update(cx, |app, cx| app.go(crate::ui::Page::Sessions, cx));
+            render(handle, cx);
+            click(handle, "catalog-session-menu-s1", cx);
+            assert!(!has(handle, "edit-title", cx));
+        }
+    }
+
+    fn title_notification(
+        app: &gpui_kit::Entity<QmtApp>,
+        method: &str,
+        params: Value,
+        cx: &mut TestAppContext,
+    ) {
+        app.update(cx, |app, cx| {
+            app.store.update(cx, |s, cx| {
+                s.notify_for_test("test-agent", method, params, cx)
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn committed_results_and_live_patches_refresh_title_surfaces(cx: &mut TestAppContext) {
+        let (handle, app, rpc, requests) = app(2, cx);
+        title_support(&app, cx);
+        let key = crate::session::open::SessionKey::new("test-agent", "s1");
+        let task = app.update(cx, |app, cx| {
+            app.store.update(cx, |store, cx| {
+                store.change_title(key, Some("Draft".into()), cx)
+            })
+        });
+        cx.run_until_parked();
+        let req = take_title_request(&requests, "_querymt/session/setTitle");
+        rpc.handle(&json!({"id":req["id"],"result":{"title":"Committed title","updatedAt":"2026-03-01T10:00:00Z"}}).to_string());
+        cx.run_until_parked();
+        assert!(task.is_ready());
+        app.read_with(cx, |app, cx| {
+            assert_eq!(app.sidebar_shown(cx).pinned[0].title, "Committed title");
+            assert!(app.main_view(cx).is_none());
+        });
+        cx.update(crate::ui::keys::bind_keys);
+        let quick_open = if cx.update(|cx| cx.platform_info().is_mac()) {
+            "cmd-p"
+        } else {
+            "ctrl-p"
+        };
+        press_title_editor(handle, quick_open, cx);
+        VisualTestContext::from_window(handle, cx).simulate_input("Committed title");
+        cx.run_until_parked();
+        render(handle, cx);
+        app.read_with(cx, |app, _| {
+            assert!(app.palette_rows.iter().flatten().any(|target| matches!(target,
+                crate::ui::keys::PaletteTarget::Session(s) if s.id == "s1" && s.title == "Committed title"
+            )));
+        });
+        press_title_editor(handle, "escape", cx);
+        open_title_test_session(handle, &app, cx);
+        let load = take_title_request(&requests, "session/load");
+        rpc.handle(&json!({"id":load["id"],"result":{}}).to_string());
+        title_notification(
+            &app,
+            "session/update",
+            json!({"sessionId":"s1","update":{"sessionUpdate":"session_info_update","title":"From another client"}}),
+            cx,
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(32));
+        cx.run_until_parked();
+        app.read_with(cx, |app, cx| {
+            assert_eq!(app.main_view(cx).unwrap().title, "From another client");
+            assert_eq!(app.sidebar_shown(cx).pinned[0].title, "From another client");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn older_reads_do_not_replace_a_newer_title_patch(cx: &mut TestAppContext) {
+        let (handle, app, rpc, requests) = app(2, cx);
+        title_support(&app, cx);
+        open_title_test_session(handle, &app, cx);
+        let load = take_title_request(&requests, "session/load");
+        title_notification(
+            &app,
+            "_querymt/session/runtimeChanged",
+            json!({"session_id":"s1"}),
+            cx,
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(1201));
+        cx.run_until_parked();
+        let list = take_title_request(&requests, "session/list");
+        let key = crate::session::open::SessionKey::new("test-agent", "s1");
+        let _task = app.update(cx, |app, cx| {
+            app.store.update(cx, |store, cx| {
+                store.change_title(key, Some("Older reply".into()), cx)
+            })
+        });
+        cx.run_until_parked();
+        let rename = take_title_request(&requests, "_querymt/session/setTitle");
+        title_notification(
+            &app,
+            "session/update",
+            json!({"sessionId":"s1","update":{"sessionUpdate":"session_info_update","title":"Newer patch"}}),
+            cx,
+        );
+        rpc.handle(&json!({"id":load["id"],"result":{"_meta":{"title":"Stale load"}}}).to_string());
+        rpc.handle(&json!({"id":rename["id"],"result":{"title":"Older reply","updatedAt":"2026-03-01T10:00:00Z"}}).to_string());
+        rpc.handle(&json!({"id":list["id"],"result":{"sessions":[{"sessionId":"s1","title":"Stale list"}]}}).to_string());
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(32));
+        cx.run_until_parked();
+        take_title_request(&requests, "session/list");
+        app.read_with(cx, |app, cx| {
+            assert_eq!(app.main_view(cx).unwrap().title, "Newer patch");
+            assert_eq!(app.sidebar_shown(cx).pinned[0].title, "Newer patch");
+        });
     }
 
     #[gpui_kit::test]

@@ -4542,6 +4542,17 @@ mod node_manager_tests {
 
     #[tokio::test]
     async fn test_list_sessions_uses_initial_intent_snapshot_as_title() {
+        assert_mesh_session_title_precedence(false).await;
+    }
+
+    #[tokio::test]
+    async fn mesh_reads_show_the_owners_name_before_initial_intent() {
+        assert_mesh_session_title_precedence(true).await;
+    }
+
+    async fn assert_mesh_session_title_precedence(rename_first: bool) {
+        use crate::agent::remote::node_manager::ListRemoteSessionsWithLifecycle;
+
         let (nm_ref, config, _td) = spawn_test_node_manager_with_mesh().await;
 
         let resp = nm_ref
@@ -4575,20 +4586,59 @@ mod node_manager_tests {
             .await
             .expect("create intent snapshot");
 
-        let sessions = nm_ref
-            .ask(ListRemoteSessions {
-                offset: None,
-                limit: None,
-            })
-            .await
-            .expect("list")
-            .sessions;
-        let listed = sessions
-            .iter()
-            .find(|s| s.session_id == resp.session_id)
-            .expect("created session should be listed");
+        let store = config.provider.history_store();
+        let names = if rename_first {
+            &[Some("Saved name"), None][..]
+        } else {
+            &[None]
+        };
+        for &name in names {
+            if rename_first {
+                store
+                    .set_session_name(&resp.session_id, name.map(str::to_owned))
+                    .await
+                    .unwrap();
+            }
+            let expected = name.or(Some("Remote title from snapshot"));
+            let listed = nm_ref
+                .ask(ListRemoteSessions {
+                    offset: None,
+                    limit: None,
+                })
+                .await
+                .unwrap();
+            let item = listed
+                .sessions
+                .iter()
+                .find(|row| row.session_id == resp.session_id)
+                .unwrap();
+            assert_eq!(item.title.as_deref(), expected);
 
-        assert_eq!(listed.title.as_deref(), Some("Remote title from snapshot"));
+            let listed = nm_ref
+                .ask(ListRemoteSessionsWithLifecycle {
+                    offset: None,
+                    limit: None,
+                    cwd: None,
+                    scope: Default::default(),
+                    lifecycle: Default::default(),
+                })
+                .await
+                .unwrap();
+            let item = listed
+                .sessions
+                .iter()
+                .find(|row| row.session.session_id == resp.session_id)
+                .unwrap();
+            assert_eq!(item.session.title.as_deref(), expected);
+
+            let resumed = nm_ref
+                .ask(ResumeRemoteSession {
+                    session_id: resp.session_id.clone(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(resumed.title.as_deref(), expected);
+        }
     }
 
     #[tokio::test]

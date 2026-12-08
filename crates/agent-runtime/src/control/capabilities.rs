@@ -156,6 +156,14 @@ pub fn get_capabilities(agent: &crate::LocalAgentHandle) -> CapabilitiesInfo {
     if session_pins {
         methods.push("querymt/session/setPinned".to_string());
     }
+    if agent
+        .config
+        .provider
+        .history_store()
+        .supports_session_naming()
+    {
+        methods.push("querymt/session/setTitle".to_string());
+    }
 
     if agent.config.workspace_service().is_some() {
         methods.extend([
