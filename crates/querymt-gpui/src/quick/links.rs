@@ -4,11 +4,13 @@
 //! systems start a second launch that forwards over the instance socket) and
 //! ends in [`Signal::Join`], which opens the Join dialog filled in. Links
 //! that arrive before the host exists wait here; none is ever joined by
-//! itself, and none is logged beyond its scheme and path prefix.
+//! itself, and none is logged beyond its scheme and path prefix. A link that
+//! finds the signal queue full waits here too: the queue then holds signals,
+//! and the host takes the waiting links with each one it handles.
 
 use std::sync::{Mutex, OnceLock};
 
-use async_channel::Sender;
+use async_channel::{Sender, TrySendError};
 
 use super::Signal;
 
@@ -21,22 +23,34 @@ pub(crate) fn submit(link: String) {
     // the held ones were delivered.
     let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
     match SENDER.get() {
-        Some(signals) => {
-            let _ = signals.try_send(Signal::Join(link));
-        }
+        Some(signals) => send_or_hold(signals, link, &mut held),
         None => held.push(link),
     }
 }
 
+/// Send `link` without blocking; keep it in `held` when the queue is full.
+/// A closed queue means the app is quitting: the link goes with it.
+fn send_or_hold(signals: &Sender<Signal>, link: String, held: &mut Vec<String>) {
+    if let Err(TrySendError::Full(Signal::Join(link))) = signals.try_send(Signal::Join(link)) {
+        held.push(link);
+    }
+}
+
+/// The links that found the queue full, for the host to open now.
+pub(crate) fn take_held() -> Vec<String> {
+    if SENDER.get().is_none() {
+        // Before `attach`: they are delivered by it.
+        return Vec::new();
+    }
+    std::mem::take(&mut *HELD.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// The host exists: deliver what waited.
 pub(crate) fn attach(signals: Sender<Signal>) {
-    let held: Vec<String> = {
-        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = SENDER.set(signals.clone());
-        std::mem::take(&mut *held)
-    };
-    for link in held {
-        let _ = signals.try_send(Signal::Join(link));
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = SENDER.set(signals.clone());
+    for link in std::mem::take(&mut *held) {
+        send_or_hold(&signals, link, &mut held);
     }
 }
 
@@ -60,7 +74,28 @@ pub(crate) fn redacted(link: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::redacted;
+    use super::{Signal, redacted, send_or_hold};
+
+    #[test]
+    fn a_link_that_finds_the_queue_full_waits() {
+        let (signals, requests) = async_channel::bounded(1);
+        let mut held = Vec::new();
+        send_or_hold(&signals, "qmt://mesh/join/A".into(), &mut held);
+        send_or_hold(&signals, "qmt://mesh/join/B".into(), &mut held);
+        assert_eq!(
+            held,
+            vec!["qmt://mesh/join/B".to_owned()],
+            "kept, not dropped"
+        );
+        assert!(
+            matches!(requests.try_recv(), Ok(Signal::Join(link)) if link == "qmt://mesh/join/A")
+        );
+
+        // A closed queue (the app quits) takes nothing more.
+        drop(requests);
+        send_or_hold(&signals, "qmt://mesh/join/C".into(), &mut held);
+        assert_eq!(held.len(), 1);
+    }
 
     #[test]
     fn logs_never_carry_the_token() {

@@ -43,6 +43,48 @@ pub enum RemoteLookupError {
     Registry(#[from] kameo::error::RegistryError),
 }
 
+/// What tearing down an iroh mesh scope came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeTeardown {
+    /// There was nothing to tear down: no membership (or unsaved scope).
+    NotHeld,
+    /// The swarm confirmed it dropped the mesh's routes and connections.
+    Applied,
+    /// The membership change was made, but the swarm did not confirm the
+    /// teardown in time (or went away): routes may still be in place.
+    Unconfirmed,
+}
+
+impl ScopeTeardown {
+    /// The mesh was given up (confirmed or not).
+    pub fn left(self) -> bool {
+        !matches!(self, Self::NotHeld)
+    }
+}
+
+/// How long a leave waits for the swarm to apply it.
+const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Wait (bounded) for the swarm to acknowledge the teardown of `mesh_id`.
+async fn await_teardown(
+    mesh_id: &str,
+    applied: tokio::sync::oneshot::Receiver<()>,
+) -> ScopeTeardown {
+    match tokio::time::timeout(TEARDOWN_TIMEOUT, applied).await {
+        Ok(Ok(())) => ScopeTeardown::Applied,
+        Ok(Err(_)) => {
+            log::warn!("MeshHandle: the swarm dropped the teardown of mesh {mesh_id} unconfirmed");
+            ScopeTeardown::Unconfirmed
+        }
+        Err(_) => {
+            log::warn!(
+                "MeshHandle: the teardown of mesh {mesh_id} was not applied within {TEARDOWN_TIMEOUT:?}"
+            );
+            ScopeTeardown::Unconfirmed
+        }
+    }
+}
+
 type PeerNodeResolver = Arc<
     dyn Fn(&MeshEgress, &str) -> Pin<Box<dyn Future<Output = Option<NodeId>> + Send>> + Send + Sync,
 >;
@@ -657,16 +699,15 @@ impl MeshEgress {
     /// Leave `mesh_id` and wait (bounded) until the swarm dropped its routes
     /// and started closing connections to peers only that mesh shared, so a
     /// listing right after no longer shows them.
-    pub async fn leave_iroh_scope_applied(&self, mesh_id: &str) -> Result<bool, InviteError> {
-        const APPLY_TIMEOUT: Duration = Duration::from_secs(5);
+    pub async fn leave_iroh_scope_applied(
+        &self,
+        mesh_id: &str,
+    ) -> Result<ScopeTeardown, InviteError> {
         let (completion, applied) = tokio::sync::oneshot::channel();
-        let left = self.start_leave_iroh_scope(mesh_id, Some(completion))?;
-        if left && tokio::time::timeout(APPLY_TIMEOUT, applied).await.is_err() {
-            log::warn!(
-                "MeshHandle: leaving mesh {mesh_id} was not applied within {APPLY_TIMEOUT:?}"
-            );
+        if !self.start_leave_iroh_scope(mesh_id, Some(completion))? {
+            return Ok(ScopeTeardown::NotHeld);
         }
-        Ok(left)
+        Ok(await_teardown(mesh_id, applied).await)
     }
 
     fn start_leave_iroh_scope(
@@ -714,19 +755,13 @@ impl MeshEgress {
     /// membership, waiting (bounded) for the swarm like
     /// [`Self::leave_iroh_scope_applied`]. `false` when there was nothing to
     /// undo (no such scope, or the mesh has an active saved membership).
-    pub async fn abort_iroh_scope_join_applied(&self, mesh_id: &str) -> bool {
-        const APPLY_TIMEOUT: Duration = Duration::from_secs(5);
+    pub async fn abort_iroh_scope_join_applied(&self, mesh_id: &str) -> ScopeTeardown {
         if !self.has_unsaved_iroh_scope(mesh_id) {
-            return false;
+            return ScopeTeardown::NotHeld;
         }
         let (completion, applied) = tokio::sync::oneshot::channel();
         self.teardown_iroh_scope(mesh_id, Some(completion));
-        if tokio::time::timeout(APPLY_TIMEOUT, applied).await.is_err() {
-            log::warn!(
-                "MeshHandle: dropping the unsaved mesh {mesh_id} was not applied within {APPLY_TIMEOUT:?}"
-            );
-        }
-        true
+        await_teardown(mesh_id, applied).await
     }
 
     /// Drop everything the runtime holds for the iroh mesh `mesh_id`: its
@@ -1223,6 +1258,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_leave_the_swarm_never_confirms_is_reported_unconfirmed() {
+        let (_dir, mesh, _events_rx, mut swarm_cmd_rx) =
+            test_mesh_with_stores(MeshTransportMode::Composite);
+        let mesh_id = "inviter:mesh-a";
+        let token = crate::invite::MembershipToken {
+            version: 1,
+            mesh_id: mesh_id.to_string(),
+            peer_id: mesh.peer_id().to_string(),
+            admitted_by: "inviter".to_string(),
+            invite_id: "invite-a".to_string(),
+            permissions: Default::default(),
+            issued_at: 0,
+            expires_at: 0,
+            signature: String::new(),
+        };
+        mesh.mesh_state_store()
+            .unwrap()
+            .write()
+            .upsert_joined_mesh(token, None, vec![])
+            .unwrap();
+
+        // The swarm drops the completion instead of sending it.
+        let swarm = tokio::spawn(async move {
+            let Some(SwarmCommand::LeaveIrohScope { completion, .. }) = swarm_cmd_rx.recv().await
+            else {
+                panic!("expected a leave");
+            };
+            drop(completion);
+        });
+        assert_eq!(
+            mesh.leave_iroh_scope_applied(mesh_id).await.unwrap(),
+            ScopeTeardown::Unconfirmed
+        );
+        swarm.await.unwrap();
+        assert!(
+            !mesh
+                .mesh_state_store()
+                .unwrap()
+                .read()
+                .active_mesh_ids()
+                .contains(&mesh_id.to_string()),
+            "the saved leave stands"
+        );
+    }
+
+    #[tokio::test]
     async fn leaving_withdraws_the_scope_registrations_and_waits_for_the_swarm() {
         let (_dir, mesh, _events_rx, mut swarm_cmd_rx) =
             test_mesh_with_stores(MeshTransportMode::Composite);
@@ -1268,7 +1349,10 @@ mod tests {
             completion.send(()).unwrap();
             mesh_id
         });
-        assert!(mesh.leave_iroh_scope_applied(mesh_id).await.unwrap());
+        assert_eq!(
+            mesh.leave_iroh_scope_applied(mesh_id).await.unwrap(),
+            ScopeTeardown::Applied
+        );
         assert_eq!(swarm.await.unwrap(), mesh_id);
         assert!(
             !mesh.has_re_register_fn(&scoped),
@@ -1331,7 +1415,10 @@ mod tests {
         });
 
         assert!(!mesh.has_unsaved_iroh_scope(mesh_id));
-        assert!(!mesh.abort_iroh_scope_join_applied(mesh_id).await);
+        assert_eq!(
+            mesh.abort_iroh_scope_join_applied(mesh_id).await,
+            ScopeTeardown::NotHeld
+        );
         assert!(swarm_cmd_rx.try_recv().is_err(), "nothing was torn down");
         assert_eq!(mesh.joined_iroh_scopes().len(), 1);
     }
@@ -1354,7 +1441,10 @@ mod tests {
             };
             completion.send(()).unwrap();
         });
-        assert!(mesh.abort_iroh_scope_join_applied(mesh_id).await);
+        assert_eq!(
+            mesh.abort_iroh_scope_join_applied(mesh_id).await,
+            ScopeTeardown::Applied
+        );
         swarm.await.unwrap();
         assert!(!mesh.has_unsaved_iroh_scope(mesh_id));
     }

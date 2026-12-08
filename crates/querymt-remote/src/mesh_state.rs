@@ -372,6 +372,7 @@ impl MeshStateStore {
     ) -> Result<(), InviteError> {
         let now = now_secs();
         let mesh_id = token.mesh_id.clone();
+        let previous = self.state.meshes.get(&mesh_id).cloned();
         let entry = self
             .state
             .meshes
@@ -400,7 +401,28 @@ impl MeshStateStore {
         for peer in known_peers {
             entry.known_peers.insert(peer.peer_id.clone(), peer);
         }
-        self.save()
+        self.save_or_restore(&mesh_id, previous)
+    }
+
+    /// Save, or put `mesh_id`'s entry back as it was (`previous`, `None` for
+    /// none) so memory never holds a membership the file does not.
+    fn save_or_restore(
+        &mut self,
+        mesh_id: &str,
+        previous: Option<MeshStateEntry>,
+    ) -> Result<(), InviteError> {
+        let result = self.save();
+        if result.is_err() {
+            match previous {
+                Some(entry) => {
+                    self.state.meshes.insert(mesh_id.to_string(), entry);
+                }
+                None => {
+                    self.state.meshes.remove(mesh_id);
+                }
+            }
+        }
+        result
     }
 
     pub fn add_admitted_peer(
@@ -441,13 +463,14 @@ impl MeshStateStore {
         let Some(entry) = self.state.meshes.get_mut(mesh_id) else {
             return Ok(());
         };
+        let previous = Some(entry.clone());
         entry.known_peers = peers
             .into_iter()
             .map(|peer| (peer.peer_id.clone(), peer))
             .collect();
         entry.updated_at = now_secs();
         entry.last_connected = Some(now_secs());
-        self.save()
+        self.save_or_restore(mesh_id, previous)
     }
 
     pub fn remove_known_peer(&mut self, mesh_id: &str, peer_id: &str) -> Result<bool, InviteError> {
@@ -755,12 +778,57 @@ impl MeshAccessStore {
         T: Send + 'static,
         E: From<GrantStoreError> + Send + 'static,
     {
+        self.transact_access_with(move |_, access, runtime| f(access, runtime))
+            .await
+    }
+
+    /// Remove `key`'s saved policy when `keep_going` agrees, judged on the
+    /// mesh state under the same lock as the removal.
+    async fn forget_peer_where(
+        &self,
+        key: &PeerGrantKey,
+        keep_going: impl FnOnce(&MeshStateStore, &PeerGrantKey) -> bool + Send + 'static,
+    ) -> Result<bool, GrantStoreError> {
+        let key = key.clone();
+        let defaults = self.defaults.clone();
+        self.transact_access_with(move |mesh, state, _| {
+            if !keep_going(mesh, &key) || !state.remove_row(&key) {
+                return Ok((false, false, None));
+            }
+            // Work admitted under the saved grant is checked again.
+            let grant = state.effective(&defaults, &key).grant;
+            let change = AccessChange::Policy(PolicyChange {
+                key,
+                effect: PolicyEffect::Grant(grant),
+            });
+            Ok::<_, GrantStoreError>((true, true, Some(change)))
+        })
+        .await
+    }
+
+    /// [`Self::transact_access`] that also reads the mesh state under the
+    /// same lock, so a decision about membership and the policy edit it
+    /// leads to are one step.
+    async fn transact_access_with<T, E>(
+        &self,
+        f: impl FnOnce(
+            &MeshStateStore,
+            &mut PeerAccessState,
+            &mut QuotaRuntime,
+        ) -> Result<(T, bool, Option<AccessChange>), E>
+        + Send
+        + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<GrantStoreError> + Send + 'static,
+    {
         let owner = Arc::clone(&self.owner);
         tokio::task::spawn_blocking(move || {
             let mut state = owner.write();
             let mut access = state.state.peer_access.clone();
             let mut runtime = state.quota_runtime.clone();
-            let (value, persist, change) = f(&mut access, &mut runtime)?;
+            let (value, persist, change) = f(&state, &mut access, &mut runtime)?;
             if persist {
                 state.save_access(access)?;
             }
@@ -845,19 +913,12 @@ impl GrantStore for MeshAccessStore {
     }
 
     async fn forget_peer(&self, key: &PeerGrantKey) -> Result<bool, GrantStoreError> {
-        let key = key.clone();
-        let defaults = self.defaults.clone();
-        self.transact_access(move |state, _| {
-            if !state.remove_row(&key) {
-                return Ok((false, false, None));
-            }
-            // Work admitted under the saved grant is checked again.
-            let grant = state.effective(&defaults, &key).grant;
-            let change = AccessChange::Policy(PolicyChange {
-                key,
-                effect: PolicyEffect::Grant(grant),
-            });
-            Ok::<_, GrantStoreError>((true, true, Some(change)))
+        self.forget_peer_where(key, |_, _| true).await
+    }
+
+    async fn forget_left_mesh_peer(&self, key: &PeerGrantKey) -> Result<bool, GrantStoreError> {
+        self.forget_peer_where(key, |mesh, key| {
+            mesh.is_left_mesh_peer(&key.peer.as_peer_id().to_string())
         })
         .await
     }
@@ -1413,6 +1474,98 @@ mod tests {
             !access.forget_peer(&key).await.unwrap(),
             "nothing left to forget"
         );
+    }
+
+    #[tokio::test]
+    async fn only_a_peer_of_left_meshes_alone_is_forgotten_on_leave() {
+        let key = grant_key();
+        let peer = key.peer.as_peer_id().to_string();
+        let owner = MeshStateStore::in_memory();
+        let access = MeshAccessStore::new(Arc::clone(&owner));
+        access
+            .replace_grant(&key, Uuid::nil(), PeerGrant::Full)
+            .await
+            .unwrap();
+        let join = |mesh_id: &str| {
+            owner
+                .write()
+                .upsert_joined_mesh(
+                    sample_token(mesh_id, "me", "invite"),
+                    None,
+                    vec![sample_peer(&peer, "/p2p/x")],
+                )
+                .unwrap();
+        };
+        join("host-peer:a");
+
+        assert!(
+            !access.forget_left_mesh_peer(&key).await.unwrap(),
+            "a peer of an active mesh keeps its sharing"
+        );
+        assert!(owner.write().mark_left("host-peer:a").unwrap());
+        // A join of another mesh that lists the peer lands before the forget.
+        join("host-peer:b");
+        assert!(!access.forget_left_mesh_peer(&key).await.unwrap());
+        assert_eq!(
+            access.managed_peers(&key.host).await.unwrap(),
+            vec![key.peer.clone()]
+        );
+
+        assert!(owner.write().mark_left("host-peer:b").unwrap());
+        assert!(access.forget_left_mesh_peer(&key).await.unwrap());
+        assert!(access.managed_peers(&key.host).await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_no_membership_in_memory() {
+        let dir = tempdir().unwrap();
+        // The state file's directory cannot be created: every save fails.
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"").unwrap();
+        let mut store =
+            MeshStateStore::new_with(MeshState::default(), Some(blocker.join("mesh_state.json")));
+        let mesh_id = "host-peer:team-a";
+
+        assert!(
+            store
+                .upsert_joined_mesh(
+                    sample_token(mesh_id, "me", "invite-a"),
+                    None,
+                    vec![sample_peer("peer-a", "/p2p/peer-a")],
+                )
+                .is_err()
+        );
+        assert!(store.get(mesh_id).is_none(), "no new entry stays behind");
+        assert!(store.active_mesh_ids().is_empty());
+
+        // A saved left membership stays left when re-joining fails to save.
+        let mut source = MeshStateStore::new_with(MeshState::default(), None);
+        source
+            .upsert_joined_mesh(sample_token(mesh_id, "me", "invite-a"), None, vec![])
+            .unwrap();
+        assert!(source.mark_left(mesh_id).unwrap());
+        let mut store =
+            MeshStateStore::new_with(source.state, Some(blocker.join("mesh_state.json")));
+        assert!(
+            store
+                .upsert_joined_mesh(sample_token(mesh_id, "me", "invite-b"), None, vec![])
+                .is_err()
+        );
+        let entry = store.get(mesh_id).unwrap();
+        assert_eq!(entry.status, MeshStatus::Left);
+        assert_eq!(
+            entry
+                .membership_token
+                .as_ref()
+                .map(|t| t.invite_id.as_str()),
+            Some("invite-a")
+        );
+        assert!(
+            store
+                .update_known_peers(mesh_id, vec![sample_peer("peer-z", "/p2p/peer-z")])
+                .is_err()
+        );
+        assert!(store.get(mesh_id).unwrap().known_peers.is_empty());
     }
 
     #[test]

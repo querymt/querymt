@@ -169,7 +169,6 @@ impl LocalAgentHandle {
         let mesh = self
             .mesh()
             .ok_or_else(|| anyhow::anyhow!("mesh not bootstrapped"))?;
-        let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
         let inviter_peer_id = invite.grant.inviter_peer_id.clone();
         let mesh_name = invite.grant.mesh_name.clone();
         let mesh_id = crate::agent::remote::invite::mesh_id_for(
@@ -186,24 +185,10 @@ impl LocalAgentHandle {
 
         if !already_joined {
             self.ensure_mesh_published(None).await?;
+            // Admission joins the scope with the inviter, the saved peers and
+            // the peers the inviter named.
             let mut mesh_for_admission = mesh.clone();
             crate::api::mesh::admit_via_invite_on_runtime(&mut mesh_for_admission, &invite).await?;
-
-            let mut peers = Vec::new();
-            if let Ok(inviter_pid) = invite.grant.inviter_peer_id.parse() {
-                peers.push(inviter_pid);
-            }
-            if let Some(entry) = runtime
-                .mesh_state_store()
-                .and_then(|store| store.read().get(&mesh_id).cloned())
-            {
-                for peer in entry.known_peers.values() {
-                    if let Ok(pid) = peer.peer_id.parse() {
-                        peers.push(pid);
-                    }
-                }
-            }
-            mesh.join_iroh_scope(&mesh_id, peers);
 
             self.set_mesh(mesh.clone());
             self.publish_mesh_scope(
@@ -230,79 +215,110 @@ impl LocalAgentHandle {
     ///
     /// Returns once the mesh runtime dropped the mesh's routes and closed
     /// connections to peers only it shared, so a listing right after no
-    /// longer shows them. With `forget_peers`, the saved sharing of those
-    /// peers is removed too (peers still reachable another way are kept),
-    /// and the outcome names them.
+    /// longer shows them; `unconfirmed` when the runtime did not confirm
+    /// that in time (the saved leave stands). With `forget_peers`, the saved
+    /// sharing of those peers is removed too (peers still reachable another
+    /// way are kept); the outcome names the forgotten peers and those that
+    /// could not be forgotten. Leaving a left mesh again with `forget_peers`
+    /// retries those (already forgotten peers have nothing left to remove).
     #[cfg(feature = "remote")]
     pub async fn leave_mesh_scope(
         &self,
         mesh_id: &str,
         forget_peers: bool,
     ) -> anyhow::Result<crate::api::MeshLeaveOutcome> {
+        use crate::agent::remote::{MeshLocalRole, MeshStatus};
+        use querymt_remote::ScopeTeardown;
+
         let Some(mesh) = self.mesh() else {
             return Ok(crate::api::MeshLeaveOutcome::default());
         };
+        // Joins of the same mesh hold this gate: a rejoin cannot land between
+        // reading the membership and dropping what the old one published.
+        let _gate =
+            super::remote_connect::RemoteConnectGate::acquire(&self.mesh_join_gates, mesh_id).await;
         let runtime = crate::agent::remote::MeshRuntimeHandle::from(mesh.clone());
-        let (joined, only_here) = runtime
-            .mesh_state_store()
-            .map(|store| {
-                let store = store.read();
-                let joined = store.get(mesh_id).is_some_and(|entry| {
-                    entry.status == crate::agent::remote::MeshStatus::Active
-                        && entry.role == crate::agent::remote::MeshLocalRole::Member
-                });
-                (joined, store.peers_only_in(mesh_id))
-            })
-            .unwrap_or_default();
-        let left = if joined {
-            runtime.leave_iroh_scope_applied(mesh_id).await?
-        } else {
+        let status = runtime.mesh_state_store().and_then(|store| {
+            store
+                .read()
+                .get(mesh_id)
+                .filter(|entry| entry.role == MeshLocalRole::Member)
+                .map(|entry| entry.status)
+        });
+        let teardown = match status {
+            Some(MeshStatus::Active) => runtime.leave_iroh_scope_applied(mesh_id).await?,
+            // Already left: a repeated leave only retries the forgetting.
+            Some(MeshStatus::Left) => ScopeTeardown::NotHeld,
             // A mesh the runtime holds without a saved membership (a join the
             // inviter refused, in an older run of this code) is listed as
             // joined and keeps its peers, but has nothing saved to mark as
             // left. Drop it so it can be left without restarting the agent.
-            mesh.abort_iroh_scope_join_applied(mesh_id).await
+            _ => mesh.abort_iroh_scope_join_applied(mesh_id).await,
         };
-        if !left {
+        let retry = status == Some(MeshStatus::Left) && forget_peers;
+        if !teardown.left() && !retry {
             return Ok(crate::api::MeshLeaveOutcome::default());
         }
-        let scope = crate::agent::remote::MeshScopeId::Iroh {
-            mesh_id: mesh_id.to_string(),
-        };
-        // A later re-join must publish the scope again.
-        self.published_mesh_scopes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&scope);
-        self.session_exports.lock().forget_scope(&scope);
+        if teardown.left() {
+            let scope = crate::agent::remote::MeshScopeId::Iroh {
+                mesh_id: mesh_id.to_string(),
+            };
+            // A later re-join must publish the scope again.
+            self.published_mesh_scopes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&scope);
+            self.session_exports.lock().forget_scope(&scope);
+        }
 
-        let mut forgotten_peers = Vec::new();
+        let mut outcome = crate::api::MeshLeaveOutcome {
+            left: teardown.left(),
+            unconfirmed: teardown == ScopeTeardown::Unconfirmed,
+            ..Default::default()
+        };
         if forget_peers {
-            let store = mesh.quota_store();
-            let host = querymt_remote::NodeId::from_peer_id(*mesh.peer_id());
-            for peer in only_here {
-                let Ok(node) = querymt_remote::NodeId::parse(&peer) else {
-                    continue;
-                };
-                // Still reachable on the LAN or through another mesh.
-                if node == host || mesh.is_peer_alive(node.as_peer_id()) {
-                    continue;
-                }
-                let key = querymt_remote::peer_access::PeerGrantKey {
-                    host: host.clone(),
-                    peer: node,
-                };
-                match store.forget_peer(&key).await {
-                    Ok(true) => forgotten_peers.push(peer),
-                    Ok(false) => {}
-                    Err(error) => log::warn!("cannot forget the sharing of peer {peer}: {error}"),
+            Self::forget_left_mesh_peers(&mesh, mesh_id, &mut outcome).await;
+        }
+        Ok(outcome)
+    }
+
+    /// Forget the saved sharing of the peers only `mesh_id` (now left)
+    /// shared, recording which were forgotten and which could not be. Each
+    /// check that the peer is still known only through left meshes is made
+    /// in the same step as its removal, so a join meanwhile keeps it.
+    #[cfg(feature = "remote")]
+    async fn forget_left_mesh_peers(
+        mesh: &crate::agent::remote::MeshHandle,
+        mesh_id: &str,
+        outcome: &mut crate::api::MeshLeaveOutcome,
+    ) {
+        let candidates = mesh
+            .mesh_state_store()
+            .map(|store| store.read().peers_only_in(mesh_id))
+            .unwrap_or_default();
+        let store = mesh.quota_store();
+        let host = querymt_remote::NodeId::from_peer_id(*mesh.peer_id());
+        for peer in candidates {
+            let Ok(node) = querymt_remote::NodeId::parse(&peer) else {
+                continue;
+            };
+            // Still reachable on the LAN or through another mesh.
+            if node == host || mesh.is_peer_alive(node.as_peer_id()) {
+                continue;
+            }
+            let key = querymt_remote::peer_access::PeerGrantKey {
+                host: host.clone(),
+                peer: node,
+            };
+            match store.forget_left_mesh_peer(&key).await {
+                Ok(true) => outcome.forgotten_peers.push(peer),
+                Ok(false) => {}
+                Err(error) => {
+                    log::warn!("cannot forget the sharing of peer {peer}: {error}");
+                    outcome.failed_peers.push(peer);
                 }
             }
         }
-        Ok(crate::api::MeshLeaveOutcome {
-            left: true,
-            forgotten_peers,
-        })
     }
 
     #[cfg(feature = "remote")]

@@ -42,7 +42,7 @@ Defines the ACP methods a client uses to act on a mesh invite it received and to
 - **THEN** the call fails with an invalid-params error whose data names the reason, and nothing changes
 
 ### Requirement: Join keeps its result and is idempotent
-`querymt/mesh/join` SHALL keep its result (`joined`, `peer_id`, `mesh_id`, `mesh_name`, `inviter_peer_id`, `already_joined`) and its `querymt/mesh/joined` notification. Joining a mesh already joined SHALL succeed with `already_joined: true` and send no second notification. A join of a mesh SHALL wait for a join of the same mesh still in flight and then answer from its outcome, so it never spends the invite a second time. The agent SHALL keep the invite's mesh name with the membership, and `querymt/mesh/status` SHALL report it as the scope's optional `name`.
+`querymt/mesh/join` SHALL keep its result (`joined`, `peer_id`, `mesh_id`, `mesh_name`, `inviter_peer_id`, `already_joined`) and its `querymt/mesh/joined` notification. Joining a mesh already joined SHALL succeed with `already_joined: true` and send no second notification. A join of a mesh SHALL wait for a join of the same mesh still in flight and then answer from its outcome, so it never spends the invite a second time.
 
 #### Scenario: Join twice
 - **GIVEN** an agent that joined a mesh
@@ -53,6 +53,14 @@ Defines the ACP methods a client uses to act on a mesh invite it received and to
 - **GIVEN** a join of a mesh that is still being admitted (its client timed out and asks again)
 - **WHEN** a client joins the same mesh
 - **THEN** the second join waits for the first and, once it was admitted, answers `already_joined: true` without asking the inviter again
+
+### Requirement: Joined meshes keep their name
+The agent SHALL keep the invite's mesh name with the membership, and `querymt/mesh/status` SHALL report it as the scope's optional `name`.
+
+#### Scenario: The status names the mesh
+- **GIVEN** an agent whose saved membership of a mesh came from an invite named `studio`
+- **WHEN** a client reads `querymt/mesh/status`
+- **THEN** the mesh's scope has `name: "studio"`
 
 ### Requirement: Join failures carry a reason
 When joining fails, `querymt/mesh/join` SHALL return an error whose data carries a machine-readable `reason` of `inviter_unreachable`, `invite_revoked`, `invite_consumed`, `invite_expired`, `mesh_not_running` or `other`, together with the human-readable message.
@@ -93,12 +101,20 @@ After a leave, the agent SHALL send `querymt/mesh/left` `{ peer_id, mesh_id }` (
 - **THEN** the second client receives `querymt/mesh/left` naming the mesh
 
 ### Requirement: Leaving lets go of the mesh's peers
-When `querymt/mesh/leave` returns `left: true`, the left mesh's peers SHALL already be gone from `querymt/mesh/nodes`, also while a connection to them is open or they publish under another scope. The agent SHALL close its connections to peers that no other joined mesh or route keeps, and SHALL withdraw what it published under the left mesh.
+When `querymt/mesh/leave` returns `left: true` without `unconfirmed: true`, the left mesh's peers SHALL already be gone from `querymt/mesh/nodes`, also while a connection to them is open or they publish under another scope. The agent SHALL close its connections to peers that no other joined mesh or route keeps, and SHALL withdraw what it published under the left mesh.
 
 #### Scenario: The inviter stays connected
 - **GIVEN** an agent with LAN and iroh transports that joined mesh A, whose inviter also publishes under the LAN scope
 - **WHEN** a client leaves A and lists `querymt/mesh/nodes` right after
 - **THEN** the inviter is not listed, and the agent no longer holds a connection to it unless another mesh or a LAN route keeps one
+
+### Requirement: An unconfirmed leave is reported
+When the runtime does not confirm in time that it dropped the left mesh's routes and connections, `querymt/mesh/leave` SHALL still save and announce the leave, and SHALL return `unconfirmed: true` with `left: true`.
+
+#### Scenario: The swarm does not answer
+- **GIVEN** an agent that joined mesh A, whose mesh runtime never acknowledges the teardown
+- **WHEN** a client leaves A
+- **THEN** the reply has `left: true` and `unconfirmed: true`, A stays left after a restart, and `querymt/mesh/left` is sent
 
 ### Requirement: Leave can forget saved sharing
 `querymt/mesh/leave` SHALL accept `forget_peers: true`, which also removes the saved sharing of the peers that belong only to the left mesh and are not reachable another way, and SHALL name them in `forgotten_peers`. `querymt/capabilities` SHALL advertise this with `features.mesh_leave_forget`.
@@ -107,3 +123,19 @@ When `querymt/mesh/leave` returns `left: true`, the left mesh's peers SHALL alre
 - **GIVEN** an agent that joined meshes A and B, with saved sharing for a peer only in A and for a peer in both
 - **WHEN** a client leaves A with `forget_peers: true`
 - **THEN** `forgotten_peers` names the peer only in A, its saved sharing is gone, and the peer in both keeps its sharing
+
+### Requirement: Forgetting is checked, reported and retried
+Whether a peer still belongs only to left meshes SHALL be decided in the same step as removing its sharing, so a join that lists it meanwhile keeps it. Peers whose sharing could not be removed SHALL be named in `failed_peers` (the leave itself stands), and leaving the same mesh again with `forget_peers: true` SHALL retry them.
+
+#### Scenario: Forgetting is retried
+- **GIVEN** an agent that left mesh A with `forget_peers: true`, and a peer only in A whose sharing could not be removed
+- **WHEN** a client leaves A again with `forget_peers: true`
+- **THEN** the reply has `left: false`, the peer's sharing is removed and named in `forgotten_peers`, and peers forgotten before are not named again
+
+### Requirement: Admission names only the mesh's members
+An admission answer SHALL name as `existing_peers` only the peers the admitting node knows through that mesh, and a joining node SHALL save as the mesh's peers only those and the inviter: never its other routed peers (LAN, other meshes).
+
+#### Scenario: A LAN peer is not a member
+- **GIVEN** a node that reaches a peer on the LAN and joins mesh A
+- **WHEN** the admission completes
+- **THEN** the LAN peer is not saved as a peer of A, and leaving A with `forget_peers: true` does not touch its sharing

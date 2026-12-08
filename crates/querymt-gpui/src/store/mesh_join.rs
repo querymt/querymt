@@ -181,6 +181,13 @@ fn classify(message: &str) -> JoinFailure {
 }
 
 impl InvitePreview {
+    /// Whether the invite is past its deadline at `now` (seconds since the
+    /// epoch): as the agent said when previewing it, or since then.
+    /// `expires_at == 0` is no deadline.
+    pub fn expired_at(&self, now: f64) -> bool {
+        self.expired || (self.expires_at > 0.0 && self.expires_at <= now)
+    }
+
     fn parse(v: &Value) -> Self {
         Self {
             mesh_name: v
@@ -216,15 +223,35 @@ impl JoinFlow {
         }
     }
 
-    /// `Join` may be pressed: the link is acceptable and nothing runs.
+    /// `Join` may be pressed: the link is acceptable and nothing runs. After
+    /// a failure only when the same link may be tried again; another link
+    /// (back to `Editing`) is always welcome.
     pub fn can_join(&self) -> bool {
-        matches!(self.stage, JoinStage::Editing | JoinStage::Failed(_))
+        self.can_join_at(now_secs())
+    }
+
+    fn can_join_at(&self, now: f64) -> bool {
+        let stage_allows = match &self.stage {
+            JoinStage::Editing => true,
+            JoinStage::Failed(failure) => failure.retryable(),
+            _ => false,
+        };
+        stage_allows
             && match &self.preview {
                 Preview::Blind => true,
-                Preview::Ready(p) => !p.expired && !p.already_joined,
+                Preview::Ready(p) => !p.expired_at(now) && !p.already_joined,
                 _ => false,
             }
     }
+
+    /// The previewed invite is past its deadline now.
+    fn expired_now(&self) -> bool {
+        matches!(&self.preview, Preview::Ready(p) if p.expired_at(now_secs()))
+    }
+}
+
+fn now_secs() -> f64 {
+    crate::util::now_ms() / 1000.0
 }
 
 impl AgentsStore {
@@ -246,9 +273,13 @@ impl AgentsStore {
             if let Some(link) = link.filter(|l| l.trim() != flow.text.trim()) {
                 if flow.text.trim().is_empty() && flow.stage == JoinStage::Editing {
                     self.change_join_text(link, false, cx);
-                } else {
+                } else if flow.pending_link.is_none() {
                     flow.pending_link = Some(link);
                     cx.notify();
+                } else {
+                    // The dialog offers one next link: later ones wait their
+                    // turn rather than replace it.
+                    self.waiting_links.push(link);
                 }
             }
             return;
@@ -284,13 +315,27 @@ impl AgentsStore {
             return;
         };
         self.change_join_text(link, false, cx);
+        self.offer_waiting_links(cx);
         cx.notify();
+    }
+
+    /// Hand waiting links to the dialog while it can hold them: it fills an
+    /// empty field and offers one next link; the rest keep waiting.
+    fn offer_waiting_links(&mut self, cx: &mut Context<Self>) {
+        while !self.waiting_links.is_empty()
+            && self.primary_agent_id().is_some()
+            && self.join.as_ref().is_none_or(|f| f.pending_link.is_none())
+        {
+            let link = self.waiting_links.remove(0);
+            self.open_join(Some(link), cx);
+        }
     }
 
     /// The user kept the link in the field: the one that arrived is dropped.
     pub fn keep_current_link(&mut self, cx: &mut Context<Self>) {
         if let Some(flow) = &mut self.join {
             flow.pending_link = None;
+            self.offer_waiting_links(cx);
             cx.notify();
         }
     }
@@ -311,6 +356,7 @@ impl AgentsStore {
         if let Some(link) = flow.pending_link {
             self.open_join(Some(link), cx);
         }
+        self.offer_waiting_links(cx);
         cx.notify();
         true
     }
@@ -458,10 +504,21 @@ impl AgentsStore {
         if matches!(
             self.join.as_ref().map(|f| &f.stage),
             Some(JoinStage::ConfirmRestart { .. })
-        ) {
+        ) && !self.fail_if_join_expired(cx)
+        {
             #[cfg(not(target_family = "wasm"))]
             self.begin_join_restart(cx);
         }
+    }
+
+    /// The invite ran out while the dialog waited (for a confirmation, a
+    /// restart, a retry): say so instead of going on. Whether it did.
+    fn fail_if_join_expired(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.join.as_ref().is_some_and(JoinFlow::expired_now) {
+            return false;
+        }
+        self.set_join_stage(JoinStage::Failed(JoinFailure::InviteExpired), cx);
+        true
     }
 
     /// The restart was declined: back to the link.
@@ -530,12 +587,8 @@ impl AgentsStore {
         cx: &mut Context<Self>,
     ) {
         // Links that came in before any agent was connected: the first fills
-        // the dialog, the others wait in it as the next link.
-        if !self.waiting_links.is_empty() && self.primary_agent_id().is_some() {
-            for link in std::mem::take(&mut self.waiting_links) {
-                self.open_join(Some(link), cx);
-            }
-        }
+        // the dialog, the next waits in it, the others wait their turn.
+        self.offer_waiting_links(cx);
         let waiting = self
             .join
             .as_ref()
@@ -571,8 +624,11 @@ impl AgentsStore {
         {
             // The restart itself failed: start the agent again, once the old
             // process is gone (it holds the mesh identity, so starting now
-            // would be refused).
+            // would be refused). Not for an invite that ran out meanwhile.
             let agent = flow.agent.clone();
+            if self.fail_if_join_expired(cx) {
+                return;
+            }
             if self.still_exiting(&agent) {
                 self.connect_after_exit(&agent, cx);
             } else {
@@ -584,6 +640,11 @@ impl AgentsStore {
     }
 
     fn send_join(&mut self, cx: &mut Context<Self>) {
+        // Every way to the request (Join, Try again, after a restart) ends
+        // here: an invite past its deadline is not sent.
+        if self.fail_if_join_expired(cx) {
+            return;
+        }
         let Some(flow) = &mut self.join else {
             return;
         };
@@ -720,18 +781,41 @@ impl AgentsStore {
                     return;
                 };
                 if let Some(rt) = s.runtime.get_mut(id) {
-                    // Not a member (any more): nothing was left. The re-read
-                    // below drops the row that said otherwise.
-                    if reply.get("left").and_then(Value::as_bool) == Some(false) {
+                    let peers = |key: &str| -> Vec<String> {
+                        reply
+                            .get(key)
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|p| p.as_str().map(str::to_owned))
+                            .collect()
+                    };
+                    let forgotten = peers("forgotten_peers");
+                    let failed = peers("failed_peers");
+                    let left = reply.get("left").and_then(Value::as_bool) != Some(false);
+                    if !failed.is_empty() {
+                        // Left (or left before), but some sharing is still
+                        // saved: those machines stay as offline rows.
+                        rt.action_error = Some(format!(
+                            "The sharing of {} could not be forgotten; it stays listed as \
+                             offline. Leaving with forgetting again retries it.",
+                            if failed.len() == 1 {
+                                "1 machine".to_owned()
+                            } else {
+                                format!("{} machines", failed.len())
+                            }
+                        ));
+                    } else if !left && forgotten.is_empty() {
+                        // Not a member (any more): nothing was left. The
+                        // re-read below drops the row that said otherwise.
                         rt.action_error = Some("This agent is not a member of that mesh.".into());
                     }
-                    let forgotten: Vec<String> = reply
-                        .get("forgotten_peers")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|p| p.as_str().map(str::to_owned))
-                        .collect();
+                    if reply.get("unconfirmed").and_then(Value::as_bool) == Some(true) {
+                        rt.log_warn(
+                            "The mesh was left, but its connections had not closed yet; \
+                             its machines go once they time out.",
+                        );
+                    }
                     rt.managed_peers.retain(|p| !forgotten.contains(p));
                     for peer in &forgotten {
                         rt.sharing.remove(peer);
@@ -1305,10 +1389,10 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_revoked_invite_offers_no_retry(cx: &mut TestAppContext) {
-        let r = previewing(cx);
-        open(cx, &r, None);
-        preview_answered(cx, &r, &link('A'), studio());
         for reason in ["invite_revoked", "invite_consumed"] {
+            let r = previewing(cx);
+            open(cx, &r, None);
+            preview_answered(cx, &r, &link('A'), studio());
             press_join(cx, &r);
             let join = only(&r, "_querymt/mesh/join");
             refuse(&r, &join, "no", Some(reason));
@@ -1318,6 +1402,22 @@ mod tests {
             };
             assert_eq!(failure, JoinFailure::InviteInvalid);
             assert!(!failure.retryable());
+            assert!(
+                !can_join(cx, &r),
+                "{reason}: the same link is not offered again"
+            );
+            press_join(cx, &r);
+            r.store.update(cx, |s, cx| s.retry_join(cx));
+            cx.run_until_parked();
+            assert!(
+                r.requests.try_recv().is_err(),
+                "{reason}: no second join is sent"
+            );
+
+            // A replacement invite can still be joined.
+            preview_answered(cx, &r, &link('B'), studio());
+            assert_eq!(stage(cx, &r), JoinStage::Editing);
+            assert!(can_join(cx, &r), "{reason}: another link is welcome");
         }
     }
 
@@ -1638,6 +1738,161 @@ mod tests {
             .advance_clock(super::super::mesh_live::MESH_DEBOUNCE);
         cx.run_until_parked();
         assert_eq!(sent(&r)[0]["method"], "_querymt/mesh/status", "re-read");
+    }
+
+    #[gpui_kit::test]
+    fn a_preview_past_its_deadline_blocks_join(cx: &mut TestAppContext) {
+        let now = crate::util::now_ms() / 1000.0;
+        let r = previewing(cx);
+        open(cx, &r, None);
+        let mut past = studio();
+        past["expires_at"] = json!(now - 1.0);
+        preview_answered(cx, &r, &link('A'), past);
+        assert!(
+            !can_join(cx, &r),
+            "the agent said not expired, but the deadline passed"
+        );
+        press_join(cx, &r);
+        assert!(r.requests.try_recv().is_err());
+
+        let mut later = studio();
+        later["expires_at"] = json!(now + 3600.0);
+        preview_answered(cx, &r, &link('B'), later);
+        assert!(can_join(cx, &r));
+    }
+
+    /// The previewed invite of the open dialog runs out now.
+    fn run_out(cx: &mut TestAppContext, r: &Rig, stage: JoinStage) {
+        r.store.update(cx, |s, _| {
+            let flow = s.join.as_mut().unwrap();
+            flow.stage = stage;
+            if let Preview::Ready(p) = &mut flow.preview {
+                p.expires_at = 1.0;
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_invite_that_runs_out_while_waiting_is_not_sent(cx: &mut TestAppContext) {
+        // While the restart is being confirmed.
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        run_out(cx, &r, JoinStage::ConfirmRestart { sessions: 1 });
+        r.store.update(cx, |s, cx| s.confirm_join_restart(cx));
+        assert_eq!(stage(cx, &r), JoinStage::Failed(JoinFailure::InviteExpired));
+
+        // While the agent restarted with mesh.
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        run_out(cx, &r, JoinStage::Restarting);
+        r.store
+            .update(cx, |s, cx| s.join_after_connect(AGENT, None, cx));
+        cx.run_until_parked();
+        assert_eq!(stage(cx, &r), JoinStage::Failed(JoinFailure::InviteExpired));
+        assert!(r.requests.try_recv().is_err(), "no join is sent");
+    }
+
+    #[gpui_kit::test]
+    fn a_third_link_waits_its_turn(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        open(cx, &r, None);
+        preview_answered(cx, &r, &link('A'), studio());
+        open(cx, &r, Some(link('B')));
+        open(cx, &r, Some(link('C')));
+        cx.run_until_parked();
+        r.store.read_with(cx, |s, _| {
+            let flow = s.join_flow().unwrap();
+            assert_eq!(
+                flow.pending_link.as_deref(),
+                Some(link('B').as_str()),
+                "not replaced"
+            );
+            assert_eq!(s.waiting_links, [link('C')]);
+        });
+        // B is declined: C is offered next.
+        r.store.update(cx, |s, cx| s.keep_current_link(cx));
+        r.store.read_with(cx, |s, _| {
+            let flow = s.join_flow().unwrap();
+            assert_eq!(flow.text, link('A'));
+            assert_eq!(flow.pending_link.as_deref(), Some(link('C').as_str()));
+            assert!(s.waiting_links.is_empty());
+        });
+        assert!(sent(&r).is_empty(), "nothing is joined or checked");
+    }
+
+    #[gpui_kit::test]
+    fn links_before_any_agent_are_offered_one_at_a_time(cx: &mut TestAppContext) {
+        let r = previewing(cx);
+        r.store.update(cx, |s, cx| {
+            s.waiting_links = vec![link('A'), link('B'), link('C')];
+            s.join_after_connect(AGENT, None, cx);
+        });
+        cx.run_until_parked();
+        r.store.read_with(cx, |s, _| {
+            let flow = s.join_flow().unwrap();
+            assert_eq!(flow.text, link('A'));
+            assert_eq!(flow.pending_link.as_deref(), Some(link('B').as_str()));
+            assert_eq!(s.waiting_links, [link('C')], "C is kept, not dropped");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reconnect_does_not_hold_back_mesh_refreshes(cx: &mut TestAppContext) {
+        let r = rig(cx, "qmtcode --acp --mesh", &[LEAVE], true);
+        r.store
+            .update(cx, |s, cx| s.on_mesh_membership_changed(AGENT, cx));
+        // What a reconnect does to the old connection's debounce.
+        r.store.update(cx, |s, _| {
+            let rt = s.runtime_mut_for_test(AGENT);
+            rt.tasks.clear();
+            rt.generation += 1;
+        });
+        r.store
+            .update(cx, |s, cx| s.on_mesh_membership_changed(AGENT, cx));
+        cx.executor()
+            .advance_clock(super::super::mesh_live::MESH_DEBOUNCE);
+        cx.run_until_parked();
+        assert_eq!(
+            sent(&r).first().map(|m| m["method"].clone()),
+            Some(json!("_querymt/mesh/status")),
+            "the new connection re-reads"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn sharing_that_could_not_be_forgotten_is_reported(cx: &mut TestAppContext) {
+        let r = rig(cx, "qmtcode --acp --mesh", &[LEAVE], true);
+        r.store.update(cx, |s, _| {
+            let rt = s.runtime_mut_for_test(AGENT);
+            rt.capabilities = Some(json!({
+                "methods": [LEAVE],
+                "features": { "mesh": true, "mesh_leave_forget": true }
+            }));
+            rt.managed_peers = vec!["only-a".into()];
+        });
+        r.store
+            .update(cx, |s, cx| s.leave_mesh(AGENT, "mesh-1", true, cx));
+        cx.run_until_parked();
+        let leave = only(&r, "_querymt/mesh/leave");
+        reply(
+            &r,
+            &leave,
+            json!({ "left": true, "forgotten_peers": [], "failed_peers": ["only-a"] }),
+        );
+        cx.run_until_parked();
+        r.store.read_with(cx, |s, _| {
+            let rt = s.runtime(AGENT).unwrap();
+            assert_eq!(rt.managed_peers, ["only-a"], "its sharing is still saved");
+            assert!(
+                rt.action_error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("could not be forgotten")),
+                "{:?}",
+                rt.action_error
+            );
+        });
     }
 
     #[gpui_kit::test]

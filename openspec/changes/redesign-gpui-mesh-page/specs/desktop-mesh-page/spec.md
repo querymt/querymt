@@ -198,12 +198,12 @@ When joining fails, the dialog SHALL keep the link, say what happened in plain w
 - **THEN** the dialog says studio.local did not answer, keeps the link, and offers `Try again`
 
 ### Requirement: Leave mesh
-A mesh the user joined SHALL be listed in the status area, and the page SHALL offer `Leave mesh` for it in a menu only when the agent advertises `querymt/mesh/leave`. Leaving SHALL ask for confirmation naming the mesh and what changes ("Machines in this mesh will no longer be shown, and their sessions will not appear in Sessions"), then send `querymt/mesh/leave`. On success the page SHALL re-read the mesh; on failure it SHALL show the reason and keep the mesh.
+A mesh the user joined SHALL be listed in the status area, and the page SHALL offer `Leave mesh` for it in a menu only when the agent advertises `querymt/mesh/leave`. Leaving SHALL ask for confirmation naming the mesh and what changes (its machines are no longer shown as available, their sessions leave Sessions, and machines with saved sharing stay as offline rows), then send `querymt/mesh/leave`. On success the page SHALL re-read the mesh; on failure it SHALL show the reason and keep the mesh.
 
 #### Scenario: Leave after confirming
 - **GIVEN** a joined mesh `studio` and an agent that advertises `querymt/mesh/leave`
 - **WHEN** the user chooses `Leave mesh` and confirms `Leave "studio"`
-- **THEN** the agent receives `querymt/mesh/leave` for that mesh and the Machines list no longer shows its peers
+- **THEN** the agent receives `querymt/mesh/leave` for that mesh, and the Machines list no longer shows its peers as available; a peer with saved sharing stays as an offline row (its sharing is not removed)
 
 #### Scenario: Older agent
 - **GIVEN** an agent that does not advertise `querymt/mesh/leave`

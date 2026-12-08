@@ -234,6 +234,9 @@ MeshNotRunning, TimedOut, Other(message)}`.
   machines only in this mesh"; ticked, the request adds `forget_peers: true` and the reply's
   `forgotten_peers` leave `managed_peers` and `sharing` at once, so they get no offline row. Without
   it, a peer with saved sharing stays listed as offline after the leave (`mesh_access::peer_ids`).
+  Peers in `failed_peers` could not be forgotten: they stay, and `action_error` says so (leaving
+  again with forgetting retries them). `unconfirmed: true` means the agent saved the leave but its
+  runtime had not dropped the connections yet; it is logged, and the peers go as they expire.
 - **Invites**: `create_invite_here` sends `{ ttl, max_uses: 1, mesh_name: <hostname> }`.
   Its failure is `AgentRuntime::invite_error` (the Invite dialog), not `action_error` (the
   page banner). `invite_links` keeps the link of each invite created in this app session

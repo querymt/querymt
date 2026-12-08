@@ -295,7 +295,10 @@ impl MeshRuntimeHandle {
         self.inner.leave_iroh_scope(mesh_id)
     }
 
-    pub async fn leave_iroh_scope_applied(&self, mesh_id: &str) -> Result<bool, InviteError> {
+    pub async fn leave_iroh_scope_applied(
+        &self,
+        mesh_id: &str,
+    ) -> Result<crate::ScopeTeardown, InviteError> {
         self.inner.leave_iroh_scope_applied(mesh_id).await
     }
 }

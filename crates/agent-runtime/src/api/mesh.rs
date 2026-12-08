@@ -59,8 +59,14 @@ pub struct MeshJoinOutcome {
 pub struct MeshLeaveOutcome {
     /// `false` when this node was not a member of the mesh: nothing changed.
     pub left: bool,
+    /// The leave is saved, but the mesh runtime did not confirm it dropped
+    /// the mesh's routes and connections in time.
+    pub unconfirmed: bool,
     /// Peers whose saved sharing was removed (only when asked to forget).
     pub forgotten_peers: Vec<String>,
+    /// Peers whose saved sharing could not be removed; leaving again with
+    /// forgetting retries them.
+    pub failed_peers: Vec<String>,
 }
 
 #[cfg(feature = "remote")]

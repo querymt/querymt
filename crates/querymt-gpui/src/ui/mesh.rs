@@ -933,8 +933,9 @@ impl QmtApp {
             ),
             MeshAction::Leave { name, .. } => (
                 format!("Leave \"{name}\"?"),
-                "Machines in this mesh will no longer be shown, and their sessions will not \
-                 appear in Sessions."
+                "Machines only in this mesh will no longer be shown as available, and their \
+                 sessions will not appear in Sessions. Machines you saved sharing for stay \
+                 listed as offline."
                     .to_string(),
                 format!("Leave \"{name}\""),
             ),

@@ -96,7 +96,7 @@
 - Why: `querymt/mesh/nodes` only lists peers under active scopes (`remote_nodes.rs:123`).
 - Contradicts a requirement or design decision: no
 - Status: superseded
-- Ruling: accepted; noted in task 1.3. Superseded by DEV-18: the gap it accepted hid a leave that kept peers listed; tasks 10.1 and 10.2 now cover the listing path below the runtime boundary.
+- Ruling: accepted; noted in task 1.3. Superseded by DEV-18: the gap it accepted hid a leave that kept peers listed. Tasks 10.1 and 10.2 cover the parts below the listing (routes and connections dropped, `is_left_mesh_peer` in the store); no test calls `list_remote_nodes` after a leave, so the listing path itself is still covered only by the manual check in 10.4.
 
 ## DEV-12: Hosted meshes cannot be left
 - Ref: tasks 1.3; spec mesh-invite-acp / Leave
@@ -159,7 +159,7 @@
 - Why: the tests stopped at the runtime boundary (DEV-11) and so never listed nodes after a leave.
 - Contradicts a requirement or design decision: yes, the previous code broke "its peers from that mesh SHALL no longer be listed"; the fix restores it. The spec now also says what happens to open connections, and adds `The inviter stays connected`.
 - Status: resolved
-- Ruling: resolved by tasks 10.1 and 10.2; 10.4 repeats the manual check.
+- Ruling: resolved by tasks 10.1 and 10.2 below the listing; `list_remote_nodes` after a leave still needs coverage, by the manual check in 10.4 until a test lists nodes after a leave.
 
 ## DEV-19: Saved sharing kept left machines as offline rows; leave can forget it
 - Ref: task 10.3; spec desktop-mesh-page / Leave mesh, Leave and forget sharing; spec mesh-invite-acp / Leave a joined mesh
@@ -175,7 +175,7 @@
 - Planned: the leave reuses the `querymt/mesh/nodesChanged` broadcast (D8).
 - Implemented: `nodesChanged` names a peer that was discovered; the leave sent it with this node's own id and `change: "left"`, and the app answered it with a full, undebounced refresh on top of the re-read the leave reply already started (and of the debounced one the disconnected peers' `peerExpired` start). The leave now sends `querymt/mesh/left` `{ peer_id, mesh_id }` to every client, mirroring `querymt/mesh/joined`, listed in the capabilities' notifications. The app handles it as a membership change, and its own leave reply uses the same debounced re-read, so one leave is one refresh.
 - Why: the payload described the wrong peer, and three refreshes for one action.
-- Contradicts a requirement or design decision: yes, the earlier spec text named `querymt/mesh/nodesChanged`; the spec and D8 are updated. Leave is new in this change, so no released client depends on the old notification; a client that ignores `mesh/left` still sees the dropped peers' `peerExpired`.
+- Contradicts a requirement or design decision: yes, the earlier spec text named `querymt/mesh/nodesChanged`; the spec and D8 are updated. Leave is new in this change, so no released client depends on the old notification. The `peerExpired` forwarder exists only on the WebSocket path (`agent/src/acp/websocket.rs`): a WebSocket client that ignores `mesh/left` still sees the dropped peers' `peerExpired`, but a stdio client gets no peer events, so it must handle `mesh/left` to refresh and must not rely on `peerExpired`.
 - Status: resolved
 - Ruling: resolved by task 10.5.
 
@@ -189,3 +189,14 @@
 - Contradicts a requirement or design decision: no; the spec now states the single join per mesh and the scope name, and D8 the name source.
 - Status: resolved
 - Ruling: resolved.
+
+## DEV-22: Review of the join/leave follow-up: peers saved from the wrong mesh, leave races, app queues
+- Ref: tasks 10.6; spec mesh-invite-acp / Leave can forget saved sharing, Admission names only the mesh's members; spec desktop-mesh-page / Leave mesh; DEV-18, DEV-19, DEV-21
+- Planned: leaving forgets only the peers of the left mesh; joining saves that mesh's peers.
+- Implemented (found in a call-graph review):
+  - Agent: the admitting node answered with its whole route table (`known_peer_ids`), and the joiner saved its whole route table too, so LAN peers and members of other meshes became peers of the joined mesh, and leaving it with forgetting could delete their sharing. Both sides now use only the mesh's members (`mesh_member_peers`; the joiner saves the inviter and the named peers). The bootstrap join (`join_mesh_via_invite`) reuses the running agent's admission instead of a copy, and the third `join_iroh_scope` of a join is gone. A failed save of a membership no longer leaves it `Active` in memory (`upsert_joined_mesh`, `update_known_peers` roll back like `mark_left`). A leave holds the same per-mesh gate as a join, so a rejoin cannot lose its publication tracking to it. Forgetting checks that the peer belongs only to left meshes under the same lock as the removal (`GrantStore::forget_left_mesh_peer`); peers it could not forget come back in `failed_peers`, and a repeated leave retries them. A teardown the swarm does not confirm (timeout, dropped acknowledgement) is reported as `unconfirmed` (`ScopeTeardown`), and still saved and announced with `mesh/left`: the membership change already happened, and suppressing the notification would leave clients showing a mesh the agent no longer holds.
+  - App: a third link no longer replaces the one offered next (later links wait in `waiting_links` and are offered one at a time); a link that finds the signal queue full is kept and taken with the next signal; a reconnect no longer leaves the mesh (and pinned-list) refresh suppressed (the pending mark is per connection generation); `Try again` is offered only for failures that can succeed, and an invite past its `expires_at` is neither joined nor restarted for; the leave reply's `failed_peers` is shown, and the confirmation says machines with saved sharing stay as offline rows.
+- Why: correctness of forgetting (sharing of unrelated machines could be deleted), and app states that never recovered.
+- Contradicts a requirement or design decision: no (additive reply fields `failed_peers`, `unconfirmed`); the specs now state them.
+- Status: resolved
+- Ruling: resolved by task 10.6. Not done: keeping an issued membership token for a retry when saving the admission fails; the in-memory state is rolled back, and the invite has to be used again.

@@ -71,7 +71,7 @@ pub use mesh_config::{MeshError, MeshTransportMode};
 #[cfg(feature = "kameo-mesh")]
 pub use mesh_events::{MeshEvent, PeerEvent};
 #[cfg(feature = "kameo-mesh")]
-pub use mesh_handle::{MeshEgress, MeshHandle, ReRegisterFn, RemoteLookupError};
+pub use mesh_handle::{MeshEgress, MeshHandle, ReRegisterFn, RemoteLookupError, ScopeTeardown};
 #[cfg(feature = "kameo-mesh")]
 pub use mesh_routes::{MeshRoute, RouteTable};
 #[cfg(feature = "kameo-mesh")]

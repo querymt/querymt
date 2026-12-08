@@ -1327,6 +1327,20 @@ mod remote_impl {
             .unwrap_or_else(|| "unknown".to_string())
     }
 
+    /// The members of `mesh_id` an admitted `requester` is told about: the
+    /// peers this node knows through that mesh, never its LAN peers or the
+    /// members of its other meshes (the joiner would save them as peers of
+    /// this mesh, and learn about meshes it was not invited to).
+    fn mesh_member_peers(mesh: &MeshHandle, mesh_id: &str, requester: &str) -> Vec<String> {
+        let local = mesh.peer_id().to_string();
+        mesh.mesh_state_store()
+            .map(|store| store.read().mesh_peer_ids(mesh_id))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|peer| peer != requester && *peer != local)
+            .collect()
+    }
+
     // ── Message handlers ──────────────────────────────────────────────────────
 
     impl RemoteNodeManagerState {
@@ -3027,12 +3041,7 @@ mod remote_impl {
                             // Transport acceptance alone is not scope authorization.
                             // Associate only after the invite has been validated.
                             mesh.join_iroh_scope(&token.mesh_id, vec![parsed_peer]);
-                            let existing_peers: Vec<String> = mesh
-                                .known_peer_ids()
-                                .iter()
-                                .filter(|pid| pid.to_string() != peer_id)
-                                .map(|pid| pid.to_string())
-                                .collect();
+                            let existing_peers = mesh_member_peers(mesh, &token.mesh_id, &peer_id);
                             Ok(AdmissionResponse::Admitted {
                                 membership_token: token,
                                 existing_peers,
@@ -3102,12 +3111,8 @@ mod remote_impl {
                                 membership_token.admitted_by
                             );
                             mesh.join_iroh_scope(&membership_token.mesh_id, vec![parsed_peer]);
-                            let existing_peers: Vec<String> = mesh
-                                .known_peer_ids()
-                                .iter()
-                                .filter(|pid| pid.to_string() != peer_id)
-                                .map(|pid| pid.to_string())
-                                .collect();
+                            let existing_peers =
+                                mesh_member_peers(mesh, &membership_token.mesh_id, &peer_id);
                             Ok(AdmissionResponse::Readmitted { existing_peers })
                         }
                         Err(e) => {

@@ -85,9 +85,18 @@ pub struct LeaveMeshRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeshLeftInfo {
     pub left: bool,
+    /// The leave is saved, but the mesh runtime did not confirm in time that
+    /// it dropped the mesh's routes and connections: its peers may still be
+    /// listed until they expire.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unconfirmed: bool,
     /// Peers whose saved sharing was removed, with `forget_peers`.
     #[serde(default)]
     pub forgotten_peers: Vec<String>,
+    /// Peers whose saved sharing could not be removed, with `forget_peers`.
+    /// Leaving the same mesh again with `forget_peers` retries them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_peers: Vec<String>,
 }
 
 /// Why `querymt/mesh/join` failed; carried as `reason` in the error data.
@@ -457,7 +466,9 @@ pub async fn leave(
         }
         Ok(MeshLeftInfo {
             left: outcome.left,
+            unconfirmed: outcome.unconfirmed,
             forgotten_peers: outcome.forgotten_peers,
+            failed_peers: outcome.failed_peers,
         })
     }
 
@@ -1212,10 +1223,26 @@ mod tests {
         .unwrap();
         assert!(left.left);
         assert_eq!(left.forgotten_peers, vec![only_a.to_string()]);
+        assert!(left.failed_peers.is_empty());
         assert_eq!(
             store.managed_peers(&host).await.unwrap(),
-            vec![shared],
+            vec![shared.clone()],
             "a machine B still shares keeps its sharing"
         );
+
+        // Leaving again retries only what is left to forget: nothing here.
+        let again = leave(
+            &agent,
+            LeaveMeshRequest {
+                mesh_id: "a:one".into(),
+                forget_peers: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!again.left, "the mesh was already left");
+        assert!(again.forgotten_peers.is_empty());
+        assert!(again.failed_peers.is_empty());
+        assert_eq!(store.managed_peers(&host).await.unwrap(), vec![shared]);
     }
 }

@@ -30,10 +30,12 @@ impl AgentsStore {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        if !rt.is_connected() || rt.mesh_refresh_scheduled {
+        // Pending for this connection only: a reconnect dropped the task of
+        // an older one, and its mark must not hold later refreshes back.
+        if !rt.is_connected() || rt.mesh_refresh_scheduled == Some(rt.generation) {
             return;
         }
-        rt.mesh_refresh_scheduled = true;
+        rt.mesh_refresh_scheduled = Some(rt.generation);
         let (generation, id) = (rt.generation, id.to_string());
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MESH_DEBOUNCE).await;
@@ -41,7 +43,7 @@ impl AgentsStore {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
-                rt.mesh_refresh_scheduled = false;
+                rt.mesh_refresh_scheduled = None;
                 s.refresh_extras(&id, cx);
                 // Peers' sessions are listed: their availability changed.
                 if !s.prefs.remote_node_ids().is_empty() {

@@ -132,7 +132,12 @@ pub(crate) async fn admit_via_invite_on_runtime(
             membership_token,
             existing_peers,
         } => {
-            let known_peers = known_peers_from_strings(mesh, &mesh_id, &existing_peers);
+            let known_peers = known_peers_from_strings(
+                mesh,
+                &mesh_id,
+                &invite.grant.inviter_peer_id,
+                &existing_peers,
+            );
             let admitted_peer_ids = peer_ids_from_strings(&existing_peers);
             crate::agent::remote::admission::persist_admission(
                 mesh_state.clone(),
@@ -145,7 +150,12 @@ pub(crate) async fn admit_via_invite_on_runtime(
             mesh.join_iroh_scope(&mesh_id, admitted_peer_ids);
         }
         AdmissionResponse::Readmitted { existing_peers } => {
-            let known_peers = known_peers_from_strings(mesh, &mesh_id, &existing_peers);
+            let known_peers = known_peers_from_strings(
+                mesh,
+                &mesh_id,
+                &invite.grant.inviter_peer_id,
+                &existing_peers,
+            );
             let admitted_peer_ids = peer_ids_from_strings(&existing_peers);
             crate::agent::remote::admission::persist_admission(
                 mesh_state.clone(),
@@ -176,18 +186,28 @@ fn peer_ids_from_strings(existing_peers: &[String]) -> Vec<libp2p::PeerId> {
         .collect()
 }
 
+/// Dial the peers the inviter named and return them, with the inviter, as
+/// the mesh's known peers. Only those: every other routed peer (LAN, other
+/// meshes) belongs to no membership of this mesh, and saving it here would
+/// make a leave treat it as a peer of this mesh (and forget its sharing).
 fn known_peers_from_strings(
     mesh: &crate::agent::remote::MeshHandle,
     mesh_id: &str,
+    inviter_peer_id: &str,
     existing_peers: &[String],
 ) -> Vec<crate::agent::remote::invite::PeerEntry> {
-    let mut all_peer_strs: Vec<String> = mesh
-        .known_peer_ids()
-        .into_iter()
-        .map(|pid| pid.to_string())
-        .collect();
-    for peer_str in existing_peers {
-        if let Ok(pid) = peer_str.parse() {
+    let local = mesh.peer_id().to_string();
+    let mut peers: Vec<crate::agent::remote::invite::PeerEntry> = Vec::new();
+    for peer_str in
+        std::iter::once(inviter_peer_id).chain(existing_peers.iter().map(String::as_str))
+    {
+        if peer_str == local || peers.iter().any(|p| p.peer_id == peer_str) {
+            continue;
+        }
+        // The inviter is already being dialed for the admission itself.
+        if peer_str != inviter_peer_id
+            && let Ok(pid) = peer_str.parse()
+        {
             mesh.dial_existing_iroh_peer(
                 &pid,
                 MeshScopeId::Iroh {
@@ -195,17 +215,12 @@ fn known_peers_from_strings(
                 },
             );
         }
-        if !all_peer_strs.contains(peer_str) {
-            all_peer_strs.push(peer_str.clone());
-        }
+        peers.push(crate::agent::remote::invite::PeerEntry {
+            peer_id: peer_str.to_string(),
+            addrs: vec![format!("/p2p/{peer_str}")],
+        });
     }
-    all_peer_strs
-        .into_iter()
-        .map(|pid| crate::agent::remote::invite::PeerEntry {
-            peer_id: pid.clone(),
-            addrs: vec![format!("/p2p/{pid}")],
-        })
-        .collect()
+    peers
 }
 
 #[cfg(test)]
@@ -251,6 +266,9 @@ mod tests {
             &mesh.peer_id().to_string(),
         );
         mesh.register_actor(actor.clone(), actor_name.clone()).await;
+        // A machine this node reaches on the LAN, in no membership of the mesh.
+        let lan_peer = libp2p::PeerId::random();
+        mesh.inject_known_peer_for_test(lan_peer);
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
             admit_via_invite_on_runtime(&mut mesh, &invite),
@@ -261,6 +279,13 @@ mod tests {
         assert!(
             selected_store.read().get(&preserved).is_some(),
             "admission must not replace the selected store with the default file"
+        );
+        assert!(
+            !selected_store
+                .read()
+                .mesh_peer_ids(&mesh_id)
+                .contains(&lan_peer.to_string()),
+            "a routed peer outside the mesh is not saved as its peer"
         );
         assert!(
             selected_store

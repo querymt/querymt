@@ -1334,10 +1334,13 @@ pub struct AgentRuntime {
     /// Consecutive automatic reconnect attempts since the last success.
     reconnect_attempt: u32,
     refresh_scheduled: bool,
-    /// A pinned-list refresh after `pinsChanged` is pending.
-    pins_refresh_scheduled: bool,
-    /// A mesh re-read after `mesh/joined` / `peerExpired` is pending.
-    mesh_refresh_scheduled: bool,
+    /// The connection generation a pinned-list refresh after `pinsChanged`
+    /// is pending for. A newer generation dropped that task, so a pending
+    /// mark of an older one blocks nothing.
+    pins_refresh_scheduled: Option<u64>,
+    /// The connection generation a mesh re-read after `mesh/joined`,
+    /// `mesh/left` or `peerExpired` is pending for (see above).
+    mesh_refresh_scheduled: Option<u64>,
     /// Session id -> MCP servers it had to leave out (sign-in notice).
     skipped_mcp: HashMap<String, Vec<mcp_notice::SkippedMcp>>,
     /// Session id -> resume authority for re-attaching its pending questions
