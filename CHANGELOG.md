@@ -216,6 +216,16 @@
     `show` show the provider type, the pin and the providers that run each
     recipe.
 
+- **llama.cpp MoE expert placement and larger-than-RAM models.** New `llama_cpp`
+  keys `cpu_moe` (`-cmoe`), `n_cpu_moe` (`-ncmoe`) and `no_host`
+  (`--no-host`); `cpu_moe` and `n_cpu_moe` are shortcuts for `override_tensor`
+  entries on the expert tensors, and setting both is rejected. The bundled
+  llama.cpp is now b13075, so a model whose experts do not fit in RAM streams
+  them from disk with direct I/O when `moe_cache_mib` is set (Linux and Windows;
+  `LLAMA_MOE_CACHE_DIRECT_IO` forces it on or off). A `moe_cache_mib` that cannot
+  do anything now logs a warning at load. See
+  `docs/docs/core/available-providers.md`.
+
 - **llama.cpp load options.** New `llama_cpp` keys: `load_mode`
   (`auto|none|mmap|mlock|mmap+mlock|dio`), `lazy_mode` (`on|auto|off`),
   `override_tensor` (`"<tensor regex>=<buffer type>"`), `shards` (alias `ple`;
