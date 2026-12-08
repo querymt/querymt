@@ -368,11 +368,10 @@ impl LocalAgentHandle {
         let _ = tokio::time::timeout_at(deadline, state.wait_synced()).await;
         let tip = state.tip();
         if tip > 0 && !state.is_covered(1, tip) {
-            let fetch = crate::agent::remote::event_backfill::RemoteSync::new(
+            let fetch = crate::agent::remote::event_backfill::RemoteSync::with_state(
                 sink.clone(),
+                state.clone(),
                 session_ref.clone(),
-                session_id,
-                &bookmark.node_id,
                 &bookmark.peer_label,
             );
             match tokio::time::timeout_at(deadline, fetch.ensure_covered(1, tip)).await {
@@ -384,11 +383,21 @@ impl LocalAgentHandle {
                 }
             }
         }
-        let history = sink
-            .journal()
-            .load_remote_history(session_id, &bookmark.node_id)
-            .await
-            .map_err(internal)?;
+        // Read under the apply guard and only while `state` is current: a
+        // removal supersedes it under the same guard, so the read and the
+        // state's tip describe the same stored copy.
+        let history = {
+            let _apply = state.lock_apply().await;
+            if state.is_superseded() {
+                return Err(crate::error::AgentError::Internal(
+                    "the local copy of the remote session was replaced while loading".into(),
+                ));
+            }
+            sink.journal()
+                .load_remote_history(session_id, &bookmark.node_id)
+                .await
+                .map_err(internal)?
+        };
         if state.history_denied() {
             return Err(crate::error::AgentError::MeshAccessDenied);
         }

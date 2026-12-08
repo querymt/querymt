@@ -1523,60 +1523,13 @@ impl AgentSessions {
     pub async fn delete(&self, session_id: impl AsRef<str>) -> Result<()> {
         let session_id = session_id.as_ref().to_string();
         let store = self.session_store();
-        // One spawned task owns the whole guarded mutation, so a caller that
-        // stops waiting cannot release the guard early or skip the cleanup.
+        // One spawned task owns the whole guarded delete and its cleanup, so
+        // a caller that stops waiting cannot release the guards early or
+        // skip the cleanup and the notification.
         let agent = self.agent.clone();
-        let task_store = store.clone();
-        let task_session_id = session_id.clone();
-        tokio::spawn(async move {
-            let session_id = task_session_id;
-            // Tear down the session's actor first (best-effort, routed to the
-            // runtime the session is bound to) so no idle actor can start a
-            // run, or recreate the run lease file, once the row is gone. The
-            // guard keeps a concurrent load of this session from registering
-            // a new actor until the row, the lease and the todos are gone; it
-            // does not affect other sessions or session creation.
-            let delete_guard = agent.terminate_for_delete(&session_id).await;
-            // Bookmark, session and journal copy in one transaction under the
-            // remote-sync lock; the cached sync state and the stream of the
-            // removed copy are dropped with it.
-            crate::session::local_copy::remove_stored_copy(
-                agent.config.event_sink.clone(),
-                task_store,
-                session_id.clone(),
-                crate::session::local_copy::StoredCopy::Session,
-            )
-            .await?;
-            agent.config.remove_run_lease_file(&session_id);
-            agent.discard_session_todos(&session_id).await;
-            drop(delete_guard);
-            Ok::<_, crate::session::error::SessionError>(())
-        })
-        .await
-        .map_err(|err| anyhow!("session delete task failed: {err}"))??;
-        if store.supports_session_pins() {
-            crate::control::notifications::emit_session_pins_changed_notification(
-                &self.agent,
-                &session_id,
-            )
-            .await;
-        }
-        self.agent.clear_delegate_model_overrides(&session_id).await;
-        #[cfg(feature = "remote")]
-        {
-            if self
-                .agent
-                .detach_remote_session_attachment(&session_id, true)
-                .await
-                .is_none()
-            {
-                self.agent.registry.lock().await.remove(&session_id);
-            }
-        }
-        #[cfg(not(feature = "remote"))]
-        {
-            self.agent.registry.lock().await.remove(&session_id);
-        }
+        tokio::spawn(async move { agent.delete_session_owned(store, &session_id).await })
+            .await
+            .map_err(|err| anyhow!("session delete task failed: {err}"))??;
         Ok(())
     }
 

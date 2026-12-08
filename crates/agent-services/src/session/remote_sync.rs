@@ -156,13 +156,22 @@ impl RemoteSyncState {
     /// superseded. A removal holds that lock through its commit and
     /// supersedes the state before releasing it, so no append through an old
     /// state can commit after the copy is gone.
-    pub async fn append_current<T>(
-        &self,
-        append: impl std::future::Future<Output = SessionResult<T>>,
+    ///
+    /// The append runs in its own task, holding the lock until it finished:
+    /// a caller that stops waiting cannot release the lock while a write it
+    /// submitted is still running, so a removal always commits after it.
+    pub async fn append_current<T: Send + 'static>(
+        self: &Arc<Self>,
+        append: impl std::future::Future<Output = SessionResult<T>> + Send + 'static,
     ) -> SessionResult<T> {
-        let _apply = self.apply.lock().await;
-        self.ensure_current()?;
-        append.await
+        let state = self.clone();
+        tokio::spawn(async move {
+            let _apply = state.apply.lock().await;
+            state.ensure_current()?;
+            append.await
+        })
+        .await
+        .map_err(|err| SessionError::Other(format!("remote append task failed: {err}")))?
     }
 
     /// Fails when the state was superseded. The caller holds `apply`.
@@ -673,6 +682,34 @@ mod tests {
             &registry.state("s2", "node-a", &journal),
             &other
         ));
+    }
+
+    /// A caller that stops waiting does not release the apply lock while
+    /// its append is still running: a removal taking the lock next commits
+    /// after the append.
+    #[tokio::test]
+    async fn a_cancelled_append_keeps_the_lock_until_it_finished() {
+        let storage = SqliteStorage::connect(":memory:".into()).await.unwrap();
+        let journal = storage.event_journal();
+        let registry = RemoteSyncRegistry::default();
+        let state = registry.state("s1", "node-a", &journal);
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finished = done.clone();
+        let cancelled = tokio::time::timeout(
+            std::time::Duration::from_millis(10),
+            state.append_current(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                finished.store(true, AtomicOrdering::SeqCst);
+                Ok(())
+            }),
+        )
+        .await;
+        assert!(cancelled.is_err(), "the caller stopped waiting");
+        let _lock = registry.lock_session("s1").await;
+        assert!(
+            done.load(AtomicOrdering::SeqCst),
+            "the lock was held until the append finished"
+        );
     }
 
     #[tokio::test]

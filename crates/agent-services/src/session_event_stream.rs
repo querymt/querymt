@@ -83,6 +83,11 @@ impl State {
     }
 
     fn complete(&mut self, seq: i64, slot: Slot, fanout: &EventFanout) {
+        if self.failed {
+            // A failed or closed stream publishes nothing more and holds
+            // nothing: the slot is dropped.
+            return;
+        }
         if self.base.is_none() {
             // Numbers are still relative: hold until `resolve`.
             self.ready.insert(seq, slot);
@@ -124,6 +129,11 @@ struct Shared {
     /// Set when the session was permanently deleted: later writes fail
     /// without touching the journal and nothing more is published.
     closed: AtomicBool,
+    /// Lifecycle gate: the writer holds it from the `closed` check through
+    /// a batch's persistence and publication, and [`SessionEventStream::close_gated`]
+    /// takes it to close the stream. A batch therefore either completes
+    /// before the close or sees it and writes nothing.
+    gate: tokio::sync::Mutex<()>,
 }
 
 /// Messages to a session's writer task, processed strictly in order.
@@ -202,9 +212,40 @@ impl SessionEventStream {
             base_tx,
             failed: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            gate: tokio::sync::Mutex::new(()),
         });
         let (writer, rx) = mpsc::unbounded_channel();
         tokio::spawn(run_writer(shared.clone(), rx));
+        Arc::new(Self { shared, writer })
+    }
+
+    /// A closed stream with no writer task, for a deleted session: every
+    /// write fails without touching the journal and nothing is published.
+    pub(crate) fn closed(
+        session_id: &str,
+        journal: Arc<dyn EventJournal>,
+        fanout: Arc<EventFanout>,
+    ) -> Arc<Self> {
+        let (base_tx, _) = watch::channel(Some(0));
+        let shared = Arc::new(Shared {
+            session_id: session_id.to_string(),
+            journal,
+            fanout,
+            state: Mutex::new(State {
+                base: Some(0),
+                next_seq: 1,
+                next_publish: 1,
+                ready: BTreeMap::new(),
+                failed: true,
+            }),
+            floor: 0,
+            base_tx,
+            failed: AtomicBool::new(false),
+            closed: AtomicBool::new(true),
+            gate: tokio::sync::Mutex::new(()),
+        });
+        // The receiver is dropped: every enqueue fails at once.
+        let (writer, _) = mpsc::unbounded_channel();
         Arc::new(Self { shared, writer })
     }
 
@@ -217,15 +258,27 @@ impl SessionEventStream {
 
     /// Close the stream of a permanently deleted session: every later write
     /// fails without reaching the journal, and nothing more is published.
+    ///
+    /// Does not wait for a batch the writer is persisting; use
+    /// [`Self::close_gated`] before deleting the session's journal.
     pub(crate) fn close(&self) {
         let mut state = self.shared.state.lock();
         self.shared.closed.store(true, AtomicOrdering::SeqCst);
         // As for a failed stream: no ephemeral event is held or published.
+        // `shared.failed` stays unset: a closed stream is not replaced as a
+        // failed one would be, so its later writers keep failing.
         state.failed = true;
         state.ready.clear();
     }
 
-    fn is_closed(&self) -> bool {
+    /// [`Self::close`] once the batch the writer is persisting (if any) has
+    /// been persisted and published. Every later batch writes nothing.
+    pub(crate) async fn close_gated(&self) {
+        let _gate = self.shared.gate.lock().await;
+        self.close();
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
         self.shared.closed.load(AtomicOrdering::SeqCst)
     }
 
@@ -254,7 +307,15 @@ impl SessionEventStream {
     /// to open: its numbers stay relative and are never published.
     pub async fn resolved_tip(&self) -> i64 {
         self.resolved_base().await;
-        if self.is_failed() { 0 } else { self.tip() }
+        if self.is_failed() {
+            0
+        } else if self.is_closed() {
+            // Numbers assigned after the close are discarded, never
+            // published: only what was published can be waited for.
+            self.shared.state.lock().next_publish - 1
+        } else {
+            self.tip()
+        }
     }
 
     /// Last `session_seq` assigned so far (`0` when nothing was emitted).
@@ -294,7 +355,7 @@ impl SessionEventStream {
     /// the tip, or the floor for a failed stream (its numbers were never
     /// resolved, persisted or published).
     pub(crate) fn retired_tip(&self) -> i64 {
-        if self.is_failed() {
+        if self.is_failed() || self.shared.state.lock().base.is_none() {
             self.shared.floor
         } else {
             self.tip()
@@ -354,7 +415,7 @@ impl SessionEventStream {
 
     /// Publish an ephemeral event with the next sequence number.
     pub fn emit_ephemeral(&self, kind: AgentEventKind) {
-        self.emit_ephemeral_numbered(kind);
+        let _ = self.emit_ephemeral_numbered(kind);
     }
 
     /// Like [`Self::emit_ephemeral`], returning the assigned absolute
@@ -363,24 +424,32 @@ impl SessionEventStream {
     /// resolved. Returns `0` (nothing to wait for) when the stream failed to
     /// open: its events are never published.
     pub async fn emit_ephemeral_seq(&self, kind: AgentEventKind) -> i64 {
-        let (seq, absolute) = self.emit_ephemeral_numbered(kind);
+        let Some((seq, absolute)) = self.emit_ephemeral_numbered(kind) else {
+            // Discarded (failed or closed stream): nothing to wait for.
+            return 0;
+        };
         if absolute {
             return seq;
         }
         let base = self.resolved_base().await;
-        if self.is_failed() { 0 } else { seq + base }
+        if self.is_failed() || self.is_closed() {
+            0
+        } else {
+            seq + base
+        }
     }
 
     /// Emits and returns `(seq, absolute)`; `seq` is relative to the base
-    /// when `absolute` is false.
-    fn emit_ephemeral_numbered(&self, kind: AgentEventKind) -> (i64, bool) {
+    /// when `absolute` is false. `None` when the event was discarded because
+    /// the stream failed or was closed.
+    fn emit_ephemeral_numbered(&self, kind: AgentEventKind) -> Option<(i64, bool)> {
         let mut state = self.shared.state.lock();
         let absolute = state.base.is_some();
         let seq = state.next_seq;
         state.next_seq += 1;
         if state.failed {
-            // A failed stream never publishes: do not hold the event.
-            return (seq, false);
+            // A failed or closed stream never publishes: do not hold the event.
+            return None;
         }
         let envelope = EventEnvelope::Ephemeral(EphemeralEvent {
             session_id: self.shared.session_id.clone(),
@@ -395,7 +464,7 @@ impl SessionEventStream {
             Slot::Publish(Box::new((envelope, None))),
             &self.shared.fanout,
         );
-        (seq, absolute)
+        Some((seq, absolute))
     }
 
     fn enqueue(
@@ -456,9 +525,12 @@ impl SessionEventStream {
             }
             state.complete(seq, Slot::Skip, &self.shared.fanout);
             if let Some(reply) = write.reply {
-                let _ = reply.send(Err(SessionError::Other(
-                    "event writer is not running".into(),
-                )));
+                let message = if self.is_closed() {
+                    format!("session {} was deleted", self.shared.session_id)
+                } else {
+                    "event writer is not running".into()
+                };
+                let _ = reply.send(Err(SessionError::Other(message)));
             }
         }
     }
@@ -573,7 +645,11 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
             continue;
         }
 
+        // Held through persistence and publication: a close waits for this
+        // batch, and a batch after the close sees it below.
+        let gate = shared.gate.lock().await;
         if shared.closed.load(AtomicOrdering::SeqCst) {
+            drop(gate);
             // The session was deleted: write nothing that would recreate it.
             for write in queue.drain(..) {
                 if let Some(reply) = write.reply {
@@ -649,6 +725,7 @@ async fn run_writer(shared: Arc<Shared>, mut rx: mpsc::UnboundedReceiver<WriterM
                 }
             }
         }
+        drop(gate);
         // Reply only after publication, so an awaited emit observes its event
         // on the fanout.
         for (reply, result) in outcomes {
@@ -927,6 +1004,55 @@ mod tests {
         assert_eq!(
             storage.verify_content_store().await.unwrap(),
             Vec::<String>::new()
+        );
+    }
+
+    /// A closed stream discards later events: they are not delivery tips,
+    /// and a discarded absolute number is not treated as relative.
+    #[tokio::test]
+    async fn closed_stream_reports_no_discarded_tips() {
+        let (stream, fanout) = make_stream("s-closed").await;
+        let mut rx = fanout.subscribe();
+        stream.emit_persisted(stored(1)).await.unwrap();
+        assert_eq!(stream.resolved_tip().await, 1);
+        stream.close_gated().await;
+
+        assert_eq!(stream.emit_ephemeral_seq(delta(2)).await, 0);
+        stream.emit(delta(3));
+        assert!(stream.emit_persisted(stored(4)).await.is_err());
+        assert_eq!(stream.resolved_tip().await, 1, "only the published event");
+        assert!(!stream.is_failed(), "closed is not failed");
+
+        assert_eq!(rx.recv().await.unwrap().session_seq(), 1);
+        assert!(rx.try_recv().is_err(), "nothing published after the close");
+    }
+
+    /// A batch either persists before `close_gated` returns or writes
+    /// nothing: after the close, nothing reaches the journal.
+    #[tokio::test]
+    async fn close_waits_for_the_batch_being_persisted() {
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let fanout = Arc::new(EventFanout::new());
+        let stream = SessionEventStream::new("s-gate", storage.event_journal(), fanout);
+        stream.resolved_tip().await;
+        for n in 0..50 {
+            stream.emit(stored(n));
+        }
+        stream.close_gated().await;
+        let persisted = storage
+            .load_session_stream("s-gate", None, None)
+            .await
+            .unwrap()
+            .len();
+        stream.flush().await;
+        assert_eq!(
+            storage
+                .load_session_stream("s-gate", None, None)
+                .await
+                .unwrap()
+                .len(),
+            persisted,
+            "no batch was written after the close"
         );
     }
 

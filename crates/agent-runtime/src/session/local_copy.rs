@@ -51,9 +51,16 @@ pub(crate) async fn remove_stored_copy(
                 Ok(bookmark)
             }
             StoredCopy::Session => {
+                // Close the ordered stream first: a batch being persisted
+                // finishes before the delete, and no later local write can
+                // recreate the journal behind it.
+                let closed = event_sink.close_stream_for_delete(&lock).await;
                 // Bookmark, session row and journal copy in one transaction:
                 // a failure removes nothing.
-                store.delete_session_with_remote_copy(&session_id).await?;
+                if let Err(error) = store.delete_session_with_remote_copy(&session_id).await {
+                    event_sink.reopen_after_failed_delete(&closed);
+                    return Err(error);
+                }
                 event_sink.forget_deleted_session(&lock);
                 Ok(RemoteCopyRemoval::Removed)
             }
@@ -177,6 +184,80 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// Local writes queued around the delete never recreate the journal, and
+    /// a new session with the same id writes its first event as number 1.
+    #[tokio::test]
+    async fn queued_local_writes_do_not_recreate_a_deleted_session() {
+        let (storage, sink) = setup().await;
+        let session = storage
+            .create_session(None, None, None, None)
+            .await
+            .unwrap();
+        let id = session.public_id.clone();
+        let stream = sink.session_stream(&id);
+        stream
+            .emit_persisted(AgentEventKind::Cancelled)
+            .await
+            .unwrap();
+        for _ in 0..20 {
+            stream.emit(AgentEventKind::Cancelled);
+        }
+        let store: Arc<dyn SessionStore> = storage.clone();
+        remove_stored_copy(sink.clone(), store, id.clone(), StoredCopy::Session)
+            .await
+            .unwrap();
+        stream.flush().await;
+        assert!(
+            stream
+                .emit_persisted(AgentEventKind::Cancelled)
+                .await
+                .is_err()
+        );
+        assert!(
+            storage
+                .load_session_stream(&id, None, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // A late emitter's lookup is closed until the id is live again.
+        assert!(
+            sink.session_stream(&id)
+                .emit_persisted(AgentEventKind::Cancelled)
+                .await
+                .is_err()
+        );
+        sink.reopen_session(&id);
+        let first = sink
+            .session_stream(&id)
+            .emit_persisted(AgentEventKind::Cancelled)
+            .await
+            .unwrap();
+        assert_eq!(first.session_seq, 1);
+    }
+
+    /// A failed delete leaves the session writable through a fresh stream.
+    #[tokio::test]
+    async fn a_failed_delete_reopens_the_stream() {
+        let (storage, sink) = setup().await;
+        let stream = sink.session_stream("nothing");
+        let store: Arc<dyn SessionStore> = storage.clone();
+        let missing =
+            remove_stored_copy(sink.clone(), store, "nothing".into(), StoredCopy::Session).await;
+        assert!(matches!(missing, Err(SessionError::SessionNotFound(_))));
+        assert!(
+            stream
+                .emit_persisted(AgentEventKind::Cancelled)
+                .await
+                .is_err()
+        );
+        sink.session_stream("nothing")
+            .emit_persisted(AgentEventKind::Cancelled)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

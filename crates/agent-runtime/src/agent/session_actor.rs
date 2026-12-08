@@ -245,6 +245,11 @@ pub struct SessionActor {
     /// no clone of run state can extend it, and so it can be handed over to
     /// the next queued prompt without a gap.
     run_lease: Option<RunLease>,
+    /// Execution tasks of started runs that may still be running. A run's
+    /// task outlives the actor's stop (it is cancelled, not joined), so a
+    /// permanent delete takes these with [`ShutdownForDelete`] and waits for
+    /// them before the journal goes.
+    run_tasks: Vec<tokio::task::JoinHandle<()>>,
     queued_prompts: VecDeque<QueuedPrompt>,
     submit_receipts: VecDeque<SubmitInputReceipt>,
 
@@ -790,6 +795,9 @@ struct QueuedPrompt {
 impl SessionActor {
     /// Create a new SessionActor. Call `kameo::actor::spawn()` to start it.
     pub fn new(config: Arc<AgentConfig>, session_id: String, runtime: Arc<SessionRuntime>) -> Self {
+        // A live session with this id exists again (a same-id session after
+        // a permanent delete): its events go through a fresh stream.
+        config.event_sink.reopen_session(&session_id);
         let tool_config = config.tool_config.clone();
         // Read current default mode from the shared mutex
         let mode = config
@@ -813,6 +821,7 @@ impl SessionActor {
             runtime_revision: 0,
             published_pending_steering: 0,
             run_lease: None,
+            run_tasks: Vec::new(),
             queued_prompts: VecDeque::new(),
             submit_receipts: VecDeque::new(),
             #[cfg(feature = "remote")]
@@ -1114,7 +1123,8 @@ impl SessionActor {
                 mode = %self.mode,
             ),
         };
-        tokio::spawn(
+        self.run_tasks.retain(|task| !task.is_finished());
+        let task = tokio::spawn(
             async move {
                 let run =
                     execute_prompt_guarded(exec, &authority, &config, &session_id, run_id).await;
@@ -1179,6 +1189,7 @@ impl SessionActor {
             }
             .instrument(span),
         );
+        self.run_tasks.push(task);
     }
 
     /// Helper method to extract system prompt from current session config.
@@ -2594,6 +2605,22 @@ impl Message<Shutdown> for SessionActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         ctx.stop();
+    }
+}
+
+impl Message<ShutdownForDelete> for SessionActor {
+    type Reply = RunTasks;
+
+    async fn handle(
+        &mut self,
+        _msg: ShutdownForDelete,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        // `on_stop` cancels the running run; its task is handed to the
+        // caller, which waits for it to end.
+        ctx.stop();
+        self.run_tasks.retain(|task| !task.is_finished());
+        RunTasks(std::mem::take(&mut self.run_tasks))
     }
 }
 

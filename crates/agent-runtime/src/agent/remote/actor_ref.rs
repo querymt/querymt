@@ -1044,6 +1044,48 @@ impl SessionActorRef {
         }
     }
 
+    /// Stop this session actor for a permanent delete and wait until the
+    /// tasks of its runs (cancelled by the stop) have ended, so none of them
+    /// writes an event after the session's journal is deleted. A run task
+    /// still running after `run_wait` is aborted and then awaited. Remote
+    /// references are not stopped here (as [`Self::shutdown`]).
+    pub async fn shutdown_for_delete(&self, run_wait: Duration) -> Result<(), AgentError> {
+        match self {
+            Self::Local(actor_ref) => {
+                let messages::RunTasks(tasks) = actor_ref
+                    .ask(messages::ShutdownForDelete)
+                    .await
+                    .map_err(|e| {
+                        // The actor stopped before handing its run tasks
+                        // over: they cannot be awaited here; the deleted
+                        // session's stream rejects whatever they still emit.
+                        log::warn!("session actor did not hand over its runs for delete: {e}");
+                        AgentError::RemoteActor(e.to_string())
+                    })?;
+                let stopped = actor_ref
+                    .wait_for_shutdown_result()
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| AgentError::RemoteActor(e.to_string()));
+                let deadline = tokio::time::Instant::now() + run_wait;
+                for mut task in tasks {
+                    if tokio::time::timeout_at(deadline, &mut task).await.is_err() {
+                        log::warn!("run task did not end after cancellation; aborting it");
+                        task.abort();
+                        let _ = task.await;
+                    }
+                }
+                stopped
+            }
+
+            #[cfg(feature = "remote")]
+            Self::Remote(_) => {
+                log::warn!("shutdown_for_delete called on remote SessionActorRef — not supported");
+                Ok(())
+            }
+        }
+    }
+
     /// Shutdown this session actor gracefully with a bounded wait for local shutdown.
     pub async fn shutdown_with_timeout(
         &self,

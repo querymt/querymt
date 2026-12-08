@@ -574,6 +574,16 @@ impl RemoteConnectGate {
     }
 }
 
+impl LocalAgentHandle {
+    /// Hold `session_id`'s remote connection gate: no connect, reconnect or
+    /// attachment install of the session runs until the gate drops. A
+    /// permanent delete holds it (after the materialization guard) through
+    /// the delete and the attachment cleanup.
+    pub(crate) async fn lock_remote_connect(&self, session_id: &str) -> RemoteConnectGate {
+        RemoteConnectGate::acquire(&self.remote_connect_gates, session_id).await
+    }
+}
+
 impl Drop for RemoteConnectGate {
     fn drop(&mut self) {
         let mut map = self.map.lock();
@@ -1665,12 +1675,24 @@ impl LocalAgentHandle {
         );
         let commit = async {
             let mut registry = registry.lock().await;
-            registry.install_remote_attachment(prepared, expected_attachment_id)
+            // The attachment's sync state is captured with the commit, before
+            // the registry lock drops: the barrier and the backfill below use
+            // this same state even if a removal replaces the cached one
+            // meanwhile (its writes then fail as superseded). A reattach
+            // after a dismissal still gets a fresh state here.
+            registry
+                .install_remote_attachment(prepared, expected_attachment_id)
+                .map(|old| {
+                    (
+                        old,
+                        backfill_sink.remote_sync(session_id, &bookmark.node_id),
+                    )
+                })
         }
         .instrument(commit_span)
         .await;
-        let old = match commit {
-            Ok(old) => old,
+        let (old, sync_state) = match commit {
+            Ok(committed) => committed,
             Err(boxed) => {
                 let (prepared, conflict) = *boxed;
                 crate::agent::session_registry::abort_prepared_remote_attachment(prepared).await;
@@ -1694,14 +1716,14 @@ impl LocalAgentHandle {
         //
         // The sync is registered before the spawn so a load racing the task
         // start still waits on the barrier (see `RemoteSyncState::wait_synced`).
-        let sync_guard = backfill_sink
-            .remote_sync(session_id, &bookmark.node_id)
-            .begin_sync();
-        let backfill = crate::agent::remote::event_backfill::RemoteSync::new(
+        // The attachment is live: a same-id session deleted earlier may emit
+        // local events again.
+        backfill_sink.reopen_session(session_id);
+        let sync_guard = sync_state.begin_sync();
+        let backfill = crate::agent::remote::event_backfill::RemoteSync::with_state(
             backfill_sink,
+            sync_state,
             session_ref.clone(),
-            session_id,
-            &bookmark.node_id,
             &bookmark.peer_label,
         );
         tokio::spawn(backfill.backfill(attachment_id, sync_cursor, windowed, Some(sync_guard)));
@@ -1756,11 +1778,10 @@ impl LocalAgentHandle {
         let sink = self.config.event_sink.clone();
         let state = sink.remote_sync(session_id, &bookmark.node_id);
         if connected.outcome == RemoteConnectOutcome::Reused {
-            let sync = crate::agent::remote::event_backfill::RemoteSync::new(
+            let sync = crate::agent::remote::event_backfill::RemoteSync::with_state(
                 sink,
+                state.clone(),
                 connected.session_ref.clone(),
-                session_id,
-                &bookmark.node_id,
                 &bookmark.peer_label,
             );
             // `open` sends at least one chunk request, which the owner
