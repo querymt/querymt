@@ -159,7 +159,7 @@ A route of the left mesh itself SHALL NOT count as another way to reach a peer: 
 - **THEN** the peer's sharing is removed and named in `forgotten_peers`
 
 ### Requirement: Admission names only the mesh's members
-An admission answer SHALL name as `existing_peers` only the peers the admitting node knows through that mesh, and a joining node SHALL save as the mesh's peers only those and the inviter: never its other routed peers (LAN, other meshes). Because another node's answer cannot be verified (an older inviter names every peer it knows), a peer this node has ever reached over the LAN SHALL never have its sharing forgotten by a leave, whatever mesh named it. A left mesh SHALL record no further members after its leave: the peers routed in it at the leave are saved with the leave.
+An admission answer SHALL name as `existing_peers` only the peers the admitting node knows through that mesh, and a joining node SHALL save as the mesh's peers only those and the inviter: never its other routed peers (LAN, other meshes). Because another node's answer cannot be verified (an older inviter names every peer it knows), a peer this node has ever reached over the LAN SHALL never have its sharing forgotten by a leave, whatever mesh named it. That record SHALL be kept in memory when its save fails, and saved before any forgetting, so a forgetting resumed after a restart still knows the peer. A left mesh SHALL record no further members after its leave: the peers routed in it at the leave are saved with the leave.
 
 #### Scenario: A LAN peer is not a member
 - **GIVEN** a node that reaches a peer on the LAN and joins mesh A
@@ -184,5 +184,5 @@ A join or leave SHALL run to completion once started, whether or not its caller 
 
 #### Scenario: The save of an accepted admission fails
 - **GIVEN** an inviter that accepted a single-use invite, and a membership save that failed
-- **WHEN** the join is retried with the same invite before the agent restarts, while the accepted admission has not expired
-- **THEN** the membership is saved without a second admission request. An accepted admission that expired before the retry is dropped and the invite is asked again, which a used-up single-use invite refuses; so does any retry after a restart, and a new invite is needed
+- **WHEN** the join is retried with the same invite before the agent restarts, while neither the invite nor the accepted admission has expired
+- **THEN** the membership is saved without a second admission request. When the invite expired before the retry, the retry fails locally as expired, without contacting the inviter; when only the accepted admission expired, it is dropped and the invite is asked again, which a used-up single-use invite refuses; so does any retry after a restart. Each of these needs a new invite

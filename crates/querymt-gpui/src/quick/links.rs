@@ -6,7 +6,8 @@
 //! that arrive before the host exists wait here; none is ever joined by
 //! itself, and none is logged beyond its scheme and path prefix. A link that
 //! finds the signal queue full waits here too: the queue then holds signals,
-//! and the host takes the waiting links with each one it handles.
+//! and each signal the host handles makes room for the oldest waiting link
+//! ([`refill`]), so links reach the host in the order they arrived.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -23,9 +24,9 @@ pub(crate) fn submit(link: String) {
     LINKS.submit(link);
 }
 
-/// The links that found the queue full, for the host to open now.
-pub(crate) fn take_held() -> Vec<String> {
-    LINKS.take_held()
+/// Move waiting links into the signal queue, as room allows.
+pub(crate) fn refill() {
+    LINKS.refill();
 }
 
 /// The host exists: deliver what waited.
@@ -71,13 +72,16 @@ impl LinkQueue {
         send_or_hold(signals, link, &mut self.held());
     }
 
-    /// The links that found the queue full, for the host to open now.
-    pub(crate) fn take_held(&self) -> Vec<String> {
-        if self.sender.get().is_none() {
-            // Before `attach`: they are delivered by it.
-            return Vec::new();
+    /// Move waiting links into the signal queue, oldest first, without
+    /// blocking: the host calls it after each signal it takes, so the links
+    /// go behind those already queued and keep their order. What the queue
+    /// has no room for keeps waiting. Before `attach` it does nothing: the
+    /// links are delivered by it.
+    pub(crate) fn refill(&self) {
+        let mut held = self.held();
+        if let Some(signals) = self.sender.get() {
+            deliver(signals, &mut held);
         }
-        std::mem::take(&mut *self.held())
     }
 
     /// The host exists: deliver what waited.
@@ -188,19 +192,50 @@ mod tests {
     }
 
     /// Links before the host wait, are delivered in order once it attaches,
-    /// and one that then finds the queue full is taken by the host.
+    /// and one that then finds the queue full goes in with the next refill.
     #[test]
     fn links_wait_for_the_host_and_keep_their_order() {
         let links = LinkQueue::new();
         links.submit("qmt://mesh/join/A".into());
         links.submit("qmt://mesh/join/B".into());
-        assert!(links.take_held().is_empty(), "delivered by attach");
+        links.refill();
+        assert_eq!(links.held().len(), 2, "delivered by attach");
         let (signals, requests) = async_channel::bounded(1);
         links.attach(signals);
         assert!(
             matches!(requests.try_recv(), Ok(Signal::Join(link)) if link == "qmt://mesh/join/A")
         );
-        assert_eq!(links.take_held(), vec!["qmt://mesh/join/B".to_owned()]);
+        links.refill();
+        assert!(
+            matches!(requests.try_recv(), Ok(Signal::Join(link)) if link == "qmt://mesh/join/B")
+        );
+        assert!(links.held().is_empty());
+    }
+
+    /// A waiting link goes behind the links still queued: each signal the
+    /// host takes makes room for it, and it is never opened before them.
+    #[test]
+    fn a_waiting_link_comes_after_the_queued_ones() {
+        let links = LinkQueue::new();
+        let (signals, requests) = async_channel::bounded(2);
+        links.attach(signals.clone());
+        signals.try_send(Signal::TogglePanel).unwrap();
+        links.submit("qmt://mesh/join/A".into());
+        links.submit("qmt://mesh/join/B".into());
+        assert_eq!(links.held().clone(), vec!["qmt://mesh/join/B".to_owned()]);
+
+        // The host takes a signal, then refills.
+        assert!(matches!(requests.try_recv(), Ok(Signal::TogglePanel)));
+        links.refill();
+        assert!(
+            matches!(requests.try_recv(), Ok(Signal::Join(link)) if link == "qmt://mesh/join/A"),
+            "the queued link first"
+        );
+        links.refill();
+        assert!(
+            matches!(requests.try_recv(), Ok(Signal::Join(link)) if link == "qmt://mesh/join/B")
+        );
+        assert!(links.held().is_empty());
     }
 
     #[test]

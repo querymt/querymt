@@ -224,6 +224,9 @@ pub struct MeshStateStore {
     usage_changes: broadcast::Sender<PeerGrantKey>,
     /// Accepted admissions whose save failed, by mesh ID (never saved).
     pending_admissions: HashMap<String, PendingAdmission>,
+    /// A LAN peer is held in memory but its save failed; the next save of
+    /// anything writes it (see [`Self::record_lan_peer`]).
+    lan_peers_unsaved: std::sync::atomic::AtomicBool,
 }
 
 impl MeshStateStore {
@@ -242,6 +245,7 @@ impl MeshStateStore {
             peer_changes: Mutex::default(),
             usage_changes: broadcast::channel(64).0,
             pending_admissions: HashMap::new(),
+            lan_peers_unsaved: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -582,17 +586,32 @@ impl MeshStateStore {
         self.state.lan_peers.contains(peer_id)
     }
 
-    /// Record that this node reached `peer_id` over the LAN transport. Saves
-    /// only a new peer; `Ok(false)` when it was recorded already.
+    /// Record that this node reached `peer_id` over the LAN transport;
+    /// `Ok(false)` when it was recorded and saved already.
+    ///
+    /// A LAN observation only ever protects a peer's sharing, so it is kept
+    /// in memory even when its save fails, and that save is retried: by the
+    /// next call for any LAN peer, by any other save (each writes the whole
+    /// state), and before forgetting ([`Self::set_forget_pending`]).
     pub fn record_lan_peer(&mut self, peer_id: &str) -> Result<bool, InviteError> {
-        if !self.state.lan_peers.insert(peer_id.to_string()) {
+        use std::sync::atomic::Ordering;
+
+        let added = self.state.lan_peers.insert(peer_id.to_string());
+        if !added && !self.lan_peers_unsaved.load(Ordering::SeqCst) {
             return Ok(false);
         }
-        if let Err(error) = self.save() {
-            self.state.lan_peers.remove(peer_id);
-            return Err(error);
-        }
-        Ok(true)
+        self.lan_peers_unsaved.store(true, Ordering::SeqCst);
+        self.save()?;
+        Ok(added)
+    }
+
+    /// Whether [`Self::record_lan_peer`] has anything to do for `peer_id`:
+    /// it is not recorded yet, or a LAN record still waits for its save.
+    pub fn needs_lan_record(&self, peer_id: &str) -> bool {
+        !self.is_lan_peer(peer_id)
+            || self
+                .lan_peers_unsaved
+                .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn remove_known_peer(&mut self, mesh_id: &str, peer_id: &str) -> Result<bool, InviteError> {
@@ -686,12 +705,22 @@ impl MeshStateStore {
     /// Record whether the sharing of left mesh `mesh_id`'s members is still
     /// to be forgotten. Saves only on a change; an active mesh is never
     /// marked.
+    ///
+    /// Marking also saves a LAN record that still waits for its save, so a
+    /// forgetting resumed after a restart still knows that peer.
     pub fn set_forget_pending(&mut self, mesh_id: &str, pending: bool) -> Result<(), InviteError> {
         let Some(entry) = self.state.meshes.get_mut(mesh_id) else {
             return Ok(());
         };
         let pending = pending && entry.status != MeshStatus::Active;
         if entry.forget_pending == pending {
+            if pending
+                && self
+                    .lan_peers_unsaved
+                    .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return self.save();
+            }
             return Ok(());
         }
         let previous = Some(entry.clone());
@@ -825,6 +854,11 @@ impl MeshStateStore {
             temp.persist(path)?;
             Ok(())
         })();
+        if result.is_ok() {
+            // The whole state was written, the LAN records with it.
+            self.lan_peers_unsaved
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         result
             .map_err(|e| InviteError::StoreError(format!("failed to save {}: {e}", path.display())))
     }
@@ -1814,6 +1848,57 @@ mod tests {
         let reloaded = MeshStateStore::load_or_create(&path).unwrap();
         assert!(reloaded.is_lan_peer("named-lan"));
         assert!(!reloaded.is_forgettable_left_mesh_peer("named-lan"));
+    }
+
+    /// A LAN record whose save fails stays in memory (the peer stays
+    /// protected) and is saved by the next save; marking a forgetting saves
+    /// it even when the mark itself is unchanged.
+    #[test]
+    fn a_lan_record_whose_save_failed_is_kept_and_saved_later() {
+        let dir = tempdir().unwrap();
+        let parent = dir.path().join("state");
+        std::fs::create_dir(&parent).unwrap();
+        let path = parent.join("mesh_state.json");
+        let mut store = MeshStateStore::new_with(MeshState::default(), Some(path.clone()));
+        let mesh_id = "inviter-a:a";
+        store
+            .upsert_joined_mesh(
+                sample_token(mesh_id, "me", "invite-a"),
+                None,
+                vec![sample_peer("lan", "/p2p/lan")],
+            )
+            .unwrap();
+        assert!(
+            store
+                .mark_left_forgetting(mesh_id, true, Vec::new())
+                .unwrap()
+        );
+        // Saves fail: a file takes the state directory's place.
+        let block = || {
+            std::fs::remove_dir_all(&parent).unwrap();
+            std::fs::write(&parent, b"").unwrap();
+        };
+        let unblock = || {
+            std::fs::remove_file(&parent).unwrap();
+            std::fs::create_dir(&parent).unwrap();
+        };
+
+        block();
+        assert!(store.record_lan_peer("lan").is_err());
+        assert!(store.is_lan_peer("lan"), "kept in memory");
+        assert!(!store.is_forgettable_left_mesh_peer("lan"));
+        assert!(store.needs_lan_record("lan"), "its save is retried");
+        assert!(
+            store.set_forget_pending(mesh_id, true).is_err(),
+            "the unchanged mark still saves it"
+        );
+
+        unblock();
+        store.set_forget_pending(mesh_id, true).unwrap();
+        assert!(!store.needs_lan_record("lan"));
+        let reloaded = MeshStateStore::load_or_create(&path).unwrap();
+        assert!(reloaded.is_lan_peer("lan"));
+        assert_eq!(reloaded.forget_pending_mesh_ids(), [mesh_id]);
     }
 
     #[test]

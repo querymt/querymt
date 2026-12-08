@@ -235,8 +235,10 @@ pub(crate) fn refresh_mesh_state_known_peers(
 }
 
 /// Save that `peer_id` was reached over the LAN transport (see
-/// [`MeshStateStore::is_lan_peer`]), without blocking the swarm; a peer
-/// recorded already costs a read.
+/// [`MeshStateStore::is_lan_peer`]), without blocking the swarm: the store
+/// is only tried here (its writers hold it while they save), and the record
+/// is made on a blocking thread. While the connection lasts, its LAN route
+/// already keeps the peer from being forgotten.
 pub(crate) fn record_lan_peer(
     mesh_state_store: &Option<Arc<RwLock<MeshStateStore>>>,
     peer_id: PeerId,
@@ -245,7 +247,10 @@ pub(crate) fn record_lan_peer(
         return;
     };
     let peer = peer_id.to_string();
-    if ms.read().is_lan_peer(&peer) {
+    if ms
+        .try_read()
+        .is_some_and(|store| !store.needs_lan_record(&peer))
+    {
         return;
     }
     let ms = Arc::clone(ms);

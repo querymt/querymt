@@ -259,10 +259,9 @@ impl QuickHost {
             #[cfg(not(target_os = "linux"))]
             Signal::PortalBound { .. } => {}
         }
-        // Links that found the queue full wait for the next signal handled.
-        for link in links::take_held() {
-            self.open_link(&link, cx);
-        }
+        // Taking this signal made room: links that found the queue full go
+        // in behind the signals already queued, so they keep their order.
+        links::refill();
     }
 
     /// Make the app match the quick panel settings: the shortcut and the

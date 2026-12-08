@@ -79,8 +79,9 @@ and can be dragged; its position is remembered per display in `Prefs.quick.posit
   (`links::submit` / `attach`); a link that finds the bounded signal queue full is kept there
   too (`send_or_hold`, after the links already waiting, so they keep their order; one
   forwarded over the instance socket goes through `LinkQueue::forward`), and
-  `QuickHost::on_signal` opens the kept links (`links::take_held`)
-  after each signal it handles, so none is dropped and the UI thread never blocks. The
+  `QuickHost::on_signal` moves the kept links into the queue (`links::refill`) after each
+  signal it takes, behind the signals already queued, so none is dropped, none jumps ahead
+  of an older link, and the UI thread never blocks. The
   waiting links live in one `LinkQueue` value (`links::LINKS` for the app); tests make their
   own, so they never share it. With no
   agent connected yet the store queues it in `waiting_links` until one is; the dialog then
