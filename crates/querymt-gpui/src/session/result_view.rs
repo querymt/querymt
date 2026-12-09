@@ -54,8 +54,9 @@ pub struct ShellView {
     pub preview: Option<String>,
     /// What the result says besides the output, shown below it: the
     /// envelope's `note` (a timeout) and the text after the envelope (the
-    /// agent's truncation notice, which names the full-output file or the
-    /// error saving it).
+    /// agent's truncation notice). The notice names the full-output file
+    /// when one was saved, or the error saving it; with discarded overflow
+    /// storage it names neither and the full output is not recoverable.
     pub notes: Vec<String>,
 }
 

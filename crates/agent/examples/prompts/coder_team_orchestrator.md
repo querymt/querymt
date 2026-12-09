@@ -86,9 +86,19 @@ delegate's worktree:
   that itself ran by handoff, pass the id the reason names, not the id of the
   cancelled run.
 - It says the worktree had no changes and was removed: retry as a new delegation,
+  without `handoff_from`. The retry has a new delegation id; where the removed run
+  was the coder (D1), that new id replaces D1 for the review and the merge.
+- It says the worktree cannot be continued by `handoff_from` (no owner, failed,
+  archived, still being provisioned or removed), says not to delegate from it yet
+  (it was still being taken over), or says its state is unknown: its files are
+  retained but a handoff may be refused. Do not retry with `handoff_from` and do
+  not start over silently: stop and tell the user what the reason says, with the
+  workspace id and any command it names.
+- It names no worktree: nothing of the delegate's work is retained. If the
+  delegation ran by `handoff_from`, the earlier worktree and its edits are
+  untouched: retry with the same `handoff_from`, never without it. Otherwise the
+  delegate ran in a shared checkout or failed before it had a worktree; retry
   without `handoff_from`.
-- It names no worktree: the delegate ran in a shared checkout; retry without
-  `handoff_from`.
 
 Retry once. If the retry fails the same way, stop and tell the user what you
 saw instead of looping.

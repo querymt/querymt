@@ -442,15 +442,22 @@ pub struct RemoveOutcome {
     pub announcement: Option<Announcement>,
 }
 
-/// What a removal requires of the workspace's content beyond what removal
-/// itself preserves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a removal requires of the workspace beyond what removal itself
+/// preserves.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum RemovalGuard {
     /// Removal's own checks: content a retained result preserves may go.
     None,
-    /// Nothing at all: checked under the exclusive lease, before archiving
+    /// A `Ready` workspace owned by exactly `owner` (`None`: by nobody) that
+    /// holds nothing, checked under the exclusive lease and before archiving.
+    /// Stopping the owner, taking the lease and reading the content wait at
+    /// most until `deadline`; once the workspace starts to change, the removal
+    /// runs to its end
     /// ([`WorktreeOps::remove_if_unchanged`]).
-    Unchanged,
+    Unchanged {
+        owner: Option<String>,
+        deadline: tokio::time::Instant,
+    },
 }
 
 /// Result of [`WorktreeOps::archive_announced`].
@@ -1972,21 +1979,33 @@ impl WorktreeOps {
         }
     }
 
-    /// [`Self::remove`] with `archive`, of a workspace that must hold
-    /// nothing: no uncommitted, untracked or ignored file and no commit
-    /// beyond its baseline.
+    /// [`Self::remove`] with `archive`, of a `Ready` workspace that must be
+    /// owned by `expected_owner` (`None`: by nobody) and hold nothing: it is
+    /// checked out at its recorded baseline commit, and has no uncommitted,
+    /// untracked or ignored file.
     ///
-    /// The check is repeated after the owner is stopped, under the exclusive
-    /// activity lease and before anything changes: an owner that was still
-    /// writing when a caller looked cannot have the workspace archived.
+    /// The owner is checked before it is stopped, and the content after, under
+    /// the exclusive activity lease and before anything changes: an owner that
+    /// was still writing when a caller looked cannot have the workspace
+    /// archived, and a workspace another session owns now is not touched.
+    ///
+    /// Stopping the owner, taking the lease and inspecting the content wait at
+    /// most until `deadline`. Once the workspace starts to change (archive,
+    /// removal) the operation runs to its end, so the deadline never leaves it
+    /// half done.
     ///
     /// # Errors
-    /// `workspace_changed` when the workspace holds anything (it is left as
-    /// it was, `Ready` included), and the errors of [`Self::remove`].
+    /// `not_owner` or `workspace_not_ready` before anything is stopped,
+    /// `owner_active` when the deadline passed while waiting for the owner or
+    /// the lease, `inspection_timeout` when it passed while the content was
+    /// read, `workspace_changed` when the workspace holds anything (it is left
+    /// as it was, `Ready` included), and the errors of [`Self::remove`].
     pub async fn remove_if_unchanged(
         &self,
         host: &dyn OwnerHost,
         target: &WorkspaceTarget,
+        expected_owner: Option<&str>,
+        deadline: tokio::time::Instant,
     ) -> Result<WorktreeRemoveResponse, WorktreeOpError> {
         let mut announcement = None;
         self.remove_inner(
@@ -1995,7 +2014,10 @@ impl WorktreeOps {
             true,
             None,
             None,
-            RemovalGuard::Unchanged,
+            RemovalGuard::Unchanged {
+                owner: expected_owner.map(str::to_owned),
+                deadline,
+            },
             &mut announcement,
         )
         .await
@@ -2037,16 +2059,60 @@ impl WorktreeOps {
             ));
         }
 
-        let (mut current, lease) = if needs_archive {
-            self.quiesce(host, record.clone()).await?
-        } else {
-            let lease = self.acquire_exclusive_activity(&record).await?;
-            (self.lookup(record.id.as_str()).await?, lease)
+        if let RemovalGuard::Unchanged { owner, .. } = &guard {
+            // Before anything is stopped: this removal is of one attempt's
+            // worktree, and a workspace that another session owns now (a
+            // handoff since) is not that attempt's to remove.
+            ensure_owned_and_ready(&record, owner.as_deref())?;
+        }
+        let acquire = async {
+            if needs_archive {
+                self.quiesce(host, record.clone()).await
+            } else {
+                let lease = self.acquire_exclusive_activity(&record).await?;
+                Ok((self.lookup(record.id.as_str()).await?, lease))
+            }
         };
-        if guard == RemovalGuard::Unchanged {
+        let (mut current, lease) = match &guard {
+            // Nothing has changed while the owner is stopped and the lease is
+            // awaited, so the wait can be cut off at the caller's deadline.
+            RemovalGuard::Unchanged { deadline, .. } => {
+                match tokio::time::timeout_at(*deadline, acquire).await {
+                    Ok(acquired) => acquired?,
+                    Err(_) => {
+                        return Err(WorktreeOpError::rejected(
+                            "owner_active",
+                            format!("workspace {} was still in use at the deadline", record.id),
+                        ));
+                    }
+                }
+            }
+            RemovalGuard::None => acquire.await?,
+        };
+        if let RemovalGuard::Unchanged { owner, deadline } = &guard {
+            // The same again under the lease, on the record as it is now: an
+            // owner bound or a lifecycle changed while the lease was awaited
+            // is seen before anything changes.
+            ensure_owned_and_ready(&current, owner.as_deref())?;
             // Nothing can write in the checkout now: what is seen here is
-            // what the removal would discard.
-            let status = self.service.manager().status(&current).await?;
+            // what the removal would discard. Reading it changes nothing
+            // either, so it is cut off at the deadline too.
+            let status =
+                match tokio::time::timeout_at(*deadline, self.service.manager().status(&current))
+                    .await
+                {
+                    Ok(status) => status?,
+                    Err(_) => {
+                        return Err(WorktreeOpError::rejected(
+                            "inspection_timeout",
+                            format!(
+                                "workspace {} could not be inspected before the deadline; it \
+                                 is kept as it was",
+                                current.id
+                            ),
+                        ));
+                    }
+                };
             if !status.is_unchanged() {
                 return Err(WorktreeOpError::rejected(
                     "workspace_changed",
@@ -2136,6 +2202,30 @@ impl WorktreeOps {
             )),
         }
     }
+}
+
+/// The precondition of [`WorktreeOps::remove_if_unchanged`] on a workspace
+/// record: `Ready` and owned by exactly `owner` (`None`: by nobody).
+fn ensure_owned_and_ready(
+    record: &WorkspaceRecord,
+    owner: Option<&str>,
+) -> Result<(), WorktreeOpError> {
+    if record.ownership.owner_session_id.as_deref() != owner {
+        return Err(WorktreeOpError::rejected(
+            "not_owner",
+            format!(
+                "workspace {} is not owned by the session this removal is for",
+                record.id
+            ),
+        ));
+    }
+    if record.lifecycle != WorkspaceLifecycle::Ready {
+        return Err(WorktreeOpError::rejected(
+            "workspace_not_ready",
+            format!("workspace {} is {}", record.id, record.lifecycle),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

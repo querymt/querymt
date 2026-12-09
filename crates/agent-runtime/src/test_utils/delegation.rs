@@ -94,6 +94,14 @@ pub enum DelegateBehavior {
     /// created (and owns its workspace) but its finalization fails after the
     /// actor started.
     SessionStartHookFails,
+    /// The delegate's session-start hook creates `entered` and then waits
+    /// until `release` exists: the delegate's session creation (which owns
+    /// its workspace by then) stays open for as long as the test wants. The
+    /// delegate then completes.
+    SessionStartGate {
+        entered: std::path::PathBuf,
+        release: std::path::PathBuf,
+    },
     /// Delegate hits ContextThreshold, auto-compaction runs and succeeds, then
     /// the delegate resumes and completes normally. Verifies that the delegation
     /// orchestrator sees `EndTurn` (success) when compaction recovers the session.
@@ -206,6 +214,33 @@ impl querymt::plugin::LLMProviderFactory for ToolUpdatesFactory {
     }
 }
 
+/// A hook command that creates `entered` when it starts and returns `{}`
+/// once `release` exists, with the environment that names both. The paths
+/// travel in the environment, never in the command text, so no character of
+/// theirs can break the shell quoting.
+pub(crate) fn file_gate_command(
+    entered: &std::path::Path,
+    release: &std::path::Path,
+) -> (String, std::collections::BTreeMap<String, String>) {
+    (
+        r#"touch "$QMT_GATE_ENTERED"; while [ ! -f "$QMT_GATE_RELEASE" ]; do sleep 0.05; done; printf '{}'"#
+            .to_string(),
+        [
+            ("QMT_GATE_ENTERED", entered),
+            ("QMT_GATE_RELEASE", release),
+        ]
+        .into_iter()
+        .map(|(name, path)| (name.to_string(), path.display().to_string()))
+        .collect(),
+    )
+}
+
+/// The provider lock a [`TestHarness::new_with_watchdog_and_profile`] parent
+/// is bound with.
+pub const LOCKED_PROFILE_FINGERPRINT: &str = "profile-fingerprint";
+pub const LOCKED_PROFILE_LOCK_DIGEST: &str = "provider-lock";
+pub const LOCKED_PROFILE_LOCKS_JSON: &str = "{\"mock\":{}}";
+
 /// One member of a workspace harness: id, behaviour and an optional MCP
 /// attachment source.
 pub type HarnessMember = (
@@ -303,6 +338,30 @@ impl TestHarness {
             workspace,
             None,
             Some((settings, wait_timeout)),
+            None,
+        )
+        .await
+    }
+
+    /// [`Self::new_with_watchdog`] whose orchestrator serves `profile_id` and
+    /// whose parent session is bound to it with a provider lock
+    /// ([`LOCKED_PROFILE_FINGERPRINT`], [`LOCKED_PROFILE_LOCK_DIGEST`],
+    /// [`LOCKED_PROFILE_LOCKS_JSON`]).
+    pub async fn new_with_watchdog_and_profile(
+        members: Vec<HarnessMember>,
+        workspace: bool,
+        settings: crate::config::DelegationSettings,
+        wait_timeout: Option<std::time::Duration>,
+        profile_id: &str,
+    ) -> Self {
+        Self::build_with(
+            vec![],
+            members,
+            None,
+            workspace,
+            None,
+            Some((settings, wait_timeout)),
+            Some(profile_id.to_owned()),
         )
         .await
     }
@@ -321,6 +380,7 @@ impl TestHarness {
             with_workspace,
             hooks,
             None,
+            None,
         )
         .await
     }
@@ -335,6 +395,7 @@ impl TestHarness {
             crate::config::DelegationSettings,
             Option<std::time::Duration>,
         )>,
+        profile_id: Option<String>,
     ) -> Self {
         let provider = Arc::new(Mutex::new(MockLlmProvider::new()));
         let shared_provider = SharedLlmProvider {
@@ -396,6 +457,19 @@ impl TestHarness {
             .await
             .expect("create parent session");
         let session_id = context.session().public_id.clone();
+        if let Some(profile_id) = &profile_id {
+            store
+                .set_session_runtime_binding(
+                    &session_id,
+                    profile_id,
+                    None,
+                    Some(LOCKED_PROFILE_FINGERPRINT),
+                    Some(LOCKED_PROFILE_LOCK_DIGEST),
+                    Some(LOCKED_PROFILE_LOCKS_JSON),
+                )
+                .await
+                .expect("bind the parent to its profile");
+        }
 
         // Seed any initial history into the real store.
         for msg in &history {
@@ -463,6 +537,9 @@ impl TestHarness {
             .with_delegate_model_overrides(config.delegate_model_overrides.clone());
         if let Some(wait_timeout) = wait_timeout {
             orchestrator = orchestrator.with_wait_timeout(wait_timeout);
+        }
+        if let Some(profile_id) = profile_id {
+            orchestrator = orchestrator.with_profile_id(profile_id);
         }
         if let Some(service) = &workspace_service {
             orchestrator = orchestrator.with_workspace_service(service.clone());
@@ -697,7 +774,9 @@ pub async fn build_delegate_handle_in(
     {
         let mut mock = delegate_provider.lock().await;
         match &behavior {
-            DelegateBehavior::AlwaysOk | DelegateBehavior::SessionStartHookFails => {
+            DelegateBehavior::AlwaysOk
+            | DelegateBehavior::SessionStartHookFails
+            | DelegateBehavior::SessionStartGate { .. } => {
                 mock.expect_chat()
                     .times(0..)
                     .returning(|_| Ok(MockChatResponse::text_only("Task complete").into()));
@@ -874,7 +953,19 @@ pub async fn build_delegate_handle_in(
         builder = builder.with_middleware(always_stop());
     }
 
-    if matches!(behavior, DelegateBehavior::SessionStartHookFails) {
+    let session_start_hook = match &behavior {
+        DelegateBehavior::SessionStartHookFails => Some((
+            "echo 'injected session start failure' >&2; exit 1".to_string(),
+            Default::default(),
+            5,
+        )),
+        DelegateBehavior::SessionStartGate { entered, release } => {
+            let (command, env) = file_gate_command(entered, release);
+            Some((command, env, 60))
+        }
+        _ => None,
+    };
+    if let Some((command, env, timeout_sec)) = session_start_hook {
         use crate::hooks::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
         let hooks = crate::hooks::Hooks::new(HooksConfig {
             enabled: true,
@@ -884,11 +975,11 @@ pub async fn build_delegate_handle_in(
                 hooks: vec![HookHandlerConfig::Command(
                     crate::hooks::HookCommandConfig {
                         id: None,
-                        command: "echo 'injected session start failure' >&2; exit 1".into(),
-                        timeout_sec: Some(5),
+                        command,
+                        timeout_sec: Some(timeout_sec),
                         status_message: None,
                         additional_context_limit: None,
-                        env: Default::default(),
+                        env,
                     },
                 )],
             }],

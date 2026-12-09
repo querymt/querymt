@@ -39,9 +39,9 @@
     },
     "row:crates/querymt-gpui/src/session/result_view.rs": {
       "dependencies": {
-        "crates/querymt-gpui/src/session/result_view.rs": "sha256-v1:b27552dc242f4af12916a5c2ba3bf8cb1f86d1bcc9e5fec670d11e52c58c8681"
+        "crates/querymt-gpui/src/session/result_view.rs": "sha256-v1:ae121b00393f96da1ba01735c16768462712977a9f5e6bac847ede53c7c818d3"
       },
-      "text": "sha256-v1:d3f40ba28a3658066f9c56c440c9bc3fb11b8673ffe9aa9601af9b9588acba33"
+      "text": "sha256-v1:41cfa5bb4bd6b3058918ad7ce9b7b7a4616df2c08a5450468c20ed42043bb702"
     },
     "row:crates/querymt-gpui/src/session/view.rs": {
       "dependencies": {
@@ -86,7 +86,7 @@
         "crates/querymt-gpui/src/store.rs#AgentsStore::open": "symbol-v1:7ab2dd751ae6c36c",
         "crates/querymt-gpui/src/store/mcp_session.rs#AgentsStore::after_load_mcp": "symbol-v1:1627795ee27b815d"
       },
-      "text": "sha256-v1:b5252b0509f0854b4131a6901d565ce9971af235442789890d592c5929a88a9f"
+      "text": "sha256-v1:1c65f2be908416c68e21182ff78754dd964bfb159bfb9f12dcc25591db2f7d94"
     },
     "section:[\"Open sessions, the session core and the transcript projection\",\"From agent inputs to rows\"]": {
       "dependencies": {

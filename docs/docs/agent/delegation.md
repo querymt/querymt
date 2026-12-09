@@ -648,7 +648,8 @@ running: it waits for it, then hands the result to the model.
 While a delegate runs, the runtime watches its session. Every event it emits
 (streamed output, tool calls, tool progress) restarts a clock of
 `wait_timeout_secs`. When the delegate stays silent for that long, the
-delegation is cancelled (status `cancelled`, an isolated worktree is kept) and
+delegation is cancelled (status `cancelled`; what becomes of an isolated
+worktree is in the `reason`, see below) and
 the `delegation_cancelled` event carries a `reason`, for example
 `no delegate activity for 600s (wait_timeout_secs = 600); last event snapshot_start 600s ago`.
 The parent's wait message includes it. The last event named is whatever the
@@ -665,13 +666,23 @@ the tool runs.
 - A tool call that is silent for longer than the limit is cancelled too. The
   built-in `shell` tool reports progress while a command runs, so a long quiet
   command (a build, a test run) does not count as silent; it is bounded by its
-  own `timeout_secs` instead (see [Shell Tool](configuration.md#shell-tool)). Raise `wait_timeout_secs` if
-  an MCP tool of yours stays silent for longer. `0` turns the watchdog off.
-- The `reason` also says what became of an isolated delegate's worktree. A
-  worktree with changes is kept, and the reason names the delegation to pass
-  as `handoff_from` to continue in it. A fresh worktree the delegate never
-  changed is removed, and the reason says a retry starts from a new one. A
-  worktree taken over by `handoff_from` is never removed.
+  own `timeout_secs` instead (see [Shell Tool](configuration.md#shell-tool)). The
+  shell tool reports progress every 10 seconds, so keep `wait_timeout_secs`
+  clearly above that (a few multiples of it at least): a limit at or just above
+  10 seconds can cancel a delegate before its first progress report. Raise
+  `wait_timeout_secs` if an MCP tool of yours stays silent for longer. `0` turns
+  the watchdog off.
+- The `reason` also says what became of an isolated delegate's worktree, read
+  when the delegation ends. A worktree with changes, or one the cleanup could
+  not remove, is kept, and when it can be continued the reason names the
+  delegation to pass as `handoff_from`; otherwise (archived, failed, still being
+  provisioned or removed, without an owner, its checkout directory gone, or not
+  readable) it says why a handoff is not possible and names the workspace id. A fresh worktree the
+  delegate never changed (at its baseline, nothing uncommitted, untracked or
+  ignored) is removed if the cleanup succeeds within `cancel_grace_secs` of the
+  delegation being stopped (the time it takes to stop the delegate counts), and
+  the reason then says a retry starts from a new one. A worktree taken over by
+  `handoff_from` is never removed.
 - A delegate that keeps emitting events is never cancelled by the watchdog.
 
 ### Parallel Delegations

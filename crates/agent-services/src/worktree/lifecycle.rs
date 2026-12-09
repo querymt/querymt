@@ -60,6 +60,10 @@ pub struct WorkspaceStatus {
     pub ignored: Vec<String>,
     /// Commits on the managed branch beyond the recorded baseline.
     pub unique_commit_count: u64,
+    /// Whether the managed branch tip and the checkout's HEAD were both read
+    /// and are exactly the recorded baseline commit. `false` when any of
+    /// them is missing: a count of zero commits is not proof of this.
+    pub at_baseline: bool,
 }
 
 impl WorkspaceStatus {
@@ -73,10 +77,15 @@ impl WorkspaceStatus {
         self.uncommitted.is_empty() && self.untracked.is_empty() && self.ignored.is_empty()
     }
 
-    /// Whether the checkout holds nothing beyond its baseline: no
-    /// uncommitted, untracked or ignored file and no commit of its own.
+    /// Whether the checkout holds nothing beyond its baseline: it exists, is
+    /// positively at the recorded baseline commit, and has no uncommitted,
+    /// untracked or ignored file. Anything that could not be observed (a
+    /// missing checkout, branch or baseline) is not "unchanged".
     pub fn is_unchanged(&self) -> bool {
-        self.is_clean_for_removal() && self.unique_commit_count == 0
+        self.checkout_exists
+            && self.at_baseline
+            && self.unique_commit_count == 0
+            && self.is_clean_for_removal()
     }
 }
 
@@ -736,6 +745,7 @@ impl WorkspaceManager {
             untracked: Vec::new(),
             ignored: Vec::new(),
             unique_commit_count: 0,
+            at_baseline: false,
         };
         if !status.checkout_exists {
             return Ok(status);
@@ -759,14 +769,18 @@ impl WorkspaceManager {
         // Commits on the managed branch beyond the recorded baseline.
         if let Some(baseline) = &record.baseline
             && let Some(tip) = self.branch_tip(common_dir, &record.branch).await?
-            && tip != baseline.baseline_commit
         {
-            status.unique_commit_count = u64::try_from(
-                self.git
-                    .commits_between_count(common_dir, &baseline.baseline_commit, &tip)
-                    .await?,
-            )
-            .unwrap_or(0);
+            if tip == baseline.baseline_commit {
+                status.at_baseline =
+                    status.head_commit.as_deref() == Some(baseline.baseline_commit.as_str());
+            } else {
+                status.unique_commit_count = u64::try_from(
+                    self.git
+                        .commits_between_count(common_dir, &baseline.baseline_commit, &tip)
+                        .await?,
+                )
+                .unwrap_or(0);
+            }
         }
 
         Ok(status)
@@ -1001,6 +1015,36 @@ mod tests {
         assert_eq!(status.active_owner, None);
         assert!(!status.is_dirty());
         assert!(status.is_clean_for_removal());
+        // Positively at the baseline: eligible for removal as "unchanged".
+        assert!(status.at_baseline);
+        assert!(status.is_unchanged());
+    }
+
+    /// A count of zero commits is not proof that nothing changed: a checkout
+    /// that could not be observed, or a branch that is not at the baseline,
+    /// is never "unchanged".
+    #[tokio::test]
+    async fn unchanged_needs_positive_proof_of_the_baseline() {
+        let (_repo, _storage, record, manager) = provision(&[("file.txt", "one")]).await;
+        assert!(manager.status(&record).await.unwrap().is_unchanged());
+
+        // Work beyond the baseline.
+        commit_in_checkout(&record.checkout_path, "delegate work", &[("out.txt", "x")]).await;
+        let status = manager.status(&record).await.unwrap();
+        assert!(!status.at_baseline && !status.is_unchanged());
+
+        // No recorded baseline: nothing to compare with.
+        let (_repo, _storage, mut record, manager) = provision(&[("file.txt", "one")]).await;
+        record.baseline = None;
+        let status = manager.status(&record).await.unwrap();
+        assert_eq!(status.unique_commit_count, 0);
+        assert!(!status.at_baseline && !status.is_unchanged());
+
+        // A checkout that is gone has no clean content to speak of.
+        let (_repo, _storage, record, manager) = provision(&[("file.txt", "one")]).await;
+        fs::remove_dir_all(&record.checkout_path).unwrap();
+        let status = manager.status(&record).await.unwrap();
+        assert!(!status.checkout_exists && !status.is_unchanged());
     }
 
     #[tokio::test]

@@ -1591,9 +1591,23 @@ async fn remove_if_unchanged_keeps_a_changed_workspace_ready() {
     let edited = record.session_cwd().join("README.md");
     std::fs::write(&edited, "owner edits\n").unwrap();
     let target = WorkspaceTarget::Workspace(record.id.to_string());
+    let soon = || tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+
+    // Another session's workspace is not this attempt's to remove: refused
+    // before its owner is stopped.
+    let err = ops
+        .remove_if_unchanged(&f.handle, &target, Some("some-other-session"), soon())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "not_owner", "{err}");
+    let err = ops
+        .remove_if_unchanged(&f.handle, &target, None, soon())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "not_owner", "{err}");
 
     let err = ops
-        .remove_if_unchanged(&f.handle, &target)
+        .remove_if_unchanged(&f.handle, &target, Some(&owner), soon())
         .await
         .unwrap_err();
 
@@ -1604,9 +1618,53 @@ async fn remove_if_unchanged_keeps_a_changed_workspace_ready() {
 
     // Undo the edit: nothing is left, so the workspace goes.
     std::fs::write(&edited, "hello\n").unwrap();
-    ops.remove_if_unchanged(&f.handle, &target).await.unwrap();
+    ops.remove_if_unchanged(&f.handle, &target, Some(&owner), soon())
+        .await
+        .unwrap();
     let removed = ops.lookup(record.id.as_str()).await.unwrap();
     assert_eq!(removed.lifecycle, WorkspaceLifecycle::Removed);
+}
+
+/// The wait for the owner and the lease ends at the caller's deadline, with
+/// the workspace untouched.
+#[tokio::test]
+async fn remove_if_unchanged_gives_up_at_its_deadline() {
+    use crate::worktree::{WorkspaceLifecycle, WorkspaceTarget, WorktreeOps};
+
+    let f = worktree_fixture(true).await;
+    let ops = WorktreeOps::new(f.service.clone());
+    let owner = isolated_session(&f, f.repo.path()).await;
+    let record = f
+        .service
+        .registry()
+        .get_workspace_by_session(&owner)
+        .await
+        .unwrap()
+        .unwrap();
+    // Another executor in the checkout keeps the exclusive lease out.
+    let _activity = crate::worktree::gate::CheckoutActivityLease::acquire(
+        f.service.storage_root(),
+        &record.checkout_path,
+        false,
+    )
+    .expect("a shared activity lease");
+    let target = WorkspaceTarget::Workspace(record.id.to_string());
+
+    let started = tokio::time::Instant::now();
+    let err = ops
+        .remove_if_unchanged(
+            &f.handle,
+            &target,
+            Some(&owner),
+            started + std::time::Duration::from_millis(200),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.code(), "owner_active", "{err}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    let kept = ops.lookup(record.id.as_str()).await.unwrap();
+    assert_eq!(kept.lifecycle, WorkspaceLifecycle::Ready);
 }
 
 /// 24.2: a checkout with other live execution refuses the handoff and

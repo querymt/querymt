@@ -64,9 +64,27 @@ struct DelegationProgress {
     /// One-shot guard of the child's resolution: a replay or a second
     /// terminal path never undoes an explicit reopen.
     finalized: AtomicBool,
+    /// Held by the task that creates the delegate's session in its worktree,
+    /// which moves ownership of the worktree. That task is not dropped with
+    /// a cut-off run (see [`spawn_workspace_session`]); the terminal step
+    /// waits on this lock to see its outcome.
+    creation: Arc<tokio::sync::Mutex<()>>,
+    /// The hold on the delegate's checkout (see
+    /// [`crate::agent::handle::delegation_hold`]), taken by the creating task
+    /// the moment the session exists and ended by the terminal step
+    /// ([`release_delegate_checkout`]).
+    hold: parking_lot::Mutex<Option<crate::agent::handle::delegation_hold::DelegationHold>>,
 }
 
 impl DelegationProgress {
+    /// Waits until no session creation is under way, at most
+    /// [`TERMINAL_STEP_LIMIT`]. `false` when it did not settle in time.
+    async fn creation_settled(&self) -> bool {
+        tokio::time::timeout(TERMINAL_STEP_LIMIT, self.creation.lock())
+            .await
+            .is_ok()
+    }
+
     /// Marks the cancelled attempt's child resolved, once.
     async fn resolve(&self, delegation_id: &str) {
         if let Some(child) = self.child.get()
@@ -723,6 +741,7 @@ impl DelegationOrchestrator {
                                 objective: Some(&delegation.objective),
                                 child_session: None,
                                 execution_cwd: None,
+                                workspace: None,
                             },
                             &message,
                         )
@@ -861,6 +880,7 @@ impl DelegationOrchestrator {
                             objective: None,
                             child_session: None,
                             execution_cwd: None,
+                            workspace: None,
                         },
                         "Delegation cancelled because the orchestrator is shutting down",
                     )
@@ -1027,6 +1047,13 @@ struct DelegationFailureContext<'a> {
     /// has been allocated; `None` for pre-allocation failures, which keep
     /// explicit parent context only.
     execution_cwd: Option<PathBuf>,
+    /// The delegate's isolated worktree and the service that records it,
+    /// once allocated. Its state is read for the report after the failure
+    /// hook ran, so the report describes the worktree as it is then.
+    workspace: Option<(
+        Option<&'a Arc<crate::worktree::WorkspaceService>>,
+        crate::worktree::WorkspaceBinding,
+    )>,
 }
 
 async fn teardown_failed_delegate_session(
@@ -1382,6 +1409,9 @@ async fn finish_delegation(
             .await;
         }
         RunEnd::Failed(failure) => {
+            // However far the run got: a failure before the worktree existed
+            // reports none.
+            let workspace = ctx.progress.workspace.lock().clone();
             fail_delegation(
                 DelegationFailureContext {
                     delegator: &ctx.delegator,
@@ -1393,6 +1423,7 @@ async fn finish_delegation(
                     objective: failure.hooks.then_some(delegation.objective.as_str()),
                     child_session: child.map(|child| (&child.target, child.session_id.as_str())),
                     execution_cwd: failure.execution_cwd,
+                    workspace: workspace.map(|binding| (ctx.workspace_service.as_ref(), binding)),
                 },
                 &failure.message,
             )
@@ -1402,6 +1433,44 @@ async fn finish_delegation(
             cancel_delegation(ctx, parent_session_id, &delegation.public_id, cause).await;
         }
     }
+}
+
+/// Stops the turn of a cancelled delegation's child (waiting at most
+/// [`TERMINAL_STEP_LIMIT`]) and ends the hold on its checkout.
+async fn stop_delegation_child(child: &DelegationChild, delegation_id: &str) {
+    match tokio::time::timeout(TERMINAL_STEP_LIMIT, child.session.cancel()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => warn!(
+            "Failed to cancel child session {} of delegation {delegation_id}: {error}",
+            child.session_id
+        ),
+        Err(_) => warn!(
+            "Child session {} of delegation {delegation_id} did not take its cancellation \
+             within {}s",
+            child.session_id,
+            TERMINAL_STEP_LIMIT.as_secs()
+        ),
+    }
+    release_delegate_checkout(&child.target, &child.session_id);
+}
+
+/// Finishes what a cancelled delegation's terminal step could not wait for: a
+/// session creation that outlasted [`TERMINAL_STEP_LIMIT`]. Once the creating
+/// task ends, a session it made is stopped, its checkout hold ended and the
+/// child resolved, so the delegation leaves no running, unresolved session
+/// behind. The delegation itself was already reported.
+fn settle_late_creation(progress: Arc<DelegationProgress>, delegation_id: String) {
+    tokio::spawn(
+        async move {
+            drop(progress.creation.lock().await);
+            let Some(child) = progress.child.get() else {
+                return;
+            };
+            stop_delegation_child(child, &delegation_id).await;
+            progress.resolve(&delegation_id).await;
+        }
+        .in_current_span(),
+    );
 }
 
 /// Reports a completed delegation with its result.
@@ -1468,21 +1537,26 @@ async fn cancel_delegation(
     ctx.activity.stage(Some(
         crate::control::delegation_notifications::DelegationStage::CancelRequested,
     ));
+    // The whole terminal step shares one grace period: what is left of it
+    // when the child is stopped is all the worktree cleanup may wait.
+    let cleanup_deadline =
+        tokio::time::Instant::now() + Duration::from_secs(ctx.config.cancel_grace_secs);
+    // A run cut off while its session was being created leaves that to its
+    // own task (see `spawn_workspace_session`): what it made is the child
+    // below. When it does not settle in time, the report says the worktree
+    // may belong to a session that is not usable yet, and the child is
+    // stopped and resolved once the creation ends.
+    let creation_settled = ctx.progress.creation_settled().await;
+    if !creation_settled {
+        warn!(
+            "The session of delegation {delegation_id} was still being created {}s after its \
+             cancellation; reporting without it",
+            TERMINAL_STEP_LIMIT.as_secs()
+        );
+        settle_late_creation(Arc::clone(&ctx.progress), delegation_id.to_owned());
+    }
     if let Some(child) = ctx.progress.child.get() {
-        match tokio::time::timeout(TERMINAL_STEP_LIMIT, child.session.cancel()).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => warn!(
-                "Failed to cancel child session {} of delegation {delegation_id}: {error}",
-                child.session_id
-            ),
-            Err(_) => warn!(
-                "Child session {} of delegation {delegation_id} did not take its cancellation \
-                 within {}s",
-                child.session_id,
-                TERMINAL_STEP_LIMIT.as_secs()
-            ),
-        }
-        release_delegate_checkout(&child.target, &child.session_id);
+        stop_delegation_child(child, delegation_id).await;
     }
     match ctx
         .store
@@ -1520,22 +1594,28 @@ async fn cancel_delegation(
         (None, _) => None,
     };
     // A worktree taken over by handoff is never removed here: an earlier
-    // delegation owns its history.
+    // delegation owns its history. Nor is one whose session may still be
+    // starting. Only the attempt's own worktree goes: the session that owns
+    // it is the attempt's child (none: the worktree never had an owner).
     let removed = match (&workspace, &ctx.workspace_service) {
-        (Some(binding), Some(service)) if ctx.handoff_from.is_none() => {
+        (Some(binding), Some(service)) if ctx.handoff_from.is_none() && creation_settled => {
             remove_unchanged_workspace(
                 &ctx.delegator,
                 service,
                 binding,
-                Duration::from_secs(ctx.config.cancel_grace_secs),
+                ctx.progress
+                    .child
+                    .get()
+                    .map(|child| child.session_id.as_str()),
+                cleanup_deadline,
             )
             .await
         }
         _ => false,
     };
-    let retention = match (workspace.as_ref(), removed) {
-        (Some(binding), true) => removed_workspace_note(binding),
-        (binding, _) => workspace_retention_note(binding),
+    let retention = match workspace.as_ref() {
+        Some(binding) if removed => removed_workspace_note(binding),
+        binding => workspace_note(ctx.workspace_service.as_ref(), binding, !creation_settled).await,
     };
     let reason = match (cause.reason(), retention.trim()) {
         (reason, "") => reason,
@@ -1922,9 +2002,9 @@ async fn execute_delegation_inner_unboxed(
         Err(_) => warn!("Delegation start hook failed"),
     }
     let mut handoff_previous_owner: Option<String> = None;
-    // Whether the delegate was seeded with the previous owner's compaction
-    // summary, as the ownership-transferred event reports it.
-    let mut handoff_summary_seeded = false;
+    // A session created in a worktree has its profile route persisted by the
+    // task that creates it (see `spawn_workspace_session`).
+    let mut route_persisted = false;
     let (child_session_id, session_ref) = match async {
         #[cfg(feature = "remote")]
         if _restricted {
@@ -1939,6 +2019,7 @@ async fn execute_delegation_inner_unboxed(
             (Some(binding), Some(pending)) => {
                 // Ownership moves inside this call, before the actor starts.
                 handoff_previous_owner = Some(pending.previous().to_owned());
+                route_persisted = true;
                 let seed = handoff_summary_seed(
                     ctx,
                     &parent_session_id,
@@ -1946,20 +2027,31 @@ async fn execute_delegation_inner_unboxed(
                     &delegation.target_agent_id,
                 )
                 .await;
-                handoff_summary_seeded = seed.is_some();
-                target
-                    .create_handoff_delegation_session(
-                        binding.clone(),
-                        parent_session_id.clone(),
-                        pending,
-                        seed,
-                    )
-                    .await
+                spawn_workspace_session(WorkspaceSession {
+                    target: target.clone(),
+                    delegator: Arc::clone(&ctx.delegator),
+                    progress: Arc::clone(&ctx.progress),
+                    service: ctx.workspace_service.clone(),
+                    binding: binding.clone(),
+                    parent_session_id: parent_session_id.clone(),
+                    handoff: Some((pending, seed)),
+                    route: DelegateRoute::of(ctx, &delegation),
+                })
+                .await
             }
             (Some(binding), None) => {
-                target
-                    .create_isolated_delegation_session(binding.clone(), parent_session_id.clone())
-                    .await
+                route_persisted = true;
+                spawn_workspace_session(WorkspaceSession {
+                    target: target.clone(),
+                    delegator: Arc::clone(&ctx.delegator),
+                    progress: Arc::clone(&ctx.progress),
+                    service: ctx.workspace_service.clone(),
+                    binding: binding.clone(),
+                    parent_session_id: parent_session_id.clone(),
+                    handoff: None,
+                    route: DelegateRoute::of(ctx, &delegation),
+                })
+                .await
             }
             (None, _) => {
                 target
@@ -1977,33 +2069,11 @@ async fn execute_delegation_inner_unboxed(
     {
         Ok(result) => result,
         Err(e) => {
-            // The child workspace was allocated before session creation. No
-            // session owns it, so mark it failed (resources retained for
-            // explicit recovery/removal) instead of leaving an orphaned
-            // Ready workspace, and disclose it in the failure.
-            // A handoff never fails the workspace: it already had an owner,
-            // and the materializer returned or kept ownership consistently.
-            if let (Some(binding), Some(service), None) = (
-                child_workspace.as_ref(),
-                ctx.workspace_service.as_ref(),
-                handoff_previous_owner.as_deref(),
-            ) {
-                let _ = service
-                    .mark_owner_binding_failed(
-                        &binding.record.id,
-                        &format!(
-                            "delegate session creation failed; workspace retained unused: {e}"
-                        ),
-                    )
-                    .await;
-            }
-            let error_message = format!(
-                "Failed to create session via kameo: {}{}",
-                e,
-                workspace_retention_note(child_workspace.as_ref())
-            );
+            // A failed creation in the worktree has already failed a fresh
+            // worktree (never a handed-over one) on its own task; the
+            // worktree's state is added to the report by the terminal step.
             return RunEnd::Failed(Failure::reported(
-                error_message,
+                format!("Failed to create session via kameo: {e}"),
                 child_workspace.as_ref().map(|b| b.effective_cwd.clone()),
             ));
         }
@@ -2016,40 +2086,21 @@ async fn execute_delegation_inner_unboxed(
         session: session_ref.clone(),
         root: Arc::downgrade(&ctx.delegator),
     });
-    // Hold the delegate's checkout until the delegation reports its terminal
-    // state: verification, the history read and the result capture below run
-    // there after the delegate's actor went idle. Taken before anything else
-    // can wait, so no handoff, archive or snapshot merge slips in between.
-    let _delegation_hold = hold_delegate_checkout(
-        &target,
-        ctx.workspace_service.as_ref(),
-        child_workspace.as_ref(),
-        &child_session_id,
-    );
-    // Ownership moved to the delegate: record it on the previous owner's
-    // stream (best effort, like `/worktree handoff`) and refresh the binding
-    // so later steps see the delegate as the owner.
+    // A delegate in a worktree has its checkout held from the moment its
+    // session existed (`spawn_workspace_session`) until the delegation
+    // reports its terminal state: verification, the history read and the
+    // result capture below run there after the delegate's actor went idle.
+    // Ownership moved to the delegate (announced on the previous owner's
+    // stream by the creating task): refresh the binding so later steps see
+    // the delegate as the owner.
     let child_workspace = match (child_workspace, handoff_previous_owner.as_deref()) {
-        (Some(binding), Some(previous)) => {
-            use crate::worktree::HandoffHost as _;
-            ctx.delegator
-                .announce_handoff(
-                    previous,
-                    binding.record.id.as_str(),
-                    &child_session_id,
-                    handoff_summary_seeded,
-                    // A delegation is not a command the session typed.
-                    None,
-                )
-                .await;
-            Some(match ctx.workspace_service.as_ref() {
-                Some(service) => match service.registry().get_workspace(&binding.record.id).await {
-                    Ok(Some(record)) => service.binding_for(record).unwrap_or(binding),
-                    _ => binding,
-                },
-                None => binding,
-            })
-        }
+        (Some(binding), Some(_previous)) => Some(match ctx.workspace_service.as_ref() {
+            Some(service) => match service.registry().get_workspace(&binding.record.id).await {
+                Ok(Some(record)) => service.binding_for(record).unwrap_or(binding),
+                _ => binding,
+            },
+            None => binding,
+        }),
         (binding, _) => binding,
     };
     ctx.progress.workspace.lock().clone_from(&child_workspace);
@@ -2081,7 +2132,8 @@ async fn execute_delegation_inner_unboxed(
         );
     }
 
-    if let Some(profile_id) = ctx.profile_id.as_deref()
+    if !route_persisted
+        && let Some(profile_id) = ctx.profile_id.as_deref()
         && let Err(err) = persist_delegate_runtime_binding(
             ctx.store.as_ref(),
             &parent_session_id,
@@ -2464,11 +2516,7 @@ async fn execute_delegation_inner_unboxed(
             // Delegate stopped prematurely (e.g. context threshold, max turns, refusal).
             // This is NOT a successful completion — the delegate was cut short and its
             // output is likely truncated/incomplete.
-            let error_message = format!(
-                "Delegate stopped prematurely: {:?}{}",
-                response.stop_reason,
-                workspace_retention_note(child_workspace.as_ref())
-            );
+            let error_message = format!("Delegate stopped prematurely: {:?}", response.stop_reason);
             warn!(
                 "Delegation {} for agent '{}' stopped with {:?} instead of EndTurn",
                 delegation_id, delegation.target_agent_id, response.stop_reason,
@@ -2529,10 +2577,9 @@ async fn execute_delegation_inner_unboxed(
             .await;
 
             if !verification_passed {
-                let error_message = format!(
-                    "Verification failed: The changes did not pass the specified verification checks.{}",
-                    workspace_retention_note(child_workspace.as_ref())
-                );
+                let error_message =
+                    "Verification failed: The changes did not pass the specified verification checks."
+                        .to_string();
                 return RunEnd::Failed(Failure::reported(error_message, effective_cwd.clone()));
             }
 
@@ -2698,40 +2745,139 @@ async fn execute_delegation_inner_unboxed(
             // Verification, the history read and the result capture are done.
             RunEnd::Completed { summary }
         }
-        Err(e) => {
-            let error_message = format!(
-                "Delegation failed: {}{}",
-                e,
-                workspace_retention_note(child_workspace.as_ref())
-            );
-            RunEnd::Failed(Failure::reported(error_message, effective_cwd))
-        }
+        Err(e) => RunEnd::Failed(Failure::reported(
+            format!("Delegation failed: {e}"),
+            effective_cwd,
+        )),
     }
 }
 
-/// Retention note for terminal lifecycle outputs: where the isolated
-/// delegate's files remain recoverable after failure, cancellation, or a
-/// result-capture error. Empty for shared execution — nothing is retained.
-fn workspace_retention_note(child_workspace: Option<&crate::worktree::WorkspaceBinding>) -> String {
-    match child_workspace {
-        Some(binding) => {
+/// What the parent model is told of an isolated delegate's worktree when its
+/// delegation ends without a result: where the files are and whether, and how,
+/// the work can be continued in it. Empty for shared execution.
+///
+/// The workspace record is read at the moment of reporting, not taken from
+/// the binding the run began with: a worktree can have been failed, archived,
+/// left half provisioned or handed to a successor since, and only a `Ready`
+/// worktree with an owner can be continued by `handoff_from`. A record that
+/// cannot be read is reported as of unknown state, never from the old one.
+async fn workspace_note(
+    service: Option<&Arc<crate::worktree::WorkspaceService>>,
+    binding: Option<&crate::worktree::WorkspaceBinding>,
+    creation_unsettled: bool,
+) -> String {
+    let Some(binding) = binding else {
+        return String::new();
+    };
+    let read = match service {
+        Some(service) => service.registry().get_workspace(&binding.record.id).await,
+        None => Ok(None),
+    };
+    match read {
+        Ok(Some(record)) if creation_unsettled => {
+            workspace_retention_note(&record, WorktreeReading::CreationUnsettled)
+        }
+        Ok(Some(record)) => workspace_retention_note(&record, WorktreeReading::Current),
+        // Not readable now: what the run began with names the place, and
+        // nothing is claimed of its state.
+        Ok(None) | Err(_) => workspace_retention_note(&binding.record, WorktreeReading::Unread),
+    }
+}
+
+/// How far a worktree record describes the worktree a report is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorktreeReading {
+    /// Read when the delegation ended.
+    Current,
+    /// Read when the delegation ended, while the task creating the delegate's
+    /// session had not finished: the worktree may still change owner or fail.
+    CreationUnsettled,
+    /// Not readable when the delegation ended: only where the worktree is
+    /// (from the binding the run began with) is known.
+    Unread,
+}
+
+/// [`workspace_note`] for a worktree record read as `reading` says.
+fn workspace_retention_note(
+    record: &crate::worktree::WorkspaceRecord,
+    reading: WorktreeReading,
+) -> String {
+    use crate::worktree::WorkspaceLifecycle as State;
+    let id = &record.id;
+    let place = format!(
+        "The isolated workspace {id} at {} (branch {})",
+        record.checkout_path.display(),
+        record.branch.as_str(),
+    );
+    match reading {
+        WorktreeReading::Current => {}
+        WorktreeReading::CreationUnsettled => {
+            let owner = match &record.ownership.owner_session_id {
+                Some(owner) => format!("its owner is session {owner}"),
+                None => "it has no owner yet".to_string(),
+            };
+            return format!(
+                " {place} was still being taken over by this delegation's session when the \
+                 delegation was reported ({owner}). Its state is not final: do not delegate \
+                 from it by `handoff_from` until `/worktree status {id}` shows it ready with \
+                 an owner. Nothing was integrated and its files remain recoverable."
+            );
+        }
+        WorktreeReading::Unread => {
+            return format!(
+                " {place} could not be inspected when the delegation ended, so its state is \
+                 unknown: check it with `/worktree status {id}` before continuing in it. \
+                 Nothing was integrated."
+            );
+        }
+    }
+    match (
+        record.lifecycle,
+        record.ownership.owner_session_id.is_some(),
+    ) {
+        (State::Ready, true) => {
             // A worktree stays recorded under the delegation that created it,
             // also when a later delegation continued in it.
-            let continue_hint = match &binding.record.ownership.delegation_id {
+            let continue_hint = match &record.ownership.delegation_id {
                 Some(id) => format!(
                     " To continue the work in it, delegate again with `handoff_from` = {id}."
                 ),
                 None => String::new(),
             };
             format!(
-                " The isolated workspace {} at {} (branch {}) is retained with all its \
-                 edits; nothing was integrated and the files remain recoverable.{continue_hint}",
-                binding.record.id,
-                binding.record.checkout_path.display(),
-                binding.record.branch.as_str(),
+                " {place} is retained with all its edits; nothing was integrated and \
+                 the files remain recoverable.{continue_hint}"
             )
         }
-        None => String::new(),
+        (State::Ready, false) => format!(
+            " {place} is retained unused: no session owns it, so it cannot be continued by \
+             `handoff_from`. Nothing was integrated and the files remain recoverable."
+        ),
+        (State::Provisioning, _) => format!(
+            " {place} was still being provisioned when the delegation ended; it cannot be \
+             continued by `handoff_from` until `/worktree recover {id}` has completed its \
+             provisioning. Nothing was integrated."
+        ),
+        (State::Archived, _) => format!(
+            " {place} was archived; its files remain recoverable, but it cannot be \
+             continued by `handoff_from`. Nothing was integrated."
+        ),
+        (State::Removing, _) => format!(
+            " {place} was being removed when the delegation ended and cannot be continued \
+             by `handoff_from`; `/worktree recover {id}` completes an interrupted removal. \
+             Nothing was integrated."
+        ),
+        (State::Removed, _) => format!(" {place} was removed. Nothing was integrated."),
+        (State::Failed, _) => format!(
+            " {place} is failed; its files remain recoverable, but it cannot be continued \
+             by `handoff_from`. Nothing was integrated."
+        ),
+        // The checkout directory is gone: nothing says the edits survived.
+        (State::Missing, _) => format!(
+            " {place} is missing: its checkout directory no longer exists, so it cannot be \
+             continued by `handoff_from`; check it with `/worktree status {id}`. Nothing \
+             was integrated."
+        ),
     }
 }
 
@@ -2745,10 +2891,14 @@ fn removed_workspace_note(binding: &crate::worktree::WorkspaceBinding) -> String
     )
 }
 
-/// Removes the worktree of a cancelled delegate when it holds nothing: no
-/// uncommitted, untracked or ignored file and no commit beyond its baseline.
+/// Removes the worktree of a cancelled delegate when it holds nothing: it is
+/// at its baseline commit and has no uncommitted, untracked or ignored file.
 /// Returns whether it was removed. Every doubt keeps the worktree: a failed
-/// status, a changed checkout or a refused removal all return `false`.
+/// status, a changed checkout, another owner or a refused removal all return
+/// `false`, and the report then reads the worktree's actual state.
+///
+/// `owner` is the session of the cancelled attempt (`None`: it never had one);
+/// a worktree that another session owns is not touched.
 ///
 /// The first look spares a changed worktree's owner from being stopped; it
 /// decides nothing. [`WorktreeOps::remove_if_unchanged`] checks again once the
@@ -2756,14 +2906,16 @@ fn removed_workspace_note(binding: &crate::worktree::WorkspaceBinding) -> String
 /// after this look leaves its worktree `Ready`.
 ///
 /// The cancelled delegate's turn may still be winding down; removal is
-/// retried while the owner is active, up to `grace`.
+/// retried while the owner is active, and everything that waits ends at
+/// `deadline`, so the report is not held up past it.
 ///
 /// [`WorktreeOps::remove_if_unchanged`]: crate::worktree::WorktreeOps::remove_if_unchanged
 async fn remove_unchanged_workspace(
     host: &Arc<crate::agent::LocalAgentHandle>,
     service: &Arc<crate::worktree::WorkspaceService>,
     binding: &crate::worktree::WorkspaceBinding,
-    grace: Duration,
+    owner: Option<&str>,
+    deadline: tokio::time::Instant,
 ) -> bool {
     const RETRY_EVERY: Duration = Duration::from_millis(250);
     let id = binding.record.id.clone();
@@ -2771,28 +2923,42 @@ async fn remove_unchanged_workspace(
         Ok(Some(record)) => record,
         _ => return false,
     };
-    match service.manager().status(&record).await {
-        Ok(status) if status.is_unchanged() => {}
-        Ok(_) => return false,
-        Err(error) => {
+    match tokio::time::timeout_at(deadline, service.manager().status(&record)).await {
+        Ok(Ok(status)) if status.is_unchanged() => {}
+        Ok(Ok(_)) => return false,
+        Ok(Err(error)) => {
             warn!("Could not inspect the cancelled delegate's workspace {id}: {error}");
+            return false;
+        }
+        Err(_) => {
+            debug!("Kept the cancelled delegate's workspace {id}: not inspected in time");
             return false;
         }
     }
     let ops = crate::worktree::WorktreeOps::new(service.clone());
     let target = crate::worktree::WorkspaceTarget::Workspace(id.to_string());
-    let deadline = tokio::time::Instant::now() + grace;
     loop {
-        match ops.remove_if_unchanged(&**host, &target).await {
+        match ops
+            .remove_if_unchanged(&**host, &target, owner, deadline)
+            .await
+        {
             Ok(_) => return true,
             Err(error) if error.code() == "owner_active" => {
-                if tokio::time::Instant::now() >= deadline {
+                if tokio::time::Instant::now() + RETRY_EVERY >= deadline {
                     return false;
                 }
                 tokio::time::sleep(RETRY_EVERY).await;
             }
-            Err(error) if error.code() == "workspace_changed" => {
-                debug!("Kept the cancelled delegate's changed workspace {id}: {error}");
+            Err(error)
+                if matches!(
+                    error.code(),
+                    "workspace_changed"
+                        | "not_owner"
+                        | "workspace_not_ready"
+                        | "inspection_timeout"
+                ) =>
+            {
+                debug!("Kept the cancelled delegate's workspace {id}: {error}");
                 return false;
             }
             Err(error) => {
@@ -2800,6 +2966,190 @@ async fn remove_unchanged_workspace(
                 return false;
             }
         }
+    }
+}
+
+/// What [`spawn_workspace_session`] needs, owned: it runs on a task that
+/// outlives the delegation run.
+struct WorkspaceSession {
+    target: MemberAgent,
+    delegator: Arc<crate::agent::LocalAgentHandle>,
+    progress: Arc<DelegationProgress>,
+    service: Option<Arc<crate::worktree::WorkspaceService>>,
+    binding: crate::worktree::WorkspaceBinding,
+    parent_session_id: String,
+    /// A handoff: the pending transfer and the previous owner's summary to
+    /// seed. `None` for a fresh worktree.
+    handoff: Option<(crate::worktree::PendingHandoff, Option<String>)>,
+    /// The profile route to persist for the session (`None`: the
+    /// orchestrator has no profile). Persisted by the creating task, so a
+    /// session that outlives a cut-off run still restores under its
+    /// profile, delegate role and provider locks.
+    route: Option<DelegateRoute>,
+}
+
+/// What [`persist_delegate_runtime_binding`] needs, owned.
+struct DelegateRoute {
+    store: Arc<dyn SessionStore>,
+    profile_id: String,
+    agent_id: String,
+}
+
+impl DelegateRoute {
+    fn of(ctx: &DelegationContext, delegation: &Delegation) -> Option<Self> {
+        ctx.profile_id.as_ref().map(|profile_id| Self {
+            store: Arc::clone(&ctx.store),
+            profile_id: profile_id.clone(),
+            agent_id: delegation.target_agent_id.clone(),
+        })
+    }
+}
+
+/// Creates the delegate's session in its worktree on a task of its own and
+/// waits for it.
+///
+/// Creating the session moves ownership of the worktree to it (the handoff's
+/// transfer, or the owner binding) and the session only becomes usable some
+/// steps later. A cancellation cuts the delegation run off at an await point;
+/// were the creation part of the run it could be dropped between the two,
+/// leaving the previous owner without its worktree and the successor unable to
+/// start, with nothing that knows it. This task is not dropped with the run:
+/// it ends with the session created (recorded as the delegation's child with
+/// its checkout held, and a handoff announced) or failed (a fresh worktree is
+/// marked failed), and
+/// [`DelegationProgress::creation_settled`] tells the terminal step when it is
+/// done.
+async fn spawn_workspace_session(
+    session: WorkspaceSession,
+) -> Result<(String, crate::agent::remote::SessionActorRef), crate::acp::protocol::Error> {
+    // Taken before the spawn, with no await between them: a terminal step that
+    // finds the lock free knows no creation is under way.
+    let creating = Arc::clone(&session.progress.creation).lock_owned().await;
+    let task = tokio::spawn(
+        async move {
+            let _creating = creating;
+            let WorkspaceSession {
+                target,
+                delegator,
+                progress,
+                service,
+                binding,
+                parent_session_id,
+                handoff,
+                route,
+            } = session;
+            let parent_for_route = route.as_ref().map(|_| parent_session_id.clone());
+            let previous = handoff
+                .as_ref()
+                .map(|(pending, _)| pending.previous().to_owned());
+            let summary_seeded = handoff.as_ref().is_some_and(|(_, seed)| seed.is_some());
+            let created = match handoff {
+                Some((pending, seed)) => {
+                    target
+                        .create_handoff_delegation_session(
+                            binding.clone(),
+                            parent_session_id,
+                            pending,
+                            seed,
+                        )
+                        .await
+                }
+                None => {
+                    target
+                        .create_isolated_delegation_session(binding.clone(), parent_session_id)
+                        .await
+                }
+            };
+            match created {
+                Ok((session_id, session_ref)) => {
+                    // From here on the delegation has a child to stop and
+                    // resolve, however its run ends.
+                    let _ = progress.child.set(DelegationChild {
+                        target: target.clone(),
+                        session_id: session_id.clone(),
+                        session: session_ref.clone(),
+                        root: Arc::downgrade(&delegator),
+                    });
+                    // Hold the delegate's checkout until the delegation
+                    // reports its terminal state. Taken here, before this
+                    // task or the run can wait on anything, so no handoff,
+                    // archive or snapshot merge slips in between.
+                    *progress.hold.lock() = hold_delegate_checkout(
+                        &target,
+                        service.as_ref(),
+                        Some(&binding),
+                        &session_id,
+                    );
+                    // Persisted here, not by the run: a run cut off while
+                    // this task worked would leave a session that restores
+                    // under another profile and role.
+                    let persisted = match (&route, &parent_for_route) {
+                        (Some(route), Some(parent)) => {
+                            persist_delegate_runtime_binding(
+                                route.store.as_ref(),
+                                parent,
+                                &session_id,
+                                &route.profile_id,
+                                &route.agent_id,
+                            )
+                            .await
+                        }
+                        _ => Ok(()),
+                    };
+                    if let Some(previous) = previous {
+                        // Best effort, like `/worktree handoff`. A delegation
+                        // is not a command the session typed.
+                        use crate::worktree::HandoffHost as _;
+                        delegator
+                            .announce_handoff(
+                                &previous,
+                                binding.record.id.as_str(),
+                                &session_id,
+                                summary_seeded,
+                                None,
+                            )
+                            .await;
+                    }
+                    if let Err(error) = persisted {
+                        // The session cannot restore as the delegate it is:
+                        // stop it. It stays the delegation's child, which the
+                        // terminal step releases and resolves.
+                        let _ = session_ref.shutdown().await;
+                        return Err(crate::acp::protocol::Error::internal_error()
+                            .data(format!("failed to persist delegate session route: {error}")));
+                    }
+                    Ok((session_id, session_ref))
+                }
+                Err(error) => {
+                    // No session owns a fresh worktree: mark it failed
+                    // (resources retained for explicit recovery or removal)
+                    // instead of leaving an orphaned `Ready` one. A handoff
+                    // never fails the worktree: it already had an owner, and
+                    // the materializer returned or kept ownership consistently.
+                    if previous.is_none()
+                        && let Some(service) = &service
+                    {
+                        let _ = service
+                            .mark_owner_binding_failed(
+                                &binding.record.id,
+                                &format!(
+                                    "delegate session creation failed; workspace retained \
+                                     unused: {error}"
+                                ),
+                            )
+                            .await;
+                    }
+                    Err(error)
+                }
+            }
+        }
+        .in_current_span(),
+    );
+    match task.await {
+        Ok(created) => created,
+        Err(join) => Err(crate::acp::protocol::Error::internal_error().data(format!(
+            "the delegate's session creation did not finish: {join}"
+        ))),
     }
 }
 
@@ -3099,7 +3449,9 @@ async fn fail_delegation_unboxed(ctx: DelegationFailureContext<'_>, error_messag
         .await;
     }
 
-    let mut failure_message = error_message.to_string();
+    // The hook and the classification see the error itself; the worktree's
+    // state is only part of the report.
+    let mut hook_contexts = Vec::new();
     if let Some(hooks) = ctx.hooks {
         match hooks
             .run_delegation_failure(DelegationFailureRequest {
@@ -3121,16 +3473,20 @@ async fn fail_delegation_unboxed(ctx: DelegationFailureContext<'_>, error_messag
         {
             Ok(result) => {
                 emit_hook_notices(ctx.delegator, ctx.parent_session_id, result.notices);
-                if !result.additional_contexts.is_empty() {
-                    failure_message = format!(
-                        "{}\n\n{}",
-                        failure_message,
-                        result.additional_contexts.join("\n\n")
-                    );
-                }
+                hook_contexts = result.additional_contexts;
             }
             Err(_) => warn!("Delegation failure hook failed"),
         }
+    }
+
+    // Where the delegate's worktree stands now that the hold is released and
+    // the hook has run: an archive meanwhile is not offered for a handoff.
+    let mut failure_message = error_message.to_string();
+    if let Some((service, binding)) = &ctx.workspace {
+        failure_message.push_str(&workspace_note(*service, Some(binding), false).await);
+    }
+    if !hook_contexts.is_empty() {
+        failure_message = format!("{failure_message}\n\n{}", hook_contexts.join("\n\n"));
     }
 
     emit_delegation_event(
@@ -3705,6 +4061,65 @@ mod tests {
         )
     }
 
+    /// A session creation that outlasts the terminal step's wait is not left
+    /// behind: once the creating task ends, the session it made is stopped,
+    /// its checkout hold ended and the child resolved.
+    #[tokio::test]
+    async fn a_creation_that_outlasts_the_terminal_step_is_settled_afterwards() {
+        let fixture = crate::test_utils::helpers::DelegateTestFixture::new()
+            .await
+            .expect("separate planner and owner stores");
+        let owner_store = fixture.delegate_storage.session_store();
+        let parent = owner_store
+            .create_session(None, None, None, None)
+            .await
+            .expect("owner parent");
+        let (child_id, session) = fixture
+            .delegate
+            .create_delegation_session(None, parent.public_id.clone())
+            .await
+            .expect("owner child");
+        let progress = Arc::new(DelegationProgress::default());
+        // The creating task is still at work when the terminal step gives up.
+        let creating = Arc::clone(&progress.creation).lock_owned().await;
+        settle_late_creation(Arc::clone(&progress), "attempt".to_owned());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !owner_store
+                .get_session_lifecycle(&child_id)
+                .await
+                .expect("owner lifecycle")
+                .resolved,
+            "nothing is settled while the creation runs"
+        );
+
+        // It ends as `spawn_workspace_session` does: child recorded, checkout held.
+        let _ = progress.child.set(DelegationChild {
+            target: MemberAgent::Local(fixture.delegate.clone()),
+            session_id: child_id.clone(),
+            session,
+            root: Arc::downgrade(&fixture.delegate),
+        });
+        *progress.hold.lock() = Some(fixture.delegate.delegation_holds.hold(&child_id, None));
+        drop(creating);
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let resolved = owner_store
+                    .get_session_lifecycle(&child_id)
+                    .await
+                    .expect("owner lifecycle")
+                    .resolved;
+                if resolved && !fixture.delegate.delegation_holds.is_held(&child_id) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the late child is resolved and no longer held");
+    }
+
     #[tokio::test]
     async fn cancelled_child_finalization_uses_owner_once() {
         let fixture = crate::test_utils::helpers::DelegateTestFixture::new()
@@ -4037,34 +4452,40 @@ mod tests {
         orchestrator.begin_shutdown();
         listener.abort();
         listener.await.expect_err("listener should be aborted");
-        let shutdown = orchestrator.cancel_active_delegations();
-        tokio::pin!(shutdown);
-        tokio::select! {
-            _ = &mut shutdown => panic!("queued task still owns its permit wait"),
-            _ = async {
+        // Shutdown and the collection of the stages run side by side: the
+        // queued wait is cancellable, so shutdown can finish as soon as the
+        // cancellation is requested, and neither may be required to wait for
+        // the other. The permit stays held throughout, so the delegation
+        // never starts.
+        let (_, seen) = tokio::join!(orchestrator.cancel_active_delegations(), async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let mut seen = Vec::new();
                 loop {
-                    if matches!(stages.recv().await.unwrap().kind(), AgentEventKind::DelegationStageChanged { stage: Some(crate::control::delegation_notifications::DelegationStage::CancelRequested), .. }) { break; }
+                    if let AgentEventKind::DelegationStageChanged { stage, .. } =
+                        stages.recv().await.unwrap().kind()
+                    {
+                        seen.push(*stage);
+                        if stage.is_none() {
+                            return seen;
+                        }
+                    }
                 }
-            } => {}
-        }
-        assert_eq!(
-            fanout.live_delegation_activity(&session.public_id)[0].stage,
-            Some(crate::control::delegation_notifications::DelegationStage::CancelRequested)
+            })
+            .await
+            .expect("the delegation's activity ends")
+        });
+        // The cancellation was requested (by shutdown, and again by the
+        // delegation's terminal step) before the activity ended, and nothing
+        // else (queued, executing) was published in between.
+        let cancel_requested =
+            Some(crate::control::delegation_notifications::DelegationStage::CancelRequested);
+        let (last, before) = seen.split_last().expect("stages were published");
+        assert_eq!(*last, None, "the activity ends last: {seen:?}");
+        assert!(
+            !before.is_empty() && before.iter().all(|stage| *stage == cancel_requested),
+            "only the cancellation precedes the end: {seen:?}"
         );
-        shutdown.await;
         drop(held_permit);
-        tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            loop {
-                if matches!(
-                    stages.recv().await.unwrap().kind(),
-                    AgentEventKind::DelegationStageChanged { stage: None, .. }
-                ) {
-                    break;
-                }
-            }
-        })
-        .await
-        .unwrap();
         assert!(
             fanout
                 .live_delegation_activity(&session.public_id)
@@ -4222,66 +4643,144 @@ mod tests {
             .await;
     }
 
-    /// Failure/cancellation outputs retain workspace references: the note
-    /// identifies the isolated workspace, its path, and its branch; shared
-    /// execution produces no retention note.
-    #[test]
-    fn workspace_retention_note_identifies_the_isolated_workspace() {
-        // A real (temp) checkout path: the mutation gate canonicalizes it.
-        let checkout = tempfile::TempDir::new().unwrap();
-        let storage = tempfile::TempDir::new().unwrap();
-        let binding = crate::worktree::WorkspaceBinding {
-            record: crate::worktree::WorkspaceRecord {
-                id: crate::worktree::WorkspaceId::from_raw("ws-retain"),
-                repository: crate::worktree::RepositoryIdentity {
-                    common_dir: std::path::PathBuf::from("/repo/.git"),
-                    origin_path: std::path::PathBuf::from("/repo"),
-                    project_name: "repo".to_string(),
-                },
-                checkout_path: checkout.path().to_path_buf(),
-                branch: crate::worktree::ManagedBranch::for_workspace(
-                    &crate::worktree::WorkspaceId::from_raw("ws-retain"),
-                ),
-                relative_cwd: std::path::PathBuf::from(""),
-                source_cwd: String::new(),
-                execution: crate::worktree::ExecutionMode::Worktree,
-                baseline: None,
-                lifecycle: crate::worktree::WorkspaceLifecycle::Ready,
-                ownership: crate::worktree::WorkspaceOwnership::default(),
-                last_error: None,
-                requested_baseline_mode: crate::worktree::BaselineMode::Commit,
-                requested_base_ref: None,
-                operation_id: "op-retain".to_string(),
-                provisioning_phase: None,
-                created_at: time::OffsetDateTime::now_utc(),
-                updated_at: time::OffsetDateTime::now_utc(),
+    fn retention_record(
+        lifecycle: crate::worktree::WorkspaceLifecycle,
+        owner: Option<&str>,
+    ) -> crate::worktree::WorkspaceRecord {
+        let ownership = crate::worktree::WorkspaceOwnership {
+            owner_session_id: owner.map(str::to_owned),
+            delegation_id: Some("d-origin".to_string()),
+            ..Default::default()
+        };
+        crate::worktree::WorkspaceRecord {
+            id: crate::worktree::WorkspaceId::from_raw("ws-retain"),
+            repository: crate::worktree::RepositoryIdentity {
+                common_dir: std::path::PathBuf::from("/repo/.git"),
+                origin_path: std::path::PathBuf::from("/repo"),
+                project_name: "repo".to_string(),
             },
-            effective_cwd: checkout.path().to_path_buf(),
-            mutation_gate: crate::worktree::CheckoutMutationGate::new(
-                storage.path(),
-                checkout.path(),
-            )
-            .unwrap()
-            .into(),
+            checkout_path: std::path::PathBuf::from("/wt/ws-retain"),
+            branch: crate::worktree::ManagedBranch::for_workspace(
+                &crate::worktree::WorkspaceId::from_raw("ws-retain"),
+            ),
+            relative_cwd: std::path::PathBuf::from(""),
+            source_cwd: String::new(),
+            execution: crate::worktree::ExecutionMode::Worktree,
+            baseline: None,
+            lifecycle,
+            ownership,
+            last_error: None,
+            requested_baseline_mode: crate::worktree::BaselineMode::Commit,
+            requested_base_ref: None,
+            operation_id: "op-retain".to_string(),
+            provisioning_phase: None,
+            created_at: time::OffsetDateTime::now_utc(),
+            updated_at: time::OffsetDateTime::now_utc(),
+        }
+    }
+
+    /// Failure/cancellation outputs name the isolated workspace, its path and
+    /// its branch, and offer `handoff_from` only for a `Ready` workspace with an
+    /// owner: any other state says why it cannot be continued that way.
+    #[test]
+    fn workspace_retention_note_follows_the_workspace_state() {
+        use crate::worktree::WorkspaceLifecycle as State;
+        let note = |state, owner| {
+            workspace_retention_note(&retention_record(state, owner), WorktreeReading::Current)
         };
 
-        let note = workspace_retention_note(Some(&binding));
-        assert!(note.contains("ws-retain"), "note: {note}");
+        let ready = note(State::Ready, Some("child"));
+        assert!(ready.contains("ws-retain"), "note: {ready}");
+        assert!(ready.contains("/wt/ws-retain"), "note: {ready}");
+        assert!(ready.contains("retained with all its edits"), "{ready}");
+        assert!(ready.contains("nothing was integrated"), "{ready}");
+        assert!(ready.contains("`handoff_from` = d-origin"), "{ready}");
+
+        // Not continuable by handoff: no hint, and the reason is stated.
+        for (state, owner, says) in [
+            (State::Ready, None, "no session owns it"),
+            (State::Failed, None, "is failed"),
+            (State::Archived, Some("child"), "was archived"),
+            (State::Provisioning, None, "still being provisioned"),
+        ] {
+            let text = note(state, owner);
+            assert!(text.contains(says), "{state}: {text}");
+            assert!(text.contains("ws-retain"), "{state}: {text}");
+            assert!(!text.contains("`handoff_from` ="), "{state}: {text}");
+        }
+        assert!(note(State::Removed, None).contains("was removed"));
+        // A vanished checkout promises no recovery of its files.
+        let missing = note(State::Missing, Some("child"));
         assert!(
-            note.contains(&checkout.path().to_string_lossy().to_string()),
-            "note: {note}"
+            missing.contains("checkout directory no longer exists"),
+            "{missing}"
         );
+        assert!(!missing.contains("recoverable"), "{missing}");
+        assert!(!missing.contains("`handoff_from` ="), "{missing}");
+        // An interrupted removal is not a removal: it names its recovery.
+        let removing = note(State::Removing, None);
+        assert!(!removing.contains("was removed"), "{removing}");
         assert!(
-            note.contains("retained with all its edits"),
-            "note must promise retention: {note}"
-        );
-        assert!(
-            note.contains("nothing was integrated"),
-            "note must not claim integration: {note}"
+            removing.contains("`/worktree recover ws-retain`"),
+            "{removing}"
         );
 
-        // Shared execution retains nothing and claims nothing.
-        assert_eq!(workspace_retention_note(None), "");
+        // A creation that never settled: the worktree may be a successor's.
+        // The owner at that moment is named; no handoff is offered.
+        let ready = retention_record(State::Ready, Some("c"));
+        let unsettled = workspace_retention_note(&ready, WorktreeReading::CreationUnsettled);
+        assert!(unsettled.contains("its owner is session c"), "{unsettled}");
+        assert!(
+            unsettled.contains("`/worktree status ws-retain`"),
+            "{unsettled}"
+        );
+        assert!(!unsettled.contains("`handoff_from` ="), "{unsettled}");
+        let unowned = retention_record(State::Ready, None);
+        assert!(
+            workspace_retention_note(&unowned, WorktreeReading::CreationUnsettled)
+                .contains("it has no owner yet")
+        );
+
+        // A record that could not be read claims nothing of the state, even
+        // when the old record looks continuable.
+        let unread = workspace_retention_note(&ready, WorktreeReading::Unread);
+        assert!(unread.contains("its state is unknown"), "{unread}");
+        assert!(unread.contains("ws-retain"), "{unread}");
+        assert!(!unread.contains("`handoff_from` ="), "{unread}");
+    }
+
+    /// The terminal step of a cut-off run waits for the task that creates the
+    /// delegate's session (it owns the worktree's ownership change) and, when
+    /// that does not settle, goes on without it.
+    #[tokio::test(start_paused = true)]
+    async fn creation_settles_when_its_task_ends_and_is_given_up_on_after_the_limit() {
+        let progress = DelegationProgress::default();
+        // No creation under way.
+        assert!(progress.creation_settled().await);
+
+        // A creation task that outlives the run holds the lock; the wait
+        // ends when it does.
+        let held = Arc::clone(&progress.creation).lock_owned().await;
+        let progress = Arc::new(progress);
+        let waiting = {
+            let progress = Arc::clone(&progress);
+            tokio::spawn(async move { progress.creation_settled().await })
+        };
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!waiting.is_finished(), "the creation task still runs");
+        drop(held);
+        assert!(waiting.await.unwrap(), "settled once the task ended");
+
+        // One that never ends is given up on after the terminal step limit.
+        let _stuck = Arc::clone(&progress.creation).lock_owned().await;
+        assert!(!progress.creation_settled().await);
+    }
+
+    /// Shared execution has no worktree, so the terminal report adds nothing.
+    #[tokio::test]
+    async fn workspace_note_is_empty_for_shared_execution() {
+        assert_eq!(workspace_note(None, None, false).await, "");
+        assert_eq!(workspace_note(None, None, true).await, "");
     }
 
     /// Isolated delegation fails closed when no workspace service is

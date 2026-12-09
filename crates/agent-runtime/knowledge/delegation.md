@@ -97,8 +97,12 @@ In order:
 5. **`delegation_start` hook** runs against the real execution root; its additional context is
    appended to the planning context.
 6. **Child session** is created through the roster member (`MemberAgent::create_isolated_delegation_session`
-   or `create_delegation_session`; a remote member opens it through the owning root). If that fails, an allocated workspace is marked failed and
-   retained, not left Ready. The child inherits the parent's UI bridge route when local.
+   or `create_delegation_session`; a remote member opens it through the owning root). A session
+   in an isolated worktree (fresh or a handoff) is created by `spawn_workspace_session` on a
+   task of its own (see "Stalled delegates"), which also records the child, takes the checkout
+   hold and announces a handoff. If creation fails, a fresh workspace is marked failed and
+   retained, not left Ready (a handed-over one already had an owner and is left as it was).
+   The child inherits the parent's UI bridge route when local.
    When the child takes over an existing owner's checkout (a handoff), the ownership transfer
    is announced on the previous owner's stream afterwards (best effort) with no slash-command
    record: a delegation is not a command the session typed, unlike `/worktree handoff`.
@@ -186,19 +190,44 @@ turn, resolving the child) are bounded by `TERMINAL_STEP_LIMIT` (30 s).
 the root's `EventFanout`, filtered to the child session, with `StreamExt::timeout`. Any child
 event restarts the clock; `wait_timeout_secs` (`DelegationOrchestratorConfig::wait_timeout`,
 `None` for 0) is the limit. A running `shell` call emits `ToolCallProgress` every 10 seconds, so
-a long quiet command keeps the clock running and is bounded by its own `timeout_secs`. On
+a long quiet command keeps the clock running and is bounded by its own `timeout_secs`; this
+holds only while `wait_timeout_secs` is clearly above 10 s (a limit at or just above it can
+fire before the first progress event, scheduling jitter included). On
 expiry it skips the cancel while the delegate waits for the user
 (pending-question map of a local delegate, or the last child event being
 `PermissionRequested`/`ElicitationRequested` for a remote one). Otherwise it returns a
 `StallReport`; the run returns `Stopped(StopCause::Stalled)` and `cancel_delegation` cancels
 the child, marks the delegation `cancelled` and emits `DelegationCancelled` with the report as
-`reason`. `cancel_delegation` is the only emitter of `DelegationCancelled`. Before emitting, it
-removes an isolated delegate's fresh worktree when it is clean and has no commit beyond its
-baseline (`remove_unchanged_workspace`: `WorktreeOps::remove_if_unchanged`, which checks
-again under the exclusive lease once the owner is stopped, retried on `owner_active` for
-`cancel_grace_secs`; never for a worktree taken over by `handoff_from`), and appends a note
-to the `reason`: where the worktree is retained and the `handoff_from` id to continue in it,
-or that it was removed. The clock starts when
+`reason`. `cancel_delegation` is the only emitter of `DelegationCancelled`. It first waits (at
+most `TERMINAL_STEP_LIMIT`) for `DelegationProgress::creation`: the session of a worktree
+delegate is created by `spawn_workspace_session` on a task of its own, so a run cut off by
+`supervise_delegation` cannot leave the worktree's ownership half moved; the task records the
+child, takes the checkout hold (`DelegationProgress::hold`, before it can wait on anything),
+persists the child's profile route (`persist_delegate_runtime_binding` via `DelegateRoute`, so
+a session that outlives a cut-off run restores under its profile, role and provider locks; a
+failed write stops it and fails the creation) and announces a handoff itself. The run persists
+the route only for sessions it creates outside a worktree. A creation that outlasts the wait is finished by
+`settle_late_creation`: once the task ends, the session it made is stopped, its hold ended and
+the child resolved. Then it removes an isolated delegate's fresh worktree
+when it is `Ready`, owned by the attempt's own child session (or by nobody), at its baseline
+commit and clean (`remove_unchanged_workspace`: `WorktreeOps::remove_if_unchanged`, which checks
+owner and lifecycle before stopping anything and again, with the content, under the exclusive
+lease; every wait, the two read-only content checks included (`inspection_timeout` when the
+second runs out), ends at one deadline, `cancel_grace_secs` from the start of the terminal
+step, so time spent stopping the child is not granted again, and only an already started
+removal runs past it; never for a worktree taken over by `handoff_from`, nor when the creation
+did not settle), and appends a note to the `reason` built from the worktree record read at that
+moment (`workspace_note`, `WorktreeReading`): retained with the `handoff_from` id only when it
+is `Ready` with an owner, otherwise why it cannot be continued (no owner, failed, archived,
+provisioning, an interrupted removal, an unsettled creation with its current owner, a
+`Missing` checkout, which promises no recovery of its files), that it was removed, or that its
+state is unknown when the record cannot be read (never the old record's state). A failure gets
+the same note from `fail_delegation_unboxed` (`DelegationFailureContext::workspace`), read after
+the hold is released and the `delegation_failure` hook has run; the hook's `error` and
+`error_type` see the error alone, without the note. A fresh worktree whose
+session failed in `finalize_session` stays `Ready` under that stored, unloaded session, and a
+handoff from it works (`failure_report_follows_the_worktrees_actual_state`).
+The clock starts when
 the prompt is sent, so queue time is not charged. The reason reaches the parent through
 `match_wait_event` (live and journal recovery alike).
 
