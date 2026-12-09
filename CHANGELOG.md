@@ -2,7 +2,30 @@
 
 ## Unreleased
 
+### Added
+
+- **`shell` has a timeout and reports progress.** The optional `timeout_secs`
+  argument (default 1800) kills a command that runs too long, with its child
+  processes, and returns the output so far with `"timed_out": true`. A running
+  command reports progress every 10 seconds, so clients show it and the
+  delegation watchdog no longer cancels a delegate for a long quiet command,
+  such as a test run piped through `tail`.
+
 ### Changed
+
+- **Long `shell` output keeps its end.** Output over the tool output limits now
+  keeps the exit status and the last lines of stdout and stderr, instead of the
+  first 50 KB of the JSON result. The complete output is saved as plain text.
+  Truncating by bytes no longer splits a multi-byte character or returns less
+  than the limit.
+- **A cancelled isolated delegation says what became of its worktree.** The
+  `delegation_cancelled` reason, and the failure message of a failed
+  delegation, now names the delegation to pass as `handoff_from` to continue
+  in the retained worktree. A fresh worktree the delegate never changed is
+  removed on cancel instead of being left behind, and the reason says so.
+- `.pytest_cache/`, `.ruff_cache/`, `.mypy_cache/` and `.hypothesis/` are
+  ignored as whole directories. Their inner `.gitignore` made every file count
+  as an ignored file and blocked removing a delegate worktree.
 
 - **BREAKING: deleting a session removes its event journal and cost records.**
   The session's events (including `llm_attempt_started`, `llm_attempt_settled`

@@ -1022,6 +1022,25 @@ QueryMT includes several built-in commands:
 
 For complete slash commands documentation, see [Slash Commands Guide](slash-commands.md).
 
+## Shell Tool
+
+The built-in `shell` tool runs a command and returns `exit_code`, `stdout` and `stderr`.
+
+- **Timeout.** The optional `timeout_secs` argument (an integer of at least 1, default 1800) bounds one command. When it
+  expires the command and the processes it started are killed, and the call returns an ordinary result with the
+  output so far, `"timed_out": true` and a `note`. A hung command therefore ends by itself instead of holding a turn.
+- **Progress.** While a command runs, the tool reports `running 4m10s, 18 KB of output` every 10 seconds, whether or not
+  the command prints anything. These events are transient: clients show them, they are not stored and never reach the
+  model. They also keep the [delegation watchdog](delegation.md#stalled-delegates) from mistaking a long quiet command
+  (a build, a test run) for a stalled delegate.
+- **Long output.** Output over `[agent.execution.tool_output]` `max_lines` or `max_bytes` keeps its **end**, not its
+  start: the model gets the exit status and the last lines of stdout and stderr, each led by a line saying how much
+  came before it. The two streams share the limits, and a short one leaves its share to the other. The complete output
+  is saved as plain text, one real line per output line, to the overflow file named in the notice, so `search_text`
+  and `read_tool` work on it. With `overflow_storage = "discard"` nothing is saved.
+
+Other tools keep the first lines of an over-long result.
+
 ## Tool Argument Handling
 
 Builtin tool parameters use `snake_case` names everywhere. The edit tools were the

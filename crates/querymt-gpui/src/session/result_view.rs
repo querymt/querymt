@@ -163,7 +163,11 @@ impl ResultView {
         let parse = text.len() <= MAX_PARSE_BYTES;
         if (parse || shell)
             && trimmed.starts_with('{')
-            && let Ok(value) = serde_json::from_str::<Value>(trimmed)
+            && let Some(value) = if shell {
+                leading_json(trimmed)
+            } else {
+                serde_json::from_str::<Value>(trimmed).ok()
+            }
             && let Some(shell) = shell_envelope(&value)
         {
             return ResultView::Shell(shell);
@@ -222,6 +226,15 @@ pub fn strip_run(value: &str) -> String {
 pub fn is_shell_tool(kind: &str, name: &str) -> bool {
     matches!(strip_run(kind).as_str(), "execute" | "shell")
         || matches!(strip_run(name).as_str(), "shell" | "execute" | "bash")
+}
+
+/// The JSON value `text` starts with, ignoring what follows it. A long shell
+/// result is the envelope followed by the agent's truncation notice.
+fn leading_json(text: &str) -> Option<Value> {
+    serde_json::Deserializer::from_str(text)
+        .into_iter::<Value>()
+        .next()?
+        .ok()
 }
 
 fn shell_envelope(value: &Value) -> Option<ShellView> {
@@ -853,6 +866,26 @@ mod tests {
         ));
         assert!(matches!(
             view("shell", "execute", &envelope),
+            ResultView::Shell(_)
+        ));
+    }
+
+    #[test]
+    fn truncated_shell_envelope_keeps_its_card() {
+        // The agent keeps the end of a long result and appends a notice after
+        // the envelope.
+        let envelope = json!({"exit_code": 101, "stdout": "[40 earlier lines / 300 bytes omitted]\nCompiling x\n", "stderr": "error: boom\n"}).to_string();
+        let text = format!(
+            "{envelope}\n\n[Output truncated: showing last 41 lines / 60 bytes of 81 lines / 360 bytes total. Full output saved to: /tmp/qmt-tool-outputs/s/c.txt]"
+        );
+        let ResultView::Shell(shell) = view("shell", "execute", &text) else {
+            panic!("not a shell result");
+        };
+        assert_eq!(shell.exit, Some(101));
+        assert_eq!(shell.preview.as_deref(), Some("error: boom"));
+        // Other tools do not get the lenient parse.
+        assert!(!matches!(
+            view("github__get_issue", "other", &text),
             ResultView::Shell(_)
         ));
     }

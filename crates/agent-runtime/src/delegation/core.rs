@@ -2401,18 +2401,44 @@ async fn execute_delegation_inner_unboxed(
                 }
             }
 
+            // A fresh worktree the delegate never changed holds nothing to
+            // continue from: remove it so a retry starts clean instead of
+            // leaving a second, identical checkout behind. A worktree taken
+            // over by handoff is never removed here: an earlier delegation
+            // owns its history. Anything changed is retained.
+            let removed_unchanged = match (
+                child_workspace.as_ref(),
+                ctx.workspace_service.as_ref(),
+                ctx.handoff_from.is_none(),
+            ) {
+                (Some(binding), Some(service), true) => {
+                    remove_unchanged_workspace(&ctx, service, binding).await
+                }
+                _ => false,
+            };
+            let retention = match (child_workspace.as_ref(), removed_unchanged) {
+                (Some(binding), true) => removed_workspace_note(binding),
+                (binding, _) => workspace_retention_note(binding),
+            };
+
+            // The parent model reads the reason, so it carries where the work
+            // is and how to continue in it.
+            let reason = match (cause.reason(), retention.trim()) {
+                (reason, "") => reason,
+                (Some(reason), note) => Some(format!("{reason}. {note}")),
+                (None, note) => Some(note.to_string()),
+            };
             emit_delegation_event(
                 &ctx.delegator,
                 &parent_session_id,
                 AgentEventKind::DelegationCancelled {
                     delegation_id: delegation_id.clone(),
-                    reason: cause.reason(),
+                    reason,
                 },
             );
 
             // Surface where the cancelled delegate's files remain
-            // recoverable; nothing is integrated or removed.
-            let retention = workspace_retention_note(child_workspace.as_ref());
+            // recoverable; nothing is integrated.
             if !retention.is_empty() {
                 emit_hook_notices(
                     &ctx.delegator,
@@ -2781,14 +2807,80 @@ async fn execute_delegation_inner_unboxed(
 /// result-capture error. Empty for shared execution — nothing is retained.
 fn workspace_retention_note(child_workspace: Option<&crate::worktree::WorkspaceBinding>) -> String {
     match child_workspace {
-        Some(binding) => format!(
-            " The isolated workspace {} at {} (branch {}) is retained with all its \
-             edits; nothing was integrated and the files remain recoverable.",
-            binding.record.id,
-            binding.record.checkout_path.display(),
-            binding.record.branch.as_str(),
-        ),
+        Some(binding) => {
+            // A worktree stays recorded under the delegation that created it,
+            // also when a later delegation continued in it.
+            let continue_hint = match &binding.record.ownership.delegation_id {
+                Some(id) => format!(
+                    " To continue the work in it, delegate again with `handoff_from` = {id}."
+                ),
+                None => String::new(),
+            };
+            format!(
+                " The isolated workspace {} at {} (branch {}) is retained with all its \
+                 edits; nothing was integrated and the files remain recoverable.{continue_hint}",
+                binding.record.id,
+                binding.record.checkout_path.display(),
+                binding.record.branch.as_str(),
+            )
+        }
         None => String::new(),
+    }
+}
+
+/// Note for a cancelled delegation whose unchanged worktree was removed: there
+/// is nothing to continue in, so a retry is an ordinary new delegation.
+fn removed_workspace_note(binding: &crate::worktree::WorkspaceBinding) -> String {
+    format!(
+        " The isolated workspace {} had no changes and was removed. Delegate again \
+         without `handoff_from`: a retry starts from a fresh worktree.",
+        binding.record.id,
+    )
+}
+
+/// Removes the worktree of a cancelled delegate when it holds nothing: no
+/// uncommitted, untracked or ignored file and no commit beyond its baseline.
+/// Returns whether it was removed. Every doubt keeps the worktree: a failed
+/// status, a dirty checkout or a refused removal all return `false`.
+///
+/// The cancelled delegate's turn may still be winding down; removal is
+/// retried while the owner is active, up to the cancel grace period.
+async fn remove_unchanged_workspace(
+    ctx: &DelegationContext,
+    service: &Arc<crate::worktree::WorkspaceService>,
+    binding: &crate::worktree::WorkspaceBinding,
+) -> bool {
+    const RETRY_EVERY: Duration = Duration::from_millis(250);
+    let id = binding.record.id.clone();
+    let record = match service.registry().get_workspace(&id).await {
+        Ok(Some(record)) => record,
+        _ => return false,
+    };
+    match service.manager().status(&record).await {
+        Ok(status) if status.is_clean_for_removal() && status.unique_commit_count == 0 => {}
+        Ok(_) => return false,
+        Err(error) => {
+            warn!("Could not inspect the cancelled delegate's workspace {id}: {error}");
+            return false;
+        }
+    }
+    let ops = crate::worktree::WorktreeOps::new(service.clone());
+    let target = crate::worktree::WorkspaceTarget::Workspace(id.to_string());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(ctx.config.cancel_grace_secs);
+    loop {
+        match ops.remove(&*ctx.delegator, &target, true).await {
+            Ok(_) => return true,
+            Err(error) if error.code() == "owner_active" => {
+                if tokio::time::Instant::now() >= deadline {
+                    return false;
+                }
+                tokio::time::sleep(RETRY_EVERY).await;
+            }
+            Err(error) => {
+                warn!("Kept the cancelled delegate's workspace {id}: {error}");
+                return false;
+            }
+        }
     }
 }
 

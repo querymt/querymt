@@ -17,8 +17,12 @@ schema (`definition`), whether it leaves workspace files untouched (`is_read_onl
 the workspace snapshot), the approval it demands regardless of the agent's `permissions`
 (`default_approval`), the capabilities it needs (`required_capabilities`), an execution class,
 optional argument aliases (`arg_aliases`, `wrap_single_item`), a declared `file_access`, and
-`call`, which returns bounded `ToolResultPart`s. `truncation_hint`, `initialize` and `cleanup`
-are optional. `ToolRegistry` (`crates/agent-services/src/tools/registry.rs`) finds tools by name
+`call`, which returns bounded `ToolResultPart`s. `truncation_hint`, `truncate_result`,
+`initialize` and `cleanup` are optional. `truncate_result` lets a tool cut its own over-long
+result (the runtime otherwise keeps the first lines and bytes of the text); `shell` uses it to
+keep `exit_code` and the end of stdout and stderr and to save the full output as plain text.
+The shell tool also emits a transient `ToolCallProgress` every 10 seconds while a command runs
+and kills a command after `timeout_secs` (default 1800). `ToolRegistry` (`crates/agent-services/src/tools/registry.rs`) finds tools by name
 (`find`) and lists their definitions. Built-in
 tools live in `crates/agent-services/src/tools/builtins/`, one file per tool; `AgentToolContext`
 (`crates/agent-services/src/tools/context_impl.rs`) is the agent's implementation of `ToolContext`

@@ -55,7 +55,9 @@ it everything that saves it reading.
    `Handoff` section.
 7. **Close.** After the last merge of an OpenSpec change, delegate one `reviewer`
    (no `handoff_from`) and say in the task that it is a whole-change review. Give
-   it the change name. The work is committed by then, and the reviewer (who has a
+   it the change name. Note this delegation's id: it names the reviewer's
+   worktree if you have to retry it (see "When a delegation is cancelled or
+   fails"). The work is committed by then, and the reviewer (who has a
    shell, unlike you) finds the commit range itself. It
    checks the whole change: every entry in
    `openspec/changes/<change>/deviations.md` is `resolved` or `accepted`,
@@ -68,6 +70,26 @@ it everything that saves it reading.
 Run at most two coders at once, and only on work that touches disjoint crates or
 directories. Otherwise run one coder at a time: a parallel coder repeats the
 whole discovery and its merge can conflict.
+
+## When a delegation is cancelled or fails
+
+A delegation can end `cancelled` (for example when the delegate stayed silent too
+long) or `failed`. Read the reason in the outcome. It says what became of the
+delegate's worktree:
+
+- It names a retained worktree and an id to pass as `handoff_from`: retry the
+  same agent with the same task, `handoff_from` set to that id. The retry
+  continues in the same worktree with the delegate's edits in it; do not start a
+  new worktree and do not redo what is already there. If you retry a delegation
+  that itself ran by handoff, pass the id the reason names, not the id of the
+  cancelled run.
+- It says the worktree had no changes and was removed: retry as a new delegation,
+  without `handoff_from`.
+- It names no worktree: the delegate ran in a shared checkout; retry without
+  `handoff_from`.
+
+Retry once. If the retry fails the same way, stop and tell the user what you
+saw instead of looping.
 
 ## When a merge is refused
 

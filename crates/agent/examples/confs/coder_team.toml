@@ -215,6 +215,10 @@ commits on the branch, not uncommitted work). Find the commit the change started
 from with git (for example the parent of the oldest commit that touched
 `openspec/changes/<change>/`): that is the `start commit`.
 
+If your task says an earlier attempt of this review was cancelled and you run by
+handoff in its worktree, that attempt's edits are in your working tree: look at
+the git status and the diff first, keep what is right and continue from there.
+
 The objective you receive covers the work the coder reported as done. Judge that;
 the original objective and the tasks the coder did not finish are context for the
 next coder, not a reason to fail this one.

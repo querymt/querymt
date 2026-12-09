@@ -848,16 +848,32 @@ async fn truncate_model_tool_output(
         .filter_map(querymt::chat::ToolResultPart::as_text)
         .collect::<Vec<_>>()
         .join("\n");
-    let truncation = truncate_output(
-        &raw_text,
-        policy.max_lines,
-        policy.max_bytes,
-        TruncationDirection::Head,
-    );
+    // A tool that knows its own result shape cuts it itself (shell keeps the
+    // end of its output); everything else gets the generic head cut.
+    let tool = env.tool_set().find(tool_name);
+    let (truncation, direction, overflow_content) = match tool
+        .as_ref()
+        .and_then(|tool| tool.truncate_result(&raw_text, policy.max_lines, policy.max_bytes))
+    {
+        Some(custom) => (
+            custom.result,
+            custom.direction,
+            custom.overflow_text.unwrap_or_else(|| raw_text.clone()),
+        ),
+        None => (
+            truncate_output(
+                &raw_text,
+                policy.max_lines,
+                policy.max_bytes,
+                TruncationDirection::Head,
+            ),
+            TruncationDirection::Head,
+            raw_text.clone(),
+        ),
+    };
     if !truncation.was_truncated {
         return blocks;
     }
-    let overflow_content = raw_text.clone();
     let overflow_storage = policy.overflow_storage.clone();
     let overflow_session_id = env.session_id.clone();
     let overflow_call_id = call_id.to_string();
@@ -877,16 +893,9 @@ async fn truncate_model_tool_output(
             error: Some(format!("Failed to join overflow writer: {}", error)),
         },
     );
-    let hint = env
-        .tool_set()
-        .find(tool_name)
-        .and_then(|tool| tool.truncation_hint());
-    let suffix = format_truncation_message_with_overflow(
-        &truncation,
-        TruncationDirection::Head,
-        Some(&overflow),
-        hint,
-    );
+    let hint = tool.as_ref().and_then(|tool| tool.truncation_hint());
+    let suffix =
+        format_truncation_message_with_overflow(&truncation, direction, Some(&overflow), hint);
     let mut result: Vec<querymt::chat::ToolResultPart> = blocks
         .into_iter()
         .filter(|block| block.as_text().is_none())
@@ -2870,6 +2879,62 @@ mod genai_trace_tests {
             );
             assert!(!exported.contains(shell.to_str().unwrap()), "mode={mode}");
         }
+    }
+
+    /// A long shell result reaches the model as its last lines with the exit
+    /// status and stderr intact, and the overflow file holds plain text.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn long_shell_output_keeps_its_end_and_saves_plain_text() {
+        use crate::tools::{ToolRegistry, builtins::shell::ShellTool};
+
+        let dir = tempfile::tempdir().unwrap();
+        let fixture =
+            TestAgent::with_mock_provider(SharedLlmProvider::new(MockLlmProvider::new(), vec![]))
+                .await;
+        let (exec, turn) = fixture.turn().await;
+        let mut registry = ToolRegistry::new();
+        registry.add(Arc::new(ShellTool::new()));
+        let config = AgentConfigBuilder::from_provider(
+            fixture.storage.clone(),
+            fixture.config.provider.clone(),
+            fixture.storage.event_journal(),
+        )
+        .with_tool_registry(registry)
+        .build();
+        let exec = exec.tools_from(&config);
+
+        let args = serde_json::json!({
+            "command": "seq 1 5000; echo boom >&2; exit 3",
+            "workdir": dir.path(),
+        });
+        let call = mock_tool_call("long-shell-output", "shell", &args.to_string());
+        let result = execute_tool_call(&config, &call, &exec, &turn)
+            .await
+            .unwrap();
+
+        assert!(!result.is_error);
+        let text = result.content[0].as_text().unwrap();
+        let (envelope, notice) = text
+            .split_once("\n\n[Output truncated: showing last ")
+            .unwrap_or_else(|| panic!("a tail notice after the envelope: {text:.200}"));
+        let envelope: serde_json::Value = serde_json::from_str(envelope).expect("valid JSON");
+        assert_eq!(envelope["exit_code"], 3);
+        assert_eq!(envelope["stderr"], "boom\n");
+        let stdout = envelope["stdout"].as_str().unwrap();
+        assert!(stdout.contains("earlier lines"), "{stdout:.80}");
+        assert!(stdout.ends_with("\n4999\n5000"), "{stdout:.80}");
+
+        let saved = notice
+            .split_once("Full output saved to: ")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .map(|(path, _)| std::path::PathBuf::from(path))
+            .expect("the overflow path is named");
+        let plain = std::fs::read_to_string(&saved).expect("the overflow file exists");
+        let _ = std::fs::remove_file(&saved);
+        assert!(plain.starts_with("exit_code: 3\n"), "{plain:.80}");
+        assert!(plain.contains("=== stdout ===\n1\n2\n3\n"));
+        assert!(plain.ends_with("=== stderr ===\nboom\n"));
     }
 
     #[tokio::test]

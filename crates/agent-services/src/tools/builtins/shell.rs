@@ -10,9 +10,28 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::task::JoinHandle;
 
+use crate::tools::builtins::helpers::{
+    ToolTruncation, TruncationDirection, TruncationResult, truncate_output,
+};
 use crate::tools::{CapabilityRequirement, FileAccess, Tool as ToolTrait, ToolContext, ToolError};
 
-pub struct ShellTool;
+pub struct ShellTool {
+    progress_interval: Duration,
+}
+
+/// How often a running command reports that it is still running. Any event of
+/// a delegate's session restarts the delegation watchdog, so a long command
+/// that prints nothing is not mistaken for a stalled delegate.
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
+
+/// How long a command may run when the call sets no `timeout_secs`.
+const DEFAULT_TIMEOUT_SECS: u64 = 30 * 60;
+
+/// Longest accepted `timeout_secs`; larger values are capped here.
+const MAX_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// How long a killed command gets to be reaped before the call gives up on it.
+const KILL_GRACE: Duration = Duration::from_secs(5);
 
 /// Record the executable name on the current tool span and rename it.
 fn shell_executable(name: &str) {
@@ -72,6 +91,15 @@ impl PipeReader {
         Self { buffer, task }
     }
 
+    /// Bytes read so far.
+    fn len(&self) -> usize {
+        self.buffer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map_or(0, Vec::len)
+    }
+
     /// The output read so far; later output is discarded.
     fn take(&self) -> Vec<u8> {
         self.buffer
@@ -123,8 +151,142 @@ impl Default for ShellTool {
 
 impl ShellTool {
     pub fn new() -> Self {
-        Self
+        Self {
+            progress_interval: PROGRESS_INTERVAL,
+        }
     }
+
+    /// Report progress every `interval` instead of every 10 seconds.
+    #[cfg(test)]
+    fn with_progress_interval(mut self, interval: Duration) -> Self {
+        self.progress_interval = interval;
+        self
+    }
+}
+
+/// `4m10s`, `1h02m`, `7s`.
+fn format_elapsed(elapsed: Duration) -> String {
+    let secs = elapsed.as_secs();
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m{:02}s", secs / 60, secs % 60),
+        _ => format!("{}h{:02}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// `512 B`, `18 KB`, `3 MB`.
+fn format_size(bytes: usize) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{} KB", bytes / 1024),
+        _ => format!("{} MB", bytes / 1_048_576),
+    }
+}
+
+/// Splits `total` between two streams of `a` and `b`: a stream that fits in
+/// half keeps all of it and leaves the rest to the other one.
+fn split_budget(a: usize, b: usize, total: usize) -> (usize, usize) {
+    if a + b <= total {
+        return (a, b);
+    }
+    let half = total / 2;
+    if a <= half {
+        (a, total - a)
+    } else if b <= half {
+        (total - b, b)
+    } else {
+        (half, total - half)
+    }
+}
+
+/// The end of `text` within `max_lines` lines and `max_bytes` bytes, led by a
+/// line saying how much came before it.
+fn keep_tail(text: &str, max_lines: usize, max_bytes: usize) -> String {
+    let cut = truncate_output(text, max_lines, max_bytes, TruncationDirection::Tail);
+    if !cut.was_truncated {
+        return text.to_owned();
+    }
+    format!(
+        "[{} earlier lines / {} bytes omitted]\n{}",
+        cut.original_line_count - cut.shown_line_count,
+        cut.original_byte_count - cut.shown_byte_count,
+        cut.content
+    )
+}
+
+/// The complete result as plain text, for the overflow file: the JSON
+/// envelope escapes every newline, which leaves nothing to search by line.
+fn plain_text(envelope: &serde_json::Map<String, Value>, stdout: &str, stderr: &str) -> String {
+    let mut text = format!(
+        "exit_code: {}\n",
+        envelope
+            .get("exit_code")
+            .map_or(-1, |code| code.as_i64().unwrap_or(-1))
+    );
+    if let Some(note) = envelope.get("note").and_then(Value::as_str) {
+        text.push_str(&format!("note: {note}\n"));
+    }
+    for (label, stream) in [("stdout", stdout), ("stderr", stderr)] {
+        if !stream.is_empty() {
+            text.push_str(&format!("\n=== {label} ===\n{stream}"));
+            if !stream.ends_with('\n') {
+                text.push('\n');
+            }
+        }
+    }
+    text
+}
+
+/// Cuts the result envelope to the last lines and bytes of its output.
+///
+/// The model needs the end of a build or test run and the exit status, and
+/// the envelope is one JSON line, so the generic head cut would keep the start
+/// of stdout and drop stderr. `None` when `text` is not the envelope.
+fn truncate_envelope(text: &str, max_lines: usize, max_bytes: usize) -> Option<ToolTruncation> {
+    let mut envelope: serde_json::Map<String, Value> = serde_json::from_str(text).ok()?;
+    let stdout = envelope.get("stdout")?.as_str()?.to_owned();
+    let stderr = envelope.get("stderr")?.as_str()?.to_owned();
+
+    let (out_lines, err_lines) = (stdout.lines().count(), stderr.lines().count());
+    let original_lines = out_lines + err_lines;
+    let original_bytes = stdout.len() + stderr.len();
+    let untouched = original_lines <= max_lines && original_bytes <= max_bytes;
+    if untouched {
+        return Some(ToolTruncation {
+            result: TruncationResult {
+                content: text.to_owned(),
+                was_truncated: false,
+                original_line_count: original_lines,
+                original_byte_count: original_bytes,
+                shown_line_count: original_lines,
+                shown_byte_count: original_bytes,
+            },
+            direction: TruncationDirection::Tail,
+            overflow_text: None,
+        });
+    }
+
+    let (out_line_budget, err_line_budget) = split_budget(out_lines, err_lines, max_lines);
+    let (out_byte_budget, err_byte_budget) = split_budget(stdout.len(), stderr.len(), max_bytes);
+    let kept_out = keep_tail(&stdout, out_line_budget, out_byte_budget);
+    let kept_err = keep_tail(&stderr, err_line_budget, err_byte_budget);
+    let overflow_text = plain_text(&envelope, &stdout, &stderr);
+    let shown_lines = kept_out.lines().count() + kept_err.lines().count();
+    let shown_bytes = kept_out.len() + kept_err.len();
+    envelope.insert("stdout".into(), Value::String(kept_out));
+    envelope.insert("stderr".into(), Value::String(kept_err));
+    Some(ToolTruncation {
+        result: TruncationResult {
+            content: serde_json::to_string(&envelope).ok()?,
+            was_truncated: true,
+            original_line_count: original_lines,
+            original_byte_count: original_bytes,
+            shown_line_count: shown_lines,
+            shown_byte_count: shown_bytes,
+        },
+        direction: TruncationDirection::Tail,
+        overflow_text: Some(overflow_text),
+    })
 }
 
 #[async_trait]
@@ -155,6 +317,11 @@ impl ToolTrait for ShellTool {
                         "workdir": {
                             "type": "string",
                             "description": "Working directory."
+                        },
+                        "timeout_secs": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "Kill the command after this many seconds and return the output so far. Default 1800."
                         }
                     },
                     "required": ["command"]
@@ -180,6 +347,15 @@ impl ToolTrait for ShellTool {
         )
     }
 
+    fn truncate_result(
+        &self,
+        text: &str,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> Option<ToolTruncation> {
+        truncate_envelope(text, max_lines, max_bytes)
+    }
+
     async fn call(
         &self,
         args: Value,
@@ -189,6 +365,18 @@ impl ToolTrait for ShellTool {
             .get("command")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidRequest("command is required".to_string()))?;
+
+        let timeout = match args.get("timeout_secs") {
+            None | Some(Value::Null) => Duration::from_secs(DEFAULT_TIMEOUT_SECS),
+            Some(value) => match value.as_u64() {
+                Some(secs @ 1..) => Duration::from_secs(secs).min(MAX_TIMEOUT),
+                _ => {
+                    return Err(ToolError::InvalidRequest(
+                        "timeout_secs must be a positive integer".to_string(),
+                    ));
+                }
+            },
+        };
 
         let workdir = args
             .get("workdir")
@@ -240,6 +428,7 @@ impl ToolTrait for ShellTool {
         let mut child = cmd
             .spawn()
             .map_err(|e| ToolError::ProviderError(format!("command failed to spawn: {}", e)))?;
+        let child_pid = child.id();
 
         // Read the streams separately from waiting on the child: a detached
         // descendant may hold them open long after the command exited.
@@ -260,9 +449,20 @@ impl ToolTrait for ShellTool {
             None::<std::path::PathBuf>
         };
         let wait = child.wait();
-        tokio::pin!(executable, wait);
+        let deadline = tokio::time::sleep(timeout);
+        tokio::pin!(executable, wait, deadline);
         let mut identity_pending = cfg!(target_os = "linux");
         let cancel = context.cancellation_token();
+
+        // While the command runs the call says so, at a steady pace and
+        // whether or not the command prints anything.
+        let started = tokio::time::Instant::now();
+        let mut heartbeat =
+            tokio::time::interval_at(started + self.progress_interval, self.progress_interval);
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let tool_call_id = context.tool_call_id().map(str::to_owned);
+
+        let mut timed_out = false;
         let status = loop {
             tokio::select! {
                 executable = &mut executable, if identity_pending => {
@@ -281,7 +481,34 @@ impl ToolTrait for ShellTool {
                     {
                         group_guard.0 = None;
                     }
-                    break status;
+                    break Some(status);
+                }
+                _ = heartbeat.tick() => {
+                    if let Some(tool_call_id) = &tool_call_id {
+                        context.emit_event(querymt_agent_core::events::AgentEventKind::ToolCallProgress {
+                            tool_call_id: tool_call_id.clone(),
+                            tool_name: "shell".to_string(),
+                            progress: None,
+                            total: None,
+                            message: Some(format!(
+                                "running {}, {} of output",
+                                format_elapsed(started.elapsed()),
+                                format_size(stdout.len() + stderr.len()),
+                            )),
+                        });
+                    }
+                }
+                _ = &mut deadline => {
+                    // Stop the whole process tree while its leader is still
+                    // unreaped, then collect the leader and what it printed.
+                    timed_out = true;
+                    crate::process::ProcessTree::new(child_pid).kill();
+                    let reaped = tokio::time::timeout(KILL_GRACE, &mut wait).await;
+                    #[cfg(unix)]
+                    if reaped.is_ok() {
+                        group_guard.0 = None;
+                    }
+                    break reaped.ok().and_then(Result::ok);
                 }
                 _ = cancel.cancelled() => {
                     return Err(ToolError::ProviderError("Cancelled by user".to_string()));
@@ -291,12 +518,22 @@ impl ToolTrait for ShellTool {
 
         let (stdout, stderr) = collect_output(stdout, stderr).await;
 
-        shell_exit_code(status.code());
-        let result = json!({
-            "exit_code": status.code().unwrap_or(-1),
+        let exit_code = status.and_then(|status| status.code());
+        shell_exit_code(exit_code);
+        let mut result = json!({
+            "exit_code": exit_code.unwrap_or(-1),
             "stdout": String::from_utf8_lossy(&stdout),
             "stderr": String::from_utf8_lossy(&stderr),
         });
+        if timed_out {
+            // An ordinary result, not an error: the output so far is what the
+            // model needs to decide what to do next.
+            result["timed_out"] = json!(true);
+            result["note"] = json!(format!(
+                "killed after {}s (timeout_secs); the output is partial",
+                timeout.as_secs()
+            ));
+        }
 
         serde_json::to_string(&result)
             .map(|s| vec![ToolResultPart::text(s)])
@@ -818,5 +1055,283 @@ mod tests {
         assert_eq!(stdout.len(), MIB);
         assert!(stdout.bytes().all(|byte| byte == b'x'));
         assert_eq!(parsed["stderr"], "done\n");
+    }
+
+    /// A context for call 1 of a session that records the events a tool emits.
+    struct RecordingContext {
+        cwd: std::path::PathBuf,
+        events: Mutex<Vec<querymt_agent_core::events::AgentEventKind>>,
+    }
+
+    impl RecordingContext {
+        fn new(cwd: &std::path::Path) -> Self {
+            Self {
+                cwd: cwd.to_path_buf(),
+                events: Mutex::new(Vec::new()),
+            }
+        }
+
+        /// The messages of the progress events recorded so far.
+        fn progress_messages(&self) -> Vec<String> {
+            self.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|event| match event {
+                    querymt_agent_core::events::AgentEventKind::ToolCallProgress {
+                        tool_call_id,
+                        tool_name,
+                        message,
+                        ..
+                    } => {
+                        assert_eq!(
+                            (tool_call_id.as_str(), tool_name.as_str()),
+                            ("call-1", "shell")
+                        );
+                        message.clone()
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    #[async_trait]
+    impl ToolContext for RecordingContext {
+        fn session_id(&self) -> &str {
+            "recording"
+        }
+
+        fn cwd(&self) -> Option<&std::path::Path> {
+            Some(&self.cwd)
+        }
+
+        fn tool_call_id(&self) -> Option<&str> {
+            Some("call-1")
+        }
+
+        fn emit_event(&self, kind: querymt_agent_core::events::AgentEventKind) {
+            self.events.lock().unwrap().push(kind);
+        }
+
+        async fn record_progress(
+            &self,
+            _kind: &str,
+            _content: String,
+            _metadata: Option<Value>,
+        ) -> Result<String, ToolError> {
+            Ok(String::new())
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_quiet_command_reports_progress_while_it_runs() {
+        let temp_dir = TempDir::new().unwrap();
+        let context = RecordingContext::new(temp_dir.path());
+
+        // The command prints nothing until it ends.
+        let result = ShellTool::new()
+            .with_progress_interval(Duration::from_millis(100))
+            .call(json!({"command": "sleep 0.6; echo done"}), &context)
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&first_text_block(result)).unwrap();
+
+        assert_eq!(parsed["exit_code"], 0);
+        let messages = context.progress_messages();
+        assert!(messages.len() >= 3, "progress events: {messages:?}");
+        assert!(
+            messages
+                .iter()
+                .all(|message| message.starts_with("running ")),
+            "{messages:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_fast_command_reports_no_progress() {
+        let temp_dir = TempDir::new().unwrap();
+        let context = RecordingContext::new(temp_dir.path());
+
+        ShellTool::new()
+            .call(json!({"command": "echo hi"}), &context)
+            .await
+            .unwrap();
+
+        assert!(context.progress_messages().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_past_its_timeout_returns_what_it_printed() {
+        let temp_dir = TempDir::new().unwrap();
+        let pid_file = temp_dir.path().join("pid");
+        let context = RecordingContext::new(temp_dir.path());
+        let command = format!("echo $$ > {}; echo partial; sleep 60", pid_file.display());
+
+        let started = std::time::Instant::now();
+        let result = ShellTool::new()
+            .call(json!({"command": command, "timeout_secs": 1}), &context)
+            .await
+            .expect("a timeout is a result, not an error");
+        let parsed: Value = serde_json::from_str(&first_text_block(result)).unwrap();
+
+        assert!(started.elapsed() < Duration::from_secs(20));
+        assert_eq!(parsed["timed_out"], true);
+        assert_eq!(parsed["exit_code"], -1);
+        assert_eq!(parsed["stdout"], "partial\n");
+        let note = parsed["note"].as_str().unwrap();
+        assert!(note.contains("1s") && note.contains("partial"), "{note}");
+        // The command and what it started are gone.
+        assert_process_exits(wait_for_pid(&pid_file).await).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_within_its_timeout_has_no_timeout_fields() {
+        let temp_dir = TempDir::new().unwrap();
+        let context = RecordingContext::new(temp_dir.path());
+
+        let result = ShellTool::new()
+            .call(json!({"command": "echo hi", "timeout_secs": 30}), &context)
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&first_text_block(result)).unwrap();
+
+        assert!(parsed.get("timed_out").is_none() && parsed.get("note").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_invalid_timeout_is_rejected() {
+        let temp_dir = TempDir::new().unwrap();
+        let context = RecordingContext::new(temp_dir.path());
+
+        for timeout in [json!(0), json!(-5), json!("10"), json!(1.5)] {
+            let error = ShellTool::new()
+                .call(
+                    json!({"command": "true", "timeout_secs": timeout}),
+                    &context,
+                )
+                .await
+                .expect_err("rejected");
+            assert!(
+                matches!(error, ToolError::InvalidRequest(_))
+                    && error.to_string().contains("timeout_secs"),
+                "{timeout}: {error}"
+            );
+        }
+    }
+
+    fn envelope(stdout: &str, stderr: &str) -> String {
+        json!({"exit_code": 101, "stdout": stdout, "stderr": stderr}).to_string()
+    }
+
+    #[test]
+    fn output_within_the_limits_is_left_alone() {
+        let text = envelope("a\nb\n", "warning\n");
+
+        let cut = truncate_envelope(&text, 10, 1000).expect("an envelope");
+
+        assert!(!cut.result.was_truncated);
+        assert_eq!(cut.result.content, text);
+    }
+
+    #[test]
+    fn a_long_build_log_keeps_its_end_and_its_stderr() {
+        let stdout: String = (0..5000).map(|n| format!("line {n}\n")).collect();
+        let text = envelope(&stdout, "error: boom\n");
+
+        let cut = truncate_envelope(&text, 2000, 50 * 1024).expect("an envelope");
+
+        assert!(cut.result.was_truncated);
+        assert!(matches!(cut.direction, TruncationDirection::Tail));
+        // Still the envelope: the exit status and the whole of stderr survive.
+        let kept: Value = serde_json::from_str(&cut.result.content).expect("valid JSON");
+        assert_eq!(kept["exit_code"], 101);
+        assert_eq!(kept["stderr"], "error: boom\n");
+        let kept_stdout = kept["stdout"].as_str().unwrap();
+        assert!(
+            kept_stdout.starts_with("[3001 earlier lines /"),
+            "{kept_stdout}"
+        );
+        assert!(
+            kept_stdout.trim_end().ends_with("line 4999"),
+            "{kept_stdout}"
+        );
+        assert!(!kept_stdout.contains("line 0\n"));
+        assert!(
+            cut.result.shown_line_count <= 2001,
+            "{}",
+            cut.result.shown_line_count
+        );
+        assert_eq!(cut.result.original_line_count, 5001);
+        // The overflow file is plain text: one real line per output line.
+        let overflow = cut.overflow_text.expect("plain text for the overflow file");
+        assert!(overflow.starts_with("exit_code: 101\n"), "{overflow}");
+        assert!(overflow.contains("=== stdout ===\nline 0\nline 1\n"));
+        assert!(overflow.contains("line 4999\n"));
+        assert!(overflow.ends_with("=== stderr ===\nerror: boom\n"));
+    }
+
+    #[test]
+    fn the_byte_limit_applies_to_each_stream_by_its_share() {
+        let big = "x".repeat(100_000);
+        let text = envelope(&big, &big);
+
+        let cut = truncate_envelope(&text, 2000, 50_000).expect("an envelope");
+
+        let kept: Value = serde_json::from_str(&cut.result.content).expect("valid JSON");
+        for stream in ["stdout", "stderr"] {
+            let len = kept[stream].as_str().unwrap().len();
+            assert!(
+                (24_900..=25_100).contains(&len),
+                "{stream} kept {len} bytes of its 25000 share"
+            );
+        }
+        assert_eq!(cut.result.original_byte_count, 200_000);
+    }
+
+    #[test]
+    fn a_short_stream_leaves_its_share_to_the_other() {
+        assert_eq!(split_budget(10, 20, 100), (10, 20));
+        assert_eq!(split_budget(10, 500, 100), (10, 90));
+        assert_eq!(split_budget(500, 10, 100), (90, 10));
+        assert_eq!(split_budget(500, 500, 100), (50, 50));
+    }
+
+    #[test]
+    fn multibyte_output_is_cut_on_a_character_boundary() {
+        let stdout = "\u{e9}".repeat(40_000);
+        let text = envelope(&stdout, "");
+
+        let cut = truncate_envelope(&text, 2000, 1001).expect("an envelope");
+
+        let kept: Value = serde_json::from_str(&cut.result.content).expect("valid JSON");
+        let kept_stdout = kept["stdout"].as_str().unwrap();
+        let (_marker, body) = kept_stdout.split_once('\n').expect("a marker line");
+        assert!(body.len() <= 1001 && body.chars().all(|c| c == '\u{e9}'));
+    }
+
+    #[test]
+    fn text_that_is_not_an_envelope_is_not_ours_to_cut() {
+        assert!(truncate_envelope("plain text", 10, 100).is_none());
+        assert!(truncate_envelope(r#"{"stdout": 1, "stderr": ""}"#, 10, 100).is_none());
+        assert!(truncate_envelope(r#"{"exit_code": 0}"#, 10, 100).is_none());
+    }
+
+    #[test]
+    fn progress_text_is_short_and_readable() {
+        assert_eq!(format_elapsed(Duration::from_secs(7)), "7s");
+        assert_eq!(format_elapsed(Duration::from_secs(250)), "4m10s");
+        assert_eq!(format_elapsed(Duration::from_secs(3720)), "1h02m");
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(18 * 1024 + 5), "18 KB");
+        assert_eq!(format_size(3 * 1_048_576), "3 MB");
     }
 }

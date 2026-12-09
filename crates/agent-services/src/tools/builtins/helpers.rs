@@ -78,6 +78,44 @@ pub struct TruncationResult {
     pub was_truncated: bool,
     pub original_line_count: usize,
     pub original_byte_count: usize,
+    /// Lines of output that were kept. For a tool that shapes its own result
+    /// this counts the output's lines, not the lines of `content`.
+    pub shown_line_count: usize,
+    /// Bytes of output that were kept.
+    pub shown_byte_count: usize,
+}
+
+/// A tool's own truncation of its result (see
+/// [`Tool::truncate_result`](crate::tools::Tool::truncate_result)).
+pub struct ToolTruncation {
+    /// The text the model gets, and whether it was cut.
+    pub result: TruncationResult,
+    /// Which end of the output was kept.
+    pub direction: TruncationDirection,
+    /// The complete output for the overflow file, when it is more readable
+    /// than the text the tool returned (plain text instead of an escaped
+    /// JSON string). `None` saves the returned text.
+    pub overflow_text: Option<String>,
+}
+
+/// The longest prefix of `text` of at most `max_bytes` bytes that ends on a
+/// character boundary.
+fn head_bytes(text: &str, max_bytes: usize) -> &str {
+    let mut end = max_bytes.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// The longest suffix of `text` of at most `max_bytes` bytes that starts on a
+/// character boundary.
+fn tail_bytes(text: &str, max_bytes: usize) -> &str {
+    let mut start = text.len().saturating_sub(max_bytes);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
 }
 
 /// Truncate output based on line count and byte size
@@ -111,13 +149,15 @@ pub fn truncate_output(
     let mut result = result_lines.join("\n");
     if result.len() > max_bytes {
         result = match direction {
-            TruncationDirection::Head => result.chars().take(max_bytes).collect::<String>(),
-            TruncationDirection::Tail => result.chars().skip(result.len() - max_bytes).collect(),
+            TruncationDirection::Head => head_bytes(&result, max_bytes).to_owned(),
+            TruncationDirection::Tail => tail_bytes(&result, max_bytes).to_owned(),
         };
         was_truncated = true;
     }
 
     TruncationResult {
+        shown_line_count: result.lines().count(),
+        shown_byte_count: result.len(),
         content: result,
         was_truncated,
         original_line_count,
@@ -142,8 +182,8 @@ pub fn format_truncation_message(
     format!(
         "\n\n[Output truncated: showing {} {} lines / {} bytes of {} lines / {} bytes total. Use offset/limit parameters to view other sections.]",
         dir_str,
-        result.content.lines().count(),
-        result.content.len(),
+        result.shown_line_count,
+        result.shown_byte_count,
         result.original_line_count,
         result.original_byte_count
     )
@@ -283,8 +323,8 @@ pub fn format_truncation_message_with_overflow(
     format!(
         "\n\n[Output truncated: showing {} {} lines / {} bytes of {} lines / {} bytes total.{}]{}",
         dir_str,
-        result.content.lines().count(),
-        result.content.len(),
+        result.shown_line_count,
+        result.shown_byte_count,
         result.original_line_count,
         result.original_byte_count,
         overflow_info,
@@ -334,6 +374,29 @@ mod tests {
         assert!(result.was_truncated);
         assert_eq!(result.content.len(), 50);
         assert_eq!(result.original_byte_count, 100);
+    }
+
+    #[test]
+    fn test_truncate_output_by_bytes_tail_keeps_the_end() {
+        let content = format!("{}END", "a".repeat(100));
+        let result = truncate_output(&content, 1000, 10, TruncationDirection::Tail);
+
+        assert!(result.was_truncated);
+        assert_eq!(result.content, "aaaaaaaEND");
+        assert_eq!(result.shown_byte_count, 10);
+    }
+
+    #[test]
+    fn test_truncate_output_by_bytes_respects_char_boundaries() {
+        // Each é is two bytes: the cut never splits one and never exceeds the
+        // limit, from either end.
+        let content = "é".repeat(20);
+        for direction in [TruncationDirection::Head, TruncationDirection::Tail] {
+            let result = truncate_output(&content, 1000, 9, direction);
+            assert!(result.was_truncated);
+            assert_eq!(result.content, "é".repeat(4));
+            assert_eq!(result.shown_byte_count, 8);
+        }
     }
 
     #[test]

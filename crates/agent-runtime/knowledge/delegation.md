@@ -162,12 +162,19 @@ silently ends the task.
 `delegation/watchdog.rs` (`stalled`) watches one running delegation: a `BroadcastStream` over
 the root's `EventFanout`, filtered to the child session, with `StreamExt::timeout`. Any child
 event restarts the clock; `wait_timeout_secs` (`DelegationOrchestratorConfig::wait_timeout`,
-`None` for 0) is the limit. On expiry it skips the cancel while the delegate waits for the user
+`None` for 0) is the limit. A running `shell` call emits `ToolCallProgress` every 10 seconds, so
+a long quiet command keeps the clock running and is bounded by its own `timeout_secs`. On
+expiry it skips the cancel while the delegate waits for the user
 (pending-question map of a local delegate, or the last child event being
 `PermissionRequested`/`ElicitationRequested` for a remote one). Otherwise it returns a
 `StallReport`, and the cancel arm of `execute_delegation_inner_unboxed` (`StopCause::Stalled`)
 cancels the child, marks the delegation `cancelled` and emits `DelegationCancelled` with the
-report as `reason`. That arm is the only emitter of `DelegationCancelled`. The clock starts when
+report as `reason`. That arm is the only emitter of `DelegationCancelled`. Before emitting, it
+removes an isolated delegate's fresh worktree when it is clean and has no commit beyond its
+baseline (`remove_unchanged_workspace`: `WorktreeOps::remove` with archive, retried on
+`owner_active` for `cancel_grace_secs`; never for a worktree taken over by `handoff_from`), and
+appends a note to the `reason`: where the worktree is retained and the `handoff_from` id to
+continue in it, or that it was removed. The clock starts when
 the prompt is sent, so queue time is not charged. The reason reaches the parent through
 `match_wait_event` (live and journal recovery alike).
 

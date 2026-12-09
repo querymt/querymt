@@ -456,18 +456,23 @@ async fn handoff_from_a_failed_or_cancelled_delegation() {
     tokio::time::timeout(WAIT, entered.notified())
         .await
         .expect("the coder starts");
+    // The coder has changed something before it is cancelled: an unchanged
+    // worktree would be removed (see the test below).
+    let w = workspace_of(&h, &d1.public_id).await;
+    write(&w, "partial.txt", "half done");
     h.config.emit_event(
         &parent,
         AgentEventKind::DelegationCancelRequested {
             delegation_id: d1.public_id.clone(),
         },
     );
-    assert!(matches!(
-        wait_terminal(&mut events, &d1.public_id).await,
-        Terminal::Cancelled
-    ));
-    let w = workspace_of(&h, &d1.public_id).await;
-    write(&w, "partial.txt", "half done");
+    let reason = cancelled_reason(&mut events, &d1.public_id).await;
+    // The parent model reads this reason: it names the worktree's delegation to
+    // continue in by handoff.
+    assert!(
+        reason.contains(&format!("`handoff_from` = {}", d1.public_id)),
+        "{reason}"
+    );
     // Let the cancelled coder's turn wind down before taking its worktree.
     tokio::time::sleep(Duration::from_millis(300)).await;
     delegate(
@@ -486,6 +491,69 @@ async fn handoff_from_a_failed_or_cancelled_delegation() {
         std::fs::read_to_string(after.session_cwd().join("partial.txt")).unwrap(),
         "half done"
     );
+}
+
+/// The reason of the `delegation_cancelled` event of `delegation_id`; a
+/// cancelled isolated delegation always carries one (where its worktree is).
+async fn cancelled_reason(
+    events: &mut tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events::EventEnvelope>>,
+    delegation_id: &str,
+) -> String {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.recv().await.expect("event stream");
+            if let AgentEventKind::DelegationCancelled {
+                delegation_id: id,
+                reason,
+            } = event.kind()
+                && id == delegation_id
+            {
+                return reason
+                    .clone()
+                    .expect("a cancelled isolated delegation has a reason");
+            }
+        }
+    })
+    .await
+    .expect("the delegation is cancelled")
+}
+
+/// A coder cancelled before it changed anything leaves no worktree behind: a
+/// retry starts from a fresh one, and the reason says so instead of offering a
+/// handoff.
+#[tokio::test]
+async fn cancelling_an_unchanged_delegate_removes_its_worktree() {
+    let entered = Arc::new(Notify::new());
+    let h = TestHarness::new_with_workspace_members(vec![member(
+        "coder",
+        DelegateBehavior::PauseBeforeLlmCall {
+            entered: entered.clone(),
+            release: Arc::new(Notify::new()),
+        },
+    )])
+    .await;
+    let parent = h.env.session_id.clone();
+    let (d1, mut events) = request(&h, &parent, "coder", DelegationIsolation::Isolated, None).await;
+    tokio::time::timeout(WAIT, entered.notified())
+        .await
+        .expect("the coder starts");
+    let w = workspace_of(&h, &d1.public_id).await;
+    assert!(w.checkout_path.exists());
+    h.config.emit_event(
+        &parent,
+        AgentEventKind::DelegationCancelRequested {
+            delegation_id: d1.public_id.clone(),
+        },
+    );
+    let reason = cancelled_reason(&mut events, &d1.public_id).await;
+    assert!(
+        reason.contains("had no changes and was removed"),
+        "{reason}"
+    );
+    assert!(!reason.contains("`handoff_from` = "), "{reason}");
+    let after = workspace_of(&h, &d1.public_id).await;
+    assert_eq!(after.lifecycle, WorkspaceLifecycle::Removed);
+    assert!(!after.checkout_path.exists());
 }
 
 // ── Seeding the previous owner's compaction summary (D7) ──────────────────

@@ -662,9 +662,16 @@ the tool runs.
   does not count. The clock restarts with the delegate's next event.
 - The limit applies under both wait policies and whether or not the parent is
   waiting at that moment. Nothing is sent to any model.
-- A tool call that is silent for longer than the limit is cancelled too. Raise
-  `wait_timeout_secs` if your delegates run long silent commands. `0` turns the
-  watchdog off.
+- A tool call that is silent for longer than the limit is cancelled too. The
+  built-in `shell` tool reports progress while a command runs, so a long quiet
+  command (a build, a test run) does not count as silent; it is bounded by its
+  own `timeout_secs` instead (see [Shell Tool](configuration.md#shell-tool)). Raise `wait_timeout_secs` if
+  an MCP tool of yours stays silent for longer. `0` turns the watchdog off.
+- The `reason` also says what became of an isolated delegate's worktree. A
+  worktree with changes is kept, and the reason names the delegation to pass
+  as `handoff_from` to continue in it. A fresh worktree the delegate never
+  changed is removed, and the reason says a retry starts from a new one. A
+  worktree taken over by `handoff_from` is never removed.
 - A delegate that keeps emitting events is never cancelled by the watchdog.
 
 ### Parallel Delegations
