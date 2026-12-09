@@ -907,7 +907,30 @@ pub(super) fn shell_card(call: &ToolCall, shell: &ShellView, rc: &RenderCtx) -> 
     } else {
         shell_output(call, shell, rc)
     };
-    body.children(heading).child(output)
+    body.children(heading)
+        .child(output)
+        .children(shell_notes(shell, p))
+}
+
+/// The result's notes below the output: a timeout, and the agent's
+/// truncation notice with the full output's file or the error saving it.
+fn shell_notes(shell: &ShellView, p: &Palette) -> Option<Div> {
+    (!shell.notes.is_empty()).then(|| {
+        v_flex()
+            .debug_selector(|| "shell-notes".into())
+            .w_full()
+            .gap_1()
+            .px_3()
+            .py_1p5()
+            .text_xs()
+            .text_color(p.dim)
+            .children(
+                shell
+                    .notes
+                    .iter()
+                    .map(|note| div().w_full().child(note.clone())),
+            )
+    })
 }
 
 /// The command heading of an expanded shell card: the full command in shell

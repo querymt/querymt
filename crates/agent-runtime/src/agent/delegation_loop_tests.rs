@@ -2813,6 +2813,140 @@ async fn managed_verification_cancel_keeps_idle_child_and_live_cleanup_distinct(
     listener.abort();
 }
 
+/// A run that ignores its cancellation (here, a verification step that keeps
+/// waiting) is cut off after the grace period. The delegation is still
+/// claimed `Cancelled`, its child resolved and `DelegationCancelled`
+/// published, and its activity ends only after that.
+#[tokio::test]
+async fn a_run_cut_off_after_its_grace_period_is_still_reported_cancelled() {
+    let mut harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;
+    harness.stop_harness_orchestrator();
+    let config = harness.config.clone();
+    let store = config.provider.history_store();
+    let parent_id = harness.env.session_id.clone();
+    let parent = store.get_session(&parent_id).await.unwrap().unwrap();
+    let entered_file = harness._temp_dir.path().join("verification-entered");
+    let delegation = store
+        .create_delegation(Delegation {
+            id: 0,
+            public_id: String::new(),
+            session_id: parent.id,
+            task_id: None,
+            target_agent_id: "agent".into(),
+            objective: "verification ignores cancel".into(),
+            objective_hash: querymt_agent_core::hash::RapidHash::new(b"verification ignores cancel"),
+            context: None,
+            constraints: None,
+            expected_output: None,
+            verification_spec: Some(querymt_agent_services::verification::VerificationSpec {
+                description: "never ends on its own".into(),
+                strategy: Default::default(),
+                steps: vec![querymt_agent_services::verification::VerificationStep::ToolCall {
+                    tool_name: "shell".into(),
+                    arguments: serde_json::json!({"command": "sh", "args": ["-c", ": > \"$1\"; sleep 30", "qmt-verification", entered_file], "workdir": harness._temp_dir.path()}),
+                    expectation: querymt_agent_services::verification::Expectation::Success,
+                    error_message: None,
+                }],
+            }),
+            status: DelegationStatus::Requested,
+            isolation: Default::default(),
+            retry_count: 0,
+            created_at: OffsetDateTime::now_utc(),
+            completed_at: None,
+            planning_summary: None,
+        })
+        .await
+        .unwrap();
+    let mut verification_tools = crate::tools::ToolRegistry::new();
+    verification_tools.add(Arc::new(crate::tools::builtins::ShellTool::new()));
+    let settings = crate::config::DelegationSettings {
+        verification: true,
+        cancel_grace_secs: 1,
+        ..Default::default()
+    };
+    let orchestrator = Arc::new({
+        let mut orchestrator = orchestrator_with(&config, &settings);
+        orchestrator.tool_registry = Arc::new(verification_tools);
+        orchestrator
+    });
+    let listener = orchestrator.start_listening(config.event_sink.fanout());
+    let mut events = config.subscribe_events();
+    config.emit_event(
+        &parent_id,
+        AgentEventKind::DelegationRequested {
+            delegation: delegation.clone(),
+            tool_call_id: None,
+            batch_id: None,
+            cycle_id: None,
+            handoff_from: None,
+        },
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !entered_file.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the verification shell runs");
+    let child_id = config.event_sink.live_delegation_activity(&parent_id)[0]
+        .child_session_id
+        .clone()
+        .expect("a child session");
+
+    config.emit_event(
+        &parent_id,
+        AgentEventKind::DelegationCancelRequested {
+            delegation_id: delegation.public_id.clone(),
+        },
+    );
+
+    // The cancelled event comes before the activity ends.
+    let mut cancelled = false;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            match event.kind() {
+                AgentEventKind::DelegationCancelled { delegation_id, .. }
+                    if *delegation_id == delegation.public_id =>
+                {
+                    cancelled = true;
+                }
+                AgentEventKind::DelegationStageChanged {
+                    delegation_id,
+                    stage: None,
+                    ..
+                } if *delegation_id == delegation.public_id => break,
+                AgentEventKind::DelegationCompleted { .. }
+                | AgentEventKind::DelegationFailed { .. } => {
+                    panic!("not cancelled: {:?}", event.kind())
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the cut-off run ends its activity");
+    assert!(cancelled, "DelegationCancelled before the activity ended");
+    assert_eq!(
+        store
+            .get_delegation(&delegation.public_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        DelegationStatus::Cancelled
+    );
+    assert!(harness.session_lifecycle(&child_id).await.resolved);
+    assert!(
+        config
+            .event_sink
+            .live_delegation_activity(&parent_id)
+            .is_empty()
+    );
+    orchestrator.cancel_active_delegations().await;
+    listener.abort();
+}
+
 #[tokio::test]
 async fn verification_failure_resolves_terminal_delegate_child() {
     let mut harness = TestHarness::new(vec![], DelegateBehavior::AlwaysOk).await;

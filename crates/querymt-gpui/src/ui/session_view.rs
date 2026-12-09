@@ -9814,6 +9814,36 @@ mod tool_card_tests {
         assert!(vcx.debug_bounds("shell-workdir").is_none());
     }
 
+    // A truncated result names the file with the full output below the card.
+    #[gpui_kit::test]
+    fn truncation_notice_below_shell_output(cx: &mut gpui_kit::TestAppContext) {
+        let envelope = json!({"exit_code": 0, "stdout": "a\nb\n", "stderr": ""}).to_string();
+        let out = format!(
+            "{envelope}\n\n[Output truncated: showing last 2 lines / 3 bytes of 9 lines / 20 bytes total. Full output saved to: /tmp/qmt-tool-outputs/s/c.txt]"
+        );
+        let view = with_call(
+            "Run shell",
+            "execute",
+            "completed",
+            json!({"command": "seq 9"}),
+            &out,
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let output = vcx.debug_bounds("shell-footer").expect("the shell output");
+        let notes = vcx.debug_bounds("shell-notes").expect("the notice");
+        assert!(
+            notes.top() >= output.bottom(),
+            "the notice is below the output"
+        );
+        drop(vcx);
+        let (handle, pane) = open(cx, shell(0, "ok", "", json!({"command": "true"})));
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("shell-notes").is_none());
+    }
+
     // desktop-tool-results / Different working directory
     #[gpui_kit::test]
     fn different_working_directory(cx: &mut gpui_kit::TestAppContext) {

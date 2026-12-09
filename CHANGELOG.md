@@ -2,7 +2,42 @@
 
 ## Unreleased
 
+### Added
+
+- **`shell` has a timeout and reports progress.** The optional `timeout_secs`
+  argument (default 1800) kills a command that runs too long, with its child
+  processes, and returns the output so far with `"timed_out": true`. A running
+  command reports progress every 10 seconds, so clients show it and the
+  delegation watchdog no longer cancels a delegate for a long quiet command,
+  such as a test run piped through `tail`.
+
 ### Changed
+
+- **Long `shell` output keeps its end.** Output over the tool output limits now
+  keeps the exit status and the last lines of stdout and stderr, instead of the
+  first 50 KB of the JSON result. The complete output is saved as plain text.
+  Truncating by bytes no longer splits a multi-byte character or returns less
+  than the limit.
+- **A cancelled isolated delegation says what became of its worktree.** The
+  `delegation_cancelled` reason, and the failure message of a failed
+  delegation, now describes the worktree as it stands when the delegation ends.
+  A worktree that can be continued (ready, with an owner) is named with the
+  delegation to pass as `handoff_from`; any other (failed, archived, still being
+  provisioned or removed, without an owner) is named with why a handoff is not
+  possible; a worktree whose checkout directory is gone is not claimed to be
+  recoverable. A fresh worktree the delegate never changed (still at its baseline
+  commit on its managed branch, nothing uncommitted, untracked or ignored) is
+  removed on cancel instead of being left behind, and the reason says so. The
+  cleanup is best effort: what remains of `cancel_grace_secs` after the delegate
+  was stopped bounds its checks, and a worktree not found unchanged within it is
+  kept and named in the reason. A delegation cut off while its session was being
+  created no longer leaves the worktree's ownership half moved, and that session
+  keeps its profile, delegate role and provider locks when restored; it is
+  linked to its delegation, stopped and resolved also when shutdown cut the
+  delegation off.
+- `.pytest_cache/`, `.ruff_cache/`, `.mypy_cache/` and `.hypothesis/` are
+  ignored as whole directories. Their inner `.gitignore` made every file count
+  as an ignored file and blocked removing a delegate worktree.
 
 - **BREAKING: deleting a session removes its event journal and cost records.**
   The session's events (including `llm_attempt_started`, `llm_attempt_settled`

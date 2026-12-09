@@ -52,6 +52,12 @@ pub struct ShellView {
     pub exit: Option<i64>,
     /// The last non-empty line of stderr, else of stdout.
     pub preview: Option<String>,
+    /// What the result says besides the output, shown below it: the
+    /// envelope's `note` (a timeout) and the text after the envelope (the
+    /// agent's truncation notice). The notice names the full-output file
+    /// when one was saved, or the error saving it; with discarded overflow
+    /// storage it names neither and the full output is not recoverable.
+    pub notes: Vec<String>,
 }
 
 impl ShellView {
@@ -163,9 +169,19 @@ impl ResultView {
         let parse = text.len() <= MAX_PARSE_BYTES;
         if (parse || shell)
             && trimmed.starts_with('{')
-            && let Ok(value) = serde_json::from_str::<Value>(trimmed)
-            && let Some(shell) = shell_envelope(&value)
+            && let Some((value, rest)) = if shell {
+                leading_json(trimmed)
+            } else {
+                serde_json::from_str::<Value>(trimmed)
+                    .ok()
+                    .map(|value| (value, ""))
+            }
+            && let Some(mut shell) = shell_envelope(&value)
         {
+            let rest = rest.trim();
+            if !rest.is_empty() {
+                shell.notes.push(rest.to_owned());
+            }
             return ResultView::Shell(shell);
         }
         // A failed call shows its error as text, whatever the text looks
@@ -224,6 +240,14 @@ pub fn is_shell_tool(kind: &str, name: &str) -> bool {
         || matches!(strip_run(name).as_str(), "shell" | "execute" | "bash")
 }
 
+/// The JSON value `text` starts with, and the text after it. A long shell
+/// result is the envelope followed by the agent's truncation notice.
+fn leading_json(text: &str) -> Option<(Value, &str)> {
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+    let value = values.next()?.ok()?;
+    Some((value, &text[values.byte_offset()..]))
+}
+
 fn shell_envelope(value: &Value) -> Option<ShellView> {
     let out = value.get("stdout").and_then(Value::as_str);
     let err = value.get("stderr").and_then(Value::as_str);
@@ -236,11 +260,19 @@ fn shell_envelope(value: &Value) -> Option<ShellView> {
         .last_non_empty_line()
         .or_else(|| stdout.last_non_empty_line())
         .map(|l| l.trim().to_owned());
+    let notes = value
+        .get("note")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+        .map(|note| vec![note.to_owned()])
+        .unwrap_or_default();
     Some(ShellView {
         stdout,
         stderr,
         exit: value.get("exit_code").and_then(Value::as_i64),
         preview,
+        notes,
     })
 }
 
@@ -855,6 +887,58 @@ mod tests {
             view("shell", "execute", &envelope),
             ResultView::Shell(_)
         ));
+    }
+
+    #[test]
+    fn truncated_shell_envelope_keeps_its_card() {
+        // The agent keeps the end of a long result and appends a notice after
+        // the envelope.
+        let envelope = json!({"exit_code": 101, "stdout": "[40 earlier lines / 300 bytes omitted]\nCompiling x\n", "stderr": "error: boom\n"}).to_string();
+        let text = format!(
+            "{envelope}\n\n[Output truncated: showing last 41 lines / 60 bytes of 81 lines / 360 bytes total. Full output saved to: /tmp/qmt-tool-outputs/s/c.txt]"
+        );
+        let ResultView::Shell(shell) = view("shell", "execute", &text) else {
+            panic!("not a shell result");
+        };
+        assert_eq!(shell.exit, Some(101));
+        assert_eq!(shell.preview.as_deref(), Some("error: boom"));
+        // The notice after the envelope stays, with the full output's path.
+        assert_eq!(shell.notes.len(), 1);
+        assert!(shell.notes[0].starts_with("[Output truncated:"));
+        assert!(shell.notes[0].contains("Full output saved to: /tmp/qmt-tool-outputs/s/c.txt"));
+        // Other tools do not get the lenient parse.
+        assert!(!matches!(
+            view("github__get_issue", "other", &text),
+            ResultView::Shell(_)
+        ));
+    }
+
+    #[test]
+    fn shell_notes_keep_the_timeout_and_a_failed_overflow_save() {
+        let envelope = json!({"exit_code": -1, "stdout": "partial\n", "stderr": "", "timed_out": true, "note": "killed after 5s (timeout_secs); the output is partial"}).to_string();
+        let ResultView::Shell(shell) = view("shell", "execute", &envelope) else {
+            panic!("not a shell result");
+        };
+        assert_eq!(
+            shell.notes,
+            vec!["killed after 5s (timeout_secs); the output is partial".to_owned()]
+        );
+
+        let text = format!(
+            "{envelope}\n\n[Output truncated: showing last 1 lines / 7 bytes of 9 lines / 70 bytes total. (Failed to save overflow: disk full)]"
+        );
+        let ResultView::Shell(shell) = view("shell", "execute", &text) else {
+            panic!("not a shell result");
+        };
+        assert_eq!(shell.notes.len(), 2);
+        assert!(shell.notes[1].contains("(Failed to save overflow: disk full)"));
+
+        // An envelope alone has no notes.
+        let plain = json!({"exit_code": 0, "stdout": "a\n", "stderr": ""}).to_string();
+        let ResultView::Shell(shell) = view("shell", "execute", &plain) else {
+            panic!("not a shell result");
+        };
+        assert!(shell.notes.is_empty());
     }
 
     #[test]

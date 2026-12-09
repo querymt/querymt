@@ -218,7 +218,10 @@ other shape (parsed before the call was known as a shell call) is shown as text.
 `output_lines`, "N earlier lines" through `more_key`), stdout then stderr with a 2 px danger gutter
 on stderr lines, and a footer with line counts, a wrap toggle (`wrap:<call id>` in `expanded`:
 present means wrapped) and copy (stdout then stderr, no escapes). A collapsed failed shell call
-shows `ShellView::preview` under its row. ANSI colours map to the palette in `ansi_color`.
+shows `ShellView::preview` under its row. ANSI colours map to the palette in `ansi_color`. Below the
+output, `shell_notes` (`shell-notes`) lists `ShellView::notes` in dim small text: a timeout's note, and
+the agent's truncation notice with the full output's file when one was saved, or the error saving
+it (with discarded overflow storage it names neither). A result with no notes draws nothing there.
 
 **Command rows.** `render_command` draws an `ItemKind::Command` (a slash command the agent runs
 itself; see "Command rows" in [sessions.md](sessions.md)) as a record, not a message: a 1 px

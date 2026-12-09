@@ -37,7 +37,7 @@ struct ActiveDelegation {
     parent_session_id: String,
     cancel_token: CancellationToken,
     handle: JoinHandle<()>,
-    cancellation: Arc<DelegationCancellation>,
+    progress: Arc<DelegationProgress>,
     activity: WorkflowActivity,
 }
 
@@ -45,18 +45,120 @@ struct ActiveDelegation {
 struct DelegationChild {
     target: MemberAgent,
     session_id: String,
+    /// The child's actor, to stop its turn when the delegation is cancelled.
+    session: crate::agent::remote::SessionActorRef,
     /// The root that owns the delegation. Weak: a running delegation must not
     /// keep an abandoned runtime alive.
     root: std::sync::Weak<crate::agent::LocalAgentHandle>,
 }
 
+/// What a delegation run has created so far, recorded as it goes: the
+/// terminal step reports and cleans up whatever exists, also when the run was
+/// cut off part way (see [`supervise_delegation`]).
 #[derive(Default)]
-struct DelegationCancellation {
+struct DelegationProgress {
     child: OnceLock<DelegationChild>,
+    /// The isolated worktree, from its allocation (or the start of its
+    /// handoff) on; refreshed once the delegate owns it.
+    workspace: parking_lot::Mutex<Option<crate::worktree::WorkspaceBinding>>,
+    /// One-shot guard of the child's resolution: a replay or a second
+    /// terminal path never undoes an explicit reopen.
     finalized: AtomicBool,
+    /// Held by the task that creates the delegate's session in its worktree,
+    /// which moves ownership of the worktree. That task is not dropped with
+    /// a cut-off run (see [`spawn_workspace_session`]); the terminal step
+    /// waits on this lock to see its outcome.
+    creation: Arc<tokio::sync::Mutex<()>>,
+    /// The hold on the delegate's checkout (see
+    /// [`crate::agent::handle::delegation_hold`]), taken by the creating task
+    /// the moment the session exists and ended by the terminal step
+    /// ([`release_delegate_checkout`]).
+    hold: parking_lot::Mutex<Option<crate::agent::handle::delegation_hold::DelegationHold>>,
+    /// What links the child to the delegation in the parent's journal, set
+    /// when the delegation is registered (unset: nothing to announce).
+    fork: OnceLock<ForkLink>,
+    /// One-shot guard of the child's announcement ([`Self::announce_child`]).
+    announced: AtomicBool,
 }
 
-impl DelegationCancellation {
+/// The fixed part of a delegation's `SessionForked` event.
+struct ForkLink {
+    /// The root that owns the delegation. Weak, like [`DelegationChild::root`].
+    delegator: std::sync::Weak<crate::agent::LocalAgentHandle>,
+    parent_session_id: String,
+    delegation_id: String,
+    target_agent_id: String,
+    instructions: Option<String>,
+}
+
+impl ForkLink {
+    fn of(
+        delegator: &Arc<crate::agent::LocalAgentHandle>,
+        parent_session_id: &str,
+        delegation: &Delegation,
+    ) -> Self {
+        Self {
+            delegator: Arc::downgrade(delegator),
+            parent_session_id: parent_session_id.to_owned(),
+            delegation_id: delegation.public_id.clone(),
+            target_agent_id: delegation.target_agent_id.clone(),
+            instructions: delegation.context.clone(),
+        }
+    }
+}
+
+impl DelegationProgress {
+    /// Progress of a registered delegation, whose child is announced in the
+    /// parent's journal as `link` says.
+    fn linked(link: ForkLink) -> Self {
+        let progress = Self::default();
+        let _ = progress.fork.set(link);
+        progress
+    }
+
+    /// Links the child to the delegation in the parent's journal
+    /// (`SessionForked`), once. The run announces it with the model the
+    /// child confirmed (`selected_model`: model id, provider node). A run cut
+    /// off or failed before that point never does, so its terminal step (or
+    /// the settlement of a late creation) announces it without one: a child
+    /// that exists is always linked, which a later `handoff_from` relies on
+    /// to find the delegation the worktree's owner worked for.
+    fn announce_child(&self, selected_model: (Option<String>, Option<String>)) {
+        let (Some(child), Some(link)) = (self.child.get(), self.fork.get()) else {
+            return;
+        };
+        let Some(delegator) = link.delegator.upgrade() else {
+            return;
+        };
+        if self.announced.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        emit_delegation_event(
+            &delegator,
+            &link.parent_session_id,
+            AgentEventKind::SessionForked {
+                parent_session_id: link.parent_session_id.clone(),
+                child_session_id: child.session_id.clone(),
+                target_agent_id: link.target_agent_id.clone(),
+                origin: ForkOrigin::Delegation,
+                fork_point_type: ForkPointType::ProgressEntry,
+                fork_point_ref: link.delegation_id.clone(),
+                instructions: link.instructions.clone(),
+                selected_model_id: selected_model.0,
+                selected_provider_node_id: selected_model.1,
+            },
+        );
+    }
+
+    /// Waits until no session creation is under way, at most
+    /// [`TERMINAL_STEP_LIMIT`]. `false` when it did not settle in time.
+    async fn creation_settled(&self) -> bool {
+        tokio::time::timeout(TERMINAL_STEP_LIMIT, self.creation.lock())
+            .await
+            .is_ok()
+    }
+
+    /// Marks the cancelled attempt's child resolved, once.
     async fn resolve(&self, delegation_id: &str) {
         if let Some(child) = self.child.get()
             && !self.finalized.swap(true, Ordering::AcqRel)
@@ -67,7 +169,8 @@ impl DelegationCancellation {
             let target = child.target.clone();
             let child_session_id = child.session_id.clone();
             let delegation_id = delegation_id.to_owned();
-            // A grace-period abort of the execution task must not drop the owner patch.
+            // Shutdown aborts the delegation's task: the owner patch must
+            // outlive that abort.
             let _ = tokio::spawn(async move {
                 resolve_terminal_delegate_attempt(
                     &root,
@@ -81,17 +184,18 @@ impl DelegationCancellation {
         }
     }
 
-    async fn resolve_if_cancelled(&self, store: &dyn SessionStore, delegation_id: &str) {
+    /// Shutdown's half of the terminal step: shutdown aborts the task and
+    /// claims the terminal status itself, then settles the child here (see
+    /// [`settle_cancelled_child`]) unless the task already resolved it. The
+    /// task may have been aborted while its session was being created: that
+    /// creation goes on, and what it makes is settled once it ends.
+    async fn settle_if_cancelled(&self, store: &dyn SessionStore, delegation_id: &str) {
         if self.finalized.load(Ordering::Acquire) {
             return;
         }
         match store.get_delegation(delegation_id).await {
             Ok(Some(delegation)) if delegation.status == DelegationStatus::Cancelled => {
-                // A cancel that claimed the terminal status can leave its child
-                // unresolved: shutdown, or a run aborted after the cancel grace
-                // period. The active attempt transfers that finalization here;
-                // its shared one-shot guard prevents replays from undoing a reopen.
-                self.resolve(delegation_id).await;
+                settle_cancelled_child(self, delegation_id).await;
             }
             Ok(_) => {}
             Err(error) => warn!(
@@ -436,12 +540,14 @@ impl DelegationOrchestrator {
             let ActiveDelegation {
                 cancel_token,
                 mut handle,
-                cancellation,
+                progress,
                 activity,
                 ..
             } = entry;
             activity.request_cancel();
             cancel_token.cancel();
+            // Shutdown cannot wait out each delegation's grace period: the
+            // task gets a second, then shutdown claims the terminal status.
             let timed_out = tokio::time::timeout(std::time::Duration::from_secs(1), &mut handle)
                 .await
                 .is_err();
@@ -462,14 +568,17 @@ impl DelegationOrchestrator {
                 );
             }
             let store = self.store.clone();
-            // Owner finalization must not extend shutdown's execution grace period.
+            // Owner finalization must not extend shutdown's execution grace
+            // period: it waits for a session creation the abort left running.
             tokio::spawn(async move {
-                let _activity = activity;
                 if timed_out {
                     let _ = handle.await;
                 }
-                cancellation
-                    .resolve_if_cancelled(store.as_ref(), &delegation_id)
+                // The task has ended, and with it the delegation's activity;
+                // only the child's settlement may still wait.
+                drop(activity);
+                progress
+                    .settle_if_cancelled(store.as_ref(), &delegation_id)
                     .await;
             });
         }
@@ -710,6 +819,7 @@ impl DelegationOrchestrator {
                                 objective: Some(&delegation.objective),
                                 child_session: None,
                                 execution_cwd: None,
+                                workspace: None,
                             },
                             &message,
                         )
@@ -732,8 +842,12 @@ impl DelegationOrchestrator {
                 let parent_session_id_for_insert = parent_session_id.clone();
                 let delegation = delegation.clone();
                 let cancel_token = CancellationToken::new();
-                let cancellation = Arc::new(DelegationCancellation::default());
-                let cancellation_for_spawn = cancellation.clone();
+                let progress = Arc::new(DelegationProgress::linked(ForkLink::of(
+                    &delegator,
+                    &parent_session_id,
+                    &delegation,
+                )));
+                let progress_for_spawn = progress.clone();
                 let active_delegations = self.active_delegations.clone();
                 let active_delegations_for_spawn = active_delegations.clone();
                 let hooks = self.hooks.clone();
@@ -763,30 +877,10 @@ impl DelegationOrchestrator {
                             slots: slots.clone(),
                             parent_session_id: parent_session_id.clone(),
                         };
-                        // Sibling of `delegation.execute` under the handler span:
-                        // the permit is taken before execution starts. Opened here
-                        // so the hand-off from `handle_envelope` is covered too.
-                        let permit = async {
-                            if start_rx.await.is_err() {
-                                return None;
-                            }
-                            Some(
-                                slots
-                                    .for_session(&parent_session_id)
-                                    .acquire_owned()
-                                    .await
-                                    .expect("delegation slot semaphores are never closed"),
-                            )
-                        }
-                        .instrument(tracing::info_span!("delegation.queue_wait"))
-                        .await;
-                        let Some(_permit) = permit else {
+                        // Not registered (shutting down): nothing to run or report.
+                        if start_rx.await.is_err() {
                             return;
-                        };
-
-                        activity.stage(Some(
-                            crate::control::delegation_notifications::DelegationStage::Executing,
-                        ));
+                        }
                         let ctx = DelegationContext {
                             activity,
                             delegator,
@@ -800,7 +894,7 @@ impl DelegationOrchestrator {
                             delegate_model_overrides,
                             profile_id,
                             routing_snapshot,
-                            cancellation: cancellation_for_spawn,
+                            progress: progress_for_spawn,
                             workspace_service,
                             batch_id,
                             handoff_from,
@@ -808,6 +902,39 @@ impl DelegationOrchestrator {
                             budget_pricing,
                             budget_cap_usd,
                         };
+                        // Sibling of `delegation.execute` under the handler span:
+                        // the permit is taken before execution starts. A
+                        // delegation cancelled while it waits never runs, and
+                        // is reported cancelled like any other.
+                        let permit = async {
+                            tokio::select! {
+                                biased;
+                                () = cancel_token.cancelled() => None,
+                                permit = slots.for_session(&parent_session_id).acquire_owned() => {
+                                    Some(permit.expect("delegation slot semaphores are never closed"))
+                                }
+                            }
+                        }
+                        .instrument(tracing::info_span!("delegation.queue_wait"))
+                        .await;
+                        let Some(_permit) = permit else {
+                            finish_delegation(
+                                &ctx,
+                                &parent_session_id,
+                                &delegation,
+                                RunEnd::Stopped(StopCause::Requested),
+                            )
+                            .await;
+                            ctx.active_delegations
+                                .lock()
+                                .await
+                                .remove(&delegation.public_id);
+                            return;
+                        };
+
+                        ctx.activity.stage(Some(
+                            crate::control::delegation_notifications::DelegationStage::Executing,
+                        ));
                         execute_delegation(
                             ctx,
                             target_handle,
@@ -835,6 +962,7 @@ impl DelegationOrchestrator {
                             objective: None,
                             child_session: None,
                             execution_cwd: None,
+                            workspace: None,
                         },
                         "Delegation cancelled because the orchestrator is shutting down",
                     )
@@ -847,7 +975,7 @@ impl DelegationOrchestrator {
                         parent_session_id: parent_session_id_for_insert,
                         cancel_token: cancel_token_clone,
                         handle,
-                        cancellation,
+                        progress,
                         activity: activity_for_entry,
                     },
                 );
@@ -856,87 +984,24 @@ impl DelegationOrchestrator {
             }
             AgentEventKind::DelegationCancelRequested { delegation_id } => {
                 tracing::Span::current().record("event_kind", "DelegationCancelRequested");
-                let delegation_id_owned = delegation_id.clone();
-                let mut active = self.active_delegations.lock().await;
-                let entry = active.remove(&delegation_id_owned);
-                drop(active);
-
-                if let Some(entry) = entry {
-                    let ActiveDelegation {
-                        cancel_token,
-                        mut handle,
-                        cancellation,
-                        activity,
-                        ..
-                    } = entry;
-                    let store = self.store.clone();
-                    let grace_secs = self.config.cancel_grace_secs;
-                    activity.request_cancel();
-                    cancel_token.cancel();
-                    tokio::spawn(async move {
-                        let _activity = activity;
-                        tokio::select! {
-                            _ = &mut handle => {
-                                debug!("Delegation {} terminated gracefully after cancel request", delegation_id_owned);
-                            }
-                            _ = tokio::time::sleep(std::time::Duration::from_secs(grace_secs)) => {
-                                warn!("Delegation {} did not terminate within {}s timeout after cancel request, force aborting", delegation_id_owned, grace_secs);
-                                handle.abort();
-                                let _ = handle.await;
-                            }
-                        }
-                        cancellation
-                            .resolve_if_cancelled(store.as_ref(), &delegation_id_owned)
-                            .await;
-                    });
+                // The delegation's own task stops its run (cutting it off
+                // after the grace period), reports it and unregisters it.
+                if let Some(entry) = self.active_delegations.lock().await.get(delegation_id) {
+                    entry.activity.request_cancel();
+                    entry.cancel_token.cancel();
                 }
             }
             AgentEventKind::Cancelled => {
                 tracing::Span::current().record("event_kind", "Cancelled");
-                // Cancel all delegations for this session
-                let mut active = self.active_delegations.lock().await;
-
-                // Find all delegations for this session
-                let to_cancel: Vec<_> = active
-                    .iter_mut()
-                    .filter(|(_, entry)| entry.parent_session_id == session_id)
-                    .map(|(delegation_id, entry)| {
-                        entry.activity.request_cancel();
-                        entry.cancel_token.cancel();
-                        let dummy_handle = tokio::spawn(async {});
-                        let real_handle = std::mem::replace(&mut entry.handle, dummy_handle);
-                        (
-                            delegation_id.clone(),
-                            real_handle,
-                            entry.cancellation.clone(),
-                            entry.activity.clone(),
-                        )
-                    })
-                    .collect();
-
-                drop(active);
-
-                let grace_secs = self.config.cancel_grace_secs;
-                for (delegation_id, mut handle, cancellation, activity) in to_cancel {
-                    let store = self.store.clone();
-                    let active = self.active_delegations.clone();
-                    tokio::spawn(async move {
-                        let _activity = activity;
-                        tokio::select! {
-                            _ = &mut handle => {
-                                debug!("Delegation {} terminated gracefully after cancel", delegation_id);
-                            }
-                            _ = tokio::time::sleep(std::time::Duration::from_secs(grace_secs)) => {
-                                warn!("Delegation {} did not terminate within {}s timeout, force aborting", delegation_id, grace_secs);
-                                handle.abort();
-                                let _ = handle.await;
-                            }
-                        }
-                        cancellation
-                            .resolve_if_cancelled(store.as_ref(), &delegation_id)
-                            .await;
-                        active.lock().await.remove(&delegation_id);
-                    });
+                // Cancel all delegations for this session; each task reports
+                // and unregisters its own.
+                let active = self.active_delegations.lock().await;
+                for entry in active
+                    .values()
+                    .filter(|entry| entry.parent_session_id == session_id)
+                {
+                    entry.activity.request_cancel();
+                    entry.cancel_token.cancel();
                 }
             }
             _ => {}
@@ -1036,7 +1101,7 @@ struct DelegationContext {
     delegate_model_overrides: super::DelegateModelOverrideStore,
     profile_id: Option<String>,
     routing_snapshot: Option<crate::agent::remote::RoutingSnapshotHandle>,
-    cancellation: Arc<DelegationCancellation>,
+    progress: Arc<DelegationProgress>,
     workspace_service: Option<Arc<crate::worktree::WorkspaceService>>,
     batch_id: Option<String>,
     /// Earlier delegation of the parent whose isolated worktree this
@@ -1064,6 +1129,13 @@ struct DelegationFailureContext<'a> {
     /// has been allocated; `None` for pre-allocation failures, which keep
     /// explicit parent context only.
     execution_cwd: Option<PathBuf>,
+    /// The delegate's isolated worktree and the service that records it,
+    /// once allocated. Its state is read for the report after the failure
+    /// hook ran, so the report describes the worktree as it is then.
+    workspace: Option<(
+        Option<&'a Arc<crate::worktree::WorkspaceService>>,
+        crate::worktree::WorkspaceBinding,
+    )>,
 }
 
 async fn teardown_failed_delegate_session(
@@ -1149,6 +1221,54 @@ async fn summary_operation(
         .with_budget_cap(ctx.budget_cap_usd))
 }
 
+/// How a delegation run ended. The run only does the delegation's work;
+/// [`finish_delegation`] claims the terminal status and reports it.
+enum RunEnd {
+    /// The delegate finished and its result was captured.
+    Completed {
+        summary: String,
+    },
+    Failed(Failure),
+    /// Cancelled or stalled, noticed by the run or cut off by
+    /// [`supervise_delegation`].
+    Stopped(StopCause),
+}
+
+/// A failed run, as [`fail_delegation`] reports it.
+struct Failure {
+    message: String,
+    /// Whether the failure hook runs, with the delegate's target, objective
+    /// and execution cwd. A delegation that was never admitted has none.
+    hooks: bool,
+    execution_cwd: Option<PathBuf>,
+}
+
+impl Failure {
+    /// A failure before the delegation was admitted: no hook runs.
+    fn bare(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            hooks: false,
+            execution_cwd: None,
+        }
+    }
+
+    /// A failure of an admitted delegation, reported to the failure hook
+    /// with the delegate's execution cwd once it has one.
+    fn reported(message: impl Into<String>, execution_cwd: Option<PathBuf>) -> Self {
+        Self {
+            message: message.into(),
+            hooks: true,
+            execution_cwd,
+        }
+    }
+}
+
+/// The longest a terminal step waits on another actor or node (stopping the
+/// child's turn, resolving the child): a delegation's terminal report and its
+/// slot never wait on an unresponsive peer.
+const TERMINAL_STEP_LIMIT: Duration = Duration::from_secs(30);
+
 /// Boxed like [`execute_delegation_inner`].
 fn execute_delegation(
     ctx: DelegationContext,
@@ -1166,6 +1286,10 @@ fn execute_delegation(
     ))
 }
 
+/// Runs an admitted, claimed delegation to its end and reports it. This task
+/// is never aborted outside shutdown: a cancellation cuts off the run, not
+/// the terminal step, so every claimed delegation reports exactly one
+/// terminal outcome and leaves the active set.
 #[instrument(
     name = "delegation.execute",
     skip(ctx, target, delegation, cancel_token),
@@ -1180,13 +1304,77 @@ fn execute_delegation(
     )
 )]
 async fn execute_delegation_unboxed(
-    ctx: DelegationContext,
+    #[allow(unused_mut)] mut ctx: DelegationContext,
     target: MemberAgent,
     parent_session_id: String,
     delegation: Delegation,
     cancel_token: CancellationToken,
 ) {
-    let admission = async {
+    // Admission does nothing worth waiting for: a cancellation stops it at once.
+    let admitted = tokio::select! {
+        biased;
+        () = cancel_token.cancelled() => None,
+        admitted = admit_delegation(&ctx, &target, &delegation) => Some(admitted),
+    };
+    let end = match admitted {
+        None => RunEnd::Stopped(StopCause::Requested),
+        Some(Err(error)) => RunEnd::Failed(Failure::bare(format!(
+            "delegation authority unavailable: {error}"
+        ))),
+        Some(Ok((authority, restricted))) => {
+            #[cfg(feature = "remote")]
+            if matches!(authority, TurnAuthority::Peer(_)) {
+                // These optional operations cannot inherit the caller's model
+                // or process authority.
+                ctx.routing_snapshot = None;
+                ctx.delegation_summarizer = None;
+                ctx.config.run_verification = false;
+            }
+            // A peer whose access is revoked cancels the delegation it asked for.
+            let revoked = async {
+                #[cfg(feature = "remote")]
+                if let TurnAuthority::Peer(peer) = &authority {
+                    let _ = peer.revoked(None).await;
+                    return;
+                }
+                std::future::pending::<()>().await
+            };
+            let run = execute_delegation_inner(
+                &ctx,
+                target.clone(),
+                parent_session_id.clone(),
+                delegation.clone(),
+                cancel_token.clone(),
+                &authority,
+                restricted,
+            );
+            supervise_delegation(
+                run,
+                &cancel_token,
+                revoked,
+                Duration::from_secs(ctx.config.cancel_grace_secs),
+                &delegation.public_id,
+            )
+            .await
+        }
+    };
+    finish_delegation(&ctx, &parent_session_id, &delegation, end).await;
+    ctx.active_delegations
+        .lock()
+        .await
+        .remove(&delegation.public_id);
+}
+
+/// The authority the delegation runs under, from the origin stored with it,
+/// and whether a peer's grant restricts it to confined execution.
+async fn admit_delegation(
+    ctx: &DelegationContext,
+    target: &MemberAgent,
+    delegation: &Delegation,
+) -> anyhow::Result<(TurnAuthority, bool)> {
+    #[cfg(not(feature = "remote"))]
+    let _ = target;
+    async {
         let origin = ctx.store.delegation_origin(&delegation.public_id).await?;
         #[cfg(feature = "remote")]
         let mesh = ctx.delegator.mesh();
@@ -1233,83 +1421,339 @@ async fn execute_delegation_unboxed(
         "delegation.admission",
         authority = tracing::field::Empty,
     ))
-    .await;
-    let (authority, restricted) = match admission {
-        Ok(admitted) => admitted,
-        Err(error) => {
+    .await
+}
+
+/// Runs `run` until it ends or, once the delegation is cancelled (or
+/// `revoked` completes, which cancels it), for at most `grace` more. A run
+/// that outlasts its grace period is dropped where it stands and ends as
+/// stopped.
+///
+/// The run only does the work; every terminal step comes after this returns,
+/// so cutting a run off never loses its report.
+///
+/// A run that fails after its cancellation was requested ends as stopped: a
+/// step that notices the cancellation (a handoff or an allocation refusing to
+/// start) fails, but the delegation was cancelled, not failed. A completed run
+/// keeps its result.
+async fn supervise_delegation(
+    run: futures_util::future::BoxFuture<'_, RunEnd>,
+    cancel_token: &CancellationToken,
+    revoked: impl std::future::Future<Output = ()>,
+    grace: Duration,
+    delegation_id: &str,
+) -> RunEnd {
+    let cutoff = async {
+        tokio::select! {
+            () = cancel_token.cancelled() => {}
+            () = revoked => cancel_token.cancel(),
+        }
+        tokio::time::sleep(grace).await;
+    };
+    tokio::select! {
+        biased;
+        end = run => match end {
+            RunEnd::Failed(_) if cancel_token.is_cancelled() => {
+                RunEnd::Stopped(StopCause::Requested)
+            }
+            end => end,
+        },
+        () = cutoff => {
+            warn!(
+                "Delegation {delegation_id} did not stop within {}s of its cancellation; \
+                 cutting it off",
+                grace.as_secs()
+            );
+            RunEnd::Stopped(StopCause::Requested)
+        }
+    }
+}
+
+/// The terminal step of every claimed delegation: claims its terminal status
+/// (a lost claim means another path already ended it, and reports nothing),
+/// resolves its child and reports the outcome to the parent.
+async fn finish_delegation(
+    ctx: &DelegationContext,
+    parent_session_id: &str,
+    delegation: &Delegation,
+    end: RunEnd,
+) {
+    let child = ctx.progress.child.get();
+    match end {
+        RunEnd::Completed { summary } => {
+            complete_delegation(
+                ctx,
+                parent_session_id,
+                &delegation.public_id,
+                child,
+                summary,
+            )
+            .await;
+        }
+        RunEnd::Failed(failure) => {
+            // A child the run made but never announced is linked before the
+            // failure is reported.
+            ctx.progress.announce_child((None, None));
+            // However far the run got: a failure before the worktree existed
+            // reports none.
+            let workspace = ctx.progress.workspace.lock().clone();
             fail_delegation(
                 DelegationFailureContext {
                     delegator: &ctx.delegator,
                     store: &ctx.store,
-                    hooks: None,
-                    parent_session_id: &parent_session_id,
+                    hooks: failure.hooks.then_some(&ctx.hooks),
+                    parent_session_id,
                     delegation_id: &delegation.public_id,
-                    target_agent_id: None,
-                    objective: None,
-                    execution_cwd: None,
-                    child_session: None,
+                    target_agent_id: failure.hooks.then_some(delegation.target_agent_id.as_str()),
+                    objective: failure.hooks.then_some(delegation.objective.as_str()),
+                    child_session: child.map(|child| (&child.target, child.session_id.as_str())),
+                    execution_cwd: failure.execution_cwd,
+                    workspace: workspace.map(|binding| (ctx.workspace_service.as_ref(), binding)),
                 },
-                &format!("delegation authority unavailable: {error}"),
+                &failure.message,
             )
             .await;
-            ctx.active_delegations
-                .lock()
-                .await
-                .remove(&delegation.public_id);
+        }
+        RunEnd::Stopped(cause) => {
+            cancel_delegation(ctx, parent_session_id, &delegation.public_id, cause).await;
+        }
+    }
+}
+
+/// Stops the turn of a cancelled delegation's child (waiting at most
+/// [`TERMINAL_STEP_LIMIT`]) and ends the hold on its checkout.
+async fn stop_delegation_child(child: &DelegationChild, delegation_id: &str) {
+    match tokio::time::timeout(TERMINAL_STEP_LIMIT, child.session.cancel()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => warn!(
+            "Failed to cancel child session {} of delegation {delegation_id}: {error}",
+            child.session_id
+        ),
+        Err(_) => warn!(
+            "Child session {} of delegation {delegation_id} did not take its cancellation \
+             within {}s",
+            child.session_id,
+            TERMINAL_STEP_LIMIT.as_secs()
+        ),
+    }
+    release_delegate_checkout(&child.target, &child.session_id);
+}
+
+/// Settles the child of a cancelled delegation once no session creation is
+/// under way: a session the creating task made is stopped, its checkout hold
+/// ended and the child resolved, so the delegation leaves no running,
+/// unresolved session behind. Waits for the creation without a limit:
+/// callers run it where nothing has to end in time.
+async fn settle_cancelled_child(progress: &DelegationProgress, delegation_id: &str) {
+    drop(progress.creation.lock().await);
+    let Some(child) = progress.child.get() else {
+        return;
+    };
+    progress.announce_child((None, None));
+    stop_delegation_child(child, delegation_id).await;
+    progress.resolve(delegation_id).await;
+}
+
+/// Finishes what a cancelled delegation's terminal step could not wait for: a
+/// session creation that outlasted [`TERMINAL_STEP_LIMIT`] is settled once it
+/// ends ([`settle_cancelled_child`]). The delegation itself was already
+/// reported.
+fn settle_late_creation(progress: Arc<DelegationProgress>, delegation_id: String) {
+    tokio::spawn(
+        async move { settle_cancelled_child(&progress, &delegation_id).await }.in_current_span(),
+    );
+}
+
+/// Reports a completed delegation with its result.
+async fn complete_delegation(
+    ctx: &DelegationContext,
+    parent_session_id: &str,
+    delegation_id: &str,
+    child: Option<&DelegationChild>,
+    summary: String,
+) {
+    if let Some(child) = child {
+        release_delegate_checkout(&child.target, &child.session_id);
+    }
+    match ctx
+        .store
+        .transition_delegation_status(
+            delegation_id,
+            DelegationStatus::Running,
+            DelegationStatus::Complete,
+        )
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(_) => {
+            warn!("Failed to persist delegation completion");
             return;
         }
-    };
-    #[cfg(feature = "remote")]
-    if let TurnAuthority::Peer(peer) = &authority {
-        let mut ctx = ctx;
-        // These optional operations cannot inherit the caller's model or process authority.
-        ctx.routing_snapshot = None;
-        ctx.delegation_summarizer = None;
-        ctx.config.run_verification = false;
-        let run = execute_delegation_inner(
-            ctx,
-            target,
-            parent_session_id,
-            delegation,
-            cancel_token.clone(),
-            &authority,
-            restricted,
-        );
-        tokio::pin!(run);
-        tokio::select! {
-            biased;
-            _ = peer.revoked(None) => {
-                cancel_token.cancel();
-                run.await;
-            }
-            () = &mut run => {},
-        }
-        return;
     }
-    execute_delegation_inner(
-        ctx,
-        target,
+    if let Some(child) = child {
+        resolve_terminal_delegate_attempt(
+            &ctx.delegator,
+            &child.target,
+            &child.session_id,
+            delegation_id,
+        )
+        .await;
+    }
+    emit_delegation_event(
+        &ctx.delegator,
         parent_session_id,
-        delegation,
-        cancel_token,
-        &authority,
-        restricted,
-    )
-    .await;
+        AgentEventKind::DelegationCompleted {
+            delegation_id: delegation_id.to_owned(),
+            result: Some(summary),
+        },
+    );
+}
+
+/// Reports a stopped delegation: stops its child's turn, claims `Cancelled`,
+/// resolves the child, removes a fresh worktree the delegate never changed,
+/// and publishes `DelegationCancelled` with the stop reason and what became
+/// of the worktree.
+///
+/// A fresh worktree the delegate never changed holds nothing to continue
+/// from: removing it lets a retry start clean instead of leaving a second,
+/// identical checkout behind. Anything changed is retained, and the reason
+/// the parent model reads says where the work is and how to continue in it.
+async fn cancel_delegation(
+    ctx: &DelegationContext,
+    parent_session_id: &str,
+    delegation_id: &str,
+    cause: StopCause,
+) {
+    ctx.activity.stage(Some(
+        crate::control::delegation_notifications::DelegationStage::CancelRequested,
+    ));
+    // The whole terminal step shares one grace period: what is left of it
+    // when the child is stopped is all the worktree cleanup may wait. The
+    // store writes and reads that report the delegation (its status claim,
+    // the worktree's record for the reason) are not cut off: like those of
+    // every other terminal path, they decide what is reported.
+    let cleanup_deadline =
+        tokio::time::Instant::now() + Duration::from_secs(ctx.config.cancel_grace_secs);
+    // A run cut off while its session was being created leaves that to its
+    // own task (see `spawn_workspace_session`): what it made is the child
+    // below. When it does not settle in time, the report says the worktree
+    // may belong to a session that is not usable yet, and the child is
+    // stopped and resolved once the creation ends.
+    let creation_settled = ctx.progress.creation_settled().await;
+    if !creation_settled {
+        warn!(
+            "The session of delegation {delegation_id} was still being created {}s after its \
+             cancellation; reporting without it",
+            TERMINAL_STEP_LIMIT.as_secs()
+        );
+        settle_late_creation(Arc::clone(&ctx.progress), delegation_id.to_owned());
+    }
+    if let Some(child) = ctx.progress.child.get() {
+        // A child the run never announced (cut off before it could) is
+        // linked before the cancellation is reported.
+        ctx.progress.announce_child((None, None));
+        stop_delegation_child(child, delegation_id).await;
+    }
+    match ctx
+        .store
+        .transition_delegation_status(
+            delegation_id,
+            DelegationStatus::Running,
+            DelegationStatus::Cancelled,
+        )
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(_) => {
+            warn!("Failed to update delegation status to Cancelled");
+            return;
+        }
+    }
+    ctx.progress.resolve(delegation_id).await;
+
+    let recorded = ctx.progress.workspace.lock().clone();
+    let workspace = match (recorded, &ctx.workspace_service) {
+        (Some(binding), _) => Some(binding),
+        // A run cut off inside its allocation has not recorded the worktree
+        // yet; one allocated for this delegation is registered under its id.
+        (None, Some(service)) if ctx.handoff_from.is_none() => {
+            match service
+                .registry()
+                .get_workspace_by_delegation(delegation_id)
+                .await
+            {
+                Ok(Some(record)) => service.binding_for(record).ok(),
+                _ => None,
+            }
+        }
+        (None, _) => None,
+    };
+    // A worktree taken over by handoff is never removed here: an earlier
+    // delegation owns its history. Nor is one whose session may still be
+    // starting. Only the attempt's own worktree goes: the session that owns
+    // it is the attempt's child (none: the worktree never had an owner).
+    let removed = match (&workspace, &ctx.workspace_service) {
+        (Some(binding), Some(service)) if ctx.handoff_from.is_none() && creation_settled => {
+            remove_unchanged_workspace(
+                &ctx.delegator,
+                service,
+                binding,
+                ctx.progress
+                    .child
+                    .get()
+                    .map(|child| child.session_id.as_str()),
+                cleanup_deadline,
+            )
+            .await
+        }
+        _ => false,
+    };
+    let retention = match workspace.as_ref() {
+        Some(binding) if removed => removed_workspace_note(binding),
+        binding => workspace_note(ctx.workspace_service.as_ref(), binding, !creation_settled).await,
+    };
+    let reason = match (cause.reason(), retention.trim()) {
+        (reason, "") => reason,
+        (Some(reason), note) => Some(format!("{reason}. {note}")),
+        (None, note) => Some(note.to_string()),
+    };
+    emit_delegation_event(
+        &ctx.delegator,
+        parent_session_id,
+        AgentEventKind::DelegationCancelled {
+            delegation_id: delegation_id.to_owned(),
+            reason,
+        },
+    );
+    // Surface where the cancelled delegate's files remain recoverable;
+    // nothing is integrated.
+    if !retention.is_empty() {
+        emit_hook_notices(
+            &ctx.delegator,
+            parent_session_id,
+            vec![crate::hooks::HookNotice {
+                event_name: "delegation_cancelled".to_string(),
+                message: retention.trim_start().to_string(),
+                is_error: false,
+            }],
+        );
+    }
 }
 
 /// The delegation run, built and boxed here so that callers hold a pointer
 /// rather than the run's whole state (large in unoptimized builds, where it
 /// would add to the stack frame of every caller).
-fn execute_delegation_inner(
-    ctx: DelegationContext,
+fn execute_delegation_inner<'a>(
+    ctx: &'a DelegationContext,
     target: MemberAgent,
     parent_session_id: String,
     delegation: Delegation,
     cancel_token: CancellationToken,
-    authority: &TurnAuthority,
+    authority: &'a TurnAuthority,
     restricted: bool,
-) -> futures_util::future::BoxFuture<'_, ()> {
+) -> futures_util::future::BoxFuture<'a, RunEnd> {
     Box::pin(execute_delegation_inner_unboxed(
         ctx,
         target,
@@ -1321,35 +1765,22 @@ fn execute_delegation_inner(
     ))
 }
 
+/// The delegation's work, up to its outcome. It reports nothing itself:
+/// whatever it created is recorded in `ctx.progress` as it goes, for
+/// [`finish_delegation`].
 async fn execute_delegation_inner_unboxed(
-    ctx: DelegationContext,
+    ctx: &DelegationContext,
     target: MemberAgent,
     parent_session_id: String,
     delegation: Delegation,
     cancel_token: CancellationToken,
     authority: &TurnAuthority,
     _restricted: bool,
-) {
+) -> RunEnd {
     let delegation_id = delegation.public_id.clone();
     let mut planning_context_additions = String::new();
     if let Err(error) = authority.check().await {
-        fail_delegation(
-            DelegationFailureContext {
-                delegator: &ctx.delegator,
-                store: &ctx.store,
-                hooks: None,
-                parent_session_id: &parent_session_id,
-                delegation_id: &delegation_id,
-                target_agent_id: None,
-                objective: None,
-                execution_cwd: None,
-                child_session: None,
-            },
-            &error.to_string(),
-        )
-        .await;
-        ctx.active_delegations.lock().await.remove(&delegation_id);
-        return;
+        return RunEnd::Failed(Failure::bare(error.to_string()));
     }
 
     // Isolated delegation fails closed without a workspace service: a
@@ -1358,23 +1789,10 @@ async fn execute_delegation_inner_unboxed(
     if delegation.isolation == crate::worktree::DelegationIsolation::Isolated
         && (ctx.workspace_service.is_none() || !target.supports_local_workspaces())
     {
-        fail_delegation(
-            DelegationFailureContext {
-                delegator: &ctx.delegator,
-                store: &ctx.store,
-                hooks: Some(&ctx.hooks),
-                parent_session_id: &parent_session_id,
-                delegation_id: &delegation.public_id,
-                target_agent_id: Some(&delegation.target_agent_id),
-                objective: Some(&delegation.objective),
-                execution_cwd: None,
-                child_session: None,
-            },
+        return RunEnd::Failed(Failure::reported(
             "isolated delegate execution requires a workspace service and local filesystem execution; no workspace service or unsupported remote target; requested isolation never falls back to shared execution",
-        )
-        .await;
-        ctx.active_delegations.lock().await.remove(&delegation_id);
-        return;
+            None,
+        ));
     }
 
     // A handoff continues an isolated worktree: it never degrades to a shared
@@ -1382,23 +1800,10 @@ async fn execute_delegation_inner_unboxed(
     if ctx.handoff_from.is_some()
         && delegation.isolation != crate::worktree::DelegationIsolation::Isolated
     {
-        fail_delegation(
-            DelegationFailureContext {
-                delegator: &ctx.delegator,
-                store: &ctx.store,
-                hooks: Some(&ctx.hooks),
-                parent_session_id: &parent_session_id,
-                delegation_id: &delegation.public_id,
-                target_agent_id: Some(&delegation.target_agent_id),
-                objective: Some(&delegation.objective),
-                execution_cwd: None,
-                child_session: None,
-            },
+        return RunEnd::Failed(Failure::reported(
             "delegation handoff refused: handoff_from requires isolated execution",
-        )
-        .await;
-        ctx.active_delegations.lock().await.remove(&delegation_id);
-        return;
+            None,
+        ));
     }
 
     // Resolve everything the delegation inherits from its parent under one
@@ -1504,23 +1909,7 @@ async fn execute_delegation_inner_unboxed(
     let (parent_reasoning_effort, effective_cwd, parent_record) = match resolved {
         Ok(resolved) => resolved,
         Err((error_message, execution_cwd)) => {
-            fail_delegation(
-                DelegationFailureContext {
-                    delegator: &ctx.delegator,
-                    store: &ctx.store,
-                    hooks: Some(&ctx.hooks),
-                    parent_session_id: &parent_session_id,
-                    delegation_id: &delegation.public_id,
-                    target_agent_id: Some(&delegation.target_agent_id),
-                    objective: Some(&delegation.objective),
-                    child_session: None,
-                    execution_cwd,
-                },
-                &error_message,
-            )
-            .await;
-            ctx.active_delegations.lock().await.remove(&delegation_id);
-            return;
+            return RunEnd::Failed(Failure::reported(error_message, execution_cwd));
         }
     };
     let source_parent_cwd = effective_cwd.clone();
@@ -1559,7 +1948,7 @@ async fn execute_delegation_inner_unboxed(
                         workspace_id = tracing::field::Empty,
                         handoff = true,
                     );
-                    let begun = begin_delegation_handoff(&ctx, service, &parent_session_id, source)
+                    let begun = begin_delegation_handoff(ctx, service, &parent_session_id, source)
                         .instrument(allocate_span.clone())
                         .await;
                     if let Ok((binding, _)) = &begun {
@@ -1574,45 +1963,19 @@ async fn execute_delegation_inner_unboxed(
                     Some(binding)
                 }
                 Err(message) => {
-                    fail_delegation(
-                        DelegationFailureContext {
-                            delegator: &ctx.delegator,
-                            store: &ctx.store,
-                            hooks: Some(&ctx.hooks),
-                            parent_session_id: &parent_session_id,
-                            delegation_id: &delegation.public_id,
-                            target_agent_id: Some(&delegation.target_agent_id),
-                            objective: Some(&delegation.objective),
-                            execution_cwd: None,
-                            child_session: None,
-                        },
-                        &format!("delegation handoff from '{source}' refused: {message}"),
-                    )
-                    .await;
-                    ctx.active_delegations.lock().await.remove(&delegation_id);
-                    return;
+                    return RunEnd::Failed(Failure::reported(
+                        format!("delegation handoff from '{source}' refused: {message}"),
+                        None,
+                    ));
                 }
             }
         }
         (true, Some(service)) => {
             let Some(parent_cwd) = effective_cwd.clone() else {
-                fail_delegation(
-                    DelegationFailureContext {
-                        delegator: &ctx.delegator,
-                        store: &ctx.store,
-                        hooks: Some(&ctx.hooks),
-                        parent_session_id: &parent_session_id,
-                        delegation_id: &delegation.public_id,
-                        target_agent_id: Some(&delegation.target_agent_id),
-                        objective: Some(&delegation.objective),
-                        execution_cwd: None,
-                        child_session: None,
-                    },
+                return RunEnd::Failed(Failure::reported(
                     "isolated delegation requested but the parent session has no working directory",
-                )
-                .await;
-                ctx.active_delegations.lock().await.remove(&delegation_id);
-                return;
+                    None,
+                ));
             };
             let allocate_span = tracing::info_span!(
                 "delegation.allocate_workspace",
@@ -1675,23 +2038,10 @@ async fn execute_delegation_inner_unboxed(
                     Some(binding)
                 }
                 Err(err) => {
-                    fail_delegation(
-                        DelegationFailureContext {
-                            delegator: &ctx.delegator,
-                            store: &ctx.store,
-                            hooks: Some(&ctx.hooks),
-                            parent_session_id: &parent_session_id,
-                            delegation_id: &delegation.public_id,
-                            target_agent_id: Some(&delegation.target_agent_id),
-                            objective: Some(&delegation.objective),
-                            execution_cwd: None,
-                            child_session: None,
-                        },
-                        &format!("isolated workspace allocation failed: {err}"),
-                    )
-                    .await;
-                    ctx.active_delegations.lock().await.remove(&delegation_id);
-                    return;
+                    return RunEnd::Failed(Failure::reported(
+                        format!("isolated workspace allocation failed: {err}"),
+                        None,
+                    ));
                 }
             }
         }
@@ -1700,6 +2050,8 @@ async fn execute_delegation_inner_unboxed(
         ),
         (false, _) => None,
     };
+    // A cancellation from here on reports (and may remove) this worktree.
+    ctx.progress.workspace.lock().clone_from(&child_workspace);
     // The delegate session always materializes in its own workspace when
     // isolated — never in the parent's checkout.
     let effective_cwd = child_workspace
@@ -1747,9 +2099,9 @@ async fn execute_delegation_inner_unboxed(
         Err(_) => warn!("Delegation start hook failed"),
     }
     let mut handoff_previous_owner: Option<String> = None;
-    // Whether the delegate was seeded with the previous owner's compaction
-    // summary, as the ownership-transferred event reports it.
-    let mut handoff_summary_seeded = false;
+    // A session created in a worktree has its profile route persisted by the
+    // task that creates it (see `spawn_workspace_session`).
+    let mut route_persisted = false;
     let (child_session_id, session_ref) = match async {
         #[cfg(feature = "remote")]
         if _restricted {
@@ -1764,27 +2116,39 @@ async fn execute_delegation_inner_unboxed(
             (Some(binding), Some(pending)) => {
                 // Ownership moves inside this call, before the actor starts.
                 handoff_previous_owner = Some(pending.previous().to_owned());
+                route_persisted = true;
                 let seed = handoff_summary_seed(
-                    &ctx,
+                    ctx,
                     &parent_session_id,
                     pending.previous(),
                     &delegation.target_agent_id,
                 )
                 .await;
-                handoff_summary_seeded = seed.is_some();
-                target
-                    .create_handoff_delegation_session(
-                        binding.clone(),
-                        parent_session_id.clone(),
-                        pending,
-                        seed,
-                    )
-                    .await
+                spawn_workspace_session(WorkspaceSession {
+                    target: target.clone(),
+                    delegator: Arc::clone(&ctx.delegator),
+                    progress: Arc::clone(&ctx.progress),
+                    service: ctx.workspace_service.clone(),
+                    binding: binding.clone(),
+                    parent_session_id: parent_session_id.clone(),
+                    handoff: Some((pending, seed)),
+                    route: DelegateRoute::of(ctx, &delegation),
+                })
+                .await
             }
             (Some(binding), None) => {
-                target
-                    .create_isolated_delegation_session(binding.clone(), parent_session_id.clone())
-                    .await
+                route_persisted = true;
+                spawn_workspace_session(WorkspaceSession {
+                    target: target.clone(),
+                    delegator: Arc::clone(&ctx.delegator),
+                    progress: Arc::clone(&ctx.progress),
+                    service: ctx.workspace_service.clone(),
+                    binding: binding.clone(),
+                    parent_session_id: parent_session_id.clone(),
+                    handoff: None,
+                    route: DelegateRoute::of(ctx, &delegation),
+                })
+                .await
             }
             (None, _) => {
                 target
@@ -1802,92 +2166,41 @@ async fn execute_delegation_inner_unboxed(
     {
         Ok(result) => result,
         Err(e) => {
-            // The child workspace was allocated before session creation. No
-            // session owns it, so mark it failed (resources retained for
-            // explicit recovery/removal) instead of leaving an orphaned
-            // Ready workspace, and disclose it in the failure.
-            // A handoff never fails the workspace: it already had an owner,
-            // and the materializer returned or kept ownership consistently.
-            if let (Some(binding), Some(service), None) = (
-                child_workspace.as_ref(),
-                ctx.workspace_service.as_ref(),
-                handoff_previous_owner.as_deref(),
-            ) {
-                let _ = service
-                    .mark_owner_binding_failed(
-                        &binding.record.id,
-                        &format!(
-                            "delegate session creation failed; workspace retained unused: {e}"
-                        ),
-                    )
-                    .await;
-            }
-            let error_message = format!(
-                "Failed to create session via kameo: {}{}",
-                e,
-                workspace_retention_note(child_workspace.as_ref())
-            );
-            fail_delegation(
-                DelegationFailureContext {
-                    delegator: &ctx.delegator,
-                    store: &ctx.store,
-                    hooks: Some(&ctx.hooks),
-                    parent_session_id: &parent_session_id,
-                    delegation_id: &delegation.public_id,
-                    target_agent_id: Some(&delegation.target_agent_id),
-                    objective: Some(&delegation.objective),
-                    child_session: None,
-                    execution_cwd: child_workspace.as_ref().map(|b| b.effective_cwd.clone()),
-                },
-                &error_message,
-            )
-            .await;
-            ctx.active_delegations.lock().await.remove(&delegation_id);
-            return;
+            // A failed creation in the worktree has already failed a fresh
+            // worktree (never a handed-over one) on its own task; the
+            // worktree's state is added to the report by the terminal step.
+            return RunEnd::Failed(Failure::reported(
+                format!("Failed to create session via kameo: {e}"),
+                child_workspace.as_ref().map(|b| b.effective_cwd.clone()),
+            ));
         }
     };
-    // Hold the delegate's checkout until the delegation reports its terminal
-    // state: verification, the history read and the result capture below run
-    // there after the delegate's actor went idle. Taken before anything else
-    // can wait, so no handoff, archive or snapshot merge slips in between.
-    let _delegation_hold = hold_delegate_checkout(
-        &target,
-        ctx.workspace_service.as_ref(),
-        child_workspace.as_ref(),
-        &child_session_id,
-    );
-    // Ownership moved to the delegate: record it on the previous owner's
-    // stream (best effort, like `/worktree handoff`) and refresh the binding
-    // so later steps see the delegate as the owner.
-    let child_workspace = match (child_workspace, handoff_previous_owner.as_deref()) {
-        (Some(binding), Some(previous)) => {
-            use crate::worktree::HandoffHost as _;
-            ctx.delegator
-                .announce_handoff(
-                    previous,
-                    binding.record.id.as_str(),
-                    &child_session_id,
-                    handoff_summary_seeded,
-                    // A delegation is not a command the session typed.
-                    None,
-                )
-                .await;
-            Some(match ctx.workspace_service.as_ref() {
-                Some(service) => match service.registry().get_workspace(&binding.record.id).await {
-                    Ok(Some(record)) => service.binding_for(record).unwrap_or(binding),
-                    _ => binding,
-                },
-                None => binding,
-            })
-        }
-        (binding, _) => binding,
-    };
-    let _ = ctx.cancellation.child.set(DelegationChild {
+    // From here on the delegation has a child to stop and resolve, however
+    // the run ends.
+    let _ = ctx.progress.child.set(DelegationChild {
         target: target.clone(),
         session_id: child_session_id.clone(),
+        session: session_ref.clone(),
         root: Arc::downgrade(&ctx.delegator),
     });
-    let child_session = Some((&target, child_session_id.as_str()));
+    // A delegate in a worktree has its checkout held from the moment its
+    // session existed (`spawn_workspace_session`) until the delegation
+    // reports its terminal state: verification, the history read and the
+    // result capture below run there after the delegate's actor went idle.
+    // Ownership moved to the delegate (announced on the previous owner's
+    // stream by the creating task): refresh the binding so later steps see
+    // the delegate as the owner.
+    let child_workspace = match (child_workspace, handoff_previous_owner.as_deref()) {
+        (Some(binding), Some(_previous)) => Some(match ctx.workspace_service.as_ref() {
+            Some(service) => match service.registry().get_workspace(&binding.record.id).await {
+                Ok(Some(record)) => service.binding_for(record).unwrap_or(binding),
+                _ => binding,
+            },
+            None => binding,
+        }),
+        (binding, _) => binding,
+    };
+    ctx.progress.workspace.lock().clone_from(&child_workspace);
 
     let mut child_bridge_connection_id = None;
     let parent_bridge = ctx
@@ -1916,7 +2229,8 @@ async fn execute_delegation_inner_unboxed(
         );
     }
 
-    if let Some(profile_id) = ctx.profile_id.as_deref()
+    if !route_persisted
+        && let Some(profile_id) = ctx.profile_id.as_deref()
         && let Err(err) = persist_delegate_runtime_binding(
             ctx.store.as_ref(),
             &parent_session_id,
@@ -1933,23 +2247,10 @@ async fn execute_delegation_inner_unboxed(
             child_bridge_connection_id.as_ref(),
         )
         .await;
-        fail_delegation(
-            DelegationFailureContext {
-                delegator: &ctx.delegator,
-                store: &ctx.store,
-                hooks: Some(&ctx.hooks),
-                parent_session_id: &parent_session_id,
-                delegation_id: &delegation.public_id,
-                target_agent_id: Some(&delegation.target_agent_id),
-                objective: Some(&delegation.objective),
-                child_session,
-                execution_cwd: effective_cwd.clone(),
-            },
-            &format!("Failed to persist delegate session route: {err}"),
-        )
-        .await;
-        ctx.active_delegations.lock().await.remove(&delegation_id);
-        return;
+        return RunEnd::Failed(Failure::reported(
+            format!("Failed to persist delegate session route: {err}"),
+            effective_cwd.clone(),
+        ));
     }
 
     // Record child session info on the parent span.
@@ -2023,23 +2324,10 @@ async fn execute_delegation_inner_unboxed(
                 child_bridge_connection_id.as_ref(),
             )
             .await;
-            fail_delegation(
-                DelegationFailureContext {
-                    delegator: &ctx.delegator,
-                    store: &ctx.store,
-                    hooks: Some(&ctx.hooks),
-                    parent_session_id: &parent_session_id,
-                    delegation_id: &delegation.public_id,
-                    target_agent_id: Some(&delegation.target_agent_id),
-                    objective: Some(&delegation.objective),
-                    child_session,
-                    execution_cwd: effective_cwd.clone(),
-                },
-                &format!("Failed to read delegate model assignment: {error}"),
-            )
-            .await;
-            ctx.active_delegations.lock().await.remove(&delegation_id);
-            return;
+            return RunEnd::Failed(Failure::reported(
+                format!("Failed to read delegate model assignment: {error}"),
+                effective_cwd.clone(),
+            ));
         }
     };
     if let Some(model_override) = route_overrides.model {
@@ -2057,23 +2345,7 @@ async fn execute_delegation_inner_unboxed(
                     child_bridge_connection_id.as_ref(),
                 )
                 .await;
-                fail_delegation(
-                    DelegationFailureContext {
-                        delegator: &ctx.delegator,
-                        store: &ctx.store,
-                        hooks: Some(&ctx.hooks),
-                        parent_session_id: &parent_session_id,
-                        delegation_id: &delegation.public_id,
-                        target_agent_id: Some(&delegation.target_agent_id),
-                        objective: Some(&delegation.objective),
-                        child_session,
-                        execution_cwd: effective_cwd.clone(),
-                    },
-                    &error_message,
-                )
-                .await;
-                ctx.active_delegations.lock().await.remove(&delegation_id);
-                return;
+                return RunEnd::Failed(Failure::reported(error_message, effective_cwd.clone()));
             }
         };
         #[cfg(not(feature = "remote"))]
@@ -2094,23 +2366,7 @@ async fn execute_delegation_inner_unboxed(
                 child_bridge_connection_id.as_ref(),
             )
             .await;
-            fail_delegation(
-                DelegationFailureContext {
-                    delegator: &ctx.delegator,
-                    store: &ctx.store,
-                    hooks: Some(&ctx.hooks),
-                    parent_session_id: &parent_session_id,
-                    delegation_id: &delegation.public_id,
-                    target_agent_id: Some(&delegation.target_agent_id),
-                    objective: Some(&delegation.objective),
-                    child_session,
-                    execution_cwd: effective_cwd.clone(),
-                },
-                &error_message,
-            )
-            .await;
-            ctx.active_delegations.lock().await.remove(&delegation_id);
-            return;
+            return RunEnd::Failed(Failure::reported(error_message, effective_cwd.clone()));
         }
     }
 
@@ -2134,23 +2390,7 @@ async fn execute_delegation_inner_unboxed(
             child_bridge_connection_id.as_ref(),
         )
         .await;
-        fail_delegation(
-            DelegationFailureContext {
-                delegator: &ctx.delegator,
-                store: &ctx.store,
-                hooks: Some(&ctx.hooks),
-                parent_session_id: &parent_session_id,
-                delegation_id: &delegation.public_id,
-                target_agent_id: Some(&delegation.target_agent_id),
-                objective: Some(&delegation.objective),
-                child_session,
-                execution_cwd: effective_cwd.clone(),
-            },
-            &error_message,
-        )
-        .await;
-        ctx.active_delegations.lock().await.remove(&delegation_id);
-        return;
+        return RunEnd::Failed(Failure::reported(error_message, effective_cwd.clone()));
     }
 
     let selected_model = match session_ref.get_session_control().await {
@@ -2173,21 +2413,7 @@ async fn execute_delegation_inner_unboxed(
         }
     };
 
-    emit_delegation_event(
-        &ctx.delegator,
-        &parent_session_id,
-        AgentEventKind::SessionForked {
-            parent_session_id: parent_session_id.clone(),
-            child_session_id: child_session_id.clone(),
-            target_agent_id: delegation.target_agent_id.clone(),
-            origin: ForkOrigin::Delegation,
-            fork_point_type: ForkPointType::ProgressEntry,
-            fork_point_ref: delegation.public_id.clone(),
-            instructions: delegation.context.clone(),
-            selected_model_id: selected_model.0,
-            selected_provider_node_id: selected_model.1,
-        },
-    );
+    ctx.progress.announce_child(selected_model);
 
     // 2. Generate and inject planning summary via kameo message
     if let Some(ref summarizer) = ctx.delegation_summarizer {
@@ -2215,7 +2441,7 @@ async fn execute_delegation_inner_unboxed(
             // have none, so such a summary is charged to a dedicated
             // maintenance cycle rather than to whichever cycle is current.
             let operation = match summary_operation(
-                &ctx,
+                ctx,
                 summarizer,
                 &parent_session_id,
                 ctx.requesting_cycle_id.as_deref(),
@@ -2352,11 +2578,8 @@ async fn execute_delegation_inner_unboxed(
     )
     .await
     {
-        Ok(result) => Some(result),
+        Ok(result) => result,
         Err(cause) => {
-            ctx.activity.stage(Some(
-                crate::control::delegation_notifications::DelegationStage::CancelRequested,
-            ));
             if let StopCause::Stalled(report) = &cause {
                 tracing::warn!(
                     delegation_id = %delegation_id,
@@ -2367,104 +2590,23 @@ async fn execute_delegation_inner_unboxed(
                     "delegate stalled; cancelling delegation"
                 );
             }
-            // Cancellation — cancel the child session
-            if let Err(error) = session_ref.cancel().await {
-                warn!(
-                    "Failed to cancel child session {} of delegation {}: {}",
-                    child_session_id, delegation_id, error
-                );
-            }
-            release_delegate_checkout(&target, &child_session_id);
-
-            match ctx
-                .store
-                .transition_delegation_status(
-                    &delegation_id,
-                    DelegationStatus::Running,
-                    DelegationStatus::Cancelled,
-                )
-                .await
-            {
-                Ok(true) => {
-                    ctx.cancellation.resolve(&delegation_id).await;
-                }
-                Ok(false) => {
-                    let mut active = ctx.active_delegations.lock().await;
-                    active.remove(&delegation_id);
-                    return;
-                }
-                Err(_) => {
-                    warn!("Failed to update delegation status to Cancelled");
-                    let mut active = ctx.active_delegations.lock().await;
-                    active.remove(&delegation_id);
-                    return;
-                }
-            }
-
-            emit_delegation_event(
-                &ctx.delegator,
-                &parent_session_id,
-                AgentEventKind::DelegationCancelled {
-                    delegation_id: delegation_id.clone(),
-                    reason: cause.reason(),
-                },
-            );
-
-            // Surface where the cancelled delegate's files remain
-            // recoverable; nothing is integrated or removed.
-            let retention = workspace_retention_note(child_workspace.as_ref());
-            if !retention.is_empty() {
-                emit_hook_notices(
-                    &ctx.delegator,
-                    &parent_session_id,
-                    vec![crate::hooks::HookNotice {
-                        event_name: "delegation_cancelled".to_string(),
-                        message: retention.trim_start().to_string(),
-                        is_error: false,
-                    }],
-                );
-            }
-
-            let mut active = ctx.active_delegations.lock().await;
-            active.remove(&delegation_id);
-            return;
+            return RunEnd::Stopped(cause);
         }
     };
 
     match prompt_result {
-        Some(Ok(ref response)) if response.stop_reason != StopReason::EndTurn => {
+        Ok(ref response) if response.stop_reason != StopReason::EndTurn => {
             // Delegate stopped prematurely (e.g. context threshold, max turns, refusal).
             // This is NOT a successful completion — the delegate was cut short and its
             // output is likely truncated/incomplete.
-            let error_message = format!(
-                "Delegate stopped prematurely: {:?}{}",
-                response.stop_reason,
-                workspace_retention_note(child_workspace.as_ref())
-            );
+            let error_message = format!("Delegate stopped prematurely: {:?}", response.stop_reason);
             warn!(
                 "Delegation {} for agent '{}' stopped with {:?} instead of EndTurn",
                 delegation_id, delegation.target_agent_id, response.stop_reason,
             );
-            fail_delegation(
-                DelegationFailureContext {
-                    delegator: &ctx.delegator,
-                    store: &ctx.store,
-                    hooks: Some(&ctx.hooks),
-                    parent_session_id: &parent_session_id,
-                    delegation_id: &delegation_id,
-                    target_agent_id: Some(&delegation.target_agent_id),
-                    objective: Some(&delegation.objective),
-                    child_session,
-                    execution_cwd: effective_cwd.clone(),
-                },
-                &error_message,
-            )
-            .await;
-
-            let mut active = ctx.active_delegations.lock().await;
-            active.remove(&delegation_id);
+            RunEnd::Failed(Failure::reported(error_message, effective_cwd))
         }
-        Some(Ok(_)) => {
+        Ok(_) => {
             ctx.activity.stage(Some(
                 crate::control::delegation_notifications::DelegationStage::Verifying,
             ));
@@ -2518,27 +2660,10 @@ async fn execute_delegation_inner_unboxed(
             .await;
 
             if !verification_passed {
-                let error_message = format!(
-                    "Verification failed: The changes did not pass the specified verification checks.{}",
-                    workspace_retention_note(child_workspace.as_ref())
-                );
-                fail_delegation(
-                    DelegationFailureContext {
-                        delegator: &ctx.delegator,
-                        store: &ctx.store,
-                        hooks: Some(&ctx.hooks),
-                        parent_session_id: &parent_session_id,
-                        delegation_id: &delegation.public_id,
-                        target_agent_id: Some(&delegation.target_agent_id),
-                        objective: Some(&delegation.objective),
-                        child_session,
-                        execution_cwd: effective_cwd.clone(),
-                    },
-                    &error_message,
-                )
-                .await;
-                ctx.active_delegations.lock().await.remove(&delegation_id);
-                return;
+                let error_message =
+                    "Verification failed: The changes did not pass the specified verification checks."
+                        .to_string();
+                return RunEnd::Failed(Failure::reported(error_message, effective_cwd.clone()));
             }
 
             ctx.activity.stage(Some(
@@ -2701,94 +2826,451 @@ async fn execute_delegation_inner_unboxed(
             }
 
             // Verification, the history read and the result capture are done.
-            release_delegate_checkout(&target, &child_session_id);
-            match ctx
-                .store
-                .transition_delegation_status(
-                    &delegation.public_id,
-                    DelegationStatus::Running,
-                    DelegationStatus::Complete,
-                )
-                .await
-            {
-                Ok(true) => {
-                    resolve_terminal_delegate_attempt(
-                        &ctx.delegator,
-                        &target,
-                        &child_session_id,
-                        &delegation_id,
-                    )
-                    .await;
-                }
-                Ok(false) => {
-                    let mut active = ctx.active_delegations.lock().await;
-                    active.remove(&delegation_id);
-                    return;
-                }
-                Err(_) => {
-                    warn!("Failed to persist delegation completion");
-                    let mut active = ctx.active_delegations.lock().await;
-                    active.remove(&delegation_id);
-                    return;
-                }
-            }
-
-            emit_delegation_event(
-                &ctx.delegator,
-                &parent_session_id,
-                AgentEventKind::DelegationCompleted {
-                    delegation_id: delegation.public_id.clone(),
-                    result: Some(summary.clone()),
-                },
-            );
-
-            let mut active = ctx.active_delegations.lock().await;
-            active.remove(&delegation_id);
+            RunEnd::Completed { summary }
         }
-        Some(Err(e)) => {
-            let error_message = format!(
-                "Delegation failed: {}{}",
-                e,
-                workspace_retention_note(child_workspace.as_ref())
+        Err(e) => RunEnd::Failed(Failure::reported(
+            format!("Delegation failed: {e}"),
+            effective_cwd,
+        )),
+    }
+}
+
+/// What the parent model is told of an isolated delegate's worktree when its
+/// delegation ends without a result: where the files are and whether, and how,
+/// the work can be continued in it. Empty for shared execution.
+///
+/// The workspace record is read at the moment of reporting, not taken from
+/// the binding the run began with: a worktree can have been failed, archived,
+/// left half provisioned or handed to a successor since, and only a `Ready`
+/// worktree with an owner can be continued by `handoff_from`. A record that
+/// cannot be read is reported as of unknown state, never from the old one.
+///
+/// The record says where the files are, not that they are still there: a
+/// checkout directory that is gone is reported missing, never as retained
+/// edits to continue from. Only the directory is looked at; the record is
+/// left as it is (a directory that is back later is usable again).
+async fn workspace_note(
+    service: Option<&Arc<crate::worktree::WorkspaceService>>,
+    binding: Option<&crate::worktree::WorkspaceBinding>,
+    creation_unsettled: bool,
+) -> String {
+    let Some(binding) = binding else {
+        return String::new();
+    };
+    let read = match service {
+        Some(service) => service.registry().get_workspace(&binding.record.id).await,
+        None => Ok(None),
+    };
+    match read {
+        Ok(Some(record)) if !record.checkout_path.is_dir() => {
+            workspace_retention_note(&record, WorktreeReading::CheckoutGone)
+        }
+        Ok(Some(record)) if creation_unsettled => {
+            workspace_retention_note(&record, WorktreeReading::CreationUnsettled)
+        }
+        Ok(Some(record)) => workspace_retention_note(&record, WorktreeReading::Current),
+        // Not readable now: what the run began with names the place, and
+        // nothing is claimed of its state.
+        Ok(None) | Err(_) => workspace_retention_note(&binding.record, WorktreeReading::Unread),
+    }
+}
+
+/// How far a worktree record describes the worktree a report is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorktreeReading {
+    /// Read when the delegation ended.
+    Current,
+    /// Read when the delegation ended, while the task creating the delegate's
+    /// session had not finished: the worktree may still change owner or fail.
+    CreationUnsettled,
+    /// Not readable when the delegation ended: only where the worktree is
+    /// (from the binding the run began with) is known.
+    Unread,
+    /// Read when the delegation ended, with its checkout directory gone.
+    CheckoutGone,
+}
+
+/// [`workspace_note`] for a worktree record read as `reading` says.
+fn workspace_retention_note(
+    record: &crate::worktree::WorkspaceRecord,
+    reading: WorktreeReading,
+) -> String {
+    use crate::worktree::WorkspaceLifecycle as State;
+    let id = &record.id;
+    let place = format!(
+        "The isolated workspace {id} at {} (branch {})",
+        record.checkout_path.display(),
+        record.branch.as_str(),
+    );
+    // The checkout directory is gone: nothing says the edits survived.
+    let missing = || {
+        format!(
+            " {place} is missing: its checkout directory no longer exists, so it cannot be \
+             continued by `handoff_from`; check it with `/worktree status {id}`. Nothing \
+             was integrated."
+        )
+    };
+    match reading {
+        WorktreeReading::Current => {}
+        // The states that would claim retained files; the others (being
+        // provisioned or removed, removed) say for themselves what is left.
+        WorktreeReading::CheckoutGone
+            if matches!(
+                record.lifecycle,
+                State::Ready | State::Failed | State::Archived | State::Missing
+            ) =>
+        {
+            return missing();
+        }
+        WorktreeReading::CheckoutGone => {}
+        WorktreeReading::CreationUnsettled => {
+            let owner = match &record.ownership.owner_session_id {
+                Some(owner) => format!("its owner is session {owner}"),
+                None => "it has no owner yet".to_string(),
+            };
+            return format!(
+                " {place} was still being taken over by this delegation's session when the \
+                 delegation was reported ({owner}). Its state is not final: do not delegate \
+                 from it by `handoff_from` until `/worktree status {id}` shows it ready with \
+                 an owner. Nothing was integrated and its files remain recoverable."
             );
-            fail_delegation(
-                DelegationFailureContext {
-                    delegator: &ctx.delegator,
-                    store: &ctx.store,
-                    hooks: Some(&ctx.hooks),
-                    parent_session_id: &parent_session_id,
-                    delegation_id: &delegation_id,
-                    target_agent_id: Some(&delegation.target_agent_id),
-                    objective: Some(&delegation.objective),
-                    child_session,
-                    execution_cwd: effective_cwd.clone(),
-                },
-                &error_message,
+        }
+        WorktreeReading::Unread => {
+            return format!(
+                " {place} could not be inspected when the delegation ended, so its state is \
+                 unknown: check it with `/worktree status {id}` before continuing in it. \
+                 Nothing was integrated."
+            );
+        }
+    }
+    match (
+        record.lifecycle,
+        record.ownership.owner_session_id.is_some(),
+    ) {
+        (State::Ready, true) => {
+            // A worktree stays recorded under the delegation that created it,
+            // also when a later delegation continued in it.
+            let continue_hint = match &record.ownership.delegation_id {
+                Some(id) => format!(
+                    " To continue the work in it, delegate again with `handoff_from` = {id}."
+                ),
+                None => String::new(),
+            };
+            format!(
+                " {place} is retained with all its edits; nothing was integrated and \
+                 the files remain recoverable.{continue_hint}"
             )
-            .await;
-
-            let mut active = ctx.active_delegations.lock().await;
-            active.remove(&delegation_id);
         }
-        None => {
-            // Already handled in the select! cancellation branch
+        (State::Ready, false) => format!(
+            " {place} is retained unused: no session owns it, so it cannot be continued by \
+             `handoff_from`. Nothing was integrated and the files remain recoverable."
+        ),
+        (State::Provisioning, _) => format!(
+            " {place} was still being provisioned when the delegation ended; it cannot be \
+             continued by `handoff_from` until `/worktree recover {id}` has completed its \
+             provisioning. Nothing was integrated."
+        ),
+        (State::Archived, _) => format!(
+            " {place} was archived; its files remain recoverable, but it cannot be \
+             continued by `handoff_from`. Nothing was integrated."
+        ),
+        (State::Removing, _) => format!(
+            " {place} was being removed when the delegation ended and cannot be continued \
+             by `handoff_from`; `/worktree recover {id}` completes an interrupted removal. \
+             Nothing was integrated."
+        ),
+        (State::Removed, _) => format!(" {place} was removed. Nothing was integrated."),
+        (State::Failed, _) => format!(
+            " {place} is failed; its files remain recoverable, but it cannot be continued \
+             by `handoff_from`. Nothing was integrated."
+        ),
+        (State::Missing, _) => missing(),
+    }
+}
+
+/// Note for a cancelled delegation whose unchanged worktree was removed: there
+/// is nothing to continue in, so a retry is an ordinary new delegation.
+fn removed_workspace_note(binding: &crate::worktree::WorkspaceBinding) -> String {
+    format!(
+        " The isolated workspace {} had no changes and was removed. Delegate again \
+         without `handoff_from`: a retry starts from a fresh worktree.",
+        binding.record.id,
+    )
+}
+
+/// Removes the worktree of a cancelled delegate when it holds nothing: it is
+/// at its baseline commit and has no uncommitted, untracked or ignored file.
+/// Returns whether it was removed. Every doubt keeps the worktree: a failed
+/// status, a changed checkout, another owner or a refused removal all return
+/// `false`, and the report then reads the worktree's actual state.
+///
+/// `owner` is the session of the cancelled attempt (`None`: it never had one);
+/// a worktree that another session owns is not touched.
+///
+/// The first look spares a changed worktree's owner from being stopped; it
+/// decides nothing. [`WorktreeOps::remove_if_unchanged`] checks again once the
+/// owner is stopped and before anything changes, so a delegate that wrote
+/// after this look leaves its worktree `Ready`.
+///
+/// The cancelled delegate's turn may still be winding down; removal is
+/// retried while the owner is active, and everything that waits (the reads
+/// of the record and the checkout included) ends at `deadline`, so the
+/// report is not held up past it. Once the workspace starts to change, the
+/// removal runs to its end.
+///
+/// [`WorktreeOps::remove_if_unchanged`]: crate::worktree::WorktreeOps::remove_if_unchanged
+async fn remove_unchanged_workspace(
+    host: &Arc<crate::agent::LocalAgentHandle>,
+    service: &Arc<crate::worktree::WorkspaceService>,
+    binding: &crate::worktree::WorkspaceBinding,
+    owner: Option<&str>,
+    deadline: tokio::time::Instant,
+) -> bool {
+    const RETRY_EVERY: Duration = Duration::from_millis(250);
+    let id = binding.record.id.clone();
+    // The record and the checkout are read within the deadline as one: a
+    // store busy with other sessions holds up neither the report nor the
+    // delegation slot.
+    let look = async {
+        let record = service
+            .registry()
+            .get_workspace(&id)
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "it is no longer registered".to_string())?;
+        service
+            .manager()
+            .status(&record)
+            .await
+            .map_err(|error| error.to_string())
+    };
+    match tokio::time::timeout_at(deadline, look).await {
+        Ok(Ok(status)) if status.is_unchanged() => {}
+        Ok(Ok(_)) => return false,
+        Ok(Err(error)) => {
+            warn!("Could not inspect the cancelled delegate's workspace {id}: {error}");
+            return false;
+        }
+        Err(_) => {
+            debug!("Kept the cancelled delegate's workspace {id}: not inspected in time");
+            return false;
+        }
+    }
+    let ops = crate::worktree::WorktreeOps::new(service.clone());
+    let target = crate::worktree::WorkspaceTarget::Workspace(id.to_string());
+    loop {
+        match ops
+            .remove_if_unchanged(&**host, &target, owner, deadline)
+            .await
+        {
+            Ok(_) => return true,
+            Err(error) if error.code() == "owner_active" => {
+                if tokio::time::Instant::now() + RETRY_EVERY >= deadline {
+                    return false;
+                }
+                tokio::time::sleep(RETRY_EVERY).await;
+            }
+            Err(error)
+                if matches!(
+                    error.code(),
+                    "workspace_changed"
+                        | "not_owner"
+                        | "workspace_not_ready"
+                        | "inspection_timeout"
+                ) =>
+            {
+                debug!("Kept the cancelled delegate's workspace {id}: {error}");
+                return false;
+            }
+            Err(error) => {
+                warn!("Kept the cancelled delegate's workspace {id}: {error}");
+                return false;
+            }
         }
     }
 }
 
-/// Retention note for terminal lifecycle outputs: where the isolated
-/// delegate's files remain recoverable after failure, cancellation, or a
-/// result-capture error. Empty for shared execution — nothing is retained.
-fn workspace_retention_note(child_workspace: Option<&crate::worktree::WorkspaceBinding>) -> String {
-    match child_workspace {
-        Some(binding) => format!(
-            " The isolated workspace {} at {} (branch {}) is retained with all its \
-             edits; nothing was integrated and the files remain recoverable.",
-            binding.record.id,
-            binding.record.checkout_path.display(),
-            binding.record.branch.as_str(),
-        ),
-        None => String::new(),
+/// What [`spawn_workspace_session`] needs, owned: it runs on a task that
+/// outlives the delegation run.
+struct WorkspaceSession {
+    target: MemberAgent,
+    delegator: Arc<crate::agent::LocalAgentHandle>,
+    progress: Arc<DelegationProgress>,
+    service: Option<Arc<crate::worktree::WorkspaceService>>,
+    binding: crate::worktree::WorkspaceBinding,
+    parent_session_id: String,
+    /// A handoff: the pending transfer and the previous owner's summary to
+    /// seed. `None` for a fresh worktree.
+    handoff: Option<(crate::worktree::PendingHandoff, Option<String>)>,
+    /// The profile route to persist for the session (`None`: the
+    /// orchestrator has no profile). Persisted by the creating task, so a
+    /// session that outlives a cut-off run still restores under its
+    /// profile, delegate role and provider locks.
+    route: Option<DelegateRoute>,
+}
+
+/// What [`persist_delegate_runtime_binding`] needs, owned.
+struct DelegateRoute {
+    store: Arc<dyn SessionStore>,
+    profile_id: String,
+    agent_id: String,
+}
+
+impl DelegateRoute {
+    fn of(ctx: &DelegationContext, delegation: &Delegation) -> Option<Self> {
+        ctx.profile_id.as_ref().map(|profile_id| Self {
+            store: Arc::clone(&ctx.store),
+            profile_id: profile_id.clone(),
+            agent_id: delegation.target_agent_id.clone(),
+        })
+    }
+}
+
+/// Creates the delegate's session in its worktree on a task of its own and
+/// waits for it.
+///
+/// Creating the session moves ownership of the worktree to it (the handoff's
+/// transfer, or the owner binding) and the session only becomes usable some
+/// steps later. A cancellation cuts the delegation run off at an await point;
+/// were the creation part of the run it could be dropped between the two,
+/// leaving the previous owner without its worktree and the successor unable to
+/// start, with nothing that knows it. This task is not dropped with the run:
+/// it ends with the session created (recorded as the delegation's child with
+/// its checkout held, and a handoff announced) or failed (a fresh worktree is
+/// marked failed), and
+/// [`DelegationProgress::creation_settled`] tells the terminal step when it is
+/// done.
+async fn spawn_workspace_session(
+    session: WorkspaceSession,
+) -> Result<(String, crate::agent::remote::SessionActorRef), crate::acp::protocol::Error> {
+    // Taken before the spawn, with no await between them: a terminal step that
+    // finds the lock free knows no creation is under way.
+    let creating = Arc::clone(&session.progress.creation).lock_owned().await;
+    let task = tokio::spawn(
+        async move {
+            let _creating = creating;
+            let WorkspaceSession {
+                target,
+                delegator,
+                progress,
+                service,
+                binding,
+                parent_session_id,
+                handoff,
+                route,
+            } = session;
+            let parent_for_route = route.as_ref().map(|_| parent_session_id.clone());
+            let previous = handoff
+                .as_ref()
+                .map(|(pending, _)| pending.previous().to_owned());
+            let summary_seeded = handoff.as_ref().is_some_and(|(_, seed)| seed.is_some());
+            let created = match handoff {
+                Some((pending, seed)) => {
+                    target
+                        .create_handoff_delegation_session(
+                            binding.clone(),
+                            parent_session_id,
+                            pending,
+                            seed,
+                        )
+                        .await
+                }
+                None => {
+                    target
+                        .create_isolated_delegation_session(binding.clone(), parent_session_id)
+                        .await
+                }
+            };
+            match created {
+                Ok((session_id, session_ref)) => {
+                    // From here on the delegation has a child to stop and
+                    // resolve, however its run ends.
+                    let _ = progress.child.set(DelegationChild {
+                        target: target.clone(),
+                        session_id: session_id.clone(),
+                        session: session_ref.clone(),
+                        root: Arc::downgrade(&delegator),
+                    });
+                    // Hold the delegate's checkout until the delegation
+                    // reports its terminal state. Taken here, before this
+                    // task or the run can wait on anything, so no handoff,
+                    // archive or snapshot merge slips in between.
+                    *progress.hold.lock() = hold_delegate_checkout(
+                        &target,
+                        service.as_ref(),
+                        Some(&binding),
+                        &session_id,
+                    );
+                    // Persisted here, not by the run: a run cut off while
+                    // this task worked would leave a session that restores
+                    // under another profile and role.
+                    let persisted = match (&route, &parent_for_route) {
+                        (Some(route), Some(parent)) => {
+                            persist_delegate_runtime_binding(
+                                route.store.as_ref(),
+                                parent,
+                                &session_id,
+                                &route.profile_id,
+                                &route.agent_id,
+                            )
+                            .await
+                        }
+                        _ => Ok(()),
+                    };
+                    if let Some(previous) = previous {
+                        // Best effort, like `/worktree handoff`. A delegation
+                        // is not a command the session typed.
+                        use crate::worktree::HandoffHost as _;
+                        delegator
+                            .announce_handoff(
+                                &previous,
+                                binding.record.id.as_str(),
+                                &session_id,
+                                summary_seeded,
+                                None,
+                            )
+                            .await;
+                    }
+                    if let Err(error) = persisted {
+                        // The session cannot restore as the delegate it is:
+                        // stop it. It stays the delegation's child, which the
+                        // terminal step releases and resolves.
+                        let _ = session_ref.shutdown().await;
+                        return Err(crate::acp::protocol::Error::internal_error()
+                            .data(format!("failed to persist delegate session route: {error}")));
+                    }
+                    Ok((session_id, session_ref))
+                }
+                Err(error) => {
+                    // No session owns a fresh worktree: mark it failed
+                    // (resources retained for explicit recovery or removal)
+                    // instead of leaving an orphaned `Ready` one. A handoff
+                    // never fails the worktree: it already had an owner, and
+                    // the materializer returned or kept ownership consistently.
+                    if previous.is_none()
+                        && let Some(service) = &service
+                    {
+                        let _ = service
+                            .mark_owner_binding_failed(
+                                &binding.record.id,
+                                &format!(
+                                    "delegate session creation failed; workspace retained \
+                                     unused: {error}"
+                                ),
+                            )
+                            .await;
+                    }
+                    Err(error)
+                }
+            }
+        }
+        .in_current_span(),
+    );
+    match task.await {
+        Ok(created) => created,
+        Err(join) => Err(crate::acp::protocol::Error::internal_error().data(format!(
+            "the delegate's session creation did not finish: {join}"
+        ))),
     }
 }
 
@@ -2992,22 +3474,32 @@ async fn resolve_terminal_delegate_attempt(
     child_session_id: &str,
     delegation_id: &str,
 ) {
-    // Resolution marks the one-shot attempt as finished, not as successful execution.
-    if let Err(error) = target
-        .set_session_lifecycle(
+    // Resolution marks the one-shot attempt as finished, not as successful
+    // execution. A remote owner that does not answer in time leaves the child
+    // open rather than holding up the delegation's report.
+    let patched = tokio::time::timeout(
+        TERMINAL_STEP_LIMIT,
+        target.set_session_lifecycle(
             root,
             child_session_id,
             crate::session::lifecycle::SessionLifecyclePatch {
                 resolved: Some(true),
                 archived: None,
             },
-        )
-        .await
-    {
-        warn!(
+        ),
+    )
+    .await;
+    match patched {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => warn!(
             "Failed to resolve terminal delegation child session for delegation {} child {}: {}",
             delegation_id, child_session_id, error
-        );
+        ),
+        Err(_) => warn!(
+            "The owner of child session {child_session_id} of delegation {delegation_id} did \
+             not resolve it within {}s; it stays open",
+            TERMINAL_STEP_LIMIT.as_secs()
+        ),
     }
 }
 
@@ -3078,7 +3570,9 @@ async fn fail_delegation_unboxed(ctx: DelegationFailureContext<'_>, error_messag
         .await;
     }
 
-    let mut failure_message = error_message.to_string();
+    // The hook and the classification see the error itself; the worktree's
+    // state is only part of the report.
+    let mut hook_contexts = Vec::new();
     if let Some(hooks) = ctx.hooks {
         match hooks
             .run_delegation_failure(DelegationFailureRequest {
@@ -3100,16 +3594,20 @@ async fn fail_delegation_unboxed(ctx: DelegationFailureContext<'_>, error_messag
         {
             Ok(result) => {
                 emit_hook_notices(ctx.delegator, ctx.parent_session_id, result.notices);
-                if !result.additional_contexts.is_empty() {
-                    failure_message = format!(
-                        "{}\n\n{}",
-                        failure_message,
-                        result.additional_contexts.join("\n\n")
-                    );
-                }
+                hook_contexts = result.additional_contexts;
             }
             Err(_) => warn!("Delegation failure hook failed"),
         }
+    }
+
+    // Where the delegate's worktree stands now that the hold is released and
+    // the hook has run: an archive meanwhile is not offered for a handoff.
+    let mut failure_message = error_message.to_string();
+    if let Some((service, binding)) = &ctx.workspace {
+        failure_message.push_str(&workspace_note(*service, Some(binding), false).await);
+    }
+    if !hook_contexts.is_empty() {
+        failure_message = format!("{failure_message}\n\n{}", hook_contexts.join("\n\n"));
     }
 
     emit_delegation_event(
@@ -3684,24 +4182,173 @@ mod tests {
         )
     }
 
+    /// A session creation that outlasts the terminal step's wait is not left
+    /// behind: once the creating task ends, the session it made is stopped,
+    /// its checkout hold ended and the child resolved.
+    #[tokio::test]
+    async fn a_creation_that_outlasts_the_terminal_step_is_settled_afterwards() {
+        let fixture = crate::test_utils::helpers::DelegateTestFixture::new()
+            .await
+            .expect("separate planner and owner stores");
+        let owner_store = fixture.delegate_storage.session_store();
+        let parent = owner_store
+            .create_session(None, None, None, None)
+            .await
+            .expect("owner parent");
+        let (child_id, session) = fixture
+            .delegate
+            .create_delegation_session(None, parent.public_id.clone())
+            .await
+            .expect("owner child");
+        let progress = Arc::new(DelegationProgress::default());
+        // The creating task is still at work when the terminal step gives up.
+        let creating = Arc::clone(&progress.creation).lock_owned().await;
+        settle_late_creation(Arc::clone(&progress), "attempt".to_owned());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !owner_store
+                .get_session_lifecycle(&child_id)
+                .await
+                .expect("owner lifecycle")
+                .resolved,
+            "nothing is settled while the creation runs"
+        );
+
+        // It ends as `spawn_workspace_session` does: child recorded, checkout held.
+        let _ = progress.child.set(DelegationChild {
+            target: MemberAgent::Local(fixture.delegate.clone()),
+            session_id: child_id.clone(),
+            session,
+            root: Arc::downgrade(&fixture.delegate),
+        });
+        *progress.hold.lock() = Some(fixture.delegate.delegation_holds.hold(&child_id, None));
+        drop(creating);
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let resolved = owner_store
+                    .get_session_lifecycle(&child_id)
+                    .await
+                    .expect("owner lifecycle")
+                    .resolved;
+                if resolved && !fixture.delegate.delegation_holds.is_held(&child_id) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the late child is resolved and no longer held");
+    }
+
+    /// Shutdown aborts a delegation's task while its session is being
+    /// created: the creating task goes on, and shutdown's finalizer settles
+    /// the session it makes instead of finding no child and leaving it
+    /// running and unresolved.
+    #[tokio::test]
+    async fn shutdown_settles_a_child_created_after_the_abort() {
+        let fixture = crate::test_utils::helpers::DelegateTestFixture::new()
+            .await
+            .expect("separate planner and owner stores");
+        let owner_store = fixture.delegate_storage.session_store();
+        let parent = owner_store
+            .create_session(None, None, None, None)
+            .await
+            .expect("owner parent");
+        let delegation = owner_store
+            .create_delegation(Delegation {
+                isolation: Default::default(),
+                id: 0,
+                public_id: String::new(),
+                session_id: parent.id,
+                task_id: None,
+                target_agent_id: "coder".to_string(),
+                objective: "shutdown during creation".to_string(),
+                objective_hash: querymt_agent_core::hash::RapidHash::new(
+                    b"shutdown during creation",
+                ),
+                context: None,
+                constraints: None,
+                expected_output: None,
+                verification_spec: None,
+                planning_summary: None,
+                // Shutdown claimed the terminal status after the abort.
+                status: DelegationStatus::Cancelled,
+                retry_count: 0,
+                created_at: time::OffsetDateTime::now_utc(),
+                completed_at: None,
+            })
+            .await
+            .expect("delegation");
+        let (child_id, session) = fixture
+            .delegate
+            .create_delegation_session(None, parent.public_id.clone())
+            .await
+            .expect("owner child");
+        let progress = Arc::new(DelegationProgress::default());
+        // The creating task outlived the aborted delegation task.
+        let creating = Arc::clone(&progress.creation).lock_owned().await;
+        let finalizer = tokio::spawn({
+            let progress = Arc::clone(&progress);
+            let store = Arc::clone(&owner_store);
+            let delegation_id = delegation.public_id.clone();
+            async move {
+                progress
+                    .settle_if_cancelled(store.as_ref(), &delegation_id)
+                    .await;
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!finalizer.is_finished(), "it waits for the creation");
+
+        let _ = progress.child.set(DelegationChild {
+            target: MemberAgent::Local(fixture.delegate.clone()),
+            session_id: child_id.clone(),
+            session,
+            root: Arc::downgrade(&fixture.delegate),
+        });
+        *progress.hold.lock() = Some(fixture.delegate.delegation_holds.hold(&child_id, None));
+        drop(creating);
+
+        tokio::time::timeout(Duration::from_secs(10), finalizer)
+            .await
+            .expect("the finalizer ends with the creation")
+            .expect("the finalizer does not panic");
+        assert!(
+            owner_store
+                .get_session_lifecycle(&child_id)
+                .await
+                .expect("owner lifecycle")
+                .resolved,
+            "the child made after the abort is resolved"
+        );
+        assert!(!fixture.delegate.delegation_holds.is_held(&child_id));
+    }
+
     #[tokio::test]
     async fn cancelled_child_finalization_uses_owner_once() {
         let fixture = crate::test_utils::helpers::DelegateTestFixture::new()
             .await
             .expect("separate planner and owner stores");
         let owner_store = fixture.delegate_storage.session_store();
-        let child = owner_store
+        let parent = owner_store
             .create_session(None, None, None, None)
             .await
+            .expect("owner parent");
+        let (child_id, session) = fixture
+            .delegate
+            .create_delegation_session(None, parent.public_id.clone())
+            .await
             .expect("owner child");
-        let cancellation = DelegationCancellation::default();
+        let cancellation = DelegationProgress::default();
         cancellation.resolve("attempt").await;
         assert!(
             cancellation
                 .child
                 .set(DelegationChild {
                     target: MemberAgent::Local(fixture.delegate.clone()),
-                    session_id: child.public_id.clone(),
+                    session_id: child_id.clone(),
+                    session,
                     root: Arc::downgrade(&fixture.delegate),
                 })
                 .is_ok()
@@ -3712,7 +4359,7 @@ mod tests {
         );
         assert!(
             owner_store
-                .get_session_lifecycle(&child.public_id)
+                .get_session_lifecycle(&child_id)
                 .await
                 .expect("owner lifecycle")
                 .resolved
@@ -3721,14 +4368,14 @@ mod tests {
             fixture
                 .planner_storage
                 .session_store()
-                .get_session(&child.public_id)
+                .get_session(&child_id)
                 .await
                 .expect("planner lookup")
                 .is_none()
         );
         owner_store
             .patch_session_lifecycle(
-                &child.public_id,
+                &child_id,
                 &crate::session::lifecycle::SessionLifecyclePatch {
                     resolved: Some(false),
                     archived: Some(true),
@@ -3738,11 +4385,180 @@ mod tests {
             .expect("explicit owner reopen");
         cancellation.resolve("attempt").await;
         let lifecycle = owner_store
-            .get_session_lifecycle(&child.public_id)
+            .get_session_lifecycle(&child_id)
             .await
             .expect("owner lifecycle after replay");
         assert!(!lifecycle.resolved);
         assert!(lifecycle.archived);
+    }
+
+    /// What the supervisor makes of a run: a failure after a cancellation
+    /// request is a cancellation, a failure without one stays a failure, a
+    /// completion keeps its result, and a run that does not stop is cut off
+    /// after the grace period.
+    #[tokio::test(start_paused = true)]
+    async fn the_supervisor_reports_what_the_cancellation_caused() {
+        let pending = std::future::pending::<()>;
+        let grace = Duration::from_secs(5);
+        let failed = || -> futures_util::future::BoxFuture<'static, RunEnd> {
+            Box::pin(async { RunEnd::Failed(Failure::bare("delegation cancelled")) })
+        };
+
+        let token = CancellationToken::new();
+        let end = supervise_delegation(failed(), &token, pending(), grace, "d").await;
+        assert!(matches!(end, RunEnd::Failed(_)));
+
+        token.cancel();
+        let end = supervise_delegation(failed(), &token, pending(), grace, "d").await;
+        assert!(matches!(end, RunEnd::Stopped(StopCause::Requested)));
+
+        let completed = Box::pin(async {
+            RunEnd::Completed {
+                summary: "done".into(),
+            }
+        });
+        let end = supervise_delegation(completed, &token, pending(), grace, "d").await;
+        assert!(matches!(end, RunEnd::Completed { .. }));
+
+        let started = tokio::time::Instant::now();
+        let stuck = Box::pin(std::future::pending::<RunEnd>());
+        let end = supervise_delegation(stuck, &token, pending(), grace, "d").await;
+        assert!(matches!(end, RunEnd::Stopped(StopCause::Requested)));
+        assert_eq!(started.elapsed(), grace);
+
+        // A revoked peer cancels the delegation, then the same cut-off applies.
+        let token = CancellationToken::new();
+        let stuck = Box::pin(std::future::pending::<RunEnd>());
+        let end = supervise_delegation(stuck, &token, async {}, grace, "d").await;
+        assert!(matches!(end, RunEnd::Stopped(StopCause::Requested)));
+        assert!(token.is_cancelled());
+    }
+
+    /// A delegation cancelled while it waits for a slot never runs, and is
+    /// reported cancelled: it does not stay `Running` with no terminal event.
+    #[tokio::test]
+    async fn a_delegation_cancelled_while_queued_is_reported_cancelled() {
+        let storage = Arc::new(
+            SqliteStorage::connect(":memory:".into())
+                .await
+                .expect("storage"),
+        );
+        let session = storage
+            .create_session(None, None, None, None)
+            .await
+            .expect("session");
+        let delegation = storage
+            .create_delegation(Delegation {
+                isolation: Default::default(),
+                id: 0,
+                public_id: String::new(),
+                session_id: session.id,
+                task_id: None,
+                target_agent_id: "coder".to_string(),
+                objective: "cancelled in the queue".to_string(),
+                objective_hash: querymt_agent_core::hash::RapidHash::new(b"cancelled in the queue"),
+                context: None,
+                constraints: None,
+                expected_output: None,
+                verification_spec: None,
+                planning_summary: None,
+                status: DelegationStatus::Requested,
+                retry_count: 0,
+                created_at: time::OffsetDateTime::now_utc(),
+                completed_at: None,
+            })
+            .await
+            .expect("delegation");
+        let fanout = Arc::new(EventFanout::new());
+        let event_sink = Arc::new(EventSink::new(storage.event_journal(), fanout.clone()));
+        let (root, roster, _agent, _dir) = root_and_roster().await;
+        let (member, _handle) = built_member("coder", storage.session_store().clone()).await;
+        roster.add(member).unwrap();
+        let settings = crate::config::DelegationSettings {
+            max_parallel: NonZeroUsize::new(1).unwrap(),
+            ..Default::default()
+        };
+        let orchestrator = Arc::new(orchestrator_with(
+            &root,
+            roster,
+            &settings,
+            storage.session_store().clone(),
+            event_sink,
+        ));
+        let _held_permit = orchestrator
+            .slots
+            .for_session(&session.public_id)
+            .acquire_owned()
+            .await
+            .expect("held permit");
+        let listener = orchestrator.start_listening(&fanout);
+        // Terminal events go out on the root's stream.
+        let mut events = root.config.event_sink.fanout().subscribe();
+        let requested = storage
+            .event_journal()
+            .append_durable(&crate::session::projection::NewDurableEvent {
+                session_seq: None,
+                session_id: session.public_id.clone(),
+                origin: querymt_agent_core::events::EventOrigin::Local,
+                source_node: None,
+                source_node_id: None,
+                source_seq: None,
+                kind: AgentEventKind::DelegationRequested {
+                    delegation: delegation.clone(),
+                    tool_call_id: None,
+                    batch_id: None,
+                    cycle_id: None,
+                    handoff_from: None,
+                },
+            })
+            .await
+            .expect("requested event");
+        fanout.publish(EventEnvelope::Durable(requested));
+        orchestrator
+            .wait_until_registered(&delegation.public_id)
+            .await;
+
+        orchestrator.event_sink.emit_ephemeral(
+            &session.public_id,
+            AgentEventKind::DelegationCancelRequested {
+                delegation_id: delegation.public_id.clone(),
+            },
+        );
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let AgentEventKind::DelegationCancelled { delegation_id, .. } =
+                    events.recv().await.unwrap().kind()
+                    && *delegation_id == delegation.public_id
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the queued delegation is reported cancelled");
+        assert_eq!(
+            storage
+                .get_delegation(&delegation.public_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            DelegationStatus::Cancelled
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while orchestrator
+                .active_delegations
+                .lock()
+                .await
+                .contains_key(&delegation.public_id)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the cancelled delegation leaves the active set");
+        listener.abort();
     }
 
     #[tokio::test]
@@ -3841,34 +4657,40 @@ mod tests {
         orchestrator.begin_shutdown();
         listener.abort();
         listener.await.expect_err("listener should be aborted");
-        let shutdown = orchestrator.cancel_active_delegations();
-        tokio::pin!(shutdown);
-        tokio::select! {
-            _ = &mut shutdown => panic!("queued task still owns its permit wait"),
-            _ = async {
+        // Shutdown and the collection of the stages run side by side: the
+        // queued wait is cancellable, so shutdown can finish as soon as the
+        // cancellation is requested, and neither may be required to wait for
+        // the other. The permit stays held throughout, so the delegation
+        // never starts.
+        let (_, seen) = tokio::join!(orchestrator.cancel_active_delegations(), async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let mut seen = Vec::new();
                 loop {
-                    if matches!(stages.recv().await.unwrap().kind(), AgentEventKind::DelegationStageChanged { stage: Some(crate::control::delegation_notifications::DelegationStage::CancelRequested), .. }) { break; }
+                    if let AgentEventKind::DelegationStageChanged { stage, .. } =
+                        stages.recv().await.unwrap().kind()
+                    {
+                        seen.push(*stage);
+                        if stage.is_none() {
+                            return seen;
+                        }
+                    }
                 }
-            } => {}
-        }
-        assert_eq!(
-            fanout.live_delegation_activity(&session.public_id)[0].stage,
-            Some(crate::control::delegation_notifications::DelegationStage::CancelRequested)
+            })
+            .await
+            .expect("the delegation's activity ends")
+        });
+        // The cancellation was requested (by shutdown, and again by the
+        // delegation's terminal step) before the activity ended, and nothing
+        // else (queued, executing) was published in between.
+        let cancel_requested =
+            Some(crate::control::delegation_notifications::DelegationStage::CancelRequested);
+        let (last, before) = seen.split_last().expect("stages were published");
+        assert_eq!(*last, None, "the activity ends last: {seen:?}");
+        assert!(
+            !before.is_empty() && before.iter().all(|stage| *stage == cancel_requested),
+            "only the cancellation precedes the end: {seen:?}"
         );
-        shutdown.await;
         drop(held_permit);
-        tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            loop {
-                if matches!(
-                    stages.recv().await.unwrap().kind(),
-                    AgentEventKind::DelegationStageChanged { stage: None, .. }
-                ) {
-                    break;
-                }
-            }
-        })
-        .await
-        .unwrap();
         assert!(
             fanout
                 .live_delegation_activity(&session.public_id)
@@ -4026,66 +4848,225 @@ mod tests {
             .await;
     }
 
-    /// Failure/cancellation outputs retain workspace references: the note
-    /// identifies the isolated workspace, its path, and its branch; shared
-    /// execution produces no retention note.
-    #[test]
-    fn workspace_retention_note_identifies_the_isolated_workspace() {
-        // A real (temp) checkout path: the mutation gate canonicalizes it.
-        let checkout = tempfile::TempDir::new().unwrap();
-        let storage = tempfile::TempDir::new().unwrap();
-        let binding = crate::worktree::WorkspaceBinding {
-            record: crate::worktree::WorkspaceRecord {
-                id: crate::worktree::WorkspaceId::from_raw("ws-retain"),
-                repository: crate::worktree::RepositoryIdentity {
-                    common_dir: std::path::PathBuf::from("/repo/.git"),
-                    origin_path: std::path::PathBuf::from("/repo"),
-                    project_name: "repo".to_string(),
-                },
-                checkout_path: checkout.path().to_path_buf(),
-                branch: crate::worktree::ManagedBranch::for_workspace(
-                    &crate::worktree::WorkspaceId::from_raw("ws-retain"),
-                ),
-                relative_cwd: std::path::PathBuf::from(""),
-                source_cwd: String::new(),
-                execution: crate::worktree::ExecutionMode::Worktree,
-                baseline: None,
-                lifecycle: crate::worktree::WorkspaceLifecycle::Ready,
-                ownership: crate::worktree::WorkspaceOwnership::default(),
-                last_error: None,
-                requested_baseline_mode: crate::worktree::BaselineMode::Commit,
-                requested_base_ref: None,
-                operation_id: "op-retain".to_string(),
-                provisioning_phase: None,
-                created_at: time::OffsetDateTime::now_utc(),
-                updated_at: time::OffsetDateTime::now_utc(),
+    fn retention_record(
+        lifecycle: crate::worktree::WorkspaceLifecycle,
+        owner: Option<&str>,
+    ) -> crate::worktree::WorkspaceRecord {
+        let ownership = crate::worktree::WorkspaceOwnership {
+            owner_session_id: owner.map(str::to_owned),
+            delegation_id: Some("d-origin".to_string()),
+            ..Default::default()
+        };
+        crate::worktree::WorkspaceRecord {
+            id: crate::worktree::WorkspaceId::from_raw("ws-retain"),
+            repository: crate::worktree::RepositoryIdentity {
+                common_dir: std::path::PathBuf::from("/repo/.git"),
+                origin_path: std::path::PathBuf::from("/repo"),
+                project_name: "repo".to_string(),
             },
-            effective_cwd: checkout.path().to_path_buf(),
-            mutation_gate: crate::worktree::CheckoutMutationGate::new(
-                storage.path(),
-                checkout.path(),
-            )
-            .unwrap()
-            .into(),
+            checkout_path: std::path::PathBuf::from("/wt/ws-retain"),
+            branch: crate::worktree::ManagedBranch::for_workspace(
+                &crate::worktree::WorkspaceId::from_raw("ws-retain"),
+            ),
+            relative_cwd: std::path::PathBuf::from(""),
+            source_cwd: String::new(),
+            execution: crate::worktree::ExecutionMode::Worktree,
+            baseline: None,
+            lifecycle,
+            ownership,
+            last_error: None,
+            requested_baseline_mode: crate::worktree::BaselineMode::Commit,
+            requested_base_ref: None,
+            operation_id: "op-retain".to_string(),
+            provisioning_phase: None,
+            created_at: time::OffsetDateTime::now_utc(),
+            updated_at: time::OffsetDateTime::now_utc(),
+        }
+    }
+
+    /// Failure/cancellation outputs name the isolated workspace, its path and
+    /// its branch, and offer `handoff_from` only for a `Ready` workspace with an
+    /// owner: any other state says why it cannot be continued that way.
+    #[test]
+    fn workspace_retention_note_follows_the_workspace_state() {
+        use crate::worktree::WorkspaceLifecycle as State;
+        let note = |state, owner| {
+            workspace_retention_note(&retention_record(state, owner), WorktreeReading::Current)
         };
 
-        let note = workspace_retention_note(Some(&binding));
-        assert!(note.contains("ws-retain"), "note: {note}");
+        let ready = note(State::Ready, Some("child"));
+        assert!(ready.contains("ws-retain"), "note: {ready}");
+        assert!(ready.contains("/wt/ws-retain"), "note: {ready}");
+        assert!(ready.contains("retained with all its edits"), "{ready}");
+        assert!(ready.contains("nothing was integrated"), "{ready}");
+        assert!(ready.contains("`handoff_from` = d-origin"), "{ready}");
+
+        // Not continuable by handoff: no hint, and the reason is stated.
+        for (state, owner, says) in [
+            (State::Ready, None, "no session owns it"),
+            (State::Failed, None, "is failed"),
+            (State::Archived, Some("child"), "was archived"),
+            (State::Provisioning, None, "still being provisioned"),
+        ] {
+            let text = note(state, owner);
+            assert!(text.contains(says), "{state}: {text}");
+            assert!(text.contains("ws-retain"), "{state}: {text}");
+            assert!(!text.contains("`handoff_from` ="), "{state}: {text}");
+        }
+        assert!(note(State::Removed, None).contains("was removed"));
+        // A vanished checkout promises no recovery of its files.
+        let missing = note(State::Missing, Some("child"));
         assert!(
-            note.contains(&checkout.path().to_string_lossy().to_string()),
-            "note: {note}"
+            missing.contains("checkout directory no longer exists"),
+            "{missing}"
         );
+        assert!(!missing.contains("recoverable"), "{missing}");
+        assert!(!missing.contains("`handoff_from` ="), "{missing}");
+        // An interrupted removal is not a removal: it names its recovery.
+        let removing = note(State::Removing, None);
+        assert!(!removing.contains("was removed"), "{removing}");
         assert!(
-            note.contains("retained with all its edits"),
-            "note must promise retention: {note}"
-        );
-        assert!(
-            note.contains("nothing was integrated"),
-            "note must not claim integration: {note}"
+            removing.contains("`/worktree recover ws-retain`"),
+            "{removing}"
         );
 
-        // Shared execution retains nothing and claims nothing.
-        assert_eq!(workspace_retention_note(None), "");
+        // A creation that never settled: the worktree may be a successor's.
+        // The owner at that moment is named; no handoff is offered.
+        let ready = retention_record(State::Ready, Some("c"));
+        let unsettled = workspace_retention_note(&ready, WorktreeReading::CreationUnsettled);
+        assert!(unsettled.contains("its owner is session c"), "{unsettled}");
+        assert!(
+            unsettled.contains("`/worktree status ws-retain`"),
+            "{unsettled}"
+        );
+        assert!(!unsettled.contains("`handoff_from` ="), "{unsettled}");
+        let unowned = retention_record(State::Ready, None);
+        assert!(
+            workspace_retention_note(&unowned, WorktreeReading::CreationUnsettled)
+                .contains("it has no owner yet")
+        );
+
+        // A record that could not be read claims nothing of the state, even
+        // when the old record looks continuable.
+        let unread = workspace_retention_note(&ready, WorktreeReading::Unread);
+        assert!(unread.contains("its state is unknown"), "{unread}");
+        assert!(unread.contains("ws-retain"), "{unread}");
+        assert!(!unread.contains("`handoff_from` ="), "{unread}");
+
+        // A checkout directory that is gone: no state that would claim
+        // retained files claims them, and none offers a handoff.
+        let gone = |state, owner| {
+            workspace_retention_note(
+                &retention_record(state, owner),
+                WorktreeReading::CheckoutGone,
+            )
+        };
+        for (state, owner) in [
+            (State::Ready, Some("child")),
+            (State::Ready, None),
+            (State::Failed, None),
+            (State::Archived, Some("child")),
+        ] {
+            let text = gone(state, owner);
+            assert!(
+                text.contains("checkout directory no longer exists"),
+                "{state}: {text}"
+            );
+            assert!(!text.contains("recoverable"), "{state}: {text}");
+            assert!(!text.contains("`handoff_from` ="), "{state}: {text}");
+        }
+        // States without a directory to speak of say what they are.
+        assert!(gone(State::Removed, None).contains("was removed"));
+        assert!(gone(State::Provisioning, None).contains("still being provisioned"));
+    }
+
+    /// The report reads the checkout directory, not only the record: a
+    /// checkout that is gone is reported missing (and the record is left as
+    /// it is), one that is there as the record says.
+    #[tokio::test]
+    async fn workspace_note_reports_a_vanished_checkout_as_missing() {
+        use crate::worktree::WorkspaceLifecycle as State;
+        let storage = Arc::new(
+            SqliteStorage::connect(":memory:".into())
+                .await
+                .expect("storage"),
+        );
+        let storage_root = tempfile::TempDir::new().unwrap();
+        let service = Arc::new(crate::worktree::WorkspaceService::new(
+            Arc::new(crate::worktree::GixRepoOps::new()),
+            storage.workspace_repository().unwrap(),
+            storage_root.path(),
+        ));
+        let checkout = tempfile::TempDir::new().unwrap();
+        let mut record = retention_record(State::Ready, None);
+        record.checkout_path = checkout.path().to_path_buf();
+        let record = service
+            .registry()
+            .insert_workspace(record)
+            .await
+            .expect("registered");
+        let binding = service.binding_for(record).expect("binding");
+
+        let present = workspace_note(Some(&service), Some(&binding), false).await;
+        assert!(present.contains("retained unused"), "{present}");
+
+        drop(checkout);
+        let gone = workspace_note(Some(&service), Some(&binding), false).await;
+        assert!(
+            gone.contains("checkout directory no longer exists"),
+            "{gone}"
+        );
+        assert!(!gone.contains("recoverable"), "{gone}");
+        let unsettled = workspace_note(Some(&service), Some(&binding), true).await;
+        assert_eq!(
+            unsettled, gone,
+            "a gone checkout is gone however far creation got"
+        );
+        assert_eq!(
+            service
+                .registry()
+                .get_workspace(&binding.record.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .lifecycle,
+            State::Ready,
+            "the report changes no record"
+        );
+    }
+
+    /// The terminal step of a cut-off run waits for the task that creates the
+    /// delegate's session (it owns the worktree's ownership change) and, when
+    /// that does not settle, goes on without it.
+    #[tokio::test(start_paused = true)]
+    async fn creation_settles_when_its_task_ends_and_is_given_up_on_after_the_limit() {
+        let progress = DelegationProgress::default();
+        // No creation under way.
+        assert!(progress.creation_settled().await);
+
+        // A creation task that outlives the run holds the lock; the wait
+        // ends when it does.
+        let held = Arc::clone(&progress.creation).lock_owned().await;
+        let progress = Arc::new(progress);
+        let waiting = {
+            let progress = Arc::clone(&progress);
+            tokio::spawn(async move { progress.creation_settled().await })
+        };
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!waiting.is_finished(), "the creation task still runs");
+        drop(held);
+        assert!(waiting.await.unwrap(), "settled once the task ended");
+
+        // One that never ends is given up on after the terminal step limit.
+        let _stuck = Arc::clone(&progress.creation).lock_owned().await;
+        assert!(!progress.creation_settled().await);
+    }
+
+    /// Shared execution has no worktree, so the terminal report adds nothing.
+    #[tokio::test]
+    async fn workspace_note_is_empty_for_shared_execution() {
+        assert_eq!(workspace_note(None, None, false).await, "");
+        assert_eq!(workspace_note(None, None, true).await, "");
     }
 
     /// Isolated delegation fails closed when no workspace service is

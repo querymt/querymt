@@ -96,6 +96,27 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// Cut this tool's result for the model when the generic cut (the first
+    /// lines and bytes of the text) would lose what matters.
+    ///
+    /// `text` is the result as the model would get it and the limits are the
+    /// agent's `max_lines` / `max_bytes`. Return `Some` with
+    /// [`TruncationResult::was_truncated`] unset to leave the result alone.
+    /// The runtime still owns the overflow file and the truncation notice.
+    ///
+    /// Return `None` (the default) for the generic cut, also when `text` is
+    /// not in the shape the tool produces: hooks may have rewritten it.
+    ///
+    /// [`TruncationResult::was_truncated`]: crate::tools::builtins::helpers::TruncationResult
+    fn truncate_result(
+        &self,
+        _text: &str,
+        _max_lines: usize,
+        _max_bytes: usize,
+    ) -> Option<crate::tools::builtins::helpers::ToolTruncation> {
+        None
+    }
+
     /// Lifecycle hook: called when tool is initialized (optional)
     async fn initialize(&mut self, _context: &dyn ToolContext) -> Result<(), ToolError> {
         Ok(())

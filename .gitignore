@@ -10,3 +10,11 @@ result
 .direnv/
 !.envrc
 
+# Tool caches that ignore themselves with an inner `.gitignore`. A worktree
+# removal counts every file inside as an ignored file and refuses; ignored as a
+# whole directory they are reported once and do not block removal.
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+

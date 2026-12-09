@@ -442,6 +442,24 @@ pub struct RemoveOutcome {
     pub announcement: Option<Announcement>,
 }
 
+/// What a removal requires of the workspace beyond what removal itself
+/// preserves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RemovalGuard {
+    /// Removal's own checks: content a retained result preserves may go.
+    None,
+    /// A `Ready` workspace owned by exactly `owner` (`None`: by nobody) that
+    /// holds nothing, checked under the exclusive lease and before archiving.
+    /// Stopping the owner, taking the lease and reading the content wait at
+    /// most until `deadline`; once the workspace starts to change, the removal
+    /// runs to its end
+    /// ([`WorktreeOps::remove_if_unchanged`]).
+    Unchanged {
+        owner: Option<String>,
+        deadline: tokio::time::Instant,
+    },
+}
+
 /// Result of [`WorktreeOps::archive_announced`].
 #[derive(Debug, Clone)]
 pub struct ArchiveOutcome {
@@ -1945,7 +1963,15 @@ impl WorktreeOps {
     ) -> RemoveOutcome {
         let mut announcement = None;
         let result = self
-            .remove_inner(host, target, archive, issuer, merged, &mut announcement)
+            .remove_inner(
+                host,
+                target,
+                archive,
+                issuer,
+                merged,
+                RemovalGuard::None,
+                &mut announcement,
+            )
             .await;
         RemoveOutcome {
             result,
@@ -1953,6 +1979,57 @@ impl WorktreeOps {
         }
     }
 
+    /// [`Self::remove`] with `archive`, of a `Ready` workspace that must be
+    /// owned by `expected_owner` (`None`: by nobody) and hold nothing: it is
+    /// checked out at its recorded baseline commit, and has no uncommitted,
+    /// untracked or ignored file.
+    ///
+    /// The owner is checked before it is stopped, and the content after, under
+    /// the exclusive activity lease and before anything changes: an owner that
+    /// was still writing when a caller looked cannot have the workspace
+    /// archived, and a workspace another session owns now is not touched.
+    ///
+    /// Removal's own requirements (registration, preserved content and
+    /// commits) are checked on the same observation before the archive, so a
+    /// workspace removal would refuse is never archived by this call.
+    ///
+    /// Everything before the workspace changes (reading its record, stopping
+    /// the owner, taking the lease, inspecting the content) waits at most
+    /// until `deadline`. Once the workspace starts to change (archive,
+    /// removal) the operation runs to its end, so the deadline never leaves it
+    /// half done.
+    ///
+    /// # Errors
+    /// `not_owner` or `workspace_not_ready` before anything is stopped,
+    /// `owner_active` when the deadline passed while waiting for the owner or
+    /// the lease, `inspection_timeout` when it passed while the workspace was
+    /// read, `workspace_changed` when the workspace holds anything or is off
+    /// its managed branch (it is left as it was, `Ready` included), and the
+    /// errors of [`Self::remove`].
+    pub async fn remove_if_unchanged(
+        &self,
+        host: &dyn OwnerHost,
+        target: &WorkspaceTarget,
+        expected_owner: Option<&str>,
+        deadline: tokio::time::Instant,
+    ) -> Result<WorktreeRemoveResponse, WorktreeOpError> {
+        let mut announcement = None;
+        self.remove_inner(
+            host,
+            target,
+            true,
+            None,
+            None,
+            RemovalGuard::Unchanged {
+                owner: expected_owner.map(str::to_owned),
+                deadline,
+            },
+            &mut announcement,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn remove_inner(
         &self,
         host: &dyn OwnerHost,
@@ -1960,38 +2037,39 @@ impl WorktreeOps {
         archive: bool,
         issuer: Option<Issuer<'_>>,
         merged: Option<ArchiveMerge>,
+        guard: RemovalGuard,
         announcement_out: &mut Option<Announcement>,
     ) -> Result<WorktreeRemoveResponse, WorktreeOpError> {
-        let record = self.resolve(target).await?;
+        let Prepared {
+            mut current,
+            lease,
+            needs_archive,
+        } = match &guard {
+            RemovalGuard::None => {
+                let record = self.resolve(target).await?;
+                let needs_archive = needs_archive(&record);
+                if needs_archive && !archive {
+                    return Err(not_archived(&record));
+                }
+                let (current, lease) = self
+                    .acquire_for_removal(host, &record, needs_archive)
+                    .await?;
+                Prepared {
+                    current,
+                    lease,
+                    needs_archive,
+                }
+            }
+            RemovalGuard::Unchanged { owner, deadline } => {
+                self.prepare_unchanged_removal(host, target, archive, owner.as_deref(), *deadline)
+                    .await?
+            }
+        };
+        let workspace_id = current.id.to_string();
         let refused = |archived: bool, source: WorktreeError| WorktreeOpError::RemovalRefused {
-            workspace_id: record.id.to_string(),
+            workspace_id: workspace_id.clone(),
             archived,
             source: Box::new(source),
-        };
-        let needs_archive = record.ownership.owner_session_id.is_some()
-            && !matches!(
-                record.lifecycle,
-                WorkspaceLifecycle::Archived | WorkspaceLifecycle::Removing
-            );
-        if needs_archive && !archive {
-            return Err(refused(
-                false,
-                WorktreeError::WorkspaceNotArchived {
-                    workspace_id: record.id.to_string(),
-                    owner: record
-                        .ownership
-                        .owner_session_id
-                        .clone()
-                        .unwrap_or_default(),
-                },
-            ));
-        }
-
-        let (mut current, lease) = if needs_archive {
-            self.quiesce(host, record.clone()).await?
-        } else {
-            let lease = self.acquire_exclusive_activity(&record).await?;
-            (self.lookup(record.id.as_str()).await?, lease)
         };
         let mut archived = false;
         if needs_archive && current.lifecycle != WorkspaceLifecycle::Archived {
@@ -2025,6 +2103,111 @@ impl WorktreeOps {
                 .await;
         }
         result
+    }
+
+    /// Stops the owner of `record` when it must be archived first, takes the
+    /// exclusive activity lease, and returns the record as it is under it.
+    async fn acquire_for_removal(
+        &self,
+        host: &dyn OwnerHost,
+        record: &WorkspaceRecord,
+        needs_archive: bool,
+    ) -> Result<
+        (
+            WorkspaceRecord,
+            crate::worktree::gate::CheckoutActivityLease,
+        ),
+        WorktreeOpError,
+    > {
+        if needs_archive {
+            self.quiesce(host, record.clone()).await
+        } else {
+            let lease = self.acquire_exclusive_activity(record).await?;
+            Ok((self.lookup(record.id.as_str()).await?, lease))
+        }
+    }
+
+    /// Everything [`Self::remove_if_unchanged`] does before the workspace
+    /// changes, bounded as a whole by `deadline`: the record is read, the
+    /// owner checked and stopped, the lease taken, the owner checked again,
+    /// and the content and removal's own requirements read under the lease.
+    /// None of it changes the workspace, so cutting it off leaves the
+    /// workspace as it was; and a workspace that removal would refuse is
+    /// refused here, before it is archived.
+    async fn prepare_unchanged_removal(
+        &self,
+        host: &dyn OwnerHost,
+        target: &WorkspaceTarget,
+        archive: bool,
+        owner: Option<&str>,
+        deadline: tokio::time::Instant,
+    ) -> Result<Prepared, WorktreeOpError> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // Whether the deadline found the preparation waiting for the owner
+        // or the lease (`owner_active`) rather than reading (`inspection_timeout`).
+        let waiting_for_owner = AtomicBool::new(false);
+        let prepare = async {
+            let record = self.resolve(target).await?;
+            // Before anything is stopped: this removal is of one attempt's
+            // worktree, and a workspace that another session owns now (a
+            // handoff since) is not that attempt's to remove.
+            ensure_owned_and_ready(&record, owner)?;
+            let needs_archive = needs_archive(&record);
+            if needs_archive && !archive {
+                return Err(not_archived(&record));
+            }
+            waiting_for_owner.store(true, Ordering::Relaxed);
+            let (current, lease) = self
+                .acquire_for_removal(host, &record, needs_archive)
+                .await?;
+            waiting_for_owner.store(false, Ordering::Relaxed);
+            // The same again under the lease, on the record as it is now: an
+            // owner bound or a lifecycle changed while the lease was awaited
+            // is seen before anything changes.
+            ensure_owned_and_ready(&current, owner)?;
+            // Nothing can write in the checkout now: what is seen here is
+            // what the removal would discard.
+            let manager = self.service.manager();
+            let status = manager.status(&current).await?;
+            if let Some(change) = status.change() {
+                return Err(WorktreeOpError::rejected(
+                    "workspace_changed",
+                    format!("workspace {} {change}; it is kept as it was", current.id),
+                ));
+            }
+            // Removal's own requirements, on the same observation.
+            manager
+                .removal_preflight(&current, &status)
+                .await
+                .map_err(|source| WorktreeOpError::RemovalRefused {
+                    workspace_id: current.id.to_string(),
+                    archived: false,
+                    source: Box::new(source),
+                })?;
+            Ok(Prepared {
+                current,
+                lease,
+                needs_archive,
+            })
+        };
+        match tokio::time::timeout_at(deadline, prepare).await {
+            Ok(prepared) => prepared,
+            Err(_) if waiting_for_owner.load(Ordering::Relaxed) => Err(WorktreeOpError::rejected(
+                "owner_active",
+                format!(
+                    "workspace {} was still in use at the deadline",
+                    target_label(target)
+                ),
+            )),
+            Err(_) => Err(WorktreeOpError::rejected(
+                "inspection_timeout",
+                format!(
+                    "workspace {} could not be inspected before the deadline; it is kept as it \
+                     was",
+                    target_label(target)
+                ),
+            )),
+        }
     }
 
     async fn remove_record(
@@ -2067,6 +2250,72 @@ impl WorktreeOps {
             )),
         }
     }
+}
+
+/// A workspace ready for the changing part of a removal: the record as it is
+/// under the exclusive activity lease, and whether it is archived first.
+struct Prepared {
+    current: WorkspaceRecord,
+    lease: crate::worktree::gate::CheckoutActivityLease,
+    needs_archive: bool,
+}
+
+/// Whether removing `record` archives it first: an owned workspace that is
+/// not archived (or being removed) yet.
+fn needs_archive(record: &WorkspaceRecord) -> bool {
+    record.ownership.owner_session_id.is_some()
+        && !matches!(
+            record.lifecycle,
+            WorkspaceLifecycle::Archived | WorkspaceLifecycle::Removing
+        )
+}
+
+/// The refusal of a removal that may not archive an owned workspace.
+fn not_archived(record: &WorkspaceRecord) -> WorktreeOpError {
+    WorktreeOpError::RemovalRefused {
+        workspace_id: record.id.to_string(),
+        archived: false,
+        source: Box::new(WorktreeError::WorkspaceNotArchived {
+            workspace_id: record.id.to_string(),
+            owner: record
+                .ownership
+                .owner_session_id
+                .clone()
+                .unwrap_or_default(),
+        }),
+    }
+}
+
+/// How a message names the workspace `target` resolves to.
+fn target_label(target: &WorkspaceTarget) -> String {
+    match target {
+        WorkspaceTarget::Workspace(id) => id.clone(),
+        WorkspaceTarget::Session(id) => format!("of session {id}"),
+    }
+}
+
+/// The precondition of [`WorktreeOps::remove_if_unchanged`] on a workspace
+/// record: `Ready` and owned by exactly `owner` (`None`: by nobody).
+fn ensure_owned_and_ready(
+    record: &WorkspaceRecord,
+    owner: Option<&str>,
+) -> Result<(), WorktreeOpError> {
+    if record.ownership.owner_session_id.as_deref() != owner {
+        return Err(WorktreeOpError::rejected(
+            "not_owner",
+            format!(
+                "workspace {} is not owned by the session this removal is for",
+                record.id
+            ),
+        ));
+    }
+    if record.lifecycle != WorkspaceLifecycle::Ready {
+        return Err(WorktreeOpError::rejected(
+            "workspace_not_ready",
+            format!("workspace {} is {}", record.id, record.lifecycle),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

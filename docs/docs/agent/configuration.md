@@ -456,7 +456,7 @@ tools = ["edit", "write_file", "shell", "read_tool"]
 | `[agent] snapshot_policy` | string | `"diff"` | `"none"`, `"metadata"` or `"diff"`; anything else fails loading. The root and every delegate use it. |
 | `[agent.delegation] wait_policy` | string | `"any"` | `"any"` continues when the first delegation completes, `"all"` waits for all. |
 | `wait_timeout_secs` | integer | `600` | Zero or more, in seconds. The longest a running delegate may stay silent before its delegation is cancelled, under both wait policies. Every event of the delegate's session restarts the clock; time spent waiting for the user to answer a permission request or question does not count. `0` turns the limit off. The cancellation reason names this key and the delegate's last event. |
-| `cancel_grace_secs` | integer | `5` | Zero or more, in seconds. |
+| `cancel_grace_secs` | integer | `5` | Zero or more, in seconds. How long a cancelled delegation may take to stop before it is cut off; it is reported cancelled either way, unless it completed first. |
 | `max_parallel` | integer | `5` | At least 1; `0` fails loading. The delegations one parent session may run at once, per session and not per runtime or profile: sessions never wait for each other's delegations, and a delegate that delegates counts as its own parent session. |
 | `verification` | boolean | `false` | Run the verification pass after a delegation completes. |
 | `[agent.delegation.summary]` | table | absent (no planning summary) | Keys `provider` and `model` (required), `api_key`, `enabled` (default `true`), `max_tokens` (default 2000), `timeout_secs` (default 30), `min_history_tokens` (default 2000). |
@@ -1021,6 +1021,25 @@ QueryMT includes several built-in commands:
 ```
 
 For complete slash commands documentation, see [Slash Commands Guide](slash-commands.md).
+
+## Shell Tool
+
+The built-in `shell` tool runs a command and returns `exit_code`, `stdout` and `stderr`.
+
+- **Timeout.** The optional `timeout_secs` argument (an integer of at least 1, default 1800) bounds one command. When it
+  expires the command and the processes it started are killed, and the call returns an ordinary result with the
+  output so far, `"timed_out": true` and a `note`. A hung command therefore ends by itself instead of holding a turn.
+- **Progress.** While a command runs, the tool reports `running 4m10s, 18 KB of output` every 10 seconds, whether or not
+  the command prints anything. These events are transient: clients show them, they are not stored and never reach the
+  model. They also keep the [delegation watchdog](delegation.md#stalled-delegates) from mistaking a long quiet command
+  (a build, a test run) for a stalled delegate.
+- **Long output.** Output over `[agent.execution.tool_output]` `max_lines` or `max_bytes` keeps its **end**, not its
+  start: the model gets the exit status and the last lines of stdout and stderr, each led by a line saying how much
+  came before it. The two streams share the limits, and a short one leaves its share to the other. The complete output
+  is saved as plain text, one real line per output line, to the overflow file named in the notice, so `search_text`
+  and `read_tool` work on it. With `overflow_storage = "discard"` nothing is saved.
+
+Other tools keep the first lines of an over-long result.
 
 ## Tool Argument Handling
 

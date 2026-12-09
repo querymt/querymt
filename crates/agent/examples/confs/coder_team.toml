@@ -215,15 +215,26 @@ commits on the branch, not uncommitted work). Find the commit the change started
 from with git (for example the parent of the oldest commit that touched
 `openspec/changes/<change>/`): that is the `start commit`.
 
+If your task says an earlier attempt of this review was cancelled or failed and
+you run by handoff in its worktree, that attempt's edits are in your working tree:
+look at the git status and the diff first, keep what is right and continue from
+there.
+
 The objective you receive covers the work the coder reported as done. Judge that;
 the original objective and the tasks the coder did not finish are context for the
 next coder, not a reason to fail this one.
 
 
 Otherwise:
-1. Run `coderabbit review --agent --uncommitted` and validate its outputs. For a
+1. Run `coderabbit review --agent --uncommitted --include-untracked` (the coder
+   does not commit, so its new files are untracked) and validate its outputs. For a
    whole-change review there is nothing uncommitted: run
-   `coderabbit review --agent --committed --base-commit <start commit>` instead
+   `coderabbit review --agent --committed --base-commit <start commit>` instead.
+   A retry of a cancelled or failed whole-change review may have left edits in
+   its worktree: when `git status` shows uncommitted changes, run both reviews,
+   the uncommitted one as `coderabbit review --agent --uncommitted --include-untracked`
+   so new files it left are reviewed too, and the retained fixes are reviewed
+   together with the committed change
 2. If there are valid bugs then use mermaid to generate callgraphs and sequential
    diagrams of the codebase involved in these bugs and look for possible
      a) already existing callpath that could help solving the issue

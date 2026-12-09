@@ -456,18 +456,23 @@ async fn handoff_from_a_failed_or_cancelled_delegation() {
     tokio::time::timeout(WAIT, entered.notified())
         .await
         .expect("the coder starts");
+    // The coder has changed something before it is cancelled: an unchanged
+    // worktree would be removed (see the test below).
+    let w = workspace_of(&h, &d1.public_id).await;
+    write(&w, "partial.txt", "half done");
     h.config.emit_event(
         &parent,
         AgentEventKind::DelegationCancelRequested {
             delegation_id: d1.public_id.clone(),
         },
     );
-    assert!(matches!(
-        wait_terminal(&mut events, &d1.public_id).await,
-        Terminal::Cancelled
-    ));
-    let w = workspace_of(&h, &d1.public_id).await;
-    write(&w, "partial.txt", "half done");
+    let reason = cancelled_reason(&mut events, &d1.public_id).await;
+    // The parent model reads this reason: it names the worktree's delegation to
+    // continue in by handoff.
+    assert!(
+        reason.contains(&format!("`handoff_from` = {}", d1.public_id)),
+        "{reason}"
+    );
     // Let the cancelled coder's turn wind down before taking its worktree.
     tokio::time::sleep(Duration::from_millis(300)).await;
     delegate(
@@ -486,6 +491,126 @@ async fn handoff_from_a_failed_or_cancelled_delegation() {
         std::fs::read_to_string(after.session_cwd().join("partial.txt")).unwrap(),
         "half done"
     );
+}
+
+/// The reason of the `delegation_cancelled` event of `delegation_id`; a
+/// cancelled isolated delegation always carries one (where its worktree is).
+async fn cancelled_reason(
+    events: &mut tokio::sync::broadcast::Receiver<Arc<querymt_agent_core::events::EventEnvelope>>,
+    delegation_id: &str,
+) -> String {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.recv().await.expect("event stream");
+            if let AgentEventKind::DelegationCancelled {
+                delegation_id: id,
+                reason,
+            } = event.kind()
+                && id == delegation_id
+            {
+                return reason
+                    .clone()
+                    .expect("a cancelled isolated delegation has a reason");
+            }
+        }
+    })
+    .await
+    .expect("the delegation is cancelled")
+}
+
+/// A coder cancelled before it changed anything leaves no worktree behind: a
+/// retry starts from a fresh one, and the reason says so instead of offering a
+/// handoff.
+#[tokio::test]
+async fn cancelling_an_unchanged_delegate_removes_its_worktree() {
+    let entered = Arc::new(Notify::new());
+    let h = TestHarness::new_with_workspace_members(vec![member(
+        "coder",
+        DelegateBehavior::PauseBeforeLlmCall {
+            entered: entered.clone(),
+            release: Arc::new(Notify::new()),
+        },
+    )])
+    .await;
+    let parent = h.env.session_id.clone();
+    let (d1, mut events) = request(&h, &parent, "coder", DelegationIsolation::Isolated, None).await;
+    tokio::time::timeout(WAIT, entered.notified())
+        .await
+        .expect("the coder starts");
+    let w = workspace_of(&h, &d1.public_id).await;
+    assert!(w.checkout_path.exists());
+    h.config.emit_event(
+        &parent,
+        AgentEventKind::DelegationCancelRequested {
+            delegation_id: d1.public_id.clone(),
+        },
+    );
+    let reason = cancelled_reason(&mut events, &d1.public_id).await;
+    assert!(
+        reason.contains("had no changes and was removed"),
+        "{reason}"
+    );
+    assert!(!reason.contains("`handoff_from` = "), "{reason}");
+    let after = workspace_of(&h, &d1.public_id).await;
+    assert_eq!(after.lifecycle, WorkspaceLifecycle::Removed);
+    assert!(!after.checkout_path.exists());
+}
+
+/// Removing the worktree of a cancelled delegate waits for the checkout to
+/// be free, at most for the grace period. A removal that cannot happen in
+/// that time keeps the worktree `Ready`, and the cancellation is published
+/// naming it.
+#[tokio::test]
+async fn cancellation_is_published_when_cleanup_outlasts_the_grace_period() {
+    let entered = Arc::new(Notify::new());
+    let settings = crate::config::DelegationSettings {
+        cancel_grace_secs: 1,
+        ..Default::default()
+    };
+    let h = TestHarness::new_with_watchdog(
+        vec![member(
+            "coder",
+            DelegateBehavior::PauseBeforeLlmCall {
+                entered: entered.clone(),
+                release: Arc::new(Notify::new()),
+            },
+        )],
+        true,
+        settings,
+        None,
+    )
+    .await;
+    let parent = h.env.session_id.clone();
+    let (d1, mut events) = request(&h, &parent, "coder", DelegationIsolation::Isolated, None).await;
+    tokio::time::timeout(WAIT, entered.notified())
+        .await
+        .expect("the coder starts");
+    let w = workspace_of(&h, &d1.public_id).await;
+    // Something else executing in the checkout keeps the removal waiting
+    // (`owner_active`) past the grace period.
+    let activity = crate::worktree::gate::CheckoutActivityLease::acquire(
+        service(&h).storage_root(),
+        &w.checkout_path,
+        false,
+    )
+    .expect("a shared activity lease");
+    h.config.emit_event(
+        &parent,
+        AgentEventKind::DelegationCancelRequested {
+            delegation_id: d1.public_id.clone(),
+        },
+    );
+
+    let reason = cancelled_reason(&mut events, &d1.public_id).await;
+
+    assert!(
+        reason.contains(&format!("`handoff_from` = {}", d1.public_id)),
+        "{reason}"
+    );
+    drop(activity);
+    let after = workspace_of(&h, &d1.public_id).await;
+    assert_eq!(after.lifecycle, WorkspaceLifecycle::Ready);
+    assert!(after.checkout_path.exists());
 }
 
 // ── Seeding the previous owner's compaction summary (D7) ──────────────────
@@ -1225,7 +1350,12 @@ async fn delegate_successor_fails_after_its_actor_started() {
         Some(&d1.public_id),
     )
     .await;
-    terminal.failed();
+    let error = terminal.failed();
+    // The worktree is back with its owner, so the report offers the handoff.
+    assert!(
+        error.contains(&format!("`handoff_from` = {}", d1.public_id)),
+        "{error}"
+    );
 
     let after = workspace_of(&h, &d1.public_id).await;
     assert_eq!(after.lifecycle, WorkspaceLifecycle::Ready, "{after:?}");
@@ -1263,11 +1393,321 @@ async fn delegate_successor_fails_after_its_actor_started() {
     terminal.completed();
 }
 
+/// The failure report reads the worktree's state when it is made: it offers
+/// `handoff_from` exactly when the worktree is `Ready` with an owner, which
+/// is what `begin_handoff` requires (the old report read the record taken at
+/// allocation and always offered it).
+#[tokio::test]
+async fn failure_report_follows_the_worktrees_actual_state() {
+    let h = TestHarness::new_with_workspace_members(vec![
+        member("coder", DelegateBehavior::SessionStartHookFails),
+        member("reviewer", DelegateBehavior::AlwaysOk),
+    ])
+    .await;
+    let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
+
+    let error = terminal.failed();
+
+    // The coder's session failed in its finalization, after it was stored
+    // and bound: the worktree stays `Ready` with that (unloaded) session as
+    // its owner, so the report offers the handoff.
+    let after = workspace_of(&h, &d1.public_id).await;
+    assert_eq!(after.lifecycle, WorkspaceLifecycle::Ready, "{after:?}");
+    assert!(after.ownership.owner_session_id.is_some(), "{after:?}");
+    assert!(error.contains(&after.id.to_string()), "{error}");
+    assert!(
+        error.contains(&format!("`handoff_from` = {}", d1.public_id)),
+        "{error}"
+    );
+
+    // And the handoff it offers works.
+    let (_d2, terminal) = delegate(
+        &h,
+        "reviewer",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await;
+    terminal.completed();
+}
+
+/// The files of a [`DelegateBehavior::SessionStartGate`].
+fn session_start_gate() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let dir = tempfile::TempDir::new().expect("gate dir");
+    let (entered, release) = (dir.path().join("entered"), dir.path().join("release"));
+    (dir, entered, release)
+}
+
+/// Cancels `delegation_id` while its delegate's session is being created
+/// (held open by the gate), waits until the run is cut off and its terminal
+/// step has begun, and only then lets the creation finish.
+async fn cancel_during_session_creation(
+    h: &TestHarness,
+    parent: &str,
+    delegation_id: &str,
+    entered: &std::path::Path,
+    release: &std::path::Path,
+) {
+    tokio::time::timeout(WAIT, async {
+        while !entered.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the delegate's session is being created");
+    let mut stages = h.config.subscribe_events();
+    h.config.emit_event(
+        parent,
+        AgentEventKind::DelegationCancelRequested {
+            delegation_id: delegation_id.to_owned(),
+        },
+    );
+    // The cancellation is published twice: once when it is requested, and
+    // again by the terminal step as it begins, after the run was cut off
+    // (`cancel_grace_secs` is 1) and before it waits for the creation, up to
+    // `TERMINAL_STEP_LIMIT`. Releasing the gate before the second would let
+    // the run finish the creation itself.
+    tokio::time::timeout(WAIT, async {
+        let mut seen = 0;
+        while seen < 2 {
+            let event = stages.recv().await.expect("event stream");
+            if let AgentEventKind::DelegationStageChanged {
+                delegation_id: id,
+                stage: Some(crate::control::delegation_notifications::DelegationStage::CancelRequested),
+                ..
+            } = event.kind()
+                && id == delegation_id
+            {
+                seen += 1;
+            }
+        }
+    })
+    .await
+    .expect("the cut-off run's terminal step begins");
+    std::fs::write(release, "").expect("release the gate");
+}
+
+fn one_second_grace() -> crate::config::DelegationSettings {
+    crate::config::DelegationSettings {
+        cancel_grace_secs: 1,
+        ..Default::default()
+    }
+}
+
+/// A handoff delegation cut off while its successor session is being created:
+/// the creation finishes on its own task, so ownership is not left half
+/// moved. The cancellation is reported with the worktree's real state, the
+/// successor is stopped and resolved and its checkout hold ended, its profile
+/// route is persisted, and the worktree can be handed on again.
+#[tokio::test]
+async fn a_handoff_cut_off_during_session_creation_leaves_a_usable_worktree() {
+    let (_gate, entered, release) = session_start_gate();
+    let h = TestHarness::new_with_watchdog_and_profile(
+        vec![
+            member("coder", DelegateBehavior::AlwaysOk),
+            member(
+                "reviewer",
+                DelegateBehavior::SessionStartGate {
+                    entered: entered.clone(),
+                    release: release.clone(),
+                },
+            ),
+        ],
+        true,
+        one_second_grace(),
+        None,
+        "locked-profile",
+    )
+    .await;
+    let parent = h.env.session_id.clone();
+    let (d1, terminal) = delegate(&h, "coder", DelegationIsolation::Isolated, None).await;
+    terminal.completed();
+    let coder_session = owner(&workspace_of(&h, &d1.public_id).await);
+
+    let (d2, mut events) = request(
+        &h,
+        &parent,
+        "reviewer",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await;
+    cancel_during_session_creation(&h, &parent, &d2.public_id, &entered, &release).await;
+    let reason = cancelled_reason(&mut events, &d2.public_id).await;
+
+    // The successor owns the worktree and is a session that can run: its
+    // startup barrier is gone.
+    let after = workspace_of(&h, &d1.public_id).await;
+    assert_eq!(after.lifecycle, WorkspaceLifecycle::Ready, "{after:?}");
+    let successor = owner(&after);
+    assert_ne!(successor, coder_session, "ownership moved to the successor");
+    assert!(
+        h.config
+            .provider
+            .history_store()
+            .get_pending_fork_isolation(&successor)
+            .await
+            .unwrap()
+            .is_none(),
+        "the successor is not left behind its startup barrier"
+    );
+    // The creating task persisted the successor's route: it restores under
+    // the parent's profile and provider lock, as the reviewer.
+    let route = h
+        .config
+        .provider
+        .history_store()
+        .get_session_runtime_binding(&successor)
+        .await
+        .unwrap()
+        .expect("the successor's profile route");
+    assert_eq!(route.profile_id, "locked-profile");
+    assert_eq!(route.agent_id.as_deref(), Some("reviewer"));
+    assert_eq!(
+        route.provider_lock_digest.as_deref(),
+        Some(crate::test_utils::delegation::LOCKED_PROFILE_LOCK_DIGEST)
+    );
+    assert!(
+        reason.contains(&format!("`handoff_from` = {}", d1.public_id)),
+        "{reason}"
+    );
+    // The creating task finished what the cut-off run could not: the
+    // successor is the delegation's child, so the terminal step resolved it,
+    // and the transfer is on the previous owner's stream.
+    assert!(
+        h.config
+            .provider
+            .history_store()
+            .get_session_lifecycle(&successor)
+            .await
+            .expect("the successor's lifecycle")
+            .resolved,
+        "the successor was resolved by the cancelled delegation"
+    );
+    let journaled = h
+        .storage
+        .event_journal()
+        .load_session_stream(&coder_session, None, None)
+        .await
+        .unwrap();
+    assert!(
+        journaled.iter().any(|event| matches!(
+            &event.kind,
+            AgentEventKind::WorktreeOwnershipTransferred { successor_session_id, .. }
+                if *successor_session_id == successor
+        )),
+        "the previous owner's stream records the transfer"
+    );
+    // The run never got to announce its child; the terminal step did, once,
+    // so the parent's journal links the successor to its delegation. The
+    // coder's normal run announced its child with the confirmed model.
+    let parent_stream = h
+        .storage
+        .event_journal()
+        .load_session_stream(&parent, None, None)
+        .await
+        .unwrap();
+    let forks = |child: &str| {
+        parent_stream
+            .iter()
+            .filter_map(|event| match &event.kind {
+                AgentEventKind::SessionForked {
+                    child_session_id,
+                    fork_point_ref,
+                    selected_model_id,
+                    ..
+                } if child_session_id == child => {
+                    Some((fork_point_ref.clone(), selected_model_id.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let successor_forks = forks(&successor);
+    assert_eq!(successor_forks.len(), 1, "{successor_forks:?}");
+    assert_eq!(successor_forks[0].0, d2.public_id);
+    let coder_forks = forks(&coder_session);
+    assert_eq!(coder_forks.len(), 1, "{coder_forks:?}");
+    assert_eq!(coder_forks[0].0, d1.public_id);
+    assert!(coder_forks[0].1.is_some(), "{coder_forks:?}");
+
+    // Stopped, resolved and no longer held: the worktree is handed on again.
+    let (_d3, terminal) = delegate(
+        &h,
+        "coder",
+        DelegationIsolation::Isolated,
+        Some(&d1.public_id),
+    )
+    .await;
+    terminal.completed();
+    assert_eq!(worktrees(&h).await.len(), 1);
+}
+
+/// A fresh delegation cut off while its session is being created: the session
+/// the creating task makes is the delegation's child, so the terminal step
+/// stops it and reports the worktree as it then is: removed (it holds
+/// nothing), or retained under that session with the id to continue from.
+#[tokio::test]
+async fn a_fresh_delegation_cut_off_during_session_creation_is_cleaned_up() {
+    let (_gate, entered, release) = session_start_gate();
+    let h = TestHarness::new_with_watchdog(
+        vec![member(
+            "coder",
+            DelegateBehavior::SessionStartGate {
+                entered: entered.clone(),
+                release: release.clone(),
+            },
+        )],
+        true,
+        one_second_grace(),
+        None,
+    )
+    .await;
+    let parent = h.env.session_id.clone();
+    let (d1, mut events) = request(&h, &parent, "coder", DelegationIsolation::Isolated, None).await;
+    cancel_during_session_creation(&h, &parent, &d1.public_id, &entered, &release).await;
+    let reason = cancelled_reason(&mut events, &d1.public_id).await;
+
+    let all = worktrees(&h).await;
+    assert_eq!(all.len(), 1, "{all:?}");
+    let after = &all[0];
+    match after.lifecycle {
+        // The cleanup had time left: nothing was in the worktree.
+        WorkspaceLifecycle::Removed => {
+            assert!(
+                reason.contains("had no changes and was removed"),
+                "{reason}"
+            );
+        }
+        // It ran out of its grace period: kept, owned by the stopped and
+        // resolved child.
+        WorkspaceLifecycle::Ready => {
+            let child = owner(after);
+            assert!(
+                h.config
+                    .provider
+                    .history_store()
+                    .get_session_lifecycle(&child)
+                    .await
+                    .expect("the child's lifecycle")
+                    .resolved,
+                "the child was resolved by the cancelled delegation"
+            );
+            assert!(
+                reason.contains(&format!("`handoff_from` = {}", d1.public_id)),
+                "{reason}"
+            );
+        }
+        other => panic!("unexpected worktree state {other}: {reason}"),
+    }
+}
+
 /// A post-delegation hook that holds the delegation in its finishing phase
 /// (after the delegate's turn, before the result is published) until
 /// `release` exists; it creates `entered` when it starts.
 fn finishing_gate(entered: &std::path::Path, release: &std::path::Path) -> crate::hooks::Hooks {
     use crate::hooks::config::{HookHandlerConfig, HooksConfig, MatcherGroupConfig};
+    let (command, env) = crate::test_utils::delegation::file_gate_command(entered, release);
     crate::hooks::Hooks::new(HooksConfig {
         enabled: true,
         bypass_trust: true,
@@ -1276,15 +1716,11 @@ fn finishing_gate(entered: &std::path::Path, release: &std::path::Path) -> crate
             hooks: vec![HookHandlerConfig::Command(
                 crate::hooks::HookCommandConfig {
                     id: None,
-                    command: format!(
-                        "touch '{}'; while [ ! -f '{}' ]; do sleep 0.05; done; printf '{{}}'",
-                        entered.display(),
-                        release.display()
-                    ),
+                    command,
                     timeout_sec: Some(60),
                     status_message: None,
                     additional_context_limit: None,
-                    env: Default::default(),
+                    env,
                 },
             )],
         }],

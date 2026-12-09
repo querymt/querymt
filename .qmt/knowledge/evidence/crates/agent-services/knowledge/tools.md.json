@@ -6,7 +6,7 @@
         "crates/agent-services/src/tools/args.rs": "sha256-v1:4a7e88308c4dd4db434a99e73f639ec72b00bc4f8d7de8943cd3f5b2a9802dba",
         "crates/agent-services/src/tools/context.rs": "sha256-v1:d0a9a8c6e2076e0e84f078c3592db5fea5f885cdbb1eee630c8397c318622d07",
         "crates/agent-services/src/tools/registry.rs": "sha256-v1:d2f14f082c5613d46eef261ac2ad14037acfffe7e0e9d35ab4fa6d0188ba23f0",
-        "crates/agent-services/src/tools/tool.rs": "sha256-v1:ea1169e09e1f6093339c5cc447a60ab7a4b7c9ee4842321e0b163a74ae66e268"
+        "crates/agent-services/src/tools/tool.rs": "sha256-v1:89c4c89e96b33ed0148a927892e96a155d2417e8bb39b5b399003bd83570a56b"
       },
       "text": "sha256-v1:743b33f7757dbdc2f517666150321d310f9309ea1561026ef3876f2180ea9554"
     },
@@ -15,7 +15,7 @@
         "crates/agent-services/src/tools/args.rs": "sha256-v1:4a7e88308c4dd4db434a99e73f639ec72b00bc4f8d7de8943cd3f5b2a9802dba",
         "crates/agent-services/src/tools/context.rs": "sha256-v1:d0a9a8c6e2076e0e84f078c3592db5fea5f885cdbb1eee630c8397c318622d07",
         "crates/agent-services/src/tools/registry.rs": "sha256-v1:d2f14f082c5613d46eef261ac2ad14037acfffe7e0e9d35ab4fa6d0188ba23f0",
-        "crates/agent-services/src/tools/tool.rs": "sha256-v1:ea1169e09e1f6093339c5cc447a60ab7a4b7c9ee4842321e0b163a74ae66e268"
+        "crates/agent-services/src/tools/tool.rs": "sha256-v1:89c4c89e96b33ed0148a927892e96a155d2417e8bb39b5b399003bd83570a56b"
       },
       "text": "sha256-v1:d3c725982622c31fe75c25893e680cddd6b7881ee57c18912f191abb62e5aec2"
     },
@@ -24,16 +24,16 @@
         "crates/agent-services/src/tools/args.rs": "sha256-v1:4a7e88308c4dd4db434a99e73f639ec72b00bc4f8d7de8943cd3f5b2a9802dba",
         "crates/agent-services/src/tools/context.rs": "sha256-v1:d0a9a8c6e2076e0e84f078c3592db5fea5f885cdbb1eee630c8397c318622d07",
         "crates/agent-services/src/tools/registry.rs": "sha256-v1:d2f14f082c5613d46eef261ac2ad14037acfffe7e0e9d35ab4fa6d0188ba23f0",
-        "crates/agent-services/src/tools/tool.rs": "sha256-v1:ea1169e09e1f6093339c5cc447a60ab7a4b7c9ee4842321e0b163a74ae66e268"
+        "crates/agent-services/src/tools/tool.rs": "sha256-v1:89c4c89e96b33ed0148a927892e96a155d2417e8bb39b5b399003bd83570a56b"
       },
-      "text": "sha256-v1:856d7624c0a694feb90d3bdfd15d303777392289233161fcbafce54db5207133"
+      "text": "sha256-v1:e6f8ec19e47a8677ab06fa2cf7faf141b5d24c06496c6e9daf8c90d3033dd6b9"
     },
     "section:[\"Tool system\",\"Tools worth knowing\"]": {
       "dependencies": {
         "crates/agent-services/src/tools/args.rs": "sha256-v1:4a7e88308c4dd4db434a99e73f639ec72b00bc4f8d7de8943cd3f5b2a9802dba",
         "crates/agent-services/src/tools/context.rs": "sha256-v1:d0a9a8c6e2076e0e84f078c3592db5fea5f885cdbb1eee630c8397c318622d07",
         "crates/agent-services/src/tools/registry.rs": "sha256-v1:d2f14f082c5613d46eef261ac2ad14037acfffe7e0e9d35ab4fa6d0188ba23f0",
-        "crates/agent-services/src/tools/tool.rs": "sha256-v1:ea1169e09e1f6093339c5cc447a60ab7a4b7c9ee4842321e0b163a74ae66e268"
+        "crates/agent-services/src/tools/tool.rs": "sha256-v1:89c4c89e96b33ed0148a927892e96a155d2417e8bb39b5b399003bd83570a56b"
       },
       "text": "sha256-v1:1789fce422cf45fba330babdb6378b48a8e3a978d94e5a7961086ec0724b978d"
     },
@@ -42,7 +42,7 @@
         "crates/agent-services/src/tools/args.rs": "sha256-v1:4a7e88308c4dd4db434a99e73f639ec72b00bc4f8d7de8943cd3f5b2a9802dba",
         "crates/agent-services/src/tools/context.rs": "sha256-v1:d0a9a8c6e2076e0e84f078c3592db5fea5f885cdbb1eee630c8397c318622d07",
         "crates/agent-services/src/tools/registry.rs": "sha256-v1:d2f14f082c5613d46eef261ac2ad14037acfffe7e0e9d35ab4fa6d0188ba23f0",
-        "crates/agent-services/src/tools/tool.rs": "sha256-v1:ea1169e09e1f6093339c5cc447a60ab7a4b7c9ee4842321e0b163a74ae66e268"
+        "crates/agent-services/src/tools/tool.rs": "sha256-v1:89c4c89e96b33ed0148a927892e96a155d2417e8bb39b5b399003bd83570a56b"
       },
       "text": "sha256-v1:5d9902bfbbeea0c000df6b48caac64d54511b13acd3b496a0448761ebc2cfef5"
     },
@@ -51,7 +51,7 @@
         "crates/agent-services/src/tools/args.rs": "sha256-v1:4a7e88308c4dd4db434a99e73f639ec72b00bc4f8d7de8943cd3f5b2a9802dba",
         "crates/agent-services/src/tools/context.rs": "sha256-v1:d0a9a8c6e2076e0e84f078c3592db5fea5f885cdbb1eee630c8397c318622d07",
         "crates/agent-services/src/tools/registry.rs": "sha256-v1:d2f14f082c5613d46eef261ac2ad14037acfffe7e0e9d35ab4fa6d0188ba23f0",
-        "crates/agent-services/src/tools/tool.rs": "sha256-v1:ea1169e09e1f6093339c5cc447a60ab7a4b7c9ee4842321e0b163a74ae66e268"
+        "crates/agent-services/src/tools/tool.rs": "sha256-v1:89c4c89e96b33ed0148a927892e96a155d2417e8bb39b5b399003bd83570a56b"
       },
       "text": "sha256-v1:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     }
