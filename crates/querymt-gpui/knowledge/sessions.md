@@ -54,7 +54,7 @@ GPUI panics on re-entrant entity updates, so:
   connect/disconnect, `reload`).
 - An `OpenSession` never reads or updates `AgentsStore`. It talks to the agent through its
   `Link`, and anything the store must do afterwards leaves as an `OpenSessionEvent`
-  (`TurnFinished`, `Loaded { skipped_mcp }`, `Cancelled`, `Idle`, `McpLeftOut`,
+  (`TurnFinished`, `Loaded { skipped_mcp, title }`, `Cancelled`, `Idle`, `McpLeftOut`,
   `ModeChanged { mode, before }`), delivered after the update ends and handled in
   `AgentsStore::on_session_event`.
 - That is also why the session carries an `McpSnapshot` instead of reading the saved servers:
@@ -74,6 +74,13 @@ GPUI panics on re-entrant entity updates, so:
   applies the queue once after `SESSION_FLUSH_MS` (8 ms): a burst of streamed chunks is one
   batch, one `ChangeReport` and one `cx.notify()` on that session only. Prompt, history and
   load actions call `feed`, which flushes the queue first so order is kept.
+- **Titles.** `SessionCore` uses `title_observed` to distinguish an unobserved title from an
+  explicitly cleared one. A string or null in `session_info_update` or `session/load`'s
+  `_meta.title` sets that state; omission leaves it alone, and history hydration preserves
+  an observed title or clear. `SessionView` uses that state for its header. `OpenSession`
+  strips a load's title if a newer patch was queued during the request. `Loaded` carries
+  the accepted title and its optional activity time for the store to patch existing catalog
+  rows; it omits that metadata if a title patch arrived during background hydration.
 - The projection maps each turn to a contiguous slice of `items: Vec<Item>` and rebuilds
   only the turns the change report names, so unchanged rows keep their `key`, `rev` and
   `Arc<ToolCall>` (the row cache in `src/ui/session_view.rs` compares `ToolCall::uid`, which
@@ -252,8 +259,8 @@ first user message id; fork uses the turn's last agent-identified reply (D7).
 | File | Purpose |
 |------|---------|
 | `../src/session.rs` | The `SessionView` struct, display types (`Item`, `ItemKind` including `Command` (with its decoded `reply`) and its `CommandState`, `ToolCall` with its `view()` and `args()`; `command()` is the shell command, an argument vector's program and arguments each quoted as one shell word), the load's remote attachment (`RemoteLink`, `Detached`), the wasm-safe `Instant`, and the session module root. |
-| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load`; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`); reconnecting a detached remote session (`ReconnectOrigin`, `may_retry`, `note_owner_reached`). |
-| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`, `calls_with_trees`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
+| `../src/session/open.rs` | `SessionKey`, `SessionRef`, `Delivery`, `Link`, `OpenSession` and its events; building `mcpServers` for `session/load` and guarding load titles against newer patches; config options and serialized model changes (`WantedModel`, `model_inflight`, `intended_model`); the per-mode model memory (`mode_model`, `leave_mode`); reconnecting a detached remote session (`ReconnectOrigin`, `may_retry`, `note_owner_reached`). |
+| `../src/session/view.rs` | `impl SessionView`: queueing, flushing, prompts, inputs, title presence in the header (`effective_title`), loads (`remote_link`; an empty options list keeps the controls), turn tables (including `turn_patch`, `turn_signature`, `calls_with_diffs`, `calls_with_trees`), option lookups (`mode_option`, `mode_change_pending`); `next_client_id`. |
 | `../src/session/patch.rs` | `TurnPatch`: the patch text of each file a turn changed (`diffy`), line anchors and the unanchored marker, and the composition of successive edits of one file; UI-free. |
 | `../src/session/ansi.rs` | `StyledText`: terminal output without escape sequences, with colour and style runs; carriage returns and erase-line applied to a line of cells (a carriage return with nothing after it on its line changes nothing); UI-free (`anstyle-parse`). |
 | `../src/session/result_view.rs` | `ResultView` (shell envelope, JSON, patch, search hits, path lists, text) derived once in `ToolCall::set_output` with the tool name, kind and failed state (a failed or shell call without the envelope is `Text`; the projection derives it again when it marks a call interrupted); `ArgsView` derived once in `ToolCall::set_input`; UI-free. Shape checks are bounded (`MAX_PARSE_BYTES`): a larger result stays text, except the shell tool's envelope, which the agent bounds. `is_shell_tool(kind, name)` (with `strip_run`, which drops an ACP `Run ` prefix) is the one rule for a shell call, shared with the transcript's shell card. |

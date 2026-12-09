@@ -46,6 +46,13 @@ matching versions). The design and coding rules for GPUI Kit apps are in the
 - Pages are mostly one file each (`start.rs`, `sessions.rs`, `agents.rs`, `settings.rs`,
   `automations.rs`, `mesh.rs`, `workspaces.rs`, `setup.rs`, `inbox.rs`). Dialogs are the
   app's own centred modals. `src/ui/kit.rs` holds small shared presentational helpers.
+- The sidebar, Sessions list and open-session header menus share one **Edit title** entry
+  (`src/ui/session_titles.rs`) for local sessions whose connected agent advertises
+  `querymt/session/setTitle`. The same centred editor opens without sliding, prefills the
+  effective title (empty if none), saves on Enter and offers **Reset to default**. Escape,
+  Cancel, the close button and the backdrop dismiss it even while saving. The request keeps
+  running without the editor; errors appear inline only if it is still open. Drafts never
+  replace the displayed title.
 - **Mesh page** (`ui/mesh.rs`, organised around machines, not counters; OpenSpec change
   `redesign-gpui-mesh-page`). *Mesh off*: two equal choices, `Start a mesh` (turns mesh on:
   rewrites the bundled agent's command line and restarts it, confirming first when sessions
@@ -83,6 +90,9 @@ stack for delegated sessions and verified transcript references (`Vec<SessionRef
 transcript list, expanded rows, the composer, attachments and the request-card drafts.
 Two panes showing the same session share the `OpenSession` and nothing else.
 
+- The header uses the view's nonempty title, otherwise falling back to the catalog. An
+  explicit null shows "Untitled session" without falling back to a potentially stale
+  catalog title.
 - `Density::Comfortable` is the main window; `Density::Compact` is the quick panel
   (collapsed tool/reasoning rows, smaller output caps, hover actions, a one-line composer,
   no usage ring, details or options panel). Density changes defaults and limits; there is
@@ -624,12 +634,12 @@ Settings > Appearance (font pickers, size inputs, presets).
 | `../src/theme/accent.rs` | Accent presets, `Accent`, `Appearance`, the accent-over-theme rule. |
 | `../src/theme/fonts.rs` | Font precedence, size clamps, installed / monospace family catalogue. |
 | `../src/ui/session_pane.rs` | `SessionPane`: one session in a surface, at a density, with same-pane reference navigation and Back; an automatic reconnect of a detached remote session when its window becomes active. |
-| `../src/ui/session_view.rs` | Session page, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), command rows (`render_command`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
+| `../src/ui/session_view.rs` | Session page, header title and actions, transcript row renderers (including reference wiring for user and assistant Markdown; an attached tool card's one fill, `tool_card_frame`), command rows (`render_command`), the activity dock (`dock_fill`), composer (its model pill busy while a model or mode change is unconfirmed), the capped, scrolling request cards above it, the detached remote session notice and `Reconnect`, `Density`. |
 | `../src/ui/session_view/tool_cards.rs` | Tool argument and result cards, the shell card, ANSI colour mapping, `SessionPane::sync_result_trees`, and the `/worktree` reply cards (`reply_card`). |
 | `../src/ui/diff_view.rs` | `DiffView`: the kit diff viewer over a `TurnPatch` (files, headers, highlighter and size limits, layout, theme); `SessionPane::sync_diff_cards`. |
 | `../src/ui/turn_diff.rs` | The turn changes panel: frame, resize separator, header (counts, layout toggle, fold all, close), `TurnDiffView`. |
 | `../src/session/patch.rs` | `TurnPatch`: patch text per changed file (`diffy`), anchors, unanchored marker, composition of successive edits. |
-| `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu, attention dots. |
+| `../src/ui/sidebar.rs` | Session tabs in the sidebar: order, drag, context menu (including **Edit title** for supported local sessions), attention dots. |
 | `../src/ui/start.rs` | Start page composer and launch (`start_model`: the launch mode's model); opening the model picker (not for a session whose mode change is unconfirmed); the shared composer `+` menu (`add_menu`). |
 | `../src/ui/inbox.rs` | Permission and elicitation cards (Inbox page and inline); a permission's command summary fill (`summary_fill`). |
 | `../src/ui/model_picker.rs` | Shared model picker: "Recent", provider groups, flat search by match quality, the highlight (kept on its model, revealed when it returns), reasoning effort. |

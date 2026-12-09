@@ -70,12 +70,17 @@ generation, so any connect or disconnect in between makes it moot.
 ## Generations
 
 Each `connect`/`disconnect` bumps `AgentRuntime.generation` and clears `pending` (the action
-tags in flight belong to the old connection) and the transcript reference cache. Async
-continuations use `live(id, generation)` and do nothing when it no longer matches, so a late
-response from an old connection can never touch the new one. Closing the old `RpcClient`
-fails its pending requests, so those continuations do run, with `Err("Disconnected.")`:
+tags in flight belong to the old connection), the transcript reference cache and the title
+observation order. Async continuations use `live(id, generation)` and do nothing when it
+no longer matches, so a late response from an old connection can never touch the new one.
+Closing the old `RpcClient` fails its pending requests, so those continuations do run,
+with `Err("Disconnected.")`:
 the generation check is what keeps them out. Do the same in any new async store code
 (test: `ext_answer_from_an_old_connection_is_ignored`).
+
+`titles::read_catalog` tracks the connection's title observation counter around root,
+child and pinned catalog reads. It retries if the counter changes during a read rather
+than applying a potentially stale result. The store does not keep a second title cache.
 
 ## Failure and reconnect
 
@@ -100,13 +105,19 @@ mark, which a disconnect does not clear.
   `retire_requests` leaves cards with a stable identity `offline` (waiting for re-delivery)
   and resolves the rest as "No longer pending". Cards render in the Inbox and inline in the
   session (`src/ui/inbox.rs`).
-- **Session notifications** are addressed with `SessionKey::from_update(agent, params)` and
-  delivered only to a live `OpenSession` (`session/update`, `stateUpdate`, `runtimeChanged`,
-  `inputState`), which queues them and schedules its own flush. Updates for a session no
-  surface holds change no transcript; `session/update`s arriving before a launched view
-  exists are kept as early slash commands (`src/store/early_commands.rs`). Session changes
-  can also invalidate a cached glance even if no pane has that session open.
-- **List-level notifications** (runtime/lifecycle/update) schedule a debounced
+- **Session notifications** are addressed with `SessionKey::from_update(agent, params)`. A
+  live `OpenSession` queues its inputs (`session/update`, `stateUpdate`, `runtimeChanged`,
+  `inputState`) and schedules its own flush. Updates for a session no surface holds change
+  no transcript; `session/update`s arriving before a launched view exists are kept as early
+  slash commands (`src/store/early_commands.rs`). Session changes can also invalidate a
+  cached glance (`invalidate_reference_glance`) even if no pane has that session open.
+- **Title patches** from the current connection (`session_info_update` with a string or
+  null `title`) go through `project_title_notification`. It patches existing catalog rows
+  even without an open pane, invalidates the cached glance and queues the patch on the
+  open session if there is one. Quick open reads the catalog, so it sees the committed
+  title too. An omitted title follows normal routing without changing the title; explicit
+  null clears it.
+- **Other list-level notifications** (runtime/lifecycle/update) schedule a debounced
   `session/list` refresh of the first page (1.2 s), so the sidebar phase stays current;
   pins, plans, mesh membership, MCP auth (`querymt/session/mcpAuthRequired`), tool
   inventory hints (`querymt/session/toolsChanged`), plugin updates, schedules, delegate
@@ -122,6 +133,15 @@ methods: it marks `tag` pending on the runtime (`is_pending`) and sends the requ
 answer arrives on the same generation it clears the tag, records an error in
 `action_error` and runs `then`; after a connect or disconnect it does nothing (the tag was
 already cleared, and the same action may be pending again on the new connection).
+
+`AgentsStore::change_title` (`src/store/titles.rs`) uses one `SessionKey` (agent and
+session) for save and reset. It uses `offers_title_edit` to recheck local eligibility and
+advertisement of `querymt/session/setTitle`, then sends `_querymt/session/setTitle` with a
+title string or explicit null to reset. It projects the committed `title` and `updatedAt`
+from a successful reply through the same path as a live patch, never the draft. It ignores
+replies from old connections. If a newer title was observed for that session while the
+request was pending, including an explicit clear, it schedules a catalog refresh instead
+of applying the reply over that observation.
 
 Transcript references use the advertised `querymt/session/lookup` separately from action
 pending state. Unknown IDs are batched on the transcript's owning connection for metadata
