@@ -15,7 +15,8 @@ use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use super::*;
 use crate::session::ansi::{AnsiColor, AnsiStyle, StyledText};
 use crate::session::result_view::{
-    ArgValue, HitKind, JsonShape, JsonView, PathsView, ResultView, SearchView, ShellView, humanize,
+    ArgValue, HitKind, JsonShape, JsonView, OutlineView, PathsView, ResultView, SearchView,
+    ShellView, humanize,
 };
 use crate::session::worktree_reply::{
     ChangedPath, FollowUp, MergeReply, ResultEntry, ResultReply, Status, SummaryValue, Workspace,
@@ -363,6 +364,10 @@ fn result_card(call: &ToolCall, rc: &RenderCtx) -> Option<AnyElement> {
         // Attached to the row (`attaches_to_header`); kept for completeness.
         ResultView::Search(search) => Some(search_attached(call, search, rc).into_any_element()),
         ResultView::Paths(paths) => Some(paths_card(call, paths, copy_id, rc)),
+        // Attached to the row (`attaches_to_header`); kept for completeness.
+        ResultView::Outline(outline) => {
+            Some(outline_attached(call, outline, rc).into_any_element())
+        }
         // The shell's envelope from a tool that is not the shell (an MCP
         // tool, or kind `execute` under another name): the shell card's
         // output, after the arguments.
@@ -952,8 +957,29 @@ pub(super) fn search_attached(call: &ToolCall, search: &SearchView, rc: &RenderC
         );
     }
     let block = flat_frame(p, &rc.mono, rc.mono_scale).child(files);
+    let summary = div()
+        .debug_selector(|| "search-summary".into())
+        .when(search.truncated, |el| el.text_color(p.warn))
+        .child(search.summary.clone().unwrap_or_else(|| {
+            let n = search.files.len();
+            format!("{n} {}", if n == 1 { "file" } else { "files" })
+        }));
+    v_flex()
+        .w_full()
+        .children(search_heading(call, rc))
+        .child(block)
+        // The density's limit, expanded or not: `budget` only sets how many
+        // hits are drawn, so "Show fewer lines" stays once open.
+        .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
+        .child(attached_footer(call, summary, rc))
+}
+
+/// The last line of an attached result card (search, outline): the summary
+/// and "Copy result", over a rule like the shell card's footer.
+fn attached_footer(call: &ToolCall, summary: impl IntoElement, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
     let copy = call.output().to_owned();
-    let footer = h_flex()
+    h_flex()
         .w_full()
         .gap_2()
         .px_3()
@@ -962,20 +988,10 @@ pub(super) fn search_attached(call: &ToolCall, search: &SearchView, rc: &RenderC
         .border_color(p.border)
         .text_xs()
         .text_color(p.dim)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .debug_selector(|| "search-summary".into())
-                .when(search.truncated, |el| el.text_color(p.warn))
-                .child(search.summary.clone().unwrap_or_else(|| {
-                    let n = search.files.len();
-                    format!("{n} {}", if n == 1 { "file" } else { "files" })
-                })),
-        )
+        .child(div().flex_1().min_w_0().child(summary))
         .child(
             kit::icon_button(
-                SharedString::from(format!("search-copy-{}", call.id)),
+                SharedString::from(format!("result-copy-{}", call.id)),
                 IconName::Copy,
                 "Copy result",
             )
@@ -983,15 +999,186 @@ pub(super) fn search_attached(call: &ToolCall, search: &SearchView, rc: &RenderC
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
             }),
-        );
+        )
+}
+
+// ----------------------------------------------------------------- outline
+
+/// Sections shown folded until opened: the least useful when scanning a file.
+const FOLDED_SECTIONS: [&str; 2] = ["imports", "tests"];
+
+/// `expanded` key of an outline section: set when it differs from its
+/// default (folded or open).
+fn outline_section_key(id: &str, section: &str) -> String {
+    format!("outline:{id}:{section}")
+}
+
+/// Expanded `index` card, attached to its row: the file with its language and
+/// length, then the sections, items coloured as code with their line ranges,
+/// children under a guide; imports and tests folded until opened.
+pub(super) fn outline_attached(call: &ToolCall, outline: &OutlineView, rc: &RenderCtx) -> Div {
+    let p = &rc.p;
+    let lang = language_for_path(&outline.path)
+        .or_else(|| Some(outline.language.clone()).filter(|l| !l.is_empty()));
+    let budget = line_cap(&call.id, rc.density.read_lines(), rc);
+    let mut left = budget;
+    let mut total = 0;
+    // Every label coloured on its own (they are fragments that do not parse
+    // as one text), cached together. A trailing `{` says nothing in an
+    // outline and is dropped.
+    let labels: Vec<&str> = outline
+        .sections
+        .iter()
+        .flat_map(|s| &s.entries)
+        .map(|e| outline_label(&e.label))
+        .collect();
+    let lines = HighlightedLines::each_line(&labels, lang.as_deref(), &rc.syntax);
+    let mut first = 0;
+    let mut sections = v_flex()
+        .w_full()
+        .gap_1()
+        .debug_selector(|| "outline-sections".into());
+    for section in &outline.sections {
+        let key = outline_section_key(&call.id, &section.name);
+        let folded_by_default = FOLDED_SECTIONS.contains(&section.name.as_str());
+        let open = folded_by_default == rc.expanded.contains(&key);
+        let (weak, toggle) = (rc.weak.clone(), key.clone());
+        let name = section.name.clone();
+        let header = h_flex()
+            .id(SharedString::from(format!(
+                "outline-head-{}-{}",
+                call.id, section.name
+            )))
+            .debug_selector(move || format!("outline-section-{name}"))
+            .w_full()
+            .gap_1()
+            .cursor_pointer()
+            .text_color(p.dim)
+            .hover(|s| s.opacity(0.85))
+            .child(kit::icon(
+                if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                },
+                12.,
+                p.dim,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .child(section.name.to_uppercase()),
+            )
+            .child(
+                div().text_xs().opacity(0.7).child(
+                    section
+                        .entries
+                        .iter()
+                        .filter(|e| e.depth == 1)
+                        .count()
+                        .to_string(),
+                ),
+            )
+            .on_click(move |_, _, cx| toggle_expanded(&weak, toggle.clone(), cx));
+        let mut block = v_flex().w_full().child(header);
+        let offset = first;
+        first += section.entries.len();
+        if open {
+            total += section.entries.len();
+            let shown = &section.entries[..section.entries.len().min(left)];
+            left -= shown.len();
+            let mut rows = v_flex().w_full().debug_selector({
+                let name = section.name.clone();
+                move || format!("outline-items-{name}")
+            });
+            for (ix, entry) in shown.iter().enumerate() {
+                let nested = entry.depth > 1;
+                let range = if entry.start == entry.end {
+                    entry.start.to_string()
+                } else {
+                    format!("{}–{}", entry.start, entry.end)
+                };
+                rows = rows.child(
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .pl(rems(1.0))
+                        .children((1..entry.depth).map(|_| {
+                            div()
+                                .flex_none()
+                                .self_stretch()
+                                .w(rems(1.0))
+                                .border_l_1()
+                                .border_color(p.border)
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(p.text)
+                                .when(nested, |el| el.opacity(0.8))
+                                .child(lines.line(offset + ix)),
+                        )
+                        .child(div().flex_none().text_color(p.dim).child(range)),
+                );
+            }
+            block = block.child(rows);
+        }
+        sections = sections.child(block);
+    }
+    let items = outline.items();
+    let summary = div()
+        .debug_selector(|| "outline-summary".into())
+        .child(outline_summary(call, outline));
+    let body: AnyElement = if items == 0 {
+        flat_note("No items.", p).into_any_element()
+    } else {
+        flat_frame(p, &rc.mono, rc.mono_scale)
+            .child(sections)
+            .into_any_element()
+    };
     v_flex()
         .w_full()
-        .children(search_heading(call, rc))
-        .child(block)
-        // The density's limit, expanded or not: `budget` only sets how many
-        // hits are drawn, so "Show fewer lines" stays once open.
+        .child(body)
+        // The density's limit over the items of the open sections.
         .children(more_lines(&call.id, total, rc.density.read_lines(), rc))
-        .child(footer)
+        .child(attached_footer(call, summary, rc))
+}
+
+/// An outline label as shown: without a trailing `{`.
+fn outline_label(label: &str) -> &str {
+    label.strip_suffix('{').map_or(label, str::trim_end)
+}
+
+/// The outline footer's text: counts, then the language, the file's length
+/// and a `max_children_per_item` limit (the row already names the file).
+fn outline_summary(call: &ToolCall, outline: &OutlineView) -> String {
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut parts = vec![
+        count(outline.sections.len(), "section", "sections"),
+        count(outline.items(), "item", "items"),
+    ];
+    if !outline.language.is_empty() {
+        parts.push(outline.language.clone());
+    }
+    let last = outline.last_line();
+    if last > 0 {
+        parts.push(format!("{last} lines"));
+    }
+    if let Some(max) = call
+        .input
+        .as_ref()
+        .and_then(|i| i.get("max_children_per_item"))
+        .and_then(serde_json::Value::as_u64)
+    {
+        parts.push(format!("max {max} children"));
+    }
+    parts.join(" · ")
 }
 
 // ------------------------------------------------------------------- paths

@@ -44,16 +44,35 @@ pub fn language_for_path(path: &str) -> Option<String> {
 }
 
 /// Byte-range styles for `code`, cached; empty when the language is unknown.
-fn spans(lang: &str, code: &str, theme: &Arc<HighlightTheme>) -> Spans {
+/// `per_line`: each line is coloured on its own (fragments such as outline
+/// items, which as one text would not parse), still one cache entry.
+fn spans(lang: &str, code: &str, theme: &Arc<HighlightTheme>, per_line: bool) -> Spans {
     let mut h = DefaultHasher::new();
     lang.hash(&mut h);
     code.hash(&mut h);
+    per_line.hash(&mut h);
     (Arc::as_ptr(theme) as usize).hash(&mut h);
     let key = h.finish();
     if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return hit;
     }
-    let styles: Spans = Rc::new(highlight_code(lang, code, theme.as_ref()));
+    let styles: Spans = Rc::new(if per_line {
+        let mut out = Vec::new();
+        let mut at = 0;
+        for line in code.split('\n') {
+            if !line.trim().is_empty() {
+                out.extend(
+                    highlight_code(lang, line, theme.as_ref())
+                        .into_iter()
+                        .map(|(r, style)| (r.start + at..r.end + at, style)),
+                );
+            }
+            at += line.len() + 1;
+        }
+        out
+    } else {
+        highlight_code(lang, code, theme.as_ref())
+    });
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() >= CACHE_LIMIT {
@@ -73,6 +92,16 @@ pub struct HighlightedLines {
 
 impl HighlightedLines {
     pub fn new(text: &str, lang: Option<&str>, theme: &Arc<HighlightTheme>) -> Self {
+        Self::build(text, lang, theme, false)
+    }
+
+    /// Lines that are each a fragment of code on their own (outline items):
+    /// every line coloured alone.
+    pub fn each_line(lines: &[&str], lang: Option<&str>, theme: &Arc<HighlightTheme>) -> Self {
+        Self::build(&lines.join("\n"), lang, theme, true)
+    }
+
+    fn build(text: &str, lang: Option<&str>, theme: &Arc<HighlightTheme>, per_line: bool) -> Self {
         let text = text.to_string();
         let mut lines = Vec::new();
         let mut start = 0;
@@ -84,7 +113,7 @@ impl HighlightedLines {
             lines.push(start..text.len());
         }
         let spans = match lang {
-            Some(lang) if !text.is_empty() => spans(lang, &text, theme),
+            Some(lang) if !text.is_empty() => spans(lang, &text, theme, per_line),
             _ => Rc::default(),
         };
         Self { text, lines, spans }

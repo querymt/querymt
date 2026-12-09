@@ -1562,7 +1562,7 @@ fn attaches_to_header(call: &ToolCall) -> bool {
         || is_shell(call)
         || is_read(call)
         || is_fetch(call)
-        || (!call.failed() && matches!(call.view(), ResultView::Search(_)))
+        || (!call.failed() && matches!(call.view(), ResultView::Search(_) | ResultView::Outline(_)))
         || (is_skill(call) && !call.failed() && SkillContent::parse(call.output()).is_some())
         || (!call.failed() && DelegateBrief::parse(call).is_some())
 }
@@ -2016,10 +2016,14 @@ fn attached_content(call: &ToolCall, rc: &RenderCtx) -> Div {
             },
         );
     }
-    if !call.failed()
-        && let ResultView::Search(search) = call.view()
-    {
-        return tool_cards::search_attached(call, search, rc);
+    if !call.failed() {
+        match call.view() {
+            ResultView::Search(search) => return tool_cards::search_attached(call, search, rc),
+            ResultView::Outline(outline) => {
+                return tool_cards::outline_attached(call, outline, rc);
+            }
+            _ => {}
+        }
     }
     if is_shell(call) {
         // The header shows the command truncated; the full one heads the output.
@@ -9706,6 +9710,53 @@ mod tool_card_tests {
         assert!(vcx.debug_bounds("search-file-0").is_some());
         assert!(vcx.debug_bounds("search-file-1").is_some());
         assert!(vcx.debug_bounds("search-summary").is_some());
+    }
+
+    #[gpui_kit::test]
+    fn index_renders_an_outline_card(cx: &mut gpui_kit::TestAppContext) {
+        let text = "path: /w/src/a.rs\nlanguage: rust\n\nimports:\n  - use std::fmt [1]\n\n\
+                    types:\n  - pub struct A { [3-6]\n    - x: u8 [4]\n\n\
+                    tests:\n  - fn t() [10-12]\n";
+        let view = with_call(
+            "index",
+            "other",
+            "completed",
+            json!({"path": "src/a.rs"}),
+            text,
+        );
+        let (handle, pane) = open(cx, view);
+        expand(cx, handle, &pane, "t1");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(
+            vcx.debug_bounds("tool-card-t1").is_some(),
+            "attached to its row"
+        );
+        assert!(
+            vcx.debug_bounds("tool-args").is_none(),
+            "no parameters table"
+        );
+        assert!(
+            vcx.debug_bounds("outline-path").is_none(),
+            "the row names the file"
+        );
+        assert!(vcx.debug_bounds("outline-summary").is_some());
+        for selector in [
+            "outline-section-imports",
+            "outline-section-types",
+            "outline-section-tests",
+        ] {
+            assert!(vcx.debug_bounds(selector).is_some(), "{selector}");
+        }
+        // Imports and tests start folded; the rest open.
+        assert!(vcx.debug_bounds("outline-items-types").is_some());
+        assert!(vcx.debug_bounds("outline-items-imports").is_none());
+        assert!(vcx.debug_bounds("outline-items-tests").is_none());
+        // Opening a folded one and folding an open one.
+        expand(cx, handle, &pane, "outline:t1:imports");
+        expand(cx, handle, &pane, "outline:t1:types");
+        let mut vcx = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(vcx.debug_bounds("outline-items-imports").is_some());
+        assert!(vcx.debug_bounds("outline-items-types").is_none());
     }
 
     // desktop-tool-results / glob result

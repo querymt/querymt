@@ -36,6 +36,8 @@ pub enum ResultView {
     Patch(TurnPatch),
     Search(SearchView),
     Paths(PathsView),
+    /// The structural outline of a file (the `index` tool).
+    Outline(OutlineView),
 }
 
 impl Default for ResultView {
@@ -151,6 +153,48 @@ pub struct PathsView {
     pub truncated: bool,
 }
 
+/// One item of an outline: its label (a declaration, on one line), the
+/// lines it spans and how deep it is nested (1: a top-level item).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineEntry {
+    pub label: String,
+    pub start: u64,
+    pub end: u64,
+    pub depth: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineSection {
+    /// `imports`, `types`, `functions`, `tests`, … as the tool names it.
+    pub name: String,
+    pub entries: Vec<OutlineEntry>,
+}
+
+/// The `index` tool's outline: `path:` and `language:`, then sections of
+/// `- label [start-end]` items, nested by indent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineView {
+    pub path: String,
+    pub language: String,
+    pub sections: Vec<OutlineSection>,
+}
+
+impl OutlineView {
+    pub fn items(&self) -> usize {
+        self.sections.iter().map(|s| s.entries.len()).sum()
+    }
+
+    /// The last line any item reaches: about the length of the file.
+    pub fn last_line(&self) -> u64 {
+        self.sections
+            .iter()
+            .flat_map(|s| &s.entries)
+            .map(|e| e.end)
+            .max()
+            .unwrap_or(0)
+    }
+}
+
 impl ResultView {
     /// The view of `text`, the result of tool `name` of ACP kind `kind`
     /// (`failed`: the call failed, and `text` is its error).
@@ -193,10 +237,15 @@ impl ResultView {
             {
                 return ResultView::Json(json);
             }
+            let name = lower.as_str();
+            if name == "index"
+                && let Some(outline) = parse_outline(text)
+            {
+                return ResultView::Outline(outline);
+            }
             if let Some(patch) = patch::from_unified(text) {
                 return ResultView::Patch(patch);
             }
-            let name = lower.as_str();
             let search_tool = matches!(name, "search_text" | "find_references" | "grep");
             if let Some(search) = parse_search(text, search_tool || kind == "search") {
                 return ResultView::Search(search);
@@ -508,6 +557,103 @@ fn parse_paths(text: &str, named: bool) -> Option<PathsView> {
 }
 
 /// An `ls` body without its summary: a root line, then depth-numbered lines.
+/// `[12]` or `[12-30]` at the end of `line`: the line before it, and the range.
+fn outline_range(line: &str) -> Option<(&str, u64, u64)> {
+    let open = line.strip_suffix(']')?.rfind('[')?;
+    let range = &line[open + 1..line.len() - 1];
+    let (start, end) = match range.split_once('-') {
+        Some((s, e)) => (s.parse().ok()?, e.parse().ok()?),
+        None => {
+            let n = range.parse().ok()?;
+            (n, n)
+        }
+    };
+    Some((line[..open].trim_end(), start, end))
+}
+
+/// Joins the lines of a declaration that spans several (a signature with one
+/// parameter per line) into one: no space inside brackets, no trailing comma
+/// before a closing one.
+fn fold_label(parts: &[&str]) -> String {
+    let mut out = String::new();
+    for part in parts.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        let closes = part.starts_with([')', ']', '>', '}']);
+        if closes && out.ends_with(',') {
+            out.pop();
+        }
+        if !out.is_empty() && !closes && !out.ends_with(['(', '[', '<', '{']) {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// The `index` tool's outline; `None` when any line does not fit it.
+fn parse_outline(text: &str) -> Option<OutlineView> {
+    let mut lines = text.lines().map(|l| l.trim_end_matches('\r'));
+    let path = lines.next()?.strip_prefix("path: ")?.trim().to_owned();
+    let language = lines.next()?.strip_prefix("language: ")?.trim().to_owned();
+    let mut sections: Vec<OutlineSection> = Vec::new();
+    // The lines of an item whose range has not come yet, and its depth.
+    let mut open: Option<(usize, Vec<&str>)> = None;
+    for line in lines {
+        if let Some((depth, parts)) = open.as_mut() {
+            parts.push(line);
+            if let Some((last, start, end)) = outline_range(line) {
+                *parts.last_mut()? = last;
+                let label = fold_label(parts);
+                let depth = *depth;
+                sections.last_mut()?.entries.push(OutlineEntry {
+                    label,
+                    start,
+                    end,
+                    depth,
+                });
+                open = None;
+            }
+            continue;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with(' ') {
+            let name = line.strip_suffix(':')?;
+            if name.is_empty() || name.contains(char::is_whitespace) {
+                return None;
+            }
+            sections.push(OutlineSection {
+                name: name.to_owned(),
+                entries: Vec::new(),
+            });
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let item = line[indent..].strip_prefix("- ")?;
+        if indent == 0 || indent % 2 != 0 || sections.is_empty() {
+            return None;
+        }
+        let depth = indent / 2;
+        match outline_range(item) {
+            Some((label, start, end)) => sections.last_mut()?.entries.push(OutlineEntry {
+                label: label.to_owned(),
+                start,
+                end,
+                depth,
+            }),
+            None => open = Some((depth, vec![item])),
+        }
+    }
+    if open.is_some() {
+        return None;
+    }
+    Some(OutlineView {
+        path,
+        language,
+        sections,
+    })
+}
+
 fn is_tree(body: &[&str]) -> bool {
     body.len() > 1
         && body[0].ends_with('/')
@@ -821,6 +967,86 @@ mod tests {
             panic!("not paths");
         };
         assert!(empty.entries.is_empty());
+    }
+
+    const OUTLINE: &str = "path: /w/src/store/accounts.rs
+language: rust
+
+imports:
+  - use std::collections::HashMap [13]
+
+types:
+  - pub struct Accounts { [71-84]
+    - pub by_provider: HashMap<String, AccountEntry> [72]
+    - refresh_after_pending: bool [83]
+
+impls:
+  - impl AgentsStore [222-241]
+    - pub fn model_usage(
+        &self,
+        agent: &str,
+        model: &super::Model,
+    ) -> Option<(Option<UsageLevel>, Vec<String>)> [226-240]
+    - pub fn total(xs: [u8; 4]) -> u8 [242]
+";
+
+    #[test]
+    fn index_output_is_an_outline() {
+        let ResultView::Outline(outline) = view("index", "other", OUTLINE) else {
+            panic!("an outline");
+        };
+        assert_eq!(outline.path, "/w/src/store/accounts.rs");
+        assert_eq!(outline.language, "rust");
+        let names: Vec<_> = outline.sections.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["imports", "types", "impls"]);
+        assert_eq!(
+            outline.sections[1].entries[0],
+            OutlineEntry {
+                label: "pub struct Accounts {".into(),
+                start: 71,
+                end: 84,
+                depth: 1
+            }
+        );
+        assert_eq!(outline.sections[1].entries[1].depth, 2);
+        assert_eq!(outline.sections[1].entries[1].start, 72);
+        assert_eq!(outline.sections[1].entries[1].end, 72);
+        // A signature over several lines becomes one.
+        let impls = &outline.sections[2].entries;
+        assert_eq!(
+            impls[1].label,
+            "pub fn model_usage(&self, agent: &str, model: &super::Model) \
+             -> Option<(Option<UsageLevel>, Vec<String>)>"
+        );
+        assert_eq!(
+            (impls[1].start, impls[1].end, impls[1].depth),
+            (226, 240, 2)
+        );
+        // Brackets in a label are not its range.
+        assert_eq!(impls[2].label, "pub fn total(xs: [u8; 4]) -> u8");
+        assert_eq!(outline.items(), 7);
+        assert_eq!(outline.last_line(), 242);
+    }
+
+    #[test]
+    fn outline_only_for_index_and_its_shape() {
+        // Another tool's output of the same shape stays text.
+        assert!(matches!(
+            view("other_tool", "other", OUTLINE),
+            ResultView::Text(_)
+        ));
+        // A line the format does not have: text.
+        let odd = format!("{OUTLINE}  stray line\n");
+        assert!(matches!(view("index", "other", &odd), ResultView::Text(_)));
+        // An item that never gets its range: text.
+        let cut = "path: a.rs\nlanguage: rust\n\nfunctions:\n  - fn f(\n    x: u8,\n";
+        assert!(matches!(view("index", "other", cut), ResultView::Text(_)));
+        // A file without items is still an outline.
+        let ResultView::Outline(empty) = view("index", "other", "path: a.rs\nlanguage: text\n")
+        else {
+            panic!("an outline");
+        };
+        assert_eq!(empty.items(), 0);
     }
 
     #[test]
