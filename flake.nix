@@ -255,8 +255,19 @@
           installPhase = ''
             runHook preInstall
             install -Dm755 target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/$cargoBuildType/querymt-gpui $out/bin/querymt-gpui
-            install -Dm644 crates/querymt-gpui/assets/brand/querymt-stencil.svg \
-              $out/share/icons/hicolor/scalable/apps/querymt-gpui.svg
+            # The packaged app icon (orange tile, white cells), as in
+            # scripts/package/linux.sh. Not assets/brand/*.svg: those are the
+            # in-app black stencil marks, which as a `scalable` icon would win
+            # over every PNG size and show a black glyph in the dock.
+            icons=crates/querymt-gpui/packaging/icons
+            for size in 16 24 32 48; do
+              install -Dm644 $icons/''${size}x''${size}.png \
+                $out/share/icons/hicolor/''${size}x''${size}/apps/querymt-gpui.png
+            done
+            install -Dm644 $icons/128x128@2x.png \
+              $out/share/icons/hicolor/256x256/apps/querymt-gpui.png
+            install -Dm644 $icons/icon.png \
+              $out/share/icons/hicolor/512x512/apps/querymt-gpui.png
             runHook postInstall
           '';
 
