@@ -9443,6 +9443,7 @@ mod journal_queries {
                 config_id: 1,
                 context_limit: None,
                 provider_node_id: None,
+                model_id: None,
             },
         )
     }
@@ -10083,6 +10084,7 @@ mod session_deletion {
                     config_id: 1,
                     context_limit: None,
                     provider_node_id: None,
+                    model_id: None,
                 },
             ))
             .await
@@ -11235,6 +11237,7 @@ mod content_sharing {
             config_id: 1,
             context_limit: None,
             provider_node_id: None,
+            model_id: None,
         };
         emit(&storage, &session, kind).await;
         assert_eq!(blob_total(&storage), 0);
