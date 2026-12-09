@@ -4652,28 +4652,25 @@ impl SessionPane {
         // is unconfirmed.
         let pending = view
             .is_some_and(|v| v.pending_options.contains("model") || store.mode_change_pending(v));
-        let (tip, usage) = super::start::model_tip_and_usage(
-            store,
-            view.map(|v| v.agent_id.as_ref()),
-            model.as_ref(),
-            view.and_then(|v| store.session_summary(&v.agent_id, &v.session_id))
-                .is_some_and(|s| s.remote.is_none()),
-            p,
-        );
+        let agent = view.map(|v| v.agent_id.to_string());
+        let direct_payer = view
+            .and_then(|v| store.session_summary(&v.agent_id, &v.session_id))
+            .is_some_and(|s| s.remote.is_none());
+        let usage =
+            super::start::model_usage_dot(store, agent.as_deref(), model.as_ref(), direct_payer, p);
+        let tip = model.clone().map(|m| {
+            super::start::model_tooltip(self.store.clone(), agent.clone(), m, direct_payer)
+        });
         if let Some(v) = view
             && let Some(m) = model.as_ref().filter(|m| m.node_id.is_some())
-            && store
-                .session_summary(&v.agent_id, &v.session_id)
-                .is_some_and(|s| s.remote.is_none())
+            && direct_payer
         {
             let (store, agent, model) = (self.store.clone(), v.agent_id.clone(), m.clone());
             cx.defer(move |cx| store.update(cx, |s, cx| s.load_remote_usage(&agent, &[model], cx)));
         }
         let button =
             super::start::model_toolbar_button("s-model", label, model.as_ref(), pending, usage, p)
-                .when_some(tip, |el, tip| {
-                    el.tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
-                })
+                .when_some(tip, |el, tip| el.tooltip(tip))
                 .when(has_models && !pending, |el| {
                     el.on_click(cx.listener(|_, _, _, cx| cx.emit(SessionPaneEvent::ModelPicker)))
                 });

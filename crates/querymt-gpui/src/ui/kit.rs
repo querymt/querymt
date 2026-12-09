@@ -736,6 +736,16 @@ pub fn wrap_tip(text: impl Into<SharedString>) -> gpui_kit::component::tooltip::
     })
 }
 
+/// A [`wrap_tip`] whose text is built on every render, so a shown tooltip
+/// follows the data it reads.
+pub fn live_tip(
+    text: impl Fn(&App) -> SharedString + 'static,
+) -> gpui_kit::component::tooltip::Tooltip {
+    gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+        div().max_w(px(TOOLTIP_MAX_W)).child(text(cx))
+    })
+}
+
 /// The key bound without a key context to `action`, as a keystroke. When
 /// several keys are bound it is the highest-precedence one.
 fn global_keystroke(action: &dyn Action, window: &Window) -> Option<Keystroke> {

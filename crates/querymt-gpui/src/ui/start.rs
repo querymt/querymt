@@ -619,35 +619,73 @@ pub(super) fn model_toolbar_button(
         )
 }
 
-/// The model pill's tooltip and usage dot: the model's description, then
-/// its provider's plan, limits and credits; a dot only when a limit nears or
-/// reached its cap.
-pub(super) fn model_tip_and_usage(
+/// The usage behind `model`: the busiest limit's level and the account's
+/// tooltip lines (a mesh peer's budget when the user pays the peer directly).
+fn pill_usage(
+    store: &crate::store::AgentsStore,
+    agent: Option<&str>,
+    model: &Model,
+    direct_payer: bool,
+) -> Option<(Option<crate::store::accounts::UsageLevel>, Vec<String>)> {
+    agent.and_then(|a| match model.node_id {
+        Some(_) if direct_payer => store.remote_usage(a, model).map(|u| (u.level(), u.details)),
+        Some(_) => None,
+        None => store.model_usage(a, model),
+    })
+}
+
+/// The model pill's tooltip text: the model's description, then its
+/// provider's plan, limits and credits.
+fn model_tip(
+    store: &crate::store::AgentsStore,
+    agent: Option<&str>,
+    model: &Model,
+    direct_payer: bool,
+) -> String {
+    let mut tip = model.describe();
+    if let Some((_, lines)) = pill_usage(store, agent, model, direct_payer) {
+        tip.push_str("\n\n");
+        tip.push_str(&lines.join("\n"));
+    }
+    tip
+}
+
+/// The model pill's usage dot: only when a limit nears or reached its cap.
+pub(super) fn model_usage_dot(
     store: &crate::store::AgentsStore,
     agent: Option<&str>,
     model: Option<&Model>,
     direct_payer: bool,
     p: &Palette,
-) -> (Option<String>, Option<Hsla>) {
+) -> Option<Hsla> {
     use crate::store::accounts::UsageLevel;
-    let Some(model) = model else {
-        return (None, None);
-    };
-    let mut tip = model.describe();
-    let mut dot = None;
-    let usage = agent.and_then(|a| match model.node_id {
-        Some(_) if direct_payer => store.remote_usage(a, model).map(|u| (u.level(), u.details)),
-        Some(_) => None,
-        None => store.model_usage(a, model),
-    });
-    if let Some((level, lines)) = usage {
-        tip.push_str("\n\n");
-        tip.push_str(&lines.join("\n"));
-        dot = level
-            .filter(|l| *l != UsageLevel::Normal)
-            .map(|l| kit::usage_color(l, p));
+    pill_usage(store, agent, model?, direct_payer)?
+        .0
+        .filter(|l| *l != UsageLevel::Normal)
+        .map(|l| kit::usage_color(l, p))
+}
+
+/// The model pill's tooltip ([`model_tip`]). Opening it asks for the local
+/// provider accounts (a no-op while the last answer is fresh), and the text
+/// is read from the store on every render, so an answer arriving while the
+/// tooltip is shown updates it.
+pub(super) fn model_tooltip(
+    store: Entity<crate::store::AgentsStore>,
+    agent: Option<String>,
+    model: Model,
+    direct_payer: bool,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        if let Some(agent) = agent.clone().filter(|_| model.node_id.is_none()) {
+            let store = store.clone();
+            cx.defer(move |cx| store.update(cx, |s, cx| s.load_accounts(&agent, false, cx)));
+        }
+        let (store, agent, model) = (store.clone(), agent.clone(), model.clone());
+        kit::live_tip(move |cx| {
+            model_tip(store.read(cx), agent.as_deref(), &model, direct_payer).into()
+        })
+        .build(window, cx)
     }
-    (Some(tip), dot)
 }
 
 impl QmtApp {
@@ -709,14 +747,12 @@ impl QmtApp {
             _ => "No model".into(),
         };
         let level = store.prefs.reasoning().to_string();
-        let (tip, usage) = model_tip_and_usage(
-            store,
-            agent.as_deref(),
-            model.as_ref(),
-            store.placement().target.is_none(),
-            p,
-        );
-        if store.placement().target.is_none()
+        let direct_payer = store.placement().target.is_none();
+        let usage = model_usage_dot(store, agent.as_deref(), model.as_ref(), direct_payer, p);
+        let tip = model
+            .clone()
+            .map(|m| model_tooltip(self.store.clone(), agent.clone(), m, direct_payer));
+        if direct_payer
             && let (Some(agent), Some(m)) = (
                 agent.as_deref(),
                 model.as_ref().filter(|m| m.node_id.is_some()),
@@ -726,9 +762,7 @@ impl QmtApp {
             cx.defer(move |cx| store.update(cx, |s, cx| s.load_remote_usage(&agent, &[model], cx)));
         }
         let button = model_toolbar_button("model-button", label, model.as_ref(), false, usage, p)
-            .when_some(tip, |el, tip| {
-                el.tooltip(move |window, cx| kit::wrap_tip(tip.clone()).build(window, cx))
-            })
+            .when_some(tip, |el, tip| el.tooltip(tip))
             .when(has_models, |el| {
                 el.on_click(cx.listener(|this, _, window, cx| this.open_model_picker(window, cx)))
             });

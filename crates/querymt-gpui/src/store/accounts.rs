@@ -3,11 +3,15 @@
 //! the composer's model button.
 //!
 //! The agent answers from a 60 s cache and clears it on every auth change, so
-//! the app asks again whenever a surface that shows the data opens and the
-//! last answer is older than [`STALE_AFTER_MS`], and right after an auth
-//! change. Agents without the method show nothing.
+//! the app asks again whenever a surface that shows the data opens (the model
+//! pill's tooltip included) and the data is older than [`STALE_AFTER_MS`],
+//! after every turn (bypassing both caches, see [`TURN_REFRESH_MIN_MS`]), and
+//! right after an auth change. The data's age is the agent's `fetched_at`,
+//! not when the answer arrived, so a cached answer is not kept another
+//! minute. Agents without the method show nothing.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use gpui_kit::Context;
 use querymt::plugin::{CreditBalance, ProviderAccount, UsageLimit};
@@ -23,6 +27,13 @@ const PENDING: &str = "accounts";
 /// Answers older than this are asked for again when a surface opens (the
 /// agent's own cache lifetime).
 pub const STALE_AFTER_MS: f64 = 60_000.;
+/// A finished turn asks the provider again unless the data is younger than
+/// this, so quick turns do not poll the provider's usage endpoint.
+pub const TURN_REFRESH_MIN_MS: f64 = 15_000.;
+/// Bound on one request. Longer than the agent's own bound on a provider's
+/// read (credentials included), so the agent's answer normally wins; this
+/// only frees the app when the agent never answers.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// From this percentage a limit is shown as close to running out.
 pub const WARN_PERCENT: f64 = 80.;
 
@@ -59,12 +70,17 @@ fn parse_accounts(v: &Value) -> HashMap<String, AccountEntry> {
 #[derive(Default, Clone, Debug)]
 pub struct Accounts {
     pub by_provider: HashMap<String, AccountEntry>,
-    /// When the last answer arrived (`util::now_ms`).
+    /// How old the data is: when the oldest snapshot of the last answer was
+    /// fetched by the agent, or when the answer arrived if that is earlier
+    /// (`util::now_ms`; a remote agent's clock may run ahead).
     pub fetched_ms: Option<f64>,
     /// The request itself failed (not one provider).
     pub failed: bool,
     /// An auth change invalidated the answer currently in flight.
     reload_after_pending: bool,
+    /// A refresh was asked for while a request was in flight: ask again,
+    /// bypassing caches, once it answers.
+    refresh_after_pending: bool,
 }
 
 impl Accounts {
@@ -77,26 +93,46 @@ impl Accounts {
     }
 
     fn is_fresh(&self, now: f64) -> bool {
-        self.fetched_ms.is_some_and(|at| now - at < STALE_AFTER_MS)
+        self.younger_than(STALE_AFTER_MS, now)
+    }
+
+    fn younger_than(&self, age_ms: f64, now: f64) -> bool {
+        self.fetched_ms.is_some_and(|at| now - at < age_ms)
     }
 
     fn apply(&mut self, answer: &Value, now: f64) {
         self.by_provider = parse_accounts(answer);
-        self.fetched_ms = Some(now);
+        self.fetched_ms = Some(oldest_fetch_ms(answer).map_or(now, |at| at.min(now)));
         self.failed = false;
     }
+}
+
+/// The oldest `fetched_at` (Unix seconds) of an answer's entries, in ms.
+fn oldest_fetch_ms(answer: &Value) -> Option<f64> {
+    answer
+        .get("accounts")?
+        .as_array()?
+        .iter()
+        .filter_map(|e| e.get("fetched_at")?.as_i64())
+        .min()
+        .map(|secs| secs as f64 * 1000.)
 }
 
 impl AgentsStore {
     /// Ask agent `id` for every provider's account, unless the last answer is
     /// still fresh (`refresh` also asks the agent to skip its own cache).
     /// Agents without the method or a disconnected agent: nothing.
-    /// Concurrent requests are coalesced.
+    /// Concurrent requests are coalesced; a `refresh` asked for meanwhile
+    /// follows the one in flight.
     pub fn load_accounts(&mut self, id: &str, refresh: bool, cx: &mut Context<Self>) {
         let Some(rt) = self.runtime.get_mut(id) else {
             return;
         };
-        if !rt.supports_method(ACCOUNT_METHOD) || rt.pending.contains(PENDING) {
+        if !rt.supports_method(ACCOUNT_METHOD) {
+            return;
+        }
+        if rt.pending.contains(PENDING) {
+            rt.accounts.refresh_after_pending |= refresh;
             return;
         }
         if !refresh && rt.accounts.is_fresh(now_ms()) {
@@ -109,15 +145,24 @@ impl AgentsStore {
         rt.pending.insert(PENDING.into());
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
-            let answer = rpc
-                .request(&format!("_{ACCOUNT_METHOD}"), json!({ "refresh": refresh }))
-                .await;
+            let request = rpc.request(&format!("_{ACCOUNT_METHOD}"), json!({ "refresh": refresh }));
+            let timeout = cx.background_executor().timer(REQUEST_TIMEOUT);
+            let answer =
+                match futures::future::select(std::pin::pin!(request), std::pin::pin!(timeout))
+                    .await
+                {
+                    futures::future::Either::Left((answer, _)) => answer,
+                    futures::future::Either::Right(_) => {
+                        Err(format!("no answer after {} s", REQUEST_TIMEOUT.as_secs()))
+                    }
+                };
             let _ = this.update(cx, |s, cx| {
                 let Some(rt) = s.live(&id, generation) else {
                     return;
                 };
                 rt.pending.remove(PENDING);
                 if std::mem::take(&mut rt.accounts.reload_after_pending) {
+                    rt.accounts.refresh_after_pending = false;
                     s.load_accounts(&id, true, cx);
                 } else {
                     match answer {
@@ -126,17 +171,35 @@ impl AgentsStore {
                         }
                         _ => {
                             rt.log_warn("Provider accounts unavailable");
+                            let refresh = rt.accounts.refresh_after_pending;
                             rt.accounts = Accounts {
                                 failed: true,
+                                refresh_after_pending: refresh,
                                 ..Default::default()
                             };
                         }
+                    }
+                    if std::mem::take(&mut rt.accounts.refresh_after_pending) {
+                        s.load_accounts(&id, true, cx);
                     }
                 }
                 cx.notify();
             });
         });
         rt.tasks.push(task);
+    }
+
+    /// A turn on agent `id` ended and used some of a provider's budget: ask
+    /// past both caches, unless the data is younger than
+    /// [`TURN_REFRESH_MIN_MS`].
+    pub(super) fn refresh_accounts_after_turn(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self
+            .runtime(id)
+            .is_some_and(|rt| rt.accounts.younger_than(TURN_REFRESH_MIN_MS, now_ms()))
+        {
+            return;
+        }
+        self.load_accounts(id, true, cx);
     }
 
     pub(super) fn reload_accounts_after_auth_change(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -518,6 +581,122 @@ mod tests {
         store.update(cx, |s, cx| s.load_accounts(ID, false, cx));
         cx.run_until_parked();
         assert!(requests.try_recv().is_err(), "reuse the fresh answer");
+    }
+
+    #[test]
+    fn age_is_the_agents_fetch_not_the_arrival() {
+        let snapshot = |fetched_at: i64| {
+            json!({ "accounts": [
+                { "provider": "a", "status": "ok", "fetched_at": fetched_at,
+                  "account": { "limits": [] } },
+                { "provider": "b", "status": "error" },
+            ] })
+        };
+        let now = 100_000_000.;
+        let mut accounts = Accounts::default();
+        // Served from the agent's cache, 50 s old on arrival.
+        accounts.apply(&snapshot(100_000 - 50), now);
+        assert!(accounts.is_fresh(now + 9_000.));
+        assert!(!accounts.is_fresh(now + 10_000.));
+        // An agent clock running ahead counts from the arrival.
+        accounts.apply(&snapshot(100_000 + 3_600), now);
+        assert!(accounts.is_fresh(now + STALE_AFTER_MS - 1.));
+        assert!(!accounts.is_fresh(now + STALE_AFTER_MS));
+    }
+
+    /// An agent answering `_querymt/auth/account`, and the store asking it.
+    fn account_store(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        gpui_kit::Entity<AgentsStore>,
+        std::rc::Rc<crate::rpc::RpcClient>,
+        impl Fn() -> Option<Value> + use<>,
+    ) {
+        use gpui_kit::AppContext as _;
+        const ID: &str = "test-agent";
+        let mut store = super::super::automations::schedule_ui_fixture();
+        let (rpc, requests) = store.rpc_for_test(ID);
+        store.runtime_mut_for_test(ID).capabilities = Some(json!({"methods": [ACCOUNT_METHOD]}));
+        let store = cx.update(|cx| cx.new(|_| store));
+        let next = move || {
+            requests
+                .try_recv()
+                .ok()
+                .map(|r| serde_json::from_str::<Value>(&r).unwrap())
+        };
+        (store, rpc, next)
+    }
+
+    fn answer(rpc: &crate::rpc::RpcClient, request: &Value, fetched_at: i64) {
+        rpc.handle(
+            &json!({"id": request["id"], "result": {"accounts": [
+                {"provider": "a", "status": "ok", "fetched_at": fetched_at,
+                 "account": {"limits": [{"id": "five_hour", "used_percent": 40.0, "reached": false}]}}
+            ]}})
+            .to_string(),
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_asked_for_while_loading_follows(cx: &mut gpui_kit::TestAppContext) {
+        const ID: &str = "test-agent";
+        let (store, rpc, next) = account_store(cx);
+        store.update(cx, |s, cx| {
+            s.load_accounts(ID, false, cx);
+            s.load_accounts(ID, true, cx);
+        });
+        cx.run_until_parked();
+        let first = next().unwrap();
+        assert_eq!(first["params"]["refresh"], false);
+        assert!(next().is_none(), "one request at a time");
+        answer(&rpc, &first, (now_ms() / 1000.) as i64);
+        cx.run_until_parked();
+        let second = next().expect("the refresh follows the answer");
+        assert_eq!(second["params"]["refresh"], true);
+        answer(&rpc, &second, (now_ms() / 1000.) as i64);
+        cx.run_until_parked();
+        assert!(next().is_none());
+        assert!(store.read_with(cx, |s, _| {
+            s.runtime(ID).unwrap().accounts.account("a").is_some()
+        }));
+    }
+
+    #[gpui_kit::test]
+    fn an_unanswered_request_stops_blocking_reloads(cx: &mut gpui_kit::TestAppContext) {
+        const ID: &str = "test-agent";
+        let (store, _rpc, next) = account_store(cx);
+        store.update(cx, |s, cx| s.load_accounts(ID, false, cx));
+        cx.run_until_parked();
+        assert!(next().is_some());
+        cx.executor().advance_clock(REQUEST_TIMEOUT);
+        cx.run_until_parked();
+        assert!(store.read_with(cx, |s, _| {
+            !s.accounts_loading(ID) && s.runtime(ID).unwrap().accounts.failed
+        }));
+        store.update(cx, |s, cx| s.load_accounts(ID, false, cx));
+        cx.run_until_parked();
+        assert!(next().is_some(), "a later surface asks again");
+    }
+
+    #[gpui_kit::test]
+    fn a_finished_turn_asks_past_the_caches(cx: &mut gpui_kit::TestAppContext) {
+        const ID: &str = "test-agent";
+        let (store, rpc, next) = account_store(cx);
+        let now_secs = (now_ms() / 1000.) as i64;
+        store.update(cx, |s, cx| s.load_accounts(ID, false, cx));
+        cx.run_until_parked();
+        answer(&rpc, &next().unwrap(), now_secs);
+        cx.run_until_parked();
+        store.update(cx, |s, cx| s.refresh_accounts_after_turn(ID, cx));
+        cx.run_until_parked();
+        assert!(next().is_none(), "data this young is kept");
+
+        store.update(cx, |s, cx| {
+            s.runtime_mut_for_test(ID).accounts.fetched_ms = Some(now_ms() - TURN_REFRESH_MIN_MS);
+            s.refresh_accounts_after_turn(ID, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(next().unwrap()["params"]["refresh"], true);
     }
 
     #[test]

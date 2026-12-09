@@ -4127,6 +4127,14 @@ impl AgentsStore {
                     });
                 }
                 self.schedule_sessions_refresh(agent_id, Duration::from_millis(300), cx);
+                // The turn used the provider's budget, unless the session
+                // runs on a mesh peer (on the peer's account).
+                if self
+                    .session_summary(agent_id, session_id)
+                    .is_none_or(|s| s.remote.is_none())
+                {
+                    self.refresh_accounts_after_turn(agent_id, cx);
+                }
                 self.pump_mcp(&key, cx);
             }
             OpenSessionEvent::Idle => self.pump_mcp(&key, cx),
