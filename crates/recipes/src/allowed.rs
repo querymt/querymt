@@ -114,6 +114,29 @@ pub const SPECULATIVE_KEYS: &[(&str, Kind)] = &[
     ("p_min", Kind::Float),
 ];
 
+/// Keys no recipe may set, whatever its provider type: the prompt, the model files (a recipe
+/// names those in `[model]`), paths and credentials, device selection, thread counts, the seed,
+/// logging and the chat template. `speculative.model` is refused the same way.
+pub const REFUSED_KEYS: &[&str] = &[
+    "model",
+    "system",
+    "chat_template",
+    "mmproj_path",
+    "shards",
+    "lora",
+    "devices",
+    "main_gpu",
+    "tensor_split",
+    "split_mode",
+    "n_threads",
+    "n_threads_batch",
+    "mmproj_threads",
+    "seed",
+    "log",
+    "api_key",
+    "base_url",
+];
+
 /// Every allowed top-level option key.
 pub fn all_keys() -> impl Iterator<Item = &'static (&'static str, Kind)> {
     SAMPLING_KEYS.iter().chain(CONTEXT_KEYS).chain(LOAD_KEYS)
@@ -127,11 +150,28 @@ pub fn kind_of(key: &str) -> Option<Kind> {
 }
 
 /// Check an options table. `path` names the table in errors (`config`, `variant[0].config`).
-pub fn check_options(path: &str, options: &Map<String, Value>) -> Result<(), RecipeError> {
+///
+/// A recipe for a build (`build`) may also set keys outside the table, as options of that build;
+/// whether a provider has them is decided per provider (`provider::support`). The refused keys
+/// stay refused.
+pub fn check_options(
+    path: &str,
+    options: &Map<String, Value>,
+    build: bool,
+) -> Result<(), RecipeError> {
     for (key, value) in options {
         let full = format!("{path}.{key}");
-        let Some(kind) = kind_of(key) else {
+        if REFUSED_KEYS.contains(&key.as_str()) {
             return Err(RecipeError::new(full, "recipes cannot set this option"));
+        }
+        let Some(kind) = kind_of(key) else {
+            if build {
+                continue;
+            }
+            return Err(RecipeError::new(
+                full,
+                "recipes cannot set this option; only a recipe for a build (`<base>+<build>`) can set options outside the allowed list",
+            ));
         };
         if !kind.accepts(value) {
             return Err(RecipeError::new(
@@ -140,19 +180,23 @@ pub fn check_options(path: &str, options: &Map<String, Value>) -> Result<(), Rec
             ));
         }
         if kind == Kind::Speculative {
-            check_speculative(&full, value)?;
+            check_speculative(&full, value, build)?;
         }
     }
     Ok(())
 }
 
-fn check_speculative(path: &str, value: &Value) -> Result<(), RecipeError> {
+fn check_speculative(path: &str, value: &Value, build: bool) -> Result<(), RecipeError> {
     let Some(table) = value.as_object() else {
         return Ok(());
     };
     for (key, value) in table {
         let full = format!("{path}.{key}");
-        let Some((_, kind)) = SPECULATIVE_KEYS.iter().find(|(name, _)| name == key) else {
+        let known = SPECULATIVE_KEYS.iter().find(|(name, _)| name == key);
+        if known.is_none() && build && key != "model" {
+            continue;
+        }
+        let Some((_, kind)) = known else {
             return Err(RecipeError::new(
                 full,
                 "recipes cannot set this option (the draft model is `model.draft`)",
@@ -181,7 +225,7 @@ mod tests {
 
     fn recipe_with_config(config: &str) -> Result<Recipe, RecipeError> {
         Recipe::parse(&format!(
-            "format = 1\nid = \"r\"\ntitle = \"R\"\n[model]\nprovider = \"llama_cpp\"\nref = \"hf:o/r:m.gguf\"\n{config}"
+            "format = 1\nid = \"r\"\ntitle = \"R\"\n[provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:o/r:m.gguf\"\n{config}"
         ))
     }
 
@@ -236,7 +280,7 @@ mod tests {
     #[test]
     fn draft_model_without_speculative_refused() {
         let error = Recipe::parse(
-            "format = 1\nid = \"r\"\ntitle = \"R\"\n[model]\nprovider = \"llama_cpp\"\nref = \"hf:o/r:m.gguf\"\ndraft = \"hf:o/r:d.gguf\"\n",
+            "format = 1\nid = \"r\"\ntitle = \"R\"\n[provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:o/r:m.gguf\"\ndraft = \"hf:o/r:d.gguf\"\n",
         )
         .unwrap_err();
         let text = error.to_string();
@@ -261,6 +305,51 @@ mod tests {
     fn draft_model_path_inside_speculative_refused() {
         let error = recipe_with_config(
             "[config]\nspeculative = { type = \"mtp\", model = \"/tmp/draft.gguf\" }\n",
+        )
+        .unwrap_err();
+        assert_eq!(error.key, "config.speculative.model");
+    }
+
+    fn build_recipe_with_config(config: &str) -> Result<Recipe, RecipeError> {
+        Recipe::parse(&format!(
+            "format = 1\nid = \"r\"\ntitle = \"R\"\n[provider]\nfactory = \"llama_cpp+club3090\"\n[model]\nref = \"hf:o/r:m.gguf\"\n{config}"
+        ))
+    }
+
+    #[test]
+    fn unknown_option_in_a_base_recipe_refused() {
+        let error = recipe_with_config("[config]\ndspark_window = 4\n").unwrap_err();
+        assert_eq!(error.key, "config.dspark_window");
+    }
+
+    #[test]
+    fn build_option_accepted_in_a_build_recipe() {
+        let recipe = build_recipe_with_config(
+            "[config]\ndspark_window = 4\nspeculative = { type = \"draft-dspark\", window = 2 }\n[[variant]]\nid = \"v\"\nname = \"V\"\n[variant.config]\ndspark_window = 8\n",
+        )
+        .unwrap();
+        assert_eq!(recipe.config["dspark_window"], 4);
+        assert_eq!(recipe.variants[0].config["dspark_window"], 8);
+        assert_eq!(recipe.provider.build(), Some("club3090"));
+        // Allowed keys keep their types in a build recipe.
+        let error = build_recipe_with_config("[config]\nn_ctx = \"big\"\n").unwrap_err();
+        assert_eq!(error.key, "config.n_ctx");
+    }
+
+    #[test]
+    fn refused_option_in_a_build_recipe() {
+        for key in [
+            "system = \"You are\"",
+            "n_threads = 4",
+            "devices = [\"CUDA0\"]",
+        ] {
+            let error = build_recipe_with_config(&format!("[config]\n{key}\n")).unwrap_err();
+            let name = key.split(' ').next().unwrap();
+            assert_eq!(error.key, format!("config.{name}"));
+            assert!(error.to_string().contains("cannot set"));
+        }
+        let error = build_recipe_with_config(
+            "[config]\nspeculative = { type = \"mtp\", model = \"/tmp/d.gguf\" }\n",
         )
         .unwrap_err();
         assert_eq!(error.key, "config.speculative.model");

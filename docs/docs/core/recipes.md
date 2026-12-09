@@ -7,13 +7,13 @@ A **recipe** is one TOML document that describes one runnable setup of a local m
 - named **variants** (for example "No thinking", "Higher KV precision at 131K context");
 - what the machine needs (GPU count, GPU memory, RAM), a status, caveats, measured results and where the recipe comes from.
 
-A recipe is a model: its id is `<provider>/recipe:<id>`, or `<provider>/recipe:<id>@<variant>` for a variant, where `<provider>` is the name of your configured `llama_cpp` provider. It is listed, picked, remembered as recent and bound to a mode like any other model.
+A recipe is a model: its id is `<provider>/recipe:<id>`, or `<provider>/recipe:<id>@<variant>` for a variant, where `<provider>` is the name of a configured provider that runs the recipe (see [Provider types](#provider-types)). A recipe that several providers run has one model id for each. It is listed, picked, remembered as recent and bound to a mode like any other model.
 
 A recipe can set only the options listed under [Options a recipe may set](#options-a-recipe-may-set). Anything else (system prompt, paths, URLs, credentials, device selection, thread counts, chat template) is refused and the error names the key. Weight files are Hugging Face file references only.
 
 ## The recipe document
 
-A recipe is at most **32 KiB**. A key the format does not define, at the top level or in `[model]`, `[requires]`, a variant or a measured entry, makes the recipe invalid.
+A recipe is at most **32 KiB**. A key the format does not define, at the top level or in `[provider]`, `[model]`, `[requires]`, a variant or a measured entry, makes the recipe invalid.
 
 ### Top-level keys
 
@@ -27,11 +27,22 @@ A recipe is at most **32 KiB**. A key the format does not define, at the top lev
 | `status` | string | no | `experimental` | `production`, `caveats` or `experimental`. |
 | `caveats` | array of strings | no | empty | Each 1–300 characters. `status = "caveats"` needs at least one. |
 
+### `[provider]`
+
+| Key | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `factory` | string | yes | | The provider type the recipe is for: `<base>` or `<base>+<build>`. The base must be `llama_cpp`. See [Provider types](#provider-types). |
+| `artifact` | string | no | none | A pinned provider build: `oci://<registry>/<repository>@sha256:<64 hex digits>`. A tag is refused. See [Pinned builds](#pinned-builds). |
+| `kind` | string | no | `native` | `native` or `wasm`. Needs `artifact`. |
+| `features` | array of strings | no | empty | At most one feature tag of the artifact. Needs `artifact`. |
+| `signer` | string | no | none | A GitHub repository `<owner>/<name>` the artifact is signed by. Needs `artifact`. |
+
+`model.provider` is not a key any more: a recipe written for an earlier commit of this change moves it to `[provider]` `factory`.
+
 ### `[model]`
 
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `provider` | string | yes | | Must be `llama_cpp`. |
 | `ref` | string | yes | | The model file, `hf:<owner>/<repo>:<path>`, ending in `.gguf`. |
 | `mmproj` | string | no | none | The vision projector, same form, ending in `.gguf`. |
 | `shards` | array of strings | no | empty | Extra shards in load order, same form; any extension. |
@@ -102,8 +113,10 @@ license = "Apache-2.0"
 status = "caveats"                 # production | caveats | experimental
 caveats = ["Tested with llama.cpp b9000 only."]
 
+[provider]
+factory = "llama_cpp"             # <base> or <base>+<build>
+
 [model]
-provider = "llama_cpp"
 ref = "hf:unsloth/Qwen4-35B-A3B-GGUF:Qwen4-35B-A3B-UD-Q4_K_XL.gguf"
 mmproj = "hf:unsloth/Qwen4-35B-A3B-GGUF:mmproj-F16.gguf"
 size_bytes = 23000000000
@@ -154,7 +167,69 @@ Saved recipes are the files `recipes/<id>.toml` in the QueryMT configuration dir
 
 ### Which cached files a recipe covers
 
-A recipe *covers* a cached model file when the file's repository and path equal those of `model.ref`. When several recipes cover one file, its default recipe is chosen in this order: a saved recipe before a catalog recipe; fit `yes` before `unknown` before `no`; status `production` before `caveats` before `experimental`; then the lowest id.
+A recipe *covers* a cached model file under a provider when that provider runs and supports the recipe and the file's repository and path equal those of `model.ref`. A file under a provider of another engine (for example `mistralrs`) is never covered. When several recipes cover one file, its default recipe is chosen in this order: a recipe for the provider's exact type before one for its base; a saved recipe before a catalog recipe; fit `yes` before `unknown` before `no`; status `production` before `caveats` before `experimental`; then the lowest id.
+
+## Provider types
+
+A provider plugin reports its **type** as `<base>` or `<base>+<build>`: for example `llama_cpp`, and `llama_cpp+club3090` for a patched build. A patched build names itself this way (the literal its factory returns from `name()`). The base is 1–32 characters from `a-z`, `0-9`, `_`; the build is 1–32 characters from `a-z`, `0-9`, `.`, `_`, `-`.
+
+A recipe is matched to providers by their type, **never by the name the provider has in `providers.toml`**:
+
+- a recipe for `llama_cpp` runs on every provider whose type is `llama_cpp` or `llama_cpp+<build>`, whatever the provider is called;
+- a recipe for `llama_cpp+club3090` runs only on providers that report exactly that type;
+- a provider of another engine (`mistralrs`) runs neither;
+- a pin never narrows this: a configured provider of the recipe's type runs the recipe, whatever artifact it was loaded from.
+
+A recipe is listed under every provider that runs it, with one model id each: `llama_cpp/recipe:<id>` and `fubar/recipe:<id>`. A patched build is treated as its base wherever QueryMT's behaviour depends on the provider type (cached GGUF files, the absence of name-based sampling defaults).
+
+**Not supported.** A recipe, and each of its variants, is *supported* on a provider when the provider accepts every option the recipe sets, by name and by value, checked against the provider's own option schema. Otherwise it is *unsupported*, with a reason naming the first option the provider does not accept (for example `dspark_window`, or the value of `speculative.type`). It is *unknown* while the provider's options cannot be read (a pinned build that has not been fetched). One recipe can be supported on one provider and unsupported on another. An unsupported recipe is listed with the reason, cannot be picked, and covers no cached file.
+
+A recipe for `llama_cpp+<build>` may also set options outside [the allowed list](#options-a-recipe-may-set), as options of that build; the keys no recipe may set stay refused. Whether a provider has such an option is decided per provider.
+
+## Pinned builds
+
+A recipe may pin the provider build it needs, in `[provider]`:
+
+```toml
+[provider]
+factory  = "llama_cpp+club3090"
+artifact = "oci://ghcr.io/acme/llama-cpp-club3090@sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+kind     = "native"                # native (default) or wasm
+features = ["cuda12.9"]            # at most one
+signer   = "acme/llama-cpp-club3090"
+```
+
+- The pin is used **only when no configured provider runs the recipe**. QueryMT then offers to load the artifact as a provider of its own, named `<type>-<first 12 hex digits of the digest>` (for example `llama_cpp+club3090-3f2a9c1e77b0`). Without a pin such a recipe has no provider.
+- A pinned build is **never fetched or loaded before it is trusted.** An artifact whose signature verifies for the signer QueryMT trusts for its own plugins is trusted without a question. Any other artifact needs your explicit confirmation, shown with the artifact, its digest and what was verified (a signature for the signer the recipe names, no signature, or a signature that could not be checked). `qmt --yes` does not answer that question; `--trust-provider sha256:<digest>` does, for that digest only.
+- Trust is kept **per digest**: a recipe that pins another digest asks again.
+- The loaded artifact must report the type the recipe names; otherwise it is refused with an error naming both types.
+- A profile whose provider mode is `locked` gets no host-added provider.
+
+### `recipes/providers.toml`
+
+The trusted artifacts are `[[provider]]` entries in `recipes/providers.toml` in the QueryMT configuration directory (default none; remove an entry to withdraw trust):
+
+<!-- pins-example -->
+```toml
+[[provider]]
+artifact = "oci://ghcr.io/acme/llama-cpp-club3090@sha256:3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+factory  = "llama_cpp+club3090"
+kind     = "native"
+features = ["cuda12.9"]
+signer   = "acme/llama-cpp-club3090"
+trust    = "signer"
+```
+
+| Key | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `artifact` | string | yes | | `oci://<registry>/<repository>@sha256:<64 hex digits>`; unique in the file. |
+| `factory` | string | yes | | The provider type the artifact must report. |
+| `kind` | string | no | `native` | `native` or `wasm`; the loaded artifact must match. |
+| `features` | array of strings | no | empty | At most one feature tag; the loaded artifact must match. |
+| `signer` | string | no | none | A GitHub repository `<owner>/<name>`; required with `trust = "signer"`. |
+| `trust` | string | yes | | How the artifact is verified when it is loaded: `host-signer` (its signature must verify for the signer QueryMT trusts for its plugins), `signer` (it must verify for `signer`) or `digest` (only the digest is checked). |
+
+An invalid file is reported with the file and the key (for example `recipes/providers.toml: provider[0].trust`), and none of its entries is used. An artifact that fails a check at load is not loaded, with an error naming the artifact and the check.
 
 ## Catalogs
 
@@ -173,7 +248,8 @@ A catalog is at most 4 MiB:
       "format": 1,
       "id": "qwen4-q4",
       "title": "Qwen4 Q4",
-      "model": { "provider": "llama_cpp", "ref": "hf:unsloth/Qwen4-35B-A3B-GGUF:Qwen4-35B-A3B-UD-Q4_K_XL.gguf" },
+      "provider": { "factory": "llama_cpp" },
+      "model": { "ref": "hf:unsloth/Qwen4-35B-A3B-GGUF:Qwen4-35B-A3B-UD-Q4_K_XL.gguf" },
       "config": { "temperature": 1.0, "top_k": 20 }
     }
   ]

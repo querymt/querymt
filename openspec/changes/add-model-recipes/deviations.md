@@ -143,3 +143,30 @@
 - Contradicts a requirement or design decision: no
 - Status: accepted
 - Ruling: accepted. The spec requires a local file for `--recipe` and forbids it nowhere else; one resolver for every reference argument. Design D11 updated.
+
+## DEV-11: `list_provider_names` keeps listing configured providers only
+- Ref: tasks.md 13.4 ("visible to `resolve`, `get` and the name listings"), design D15 Risks ("its name listings borrow from it")
+- Planned: providers added at run time are visible in the registry's name listings.
+- Implemented: `PluginRegistry::list_provider_names() -> Vec<&str>` still returns the configured names (it borrows from `config.providers`, and its callers, among them the profile provider check, mean "configured"). Added providers are listed by new `list_added_provider_names()` and, together with the configured ones, by `all_provider_names() -> Vec<String>`. `resolve` and `get` see added providers.
+- Why: changing the return type to owned strings breaks the public API for `querymt-py`, the examples and profile checks, and a locked profile must not see host-added providers.
+- Contradicts a requirement or design decision: no
+- Status: accepted
+- Ruling: accepted. Added providers are visible in name listings (`list_added_provider_names`, `all_provider_names`), `resolve` and `get`, which is what 13.4 asks; keeping `list_provider_names` to the configuration matches D15 (profile locks and static configuration come from `config.providers` and must not see host-added providers). In review `add_provider` also refuses a name held by a statically registered factory, and `get` does not register a provider removed while it loaded. Design D15 and tasks.md 13.4 name the listings.
+
+## DEV-12: Signature policy types live in `plugin::host::config`
+- Ref: tasks.md 13.3 ("Unit tests in the `oci` module")
+- Planned: the signature policy is part of the OCI loader.
+- Implemented: `SignaturePolicy` and `SignatureCheck` are defined in `plugin/host/config.rs` (re-exported from `plugin::host`), because `ProviderConfig` carries the policy and is compiled without the `extism_host` feature. `ProviderConfig` also derives `Default`. The tests named in 13.3 are in the `oci` module; `providers_toml_cannot_set_the_signature_policy` is in the config tests. A cached artifact is still loaded without a new signature check (as before for the host signer).
+- Why: `ProviderConfig` exists in builds without the OCI loader.
+- Contradicts a requirement or design decision: no
+- Status: resolved
+- Ruling: the location is accepted (D15 places the policy on `ProviderConfig`, which compiles without `extism_host`; `ProviderConfig: Default` changes no parsing). The cached-artifact part is resolved in review, because specs/model-recipes "How a trusted artifact is verified when loaded" requires the signature to verify at load for `signer` and `host-signer` entries: `load_cached_or_pull` no longer lets the cache stand in under `SignaturePolicy::Signer` before the pull verified the signature (test `pull_with_named_signer_verifies_a_cached_artifact`), and `PluginRegistry::load_and_process_plugin` loads every added provider whose policy is not `DigestOnly` with `force_update`, which verifies before an up-to-date cache is used. Configured plugins keep their cache behaviour. Also fixed: a named signer now uses GitHub's certificate issuer instead of inheriting a host-configured custom issuer. Design D15 and tasks.md 13.3 updated.
+
+## DEV-13: The pinned-reference check is repeated in `querymt-recipes`
+- Ref: design D15 ("The `oci://…@sha256:<64 hex>` reference check moves from `crates/agent/src/profiles.rs` next to `ProviderConfig`; profiles and recipes share it"), tasks.md 13.4, 14.1
+- Planned: profiles and recipes use one check, the one next to `ProviderConfig`.
+- Implemented: the check is `ProviderConfig::parse_pinned_reference` in `querymt` (used by `crates/agent/src/profiles.rs`). `querymt-recipes` has the same rule as a private function (`document::check_pinned_artifact`, and `provider::check_artifact` for the pins file) because it does not depend on `querymt` (a heavy crate with the plugin host).
+- Why: depending on `querymt` for one string check would pull the plugin host into the crate `qmt` and the agent already share, and into builds that only need documents.
+- Contradicts a requirement or design decision: yes (D15 "profiles and recipes share it")
+- Status: resolved
+- Ruling: resolved in review. Every build that links `querymt-recipes` (`querymt-agent-runtime`, `querymt-cli`, the `qmt-llama-cpp` test) already links `querymt` with more features, so `querymt-recipes` now depends on `querymt` with `default-features = false, features = ["plugin_host"]` (light: serde, toml, dirs; hakari unchanged) and both `document::check_pinned_artifact` and `provider::check_artifact` call `ProviderConfig::parse_pinned_reference`, keeping their messages. The shared rule now also refuses an image with an empty path segment (`oci://ghcr.io/@sha256:…`), for profiles and recipes alike. Design D1 lists the dependency; tasks.md 13.4 says recipes use the check.

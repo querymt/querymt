@@ -67,8 +67,17 @@ fn recipe_json(recipe: &Recipe) -> Value {
         "license": recipe.license,
         "status": recipe.status.as_str(),
         "caveats": recipe.caveats,
+        "provider": {
+            "factory": recipe.provider.factory,
+            "pin": recipe.provider.pin.as_ref().map(|pin| json!({
+                "artifact": pin.artifact,
+                "kind": pin.kind,
+                "features": pin.features,
+                "signer": pin.signer,
+            })),
+        },
         "model": {
-            "provider": model.provider,
+            "provider": recipe.provider.factory,
             "ref": hf(&model.model),
             "repo": model.model.repo,
             "file": model.model.path,
@@ -655,7 +664,7 @@ mod tests {
                 "name": "club",
                 "recipes": [{
                     "format": 1, "id": "fresh", "title": "Fresh",
-                    "model": {"provider": "llama_cpp", "ref": format!("hf:{REPO}:m.gguf")},
+                    "provider": {"factory": "llama_cpp"}, "model": {"ref": format!("hf:{REPO}:m.gguf")},
                 }],
             }))
             .unwrap()),
@@ -692,7 +701,7 @@ mod tests {
             "name": "querymt",
             "recipes": [{
                 "format": 1, "id": "cat", "title": "Cat",
-                "model": {"provider": "llama_cpp", "ref": format!("hf:{REPO}:m.gguf")},
+                "provider": {"factory": "llama_cpp"}, "model": {"ref": format!("hf:{REPO}:m.gguf")},
             }],
         });
         let folder = rig.service.dir().join("catalogs");

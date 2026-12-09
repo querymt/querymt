@@ -9087,6 +9087,28 @@ mod tests {
         assert_eq!(model, "openai/gpt-5.3-codex");
     }
 
+    /// Provider types are `<base>+<build>` and a host-added provider is named
+    /// `<type>-<12 hex>`; neither may confuse the id parser (add-model-recipes 13.1).
+    #[test]
+    fn model_id_with_build_type_round_trips() {
+        let (provider, model) = parse_transport_model_id("fubar/recipe:x@v", "anthropic");
+        assert_eq!((provider.as_str(), model.as_str()), ("fubar", "recipe:x@v"));
+        assert_eq!(
+            querymt_recipes::document::parse_model_selector(&model),
+            Some(("x", Some("v")))
+        );
+
+        let id = "llama_cpp+probe-3f2a9c1e77b0/recipe:x";
+        let (provider, model) = parse_transport_model_id(id, "anthropic");
+        assert_eq!(provider, "llama_cpp+probe-3f2a9c1e77b0");
+        assert_eq!(model, "recipe:x");
+        assert_eq!(
+            querymt_recipes::document::parse_model_selector(&model),
+            Some(("x", None))
+        );
+        assert_eq!(format!("{provider}/{model}"), id);
+    }
+
     #[test]
     fn parse_transport_model_id_uses_fallback_for_legacy_bare_ids() {
         let (provider, model) = parse_transport_model_id("claude-opus-4-6", "anthropic");

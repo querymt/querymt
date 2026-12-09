@@ -14,7 +14,10 @@ use std::{
 use tracing::instrument;
 
 pub mod config;
-pub use config::{PluginConfig, ProviderConfig};
+pub use config::{
+    PinnedOciReference, PinnedReferenceError, PluginConfig, ProviderConfig, SignatureCheck,
+    SignaturePolicy,
+};
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 pub enum PluginType {
@@ -83,6 +86,10 @@ pub mod native;
 pub struct PluginRegistry {
     loaders: HashMap<PluginType, Box<dyn PluginLoader>>,
     factories: RwLock<HashMap<String, Arc<dyn LLMProviderFactory>>>,
+    /// Providers added at run time with [`add_provider`](Self::add_provider). Held apart from
+    /// `config.providers`, so static configuration and profile locks (built from the
+    /// configuration) do not see them.
+    added: RwLock<HashMap<String, ProviderConfig>>,
     /// Serialises concurrent calls to [`load_all_plugins`](Self::load_all_plugins)
     /// so the idempotency check actually works.  Without this guard, fast concurrent
     /// callers all see an empty registry and redundantly load the same providers.
@@ -139,6 +146,7 @@ impl PluginRegistry {
         Ok(PluginRegistry {
             loaders: HashMap::new(),
             factories: RwLock::new(HashMap::new()),
+            added: RwLock::new(HashMap::new()),
             load_all_plugins_lock: Mutex::new(()),
             #[cfg(feature = "extism_host")]
             oci_downloader: Arc::new(oci::OciDownloader::new(config.oci.clone())),
@@ -156,6 +164,7 @@ impl PluginRegistry {
         PluginRegistry {
             loaders: HashMap::new(),
             factories: RwLock::new(HashMap::new()),
+            added: RwLock::new(HashMap::new()),
             load_all_plugins_lock: Mutex::new(()),
             #[cfg(feature = "extism_host")]
             oci_downloader: Arc::new(oci::OciDownloader::new(None)),
@@ -268,9 +277,21 @@ impl PluginRegistry {
             #[cfg(feature = "extism_host")]
             {
                 let image_reference = provider_cfg.path.strip_prefix("oci://").unwrap();
+                // An added provider (a trusted pin) is verified by its policy at every load, not
+                // only when first fetched: the pull checks the signature before the cache stands
+                // in (specs/model-recipes "How a trusted artifact is verified when loaded").
+                let verify_at_load = provider_cfg.signature_policy != SignaturePolicy::DigestOnly
+                    && self.added.read().unwrap().contains_key(&provider_cfg.name);
                 provider_plugin = self
                     .oci_downloader
-                    .pull_and_extract(image_reference, None, &self.cache_path, false, None)
+                    .pull_and_extract_with_policy(
+                        image_reference,
+                        None,
+                        &self.cache_path,
+                        verify_at_load,
+                        None,
+                        &provider_cfg.signature_policy,
+                    )
                     .await
                     .map_err(|e| {
                         LLMError::PluginError(format!(
@@ -323,6 +344,7 @@ impl PluginRegistry {
             #[cfg(feature = "extism_host")]
             if let Some(expected_signer) = provider_cfg.signer.as_deref()
                 && self.oci_downloader.trusted_github_repository() != Some(expected_signer)
+                && provider_cfg.signature_policy != SignaturePolicy::Signer(expected_signer.into())
             {
                 return Err(LLMError::PluginError(format!(
                     "Locked provider '{}' requires signer '{}', but the host trust policy allows {:?}",
@@ -404,17 +426,30 @@ impl PluginRegistry {
             return Some(factory);
         }
 
-        // Not loaded yet, find the provider config
-        let provider_cfg = self.config.providers.iter().find(|p| p.name == provider)?;
+        // Not loaded yet, find the provider config: configured first, then added at run time.
+        let (provider_cfg, added) = match self.config.providers.iter().find(|p| p.name == provider)
+        {
+            Some(cfg) => (cfg.clone(), false),
+            None => (self.added.read().unwrap().get(provider)?.clone(), true),
+        };
+        let provider_cfg = &provider_cfg;
 
         // Try to load it
         match self.load_and_process_plugin(provider_cfg).await {
             Ok(factory) => {
+                // An added provider removed (or replaced) while it loaded is not registered:
+                // the check holds the entries' lock so `remove_provider` cannot interleave.
+                let entries = self.added.read().unwrap();
+                if added && entries.get(provider).map(|cfg| &cfg.path) != Some(&provider_cfg.path) {
+                    log::info!("Provider '{}' was removed while it loaded", provider);
+                    return None;
+                }
                 log::info!("Lazy loaded provider '{}'", provider);
                 self.factories
                     .write()
                     .unwrap()
                     .insert(provider.to_string(), factory.clone());
+                drop(entries);
                 Some(factory)
             }
             Err(e) => {
@@ -428,12 +463,80 @@ impl PluginRegistry {
         LLMBuilder::new().provider(provider).bind(self)
     }
 
+    /// Names of the providers of the configuration. Providers added at run time are listed by
+    /// [`list_added_provider_names`](Self::list_added_provider_names) and
+    /// [`all_provider_names`](Self::all_provider_names).
     pub fn list_provider_names(&self) -> Vec<&str> {
         self.config
             .providers
             .iter()
             .map(|cfg| cfg.name.as_str())
             .collect()
+    }
+
+    /// Adds a provider to the running registry, for example a pinned build the user trusted.
+    ///
+    /// The entry is held apart from `config.providers` and is always treated as locked, so the
+    /// registry's digest, kind and feature checks apply when it loads. Adding a name that is
+    /// configured, already added or held by a statically registered factory is refused, so the
+    /// name never resolves to anything but the added artifact.
+    pub fn add_provider(&self, mut provider: ProviderConfig) -> Result<(), LLMError> {
+        if self
+            .config
+            .providers
+            .iter()
+            .any(|p| p.name == provider.name)
+            || self.factories.read().unwrap().contains_key(&provider.name)
+        {
+            return Err(LLMError::InvalidRequest(format!(
+                "Provider '{}' is already configured",
+                provider.name
+            )));
+        }
+        provider.locked = true;
+        let mut added = self.added.write().unwrap();
+        if added.contains_key(&provider.name) {
+            return Err(LLMError::InvalidRequest(format!(
+                "Provider '{}' is already added",
+                provider.name
+            )));
+        }
+        added.insert(provider.name.clone(), provider);
+        Ok(())
+    }
+
+    /// Removes a provider added with [`add_provider`](Self::add_provider), and its loaded
+    /// factory. Returns whether there was one. Configured providers are never removed.
+    pub fn remove_provider(&self, name: &str) -> bool {
+        let removed = self.added.write().unwrap().remove(name).is_some();
+        if removed {
+            self.factories.write().unwrap().remove(name);
+        }
+        removed
+    }
+
+    /// The entry of a provider added at run time.
+    pub fn added_provider(&self, name: &str) -> Option<ProviderConfig> {
+        self.added.read().unwrap().get(name).cloned()
+    }
+
+    /// Names of the providers added at run time, sorted.
+    pub fn list_added_provider_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.added.read().unwrap().keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    /// Names of every provider: configured, then added at run time.
+    pub fn all_provider_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .config
+            .providers
+            .iter()
+            .map(|cfg| cfg.name.clone())
+            .collect();
+        names.extend(self.list_added_provider_names());
+        names
     }
 
     pub async fn list_models(&self, provider: &str) -> Result<Vec<String>, LLMError> {
@@ -508,6 +611,7 @@ impl ProviderResolver for PluginRegistry {
                 .iter()
                 .find(|provider| provider.name == logical_name)
                 .map(|provider| provider.path.clone())
+                .or_else(|| self.added_provider(logical_name).map(|p| p.path))
                 .unwrap_or_else(|| format!("static:{}", factory.name())),
         );
         Ok(ProviderBinding {
@@ -590,6 +694,59 @@ mod tests {
         assert!(registry.config.providers.is_empty());
     }
 
+    struct ProbeFactory(&'static str);
+
+    impl LLMProviderFactory for ProbeFactory {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn config_schema(&self) -> String {
+            "{}".into()
+        }
+        fn from_config(&self, _cfg: &str) -> Result<Box<dyn crate::LLMProvider>, LLMError> {
+            Err(LLMError::InvalidRequest("probe".into()))
+        }
+        fn list_models<'a>(
+            &'a self,
+            _cfg: &str,
+        ) -> crate::plugin::Fut<'a, Result<Vec<String>, LLMError>> {
+            Box::pin(async { Ok(vec![]) })
+        }
+    }
+
+    /// Provider types are `<base>+<build>`: the `+` must survive static registration,
+    /// resolution through the registry and the `factory` key of `providers.toml`.
+    #[tokio::test]
+    async fn provider_type_with_build_resolves() {
+        let registry = PluginRegistry::empty();
+        registry.register_static(Arc::new(ProbeFactory("llama_cpp+probe")));
+        let binding = registry
+            .resolve("llama_cpp+probe")
+            .await
+            .expect("a type with a build resolves");
+        assert_eq!(binding.factory.name(), "llama_cpp+probe");
+        assert_eq!(
+            binding.implementation_id.as_deref(),
+            Some("static:llama_cpp+probe")
+        );
+        assert!(registry.get("llama_cpp+probe-3f2a9c1e77b0").await.is_none());
+        assert!(
+            registry
+                .list_bindings()
+                .iter()
+                .any(|(name, _)| name == "llama_cpp+probe")
+        );
+
+        let parsed: PluginConfig = toml::from_str(
+            "[[providers]]\nname = \"fubar\"\npath = \"/tmp/libx.so\"\nfactory = \"llama_cpp+probe\"\n",
+        )
+        .expect("providers.toml with a build type parses");
+        assert_eq!(
+            parsed.providers[0].factory.as_deref(),
+            Some("llama_cpp+probe")
+        );
+    }
+
     // ── Progress type re-export tests ─────────────────────────────────────────
 
     #[cfg(feature = "extism_host")]
@@ -637,6 +794,7 @@ mod tests {
                 kind: None,
                 features: Vec::new(),
                 signer: None,
+                signature_policy: SignaturePolicy::default(),
             }],
             oci: None,
         };
@@ -665,6 +823,7 @@ mod tests {
                 kind: None,
                 features: Vec::new(),
                 signer: None,
+                signature_policy: SignaturePolicy::default(),
             }],
             oci: None,
         };
@@ -685,5 +844,109 @@ mod tests {
         assert!(results[0].1.is_err());
         // At minimum the Resolving callback was invoked.
         assert!(call_count.load(Ordering::SeqCst) >= 1);
+    }
+
+    fn added_entry(name: &str) -> ProviderConfig {
+        ProviderConfig {
+            name: name.into(),
+            path: format!("oci://ghcr.io/acme/llama-cpp@sha256:{}", "a".repeat(64)),
+            kind: Some("native".into()),
+            factory: Some("llama_cpp+probe".into()),
+            ..ProviderConfig::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn added_provider_resolves() {
+        let registry = PluginRegistry::empty();
+        // A factory loaded under the added name stands for the artifact having been fetched.
+        registry
+            .add_provider(added_entry("llama_cpp+probe-aaaaaaaaaaaa"))
+            .unwrap();
+        registry.factories.write().unwrap().insert(
+            "llama_cpp+probe-aaaaaaaaaaaa".into(),
+            Arc::new(ProbeFactory("llama_cpp+probe")),
+        );
+        let binding = registry
+            .resolve("llama_cpp+probe-aaaaaaaaaaaa")
+            .await
+            .expect("resolves");
+        assert_eq!(binding.factory.name(), "llama_cpp+probe");
+        assert_eq!(
+            binding.implementation_id.as_deref(),
+            Some(&*added_entry("x").path)
+        );
+        assert!(registry.get("llama_cpp+probe-aaaaaaaaaaaa").await.is_some());
+        assert_eq!(
+            registry.list_added_provider_names(),
+            ["llama_cpp+probe-aaaaaaaaaaaa"]
+        );
+        assert_eq!(
+            registry.all_provider_names(),
+            ["llama_cpp+probe-aaaaaaaaaaaa"]
+        );
+        assert!(
+            registry
+                .added_provider("llama_cpp+probe-aaaaaaaaaaaa")
+                .unwrap()
+                .locked
+        );
+        // The same name twice is refused.
+        assert!(
+            registry
+                .add_provider(added_entry("llama_cpp+probe-aaaaaaaaaaaa"))
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn added_provider_leaves_config_providers_unchanged() {
+        let registry = PluginRegistry::empty();
+        registry.add_provider(added_entry("p-1")).unwrap();
+        assert!(registry.config.providers.is_empty());
+        assert!(registry.list_provider_names().is_empty());
+        assert_eq!(
+            crate::provider_config::provider_static_config_json(&registry, "p-1").unwrap(),
+            serde_json::json!({})
+        );
+        // A configured name cannot be shadowed.
+        let configured = PluginRegistry::from_config_with_cache_path(
+            PluginConfig {
+                providers: vec![ProviderConfig {
+                    name: "fubar".into(),
+                    path: "/tmp/libx.so".into(),
+                    ..ProviderConfig::default()
+                }],
+                #[cfg(feature = "extism_host")]
+                oci: None,
+            },
+            std::env::temp_dir().join("querymt-added-provider-test"),
+        )
+        .unwrap();
+        assert!(configured.add_provider(added_entry("fubar")).is_err());
+        assert_eq!(configured.all_provider_names(), ["fubar"]);
+    }
+
+    #[tokio::test]
+    async fn removed_provider_no_longer_resolves() {
+        let registry = PluginRegistry::empty();
+        registry.add_provider(added_entry("p-1")).unwrap();
+        registry
+            .factories
+            .write()
+            .unwrap()
+            .insert("p-1".into(), Arc::new(ProbeFactory("llama_cpp+probe")));
+        assert!(registry.resolve("p-1").await.is_ok());
+        assert!(registry.remove_provider("p-1"));
+        assert!(registry.resolve("p-1").await.is_err());
+        assert!(registry.get("p-1").await.is_none());
+        assert!(!registry.remove_provider("p-1"));
+        // A statically registered factory is not an added provider, and its name cannot be
+        // taken by one.
+        registry.register_static(Arc::new(ProbeFactory("static_one")));
+        assert!(!registry.remove_provider("static_one"));
+        assert!(registry.resolve("static_one").await.is_ok());
+        assert!(registry.add_provider(added_entry("static_one")).is_err());
+        assert!(registry.added_provider("static_one").is_none());
     }
 }

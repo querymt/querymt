@@ -11,7 +11,7 @@ use crate::allowed;
 pub const MAX_DOCUMENT_BYTES: usize = 32 * 1024;
 /// The document format this build reads.
 pub const FORMAT: i64 = 1;
-/// The only provider recipes run on.
+/// The only provider base recipes are defined for.
 pub const PROVIDER: &str = "llama_cpp";
 /// Prefix of the model part of a recipe model id: `<provider>/recipe:<id>[@<variant>]`.
 pub const MODEL_PREFIX: &str = "recipe:";
@@ -137,10 +137,59 @@ impl HfFile {
     }
 }
 
+/// A pinned provider build (`provider.artifact` and its companions).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pin {
+    /// `oci://<registry>/<repository>@sha256:<64 hex digits>`.
+    pub artifact: String,
+    /// `native` or `wasm`.
+    pub kind: String,
+    /// At most one feature tag.
+    pub features: Vec<String>,
+    /// A GitHub repository `<owner>/<name>` the artifact is signed by.
+    pub signer: Option<String>,
+}
+
+impl Pin {
+    /// The digest of the artifact, `sha256:<64 hex digits>`.
+    pub fn digest(&self) -> &str {
+        self.artifact
+            .rsplit_once('@')
+            .map(|(_, digest)| digest)
+            .unwrap_or_default()
+    }
+
+    /// The first 12 hex digits of the digest.
+    pub fn short_digest(&self) -> &str {
+        let digest = self.digest();
+        let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+        &hex[..hex.len().min(12)]
+    }
+}
+
+/// The `[provider]` table: the provider type the recipe is for, and an optional pinned build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderSpec {
+    /// `<base>` or `<base>+<build>`.
+    pub factory: String,
+    pub pin: Option<Pin>,
+}
+
+impl ProviderSpec {
+    /// The base of the provider type.
+    pub fn base(&self) -> &str {
+        querymt_utils::provider_type::provider_base(&self.factory)
+    }
+
+    /// The build of the provider type, if it names one.
+    pub fn build(&self) -> Option<&str> {
+        self.factory.split_once('+').map(|(_, build)| build)
+    }
+}
+
 /// The `[model]` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelSpec {
-    pub provider: String,
     pub model: HfFile,
     pub mmproj: Option<HfFile>,
     pub shards: Vec<HfFile>,
@@ -185,6 +234,7 @@ pub struct Recipe {
     pub license: Option<String>,
     pub status: Status,
     pub caveats: Vec<String>,
+    pub provider: ProviderSpec,
     pub model: ModelSpec,
     pub config: Map<String, Value>,
     pub variants: Vec<Variant>,
@@ -197,8 +247,8 @@ pub struct Recipe {
 }
 
 const TOP_KEYS: &[&str] = &[
-    "format", "id", "title", "source", "author", "license", "status", "caveats", "model", "config",
-    "variant", "requires", "measured",
+    "format", "id", "title", "source", "author", "license", "status", "caveats", "provider",
+    "model", "config", "variant", "requires", "measured",
 ];
 
 /// SHA-256 of `bytes` as lowercase hex.
@@ -356,6 +406,7 @@ fn take_options(
     table: &mut Table,
     path: &str,
     key: &str,
+    build: bool,
 ) -> Result<Option<Map<String, Value>>, RecipeError> {
     let Some(config) = take_table(table, path, key)? else {
         return Ok(None);
@@ -366,28 +417,142 @@ fn take_options(
     let Value::Object(map) = value else {
         return Err(RecipeError::new(full, "must be a table"));
     };
-    allowed::check_options(&full, &map)?;
+    allowed::check_options(&full, &map, build)?;
     Ok(Some(map))
 }
 
-fn parse_model(table: &mut Table) -> Result<ModelSpec, RecipeError> {
-    let mut model = take_table(table, "", "model")?.ok_or_else(|| {
+fn parse_provider(table: &mut Table) -> Result<ProviderSpec, RecipeError> {
+    let mut provider = take_table(table, "", "provider")?.ok_or_else(|| {
         RecipeError::new(
-            "model",
-            "is required: a [model] table with `provider` and `ref`",
+            "provider.factory",
+            "is required: a [provider] table with `factory`, for example \"llama_cpp\"",
         )
     })?;
-    let provider = require(
-        take_string(&mut model, "model", "provider", 1, 64)?,
-        "model",
+    let factory = require(
+        take_string(&mut provider, "provider", "factory", 1, 80)?,
         "provider",
+        "factory",
     )?;
-    if provider != PROVIDER {
+    let parsed = querymt_utils::provider_type::split_provider_type(&factory).map_err(|_| {
+        RecipeError::new(
+            "provider.factory",
+            format!(
+                "`{factory}` is not a provider type; use `<base>` or `<base>+<build>`, for example `{PROVIDER}` or `{PROVIDER}+club3090`"
+            ),
+        )
+    })?;
+    if parsed.base != PROVIDER {
         return Err(RecipeError::new(
-            "model.provider",
-            format!("`{provider}` is not supported; only `{PROVIDER}` is"),
+            "provider.factory",
+            format!(
+                "base `{}` is not supported; only `{PROVIDER}` is",
+                parsed.base
+            ),
         ));
     }
+    let artifact = take_string(&mut provider, "provider", "artifact", 1, 1024)?;
+    let kind = take_string(&mut provider, "provider", "kind", 1, 16)?;
+    let signer = take_string(&mut provider, "provider", "signer", 1, 200)?;
+    let features = match provider.remove("features") {
+        None => None,
+        Some(toml::Value::Array(items)) => {
+            let mut out = Vec::new();
+            for (i, item) in items.into_iter().enumerate() {
+                match item {
+                    toml::Value::String(s) if !s.is_empty() => out.push(s),
+                    _ => {
+                        return Err(RecipeError::new(
+                            format!("provider.features[{i}]"),
+                            "must be a non-empty string",
+                        ));
+                    }
+                }
+            }
+            if out.len() > 1 {
+                return Err(RecipeError::new(
+                    "provider.features",
+                    "may name at most one feature",
+                ));
+            }
+            Some(out)
+        }
+        Some(_) => {
+            return Err(RecipeError::new(
+                "provider.features",
+                "must be an array of strings",
+            ));
+        }
+    };
+    expect_no_keys(&provider, "provider")?;
+    let Some(artifact) = artifact else {
+        for (key, present) in [
+            ("kind", kind.is_some()),
+            ("features", features.is_some()),
+            ("signer", signer.is_some()),
+        ] {
+            if present {
+                return Err(RecipeError::new(
+                    format!("provider.{key}"),
+                    "needs `provider.artifact`",
+                ));
+            }
+        }
+        return Ok(ProviderSpec { factory, pin: None });
+    };
+    check_pinned_artifact(&artifact)?;
+    let kind = kind.unwrap_or_else(|| "native".to_string());
+    if !matches!(kind.as_str(), "native" | "wasm") {
+        return Err(RecipeError::new(
+            "provider.kind",
+            format!("`{kind}` is not valid; use native or wasm"),
+        ));
+    }
+    if let Some(signer) = &signer {
+        let ok = signer.split_once('/').is_some_and(|(owner, name)| {
+            let part = |p: &str| {
+                !p.is_empty()
+                    && p.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            };
+            part(owner) && part(name)
+        });
+        if !ok {
+            return Err(RecipeError::new(
+                "provider.signer",
+                "must be a GitHub repository `<owner>/<name>`",
+            ));
+        }
+    }
+    Ok(ProviderSpec {
+        factory,
+        pin: Some(Pin {
+            artifact,
+            kind,
+            features: features.unwrap_or_default(),
+            signer,
+        }),
+    })
+}
+
+/// `oci://<registry>/<repository>@sha256:<64 hex digits>`, checked by
+/// `ProviderConfig::parse_pinned_reference`, the rule profile pins use (design D15).
+fn check_pinned_artifact(artifact: &str) -> Result<(), RecipeError> {
+    use querymt::plugin::host::{PinnedReferenceError as E, ProviderConfig};
+    let message = match ProviderConfig::parse_pinned_reference(artifact) {
+        Ok(_) => return Ok(()),
+        Err(E::NotOci) => "must be `oci://<registry>/<repository>@sha256:<digest>`",
+        Err(E::NoDigest) => {
+            "must pin a digest: `oci://<registry>/<repository>@sha256:<64 hex digits>`; tags are not accepted"
+        }
+        Err(E::EmptyImage) => "names no image",
+        Err(E::InvalidDigest) => "has an invalid digest; expected 64 hex digits after `@sha256:`",
+    };
+    Err(RecipeError::new("provider.artifact", message))
+}
+
+fn parse_model(table: &mut Table) -> Result<ModelSpec, RecipeError> {
+    let mut model = take_table(table, "", "model")?
+        .ok_or_else(|| RecipeError::new("model", "is required: a [model] table with `ref`"))?;
     let reference = require(
         take_string(&mut model, "model", "ref", 1, 1024)?,
         "model",
@@ -424,7 +589,6 @@ fn parse_model(table: &mut Table) -> Result<ModelSpec, RecipeError> {
     let size_bytes = take_positive_int(&mut model, "model", "size_bytes")?;
     expect_no_keys(&model, "model")?;
     Ok(ModelSpec {
-        provider,
         model: model_file,
         mmproj,
         shards,
@@ -434,7 +598,7 @@ fn parse_model(table: &mut Table) -> Result<ModelSpec, RecipeError> {
     })
 }
 
-fn parse_variants(table: &mut Table) -> Result<Vec<Variant>, RecipeError> {
+fn parse_variants(table: &mut Table, build: bool) -> Result<Vec<Variant>, RecipeError> {
     let mut variants: Vec<Variant> = Vec::new();
     for (i, mut entry) in take_tables(table, "variant")?.into_iter().enumerate() {
         let path = format!("variant[{i}]");
@@ -453,7 +617,11 @@ fn parse_variants(table: &mut Table) -> Result<Vec<Variant>, RecipeError> {
             &path,
             "name",
         )?;
-        let config = require(take_options(&mut entry, &path, "config")?, &path, "config")?;
+        let config = require(
+            take_options(&mut entry, &path, "config", build)?,
+            &path,
+            "config",
+        )?;
         if config.is_empty() {
             return Err(RecipeError::new(
                 format!("{path}.config"),
@@ -612,18 +780,20 @@ impl Recipe {
             ));
         }
 
+        let provider = parse_provider(&mut table)?;
+        let build = provider.build().is_some();
         let model = parse_model(&mut table)?;
-        let config = take_options(&mut table, "", "config")?.unwrap_or_default();
+        let config = take_options(&mut table, "", "config", build)?.unwrap_or_default();
         if model.draft.is_some() && !config.contains_key("speculative") {
             return Err(RecipeError::new(
                 "model.draft",
                 "needs `config.speculative` to be set",
             ));
         }
-        let variants = parse_variants(&mut table)?;
+        let variants = parse_variants(&mut table, build)?;
         let requires = parse_requires(&mut table)?;
         let measured = parse_measured(&mut table)?;
-        debug_assert!(TOP_KEYS.len() == 13);
+        debug_assert!(TOP_KEYS.len() == 14);
         expect_no_keys(&table, "")?;
 
         Ok(Recipe {
@@ -634,6 +804,7 @@ impl Recipe {
             license,
             status,
             caveats,
+            provider,
             model,
             config,
             variants,
@@ -721,7 +892,7 @@ pub(crate) mod fixtures {
     /// A minimal valid document with `extra` appended after `[model]`.
     pub fn doc(extra: &str) -> String {
         format!(
-            "format = 1\nid = \"qwen4-q4\"\ntitle = \"Qwen4 Q4\"\n[model]\nprovider = \"llama_cpp\"\nref = \"hf:unsloth/Qwen4-35B-A3B-GGUF:Qwen4-35B-A3B-UD-Q4_K_XL.gguf\"\n{extra}"
+            "format = 1\nid = \"qwen4-q4\"\ntitle = \"Qwen4 Q4\"\n[provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:unsloth/Qwen4-35B-A3B-GGUF:Qwen4-35B-A3B-UD-Q4_K_XL.gguf\"\n{extra}"
         )
     }
 }
@@ -783,13 +954,111 @@ mod tests {
     #[test]
     fn unsupported_provider_refused() {
         let e = err(&doc("").replace("llama_cpp", "vllm"));
-        assert_eq!(e.key, "model.provider");
+        assert_eq!(e.key, "provider.factory");
         assert!(e.message.contains("llama_cpp"));
+    }
+
+    fn with_provider(provider: &str) -> String {
+        format!(
+            "format = 1\nid = \"r\"\ntitle = \"R\"\n[provider]\n{provider}\n[model]\nref = \"hf:o/r:m.gguf\"\n"
+        )
+    }
+
+    const DIGEST: &str = "3f2a9c1e77b0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    #[test]
+    fn recipe_for_a_patched_build_accepted() {
+        let recipe = Recipe::parse(&with_provider("factory = \"llama_cpp+club3090\"")).unwrap();
+        assert_eq!(recipe.provider.factory, "llama_cpp+club3090");
+        assert_eq!(recipe.provider.base(), "llama_cpp");
+        assert_eq!(recipe.provider.build(), Some("club3090"));
+        assert!(recipe.provider.pin.is_none());
+    }
+
+    #[test]
+    fn recipe_without_a_provider_type_refused() {
+        let text = "format = 1\nid = \"r\"\ntitle = \"R\"\n[model]\nref = \"hf:o/r:m.gguf\"\n";
+        assert_eq!(err(text).key, "provider.factory");
+        assert_eq!(err(&with_provider("")).key, "provider.factory");
+    }
+
+    #[test]
+    fn malformed_provider_type_refused() {
+        let e = err(&with_provider("factory = \"llama_cpp+\""));
+        assert_eq!(e.key, "provider.factory");
+        assert!(e.message.contains("<base>+<build>"), "{e}");
+    }
+
+    #[test]
+    fn pin_with_a_digest_accepted() {
+        let recipe = Recipe::parse(&with_provider(&format!(
+            "factory = \"llama_cpp+club3090\"\nartifact = \"oci://ghcr.io/acme/llama-cpp-club3090@sha256:{DIGEST}\"\nsigner = \"acme/llama-cpp-club3090\""
+        )))
+        .unwrap();
+        let pin = recipe.provider.pin.unwrap();
+        assert_eq!(pin.kind, "native");
+        assert!(pin.features.is_empty());
+        assert_eq!(pin.signer.as_deref(), Some("acme/llama-cpp-club3090"));
+        assert_eq!(pin.digest(), format!("sha256:{DIGEST}"));
+        assert_eq!(pin.short_digest(), "3f2a9c1e77b0");
+    }
+
+    #[test]
+    fn pin_by_tag_refused() {
+        let e = err(&with_provider(
+            "factory = \"llama_cpp+club3090\"\nartifact = \"oci://ghcr.io/acme/llama-cpp-club3090:v1\"",
+        ));
+        assert_eq!(e.key, "provider.artifact");
+        assert!(e.message.contains("@sha256:"), "{e}");
+    }
+
+    #[test]
+    fn signer_without_an_artifact_refused() {
+        let e = err(&with_provider(
+            "factory = \"llama_cpp+club3090\"\nsigner = \"acme/x\"",
+        ));
+        assert_eq!(e.key, "provider.signer");
+        assert!(e.message.contains("provider.artifact"), "{e}");
+        let e = err(&with_provider("factory = \"llama_cpp\"\nkind = \"wasm\""));
+        assert_eq!(e.key, "provider.kind");
+    }
+
+    #[test]
+    fn pin_keys_are_checked() {
+        let base = format!("factory = \"llama_cpp\"\nartifact = \"oci://r/i@sha256:{DIGEST}\"\n");
+        let ok = Recipe::parse(&with_provider(&format!(
+            "{base}kind = \"wasm\"\nfeatures = [\"cuda12.9\"]"
+        )))
+        .unwrap();
+        assert_eq!(ok.provider.pin.unwrap().features, ["cuda12.9"]);
+        assert_eq!(
+            err(&with_provider(&format!("{base}kind = \"exe\""))).key,
+            "provider.kind"
+        );
+        assert_eq!(
+            err(&with_provider(&format!("{base}features = [\"a\", \"b\"]"))).key,
+            "provider.features"
+        );
+        assert_eq!(
+            err(&with_provider(&format!("{base}signer = \"nope\""))).key,
+            "provider.signer"
+        );
+        assert_eq!(
+            err(&with_provider(&format!("{base}extra = 1"))).key,
+            "provider.extra"
+        );
+    }
+
+    #[test]
+    fn provider_key_in_the_model_table_refused() {
+        let text = doc("").replace("ref =", "provider = \"llama_cpp\"\nref =");
+        assert_eq!(err(&text).key, "model.provider");
     }
 
     #[test]
     fn missing_model_file_refused() {
-        let text = "format = 1\nid = \"a\"\ntitle = \"A\"\n[model]\nprovider = \"llama_cpp\"\n";
+        let text =
+            "format = 1\nid = \"a\"\ntitle = \"A\"\n[provider]\nfactory = \"llama_cpp\"\n[model]\n";
         assert_eq!(err(text).key, "model.ref");
     }
 

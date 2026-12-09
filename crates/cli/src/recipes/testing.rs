@@ -24,7 +24,7 @@ pub const EMPTY_CATALOG: &str = r#"{"format":1,"name":"querymt","recipes":[]}"#;
 /// A valid recipe document. `extra` is appended after `[model]`.
 pub fn recipe_doc(id: &str, extra: &str) -> String {
     format!(
-        "format = 1\nid = \"{id}\"\ntitle = \"Recipe {id}\"\n[model]\nprovider = \"llama_cpp\"\nref = \"hf:{REPO}:{FILE}\"\nsize_bytes = 2000000000\n{extra}"
+        "format = 1\nid = \"{id}\"\ntitle = \"Recipe {id}\"\n[provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:{REPO}:{FILE}\"\nsize_bytes = 2000000000\n{extra}"
     )
 }
 

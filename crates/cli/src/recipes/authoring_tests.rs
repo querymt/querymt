@@ -159,7 +159,7 @@ fn catalog_with(ids: &[&str]) -> String {
         .iter()
         .map(|id| {
             json!({"format": 1, "id": id, "title": format!("Recipe {id}"),
-                "model": {"provider": "llama_cpp", "ref": format!("hf:{REPO}:{FILE}")}})
+                "provider": {"factory": "llama_cpp"}, "model": {"ref": format!("hf:{REPO}:{FILE}")}})
         })
         .collect();
     json!({"format": 1, "name": "club", "recipes": recipes}).to_string()

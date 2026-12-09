@@ -60,6 +60,15 @@ pub fn state(recipe: &Recipe, cache_root: &Path) -> State {
     }
 }
 
+/// [`state`] on a provider that may need its pinned artifact: `pin_fetched` is `None` on a
+/// configured provider, and on a host-added one whether the pinned artifact has been fetched.
+pub fn state_with_pin(recipe: &Recipe, cache_root: &Path, pin_fetched: Option<bool>) -> State {
+    if pin_fetched == Some(false) {
+        return State::Missing;
+    }
+    state(recipe, cache_root)
+}
+
 /// The references to download for the files that are missing, at the recipe's revision.
 pub fn download_refs(recipe: &Recipe, cache_root: &Path) -> Vec<HfFileRef> {
     missing_files(recipe, cache_root)
@@ -109,6 +118,19 @@ mod tests {
         let refs = download_refs(&r, root.path());
         assert_eq!(refs.len(), 1);
         assert_eq!(refs[0].file, "mmproj.gguf");
+    }
+
+    #[test]
+    fn pinned_artifact_not_fetched() {
+        let root = tempfile::tempdir().unwrap();
+        let r = recipe("", "m.gguf");
+        cache_file(root.path(), REPO, "m.gguf");
+        // Every file is cached; only the artifact of a host-added provider is missing.
+        assert_eq!(state_with_pin(&r, root.path(), Some(false)), State::Missing);
+        assert_eq!(state_with_pin(&r, root.path(), Some(true)), State::Ready);
+        assert_eq!(state_with_pin(&r, root.path(), None), State::Ready);
+        // The artifact is not a file to download from Hugging Face.
+        assert!(download_refs(&r, root.path()).is_empty());
     }
 
     #[test]

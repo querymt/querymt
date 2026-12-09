@@ -27,10 +27,12 @@
       "id": "hauhaucs-35ba3b-dual",
       "license": "Apache-2.0",
       "model": {
-        "provider": "llama_cpp",
         "ref": "hf:morikomorizz/Qwen3.6-35B-A3B-Uncensored-HauhauCS-MTP:Qwen3.6-35B-A3B-Uncensored-HauhauCS-MTP-Q6_K_P.gguf",
         "revision": "49a080db7406cd98f94f0f2a18539bbcc1520444",
         "size_bytes": 30000000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
       },
       "requires": {
         "gpus": 2,
@@ -64,10 +66,12 @@
       "license": "Apache-2.0",
       "model": {
         "mmproj": "hf:bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF:mmproj-MiMo-V2.6-Distill-Qwen-9B-f16.gguf",
-        "provider": "llama_cpp",
         "ref": "hf:bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF:MiMo-V2.6-Distill-Qwen-9B-Q8_0.gguf",
         "revision": "4371da10c84fb26da3592d4cf312d24aa82b7b65",
         "size_bytes": 9760000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
       },
       "requires": {
         "gpus": 1,
@@ -119,9 +123,11 @@
       "id": "qwen38-27b-dual-q8kxl",
       "license": "Apache-2.0",
       "model": {
-        "provider": "llama_cpp",
         "ref": "hf:unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-Q8_K_XL.gguf",
         "size_bytes": 31500000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
       },
       "requires": {
         "gpus": 2,
@@ -174,10 +180,12 @@
       "license": "Apache-2.0",
       "model": {
         "mmproj": "hf:unsloth/Qwen3.8-27B-GGUF:mmproj-F16.gguf",
-        "provider": "llama_cpp",
         "ref": "hf:unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-IQ4_XS.gguf",
         "revision": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
         "size_bytes": 15280000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
       },
       "requires": {
         "gpus": 1,
@@ -227,9 +235,11 @@
       "license": "Apache-2.0",
       "model": {
         "mmproj": "hf:ukisai/Swift-1.5-Qwen3.8-27B-GGUF:mmproj-Swift-1.5-Qwen3.8-27B-F16.gguf",
-        "provider": "llama_cpp",
         "ref": "hf:ukisai/Swift-1.5-Qwen3.8-27B-GSQ-RCO-GGUF:Swift-1.5-Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf",
         "size_bytes": 12200000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
       },
       "requires": {
         "gpus": 1,
@@ -267,9 +277,11 @@
       "license": "Apache-2.0",
       "model": {
         "mmproj": "hf:unsloth/Qwen4-35B-A3B-GGUF:mmproj-BF16.gguf",
-        "provider": "llama_cpp",
         "ref": "hf:unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
         "size_bytes": 36100000000
+      },
+      "provider": {
+        "factory": "llama_cpp"
       },
       "requires": {
         "gpus": 2,

@@ -16,7 +16,34 @@ pub struct PluginConfig {
     pub oci: Option<OciDownloaderConfig>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+/// Which signature a pulled artifact must carry (design D15).
+///
+/// The default is the host's signer, so every caller that does not choose is unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SignaturePolicy {
+    /// The signature must verify for the signer the host trusts (its `oci` configuration);
+    /// with verification turned off for the whole host nothing is checked.
+    #[default]
+    HostSigner,
+    /// The signature must verify for this GitHub repository (`<owner>/<name>`), whatever the
+    /// host trusts.
+    Signer(String),
+    /// No signature is checked: the caller already holds the user's trust in this digest.
+    DigestOnly,
+}
+
+/// The answer of a signature check that fetches no artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureCheck {
+    /// A signature verifies for the signer asked about.
+    Verified,
+    /// The registry answered and no signature verifies for that signer.
+    NotVerified,
+    /// The signature could not be checked (registry or trust root not reachable).
+    Unchecked,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
 pub struct ProviderConfig {
     pub name: String,
     pub path: String,
@@ -34,6 +61,55 @@ pub struct ProviderConfig {
     pub features: Vec<String>,
     #[serde(default)]
     pub signer: Option<String>,
+    /// Which signature a pull of this provider's artifact must carry. Set by code that adds a
+    /// provider at run time; never read from a configuration file, so no user configuration
+    /// can weaken verification.
+    #[serde(skip)]
+    pub signature_policy: SignaturePolicy,
+}
+
+/// An `oci://<image>@sha256:<64 hex digits>` reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedOciReference {
+    /// The image without scheme and digest.
+    pub image: String,
+    /// The 64 hex digits of the digest, without `sha256:`.
+    pub digest: String,
+}
+
+/// Why a text is not a digest-pinned OCI reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinnedReferenceError {
+    NotOci,
+    NoDigest,
+    EmptyImage,
+    InvalidDigest,
+}
+
+impl ProviderConfig {
+    /// Checks that `artifact` is `oci://<image>@sha256:<64 hex digits>`. Profile pins and recipe
+    /// pins share this check.
+    pub fn parse_pinned_reference(
+        artifact: &str,
+    ) -> Result<PinnedOciReference, PinnedReferenceError> {
+        let reference = artifact
+            .strip_prefix("oci://")
+            .ok_or(PinnedReferenceError::NotOci)?;
+        let (image, digest) = reference
+            .rsplit_once("@sha256:")
+            .ok_or(PinnedReferenceError::NoDigest)?;
+        // Every path segment must be named: `ghcr.io/@sha256:…` names a registry, no repository.
+        if image.trim().is_empty() || image.split('/').any(|segment| segment.trim().is_empty()) {
+            return Err(PinnedReferenceError::EmptyImage);
+        }
+        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(PinnedReferenceError::InvalidDigest);
+        }
+        Ok(PinnedOciReference {
+            image: image.to_string(),
+            digest: digest.to_string(),
+        })
+    }
 }
 
 impl PluginConfig {
@@ -152,5 +228,51 @@ mod tests {
                 provider.path
             );
         }
+    }
+
+    #[test]
+    fn pinned_reference_check() {
+        let digest = "a".repeat(64);
+        let ok =
+            ProviderConfig::parse_pinned_reference(&format!("oci://ghcr.io/a/b@sha256:{digest}"))
+                .unwrap();
+        assert_eq!(ok.image, "ghcr.io/a/b");
+        assert_eq!(ok.digest, digest);
+        let bad = |s: &str| ProviderConfig::parse_pinned_reference(s).unwrap_err();
+        assert_eq!(bad("ghcr.io/a/b"), PinnedReferenceError::NotOci);
+        assert_eq!(bad("oci://ghcr.io/a/b:v1"), PinnedReferenceError::NoDigest);
+        assert_eq!(
+            bad(&format!("oci://@sha256:{digest}")),
+            PinnedReferenceError::EmptyImage
+        );
+        assert_eq!(
+            bad(&format!("oci://ghcr.io/@sha256:{digest}")),
+            PinnedReferenceError::EmptyImage
+        );
+        assert_eq!(
+            bad("oci://x@sha256:abc"),
+            PinnedReferenceError::InvalidDigest
+        );
+    }
+
+    #[test]
+    fn providers_toml_cannot_set_the_signature_policy() {
+        let config: PluginConfig = toml::from_str(
+            "[[providers]]\nname = \"x\"\npath = \"/tmp/libx.so\"\nsignature_policy = \"DigestOnly\"\n",
+        )
+        .expect("an unknown key is ignored, not read");
+        assert_eq!(
+            config.providers[0].signature_policy,
+            SignaturePolicy::HostSigner
+        );
+
+        let json: PluginConfig = serde_json::from_str(
+            r#"{"providers":[{"name":"x","path":"/tmp/libx.so","signature_policy":{"Signer":"evil/repo"}}]}"#,
+        )
+        .expect("an unknown key is ignored, not read");
+        assert_eq!(
+            json.providers[0].signature_policy,
+            SignaturePolicy::HostSigner
+        );
     }
 }

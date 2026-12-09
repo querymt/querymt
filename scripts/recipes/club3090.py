@@ -524,8 +524,8 @@ def convert_entry(checkout: Checkout, slug: str, entry: dict):
         "license": LICENSE,
         "status": out_status,
         "caveats": caveats,
+        "provider": {"factory": "llama_cpp"},
         "model": {
-            "provider": "llama_cpp",
             "ref": model_ref,
             "mmproj": mmproj,
             "shards": shards,
@@ -574,7 +574,8 @@ def render_recipe(recipe: dict) -> str:
         if value not in (None, []):
             lines.append(f"{key} = {toml_value(value)}")
     model = recipe["model"]
-    lines += ["", "[model]", f'provider = "{model["provider"]}"', f'ref = {toml_value(model["ref"])}']
+    lines += ["", "[provider]", f'factory = {toml_value(recipe["provider"]["factory"])}']
+    lines += ["", "[model]", f'ref = {toml_value(model["ref"])}']
     for key in ("mmproj", "shards", "draft", "revision", "size_bytes"):
         if model.get(key) not in (None, []):
             lines.append(f"{key} = {toml_value(model[key])}")

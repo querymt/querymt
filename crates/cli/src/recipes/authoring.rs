@@ -70,8 +70,11 @@ pub fn init_document(args: &InitArgs) -> Result<String> {
     table.insert("format".into(), toml::Value::Integer(1));
     table.insert("id".into(), toml::Value::String(id));
     table.insert("title".into(), toml::Value::String(title));
+    // Group 16.3 adds `--type`; until then the provider type is the base.
+    let mut provider = toml::Table::new();
+    provider.insert("factory".into(), toml::Value::String("llama_cpp".into()));
+    table.insert("provider".into(), toml::Value::Table(provider));
     let mut model = toml::Table::new();
-    model.insert("provider".into(), toml::Value::String("llama_cpp".into()));
     model.insert(
         "ref".into(),
         toml::Value::String(format!("hf:{}:{}", file.repo, file.path)),

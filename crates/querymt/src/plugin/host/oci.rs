@@ -73,6 +73,7 @@ pub struct OciDownloadProgress {
 /// into `spawn_blocking` closures.
 pub type OciProgressCallback = Arc<dyn Fn(OciDownloadProgress) + Send + Sync>;
 
+use super::config::{SignatureCheck, SignaturePolicy};
 use super::{PluginType, ProviderPlugin};
 
 const PLUGIN_TYPE_ANNOTATION: &str = "mt.query.plugin.type";
@@ -523,6 +524,27 @@ async fn verify_image_signature(
     config: &OciDownloaderConfig,
     image_reference: &str,
 ) -> Result<bool, anyhow::Error> {
+    Ok(signature_outcome(trust_root, config, image_reference).await? == SignatureCheck::Verified)
+}
+
+/// Whether a signature failure came from not reaching the registry, as opposed to the
+/// registry answering that there is no (valid) signature.
+fn registry_unreachable(error: &sigstore::errors::SigstoreError) -> bool {
+    use sigstore::errors::SigstoreError as E;
+    matches!(
+        error,
+        E::RegistryFetchManifestError { .. }
+            | E::RegistryPullManifestError { .. }
+            | E::RegistryPullError { .. }
+            | E::ReqwestError(_)
+    )
+}
+
+async fn signature_outcome(
+    trust_root: &(dyn TrustRoot + Send + Sync),
+    config: &OciDownloaderConfig,
+    image_reference: &str,
+) -> Result<SignatureCheck, anyhow::Error> {
     log::info!("Verifying signature for {}", image_reference);
 
     let auth = &Auth::Anonymous;
@@ -548,13 +570,17 @@ async fn verify_image_signature(
         Ok(layers) => layers,
         Err(e) => {
             log::warn!("Failed to get trusted signature layers: {}", e);
-            return Ok(false);
+            return Ok(if registry_unreachable(&e) {
+                SignatureCheck::Unchecked
+            } else {
+                SignatureCheck::NotVerified
+            });
         }
     };
 
     if signature_layers.is_empty() {
         log::warn!("No valid signatures found for {}", image_reference);
-        return Ok(false);
+        return Ok(SignatureCheck::NotVerified);
     }
 
     // Build verification constraints based on CLI options
@@ -601,7 +627,7 @@ async fn verify_image_signature(
     match verify_constraints(&signature_layers, verification_constraints.iter()) {
         Ok(()) => {
             log::info!("Signature verification successful for {}", image_reference);
-            Ok(true)
+            Ok(SignatureCheck::Verified)
         }
         Err(SigstoreVerifyConstraintsError {
             unsatisfied_constraints,
@@ -611,7 +637,7 @@ async fn verify_image_signature(
                 image_reference,
                 unsatisfied_constraints
             );
-            Ok(false)
+            Ok(SignatureCheck::NotVerified)
         }
     }
 }
@@ -976,6 +1002,7 @@ struct PullJob<'a> {
     metadata_path: &'a Path,
     verify_cached_file: bool,
     progress: &'a OciProgressCallback,
+    policy: &'a SignaturePolicy,
 }
 
 impl OciDownloader {
@@ -990,6 +1017,55 @@ impl OciDownloader {
         self.config.github_workflow_repository.as_deref()
     }
 
+    /// The configuration a pull verifies with under `policy`, or `None` when no signature is
+    /// checked. A named signer replaces every host constraint, so only that repository counts.
+    fn verification_config(&self, policy: &SignaturePolicy) -> Option<OciDownloaderConfig> {
+        match policy {
+            SignaturePolicy::HostSigner => {
+                (!self.config.insecure_skip_signature).then(|| self.config.clone())
+            }
+            SignaturePolicy::Signer(repository) => {
+                let mut config = self.config.clone();
+                config.insecure_skip_signature = false;
+                config.cert_email = None;
+                config.cert_url = None;
+                // A named signer is a GitHub repository: its certificates come from GitHub's
+                // issuer, whatever issuer the host configured for its own signer.
+                config.cert_issuer = default_cert_issuer();
+                config.github_workflow_repository = Some(repository.clone());
+                Some(config)
+            }
+            SignaturePolicy::DigestOnly => None,
+        }
+    }
+
+    /// Checks the signature of `image_reference` for `signer` (a GitHub repository), or for the
+    /// host's signer when `None`, without fetching the artifact itself.
+    pub async fn check_signature(
+        &self,
+        image_reference: &str,
+        signer: Option<&str>,
+    ) -> SignatureCheck {
+        let policy = match signer {
+            Some(repository) => SignaturePolicy::Signer(repository.to_string()),
+            None => SignaturePolicy::HostSigner,
+        };
+        let Some(config) = self.verification_config(&policy) else {
+            // The host turned verification off: there is nothing it can vouch for.
+            return SignatureCheck::Unchecked;
+        };
+        let trust_root = match self.get_trust_root().await {
+            Ok(trust_root) => trust_root,
+            Err(error) => {
+                log::warn!("Trust root unavailable: {error}");
+                return SignatureCheck::Unchecked;
+            }
+        };
+        signature_outcome(trust_root, &config, image_reference)
+            .await
+            .unwrap_or(SignatureCheck::Unchecked)
+    }
+
     /// Returns a reference to the cached trust root, initializing it on first
     /// call. The expensive TUF metadata fetch (`SigstoreTrustRoot::new`) only
     /// happens once; subsequent calls return the cached value immediately.
@@ -1000,7 +1076,6 @@ impl OciDownloader {
             .map(|b| b.as_ref())
     }
 
-    #[cfg_attr(feature = "tracing", instrument(name = "oci.pull_and_extract", skip_all, fields(image = %image_reference)))]
     pub async fn pull_and_extract(
         &self,
         image_reference: &str,
@@ -1008,6 +1083,28 @@ impl OciDownloader {
         cache_path: &Path,
         force_update: bool,
         progress: Option<OciProgressCallback>,
+    ) -> Result<ProviderPlugin, Box<dyn std::error::Error>> {
+        self.pull_and_extract_with_policy(
+            image_reference,
+            target_file_path,
+            cache_path,
+            force_update,
+            progress,
+            &SignaturePolicy::HostSigner,
+        )
+        .await
+    }
+
+    /// [`pull_and_extract`](Self::pull_and_extract) with a signature policy chosen per pull.
+    #[cfg_attr(feature = "tracing", instrument(name = "oci.pull_and_extract_with_policy", skip_all, fields(image = %image_reference)))]
+    pub async fn pull_and_extract_with_policy(
+        &self,
+        image_reference: &str,
+        target_file_path: Option<&str>,
+        cache_path: &Path,
+        force_update: bool,
+        progress: Option<OciProgressCallback>,
+        policy: &SignaturePolicy,
     ) -> Result<ProviderPlugin, Box<dyn std::error::Error>> {
         let progress: OciProgressCallback = progress.unwrap_or_else(|| Arc::new(|_| {}));
         let reference = Reference::try_from(image_reference)?;
@@ -1038,6 +1135,7 @@ impl OciDownloader {
             metadata_path: &metadata_path,
             verify_cached_file,
             progress: &progress,
+            policy,
         };
         let Some(meta) = local_metadata else {
             return self.pull_from_registry(job, None).await;
@@ -1069,7 +1167,10 @@ impl OciDownloader {
         meta: CacheMetadata,
         force_update: bool,
     ) -> Result<ProviderPlugin, Box<dyn std::error::Error>> {
-        if !force_update && cache_metadata_has_integrity_digest(&meta) {
+        // A named signer is verified at every load (specs/model-recipes "Signature no longer
+        // verifies at load"): the cache stands in only after the registry pull verified it.
+        let verify_at_load = matches!(job.policy, SignaturePolicy::Signer(_));
+        if !force_update && !verify_at_load && cache_metadata_has_integrity_digest(&meta) {
             let blob_path = get_blob_path(job.cache_path, &meta.manifest_digest, &meta.filename);
             if blob_path.exists() {
                 let verify_cached_file = job.verify_cached_file;
@@ -1112,6 +1213,7 @@ impl OciDownloader {
             metadata_path,
             verify_cached_file,
             progress,
+            policy,
         } = job;
 
         log::info!("Pulling {} ...", image_reference);
@@ -1122,7 +1224,7 @@ impl OciDownloader {
         let auth = build_auth(reference);
 
         // --- Signature verification phase ---
-        if !self.config.insecure_skip_signature {
+        if let Some(verify_config) = self.verification_config(policy) {
             progress(OciDownloadProgress {
                 phase: OciDownloadPhase::VerifyingSignature,
                 bytes_downloaded: 0,
@@ -1134,7 +1236,7 @@ impl OciDownloader {
                 .get_trust_root()
                 .await
                 .map_err(|e| format!("Failed to initialize trust root: {}", e))?;
-            match verify_image_signature(trust_root, &self.config, image_reference).await {
+            match verify_image_signature(trust_root, &verify_config, image_reference).await {
                 Ok(verified) => {
                     if !verified {
                         let msg = format!(
@@ -2359,5 +2461,207 @@ B1jWUwVphCeKZF4rxpWioIOV2xqiOQGtE0D26WZ0pJsrCR75mQ8g276Y+A==
 
         assert!(error.to_string().contains("connection reset"), "{error}");
         assert_cache_entry_unchanged(cache.path(), &metadata_path, &before);
+    }
+
+    // ── signature policy ──────────────────────────────────────────────────────
+
+    fn downloader_with(host_repo: Option<&str>) -> OciDownloader {
+        OciDownloader::new(Some(OciDownloaderConfig {
+            use_sigstore_tuf_data: false,
+            github_workflow_repository: host_repo.map(str::to_string),
+            cert_email: Some("host@example.com".into()),
+            ..OciDownloaderConfig::default()
+        }))
+    }
+
+    fn phase_recorder() -> (
+        OciProgressCallback,
+        Arc<std::sync::Mutex<Vec<OciDownloadPhase>>>,
+    ) {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let callback: OciProgressCallback = Arc::new(move |p| sink.lock().unwrap().push(p.phase));
+        (callback, seen)
+    }
+
+    const UNREACHABLE: &str = "localhost:1/acme/llama-cpp@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+    #[test]
+    fn default_pull_policy_is_the_host_signer() {
+        assert_eq!(SignaturePolicy::default(), SignaturePolicy::HostSigner);
+        let downloader = downloader_with(Some("querymt/querymt"));
+        let config = downloader
+            .verification_config(&SignaturePolicy::HostSigner)
+            .expect("the host verifies by default");
+        assert_eq!(
+            config.github_workflow_repository.as_deref(),
+            Some("querymt/querymt")
+        );
+        assert_eq!(config.cert_email.as_deref(), Some("host@example.com"));
+
+        // Verification turned off for the whole host stays off under the default policy.
+        let off = OciDownloader::new(Some(OciDownloaderConfig {
+            insecure_skip_signature: true,
+            ..OciDownloaderConfig::default()
+        }));
+        assert!(
+            off.verification_config(&SignaturePolicy::HostSigner)
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn pull_with_named_signer_verifies_for_that_signer() {
+        let downloader = downloader_with(Some("querymt/querymt"));
+        let config = downloader
+            .verification_config(&SignaturePolicy::Signer("acme/llama-cpp".into()))
+            .expect("a named signer is always verified");
+        assert_eq!(
+            config.github_workflow_repository.as_deref(),
+            Some("acme/llama-cpp")
+        );
+        // The host's other constraints do not apply to a named signer.
+        assert!(config.cert_email.is_none() && config.cert_url.is_none());
+        let custom_issuer = OciDownloader::new(Some(OciDownloaderConfig {
+            use_sigstore_tuf_data: false,
+            cert_issuer: Some("https://issuer.example.com".into()),
+            ..OciDownloaderConfig::default()
+        }));
+        assert_eq!(
+            custom_issuer
+                .verification_config(&SignaturePolicy::Signer("acme/llama-cpp".into()))
+                .unwrap()
+                .cert_issuer,
+            default_cert_issuer()
+        );
+
+        // Even with host verification off, a named signer is verified: the pull reaches the
+        // signature phase.
+        let off = OciDownloader::new(Some(OciDownloaderConfig {
+            insecure_skip_signature: true,
+            use_sigstore_tuf_data: false,
+            ..OciDownloaderConfig::default()
+        }));
+        let cache = tempfile::tempdir().unwrap();
+        let (callback, seen) = phase_recorder();
+        let result = off
+            .pull_and_extract_with_policy(
+                UNREACHABLE,
+                None,
+                cache.path(),
+                false,
+                Some(callback),
+                &SignaturePolicy::Signer("acme/llama-cpp".into()),
+            )
+            .await;
+        assert!(result.is_err());
+        assert!(
+            seen.lock()
+                .unwrap()
+                .contains(&OciDownloadPhase::VerifyingSignature)
+        );
+    }
+
+    /// A cached artifact is not loaded under a named signer without verifying the signature
+    /// again; under the host's policy the cache stands in as before.
+    #[tokio::test]
+    async fn pull_with_named_signer_verifies_a_cached_artifact() {
+        let cache = tempfile::tempdir().unwrap();
+        let metadata_path = cache
+            .path()
+            .join("manifests")
+            .join(format!("{}.json", UNREACHABLE.replace(['/', ':'], "_")));
+        fs::create_dir_all(metadata_path.parent().unwrap()).unwrap();
+        store_pulled_artifact(
+            &Reference::try_from(UNREACHABLE).unwrap(),
+            cache.path(),
+            &metadata_path,
+            "sha256:cached",
+            PluginType::Native,
+            &native_annotations(Some("3"), None),
+            || std::future::ready(plugin_file("libllama.so", b"abi 3 plugin")),
+        )
+        .await
+        .expect("seeding the cache");
+        let off = OciDownloader::new(Some(OciDownloaderConfig {
+            insecure_skip_signature: true,
+            use_sigstore_tuf_data: false,
+            ..OciDownloaderConfig::default()
+        }));
+
+        let cached = off
+            .pull_and_extract_with_policy(
+                UNREACHABLE,
+                None,
+                cache.path(),
+                false,
+                None,
+                &SignaturePolicy::HostSigner,
+            )
+            .await
+            .expect("the host policy loads the cached artifact");
+        assert_eq!(fs::read(&cached.file_path).unwrap(), b"abi 3 plugin");
+
+        let (callback, seen) = phase_recorder();
+        let result = off
+            .pull_and_extract_with_policy(
+                UNREACHABLE,
+                None,
+                cache.path(),
+                false,
+                Some(callback),
+                &SignaturePolicy::Signer("acme/llama-cpp".into()),
+            )
+            .await;
+        assert!(result.is_err(), "the signature could not be verified");
+        assert!(
+            seen.lock()
+                .unwrap()
+                .contains(&OciDownloadPhase::VerifyingSignature)
+        );
+    }
+
+    #[tokio::test]
+    async fn pull_with_digest_policy_checks_no_signature() {
+        let downloader = downloader_with(Some("querymt/querymt"));
+        assert!(
+            downloader
+                .verification_config(&SignaturePolicy::DigestOnly)
+                .is_none()
+        );
+        let cache = tempfile::tempdir().unwrap();
+        let (callback, seen) = phase_recorder();
+        let result = downloader
+            .pull_and_extract_with_policy(
+                UNREACHABLE,
+                None,
+                cache.path(),
+                false,
+                Some(callback),
+                &SignaturePolicy::DigestOnly,
+            )
+            .await;
+        // The registry is unreachable, so the pull fails, but no signature was looked at.
+        assert!(result.is_err());
+        let phases = seen.lock().unwrap();
+        assert!(
+            !phases.contains(&OciDownloadPhase::VerifyingSignature),
+            "{phases:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn signature_check_is_unchecked_when_the_registry_is_unreachable() {
+        let downloader = downloader_with(Some("querymt/querymt"));
+        assert_eq!(
+            downloader.check_signature(UNREACHABLE, None).await,
+            SignatureCheck::Unchecked
+        );
+        assert_eq!(
+            downloader
+                .check_signature(UNREACHABLE, Some("acme/llama-cpp"))
+                .await,
+            SignatureCheck::Unchecked
+        );
     }
 }

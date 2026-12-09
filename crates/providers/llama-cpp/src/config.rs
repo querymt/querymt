@@ -1321,12 +1321,16 @@ mod recipe_tests {
         let config = toml::Value::try_from(json!({ "config": config })).unwrap();
         let document = format!(
             "format = 1\nid = \"all-options\"\ntitle = \"All options\"\n\
-             [model]\nprovider = \"llama_cpp\"\nref = \"hf:o/r:m.gguf\"\n\
+             [provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:o/r:m.gguf\"\n\
              mmproj = \"hf:o/r:mmproj.gguf\"\nshards = [\"hf:o/r:extra.gguf_file\"]\n\
              draft = \"hf:o/r:draft.gguf\"\n{}",
             toml::to_string(&config).unwrap()
         );
         let recipe = Recipe::parse(&document).unwrap();
+        // The recipe that sets every allowed key is supported against the provider's own schema.
+        let schema = schemars::schema_for!(LlamaCppConfig).to_value();
+        let all = querymt_recipes::provider::support_all(&recipe, Some(&schema));
+        assert!(all.recipe.is_supported(), "{:?}", all.recipe);
         let options = recipe.effective_options(None).unwrap();
         for (key, _) in allowed::all_keys() {
             assert!(options.contains_key(*key), "{key} is missing");

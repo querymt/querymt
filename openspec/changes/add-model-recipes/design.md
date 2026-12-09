@@ -60,7 +60,8 @@ See proposal.md - Why. The code this design builds on:
 Dependencies:
 - `querymt-provider-common` (path) for `HfFileRef`, cache listing and downloads.
 - `querymt-utils` (path, feature `providers`) for `config_dir`.
-- Crate-local: `reqwest` 0.13 (`default-features = false`, features `rustls`, as the other crates declare it), `sha2` 0.11, `toml` and `base64` from the workspace, `sysinfo`, `fs2` and `jsonschema` (all already in `Cargo.lock`; `jsonschema` with `default-features = false`, so it resolves no remote references), `serde`, `serde_json`, `thiserror`, `tokio` (for the async fetch and download).
+- `querymt` (path, `default-features = false`, feature `plugin_host`) for the pinned reference check it shares with profiles (D15). Both consumers already depend on `querymt` with more features.
+- Crate-local: `reqwest` 0.13 (`default-features = false`, features `rustls`, as the other crates declare it), `sha2` 0.11, `toml` and `base64` from the workspace, `sysinfo`, `fs2` and `jsonschema` (all already in `Cargo.lock`; `jsonschema` with `default-features = false`; the workspace enables its retrieving features for other crates, so the support check builds its validator with a retriever that refuses every external reference), `serde`, `serde_json`, `thiserror`, `tokio` (for the async fetch and download).
 
 The crate is never a normal or build dependency of a provider crate or of `querymt-gpui` (the one exception is the dev-dependency of `qmt-llama-cpp` for the D2 test, which is not linked into the plugin), so the `wasm32-wasip1` plugin builds and the `wasm32-unknown-unknown` app build are unaffected. It is added to the workspace `members` and `default-members`, and `cargo hakari generate` updates `querymt-workspace-hack`.
 
@@ -268,11 +269,13 @@ flowchart TD
 ```
 - **Loader** (`querymt`, `crates/querymt/src/plugin/host/oci.rs`).
   - `pull_and_extract` takes a signature policy per pull: the host's signer (the default; every existing caller is unchanged), a named signer repository, or digest only.
-  - `ProviderConfig` carries the policy in a field that is not read from `providers.toml`, so no user configuration can weaken verification.
+  - `ProviderConfig` carries the policy in a field that is not read from `providers.toml`, so no user configuration can weaken verification. The policy types (`SignaturePolicy`, `SignatureCheck`) live in `plugin::host::config` next to `ProviderConfig`, which exists without the OCI loader.
+  - A pull under a named signer verifies the signature at every load: the cached artifact stands in only after the signature verified (so the registry must be reachable). The registry loads every added provider whose policy is not digest-only the same way, so a `host-signer` pin is verified at load too; configured plugins keep their cache behaviour.
   - A new signature check verifies a reference for a signer without fetching the artifact. It answers verified, not verified, or unchecked (registry unreachable).
 - **Registry** (`crates/querymt/src/plugin/host/mod.rs`).
   - `PluginRegistry` accepts and removes providers at run time. They are held apart from `config.providers`, so `provider_static_config_json` and a profile's provider lock (built from `config.providers` in `crates/agent/src/profiles.rs`) are unchanged.
-  - They are added with `locked = true`, so the registry's existing digest, `kind` and `features` checks apply.
+  - They are added with `locked = true`, so the registry's existing digest, `kind` and `features` checks apply. A name that is configured, already added or held by a statically registered factory is refused; a provider removed while it loads is not registered.
+  - `list_provider_names` keeps listing configured providers (profile checks mean those). `list_added_provider_names` lists the added ones and `all_provider_names` both.
   - The `oci://…@sha256:<64 hex>` reference check moves from `crates/agent/src/profiles.rs` next to `ProviderConfig`; profiles and recipes share it.
 - **Pins file** (`querymt-recipes`, `provider`). `recipes/providers.toml` records each trusted artifact and how it is verified at load (`trust`). The agent registers every entry at start-up and on `querymt/refreshModels`, under the name `<type>-<first 12 hex digits>`. `qmt` registers the one it needs.
 - **Type check.** After the first load, `factory.name()` must equal the entry's `factory`. If not, the provider is removed from the registry and the mismatch is reported. The trust entry stays, so the user sees why.
@@ -303,6 +306,7 @@ Alternatives:
 - **[Risk] A provider type is self-reported.** A build can claim any type, and a wrong claim lists recipes it cannot run well. Only builds the user configured or trusted are loaded, and the support check still refuses options the build lacks.
 - **[Risk] A patch that changes behaviour without adding an option is invisible to the support check.** A recipe for the base that depends on such a patch is listed as supported on mainline llama.cpp too. Recipes that need a patch must name the build's type.
 - **[Risk] `+` in a type name is unverified.** Type names reach static registration, the `factory` key of `providers.toml`, profile locks and, in a host-added provider's name, model ids. Task 13.1 checks this before anything is built on it.
+  - Outcome of 13.1: `+` works everywhere checked. `llama_cpp+probe` registers statically and resolves through `PluginRegistry` (`provider_type_with_build_resolves`), parses as the `factory` of a `providers.toml` entry and of a profile pin, and is kept in a profile provider lock (`provider_type_with_build_resolves_in_a_profile_lock`). The agent's model id parser splits `fubar/recipe:x@v` and `llama_cpp+probe-3f2a9c1e77b0/recipe:x` on the first `/` and the recipe selector parser reads both (`model_id_with_build_type_round_trips`).
 - **[Risk] Adding providers to a running `PluginRegistry` is the least-sized step.** The registry was written around a fixed configuration; its name listings borrow from it.
 - **[Trade-off] A configured build wins over a pin.** A user with an older build of the recipe's type sees "not supported" when an option is missing, or runs a build the recipe was not tested on. The pinned build is not offered. In return recipes survive a rebuild and work on every feature build.
 - **[Trade-off] One pin names one artifact.** Feature builds (CUDA, Metal, Vulkan) are separate artifacts, so a pinned recipe brings its build to one of them only. Profiles have the same limit.

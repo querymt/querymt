@@ -53,11 +53,21 @@ def test_fixture_loads(checkout):
     assert checkout.model("demo-27b")["weights"]["iq4xs"]["hf_repo"] == "example/Demo-27B-GGUF"
 
 
+def test_provider_type_of_a_converted_recipe(conversion):
+    assert conversion.converted
+    for c in conversion.converted:
+        r = tomllib.loads(c.text)
+        # The provider type is the base, with no build and no pin.
+        assert r["provider"] == {"factory": "llama_cpp"}, c.slug
+        assert "provider" not in r["model"], c.slug
+
+
 def test_mainline_llama_cpp_entry_is_converted(conversion):
     r = recipe(conversion, "llamacpp/demo-single-iq4xs")
     assert r["id"] == "demo-single-iq4xs"
     assert r["status"] == "experimental"
-    assert r["model"]["provider"] == "llama_cpp"
+    assert r["provider"] == {"factory": "llama_cpp"}
+    assert "provider" not in r["model"]
     assert r["model"]["ref"] == "hf:example/Demo-27B-GGUF:Demo-27B-UD-IQ4_XS.gguf"
     assert r["model"]["mmproj"] == "hf:example/Demo-27B-GGUF:mmproj-F16.gguf"
     assert r["model"]["revision"] == "4af51b3542f775b0a8e4b310bfb3f17e01c306c9"

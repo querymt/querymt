@@ -8,8 +8,10 @@ author = "club-3090 contributors"
 license = "Apache-2.0"
 status = "experimental"
 
+[provider]
+factory = "llama_cpp"
+
 [model]
-provider = "llama_cpp"
 ref = "hf:morikomorizz/Qwen3.6-35B-A3B-Uncensored-HauhauCS-MTP:Qwen3.6-35B-A3B-Uncensored-HauhauCS-MTP-Q6_K_P.gguf"
 revision = "49a080db7406cd98f94f0f2a18539bbcc1520444"
 size_bytes = 30000000000

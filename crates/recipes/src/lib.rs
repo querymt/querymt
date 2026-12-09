@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod document;
 pub mod files;
 pub mod machine;
+pub mod provider;
 pub mod reference;
 pub mod resolve;
 pub mod store;
@@ -40,6 +41,16 @@ mod docs_tests {
         assert!(sources.builtin);
         assert_eq!(sources.sources.len(), 1);
         assert_eq!(sources.sources[0].name, "club");
+    }
+
+    #[test]
+    fn documented_pins_example_parses() {
+        let pins = crate::provider::Pins::parse(documented_block("pins-example")).unwrap();
+        assert_eq!(pins.entries().len(), 1);
+        let entry = &pins.entries()[0];
+        assert_eq!(entry.factory, "llama_cpp+club3090");
+        assert_eq!(entry.trust, crate::provider::Trust::Signer);
+        assert_eq!(entry.provider_name(), "llama_cpp+club3090-3f2a9c1e77b0");
     }
 
     #[test]

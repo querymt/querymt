@@ -146,7 +146,7 @@ async fn catalog_recipe_that_is_ready() {
     let fx = Fx::new();
     let catalog = json!({"format": 1, "name": "querymt", "recipes": [{
         "format": 1, "id": "cat-recipe", "title": "Catalog recipe",
-        "model": {"provider": "llama_cpp", "ref": format!("hf:{REPO}:{FILE}")},
+        "provider": {"factory": "llama_cpp"}, "model": {"ref": format!("hf:{REPO}:{FILE}")},
     }]});
     fx.catalog_copy("querymt", &catalog.to_string());
     fx.cache_model();

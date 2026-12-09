@@ -557,7 +557,8 @@ mod tests {
     pub(crate) fn entry(id: &str) -> Value {
         json!({
             "format": 1, "id": id, "title": format!("Recipe {id}"),
-            "model": {"provider": "llama_cpp", "ref": "hf:o/r:m.gguf"},
+            "provider": {"factory": "llama_cpp"},
+            "model": {"ref": "hf:o/r:m.gguf"},
             "config": {"temperature": 1.0, "top_k": 20}
         })
     }

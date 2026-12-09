@@ -9,8 +9,10 @@ license = "Apache-2.0"
 status = "caveats"
 caveats = ["MiMo-V2.6-Distill-Qwen-9B (Xiaomi) on MAINLINE llama.cpp, single 3090: bartowski Q8_0 + q8_0 KV + -ub 4096, full 262144 ctx WITH vision, 17,426 / 24,576 MiB — GPU1 stays completely free. Arch CONFIRMED from the GGUF header (qwen35, block_count=32, full_attention_interval=4) as a Qwen3-Next…"]
 
+[provider]
+factory = "llama_cpp"
+
 [model]
-provider = "llama_cpp"
 ref = "hf:bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF:MiMo-V2.6-Distill-Qwen-9B-Q8_0.gguf"
 mmproj = "hf:bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF:mmproj-MiMo-V2.6-Distill-Qwen-9B-f16.gguf"
 revision = "4371da10c84fb26da3592d4cf312d24aa82b7b65"

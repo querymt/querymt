@@ -434,7 +434,16 @@ impl RecipeService {
         let snapshot = self.snapshot();
         snapshot
             .set
-            .covering(repo, path, &self.machine)
+            .covering(
+                repo,
+                path,
+                // Interim: group 15.2 passes each provider's reported type and option schema.
+                &querymt_recipes::resolve::ProviderView {
+                    provider_type: LLAMA_FACTORY,
+                    schema: None,
+                },
+                &self.machine,
+            )
             .into_iter()
             .find(|found| files::state(found.recipe, &self.cache_root) == State::Ready)
             .map(|found| found.recipe.model_id(provider, None))
@@ -537,7 +546,7 @@ pub(crate) mod test_support {
     /// A recipe document for `id` on `file` of [`REPO`], with `extra` after `[model]`.
     pub fn document(id: &str, file: &str, extra: &str) -> String {
         format!(
-            "format = 1\nid = \"{id}\"\ntitle = \"Title {id}\"\n[model]\nprovider = \"llama_cpp\"\nref = \"hf:{REPO}:{file}\"\n{extra}"
+            "format = 1\nid = \"{id}\"\ntitle = \"Title {id}\"\n[provider]\nfactory = \"llama_cpp\"\n[model]\nref = \"hf:{REPO}:{file}\"\n{extra}"
         )
     }
 

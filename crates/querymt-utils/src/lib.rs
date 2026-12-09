@@ -1,3 +1,4 @@
+pub mod provider_type;
 pub mod str_utils;
 pub mod telemetry;
 

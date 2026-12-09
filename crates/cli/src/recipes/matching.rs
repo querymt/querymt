@@ -31,7 +31,12 @@ pub fn matching_recipe<'a>(
     facts: &MachineFacts,
     cache_root: &Path,
 ) -> Option<Found<'a>> {
-    set.covering(&file.repo, &file.path, facts)
+    // Interim: group 16.1 passes the chosen provider's reported type and option schema.
+    let provider = querymt_recipes::resolve::ProviderView {
+        provider_type: "llama_cpp",
+        schema: None,
+    };
+    set.covering(&file.repo, &file.path, &provider, facts)
         .into_iter()
         .find(|found| files::state(found.recipe, cache_root) == State::Ready)
 }

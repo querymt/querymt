@@ -134,7 +134,7 @@ async fn catalog_host_unreachable() {
     let mut fx = Fx::new();
     let embedded = json!({"format": 1, "name": "querymt", "recipes": [{
         "format": 1, "id": "carried", "title": "Carried recipe",
-        "model": {"provider": "llama_cpp", "ref": format!("hf:{REPO}:{FILE}")},
+        "provider": {"factory": "llama_cpp"}, "model": {"ref": format!("hf:{REPO}:{FILE}")},
     }]});
     fx.env.catalogs = CatalogManager::with_embedded(fx.dir.path(), embedded.to_string());
     // No local copy: the catalog is stale, and its host does not answer.
@@ -243,7 +243,7 @@ async fn pull_a_catalog_recipe() {
     let fx = Fx::new();
     let catalog = json!({"format": 1, "name": "querymt", "recipes": [{
         "format": 1, "id": "cat-recipe", "title": "Catalog recipe",
-        "model": {"provider": "llama_cpp", "ref": format!("hf:{REPO}:{FILE}")},
+        "provider": {"factory": "llama_cpp"}, "model": {"ref": format!("hf:{REPO}:{FILE}")},
     }]});
     fx.catalog_copy("querymt", &catalog.to_string());
     let run = run_ask(&fx, "cat-recipe", false, true, true).await;
@@ -262,7 +262,7 @@ async fn remove_a_catalog_recipe() {
     let fx = Fx::new();
     let catalog = json!({"format": 1, "name": "querymt", "recipes": [{
         "format": 1, "id": "cat-recipe", "title": "Catalog recipe",
-        "model": {"provider": "llama_cpp", "ref": format!("hf:{REPO}:{FILE}")},
+        "provider": {"factory": "llama_cpp"}, "model": {"ref": format!("hf:{REPO}:{FILE}")},
     }]});
     fx.catalog_copy("querymt", &catalog.to_string());
     let mut out = Vec::new();

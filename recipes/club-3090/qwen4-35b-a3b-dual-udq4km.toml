@@ -8,8 +8,10 @@ author = "club-3090 contributors"
 license = "Apache-2.0"
 status = "experimental"
 
+[provider]
+factory = "llama_cpp"
+
 [model]
-provider = "llama_cpp"
 ref = "hf:unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
 mmproj = "hf:unsloth/Qwen4-35B-A3B-GGUF:mmproj-BF16.gguf"
 size_bytes = 36100000000

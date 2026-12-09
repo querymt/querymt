@@ -9,8 +9,10 @@ license = "Apache-2.0"
 status = "experimental"
 caveats = ["club-3090 runs this model with a patched chat template; QueryMT uses the model's own template."]
 
+[provider]
+factory = "llama_cpp"
+
 [model]
-provider = "llama_cpp"
 ref = "hf:unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-Q8_K_XL.gguf"
 size_bytes = 31500000000
 

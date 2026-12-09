@@ -13,11 +13,13 @@ workspace = true
 test-support = []
 
 [dependencies]
+querymt = { path = "../querymt", default-features = false, features = ["plugin_host"] }
 querymt-provider-common = { path = "../provider-common" }
 querymt-utils = { path = "../querymt-utils", features = ["providers"] }
 async-trait.workspace = true
 base64.workspace = true
 fs2 = "0.4"
+jsonschema.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde.workspace = true
 serde_json.workspace = true
