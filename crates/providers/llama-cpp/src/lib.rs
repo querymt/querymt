@@ -76,6 +76,21 @@ impl LLMProviderFactory for LlamaCppFactory {
     fn list_models<'a>(&'a self, cfg: &str) -> Fut<'a, Result<Vec<String>, LLMError>> {
         let cfg = cfg.to_string();
         Box::pin(async move {
+            // The catalog is the configured model. With none configured there is
+            // nothing to list; cached and custom models are added by the host.
+            let names_model = serde_json::from_str::<serde_json::Value>(&cfg)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("model")
+                        .and_then(serde_json::Value::as_str)
+                        .map(|model| !model.is_empty())
+                })
+                .unwrap_or(false);
+            if !names_model {
+                return Ok(Vec::new());
+            }
+
             let cfg = LlamaCppConfig::from_json(&cfg).map_err(|err| {
                 LLMError::InvalidRequest(format!(
                     "Invalid llama_cpp config for list_models: {}. Expected JSON with at least a 'model' field.",
@@ -88,6 +103,30 @@ impl LLMProviderFactory for LlamaCppFactory {
 
     fn supports_custom_models(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod list_models_tests {
+    use super::*;
+
+    fn list(cfg: &str) -> Result<Vec<String>, LLMError> {
+        let factory = LlamaCppFactory {
+            model_cache: std::sync::Mutex::new(None),
+        };
+        futures::executor::block_on(factory.list_models(cfg))
+    }
+
+    #[test]
+    fn lists_nothing_without_a_configured_model() {
+        assert!(list("{}").unwrap().is_empty());
+        assert!(list(r#"{"model":""}"#).unwrap().is_empty());
+        assert!(list("not json").unwrap().is_empty());
+    }
+
+    #[test]
+    fn lists_the_configured_model() {
+        assert_eq!(list(r#"{"model":"hf:a/b:q4"}"#).unwrap(), vec!["hf:a/b:q4"]);
     }
 }
 

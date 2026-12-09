@@ -11,6 +11,12 @@ name: Test Native Providers
 #                    Tests are pure unit/smoke tests (validation, format
 #                    parsing); no model weights are downloaded.
 #
+#   qmt-apple-fm   — Swift shim over Apple's FoundationModels.  The Linux job
+#                    exercises the stub (no Swift); the macOS jobs build the shim
+#                    with Xcode 26 and run the Rust and Swift tests.  Live-model tests
+#                    need Apple Intelligence, which hosted runners lack, so they stay
+#                    #[ignore]d and run manually.
+#
 #   qmt-mrs        — links against mistralrs.  Tests try to instantiate a real
 #                    model, so they are excluded from the automated matrix and
 #                    must be triggered manually when model weights are available.
@@ -44,6 +50,8 @@ on:
       - 'crates/providers/izwi/**'
       - 'crates/providers/llama-cpp/**'
       - 'crates/providers/mrs/**'
+      - 'crates/providers/apple-fm/**'
+      - 'docs/docs/plugins/apple_fm.md'
       - 'crates/querymt/**'
       - 'crates/provider-common/**'
       - 'Cargo.toml'
@@ -65,6 +73,7 @@ jobs:
       izwi:       ${{ steps.filter.outputs.izwi }}
       llama-cpp: ${{ steps.filter.outputs.llama-cpp }}
       mrs:        ${{ steps.filter.outputs.mrs }}
+      apple-fm:   ${{ steps.filter.outputs.apple-fm }}
       shared:     ${{ steps.filter.outputs.shared }}
     steps:
       - name: Checkout code
@@ -81,6 +90,9 @@ jobs:
               - 'crates/providers/llama-cpp/**'
             mrs:
               - 'crates/providers/mrs/**'
+            apple-fm:
+              - 'crates/providers/apple-fm/**'
+              - 'docs/docs/plugins/apple_fm.md'
             shared:
               - 'crates/querymt/**'
               - 'crates/provider-common/**'
@@ -209,6 +221,108 @@ jobs:
           flags: providers-native
           verbose: true
           fail_ci_if_error: false
+
+  # ── qmt-apple-fm ──────────────────────────────────────────────────────────
+  # Linux: no Swift toolchain; the crate compiles against its stub and the tests
+  # cover config, request mapping, schema conversion, event mapping and the
+  # "creation fails on Linux" path.
+  test-apple-fm-linux:
+    name: Test qmt-apple-fm (Linux stub)
+    runs-on: ubuntu-latest
+    needs: detect-changes
+
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push') ||
+      (github.event_name == 'pull_request' &&
+       contains(github.event.pull_request.labels.*.name, 'test-native') &&
+       (needs.detect-changes.outputs.apple-fm == 'true' ||
+        needs.detect-changes.outputs.shared == 'true'))
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          key: native-apple-fm-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      - name: Create coverage directory
+        run: mkdir -p ./coverage
+
+      - name: Run tests with coverage
+        run: |
+          cargo llvm-cov nextest \
+            --package qmt-apple-fm \
+            --features native \
+            --codecov --output-path ./coverage/codecov-apple-fm.json
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/codecov-apple-fm.json
+          flags: providers-native
+          verbose: true
+          fail_ci_if_error: false
+
+  # macOS: builds the Swift shim (needs Xcode 26) and runs the Rust and Swift tests.
+  # `macos-15` runs the plugin on an OS older than 26 (the shim is built with the
+  # Xcode 26 SDK, the OS is 15), which checks "Plugin loads on older macOS".
+  test-apple-fm-macos:
+    name: Test qmt-apple-fm (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    needs: detect-changes
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15]
+
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push') ||
+      (github.event_name == 'pull_request' &&
+       contains(github.event.pull_request.labels.*.name, 'test-native') &&
+       (needs.detect-changes.outputs.apple-fm == 'true' ||
+        needs.detect-changes.outputs.shared == 'true'))
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Select Xcode 26
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26'
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          key: native-apple-fm-${{ matrix.runner }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      - name: Rust tests (live-model tests stay ignored)
+        run: cargo nextest run --package qmt-apple-fm --features native
+
+      - name: Swift tests
+        run: xcrun swift test --package-path crates/providers/apple-fm/swift
 
   # ── qmt-mrs ───────────────────────────────────────────────────────────────
   # Tests instantiate a real mistralrs model (microsoft/Phi-3.5-mini-instruct).

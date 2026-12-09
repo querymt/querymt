@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- **`apple_fm` provider (`qmt-apple-fm`): Apple's on-device Foundation Models.**
+  A native plugin that runs the Apple Intelligence language model locally and
+  offline, with no API key. It supports chat and streaming, function tools (the
+  agent still runs the tools), structured output through `json_schema`,
+  temperature/sampling/`max_tokens` settings, an optional adapter file and
+  cancellation. Additive; nothing changes for existing providers. It needs an
+  Apple silicon Mac on macOS 26 or later with Apple Intelligence enabled, and Xcode 26
+  to build; elsewhere the plugin loads but provider creation fails with a clear
+  message. An optional `spotlight` setting lets the model search the local
+  Spotlight index (macOS 27 and later, plugin built with the `spotlight` feature;
+  off by default, and its `scopes` are advisory: files outside them may reach the model).
+  See `docs/docs/plugins/apple_fm.md`.
+
 ### Changed
 
 - **BREAKING: deleting a session removes its event journal and cost records.**
@@ -2007,6 +2022,16 @@
   way.
 
 ### Fixed
+
+- **Native providers that list models without a configured model (`apple_fm`,
+  `izwi`) now appear in the model catalog.** The agent skipped every native
+  provider whose config had no `model`, unless that provider was the active
+  one, so these providers never showed up in a model picker. The agent now
+  always asks the provider; `llama_cpp` lists nothing until a model is set, and
+  its cached and custom models are listed as before. A provider that
+  cannot be resolved, or whose config cannot be built for a reason other than
+  missing credentials, is now reported in the catalog's `provider_errors`
+  (and logged as a warning) instead of being dropped silently.
 
 - **Operations on a remote session opened while its owner was unreachable now
   connect the owner.** A remote session loaded from the local copy has no

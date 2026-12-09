@@ -14,7 +14,10 @@ use std::collections::HashSet;
 use std::time::Duration;
 use typeshare::typeshare;
 
+use querymt::error::LLMError;
+
 use crate::agent::agent_config::AgentConfig;
+use crate::session::error::SessionError;
 use crate::session::provider_config::{ProviderConfigMode, resolve_provider_config};
 
 /// TTL for local provider model listings (relatively stable).
@@ -260,9 +263,25 @@ pub(crate) async fn enumerate_local_catalog(config: &AgentConfig) -> LocalCatalo
 
 // ── Provider-level helpers ────────────────────────────────────────────────────
 
-/// The catalog of one provider. A provider that cannot be resolved or has no
-/// credentials is skipped (`Ok` with no models); `Err` is a listing that was
-/// attempted and failed, e.g. a rejected token.
+/// Whether a catalog-listing config failed only because the provider is not set
+/// up yet (no credentials, or a login that must be redone). Such a provider is
+/// skipped quietly; any other failure is reported.
+fn is_unconfigured(err: &SessionError) -> bool {
+    matches!(
+        err,
+        SessionError::ProviderError(LLMError::AuthError(_))
+            | SessionError::CredentialRefresh {
+                relogin_required: true,
+                ..
+            }
+    )
+}
+
+/// The catalog of one provider. A provider with no credentials is skipped
+/// (`Ok` with no models). `Err` is a failure worth surfacing: a provider that
+/// cannot be resolved, a config that cannot be built, or a listing that was
+/// attempted and failed, e.g. a rejected token. What a provider lists without a
+/// configured model is the provider's own call.
 async fn fetch_catalog_models(
     config: &AgentConfig,
     provider_name: &str,
@@ -271,12 +290,12 @@ async fn fetch_catalog_models(
     let binding = match resolver.resolve(provider_name).await {
         Ok(binding) => binding,
         Err(err) => {
-            log::debug!(
-                "fetch_catalog_models: skipping provider='{}' because resolution failed: {}",
+            log::warn!(
+                "fetch_catalog_models: cannot resolve provider='{}': {}",
                 provider_name,
                 err
             );
-            return Ok(Vec::new());
+            return Err(err.to_string());
         }
     };
     let factory = binding.factory.clone();
@@ -288,13 +307,21 @@ async fn fetch_catalog_models(
     .await
     {
         Ok(resolved) => resolved,
-        Err(err) => {
+        Err(err) if is_unconfigured(&err) => {
             log::debug!(
-                "fetch_catalog_models: skipping provider='{}' because config resolution failed: {}",
+                "fetch_catalog_models: skipping provider='{}' because it is not configured: {}",
                 provider_name,
                 err
             );
             return Ok(Vec::new());
+        }
+        Err(err) => {
+            log::warn!(
+                "fetch_catalog_models: cannot build config for provider='{}': {}",
+                provider_name,
+                err
+            );
+            return Err(err.to_string());
         }
     };
 
@@ -525,6 +552,106 @@ async fn enumerate_remote_models(mesh: &crate::agent::remote::MeshHandle) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::agent_config_builder::AgentConfigBuilder;
+    use crate::session::sqlite_storage::SqliteStorage;
+    use crate::test_utils::helpers::empty_plugin_registry;
+    use querymt::LLMParams;
+    use querymt::plugin::{Fut, LLMProviderFactory};
+    use std::sync::Arc;
+
+    /// A native-style (non-HTTP) factory whose listing ignores the config, like
+    /// `apple_fm`; `custom` mirrors `supports_custom_models`.
+    struct NativeStub {
+        name: &'static str,
+        custom: bool,
+        models: Vec<&'static str>,
+    }
+
+    impl LLMProviderFactory for NativeStub {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn config_schema(&self) -> String {
+            r#"{"type":"object","properties":{"model":{"type":"string"}}}"#.into()
+        }
+
+        fn from_config(&self, _: &str) -> Result<Box<dyn querymt::LLMProvider>, LLMError> {
+            panic!("listing a catalog must not create an inference provider")
+        }
+
+        fn list_models<'a>(&'a self, _: &str) -> Fut<'a, Result<Vec<String>, LLMError>> {
+            let models = self.models.iter().map(|m| (*m).to_owned()).collect();
+            Box::pin(async move { Ok(models) })
+        }
+
+        fn supports_custom_models(&self) -> bool {
+            self.custom
+        }
+    }
+
+    /// A config whose active provider is `anthropic`, so the factories under test
+    /// are only registered and never receive the active model.
+    async fn config_with(stubs: Vec<NativeStub>) -> (AgentConfig, tempfile::TempDir) {
+        let (plugins, dir) = empty_plugin_registry().unwrap();
+        for stub in stubs {
+            plugins.register_static(Arc::new(stub));
+        }
+        let storage = Arc::new(SqliteStorage::connect(":memory:".into()).await.unwrap());
+        let llm = LLMParams::new().provider("anthropic").model("claude");
+        let config = AgentConfigBuilder::new(Arc::new(plugins), storage, llm).build();
+        (config, dir)
+    }
+
+    #[tokio::test]
+    async fn native_factory_lists_without_a_configured_model() {
+        let (config, _dir) = config_with(vec![NativeStub {
+            name: "apple_fm",
+            custom: false,
+            models: vec!["system", "content-tagging"],
+        }])
+        .await;
+
+        let catalog = enumerate_local_catalog(&config).await;
+
+        let ids: Vec<_> = catalog.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["apple_fm/system", "apple_fm/content-tagging"]);
+        assert!(catalog.provider_errors.is_empty());
+    }
+
+    #[tokio::test]
+    async fn custom_model_native_factory_with_a_static_catalog_is_listed() {
+        let (config, _dir) = config_with(vec![NativeStub {
+            name: "custom_native",
+            custom: true,
+            models: vec!["static-model"],
+        }])
+        .await;
+
+        let catalog = enumerate_local_catalog(&config).await;
+
+        let ids: Vec<_> = catalog.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["custom_native/static-model"]);
+        assert!(catalog.provider_errors.is_empty());
+    }
+
+    #[test]
+    fn only_missing_credentials_count_as_unconfigured() {
+        assert!(is_unconfigured(&SessionError::ProviderError(
+            LLMError::AuthError("no key".into())
+        )));
+        assert!(is_unconfigured(&SessionError::CredentialRefresh {
+            message: "expired".into(),
+            relogin_required: true,
+        }));
+        assert!(!is_unconfigured(&SessionError::CredentialRefresh {
+            message: "network".into(),
+            relogin_required: false,
+        }));
+        assert!(!is_unconfigured(&SessionError::InvalidOperation(
+            "bad config".into()
+        )));
+    }
 
     #[test]
     fn cached_gguf_uses_factory_eligibility_and_binding_identity() {

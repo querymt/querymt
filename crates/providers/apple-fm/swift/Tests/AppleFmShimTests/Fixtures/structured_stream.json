@@ -1,0 +1,83 @@
+{
+  "model": "content-tagging",
+  "adapter_path": null,
+  "instructions": null,
+  "turns": [],
+  "prompt": "Tag this.",
+  "tools": [],
+  "output_schema": {
+    "root": {
+      "kind": "object",
+      "name": "output",
+      "properties": [
+        {
+          "name": "title",
+          "optional": false,
+          "schema": {
+            "kind": "string"
+          }
+        },
+        {
+          "name": "tags",
+          "optional": false,
+          "schema": {
+            "kind": "array",
+            "items": {
+              "kind": "string"
+            }
+          }
+        },
+        {
+          "name": "kind",
+          "optional": true,
+          "schema": {
+            "kind": "string",
+            "enum": [
+              "a",
+              "b"
+            ]
+          }
+        },
+        {
+          "name": "child",
+          "optional": true,
+          "schema": {
+            "kind": "ref",
+            "name": "Child"
+          }
+        }
+      ]
+    },
+    "defs": [
+      {
+        "name": "Child",
+        "node": {
+          "kind": "object",
+          "name": "Child",
+          "properties": [
+            {
+              "name": "n",
+              "optional": true,
+              "schema": {
+                "kind": "integer"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "options": {
+    "temperature": null,
+    "sampling": {
+      "mode": "greedy",
+      "k": null,
+      "p": null,
+      "seed": null
+    },
+    "max_tokens": null
+  },
+  "stream": true,
+  "wait_timeout_secs": null,
+  "spotlight": null
+}

@@ -1,0 +1,64 @@
+{
+  "model": "system",
+  "adapter_path": null,
+  "instructions": "Be brief.",
+  "turns": [
+    {
+      "role": "user",
+      "text": "Weather in Oslo?"
+    },
+    {
+      "role": "tool_calls",
+      "calls": [
+        {
+          "id": "call_1",
+          "name": "get_weather",
+          "arguments": "{\"city\":\"Oslo\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool_result",
+      "id": "call_1",
+      "name": "get_weather",
+      "text": "12°C, cloudy"
+    }
+  ],
+  "prompt": "",
+  "tools": [
+    {
+      "name": "get_weather",
+      "description": "Weather",
+      "schema": {
+        "root": {
+          "kind": "object",
+          "name": "get_weather",
+          "properties": [
+            {
+              "name": "city",
+              "optional": false,
+              "schema": {
+                "kind": "string"
+              }
+            }
+          ]
+        },
+        "defs": []
+      }
+    }
+  ],
+  "output_schema": null,
+  "options": {
+    "temperature": 0.3,
+    "sampling": {
+      "mode": "top_k",
+      "k": 40,
+      "p": null,
+      "seed": 7
+    },
+    "max_tokens": 64
+  },
+  "stream": false,
+  "wait_timeout_secs": 30,
+  "spotlight": null
+}
